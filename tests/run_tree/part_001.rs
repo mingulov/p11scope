@@ -171,7 +171,12 @@ fn read_ledger_file(ledger: &Path) -> BTreeMap<String, u64> {
         if let Ok(text) = std::fs::read_to_string(ledger)
             && let Some(line) = text.lines().find(|l| l.starts_with("LEDGER "))
         {
-            return parse_ledger(line);
+            let ledger = parse_ledger(line);
+            assert!(
+                ledger.values().sum::<u64>() > 0,
+                "the workload's ledger names no calls: {line:?}"
+            );
+            return ledger;
         }
         assert!(Instant::now() < deadline, "workload never wrote its ledger");
         std::thread::sleep(Duration::from_millis(50));

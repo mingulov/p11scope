@@ -5,22 +5,33 @@ use p11scope_discover::identity::IdentityKind;
 use p11scope_discover::manifest::*;
 use std::path::Path;
 
-const SOFTHSM: &str = "/usr/lib/softhsm/libsofthsm2.so";
+/// SoftHSM2 where this distribution puts it. A missing provider is a
+/// failure: these tests check nothing without it.
+fn softhsm() -> &'static str {
+    [
+        "/usr/lib/softhsm/libsofthsm2.so",
+        "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so",
+        "/usr/lib/aarch64-linux-gnu/softhsm/libsofthsm2.so",
+        "/usr/lib64/pkcs11/libsofthsm2.so",
+        "/usr/lib64/softhsm/libsofthsm2.so",
+    ]
+    .into_iter()
+    .find(|path| Path::new(path).exists())
+    .expect("SoftHSM2 is not installed at any known path")
+}
 /// A magic /proc/<pid>/root/... path is exactly how a Docker/Knative
 /// capture points discover at a container's provider (see
 /// scripts/matrix/verify-knative.sh); `/proc/self/root` reaches the same
-/// file the plain `SOFTHSM` path does, without needing a container, so
+/// file the plain `softhsm()` path does, without needing a container, so
 /// this exercises the same "resolved path != --module argument" hazard
 /// discover.rs's `module_anchor` fixes.
-const SOFTHSM_MAGIC: &str = "/proc/self/root/usr/lib/softhsm/libsofthsm2.so";
+fn softhsm_magic() -> String {
+    format!("/proc/self/root{}", softhsm())
+}
 
 #[test]
 fn softhsm2_legacy_table_fully_resolved() {
-    if !Path::new(SOFTHSM).exists() {
-        eprintln!("SKIP: {SOFTHSM} not present");
-        return;
-    }
-    let m = discover(Path::new(SOFTHSM)).unwrap();
+    let m = discover(Path::new(softhsm())).unwrap();
     assert_eq!(m.schema, SCHEMA);
 
     // Legacy surface: 68/68, names exactly FUNCTION_LIST_FIELDS, in order.
@@ -73,14 +84,11 @@ fn softhsm2_legacy_table_fully_resolved() {
 /// matching, reusable object.
 #[test]
 fn magic_proc_path_records_identity_against_the_module_path_argument() {
-    if !Path::new(SOFTHSM).exists() {
-        eprintln!("SKIP: {SOFTHSM} not present");
-        return;
-    }
-    let m = discover(Path::new(SOFTHSM_MAGIC)).unwrap();
-    assert_eq!(m.module_path, SOFTHSM_MAGIC);
+    let magic = softhsm_magic();
+    let m = discover(Path::new(&magic)).unwrap();
+    assert_eq!(m.module_path, magic);
 
-    let obj = m.objects.iter().find(|o| o.path == SOFTHSM_MAGIC).expect(
+    let obj = m.objects.iter().find(|o| o.path == magic).expect(
         "the module's object must be recorded under the --module argument path, \
          not whatever path /proc/self/maps resolved for the same file",
     );

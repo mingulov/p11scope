@@ -392,6 +392,10 @@
         let genuine: BTreeSet<u64> = real_proof_starts().iter().copied().collect();
         let collection = over_cap(&[]);
         let provider = &collection.members[0].modules[0];
+        assert!(
+            provider.tables.iter().any(|table| !table.entries.is_empty()),
+            "the over-cap provider has no table entries to check"
+        );
         for table in &provider.tables {
             for entry in &table.entries {
                 assert!(

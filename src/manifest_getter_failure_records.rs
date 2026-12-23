@@ -213,6 +213,15 @@ fn check_counts_inner(
 ) -> Result<(), Box<Mismatch>> {
     let report = cell.report;
     let ledger = parse_fields(cell.done);
+    if ledger
+        .values()
+        .all(|count| count.parse::<u64>().ok() == Some(0))
+    {
+        return Err(Box::new(malformed(
+            "counts-malformed",
+            "the program's ledger names no calls".into(),
+        )));
+    }
     let mut observed: BTreeMap<String, u64> = BTreeMap::new();
     let rows = report
         .get("functions")
@@ -230,6 +239,17 @@ fn check_counts_inner(
         let names: Vec<&str> = names.iter().filter_map(Value::as_str).collect();
         if calls != 0 {
             println!("GETTER_CELL {} row names={names:?} calls={calls}", cell.tag);
+            if !names.iter().any(|name| ledger.contains_key(*name)) {
+                return Err(Box::new(Mismatch {
+                    check: "counts",
+                    want: json!(ledger),
+                    got: json!(names),
+                    rules: None,
+                    message: format!(
+                        "the report counted {calls} calls of {names:?}, which the program never made"
+                    ),
+                }));
+            }
         }
         for name in names {
             *observed.entry(name.to_string()).or_default() += calls;

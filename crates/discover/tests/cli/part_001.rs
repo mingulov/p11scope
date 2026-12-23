@@ -1,15 +1,24 @@
 
 const BIN: &str = env!("CARGO_BIN_EXE_p11scope-discover");
-const SOFTHSM: &str = "/usr/lib/softhsm/libsofthsm2.so";
+/// SoftHSM2 where this distribution puts it. A missing provider is a
+/// failure: these tests check nothing without it.
+fn softhsm() -> &'static str {
+    [
+        "/usr/lib/softhsm/libsofthsm2.so",
+        "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so",
+        "/usr/lib/aarch64-linux-gnu/softhsm/libsofthsm2.so",
+        "/usr/lib64/pkcs11/libsofthsm2.so",
+        "/usr/lib64/softhsm/libsofthsm2.so",
+    ]
+    .into_iter()
+    .find(|path| Path::new(path).exists())
+    .expect("SoftHSM2 is not installed at any known path")
+}
 
 #[test]
 fn manifest_json_on_stdout() {
-    if !Path::new(SOFTHSM).exists() {
-        eprintln!("SKIP: {SOFTHSM} not present");
-        return;
-    }
     let out = Command::new(BIN)
-        .args(["--module", SOFTHSM])
+        .args(["--module", softhsm()])
         .output()
         .unwrap();
     assert!(out.status.success());
@@ -35,7 +44,7 @@ fn version_prints_the_release_version_and_exits_zero() {
 #[test]
 fn version_takes_no_arguments() {
     let out = Command::new(BIN)
-        .args(["--version", "--module", SOFTHSM])
+        .args(["--version", "--module", softhsm()])
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
@@ -100,14 +109,10 @@ fn non_object_module_is_refused_before_dlopen() {
 
 #[test]
 fn o_writes_manifest_file() {
-    if !Path::new(SOFTHSM).exists() {
-        eprintln!("SKIP: {SOFTHSM} not present");
-        return;
-    }
     let tmpdir = env!("CARGO_TARGET_TMPDIR");
     let outfile = format!("{tmpdir}/manifest-test.json");
     let out = Command::new(BIN)
-        .args(["--module", SOFTHSM, "-o", &outfile])
+        .args(["--module", softhsm(), "-o", &outfile])
         .output()
         .unwrap();
     assert!(out.status.success());
@@ -140,12 +145,8 @@ fn control_fd_flag_is_gone() {
 
 #[test]
 fn o_write_failure_exits_1() {
-    if !Path::new(SOFTHSM).exists() {
-        eprintln!("SKIP: {SOFTHSM} not present");
-        return;
-    }
     let out = Command::new(BIN)
-        .args(["--module", SOFTHSM, "-o", "/nonexistent-dir/m.json"])
+        .args(["--module", softhsm(), "-o", "/nonexistent-dir/m.json"])
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
@@ -274,7 +275,7 @@ fn scratch_in(root: &Path, name: &str) -> std::path::PathBuf {
 
 fn discover_to(out: &Path) -> std::process::Output {
     Command::new(BIN)
-        .args(["--module", SOFTHSM, "-o"])
+        .args(["--module", softhsm(), "-o"])
         .arg(out)
         .output()
         .unwrap()
@@ -292,10 +293,6 @@ fn litter(dir: &Path) -> Vec<String> {
 /// not — and leaves it and its target exactly as they were.
 #[test]
 fn o_refuses_a_symlink_at_the_output_name() {
-    if !Path::new(SOFTHSM).exists() {
-        eprintln!("SKIP: {SOFTHSM} not present");
-        return;
-    }
     let dir = scratch("symlink");
     let target = dir.join("target.json");
     let dangling = dir.join("dangling.json");
@@ -326,10 +323,6 @@ fn o_refuses_a_symlink_at_the_output_name() {
 #[test]
 fn o_publishes_a_private_file_atomically() {
     use std::os::unix::fs::PermissionsExt as _;
-    if !Path::new(SOFTHSM).exists() {
-        eprintln!("SKIP: {SOFTHSM} not present");
-        return;
-    }
     let dir = scratch("private");
     let fresh = dir.join("fresh.json");
     let out = discover_to(&fresh);

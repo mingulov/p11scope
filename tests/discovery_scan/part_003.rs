@@ -798,11 +798,18 @@ fn an_unreadable_proc_mem_is_reported_as_unavailable_not_as_an_error() {
 #[test]
 fn softhsm_if_installed_is_discovered_without_false_positives() {
     let _guard = serial_guard();
-    let module = Path::new("/usr/lib/softhsm/libsofthsm2.so");
-    if !module.exists() {
-        eprintln!("SKIP: SoftHSM2 not installed");
-        return;
-    }
+    // A missing provider is a failure: the test checks nothing without it.
+    let module = [
+        "/usr/lib/softhsm/libsofthsm2.so",
+        "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so",
+        "/usr/lib/aarch64-linux-gnu/softhsm/libsofthsm2.so",
+        "/usr/lib64/pkcs11/libsofthsm2.so",
+        "/usr/lib64/softhsm/libsofthsm2.so",
+    ]
+    .into_iter()
+    .map(Path::new)
+    .find(|module| module.exists())
+    .expect("SoftHSM2 is not installed at any known path");
     load_and_populate(module);
     let ScanOutcome::Scanned { modules, .. } = scan_self(&[module.to_path_buf()]) else {
         panic!("scan must be available")

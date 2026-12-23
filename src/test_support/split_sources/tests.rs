@@ -185,7 +185,9 @@ fn real_tree_headers_are_declared() {
     // that its parent declares (vacuous before the first split;
     // guards every split after it).
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    for (file, parent) in scan::scan_dir_at(&root, "") {
+    let claimed = scan::scan_dir_at(&root, "");
+    assert!(!claimed.is_empty(), "the scan found no split children");
+    for (file, parent) in claimed {
         let text = read_file_at(&root, &parent);
         let ast = syn::parse_file(&text)
             .unwrap_or_else(|error| panic!("split_sources: cannot parse {parent}: {error}"));

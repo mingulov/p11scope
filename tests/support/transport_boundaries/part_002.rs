@@ -672,6 +672,7 @@
     #[test]
     fn real_journal_has_only_internal_corroboration_reads() {
         let facade = journal();
+        let mut allowed = 0;
         for file in module_files() {
             if NON_USERSPACE_MEMBERS.contains(&file.as_str()) {
                 continue;
@@ -679,7 +680,9 @@
             let uses = uses_private_record_fields(&file, &file_source(&file), &facade);
             let expected = file == NATIVE_PRODUCER_TEST_CHILD || file == ROOT_PROOF_TEST_CHILD;
             assert_eq!(uses, expected, "{file}");
+            allowed += usize::from(expected);
         }
+        assert_eq!(allowed, 2, "both allowlisted test children were scanned");
     }
 
     /// Source text for one guard path: the whole split closure. A

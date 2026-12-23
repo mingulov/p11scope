@@ -68,6 +68,11 @@ pub(crate) trait JointMachineIo {
     ) -> Result<Option<CollectedFinishQ>, SemanticRefusal> {
         Ok(None)
     }
+    /// Whether the next quantum follows skipped hooks, once for each skip:
+    /// the fault epoch that begins there.
+    fn reach_skipped_hooks(&mut self, _lane: &mut AttestedSemanticLane) -> Option<u64> {
+        None
+    }
     #[allow(dead_code)] // No terminal native-owner bridge is active yet.
     fn finish_discovery_domain(&self) -> Result<&DiscoveryDomain, SemanticRefusal> {
         Err(SemanticRefusal::Unavailable)

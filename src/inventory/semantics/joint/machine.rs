@@ -122,6 +122,9 @@ pub(crate) struct LiveJointMachine {
     births: RetainedJointBirths,
     /// Where the Idle absence scan stands.
     absence: AbsenceScan,
+    /// Hooks were skipped behind the last quantum: the next one stays empty
+    /// and ends every key history.
+    closing_histories: bool,
     /// The bounds on steps that make no progress.
     watch: ProgressWatch,
     /// The driver's outstanding commit request.

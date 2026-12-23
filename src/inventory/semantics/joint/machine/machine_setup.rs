@@ -19,6 +19,7 @@ impl LiveJointMachine {
             latch: Latch::default(),
             births: RetainedJointBirths::new(),
             absence: AbsenceScan::default(),
+            closing_histories: false,
             watch: ProgressWatch::default(),
             demand: CommitDemand::default(),
             finish: FinishCustody::default(),

@@ -220,6 +220,18 @@ impl super::super::Session {
             .flatten()
     }
 
+    /// Check the hooks now. Whether every call from before skipped hooks was
+    /// read, so that the next one has another past: true once for each skip.
+    pub(crate) fn events_reach_skip(&self) -> bool {
+        let reached = || {
+            let drain = self.events.get()?;
+            self.check_hooks()?;
+            let at = crate::events::event_drain_positions(drain).consumer;
+            self.instance.checked_events(|ring| ring.reach_skip(at))
+        };
+        reached().unwrap_or(false)
+    }
+
     pub(crate) fn events_skip_passed(&self) {
         self.instance.checked_events(|ring| ring.skip_passed());
     }

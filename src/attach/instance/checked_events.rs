@@ -13,6 +13,11 @@ pub(crate) struct CheckedEvents {
     /// Filled up to here at the last check that found nothing.
     clean_to: usize,
     skip: Option<Skip>,
+    /// End of the newest skip whose time the reader has entered: the ring
+    /// below it may still hold calls made around the skipped hooks.
+    lossy_to: usize,
+    /// The next read takes nothing, see `reach_skip`.
+    hold: bool,
 }
 
 /// Skipped hooks whose place in the ring the reader has not passed yet.
@@ -22,6 +27,8 @@ struct Skip {
     to: usize,
     /// No check has found the hooks clean again since.
     open: bool,
+    /// The reader was told that it stands there.
+    reached: bool,
 }
 
 impl CheckedEvents {
@@ -34,6 +41,7 @@ impl CheckedEvents {
                 from,
                 to: filled,
                 open: true,
+                reached: false,
             });
             return;
         }
@@ -50,12 +58,33 @@ impl CheckedEvents {
         self.skip.map(|skip| skip.from)
     }
 
+    /// Whether a reader standing at `consumer` has read everything from before
+    /// the skipped hooks: what it reads next has another past. True once, and
+    /// the next read then takes nothing, so that the reader can close the
+    /// time before the skip first.
+    pub(crate) fn reach_skip(&mut self, consumer: usize) -> bool {
+        let Some(skip) = self
+            .skip
+            .as_mut()
+            .filter(|skip| !skip.reached && consumer >= skip.from)
+        else {
+            return false;
+        };
+        skip.reached = true;
+        self.hold = true;
+        true
+    }
+
     /// How far a reader standing at `consumer` may read on: up to the skip,
     /// then through it, then up to the last clean check. Calls it still holds
     /// (`calls_from`, where they began) stay on their side of the skip.
-    pub(crate) fn read_to(&self, consumer: usize, calls_from: Option<usize>) -> usize {
+    pub(crate) fn read_to(&mut self, consumer: usize, calls_from: Option<usize>) -> usize {
+        if std::mem::take(&mut self.hold) {
+            return consumer;
+        }
         let from = calls_from.unwrap_or(consumer);
         let end = match self.skip {
+            _ if from < self.lossy_to => self.lossy_to,
             Some(skip) if from < skip.from => skip.from,
             Some(skip) if from < skip.to => skip.to,
             _ => self.clean_to,
@@ -65,7 +94,9 @@ impl CheckedEvents {
 
     /// The reader's calls are judged by the time after the skip now.
     pub(crate) fn skip_passed(&mut self) {
-        self.skip = None;
+        if let Some(skip) = self.skip.take() {
+            self.lossy_to = skip.to;
+        }
     }
 }
 
@@ -81,6 +112,10 @@ mod tests {
         ring.note_check(104, false);
         ring.note_check(200, false);
         assert_eq!(ring.skipped_from(), Some(80));
+        assert!(!ring.reach_skip(72));
+        assert!(ring.reach_skip(80));
+        assert!(!ring.reach_skip(80));
+        assert_eq!(ring.read_to(80, None), 80);
         assert_eq!(ring.read_to(0, None), 80);
         assert_eq!(ring.read_to(80, None), 104);
         assert_eq!(ring.read_to(104, None), 200);
@@ -88,7 +123,9 @@ mod tests {
         assert_eq!(ring.read_to(80, Some(0)), 80);
         ring.skip_passed();
         assert_eq!(ring.skipped_from(), None);
-        assert_eq!(ring.read_to(80, None), 200);
+        // The calls around the skip still stay apart from the later ones.
+        assert_eq!(ring.read_to(80, None), 104);
+        assert_eq!(ring.read_to(104, None), 200);
     }
 
     #[test]

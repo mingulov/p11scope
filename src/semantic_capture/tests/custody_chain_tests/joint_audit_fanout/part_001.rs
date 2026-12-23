@@ -230,6 +230,13 @@ impl HeldMachineIo<'_> {
         let script = &mut self.h0.0.borrow_mut().io.script;
         script.checked_events_end(self.drain, calls_from)
     }
+
+    /// As [`JointMachineIo::reach_skipped_hooks`] does for the Session.
+    fn reach_skip(&mut self) -> Option<u64> {
+        let script = &mut self.h0.0.borrow_mut().io.script;
+        let at = script.check_hooks(self.drain);
+        (script.hooks.ring.reach_skip(at)).then_some(script.last_health.fault)
+    }
 }
 
 /// An optional staged EVENTS drain behind `HeldMachineIo::stage_events`,

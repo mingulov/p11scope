@@ -121,6 +121,16 @@ impl SigningScene {
         }
     }
 
+    /// Signatures for each key, as the report would name it.
+    fn keys(&self) -> BTreeMap<(RegistryInstanceId, u64), u64> {
+        let registry = self.machine.scene.real.scene.coordinator.registry();
+        let mut keys = BTreeMap::new();
+        for (key, row) in registry.keyuse_for_test().aggregates() {
+            *keys.entry((key.instance, key.object)).or_default() += row.completed;
+        }
+        keys
+    }
+
     fn rows(&self) -> Vec<String> {
         let registry = self.machine.scene.real.scene.coordinator.registry();
         let rows = registry.gaps().iter();
@@ -203,5 +213,151 @@ fn a_skip_costs_only_the_calls_since_the_last_check() {
         let shed = scene.lost(1).shed;
         assert_eq!(fate, Fate { shed, ..kept }, "{:#?}", scene.rows());
         scene.assert_recovered();
+    }
+}
+
+#[test]
+fn calls_nobody_checked_are_lost_and_the_next_ones_count() {
+    for modules in [1, 2] {
+        let mut scene = SigningScene::settled(modules);
+        let fate = scene.course(|scene| {
+            scene.sign(8);
+            scene.skip(35);
+        });
+        assert_eq!(fate, scene.lost(8), "{:#?}", scene.rows());
+        scene.assert_recovered();
+    }
+}
+
+#[test]
+fn skips_in_every_pass_cost_the_calls_between_them() {
+    let mut scene = SigningScene::settled(2);
+    let fate = scene.course(|scene| {
+        for _ in 0..5 {
+            scene.sign(4);
+            scene.check();
+            scene.skip(1);
+            scene.publish();
+        }
+    });
+    // No scan ran between two skips, so nothing proves the later calls.
+    let kept = scene.all_of(4);
+    let shed = scene.lost(16).shed;
+    assert_eq!(fate, Fate { shed, ..kept }, "{:#?}", scene.rows());
+    scene.assert_recovered();
+}
+
+#[test]
+fn a_skip_during_the_scan_after_a_skip_costs_no_later_call() {
+    // The scan that follows the skip at once, or a later one: then the calls
+    // of that batch have a scan before them and a clean check behind them.
+    for at_once in [true, false] {
+        let mut scene = SigningScene::settled(2);
+        let fate = scene.course(|scene| {
+            scene.sign(4);
+            scene.skip(1);
+            scene.hooks(|hooks| hooks.in_next_scan = u64::from(at_once));
+        });
+        assert_eq!(fate, scene.lost(4), "{at_once}: {:#?}", scene.rows());
+        scene.hooks(|hooks| hooks.in_next_scan += u64::from(!at_once));
+        scene.assert_recovered();
+        scene.assert_recovered();
+    }
+}
+
+#[test]
+fn a_skip_after_the_calls_are_staged_costs_nothing() {
+    let mut scene = SigningScene::settled(2);
+    let fate = scene.course(|scene| {
+        scene.sign(8);
+        scene.machine.reach_phase("Staging");
+        scene.sign(8);
+        scene.check();
+        scene.skip(1);
+        scene.publish();
+    });
+    assert_eq!(fate, scene.all_of(16), "{:#?}", scene.rows());
+    scene.assert_recovered();
+}
+
+#[test]
+fn a_skip_before_the_first_seal_keeps_the_first_segment() {
+    let mut scene = SigningScene::new(2);
+    let fate = scene.course(|scene| {
+        scene.sign(8);
+        scene.machine.reach_phase("Staging");
+        scene.skip(1);
+        scene.publish();
+    });
+    assert_eq!(fate.signed, scene.all_of(8).signed, "{:#?}", scene.rows());
+    assert_eq!(fate.shed, 0);
+    scene.assert_recovered();
+}
+
+#[test]
+fn a_skip_before_the_first_scan_does_not_end_key_tracking() {
+    let mut scene = SigningScene::new(2);
+    let fate = scene.course(|scene| {
+        scene.sign(4);
+        scene.skip(2);
+    });
+    assert_eq!((fate.joined, fate.signed), (0, 0));
+    // The loss before the first seal ends the first key histories too: their
+    // calls count without a key, and the report names it.
+    let first = scene.batch();
+    let all = scene.all_of(5);
+    assert_eq!(first, Fate { signed: 0, ..all }, "{:#?}", scene.rows());
+    scene.assert_recovered();
+    let rows = scene.rows();
+    for caller in ["CallerId(0)", "CallerId(1)"] {
+        let named = |row: &String| row.contains(caller) && row.contains("history_loss");
+        assert!(rows.iter().any(named), "{rows:#?}");
+    }
+}
+
+/// The program replaced its key while hooks were skipped, and the new key has
+/// the handle of the old one. Later signatures must not go to the old key.
+#[test]
+fn signatures_after_a_skip_do_not_go_to_the_key_known_before() {
+    // The call that made the new key was read and lost, or never recorded.
+    for recorded in [true, false] {
+        let mut scene = SigningScene::settled(2);
+        let known = scene.keys();
+        let fate = scene.course(|scene| {
+            scene.sign(3);
+            scene.check();
+            if recorded {
+                scene.call("C_CreateObject");
+            }
+            scene.skip(2);
+        });
+        let shed = if recorded { 4 } else { 0 };
+        assert_eq!(fate, Fate { shed, ..scene.all_of(3) }, "{:#?}", scene.rows());
+        // Calls checked before the skip belong to the key known then.
+        let before_skip = scene.keys();
+        assert!(before_skip.keys().eq(known.keys()));
+
+        // The later ones are counted, for a key nothing is known about.
+        scene.assert_recovered();
+        let after = scene.keys();
+        for (key, signed) in &before_skip {
+            assert_eq!(after[key], *signed, "{recorded}: {:#?}", scene.rows());
+        }
+        assert_eq!(after.len(), 2 * known.len(), "{recorded}: {after:?}");
+        let rows = scene.rows();
+        assert!(rows.iter().any(|row| row.contains("history_loss")), "{rows:#?}");
+    }
+}
+
+#[test]
+fn signatures_go_to_the_known_key_when_nothing_was_skipped() {
+    let mut scene = SigningScene::settled(2);
+    let known = scene.keys();
+    scene.check();
+    scene.assert_recovered();
+    let after = scene.keys();
+    assert_eq!(after.len(), known.len());
+    for (key, signed) in &known {
+        assert_eq!(after[key], signed + 5);
     }
 }

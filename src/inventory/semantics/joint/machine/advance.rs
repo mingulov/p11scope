@@ -193,6 +193,13 @@ impl LiveJointMachine {
                     return (Phase::Voiding, Ok(Step::Continue));
                 }
                 if self.producers.journal_linked() {
+                    // Key histories end where hooks were skipped, also when
+                    // no call was lost there.
+                    if let Some(epoch) = io.reach_skipped_hooks(lane) {
+                        let adapter = coordinator.joint_capture_mut().adapter_mut();
+                        adapter.break_at_fault_move(epoch);
+                        self.closing_histories = true;
+                    }
                     // The void runs sliced through resumable phases:
                     // the start only begins it, and sweep or recovery
                     // slices run in Phase::Voiding (progressing, not
@@ -428,6 +435,12 @@ impl LiveJointMachine {
                 (Phase::Idle, Ok(Step::Continue))
             }
             Phase::Collecting(mut original) => {
+                // An empty quantum of its own ends the histories, so that the
+                // first calls behind the skip begin new ones.
+                if std::mem::take(&mut self.closing_histories) && original.attempted == 0 {
+                    budget.spend(1);
+                    return (Phase::Binding(original), Ok(Step::Continue));
+                }
                 // The H0 leaf accepts at most MAX_PENDING ordinary records.
                 // Total wire capacity and actual ordinary/H0 room are
                 // independent. BEGIN-only prefixes may cross wire1024.

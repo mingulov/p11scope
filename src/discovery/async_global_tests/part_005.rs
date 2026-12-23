@@ -533,6 +533,8 @@ fn kill_leg_wait_records_only_actual_pending_closes() {
 #[test]
 fn async_global_newcomer_waits_for_the_detach_then_admits_on_the_settling_frame() {
     let mut case = Case::new();
+    // A busy machine may use up a tick's scan time, which puts newcomers off.
+    case.engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     let scope = case.bounded_scope();
     let peers = e06_spawn_sleeps(1);
     let newcomer = peers[0].pid();

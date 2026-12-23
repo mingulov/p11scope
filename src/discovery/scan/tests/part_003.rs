@@ -6,30 +6,27 @@
 /// every-failing-half rule clears.
 #[test]
 fn maps_entry_ceiling_with_a_starved_generation_proof_still_drops_modules() {
-    // Measure this shape's pre-generation work: the entry ceiling
-    // fails maps B before any validation spend, so a healthy-budget
-    // run of the same shape ends exactly where the proof's spend
-    // must trip.
+    // The entry ceiling alone clears and sets no stop.
     let mut control = BracketFixture::new(8, true);
     control
         .maps_b
         .push_str(&"d000-e000 r--p 0 0:0 0\n".repeat(MAX_MAP_ENTRIES + 1));
-    let mut measured = CaptureWorkBudget::default();
-    let control_outcome = control.run(&mut measured).unwrap();
+    let mut unstopped = CaptureWorkBudget::default();
+    let control_outcome = control.run(&mut unstopped).unwrap();
     assert!(
         control_outcome.modules().is_empty(),
         "the entry ceiling alone clears: {control_outcome:?}"
     );
     assert_eq!(
-        measured.stopped_reason(),
+        unstopped.stopped_reason(),
         None,
         "the maps entry ceiling sets no stop: {control_outcome:?}"
     );
     let mut f = BracketFixture::new(8, true);
     f.maps_b
         .push_str(&"d000-e000 r--p 0 0:0 0\n".repeat(MAX_MAP_ENTRIES + 1));
-    f.final_generation_spend = 1;
-    let mut budget = CaptureWorkBudget::with_work_ceiling(measured.work_units_count());
+    f.final_generation_spend = u64::MAX;
+    let mut budget = CaptureWorkBudget::default();
     let outcome = f.run(&mut budget).unwrap();
     assert_eq!(
         budget.stopped_reason(),
@@ -374,7 +371,9 @@ fn work_starved_bracket_drops_both_modules_with_named_rows() {
     let hints = f.provider_paths();
     let changed_path = hints[0].display().to_string();
     let kept_path = hints[1].display().to_string();
-    let mut budget = CaptureWorkBudget::with_work_ceiling(measured.work_units_count() - 1);
+    let before_b = control.before_b.expect("maps B was opened").1;
+    f.work_from_b = Some(measured.work_units_count() - before_b - 1);
+    let mut budget = CaptureWorkBudget::default();
     let outcome = f.run_with_hints(&hints, &mut budget).unwrap();
     assert_eq!(budget.stopped_reason(), Some(WORK_CEILING_REASON));
     assert!(
@@ -420,8 +419,7 @@ fn generation_stop_after_a_passed_check_still_drops_a_proven_changed_module() {
         if changed {
             control.maps_b = control.maps_b.replace("4000-6000", "4000-4810");
         }
-        let mut measured = CaptureWorkBudget::default();
-        let control_outcome = control.run(&mut measured).unwrap();
+        let control_outcome = control.run(&mut CaptureWorkBudget::default()).unwrap();
         let control_path = control.path.display().to_string();
         if changed {
             assert!(
@@ -434,15 +432,15 @@ fn generation_stop_after_a_passed_check_still_drops_a_proven_changed_module() {
         } else {
             assert_eq!(control_outcome.modules().len(), 1);
         }
-        // The hook's single unit is exactly over the healthy total, so
-        // every validation passes and only the generation proof starves.
+        // Every validation passes; the generation proof alone asks for
+        // more work than is allowed.
         let mut f = BracketFixture::new(8, true);
         if changed {
             f.maps_b = f.maps_b.replace("4000-6000", "4000-4810");
         }
         let path = f.path.display().to_string();
-        f.final_generation_spend = 1;
-        let mut budget = CaptureWorkBudget::with_work_ceiling(measured.work_units_count());
+        f.final_generation_spend = u64::MAX;
+        let mut budget = CaptureWorkBudget::default();
         let outcome = f.run(&mut budget).unwrap();
         assert_eq!(budget.stopped_reason(), Some(WORK_CEILING_REASON));
         assert!(

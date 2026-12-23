@@ -157,6 +157,7 @@ impl BracketFixture {
             expire_at_b: false,
             fail_clock_at_b: false,
             final_generation_spend: 0,
+            work_from_b: None,
             mapped: None,
             exe_override: None,
             hole: None,
@@ -556,12 +557,8 @@ fn p2_bracket_b_consumes_work_allowance() {
         1
     );
     let mut f = BracketFixture::new(8, true);
-    let mut budget = CaptureWorkBudget::with_work_ceiling(
-        control
-            .before_b
-            .map_or(measured.work_units_count(), |b| b.1)
-            + 1,
-    );
+    f.work_from_b = Some(1);
+    let mut budget = CaptureWorkBudget::default();
     // A work-starved bracket over a live view drops the decoded
     // module with the failure named: its pins cannot succeed, so the
     // bracket clears instead of publishing.

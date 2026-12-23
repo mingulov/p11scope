@@ -597,6 +597,9 @@ struct BracketFixture {
     /// generation (0 spends nothing, like before): production proves
     /// the filesystem there, which spends budget work.
     final_generation_spend: u64,
+    /// The work allowed from maps B on. What the scan spends before depends
+    /// on the machine's mount table, which can change between two scans.
+    work_from_b: Option<u64>,
     /// Scripted `vm_file` identities (held fd, every target range); `None`
     /// reads the real ones.
     mapped: Option<(
@@ -656,6 +659,9 @@ impl ScanIo for BracketFixture {
         self.maps_reads += 1;
         if self.maps_reads == 2 {
             self.before_b = Some((budget.attempted_io_bytes(), budget.work_units_count()));
+            if let Some(units) = self.work_from_b {
+                budget.set_work_ceiling_for_test(budget.work_units_count() + units);
+            }
         }
         self.log
             .borrow_mut()

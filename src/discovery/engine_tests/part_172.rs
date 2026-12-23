@@ -135,9 +135,12 @@ fn a_report_is_not_put_off_by_the_hook_of_a_process_that_just_ended() {
             assert!(engine.publish.plan.is_active(owned), "a tick removes this hook, not a report");
             assert_eq!(engine.publish.plan.slots[owned as usize], hook_before, "{what}");
             assert!(!session.replaced_slot_indices.concat().contains(&owned), "{what}");
-            let withheld = "a declined view's fresh attach targets were withheld";
+            let missing = [
+                "a declined view's fresh attach targets were withheld",
+                "an exact retained or newly opened process generation changed during inventory",
+            ];
             let rows = &engine.publish.counters.object_skips;
-            assert!(!rows.iter().any(|row| row.reason.starts_with(withheld)), "{what}: none is missing");
+            assert!(!rows.iter().any(|row| missing.iter().any(|text| row.reason.starts_with(text))), "{what}: none is missing");
             session.global_retirement = None;
             u07_tick(&mut engine, &mut session, &mut true);
             u07_tick(&mut engine, &mut session, &mut true);

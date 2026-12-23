@@ -236,11 +236,7 @@ impl Engine {
                 rows.all(|module| module.scanned.view != *view)
             })
             .collect();
-        let targets =
-            |candidate: &LiveCandidate| candidate.delta.new.len() + candidate.delta.replace.len();
-        let before = targets(candidate);
-        self.withhold_declined_retry_targets(candidate, &left);
-        if targets(candidate) < before {
+        if self.withhold_declined_retry_targets(candidate, &left) {
             self.mark_live_loss(
                 "live inventory generation",
                 "an exact retained or newly opened process generation changed during inventory preflight",

@@ -453,6 +453,7 @@ impl Engine {
             self.renew_pass_allowance();
             self.begin_teardown_pass();
             self.loader.look_turn = LookTurn::Last;
+            additions_allowed = true;
             let (looked, out_of_time) = self.with_live_frame(|engine| {
                 let looked = engine
                     .service_loader_arm_scans(
@@ -466,7 +467,10 @@ impl Engine {
                 Ok((looked, engine.frame_work_exhausted()))
             })?;
             changed |= looked.changed();
-            let cut = out_of_time || self.budget.waits_for_next_pass();
+            let cut = out_of_time
+                || self.budget.waits_for_next_pass()
+                || self.retire.barrier_pending()
+                || matches!(looked, DiscoveryRecordOutcome::LoaderScanCut { .. });
             if !cut && self.loader.due_arm_scans().len() >= owed {
                 break;
             }

@@ -288,8 +288,7 @@ impl Engine {
             {
                 // Whatever cut it stops the rest as well.
                 changed |= cut_changed;
-                complete = false;
-                break;
+                return Ok(DiscoveryRecordOutcome::LoaderScanCut { changed });
             }
             self.loader.look_shortage = None;
             // Applied: only now is the look no longer owed.

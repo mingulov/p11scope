@@ -565,9 +565,10 @@ fn a_look_owed_at_the_end_is_made_after_a_busy_last_frame() {
     enum Busy {
         UsedUp,
         CutOnce,
+        RefusedOnce,
         Removal,
     }
-    for busy in [Busy::UsedUp, Busy::CutOnce, Busy::Removal] {
+    for busy in [Busy::UsedUp, Busy::CutOnce, Busy::RefusedOnce, Busy::Removal] {
         let (mut fixture, mut engine, mut session, key) = loader_arm_catchup_route();
         let (library, map) = map_an_unseen_provider(&mut fixture, &mut engine);
         let _pipes = map();
@@ -581,6 +582,7 @@ fn a_look_owed_at_the_end_is_made_after_a_busy_last_frame() {
                     engine.budget.charge(u64::MAX);
                 }));
             }
+            Busy::RefusedOnce => session.refuse_preflights([true]),
             Busy::Removal => {
                 let slots = engine.publish.plan.slots.clone();
                 let retirement = crate::attach::RetirementFixture::new(

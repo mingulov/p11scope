@@ -369,13 +369,15 @@ impl Engine {
     /// a non-declined view whose table or own report contains the exact
     /// endpoint, a getter that a scan asked a counting hook for, or
     /// no scanned provider at all (manifest-only) — is untouched.
+    ///
+    /// Returns whether a hook is missing now.
     pub(in crate::discovery::engine) fn withhold_declined_retry_targets(
         &mut self,
         candidate: &mut LiveCandidate,
         declined: &BTreeSet<ProcessViewId>,
-    ) {
+    ) -> bool {
         if declined.is_empty() {
-            return;
+            return false;
         }
         let mut exact_providers: BTreeMap<(PinnedObjectId, u64), BTreeSet<ProcessViewId>> =
             BTreeMap::new();
@@ -415,7 +417,7 @@ impl Engine {
             .map(|slot| slot.index)
             .collect();
         if withheld.is_empty() {
-            return;
+            return false;
         }
         // No removal starts here: it would put off the plan of a living process.
         // The tick that retires the declined view takes its hooks off.
@@ -440,6 +442,7 @@ impl Engine {
                 "a declined view's fresh attach targets were withheld for a proven generation",
             );
         }
+        !withheld.is_empty()
     }
 
     /// Takes the named slots out of what the candidate attaches. One that was

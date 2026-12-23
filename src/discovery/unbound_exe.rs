@@ -227,7 +227,7 @@ fn change_time(dir: &Path) -> Option<SystemTime> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => SystemTime::UNIX_EPOCH,
         Err(_) => return None,
     };
-    (changed.elapsed().ok()? > Duration::from_secs(2)).then_some(changed)
+    (crate::clock::system_elapsed(&changed).ok()? > Duration::from_secs(2)).then_some(changed)
 }
 
 /// Whether the directory is on overlayfs; an unreadable type counts as yes.

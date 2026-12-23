@@ -355,6 +355,7 @@ pub(crate) struct DoctorProgress {
 
 impl DoctorProgress {
     /// The live decision: interactive stderr, unless `--quiet` silenced it.
+    #[allow(clippy::disallowed_methods)] // Asks whether it is a terminal; writes nothing.
     pub(crate) fn for_stderr() -> Self {
         use std::io::IsTerminal as _;
         Self::for_state(

@@ -213,6 +213,7 @@ pub(crate) fn watched_null_sink(
 /// Best-effort diagnostics: use existing descriptor-safe transports and
 /// immediate nonblocking writes. A full pipe/socket must not delay cleanup.
 /// Callers must not treat a missing diagnostic as a successful measurement.
+#[allow(clippy::disallowed_methods)] // The stderr transport itself.
 pub(crate) fn try_stderr_line(line: &str) -> io::Result<SinkDrops> {
     try_diagnostic_line_on_fd(std::io::stderr().as_raw_fd(), line)
 }
@@ -224,6 +225,7 @@ pub(crate) fn try_stderr_line(line: &str) -> io::Result<SinkDrops> {
 /// diagnostic, never reintroduce a blocking write.
 /// The F3 shape test pins the macro on this helper.
 #[allow(dead_code)]
+#[allow(clippy::disallowed_methods)] // The stderr transport itself.
 pub(crate) fn try_stderr_text(text: &str) -> io::Result<SinkDrops> {
     try_diagnostic_bytes_on_fd(std::io::stderr().as_raw_fd(), text.as_bytes())
 }
@@ -279,6 +281,7 @@ fn try_diagnostic_bytes_with_reopen(
 /// [`QuietCleanupWriter`], which holds at most one line to judge it
 /// whole); `-v` and `P11SCOPE_CAPTURE_DIAGNOSTICS=1` bypass the
 /// filter.
+#[allow(clippy::disallowed_methods)] // The stderr transport itself.
 pub(crate) fn bounded_stderr_writer() -> Box<dyn Write> {
     let writer = bounded_writer_on_fd(std::io::stderr().as_raw_fd());
     if crate::run::capture_diagnostics_on() {

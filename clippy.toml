@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#
+# Runtime jobs with one owner each. (stdout is not listed: it is the report's
+# own channel, written by each report writer; print!/println! are refused.) The shipped app (src/lib.rs, src/main.rs)
+# denies these lints outside `cfg(test)`; only the owner file carries the allow.
+# Cargo.toml allows them for every other target of the package, and
+# crates/clippy.toml keeps the list away from the member crates.
+
+disallowed-methods = [
+    { path = "std::time::Instant::now", reason = "owner: src/clock.rs (clock::now)" },
+    { path = "std::time::Instant::elapsed", reason = "owner: src/clock.rs (clock::elapsed)" },
+    { path = "std::time::SystemTime::now", reason = "owner: src/clock.rs (clock::system_now)" },
+    { path = "std::time::SystemTime::elapsed", reason = "owner: src/clock.rs" },
+    { path = "libc::clock_gettime", reason = "owner: src/clock.rs" },
+    { path = "std::thread::sleep", reason = "owner: src/clock.rs (clock::sleep)" },
+    { path = "libc::nanosleep", reason = "owner: src/clock.rs (clock::sleep)" },
+    { path = "libc::clock_nanosleep", reason = "owner: src/clock.rs (clock::sleep)" },
+    { path = "libc::usleep", reason = "owner: src/clock.rs (clock::sleep)" },
+    { path = "libc::sleep", reason = "owner: src/clock.rs (clock::sleep)" },
+    { path = "std::thread::spawn", reason = "owner: src/threads.rs (threads::spawn)" },
+    { path = "std::thread::scope", reason = "owner: src/threads.rs (threads::scope)" },
+    { path = "std::thread::Builder::new", reason = "owner: src/threads.rs (threads::builder)" },
+    { path = "std::process::Command::new", reason = "owner: src/process/child.rs (child::command)" },
+    { path = "std::process::exit", reason = "owner: src/process/child.rs (child::exit)" },
+    { path = "libc::fork", reason = "owner: src/process/child.rs (child::fork)" },
+    { path = "libc::vfork", reason = "owner: src/process/child.rs" },
+    { path = "libc::kill", reason = "owner: src/process/child.rs (child::kill)" },
+    { path = "libc::waitpid", reason = "owner: src/process/child.rs (child::waitpid)" },
+    { path = "libc::waitid", reason = "owner: src/process/child.rs" },
+    { path = "libc::wait4", reason = "owner: src/process/child.rs" },
+    { path = "libc::_exit", reason = "owner: src/process/child.rs (child::exit_child)" },
+    { path = "libc::clone", reason = "owner: src/process/child.rs" },
+    { path = "libc::execv", reason = "owner: src/process/child.rs" },
+    { path = "libc::execve", reason = "owner: src/process/child.rs" },
+    { path = "libc::execvp", reason = "owner: src/process/child.rs" },
+    { path = "std::env::var", reason = "owner: src/env_switches.rs (env_switches::var)" },
+    { path = "std::env::var_os", reason = "owner: src/env_switches.rs (env_switches::var_os)" },
+    { path = "std::env::vars", reason = "owner: src/env_switches.rs" },
+    { path = "std::env::vars_os", reason = "owner: src/env_switches.rs (env_switches::vars_os)" },
+    { path = "std::env::set_var", reason = "owner: src/env_switches.rs" },
+    { path = "std::env::remove_var", reason = "owner: src/env_switches.rs" },
+    { path = "std::io::stderr", reason = "owner: src/sink.rs; diagnostics go through eprintln! or run/diagnostics.rs" },
+]
+
+disallowed-macros = [
+    { path = "std::println", reason = "report output goes through its writer, not println!" },
+    { path = "std::print", reason = "report output goes through its writer, not print!" },
+    { path = "std::eprintln", reason = "use the crate's own eprintln!, which never panics or blocks (src/lib.rs, src/sink.rs)" },
+    { path = "std::eprint", reason = "use the crate's own eprint! (src/lib.rs, src/sink.rs)" },
+    { path = "std::dbg", reason = "no debug output in the shipped app" },
+]

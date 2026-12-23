@@ -47,8 +47,8 @@ pub(crate) mod substage {
         }
         TOTALS.with(|totals| {
             let mut values = totals.get();
-            values[bucket] = values[bucket]
-                .saturating_add(u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX));
+            let spent = u64::try_from(crate::clock::elapsed(&start).as_nanos()).unwrap_or(u64::MAX);
+            values[bucket] = values[bucket].saturating_add(spent);
             totals.set(values);
         });
     }

@@ -5,6 +5,7 @@
 //! The wrappers return the raw libc value, so `errno` is still the call's own
 //! when the caller reads it.
 
+#![allow(clippy::disallowed_methods)] // The owner.
 #![allow(dead_code)] // Callers move here cell by cell.
 
 use std::ffi::OsStr;
@@ -45,6 +46,20 @@ pub(crate) unsafe fn waitpid(
     unsafe { libc::waitpid(pid, status, options) }
 }
 
+/// # Safety
+///
+/// `info` is valid for a write.
+#[inline]
+pub(crate) unsafe fn waitid(
+    idtype: libc::idtype_t,
+    id: libc::id_t,
+    info: *mut libc::siginfo_t,
+    options: libc::c_int,
+) -> libc::c_int {
+    // SAFETY: the caller's `info` contract.
+    unsafe { libc::waitid(idtype, id, info, options) }
+}
+
 /// Ends a forked child at once: no destructors, no `atexit`, no flushing.
 #[inline]
 pub(crate) fn exit_child(code: libc::c_int) -> ! {
@@ -53,6 +68,7 @@ pub(crate) fn exit_child(code: libc::c_int) -> ! {
 }
 
 /// Ends this process without running destructors.
+#[allow(dead_code)] // No library caller today; `main.rs` exits for itself.
 #[inline]
 pub(crate) fn exit(code: i32) -> ! {
     std::process::exit(code)
@@ -70,9 +86,9 @@ pub(crate) fn poll_until<T>(
         if let Some(answer) = step() {
             return Some(answer);
         }
-        if Instant::now() >= deadline {
+        if crate::clock::now() >= deadline {
             return None;
         }
-        std::thread::sleep(interval);
+        crate::clock::sleep(interval);
     }
 }

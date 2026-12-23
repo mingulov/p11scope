@@ -6,6 +6,8 @@
 //! `profile`, `trace`, and `run` share exactly one profile loop and one trace
 //! loop, and so integration tests can exercise them directly.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods, clippy::disallowed_macros))]
+
 use std::io::Write as _;
 
 use anyhow::{Context as _, Result};
@@ -15,6 +17,8 @@ use p11scope::{
     failure_exit_code, inspect, inventory, inventory_cbom, inventory_diff, pidns, run_owned,
 };
 
+// The binary's own exit status; the child owner is private to the library.
+#[allow(clippy::disallowed_methods)]
 fn main() {
     // Glibc arena cap before anything can spawn a thread (quiet-host
     // legs: unbounded arenas grew RSS +2.6 MiB/h with every counted

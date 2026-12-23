@@ -15,6 +15,12 @@ publish = false
 name = "p11scope"
 path = "src/lib.rs"
 
+# The runtime-owner bans (clippy.toml) are denied by the shipped crate roots
+# only; tests, examples and build.rs may call these directly.
+[lints.clippy]
+disallowed_macros = "allow"
+disallowed_methods = "allow"
+
 [features]
 default = ["wide-detailed-2112"]
 unsafe-unvalidated-metadata = []

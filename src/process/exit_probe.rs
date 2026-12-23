@@ -164,7 +164,7 @@ pub(crate) fn process_proven_exited(pid: u32) -> bool {
     if target <= 0 {
         return false;
     }
-    if unsafe { libc::kill(target, 0) } == 0 {
+    if crate::process::child::kill(target, 0) == 0 {
         return false;
     }
     std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)

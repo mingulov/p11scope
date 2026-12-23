@@ -66,8 +66,7 @@ pub(super) fn overlay_devices(mountinfo: &[u8]) -> BTreeSet<u64> {
 /// Sends `SIGCONT` to a process number (no pidfd could be opened).
 pub(super) fn signal_by_number(tgid: u32) -> std::io::Result<()> {
     let pid = i32::try_from(tgid).map_err(|_| std::io::Error::from_raw_os_error(libc::ESRCH))?;
-    // SAFETY: `kill` takes a process number and a signal only.
-    if unsafe { libc::kill(pid, libc::SIGCONT) } != 0 {
+    if crate::process::child::kill(pid, libc::SIGCONT) != 0 {
         return Err(std::io::Error::last_os_error());
     }
     Ok(())

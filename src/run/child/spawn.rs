@@ -98,7 +98,7 @@ impl OwnedChild {
 
         // SAFETY: all allocations and C strings were prepared above. The child
         // executes only async-signal-safe syscalls before exec/_exit.
-        let pid = unsafe { libc::fork() };
+        let pid = unsafe { crate::process::child::fork() };
         if pid < 0 {
             return Err(io::Error::last_os_error());
         }
@@ -179,6 +179,8 @@ impl OwnedChild {
                         break;
                     }
                     if read == 0 {
+                        // Forked child before exec: raw async-signal-safe calls only.
+                        #[allow(clippy::disallowed_methods)]
                         libc::_exit(127);
                     }
                     let errno = last_errno();
@@ -193,8 +195,12 @@ impl OwnedChild {
                     if let Some(errno) = launch_path_check(script_path, *opened) {
                         child_exec_failure_errno(exec_writer.as_raw_fd(), errno);
                     }
+                    // Forked child before exec: raw async-signal-safe calls only.
+                    #[allow(clippy::disallowed_methods)]
                     libc::execve(script_path.as_ptr(), argv.as_ptr(), envp.as_ptr());
                 } else {
+                    // Forked child before exec: raw async-signal-safe calls only.
+                    #[allow(clippy::disallowed_methods)]
                     libc::execve(launch_proc_path.as_ptr(), argv.as_ptr(), envp.as_ptr());
                 }
                 child_exec_failure_errno(exec_writer.as_raw_fd(), last_errno());

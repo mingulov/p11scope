@@ -2,9 +2,39 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! The one place that reads the kernel clocks and sleeps.
 
+#![allow(clippy::disallowed_methods)] // The owner.
 #![allow(dead_code)] // Callers move here cell by cell.
 
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, SystemTimeError};
+
+/// The monotonic clock, as a point to measure from.
+#[inline]
+pub(crate) fn now() -> Instant {
+    Instant::now()
+}
+
+/// The time on the monotonic clock since `since`.
+#[inline]
+pub(crate) fn elapsed(since: &Instant) -> Duration {
+    since.elapsed()
+}
+
+/// The wall clock.
+#[inline]
+pub(crate) fn system_now() -> SystemTime {
+    SystemTime::now()
+}
+
+/// The wall-clock time since `since`; an error when `since` is later.
+#[inline]
+pub(crate) fn system_elapsed(since: &SystemTime) -> Result<Duration, SystemTimeError> {
+    since.elapsed()
+}
+
+/// `CLOCK_THREAD_CPUTIME_ID`: the CPU time the calling thread has used.
+pub(crate) fn thread_cpu() -> Option<Duration> {
+    read_ns(libc::CLOCK_THREAD_CPUTIME_ID).map(Duration::from_nanos)
+}
 
 /// `CLOCK_MONOTONIC` in nanoseconds; `None` exactly when the read fails.
 pub(crate) fn monotonic_ns() -> Option<u64> {

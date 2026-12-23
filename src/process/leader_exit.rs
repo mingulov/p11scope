@@ -83,16 +83,7 @@ impl Clock {
 
     fn thread_cpu(&self) -> Option<Duration> {
         match self {
-            Self::Os => {
-                let mut at = libc::timespec {
-                    tv_sec: 0,
-                    tv_nsec: 0,
-                };
-                // SAFETY: an owned, writable timespec.
-                let read =
-                    unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut at) } == 0;
-                read.then(|| Duration::new(at.tv_sec as u64, at.tv_nsec as u32))
-            }
+            Self::Os => crate::clock::thread_cpu(),
             #[cfg(test)]
             Self::Scripted(at) => Some(at.get().1),
         }

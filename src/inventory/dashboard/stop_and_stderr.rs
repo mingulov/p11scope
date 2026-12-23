@@ -89,7 +89,11 @@ impl StopFlag {
                 if detach_on_stop_signal(&count, &phase) {
                     // SAFETY: `_exit` is async-signal-safe and never
                     // returns; the handler holds no locks or state.
-                    unsafe { libc::_exit(128 + signal) };
+                    // Signal handler: the raw async-signal-safe call.
+                    #[allow(clippy::disallowed_methods)]
+                    unsafe {
+                        libc::_exit(128 + signal)
+                    };
                 }
             })?;
             hooks.push(id);

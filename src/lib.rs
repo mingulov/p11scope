@@ -2,6 +2,8 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! p11scope — non-interposing PKCS#11 observer (eBPF uprobes).
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods, clippy::disallowed_macros))]
+
 /// Crate-wide, non-panicking `eprintln!`/`eprint!` (HIGH-4). The Rust
 /// runtime ignores SIGPIPE, so std's macros panic on EPIPE, and stderr is
 /// commonly a pipe whose reader can die first (`2>&1 | tee cap.log`, then
@@ -270,4 +272,6 @@ mod s1_tests;
 mod s2s3_tests;
 #[cfg(test)]
 pub(crate) mod test_alloc;
+// Fixture code; other crates compile some of these files by path.
+#[allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 pub mod test_support;

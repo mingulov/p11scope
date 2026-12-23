@@ -328,7 +328,7 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
     let frame = render::live_scoped_with_caller_and_internal(
         reports,
         &ev,
-        context.wall_start.elapsed().unwrap_or(Duration::ZERO),
+        crate::clock::system_elapsed(&context.wall_start).unwrap_or(Duration::ZERO),
         &facts.heading(),
         mode,
         context.policy,

@@ -590,7 +590,7 @@ impl OwnedChild {
         // SAFETY: P_PIDFD identifies the retained original child descriptor;
         // WNOHANG makes this an exact nonblocking reap attempt.
         if unsafe {
-            libc::waitid(
+            crate::process::child::waitid(
                 libc::P_PIDFD,
                 pidfd.as_raw_fd() as libc::id_t,
                 &mut info,
@@ -719,6 +719,8 @@ pub(super) unsafe fn child_exec_failure_errno(fd: i32, errno: i32) -> ! {
             }
             break;
         }
+        // A forked child before exec: only raw async-signal-safe calls here.
+        #[allow(clippy::disallowed_methods)]
         libc::_exit(127);
     }
 }
@@ -726,17 +728,16 @@ pub(super) unsafe fn child_exec_failure_errno(fd: i32, errno: i32) -> ! {
 pub(super) fn kill_and_reap_fork_child(pid: u32) -> io::Result<()> {
     // The exact fork child is still unreaped, so its numeric PID cannot have
     // been reused. This is intentionally not a general signal fallback.
-    unsafe {
-        libc::kill(pid as libc::pid_t, libc::SIGKILL);
-    }
+    crate::process::child::kill(pid as libc::pid_t, libc::SIGKILL);
     reap_fork_child(pid, Instant::now() + FINAL_KILL_GRACE)
 }
 
 pub(super) fn reap_fork_child(pid: u32, deadline: Instant) -> io::Result<()> {
     crate::process::child::poll_until(deadline, Duration::from_millis(1), || {
         // SAFETY: this process is the parent of the exact unreaped fork child.
-        let waited =
-            unsafe { libc::waitpid(pid as libc::pid_t, std::ptr::null_mut(), libc::WNOHANG) };
+        let waited = unsafe {
+            crate::process::child::waitpid(pid as libc::pid_t, std::ptr::null_mut(), libc::WNOHANG)
+        };
         if waited == pid as libc::pid_t {
             return Some(Ok(()));
         }
@@ -759,7 +760,7 @@ pub(super) fn reap_fork_child(pid: u32, deadline: Instant) -> io::Result<()> {
 pub(super) fn signal_group(pid: u32, signal: i32) -> io::Result<()> {
     // SAFETY: the child called setsid before its barrier, so -pid selects only
     // the process group owned by this child lifecycle.
-    if unsafe { libc::kill(-(pid as libc::pid_t), signal) } == 0 {
+    if crate::process::child::kill(-(pid as libc::pid_t), signal) == 0 {
         Ok(())
     } else {
         Err(io::Error::last_os_error())

@@ -237,10 +237,7 @@ impl CaptureInputs {
     /// were joined before ([`Self::absorb_learned_pins`]).
     pub(in crate::discovery::engine) fn stage_learned(&mut self, input: PrearmPinnedInput) {
         if let Some(staged) = self.prearm_input.as_mut() {
-            staged.inputs.push(PrearmPinnedInput {
-                learned: true,
-                ..input
-            });
+            staged.inputs.push(input);
         }
     }
 

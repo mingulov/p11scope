@@ -525,7 +525,6 @@ pub(super) fn lower_scanned_with(
         key: scanned.key,
         path: &scanned.path,
         module_named: module.scanned.module_hint.is_some(),
-        learned: false,
         source: "scan",
         tables,
         interfaces: scanned.interfaces.len(),

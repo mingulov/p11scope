@@ -303,7 +303,6 @@ pub(super) fn lower_manifest<'m>(
             key,
             path: &m.module_path,
             module_named: false,
-            learned: false,
             source: "manifest",
             tables,
             interfaces: m
@@ -322,9 +321,8 @@ pub(super) fn lower_manifest<'m>(
 }
 
 /// Lowers one resolved `--prearm-module` piece (packet 6.13, R2-D1-1/2).
-/// Its targets are admitted like a manifest piece's (`scan_evidence: None`:
-/// whole under the unchanged caps; a learned file is still classed by its
-/// scan evidence, see [`admission_class`]), but with no tables, no interfaces and
+/// Operator-side like a manifest piece (`scan_evidence: None`: admitted
+/// whole under the unchanged caps), but with no tables, no interfaces and
 /// no surfaces — a pre-arm input proves offsets, never tables. Targets
 /// carry file-derived names, so they read operator-side like manifest
 /// names; file selection is not attestation, so they stay count-only
@@ -367,7 +365,6 @@ pub(super) fn lower_prearm(piece: &PrearmPlanPiece) -> Discovered<'_> {
         key: piece.key,
         path: &piece.path,
         module_named: false,
-        learned: piece.learned,
         source: "prearm",
         tables: Vec::new(),
         interfaces: 0,

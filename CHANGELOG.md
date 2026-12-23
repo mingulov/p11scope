@@ -55,8 +55,6 @@ versioned separately and are opaque, exact dispatch keys.
   the `inventory` family. Inventory key operations also fold
   same-object nesting, counting once at the outer entry, but the
   inventory family has no separate internal-call count to label.
-- With a forwarding proxy such as p11-kit, `run` no longer adds the
-  proxy's own calls to the total a second time; they are shown apart.
 - A key's history no longer reads as complete after calls were dropped.
 
 #### Missing calls

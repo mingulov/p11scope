@@ -249,14 +249,10 @@ pub(super) fn merge(
             None => true,
             Some(first) => first.contains(&object),
         } && first_plan_had_provider;
-        // Named or learned exception: any scan piece of this object matched an
-        // operator-named `--module` input at scan time, or the capture
-        // learned the file from its own command. Either way the tables are
-        // already handed out when the probes go in. Generic object identity
-        // only — no provider names, offsets or symbols.
-        let closure_named = group
-            .iter()
-            .any(|module| module.module_named || module.learned);
+        // Operator-named exception: any scan piece of this object matched an
+        // operator-named `--module` input at scan time. Generic object
+        // identity only — no provider names, offsets or symbols.
+        let closure_named = group.iter().any(|module| module.module_named);
         // PA-5 C1+M3 plus the operator-named exception, extended to every
         // scope by JK-22a: a Detailed closure array, late-start (PA-9/C1:
         // beside a provider in the first plan) or operator-named, with no
@@ -737,18 +733,16 @@ pub(super) fn merge(
                     if key_info.is_empty() {
                         break 'refused needed_set;
                     }
-                    // A learned file's proved exports are in `fresh` already:
-                    // they are charged first, and a table key among them
-                    // costs nothing more.
-                    let costs = |key: &AttachKey| is_fresh(key) && !fresh.contains(key);
                     // If tier 0 of the strongest table alone does not fit,
                     // the module is refused whole — never "3 of 104" noise.
                     let tier0_cost: usize = key_info
                         .iter()
-                        .filter(|(key, (pos, tier, _, _, _))| *pos == 0 && *tier == 0 && costs(key))
+                        .filter(|(key, (pos, tier, _, _, _))| {
+                            *pos == 0 && *tier == 0 && is_fresh(key)
+                        })
                         .count();
                     if budget
-                        .checked_required(allocated_slots, fresh.len() + tier0_cost)
+                        .checked_required(allocated_slots, tier0_cost)
                         .is_err()
                     {
                         break 'refused needed_set;
@@ -789,9 +783,9 @@ pub(super) fn merge(
                         .collect();
                     family_order.sort();
                     let mut chosen: BTreeSet<AttachKey> = BTreeSet::new();
-                    let mut spent_fresh = fresh.len();
+                    let mut spent_fresh = 0usize;
                     for (_, _, key) in &tier0 {
-                        let cost = usize::from(costs(key));
+                        let cost = usize::from(is_fresh(key));
                         if fits(spent_fresh, cost) {
                             chosen.insert(*key);
                             spent_fresh += cost;
@@ -799,7 +793,8 @@ pub(super) fn merge(
                     }
                     for (_, _, family) in &family_order {
                         let members = &families[family];
-                        let cost: usize = members.iter().filter(|(_, _, key)| costs(key)).count();
+                        let cost: usize =
+                            members.iter().filter(|(_, _, key)| is_fresh(key)).count();
                         if fits(spent_fresh, cost) {
                             for (_, _, key) in members {
                                 chosen.insert(*key);
@@ -808,7 +803,7 @@ pub(super) fn merge(
                         }
                     }
                     for (_, _, key) in singletons.iter().chain(tier2.iter()) {
-                        let cost = usize::from(costs(key));
+                        let cost = usize::from(is_fresh(key));
                         if fits(spent_fresh, cost) {
                             chosen.insert(*key);
                             spent_fresh += cost;
@@ -1151,25 +1146,14 @@ pub(super) fn merge(
             }
             break 'admission Err(refused);
         };
-        // An accounting mistake costs this one provider, never the capture:
-        // an admission that does not fit is refused like any other.
-        let outcome = outcome.and_then(|admission| {
-            match admission_policy.checked_required(allocated_slots, admission.0.len()) {
-                Ok(total) => Ok((total, admission)),
-                Err(_) => Err(admission.0),
-            }
-        });
         let (
-            total_slots,
-            (
-                fresh,
-                admitted,
-                closure_prefix,
-                closure_published_partial,
-                provider_prefix,
-                revived,
-                partial_pick,
-            ),
+            fresh,
+            admitted,
+            closure_prefix,
+            closure_published_partial,
+            provider_prefix,
+            revived,
+            partial_pick,
         ) = match outcome {
             Ok(admission) => admission,
             Err(refused) => {
@@ -1238,7 +1222,9 @@ pub(super) fn merge(
         {
             first_plan_had_provider = true;
         }
-        allocated_slots = total_slots;
+        allocated_slots = admission_policy
+            .checked_required(allocated_slots, fresh.len())
+            .expect("admitted target union was checked before allocation");
         revived_total += revived.len();
         // Commit only the tickets this admission revived: a spilled or
         // otherwise unbuilt table's ticket stays an unused claim, so it

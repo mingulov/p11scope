@@ -372,9 +372,22 @@ fn an_ordinary_dynamic_target_binds_its_live_loader_context() {
         &mut true,
         &mut PendingViewRetirements::new(),
     );
+    let contexts = engine.loader_registry.ids_for_view(ProcessViewId(0));
+    let again = engine.arm_loader_or_partial(
+        0,
+        &mut session,
+        &mut true,
+        &mut PendingViewRetirements::new(),
+    );
     child.0.kill().unwrap();
     child.0.wait().unwrap();
     armed.expect("arming an ordinary dynamic target is not a failure");
+    assert!(!again.unwrap(), "an armed view changes nothing");
+    assert_eq!(engine.loader.loader_arms, 1, "and is no second attempt");
+    assert_eq!(
+        engine.loader_registry.ids_for_view(ProcessViewId(0)),
+        contexts
+    );
 
     let skips = engine.publish.counters.object_skips.clone();
     let aggregate = engine.loader_discovery();

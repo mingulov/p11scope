@@ -41,10 +41,45 @@ pub(crate) fn wait_for_global_retirement(
     waited
 }
 
+/// Every arm attempt ended in one of two ways: its process has exactly one
+/// loader context, or a failure names it. No context is left that belongs to
+/// no held process, so an arm that was cut off left no half-made one behind.
+fn assert_arms_are_whole(engine: &Engine, what: &str) {
+    use crate::discovery::engine::ArmOutcomeKind;
+    let minted = minted_ids(engine).len();
+    let failed: Vec<_> = engine
+        .arm_outcomes()
+        .iter()
+        .filter(|arm| {
+            !matches!(
+                arm.kind,
+                ArmOutcomeKind::Changed | ArmOutcomeKind::NotArmable
+            )
+        })
+        .collect();
+    assert_eq!(
+        engine.loader.loader_arms,
+        (minted + failed.len()) as u64,
+        "{what}: arm attempts are minted contexts and named failures: {failed:?}"
+    );
+    let armed = engine
+        .view_table
+        .views
+        .iter()
+        .filter(|view| !engine.loader_registry.ids_for_view(view.id()).is_empty())
+        .count();
+    assert_eq!(armed, minted, "{what}: one context for each armed process");
+    assert_eq!(
+        engine.loader_registry.allocated_contexts(),
+        minted,
+        "{what}: every context in use belongs to a held process"
+    );
+}
+
 /// Drive the production cadence (shallow drains, periodic full frames,
-/// one service quantum per tick) until every owned pid has settled and
-/// no pressure episode remains. Ambient newcomers may come and go; they
-/// must never block owned settlement.
+/// one service quantum per tick) until every owned pid has settled, no
+/// owned process waits for its arm and no pressure episode remains. Ambient
+/// newcomers may come and go; they must never block owned settlement.
 fn settle_live_episode(
     engine: &mut Engine,
     session: &mut crate::attach::Session,
@@ -84,8 +119,14 @@ fn settle_live_episode(
             .intake.pending_discovery_records
             .iter()
             .any(|queued| owned.contains(&record_pid(&queued.record)));
+        // An arm that the frame's limit cut off waits for a later pass.
+        let owned_pending_arm = engine
+            .view_table.views
+            .iter()
+            .any(|view| owned.contains(&view.pid()) && engine.resume_arm.is_queued(view.id()));
         if !owned_pending_request
             && !owned_pending_record
+            && !owned_pending_arm
             && engine.pressure.pressure_episode.is_none()
             && !engine.pressure.pressure_rotation_pending
         {
@@ -229,6 +270,7 @@ fn pressure_live_ticket_spend_control_refuses_ambient() {
         engine.loader.loader_arms, 3,
         "{WHAT}: exactly the 3 owned probe arms"
     );
+    assert_arms_are_whole(&engine, WHAT);
     assert_eq!(
         minted_ids(&engine),
         [1, 2, 3].into_iter().collect::<BTreeSet<_>>(),
@@ -727,11 +769,7 @@ fn pressure_257_provider_loads_name_the_view_capacity_gap() {
         0,
         "{WHAT}: no loader arm refused"
     );
-    assert_eq!(
-        engine.loader.loader_arms,
-        minted_ids(&engine).len() as u64,
-        "{WHAT}: every arm attempt minted"
-    );
+    assert_arms_are_whole(&engine, WHAT);
     // Non-vacuity: the wave really flowed through views into arms.
     assert!(
         engine.loader.loader_arms > 0,

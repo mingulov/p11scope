@@ -278,6 +278,7 @@ impl BlockedTwin {
         // service (the positive tolerates the same); only the deferral's own
         // deltas pin zero transactions/attempts.
         assert_eq!(engine.loader.loader_arms, 256, "{WHAT}: exactly 256 arm attempts");
+        assert_arms_are_whole(engine, WHAT);
         assert_eq!(
             minted_ids(engine),
             (1..=256).collect::<BTreeSet<_>>(),

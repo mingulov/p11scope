@@ -29,7 +29,7 @@ fn queued_intent_keeps_a_quiet_scope_frame_awake_and_the_stride_arms_it() {
     // views before the arm counts, so the attempt below is observable.
     retain_provider_module_for(view, &mut engine, "/opt/p.so");
     assert!(engine.discovery_shallow_idle(), "nothing owed: idle");
-    let arms_before = engine.loader_arms();
+    let arms_before = engine.arm_outcomes().len();
     let mut session = ScriptedSession::default();
     assert!(
         !engine
@@ -37,7 +37,7 @@ fn queued_intent_keeps_a_quiet_scope_frame_awake_and_the_stride_arms_it() {
             .unwrap()
     );
     assert_eq!(
-        engine.loader_arms(),
+        engine.arm_outcomes().len(),
         arms_before,
         "twin: an idle frame arms nothing"
     );
@@ -63,7 +63,7 @@ fn queued_intent_keeps_a_quiet_scope_frame_awake_and_the_stride_arms_it() {
         .drain_discovery_shallow_from(&mut session, false)
         .unwrap();
     assert_eq!(
-        engine.loader_arms(),
+        engine.arm_outcomes().len(),
         arms_before + 1,
         "the next non-forced frame runs the stride: outcomes={:?}",
         engine.arm_outcomes(),
@@ -135,7 +135,7 @@ fn stride_export_skipped_by_closed_additions_is_requested_on_an_early_return() {
     let mut collect: Box<DiscoveryCollector<'_>> = Box::new(Engine::collect_discovery_records);
     let mut tick_now = crate::attach::monotonic_ns;
     let mut additions = true;
-    let arms_before = engine.loader_arms();
+    let arms_before = engine.arm_outcomes().len();
     engine
         .refresh_inventory(
             &mut session,
@@ -148,7 +148,7 @@ fn stride_export_skipped_by_closed_additions_is_requested_on_an_early_return() {
         )
         .unwrap();
     assert_eq!(
-        engine.loader_arms(),
+        engine.arm_outcomes().len(),
         arms_before + 1,
         "the stride attempted it"
     );
@@ -234,7 +234,7 @@ fn stride_export_skipped_is_requested_when_the_tick_drops() {
     let tick_start = crate::attach::monotonic_ns().expect("monotonic clock");
     let mut tick_now = || Some(tick_start);
     let mut additions = true;
-    let arms_before = engine.loader_arms();
+    let arms_before = engine.arm_outcomes().len();
     engine
         .refresh_inventory(
             &mut session,
@@ -247,7 +247,7 @@ fn stride_export_skipped_is_requested_when_the_tick_drops() {
         )
         .expect("a dropped pass still returns Ok");
     assert_eq!(
-        engine.loader_arms(),
+        engine.arm_outcomes().len(),
         arms_before + 1,
         "the stride attempted B"
     );
@@ -312,7 +312,7 @@ fn tick_with_skipped_stride_export(engine: &mut Engine, session: &mut ScriptedSe
     let tick_start = crate::attach::monotonic_ns().expect("monotonic clock");
     let mut tick_now = || Some(tick_start);
     let mut additions = true;
-    let arms_before = engine.loader_arms();
+    let arms_before = engine.arm_outcomes().len();
     engine
         .refresh_inventory(
             session,
@@ -324,7 +324,11 @@ fn tick_with_skipped_stride_export(engine: &mut Engine, session: &mut ScriptedSe
             &mut tick_now,
         )
         .expect("the early return is Ok");
-    assert_eq!(engine.loader_arms(), arms_before + 1, "the stride armed");
+    assert_eq!(
+        engine.arm_outcomes().len(),
+        arms_before + 1,
+        "the stride armed"
+    );
     assert!(
         !crate::discovery::engine::resume_arm::SKIP_STRIDE_EXPORTS_FOR_TEST
             .with(std::cell::Cell::get),
@@ -511,7 +515,7 @@ fn stride_getter_maps_refusal_with_additions_open_is_requested_and_retried() {
     let mut session = ScriptedSession::default();
     let mut additions = true;
     let mut incomplete = BTreeSet::new();
-    let arms_before = engine.loader_arms();
+    let arms_before = engine.arm_outcomes().len();
     engine
         .serve_resume_arm_stride(
             &mut session,
@@ -521,7 +525,11 @@ fn stride_getter_maps_refusal_with_additions_open_is_requested_and_retried() {
             &mut incomplete,
         )
         .expect("the stride serves the intent");
-    assert_eq!(engine.loader_arms(), arms_before + 1, "the stride armed");
+    assert_eq!(
+        engine.arm_outcomes().len(),
+        arms_before + 1,
+        "the stride armed"
+    );
     assert!(!REFUSE_GETTER_MAPS_READ_FOR_TEST.with(std::cell::Cell::get));
     assert!(
         engine

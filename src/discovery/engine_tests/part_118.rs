@@ -254,15 +254,15 @@ fn complete_initial_arming_files_no_window_gap_when_no_coverage_added() {
     engine.turnover.max_scan_pids = 0;
     engine.loader.initial_arming_pending = true;
     engine.apply_knobs.initial_arming_window_ms_for_test = Some(9000);
-    let arms_before = engine.loader_arms();
+    let arms_before = engine.arm_outcomes().len();
     let exports_before = session.dynamic_attach_calls.len();
     let slots_before = engine.publish.plan.slots.len();
     engine
         .complete_initial_arming(&mut session, &|| false)
         .expect("healthy completion runs");
     assert!(
-        engine.loader_arms() > arms_before,
-        "a loader arm ran post-ready"
+        engine.arm_outcomes().len() > arms_before,
+        "the arm pass reached the armed view post-ready"
     );
     assert_eq!(
         session.dynamic_attach_calls.len(),

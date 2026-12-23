@@ -240,7 +240,8 @@ impl Engine {
 
     /// Aggregate the initial-arm counts: attempted arms are the
     /// `loader_arms` delta (gated views never increment it), so gated
-    /// views are the remainder after stale and attempted ones.
+    /// views are the remainder after stale and attempted ones, with those
+    /// that a tick armed meanwhile.
     pub(in crate::discovery::engine) fn initial_arm_counts(
         &self,
         views: u64,

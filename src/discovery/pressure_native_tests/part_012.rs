@@ -183,6 +183,7 @@ fn pressure_live256_genuine_episode_admits_late_then_head() {
     );
     // Task 2: exact tickets on owned pids only, late rearm on 256, head 0.
     assert_eq!(engine.loader.loader_arms, 256, "{WHAT}: exactly 256 arm attempts");
+    assert_arms_are_whole(&engine, WHAT);
     assert_eq!(
         minted_ids(&engine),
         (1..=256).collect::<BTreeSet<_>>(),

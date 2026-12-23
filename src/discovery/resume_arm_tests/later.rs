@@ -40,7 +40,7 @@ fn post_arm_frame_exhaustion_with_live_context_rerecords_without_refresh() {
     assert!(engine.loader_view_has_live_context(view));
     engine.record_resume_arm(view);
     engine.resume_arm.lose_frame_after_arm_for_test = true;
-    let arms = engine.loader_arms();
+    let arms = engine.arm_outcomes().len();
     let mut session = ScriptedSession::default();
     let mut additions = true;
     let mut pending = PendingViewRetirements::new();
@@ -56,7 +56,7 @@ fn post_arm_frame_exhaustion_with_live_context_rerecords_without_refresh() {
             GRAPH_STRIDE,
         )
         .unwrap();
-    assert_eq!(engine.loader_arms(), arms + 1, "the attempt ran");
+    assert_eq!(engine.arm_outcomes().len(), arms + 1, "the attempt ran");
     assert!(!strided, "a bound no-op reports no change");
     assert_eq!(
         engine.resume_arm.resume_arms.queue.len(),
@@ -89,7 +89,7 @@ fn post_arm_frame_exhaustion_without_context_queues_refresh() {
     engine.record_resume_arm(view);
     engine.loader.fail_next_loader_locate_for_test = true;
     engine.resume_arm.lose_frame_after_arm_for_test = true;
-    let arms = engine.loader_arms();
+    let arms = engine.arm_outcomes().len();
     let mut session = ScriptedSession::default();
     let mut additions = true;
     let mut pending = PendingViewRetirements::new();
@@ -105,7 +105,7 @@ fn post_arm_frame_exhaustion_without_context_queues_refresh() {
             GRAPH_STRIDE,
         )
         .unwrap();
-    assert_eq!(engine.loader_arms(), arms + 1, "the attempt ran");
+    assert_eq!(engine.arm_outcomes().len(), arms + 1, "the attempt ran");
     assert!(
         engine.resume_arm.resume_arms.queue.is_empty(),
         "unarmed leg drops the intent"
@@ -136,7 +136,7 @@ fn stride_skips_pressure_service_transaction_and_keeps_intents() {
         pids: BTreeSet::new(),
         block_all: false,
     };
-    let arms = engine.loader_arms();
+    let arms = engine.arm_outcomes().len();
     let mut session = ScriptedSession::default();
     let mut additions = true;
     let mut pending = PendingViewRetirements::new();
@@ -152,7 +152,11 @@ fn stride_skips_pressure_service_transaction_and_keeps_intents() {
         )
         .unwrap();
     assert!(!strided, "transaction serves no stride");
-    assert_eq!(engine.loader_arms(), arms, "no arms inside a transaction");
+    assert_eq!(
+        engine.arm_outcomes().len(),
+        arms,
+        "no arms inside a transaction"
+    );
     assert_eq!(
         engine.resume_arm.resume_arms.queue.len(),
         1,
@@ -178,7 +182,7 @@ fn stride_skips_shielded_views_but_serves_the_rest() {
         pids: BTreeSet::from([shielded_child.pid()]),
         block_all: false,
     };
-    let arms = engine.loader_arms();
+    let arms = engine.arm_outcomes().len();
     let mut session = ScriptedSession::default();
     let mut additions = true;
     let mut pending = PendingViewRetirements::new();
@@ -193,7 +197,7 @@ fn stride_skips_shielded_views_but_serves_the_rest() {
             &mut incomplete,
         )
         .unwrap();
-    assert_eq!(engine.loader_arms(), arms + 1, "only the twin arms");
+    assert_eq!(engine.arm_outcomes().len(), arms + 1, "only the twin arms");
     assert_eq!(
         engine.resume_arm.resume_arms.queue.len(),
         1,
@@ -287,9 +291,13 @@ fn changed_image_at_a_full_queue_keeps_the_intent() {
         .find(|module| module.scanned.view == view)
         .unwrap();
     module.scanned.key.inode = module.scanned.key.inode.wrapping_add(1);
-    let arms = engine.loader_arms();
+    let arms = engine.arm_outcomes().len();
     serve_up_to(&mut engine, GRAPH_STRIDE);
-    assert_eq!(engine.loader_arms(), arms, "no arm on a changed image");
+    assert_eq!(
+        engine.arm_outcomes().len(),
+        arms,
+        "no arm on a changed image"
+    );
     assert!(
         engine.resume_arm.resume_arms.queue.contains_key(&view),
         "refused re-request keeps the intent"
@@ -303,9 +311,9 @@ fn zero_bound_serves_nothing_and_keeps_intents() {
     let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
     let (_child, view) = retained_sleeper_view(&mut engine, 57);
     engine.record_resume_arm(view);
-    let arms = engine.loader_arms();
+    let arms = engine.arm_outcomes().len();
     assert!(!serve_up_to(&mut engine, 0), "zero bound changes nothing");
-    assert_eq!(engine.loader_arms(), arms, "no arms on a zero bound");
+    assert_eq!(engine.arm_outcomes().len(), arms, "no arms on a zero bound");
     assert_eq!(engine.resume_arm.resume_arms.queue.len(), 1, "intent kept");
     assert_eq!(engine.resume_arm.resume_arms.cursor, None, "cursor unmoved");
 }
@@ -332,9 +340,9 @@ fn resume_after_pid_reuse_drops_and_rerequests() {
         !engine.view_table.views[position].still_the_same(),
         "staged reuse reads Changed on a live pid"
     );
-    let arms = engine.loader_arms();
+    let arms = engine.arm_outcomes().len();
     serve_up_to(&mut engine, GRAPH_STRIDE);
-    assert_eq!(engine.loader_arms(), arms, "no arm on a reused pid");
+    assert_eq!(engine.arm_outcomes().len(), arms, "no arm on a reused pid");
     assert!(
         engine.resume_arm.resume_arms.queue.is_empty(),
         "intent dropped"
@@ -357,7 +365,7 @@ fn stride_arm_error_rerequests_and_propagates() {
     let pid = _child.pid();
     engine.record_resume_arm(view);
     engine.resume_arm.fail_stride_arm_for_test = true;
-    let arms = engine.loader_arms();
+    let arms = engine.arm_outcomes().len();
     let mut session = ScriptedSession::default();
     let mut additions = true;
     let mut pending = PendingViewRetirements::new();
@@ -372,7 +380,7 @@ fn stride_arm_error_rerequests_and_propagates() {
         GRAPH_STRIDE,
     );
     assert!(result.is_err(), "the error still aborts the pass");
-    assert_eq!(engine.loader_arms(), arms + 1, "the attempt ran");
+    assert_eq!(engine.arm_outcomes().len(), arms + 1, "the attempt ran");
     assert!(
         engine.refresh_queue.contains_key(&pid),
         "popped intent re-driven as a refresh"

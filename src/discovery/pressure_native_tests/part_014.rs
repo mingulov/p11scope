@@ -113,6 +113,7 @@ fn pressure_live256_unparked_head_control_admits() {
     // observations only: the cgroup scope admits no ambient to park, so
     // they reflect owned-only service.
     assert_eq!(engine.loader.loader_arms, 256, "{WHAT}: exactly 256 arm attempts");
+    assert_arms_are_whole(&engine, WHAT);
     assert_eq!(
         minted_ids(&engine),
         (1..=256).collect::<BTreeSet<_>>(),

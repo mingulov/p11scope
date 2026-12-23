@@ -44,7 +44,11 @@ impl Engine {
         // ordinary re-queues leave existing fields untouched).
         let pid = self.view_table.views()[position].pid();
         self.refresh_queue.consume_deferred_rearm(pid, view_id);
-        self.loader.loader_arms = self.loader.loader_arms.saturating_add(1);
+        // An arm that waited in line may find that a tick armed the view
+        // meanwhile. It then has nothing to do and is no attempt.
+        if self.loader_registry.ids_for_view(view_id).is_empty() {
+            self.loader.loader_arms = self.loader.loader_arms.saturating_add(1);
+        }
         let named = matches!(self.inputs.scope(), Scope::Pid(_));
         let result = self.arm_loader_for_view(position, session, additions_allowed, pending_views);
         let generation_valid = self

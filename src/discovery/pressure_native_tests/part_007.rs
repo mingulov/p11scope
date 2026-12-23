@@ -866,8 +866,7 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
 
     // Arm-outcome trace: arming an already-armed view through the real
     // `arm_loader_or_partial` funnel records exactly one `Changed`
-    // entry (not a failure) and advances the arm counter by one, so
-    // every attempt has exactly one trace entry.
+    // entry (not a failure) and is no attempt: the arm counter stays.
     engine.inputs.scope = Scope::Pid(owned_pid);
     let position = engine
         .view_table.views
@@ -888,9 +887,12 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
         )
         .expect("an already-armed view arms without invariant failure");
     assert!(!armed, "{WHAT}: the armed view needs no new arm");
-    assert_eq!(engine.loader.loader_arms, arms_before + 1);
+    assert_eq!(
+        engine.loader.loader_arms, arms_before,
+        "{WHAT}: nothing to do is no attempt"
+    );
     let trace = &engine.arm_outcomes()[trace_before..];
-    assert_eq!(trace.len(), 1, "{WHAT}: one trace entry per attempt");
+    assert_eq!(trace.len(), 1, "{WHAT}: the call leaves one trace entry");
     assert_eq!(trace[0].view, view_a);
     assert_eq!(trace[0].pid, Some(owned_pid));
     assert_eq!(trace[0].kind, ArmOutcomeKind::Changed);

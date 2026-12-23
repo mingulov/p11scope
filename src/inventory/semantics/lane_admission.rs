@@ -421,13 +421,6 @@ impl AttestedSemanticLane {
         }
     }
 
-    /// The actual-owner receipt validator: the live lane re-proves
-    /// custody, attachment, epoch and partition against the Session's
-    /// retained binding/router state through H0. The shell has no
-    /// Session to re-prove through and refuses. In tests with
-    /// substituted H0 I/O, the same H0 validation runs through it.
-    /// At its close (success or refusal) the latched cause, if any,
-    /// is synced into the shell stop cell.
     /// A pass of work starts: the reads of processes have all its time.
     pub(crate) fn begin_read_pass(&self) {
         #[cfg(test)]
@@ -450,6 +443,13 @@ impl AttestedSemanticLane {
             .is_none_or(|live| live.capture.receipt_pass_over())
     }
 
+    /// The actual-owner receipt validator: the live lane re-proves
+    /// custody, attachment, epoch and partition against the Session's
+    /// retained binding/router state through H0. The shell has no
+    /// Session to re-prove through and refuses. In tests with
+    /// substituted H0 I/O, the same H0 validation runs through it.
+    /// At its close (success or refusal) the latched cause, if any,
+    /// is synced into the shell stop cell.
     pub(crate) fn validate_current(
         &mut self,
         receipt: &CurrentPartitionReceipt,

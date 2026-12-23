@@ -87,8 +87,7 @@ fn write_slot_objects_counts_failures_in_nest_untracked() {
     }
     fn funnel_contract(text: &str) -> bool {
         text.contains("write_slot_objects(&mut self.ebpf, targets, objects)")
-            && text.contains("slot_object_failures")
-            && text.contains("saturating_add(failures)")
+            && text.contains("add_slot_object_failures(failures)")
     }
     let publish =
         crate::test_support::split_sources::item_body("src/attach.rs", "fn write_slot_objects");
@@ -130,7 +129,19 @@ fn write_slot_objects_counts_failures_in_nest_untracked() {
         !publish_contract(&injected),
         "a kernel-evidence write must not satisfy the contract"
     );
-    let mutated = funnel.replacen("saturating_add(failures)", "failures", 1);
+    let owner = crate::test_support::split_sources::item_body(
+        "src/attach.rs",
+        "AttachFailures::add_slot_object_failures",
+    );
+    assert!(
+        owner.contains("self.slot_object_failures.saturating_add(failures)"),
+        "the owner of the count adds the failures to it"
+    );
+    let mutated = funnel.replacen(
+        "add_slot_object_failures(failures)",
+        "add_slot_object_failures(0)",
+        1,
+    );
     assert_ne!(mutated, funnel, "the negative control mutates the item");
     assert!(
         !funnel_contract(&mutated),

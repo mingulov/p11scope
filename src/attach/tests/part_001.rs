@@ -153,20 +153,33 @@ fn refused_downgrade_commit_disputes_attested_revalidation() {
             return false;
         };
         downgrade.contains("disputes_attestation")
-            && downgrade.contains("count_only_disputed")
-            && switched.contains("count_only_disputed")
+            && downgrade.contains("count_only.dispute(")
+            && switched.contains("count_only.disputed_slots()")
     }
     let source = crate::test_support::split_sources::read("src/attach.rs");
     assert!(
         contract(source),
         "a refused downgrade commit must dispute attested revalidation"
     );
+    // The owner of the disputed set records the slot and reports it back.
+    for (item, effect) in [
+        ("CountOnly::dispute", "count_only_disputed.insert(slot)"),
+        (
+            "CountOnly::disputed_slots",
+            "count_only_disputed.iter().copied()",
+        ),
+    ] {
+        assert!(
+            crate::test_support::split_sources::item_body("src/attach.rs", item).contains(effect),
+            "{item} must keep {effect}"
+        );
+    }
     for (signature, marker) in [
         ("    pub fn downgrade_in_place(", "disputes_attestation"),
-        ("    pub fn downgrade_in_place(", "count_only_disputed"),
+        ("    pub fn downgrade_in_place(", "count_only.dispute("),
         (
             "    pub(super) fn count_only_switched(",
-            "count_only_disputed",
+            "count_only.disputed_slots()",
         ),
     ] {
         let start = source.find(signature).unwrap();

@@ -184,6 +184,58 @@ fn a_look_that_starts_a_hook_retirement_reports_the_change() {
     assert!(engine.loader.pending_loader_arm_scans.contains(&key));
 }
 
+/// A loader record that takes hooks off puts its own attach off and is used
+/// up. Its process is scanned again for that, and no other one.
+#[test]
+fn a_record_that_starts_a_hook_retirement_asks_for_its_own_process_only() {
+    let (mut fixture, mut engine, mut session, _scope) = exec_rearm_global_twin_route(true, false);
+    let (view, pid) = (engine.view_table.views[0].id(), engine.view_table.views[0].pid());
+    let context = engine.loader_registry.ids_for_view(view)[0];
+    let replacement = fixture.replace_mapped_provider();
+    engine.inputs.module_hints.push(replacement);
+    session.global_retirement = Some(std::cell::RefCell::new(
+        crate::attach::RetirementFixture::new(
+            &engine.publish.plan.slots,
+            &engine.publish.pinned,
+            Box::new(|owned, _| {
+                drop(owned);
+                Ok(())
+            }),
+        ),
+    ));
+    engine.publish.counter_snapshot.loader_hits = 1;
+    assert!(engine.refresh_queue.is_empty());
+    let spec = engine.loader_registry.context(context).unwrap().spec.clone();
+    let mapping = spec.mapping.as_ref().unwrap();
+    let mut record = loader_record_for(context, pid);
+    record.table_ptr = mapping.start + (spec.hook.file_offset - mapping.file_offset);
+    record.hook_ts_ns = crate::attach::monotonic_ns().unwrap();
+    let queued = QueuedDiscoveryRecord {
+        record,
+        terminal_owner: None,
+        terminal_exports: Vec::new(),
+    };
+    let outcome = engine
+        .with_live_frame(|engine| {
+            engine
+                .process_loader_record(
+                    queued,
+                    &mut session,
+                    &mut true,
+                    &mut PendingViewRetirements::new(),
+                    &mut Vec::new(),
+                )
+                .map_err(|error| anyhow!("{error:?}"))
+        })
+        .unwrap();
+    assert!(
+        engine.retire.barrier_pending(),
+        "{outcome:?} {:?}",
+        engine.publish.counters.object_skips
+    );
+    assert!(engine.refresh_queue.keys().eq([&pid]));
+}
+
 /// A loader hook that meets a hook retirement is asked for again, at the start
 /// and later.
 #[test]

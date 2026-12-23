@@ -459,13 +459,22 @@ fn physical_gap_category_requires_exact_internal_subject_and_description() {
 }
 
 #[test]
-fn an_unfinished_table_projects_a_fixed_reason_without_the_file() {
-    let projected = capture_skipped_out(&Skipped {
-        subject: "/home/PRIVATE_user/PRIVATE_provider.so".into(),
-        reason: crate::discovery::scan::unfinished_tables_reason(),
-    });
-    assert_eq!(projected.name, "discovery subject");
-    assert_eq!(projected.reason, TABLE_UNAVAILABLE);
+fn an_unknown_table_projects_a_fixed_reason_without_the_file() {
+    use crate::discovery::scan::{
+        refused_tables_reason, unfinished_tables_reason, unread_tables_reason,
+    };
+    for reason in [
+        unfinished_tables_reason(),
+        unread_tables_reason(),
+        refused_tables_reason(),
+    ] {
+        let projected = capture_skipped_out(&Skipped {
+            subject: "/home/PRIVATE_user/PRIVATE_provider.so".into(),
+            reason,
+        });
+        assert_eq!(projected.name, "discovery subject");
+        assert_eq!(projected.reason, TABLE_UNAVAILABLE);
+    }
 }
 
 #[test]

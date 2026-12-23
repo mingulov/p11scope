@@ -531,6 +531,11 @@ impl Engine {
     ) {
         for (view, _, _) in views {
             let id = view.id();
+            // A living newcomer is admitted later and read again then, or
+            // counted as never seen: its rows wait for nothing here.
+            if view.still_the_same() {
+                self.owned_watch.take_table_rows(id);
+            }
             let still_named = self
                 .publish
                 .modules()

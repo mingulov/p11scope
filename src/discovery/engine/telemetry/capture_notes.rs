@@ -77,6 +77,7 @@ impl Engine {
     ) {
         // A rescan may have found a newly mapped getter object.
         self.getter.unsettle_sites(view);
+        self.owned_watch.settle_table_rows(view, modules);
         if !modules.is_empty() {
             self.turnover.note_evidence(view);
         }

@@ -28,8 +28,7 @@ impl Engine {
             })
             .filter(|module| {
                 !self.publish.plan().skipped.iter().any(|skip| {
-                    skip.subject == module.scanned.path
-                        && skip.reason.contains(NO_TABLE_FOUND_MARKER)
+                    skip.subject == module.scanned.path && names_unknown_tables(&skip.reason)
                 })
             })
             .map(|module| Skipped {

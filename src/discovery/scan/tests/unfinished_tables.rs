@@ -169,3 +169,26 @@ fn finished_words_elsewhere_say_nothing_about_a_table() {
         assert_whole_table(&scan(&files, &process, &mut budget).0);
     }
 }
+
+/// Looking again changes nothing about such a file, so the scan ends with one
+/// row, and an empty capture does not call it a file without a table.
+#[test]
+fn a_file_with_too_many_relocations_is_refused_once_and_for_all() {
+    let files = HalfLoadable::with_a_huge_relocation_table();
+    let process = files.start();
+    let hooks = HookRegistry::builtin();
+    let view = ProcessView::open(ProcessViewId(0), process.pid()).unwrap();
+    let request = ScanRequest {
+        pid: process.pid(),
+        hints: std::slice::from_ref(&files.provider),
+        hooks: &hooks,
+    };
+    let outcome = scan_process_view(&request, &view, &mut CaptureWorkBudget::default()).unwrap();
+    assert!(outcome.modules()[0].tables.is_empty());
+    let rows: Vec<_> = (outcome.skipped().iter())
+        .filter(|skip| names_unknown_tables(&skip.reason))
+        .collect();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].reason, refused_tables_reason());
+    assert!(!rows[0].reason.contains(NO_TABLE_FOUND_MARKER));
+}

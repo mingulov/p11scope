@@ -101,3 +101,21 @@ pub(super) fn module_without_tables(path: &str) -> ScannedModule {
         interfaces: vec![],
     }
 }
+
+/// The same provider, read whole.
+pub(super) fn module_with_a_table(path: &str) -> ScannedModule {
+    let mut module = module_without_tables(path);
+    module.tables.push(ScannedTable {
+        version: (2, 40),
+        walk: "full",
+        entries: vec![],
+        null_entries: vec![],
+        unpinned: vec![],
+        address: 0x7000,
+        file_offset: Some(0),
+        live_return: false,
+        manifest_supported: false,
+        extension_impossible: false,
+    });
+    module
+}

@@ -112,6 +112,7 @@ impl Engine {
                 // links. The refresh rearms them even when the rescan
                 // re-accepts the same targets; removal prunes the marker.
                 self.view_table.owe_exec_rearm(view, refreshed_serial);
+                self.file_owed_table_gaps_of(view);
                 crate::attach::reexec_diagnostic::observe!(session, |diag| {
                     diag.serial(refreshed_serial);
                     let request = self.refresh_queue.get(&pid);

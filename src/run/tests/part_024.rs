@@ -850,3 +850,26 @@ fn shutdown_path_publishes_valid_json_over_a_stale_file() {
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(parsed["schema"], "p11scope/observed-profile/v3");
 }
+
+/// A table that is not known is not a file without one: an empty run says that
+/// it could not examine the file.
+#[test]
+fn an_unknown_table_is_no_verified_absence() {
+    use crate::discovery::scan;
+    for (reason, absent) in [
+        (scan::no_table_found_reason("/opt/p.so", false), true),
+        (scan::unfinished_tables_reason(), false),
+        (scan::unread_tables_reason(), false),
+        (scan::refused_tables_reason(), false),
+    ] {
+        let skip = scan::Skipped {
+            subject: "/opt/p.so".into(),
+            reason,
+        };
+        assert_eq!(
+            empty_plan_skip_is_verified_absence(&skip),
+            absent,
+            "{skip:?}"
+        );
+    }
+}

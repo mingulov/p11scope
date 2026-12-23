@@ -150,6 +150,28 @@ impl HalfLoadable {
         }
     }
 
+    /// The file claims a relocation table larger than any real one. The process
+    /// must stay unfilled.
+    pub(crate) fn with_a_huge_relocation_table() -> Self {
+        let files = Self::built(Symbols::None, &[]);
+        let mut bytes = std::fs::read(&files.provider).unwrap();
+        let word = |bytes: &[u8], at: usize| {
+            u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) as usize
+        };
+        let dynamic = (word(&bytes, 32)..)
+            .step_by(56)
+            .find(|at| bytes[*at] == 2)
+            .map(|at| word(&bytes, at + 8))
+            .unwrap();
+        let size = (dynamic..)
+            .step_by(16)
+            .find(|at| word(&bytes, *at) == 8)
+            .unwrap();
+        bytes[size + 8..size + 16].copy_from_slice(&(1u64 << 30).to_le_bytes());
+        std::fs::write(&files.provider, bytes).unwrap();
+        files
+    }
+
     /// The list is constant: it starts the writable segment, in a file page
     /// that also ends the read-only one, so both mappings show it.
     pub(crate) fn with_a_shared_page(symbols: Symbols) -> Self {

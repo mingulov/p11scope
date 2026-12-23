@@ -820,8 +820,10 @@ pub(super) fn empty_plan_hint(scope: &ScopeArg, plan: &crate::plan::AttachPlan) 
 /// holds no table, or the operator's hint was verified absent from the
 /// maps. Unknown future reasons fail closed (counted as unexamined).
 pub(super) fn empty_plan_skip_is_verified_absence(skip: &crate::discovery::scan::Skipped) -> bool {
-    skip.reason
+    (skip
+        .reason
         .contains(crate::discovery::scan::NO_TABLE_FOUND_MARKER)
+        && skip.reason != crate::discovery::scan::unfinished_tables_reason())
         || skip.reason == crate::discovery::scan::HINT_NOT_MAPPED_REASON
 }
 

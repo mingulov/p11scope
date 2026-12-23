@@ -275,7 +275,7 @@ pub fn read_loader_filled(
         return Ok(spans);
     };
     let tags = reader.dynamic(dynamic_at, dynamic_len, width)?;
-    let table = |at: u64, size: u64| -> Result<Option<(u64, u64)>, String> {
+    let table = |at: u64, size: u64| -> Result<Option<(u64, u64)>, LoaderFilledError> {
         let (Some(&at), Some(&size)) = (tags.get(&at), tags.get(&size)) else {
             return Ok(None);
         };
@@ -283,7 +283,7 @@ pub fn read_loader_filled(
             return Ok(None);
         }
         if size > MAX_RELOCATION_BYTES {
-            return Err("a relocation table is too large".into());
+            return Err(LoaderFilledError::TooMuchWork);
         }
         view.file_offset(at, size)
             .map(|at| Some((at, size)))

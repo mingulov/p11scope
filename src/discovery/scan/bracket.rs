@@ -1361,7 +1361,6 @@ pub(super) fn scan_view_examined_mode(
                 break;
             }
         }
-        skipped.extend(loader_work.refusal(&module.path));
         unfinished |= new_tables.is_empty() && loader_work.proves_no_absence(&snapshots, layout);
         module.interfaces = std::mem::take(&mut cached_ifaces);
         module.tables = merge_resumed_module_tables(
@@ -1470,7 +1469,13 @@ pub(super) fn scan_view_examined_mode(
                 complete: false,
                 unlinked: stopped_unlinked,
             });
-            if module_refused_undecoded(&module, refusals_before_module, budget.refusal_counts()) {
+            if let Some(refusal) = loader_work.refusal(&module.path) {
+                skipped.push(refusal);
+            } else if module_refused_undecoded(
+                &module,
+                refusals_before_module,
+                budget.refusal_counts(),
+            ) {
                 undecoded_ceiling_files += 1;
                 skipped.push(Skipped {
                     subject: module.path.clone(),

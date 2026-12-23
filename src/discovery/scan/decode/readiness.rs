@@ -18,6 +18,30 @@ pub(crate) fn unfinished_tables_reason() -> String {
     )
 }
 
+/// Skip reason for a table that waited for the loader when its process ended,
+/// ran another program or dropped the file. Unlike a scan's own row, a later
+/// table of the same file in another process does not make it untrue.
+pub(crate) fn unread_tables_reason() -> String {
+    "a function table was not read again before its process changed or ended; \
+     calls through it may be missing"
+        .into()
+}
+
+/// Skip reason for a file whose relocations are more than a scan reads. It
+/// depends on the file alone, so no rescan is owed.
+pub(crate) fn refused_tables_reason() -> String {
+    "the file has more relocations than one scan reads, so its function tables \
+     could not be checked; calls through them were not observed"
+        .into()
+}
+
+/// Whether a row says that no function table of its file is known.
+pub(crate) fn names_unknown_tables(reason: &str) -> bool {
+    reason.contains(NO_TABLE_FOUND_MARKER)
+        || reason == unread_tables_reason()
+        || reason == refused_tables_reason()
+}
+
 /// The words of one file's data that the loader fills in, for one scan.
 #[derive(Debug, Default)]
 pub(in crate::discovery::scan) struct LoaderWork {
@@ -26,6 +50,7 @@ pub(in crate::discovery::scan) struct LoaderWork {
     /// The pass had no allowance to look, or the file asks for too much:
     /// nothing read now is proven.
     refused: bool,
+    /// The refusal is the file's: looking again changes nothing.
     too_much: bool,
 }
 
@@ -75,13 +100,7 @@ impl LoaderWork {
 
     /// The row for a file whose relocations are more than a scan reads.
     pub(in crate::discovery::scan) fn refusal(&self, path: &str) -> Option<Skipped> {
-        self.too_much.then(|| {
-            let reason = format!(
-                "{NO_TABLE_FOUND_MARKER} that could be checked: the file has more relocations \
-                 than one scan reads; calls through its tables were not observed"
-            );
-            scan_skip(path, reason)
-        })
+        (self.too_much).then(|| scan_skip(path, refused_tables_reason()))
     }
 
     /// Drops each of `tables`, decoded from `snapshot`, that holds a word only
@@ -104,7 +123,7 @@ impl LoaderWork {
         } else if self.refused {
             tables.clear();
         }
-        tables.len() < before
+        tables.len() < before && !self.too_much
     }
 
     /// Whether words only the loader can fill in are still open anywhere: a
@@ -114,7 +133,7 @@ impl LoaderWork {
         snapshots: &[DataSnapshot],
         layout: LinuxLayout,
     ) -> bool {
-        self.refused
+        self.refused && !self.too_much
             || snapshots.iter().any(|snapshot| {
                 (self.spans.get(&snapshot.index)).is_some_and(|span| {
                     let words = words_of(snapshot, layout);

@@ -67,14 +67,36 @@ owned_state! {
 
 impl OwnedWatchState {
     /// The view was released: a reused number starts with a full retry
-    /// budget. Returns the rows whose rescan never came.
-    pub(in crate::discovery::engine) fn forget_view(
+    /// budget.
+    pub(in crate::discovery::engine) fn forget_view(&mut self, view: ProcessViewId) {
+        self.owned_incomplete_scans.remove(&view);
+        self.owned_table_gap_scans.remove(&view);
+        self.owed_table_gap_rows.remove(&view);
+    }
+
+    /// Takes the rows of `view` that wait for a rescan.
+    pub(in crate::discovery::engine) fn take_table_rows(
         &mut self,
         view: ProcessViewId,
     ) -> Vec<Skipped> {
-        self.owned_incomplete_scans.remove(&view);
-        self.owned_table_gap_scans.remove(&view);
         self.owed_table_gap_rows.remove(&view).unwrap_or_default()
+    }
+
+    /// A scan read the tables of these modules whole.
+    pub(in crate::discovery::engine) fn settle_table_rows(
+        &mut self,
+        view: ProcessViewId,
+        modules: &[ScannedModule],
+    ) {
+        if let Some(rows) = self.owed_table_gap_rows.get_mut(&view) {
+            rows.retain(|row| {
+                !modules.iter().any(|module| {
+                    module.path == row.subject
+                        && module.tables_scan_finished
+                        && !module.tables.is_empty()
+                })
+            });
+        }
     }
 
     /// A tick began: retry counts stay only for retained views.

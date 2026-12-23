@@ -119,62 +119,107 @@ fn table_gap_owes_a_bounded_rescan() {
     );
 }
 
-/// A row about an unread table waits for the owed rescan. Only a complete
-/// rescan makes it untrue: a process that ends first leaves the row, and so
-/// does the end of the capture.
+/// A row about an unread table waits for the owed rescan. Only a scan that
+/// sees the file again settles it: when the process ends first, runs another
+/// program or drops the file, the row is filed, and so it is at the end of the
+/// capture. A table of the same file in another process does not unmake it.
 #[test]
-fn a_waiting_table_gap_is_named_unless_a_complete_rescan_came() {
-    let gap = Skipped {
-        subject: "/opt/p.so".into(),
+fn a_waiting_table_gap_is_named_unless_the_file_was_read_again() {
+    let gap = |path: &str| Skipped {
+        subject: path.into(),
         reason: unfinished_tables_reason(),
     };
-    let mut module = half_loaded_children::module_without_tables("/opt/p.so");
-    let filed = |engine: &Engine| {
-        (engine.publish.counters.object_skips.iter())
-            .filter(|row| row.reason == gap.reason)
-            .count()
-    };
-    for (ending, rows) in [("exit", 1), ("capture end", 1), ("incomplete", 1), ("another module", 2), ("rescan", 0)] {
+    let open = half_loaded_children::module_without_tables("/opt/p.so");
+    let other = half_loaded_children::module_without_tables("/opt/q.so");
+    let read = half_loaded_children::module_with_a_table("/opt/p.so");
+    let none: &[ScannedModule] = &[];
+    // (what comes first, the rescan if any, whether it was complete, rows)
+    let cases: [(&str, Option<&[ScannedModule]>, bool, usize); 9] = [
+        ("exit", None, false, 1),
+        ("capture end", None, false, 1),
+        ("exec", None, false, 1),
+        ("dropped newcomer", None, false, 0),
+        ("exit", Some(none), false, 1),
+        ("exit", Some(std::slice::from_ref(&other)), false, 1),
+        ("the file is gone", Some(none), true, 1),
+        ("the file was read", Some(std::slice::from_ref(&read)), true, 0),
+        ("a record's scan read it", None, true, 0),
+    ];
+    for (first, rescan, complete, rows) in cases {
         let (_dir, mut engine) = owned_run_incomplete_scan_engine(false);
         engine.inputs.scope = Scope::System;
         let view = ProcessViewId(9);
-        let mut own = vec![gap.clone()];
-        let modules = std::slice::from_ref(&module);
-        assert!(engine.owe_table_rescan(view, modules, false, &mut own, 0));
-        assert!(own.is_empty() && filed(&engine) == 0, "it waits");
-        match ending {
-            "exit" => {}
+        let mut own = vec![gap("/opt/p.so")];
+        assert!(engine.owe_table_rescan(
+            view,
+            std::slice::from_ref(&open),
+            false,
+            &mut own,
+            0
+        ));
+        assert!(own.is_empty(), "it waits");
+        if let Some(modules) = rescan {
+            engine.owe_table_rescan(view, modules, complete, &mut own, 0);
+        }
+        match first {
             "capture end" => engine.file_owed_table_gaps(),
-            "incomplete" => {
-                engine.owe_table_rescan(view, &[], false, &mut own, 0);
+            "exec" => engine.file_owed_table_gaps_of(view),
+            "dropped newcomer" => {
+                let living = ProcessView::open(view, std::process::id()).unwrap();
+                engine.release_unadmitted_views(vec![(living, vec![], PinnedObjects::empty())]);
             }
-            "another module" => {
-                let other = half_loaded_children::module_without_tables("/opt/q.so");
-                own.push(Skipped {
-                    subject: "/opt/q.so".into(),
-                    reason: unfinished_tables_reason(),
-                });
-                engine.owe_table_rescan(view, &[other], false, &mut own, 0);
+            "a record's scan read it" => {
+                let living = ProcessView::open(view, std::process::id()).unwrap();
+                engine.note_scan_observed(
+                    view,
+                    living.view_admission(),
+                    std::slice::from_ref(&read),
+                );
             }
-            _ => {
-                engine.owe_table_rescan(view, &[], true, &mut own, 0);
-            }
+            _ => {}
         }
         engine.release_view_id(view);
-        assert_eq!(filed(&engine) + own.len(), rows, "{ending}");
+        let filed: Vec<_> = (own.iter().chain(&engine.publish.counters.object_skips))
+            .filter(|row| names_unknown_tables(&row.reason))
+            .collect();
+        assert_eq!(filed.len(), rows, "{first}, {complete}: {filed:?}");
+        for row in filed {
+            assert_eq!(row.subject, "/opt/p.so");
+            assert_eq!(row.reason, unread_tables_reason());
+            assert!(!row.reason.contains(NO_TABLE_FOUND_MARKER));
+        }
     }
     // Past the last rescan the scan's own row stays, once.
     let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
-    module.view = ProcessViewId(9);
     let mut own = Vec::new();
     for tick in 0..=u64::from(UNFINISHED_TABLES_RETRIES) {
         engine.tick.inventory_tick_serial = tick;
-        own = vec![gap.clone()];
-        engine.owe_table_rescan(ProcessViewId(9), std::slice::from_ref(&module), false, &mut own, 0);
+        own = vec![gap("/opt/p.so")];
+        engine.owe_table_rescan(
+            ProcessViewId(9),
+            std::slice::from_ref(&open),
+            false,
+            &mut own,
+            0,
+        );
     }
-    assert_eq!(own, std::slice::from_ref(&gap));
+    assert_eq!(own, [gap("/opt/p.so")]);
     engine.release_view_id(ProcessViewId(9));
-    assert_eq!(filed(&engine), 0);
+    assert!(engine.publish.counters.object_skips.is_empty());
+}
+
+/// A file refused for its relocations is refused every time.
+#[test]
+fn a_refused_file_owes_no_rescan() {
+    let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
+    let refused = Skipped {
+        subject: "/opt/p.so".into(),
+        reason: refused_tables_reason(),
+    };
+    let module = half_loaded_children::module_without_tables("/opt/p.so");
+    let mut own = vec![refused.clone()];
+    assert!(!engine.owe_table_rescan(ProcessViewId(9), &[module], true, &mut own, 0));
+    assert_eq!(own, [refused]);
 }
 
 /// The program loader ends its work in every scope alike, so a table it has

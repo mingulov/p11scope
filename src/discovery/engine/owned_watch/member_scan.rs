@@ -216,8 +216,9 @@ impl Engine {
 
     /// Settles what a scan of `view` says about its tables: the rows from
     /// `skips_before` on are the scan's own. When a rescan is owed (the
-    /// result), the rows about unread tables wait for it. They come back when
-    /// the process ends first; only a complete rescan makes them untrue.
+    /// result), the rows about unread tables wait for it. A row is settled when
+    /// a scan sees its file again; it is filed when the file, the program or
+    /// the process went first.
     pub(in crate::discovery::engine) fn owe_table_rescan(
         &mut self,
         view: ProcessViewId,
@@ -228,11 +229,16 @@ impl Engine {
     ) -> bool {
         let mut own = skipped.split_off(skips_before);
         let unfinished = !modules.is_empty() && Self::tables_unfinished(&own);
+        let refused = refused_tables_reason();
+        let gap = modules.iter().any(|module| {
+            Self::table_gap_rescan_owed(std::slice::from_ref(module))
+                && !(own.iter()).any(|row| row.subject == module.path && row.reason == refused)
+        });
         let owed = self.owe_incomplete_owned_rescan(
             view,
             complete,
             !modules.is_empty(),
-            unfinished || Self::table_gap_rescan_owed(modules),
+            unfinished || gap,
             unfinished,
         );
         let waiting = if owed {
@@ -240,26 +246,40 @@ impl Engine {
         } else {
             Vec::new()
         };
-        // An incomplete scan says nothing about a module it did not reach.
-        let rows = self
-            .owned_watch
-            .owed_table_gap_rows
-            .entry(view)
-            .or_default();
-        rows.retain(|row| !complete && modules.iter().all(|module| module.path != row.subject));
+        // An incomplete scan says nothing about a file it did not reach or
+        // did not read to the end.
+        let mut rows = self.owned_watch.take_table_rows(view);
+        rows.retain(|row| {
+            !modules.iter().any(|module| {
+                module.path == row.subject && (complete || module.tables_scan_finished)
+            }) && !(own.iter().chain(&waiting))
+                .any(|new| new.subject == row.subject && names_unknown_tables(&new.reason))
+        });
+        if complete {
+            own.extend(rows.drain(..).map(unread_table_row));
+        }
         rows.extend(waiting);
-        if rows.is_empty() {
-            self.owned_watch.owed_table_gap_rows.remove(&view);
+        if !rows.is_empty() {
+            self.owned_watch.owed_table_gap_rows.insert(view, rows);
         }
         skipped.append(&mut own);
         owed
     }
 
-    /// Capture end: rows whose rescan never came are filed now.
-    pub(in crate::discovery::engine) fn file_owed_table_gaps(&mut self) {
-        let owed = std::mem::take(&mut self.owned_watch.owed_table_gap_rows);
-        for row in owed.into_values().flatten() {
+    /// The program of `view` is gone: the rows whose rescan never came are
+    /// filed now.
+    pub(in crate::discovery::engine) fn file_owed_table_gaps_of(&mut self, view: ProcessViewId) {
+        for row in self.owned_watch.take_table_rows(view) {
+            let row = unread_table_row(row);
             self.mark_partial(&row.subject, &row.reason);
+        }
+    }
+
+    /// Capture end: the same for every view.
+    pub(in crate::discovery::engine) fn file_owed_table_gaps(&mut self) {
+        let views: Vec<_> = (self.owned_watch.owed_table_gap_rows.keys().copied()).collect();
+        for view in views {
+            self.file_owed_table_gaps_of(view);
         }
     }
 
@@ -377,4 +397,12 @@ impl Engine {
         }
         owed
     }
+}
+
+/// A waiting row as it is filed when no rescan can come any more.
+fn unread_table_row(mut row: Skipped) -> Skipped {
+    if row.reason == unfinished_tables_reason() {
+        row.reason = unread_tables_reason();
+    }
+    row
 }

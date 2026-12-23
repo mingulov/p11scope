@@ -320,8 +320,7 @@ pub fn capture_skipped_out(s: &Skipped) -> SkippedOut {
     } else if s
         .reason
         .contains("table header extends past the object's file-backed data")
-        || s.reason
-            .contains("no function table was found in its file-backed data")
+        || crate::discovery::scan::names_unknown_tables(&s.reason)
     {
         TABLE_UNAVAILABLE
     } else if s.reason.starts_with("manifest object unavailable") {

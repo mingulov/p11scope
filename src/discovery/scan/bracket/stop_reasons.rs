@@ -67,7 +67,7 @@ pub(crate) fn scan_skip_truncates(reason: &str) -> bool {
     // one, so a rescan is useful. A table the loader has not finished
     // is no absence either.
     reason == unfinished_tables_reason()
-        || !(reason.contains(NO_TABLE_FOUND_MARKER)
+        || !(names_unknown_tables(reason)
             || reason == HINT_NOT_MAPPED_REASON
             || reason == NO_ABSOLUTE_PATHNAME_REASON
             || reason == "ambiguous \\012 pathname"

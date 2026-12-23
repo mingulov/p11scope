@@ -273,7 +273,6 @@ fn some_presentation() -> Presentation {
         processes: 2,
     }];
     view.unmatched_excludes = vec!["fixture-exclude".to_string()];
-    view.unmatched_forwarding = vec!["fixture-forward".to_string()];
     view.unmatched_modules = vec!["fixture-module".to_string()];
     view.instance_reload_not_excluded = Some(
         crate::discovery::engine::inventory_coordinator::semantics::InventoryReloadDisclosure {

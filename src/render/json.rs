@@ -81,11 +81,8 @@ pub(super) struct FunctionOut {
     /// relabelled as two-module ambiguity. The three fields are an exact
     /// exclusive relation: nonnull/false/false, null/true/false, null/false/true.
     pub(super) module_unresolved: bool,
-    /// True when this row counts calls at a forwarding layer (a closure
-    /// array admitted beside watched providers): the logical call is the
-    /// provider row it contains, counted once in `layer_totals.logical`.
-    /// Additive within v3: consumers that sum `calls` across rows must
-    /// skip `forwarding_layer` rows to count logical calls once.
+    /// Always false: every provider keeps its calls in the totals. Kept
+    /// for readers that skip marked rows when they add up.
     pub(super) forwarding_layer: bool,
     pub(super) calls: u64,
     pub(super) errors: u64,
@@ -225,7 +222,6 @@ pub(super) fn initialization_out(
 pub(super) fn functions_out(
     reports: &[SlotReport],
     modules: &[DiscoveredModule],
-    forwarding: &std::collections::BTreeSet<ModuleId>,
     count_internal: bool,
 ) -> Vec<FunctionOut> {
     reports
@@ -250,7 +246,7 @@ pub(super) fn functions_out(
             // null module must not have to know why it is null.
             module_ambiguous: r.module_ambiguous,
             module_unresolved: r.module_unresolved,
-            forwarding_layer: row_is_forwarding(r, forwarding, modules),
+            forwarding_layer: false,
             calls: r.calls,
             errors: r.errors,
             pending_returns: r
@@ -298,12 +294,6 @@ pub(super) fn capture_modules(ev: &Evidence) -> Vec<serde_json::Value> {
         .collect()
 }
 
-/// Additive v3 `layer_totals`: logical (provider) calls count once no
-/// matter how many layers observed them; forwarding-layer calls stay
-/// explicit beside them. Both layers keep their `functions[]` rows with
-/// `forwarding_layer` labels, so the split is reproducible per row.
-/// With `--count-internal-calls`, suppressed same-provider firings sum
-/// beside them under `internal`, never inside either layer.
 /// Suppressed same-provider firings across rows (saturating): the
 /// total the `--count-internal-calls` column/keys break down and the
 /// default coverage line names when excluded.
@@ -313,24 +303,47 @@ pub(crate) fn internal_total_calls(reports: &[SlotReport]) -> u64 {
         .fold(0u64, |total, r| total.saturating_add(r.internal_calls))
 }
 
+/// Additive v3 `layer_totals`. `logical` is every call at every provider,
+/// the sum of the `functions[]` rows. Who made a call is not recorded
+/// (`made_by_recorded: false`), so nothing is set aside: `forwarding` stays
+/// zero and is kept for readers of the earlier split. With
+/// `--count-internal-calls`, suppressed same-provider firings sum beside
+/// them under `internal`, never inside the totals.
 pub(super) fn layer_totals_json(
     reports: &[SlotReport],
-    forwarding: &std::collections::BTreeSet<ModuleId>,
     modules: &[DiscoveredModule],
     count_internal: bool,
 ) -> serde_json::Value {
-    let [
-        (logical_calls, logical_errors, logical_open),
-        (fwd_calls, fwd_errors, fwd_open),
-    ] = layer_call_totals(reports, forwarding, modules);
+    let sum = crate::provider_sum::ProviderSum::of_rows(reports, modules);
     let mut totals = serde_json::json!({
-        "logical": {"calls": logical_calls, "errors": logical_errors, "in_flight": logical_open},
-        "forwarding": {"calls": fwd_calls, "errors": fwd_errors, "in_flight": fwd_open},
+        "logical": {"calls": sum.calls, "errors": sum.errors, "in_flight": sum.in_flight},
+        "forwarding": {"calls": 0, "errors": 0, "in_flight": 0},
+        "made_by_recorded": false,
     });
     if count_internal {
         totals["internal"] = serde_json::json!({"calls": internal_total_calls(reports)});
     }
     totals
+}
+
+/// Every report the tests make is checked: the total is the sum of the rows.
+fn debug_check_totals(document: &serde_json::Value) {
+    if cfg!(debug_assertions) {
+        for field in ["calls", "errors", "in_flight"] {
+            let rows = document["functions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .fold(0u64, |total, row| {
+                    total.saturating_add(row[field].as_u64().unwrap_or(0))
+                });
+            debug_assert_eq!(
+                document["layer_totals"]["logical"][field].as_u64(),
+                Some(rows),
+                "layer_totals.logical.{field} is not the sum of functions[].{field}"
+            );
+        }
+    }
 }
 
 pub fn json(
@@ -349,7 +362,10 @@ pub fn json(
     let envelope = evidence_envelope(metrics_evidence_base_value(ev), None, None);
     let streamer =
         StreamedMetricsReport::new(reports, ev, &envelope, capture, None, false, count_internal);
-    serde_json::to_value(&streamer).expect("the metrics streamer serializes to a value")
+    let document =
+        serde_json::to_value(&streamer).expect("the metrics streamer serializes to a value");
+    debug_check_totals(&document);
+    document
 }
 
 /// Only a protected accepted snapshot can supply this optional derived data.
@@ -779,7 +795,10 @@ pub fn profile_json(
         false,
         count_internal,
     );
-    serde_json::to_value(&streamer).expect("the profile streamer serializes to a value")
+    let document =
+        serde_json::to_value(&streamer).expect("the profile streamer serializes to a value");
+    debug_check_totals(&document);
+    document
 }
 
 /// B2: the `capture` section as a standalone value, including the

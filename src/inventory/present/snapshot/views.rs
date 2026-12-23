@@ -256,10 +256,6 @@ pub(crate) struct ModuleView {
     /// Observed `C_Initialize` returns since the semantic lane
     /// sealed, with the judged verdict.
     pub init: ModuleInitView,
-    /// The operator declared this module a forwarding layer with
-    /// `--forwarding-module`: its edges split out exactly like a closure
-    /// array under the same per-caller gates.
-    pub operator_forwarding: bool,
     /// Task 7 provider facts from completed `C_GetInfo` calls, if any
     /// completed for this module (rides `modules[].provider_info`).
     pub provider_info: Option<crate::inventory_provider_info::ProviderInfo>,

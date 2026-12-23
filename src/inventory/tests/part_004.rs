@@ -617,9 +617,10 @@ fn event_totals_carry_the_current_report_counts() {
     assert_eq!(totals["gaps"], presentation.gaps.len() as u64);
     assert_eq!(totals["gaps_suppressed"], presentation.gaps_suppressed);
     assert_eq!(totals["refusals"], presentation.budgets.refusals());
-    let (logical, forwarding) = crate::inventory_present::layer_entry_totals(&presentation);
+    let logical = crate::inventory_present::entry_sum(&presentation).calls;
     assert_eq!(totals["entries"]["logical"], logical);
-    assert_eq!(totals["entries"]["forwarding"], forwarding);
+    assert_eq!(totals["entries"]["forwarding"], 0);
+    assert_eq!(totals["entries"]["made_by_recorded"], false);
     let observations = &presentation.object_observations;
     assert_eq!(totals["key_operations"]["revision"], observations.revision);
     assert_eq!(

@@ -663,7 +663,6 @@ fn n1_classic_tail_drains_before_semantic_cleanup() {
                         &[],
                         &[PathBuf::from("/missing/p11scope-manifest.json")],
                         &[],
-                        &[],
                         &HookRegistry::builtin(),
                         true,
                         Some(1),

@@ -159,7 +159,6 @@ impl CaptureWorkBudget {
             exit_rescans: Default::default(),
             excludes: Vec::new(),
             excluded: Vec::new(),
-            forwarding: Vec::new(),
             getter_objects: Vec::new(),
             explicit_userspace: false,
             #[cfg(test)]
@@ -229,15 +228,6 @@ impl CaptureWorkBudget {
     /// Set the capture's `--exclude-module` inputs before scanning.
     pub(crate) fn set_excludes(&mut self, excludes: Vec<PathBuf>) {
         self.excludes = excludes;
-    }
-
-    /// Set the capture's `--forwarding-module` inputs before scanning.
-    pub(crate) fn set_forwarding(&mut self, forwarding: Vec<PathBuf>) {
-        self.forwarding = forwarding;
-    }
-
-    pub(crate) fn forwarding(&self) -> &[PathBuf] {
-        &self.forwarding
     }
 
     /// Set the getter manifests' program-object identities before

@@ -17,7 +17,6 @@ fn auto_pid_run_passes_preflight_to_scan_on_host_refusal() {
                 &[],
                 &[],
                 &[],
-                &[],
                 &HookRegistry::builtin(),
                 true,
                 Some(1),
@@ -403,7 +402,6 @@ fn invalid_inventory_endpoint_budget_precedes_runtime_sinks() {
         for dashboard in [false, true] {
             let error = run(
                 InspectScope::System,
-                &[],
                 &[],
                 &[],
                 &[],

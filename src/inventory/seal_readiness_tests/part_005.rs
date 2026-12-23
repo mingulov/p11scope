@@ -300,7 +300,6 @@ fn key_operations_run_gates_build_before_any_load() {
         &[],
         &[],
         &[],
-        &[],
         &HookRegistry::builtin(),
         true,
         None,
@@ -344,7 +343,6 @@ fn key_operations_run_refuses_scan() {
     use crate::cli::{CallerMetadataMode, IdentityBackendSelection, ScopeArg};
     let error = super::run(
         ScopeArg::Pid(std::process::id()),
-        &[],
         &[],
         &[],
         &[],

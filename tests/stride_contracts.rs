@@ -142,14 +142,6 @@ const TWIN_SITES: &[(&str, &str)] = &[
         "fold_plan_aborts_mid_stride_on_stop_and_resumes_exact",
     ),
     (
-        "src/discovery/inventory_coordinator.rs",
-        "fold_forwarding_match_aborts_on_stop_and_resumes_exact",
-    ),
-    (
-        "src/discovery/inventory_coordinator.rs",
-        "fold_forwarding_match_bare_names_over_fixture_module_count_and_abort",
-    ),
-    (
         "src/inventory/edge_stream_tests.rs",
         "fold_certification_aborts_and_resumes_at_every_stride_phase",
     ),

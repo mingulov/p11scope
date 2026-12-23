@@ -349,8 +349,6 @@ pub(crate) struct DepartedUse {
     pub entries_first_min_ns: Option<u64>,
     pub entries_last_max_ns: Option<u64>,
     pub entries_in_flight: u64,
-    pub logical_entries: u64,
-    pub forwarding_entries: u64,
     pub entry_observation: BTreeMap<&'static str, u64>,
     pub coverage_counted: u64,
     pub coverage_witnessed: u64,
@@ -421,7 +419,6 @@ pub(crate) struct EdgeFoldFacts {
     pub coverage: UseCoverage,
     pub observation: EntryObservation,
     pub semantic_label: &'static str,
-    pub forwarding: bool,
 }
 
 /// What one folded edge carried: its entries and whether it held

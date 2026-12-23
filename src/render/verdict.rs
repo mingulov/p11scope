@@ -9,19 +9,11 @@ use matchers::{
     ADMISSION_WINDOW_PENDING, TICK_QUANTUM_DEFERRED, is_newcomer_isolation_deferral,
     is_scan_cap_selection,
 };
-mod forwarding_lines;
-use forwarding_lines::forwarding_layer_lines;
-
-mod forwarding;
 mod module_gaps;
 mod reasons;
 mod skip_rows;
-pub(in crate::render) use forwarding::{
-    closure_forwarding_hint, forwarding_module_ids, forwarding_suggestion, row_is_forwarding,
-    unmatched_forwarding_lines, unmatched_module_lines,
-};
 pub(in crate::render) use module_gaps::{
-    concise_module_gap_lines, excluded_lines, module_gap_lines,
+    concise_module_gap_lines, excluded_lines, module_gap_lines, unmatched_module_lines,
 };
 pub(crate) use reasons::CONCISE_REASONS_PER_FUNCTION;
 pub(in crate::render) use reasons::{
@@ -430,55 +422,20 @@ pub(super) fn scope_label(scope: &str) -> &'static str {
 /// `modules_skipped` lines plus an "and K more" line.
 pub(crate) const MODULE_GAPS_SHOWN: usize = 5;
 
-/// Attached providers named inside one closure-array gap line: the top
-/// three by counted calls plus an "and K more" suffix.
-pub(super) const GAP_PROVIDERS_SHOWN: usize = 3;
-
 /// Concise module gaps shown in default text: at most this many
 /// `modules_skipped` lines plus an "and K more" line. Verbose shows
 /// up to `MODULE_GAPS_SHOWN`; quiet shows none.
 pub(crate) const CONCISE_MODULE_GAPS_SHOWN: usize = 2;
 
-/// Ownership-gap rows behind the headline: logical rows only, since
-/// the gap lines explain headline attribution. Forwarding rows are
-/// stated in the forwarding line, never summed here.
-pub(super) fn owner_gap_total(
-    reports: &[SlotReport],
-    forwarding: &std::collections::BTreeSet<ModuleId>,
-    modules: &[DiscoveredModule],
-    gap: fn(&SlotReport) -> bool,
-) -> (bool, u64) {
+/// Ownership-gap rows behind the headline, and their completed calls.
+pub(super) fn owner_gap_total(reports: &[SlotReport], gap: fn(&SlotReport) -> bool) -> (bool, u64) {
     let mut any = false;
     let mut total = 0u64;
-    for row in reports {
-        if gap(row) && !row_is_forwarding(row, forwarding, modules) {
-            any = true;
-            total = total.saturating_add(row.calls);
-        }
+    for row in reports.iter().filter(|row| gap(row)) {
+        any = true;
+        total = total.saturating_add(row.calls);
     }
     (any, total)
-}
-
-/// Per-layer completed/error/in-flight totals over slot rows: logical
-/// (provider) calls first, forwarding-layer calls second. One logical
-/// call observed at both layers counts once, in the logical total.
-pub(super) fn layer_call_totals(
-    reports: &[SlotReport],
-    forwarding: &std::collections::BTreeSet<ModuleId>,
-    modules: &[DiscoveredModule],
-) -> [(u64, u64, u64); 2] {
-    let mut totals = [(0u64, 0u64, 0u64); 2];
-    for report in reports {
-        let slot = if row_is_forwarding(report, forwarding, modules) {
-            &mut totals[1]
-        } else {
-            &mut totals[0]
-        };
-        slot.0 = slot.0.saturating_add(report.calls);
-        slot.1 = slot.1.saturating_add(report.errors);
-        slot.2 = slot.2.saturating_add(report.in_flight);
-    }
-    totals
 }
 
 /// True when at least one mapped provider has no manifest source at all.
@@ -598,11 +555,6 @@ pub(super) fn unattributed_provider_line(
     )
 }
 
-/// Plain-words per-layer split for forwarding-layer activity: each
-/// forwarding layer with its own completed calls, stated separately from
-/// — never summed into — the logical headline above it. Empty when no
-/// forwarding layer recorded activity, so single-layer captures read
-/// exactly as before.
 /// One coverage line for suppressed same-provider calls: without
 /// the option a nonzero total names its exclusion (so the user learns
 /// the option exists); with it the total reads as counted separately
@@ -654,19 +606,13 @@ pub fn scope_summary_with_verbosity_and_internal(
 ) -> String {
     use crate::cli::TextVerbosity;
     let verbose = verbosity == TextVerbosity::Verbose;
-    // Headline totals count logical calls once: a call observed at both
-    // a forwarding layer and the provider it forwards into counts in the
-    // provider (logical) total only. Forwarding-layer calls are stated
-    // separately below, never summed in.
-    let forwarding = forwarding_module_ids(ev, reports);
-    let [(calls, errors, open), (fwd_calls, fwd_errors, fwd_open)] =
-        layer_call_totals(reports, &forwarding, &ev.discovery.modules);
+    let sum = crate::provider_sum::ProviderSum::of_rows(reports, &ev.discovery.modules);
     let mut text = String::new();
     if verbosity != TextVerbosity::Quiet {
         if scope != "pid" {
             text.push_str("Aggregate across the selected scope; counts are not per application.\n");
         }
-        if calls == 0 && fwd_calls == 0 {
+        if sum.calls == 0 {
             // One coverage statement: counts-complete windows (COMPLETE
             // or attribution-only PARTIAL) read as a quiet result here,
             // with the coverage line below carrying the verdict. Only
@@ -698,44 +644,33 @@ pub fn scope_summary_with_verbosity_and_internal(
             }
         }
     }
-    text.push_str(&totals_line(calls, errors, open));
+    text.push_str(&totals_line(sum.calls, sum.errors, sum.in_flight));
     text.push('\n');
-    text.push_str(&forwarding_layer_lines(
-        reports,
-        ev,
-        &forwarding,
-        (fwd_calls, fwd_errors, fwd_open),
-    ));
+    if let Some(sentence) = sum.calls_sentence() {
+        text.push_str(sentence);
+        text.push('\n');
+    }
     text.push_str(&internal_calls_line(reports, count_internal));
     text.push_str(&coverage_line(ev, verbose));
     text.push('\n');
     if verbosity != TextVerbosity::Quiet {
         text.push_str(&unattributed_provider_line(ev, verbose, reports));
-        if let Some(hint) = forwarding_suggestion(reports, &ev.discovery.modules, &forwarding) {
-            text.push_str(&hint);
-            text.push('\n');
-        }
     }
     if verbose {
-        text.push_str(&module_gap_lines(ev, reports));
+        text.push_str(&module_gap_lines(ev));
     } else if verbosity == TextVerbosity::Concise {
-        text.push_str(&concise_module_gap_lines(ev, reports));
+        text.push_str(&concise_module_gap_lines(ev));
     }
     text.push_str(&excluded_lines(ev));
-    text.push_str(&unmatched_forwarding_lines(ev));
     text.push_str(&unmatched_module_lines(ev));
     if verbose {
         for ((has_owner_gap, total), description) in [
             (
-                owner_gap_total(reports, &forwarding, &ev.discovery.modules, |row| {
-                    row.module_ambiguous
-                }),
+                owner_gap_total(reports, |row| row.module_ambiguous),
                 "ambiguous",
             ),
             (
-                owner_gap_total(reports, &forwarding, &ev.discovery.modules, |row| {
-                    row.module_unresolved
-                }),
+                owner_gap_total(reports, |row| row.module_unresolved),
                 "unresolved",
             ),
         ] {

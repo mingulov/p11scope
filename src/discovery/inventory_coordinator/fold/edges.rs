@@ -65,15 +65,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// presentation uses — coverage, entry observation, semantic label
     /// and layer flag — so the fold judges identical facts. A missing
     /// edge has no facts.
-    #[allow(clippy::too_many_arguments)]
     fn caller_edge_fold_facts(
         &self,
         caller: CallerId,
         module: ModuleId,
-        forwarding: &BTreeSet<ModuleId>,
         claimed_children: &BTreeSet<(CallerId, ModuleId)>,
-        active_set: &BTreeSet<CallerId>,
-        refused_set: &BTreeSet<CallerId>,
     ) -> Option<EdgeFoldFacts> {
         let edge = self.registry.edge(caller, module)?;
         let coverage = self.presented_coverage(edge);
@@ -82,18 +78,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             edge.semantics.as_ref(),
             claimed_children.contains(&(caller, module)),
         );
-        let forwarding = crate::inventory_present::edge_layer_is_forwarding(
-            module,
-            caller,
-            forwarding,
-            active_set,
-            refused_set,
-        );
         Some(EdgeFoldFacts {
             coverage,
             observation,
             semantic_label,
-            forwarding,
         })
     }
 
@@ -106,10 +94,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         &mut self,
         caller: CallerId,
         module: ModuleId,
-        forwarding: &BTreeSet<ModuleId>,
         claimed_children: &BTreeSet<(CallerId, ModuleId)>,
-        active_set: &BTreeSet<CallerId>,
-        refused_set: &BTreeSet<CallerId>,
         now_ns: u64,
     ) -> Option<(u64, bool)> {
         #[cfg(test)]
@@ -117,14 +102,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             self.fold_edges.fold_edge_commit_visits =
                 self.fold_edges.fold_edge_commit_visits.saturating_add(1);
         }
-        let facts = self.caller_edge_fold_facts(
-            caller,
-            module,
-            forwarding,
-            claimed_children,
-            active_set,
-            refused_set,
-        )?;
+        let facts = self.caller_edge_fold_facts(caller, module, claimed_children)?;
         let stats = self
             .registry
             .fold_caller_edge(caller, module, facts, now_ns);

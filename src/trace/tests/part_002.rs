@@ -21,6 +21,37 @@ fn trace_lines_carry_no_per_line_semantics_marker() {
     assert!(watches_unverified(&AttachPlan::from_slots(vec![])));
 }
 
+/// A sum whose calls name no second provider.
+fn one(calls: u64, errors: u64, open: u64) -> crate::provider_sum::ProviderSum {
+    let mut sum = crate::provider_sum::ProviderSum::default();
+    sum.add(Some(crate::plan::ModuleId(0)), calls, errors, open);
+    sum
+}
+
+/// Two providers: the tail's total is over both, and the passing-on
+/// sentence stands between the total and the coverage line.
+#[test]
+fn terminal_summary_over_two_providers_says_a_passed_on_call_counts_twice() {
+    let mut sum = one(49, 1, 0);
+    sum.add(Some(crate::plan::ModuleId(1)), 54, 0, 1);
+    let callers = CallerReasons::default();
+    let tail = terminal_summary(
+        &sum,
+        &complete_evidence(),
+        crate::cli::TextVerbosity::Quiet,
+        &callers,
+    );
+    assert_eq!(
+        tail,
+        vec![
+            "103 completed calls; 1 returned error; 1 entry without an observed return."
+                .to_string(),
+            crate::provider_sum::PASSED_ON_CALLS.to_string(),
+            "coverage: complete".to_string(),
+        ]
+    );
+}
+
 /// CLI text: the trace tail reports totals, one coverage line, and
 /// the `-v` hint in default text; verbose pairs machine names and
 /// drops the hint, quiet drops the hint.
@@ -30,7 +61,7 @@ fn terminal_summary_reports_totals_coverage_and_hint() {
     ev.event_loss = 1;
     ev.verdict();
     let callers = CallerReasons::default();
-    let concise = terminal_summary(19, 0, 0, &ev, crate::cli::TextVerbosity::Concise, &callers);
+    let concise = terminal_summary(&one(19, 0, 0), &ev, crate::cli::TextVerbosity::Concise, &callers);
     assert_eq!(
         concise,
         vec![
@@ -40,14 +71,14 @@ fn terminal_summary_reports_totals_coverage_and_hint() {
             crate::cli::VERBOSE_HINT.to_string(),
         ]
     );
-    let verbose = terminal_summary(19, 0, 0, &ev, crate::cli::TextVerbosity::Verbose, &callers);
+    let verbose = terminal_summary(&one(19, 0, 0), &ev, crate::cli::TextVerbosity::Verbose, &callers);
     assert_eq!(verbose.len(), 2);
     assert!(verbose[1].contains("(event_loss)"), "{verbose:?}");
     assert!(
         !verbose.iter().any(|line| line.contains("-v")),
         "{verbose:?}"
     );
-    let quiet = terminal_summary(19, 0, 0, &ev, crate::cli::TextVerbosity::Quiet, &callers);
+    let quiet = terminal_summary(&one(19, 0, 0), &ev, crate::cli::TextVerbosity::Quiet, &callers);
     assert_eq!(quiet.len(), 2);
     assert!(!quiet[1].contains("event_loss"), "{quiet:?}");
 }
@@ -93,9 +124,7 @@ fn caller_reasons_roll_up_per_caller_function_and_rv() {
     tracer.on_event(&call_event(200, 0, device), &mut state);
     let ev = complete_evidence();
     let tail = terminal_summary(
-        5,
-        4,
-        0,
+        &one(5, 4, 0),
         &ev,
         crate::cli::TextVerbosity::Concise,
         tracer.caller_reasons(),
@@ -116,9 +145,7 @@ fn caller_reasons_roll_up_per_caller_function_and_rv() {
         ]
     );
     let verbose = terminal_summary(
-        5,
-        4,
-        0,
+        &one(5, 4, 0),
         &ev,
         crate::cli::TextVerbosity::Verbose,
         tracer.caller_reasons(),
@@ -147,9 +174,7 @@ fn caller_reasons_concise_bounds_reasons_and_verbose_lists_all() {
     }
     let ev = complete_evidence();
     let concise = terminal_summary(
-        15,
-        15,
-        0,
+        &one(15, 15, 0),
         &ev,
         crate::cli::TextVerbosity::Concise,
         tracer.caller_reasons(),
@@ -160,9 +185,7 @@ fn caller_reasons_concise_bounds_reasons_and_verbose_lists_all() {
              CKR_DEVICE_ERROR x4, CKR_PIN_INCORRECT x3, and 2 more"
     );
     let verbose = terminal_summary(
-        15,
-        15,
-        0,
+        &one(15, 15, 0),
         &ev,
         crate::cli::TextVerbosity::Verbose,
         tracer.caller_reasons(),
@@ -195,9 +218,7 @@ fn caller_reasons_exclude_ok_and_pending_and_clean_traces_have_no_section() {
     );
     let ev = complete_evidence();
     let tail = terminal_summary(
-        4,
-        1,
-        0,
+        &one(4, 1, 0),
         &ev,
         crate::cli::TextVerbosity::Concise,
         tracer.caller_reasons(),
@@ -215,7 +236,7 @@ fn caller_reasons_exclude_ok_and_pending_and_clean_traces_have_no_section() {
         crate::cli::TextVerbosity::Verbose,
         crate::cli::TextVerbosity::Quiet,
     ] {
-        let tail = terminal_summary(1, 0, 0, &ev, verbosity, clean.caller_reasons());
+        let tail = terminal_summary(&one(1, 0, 0), &ev, verbosity, clean.caller_reasons());
         assert!(
             !tail
                 .iter()
@@ -226,9 +247,7 @@ fn caller_reasons_exclude_ok_and_pending_and_clean_traces_have_no_section() {
     }
     assert_eq!(
         terminal_summary(
-            1,
-            0,
-            0,
+            &one(1, 0, 0),
             &ev,
             crate::cli::TextVerbosity::Concise,
             clean.caller_reasons()
@@ -249,9 +268,7 @@ fn caller_reasons_name_the_gap_when_errors_leave_no_rendered_failures() {
     tracer.on_event(&call_event(60, 0, pkcs11_types::CkRv::OK.0), &mut state);
     let ev = complete_evidence();
     let tail = terminal_summary(
-        4,
-        3,
-        0,
+        &one(4, 3, 0),
         &ev,
         crate::cli::TextVerbosity::Concise,
         tracer.caller_reasons(),
@@ -262,9 +279,7 @@ fn caller_reasons_name_the_gap_when_errors_leave_no_rendered_failures() {
         "(3 errors counted; no failure reasons among rendered lines)"
     );
     let one = terminal_summary(
-        2,
-        1,
-        0,
+        &one(2, 1, 0),
         &ev,
         crate::cli::TextVerbosity::Concise,
         tracer.caller_reasons(),
@@ -289,9 +304,7 @@ fn caller_reasons_cover_rendered_lines_only_when_truncated() {
     let mut ev = complete_evidence();
     ev.trace_truncated = true;
     let tail = terminal_summary(
-        1,
-        1,
-        0,
+        &one(1, 1, 0),
         &ev,
         crate::cli::TextVerbosity::Concise,
         tracer.caller_reasons(),
@@ -302,9 +315,7 @@ fn caller_reasons_cover_rendered_lines_only_when_truncated() {
     );
     ev.trace_truncated = false;
     let whole = terminal_summary(
-        1,
-        1,
-        0,
+        &one(1, 1, 0),
         &ev,
         crate::cli::TextVerbosity::Concise,
         tracer.caller_reasons(),
@@ -335,9 +346,7 @@ fn caller_reasons_quote_hostile_caller_names_like_lines() {
     );
     let ev = complete_evidence();
     let tail = terminal_summary(
-        1,
-        1,
-        0,
+        &one(1, 1, 0),
         &ev,
         crate::cli::TextVerbosity::Concise,
         tracer.caller_reasons(),
@@ -377,9 +386,7 @@ fn caller_reasons_sort_by_failures_then_identity() {
     );
     let ev = complete_evidence();
     let tail = terminal_summary(
-        5,
-        5,
-        0,
+        &one(5, 5, 0),
         &ev,
         crate::cli::TextVerbosity::Concise,
         tracer.caller_reasons(),
@@ -418,9 +425,7 @@ fn caller_reasons_use_the_verified_executable_label() {
     assert!(!line.contains("other"), "{line}");
     let evidence = complete_evidence();
     let tail = terminal_summary(
-        1,
-        1,
-        0,
+        &one(1, 1, 0),
         &evidence,
         crate::cli::TextVerbosity::Concise,
         tracer.caller_reasons(),
@@ -444,9 +449,7 @@ fn rejected_history_lines_join_the_caller_rollup() {
     tracer.on_rejected_history(&call_event(400, 1, bad));
     let ev = complete_evidence();
     let tail = terminal_summary(
-        1,
-        1,
-        0,
+        &one(1, 1, 0),
         &ev,
         crate::cli::TextVerbosity::Concise,
         tracer.caller_reasons(),
@@ -460,9 +463,7 @@ fn rejected_history_lines_join_the_caller_rollup() {
     owned.set_owned_command(400, "/sbin/cryptsetup".to_string());
     owned.on_rejected_history(&call_event(400, 1, bad));
     let tail = terminal_summary(
-        1,
-        1,
-        0,
+        &one(1, 1, 0),
         &ev,
         crate::cli::TextVerbosity::Concise,
         owned.caller_reasons(),
@@ -521,9 +522,7 @@ fn caller_reasons_fold_overflow_callers_past_4096() {
     assert_eq!(reasons.caller_entries(), MAX_CALLER_REASONS_CALLERS);
     let ev = complete_evidence();
     let tail = terminal_summary(
-        4100,
-        4100,
-        0,
+        &one(4100, 4100, 0),
         &ev,
         crate::cli::TextVerbosity::Concise,
         &reasons,
@@ -616,9 +615,7 @@ fn caller_reasons_fold_groups_overflow_by_function_worst_first() {
     assert_eq!(reasons.folded_rows(), 3);
     let ev = complete_evidence();
     let tail = terminal_summary(
-        4106,
-        4106,
-        0,
+        &one(4106, 4106, 0),
         &ev,
         crate::cli::TextVerbosity::Concise,
         &reasons,
@@ -638,9 +635,7 @@ fn caller_reasons_fold_groups_overflow_by_function_worst_first() {
     // The verbose fold shows the same grouped lines: two reasons need
     // no concise bounding, so both views agree exactly.
     let verbose = terminal_summary(
-        4106,
-        4106,
-        0,
+        &one(4106, 4106, 0),
         &ev,
         crate::cli::TextVerbosity::Verbose,
         &reasons,

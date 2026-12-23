@@ -1154,10 +1154,8 @@ and never proves an app identity. See the app identity rows of
   lists one row per distinct excluded file (`path`, `dev`, `ino`,
   `processes`); `unmatched_excludes` lists the inputs that matched no
   mapped file. A declared operator choice, never a gap or a loss.
-- `unmatched_forwarding` (additive within v1): present only when
-  `--forwarding-module` is passed and at least one input matched no
-  mapped file. Lists those inputs in operator order. A declared
-  operator choice, never a gap or a loss.
+- `unmatched_forwarding`: no longer written, since `--forwarding-module`
+  has no effect. Documents from earlier versions may carry it.
 - `unmatched_modules` (additive within v1): present only when
   `--module` is passed and at least one input matched no mapped file.
   Lists those inputs in operator order. A declared operator choice,
@@ -1814,25 +1812,16 @@ covers any custody loss, including a proven PID-target exit: the exit
 itself is proven, but coverage past it is not, so the watch truncates
 conservatively instead of riding to the run end.
 
-## Forwarding-layer entry totals (additive within v1)
+## Entry totals (additive within v1)
 
-Top-level `layer_totals` (always present) splits entry counts:
-`logical_entries` (provider edges, plus the layer edges of callers with
-no entries at any non-closure module or with a refused backend, counted
-once) and `forwarding_entries` (closure-array forwarding-layer edges of
-provider-active callers without a refused backend, never summed into
-logical). An edge splits out only for callers that also entered a watched
-provider and have no refused backend; callers with no entries at any
-non-closure module, or with a refused backend, stay logical. One logical
-entry observed at both layers counts once, on its provider edge.
-`modules[].admission.class` names the forwarding layers (`closure_array`);
-consumers that sum entry counts must skip those modules' edges to count
-logical entries once, except for callers with no entries at any non-closure
-module, whose edges never split out. Folded edges keep the class the
-fold classified from their frozen exited state, so both totals use the
-same classification across the fold. Layer-self-answered entries appear
-only in the forwarding split, and one layer entry reaching several providers
-counts at each.
+Top-level `layer_totals` (always present) holds the entry totals.
+`logical_entries` is every entry at every provider: the sum of
+`edges[].entries.count` and of `modules[].departed_use.entries.count`. An
+entry that one provider passes on to another is an entry at each, so with more
+than one provider this is not the number of calls the programs made.
+`forwarding_entries` is always 0, kept for readers of earlier documents, and
+`made_by_recorded` is `false`: who made a call is not recorded.
+`departed_use.entries.logical` equals its `count`, and `.forwarding` is 0.
 
 ## Event-log outcome (additive within v1)
 

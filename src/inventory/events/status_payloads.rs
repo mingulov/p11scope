@@ -198,7 +198,7 @@ pub(crate) fn totals_payload(
     writer: &EventWriter,
 ) -> serde_json::Value {
     let observations = &presentation.object_observations;
-    let (logical, forwarding) = layer_entry_totals(presentation);
+    let logical = entry_sum(presentation).calls;
     let (stdout_lines, stdout_bytes) = writer.stdout_lost();
     serde_json::json!({
         "pass": pass,
@@ -214,7 +214,8 @@ pub(crate) fn totals_payload(
         "refusals": presentation.budgets.refusals(),
         "entries": {
             "logical": logical,
-            "forwarding": forwarding,
+            "forwarding": 0,
+            "made_by_recorded": false,
         },
         "key_operations": {
             "revision": observations.revision,

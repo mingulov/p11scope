@@ -208,12 +208,21 @@ fn gaps_block(snapshot: &str) -> Vec<&str> {
 #[test]
 fn key_operations_line_wraps_per_provider() {
     let presentation = two_provider_presentation();
+    // Calls at both providers, one row each way.
+    assert!(
+        crate::inventory_present::key_operations_sentence(
+            &presentation,
+            &presentation.object_observations
+        )
+        .is_some()
+    );
     let concise = render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Concise);
     let block = key_ops_block(&concise);
     assert_eq!(
         block,
         vec![
             "key operations: 4 keys on 2 providers; rev 3 populated; 2 sessions",
+            "  Counted at each provider; an operation passed on between providers appears at each of them.",
             "  /opt/vendor/libfoo-pkcs11.so: decrypt 5 completed, 2 returned errors, 0 active operations",
             "  /usr/lib/x86_64-linux-gnu/softhsm/l...: sign 5 completed, 1 returned an error, 1 active operations",
         ],
@@ -240,6 +249,23 @@ fn key_operations_line_wraps_per_provider() {
     );
 }
 
+/// The dashboard key line says operations count at each provider when
+/// calls were seen at two, and says nothing about it at one.
+#[test]
+fn dashboard_key_line_marks_counting_at_each_provider() {
+    let mut presentation = two_provider_presentation();
+    let line = dashboard_projection_line(&presentation);
+    assert!(line.contains(" | counted at each provider | "), "{line}");
+    presentation.edges.truncate(1);
+    let line = dashboard_projection_line(&presentation);
+    assert!(!line.contains("counted at each provider"), "{line}");
+    let concise = render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Concise);
+    assert!(
+        !concise.contains(crate::provider_sum::PASSED_ON_OPERATIONS),
+        "{concise}"
+    );
+}
+
 /// Verbose keeps the machine instance labels beside the provider names.
 #[test]
 fn key_ops_verbose_provider_lines_keep_instance_labels() {
@@ -250,6 +276,7 @@ fn key_ops_verbose_provider_lines_keep_instance_labels() {
         block,
         vec![
             "key operations: 4 keys on 2 providers; rev 3 populated; 2 sessions",
+            "  Counted at each provider; an operation passed on between providers appears at each of them.",
             "  /opt/vendor/libfoo-pkcs11.so: decrypt 5 completed, 2 returned errors, 0 active operations (i1)",
             "  /usr/lib/x86_64-linux-gnu/soft...: sign 5 completed, 1 returned an error, 1 active operations (i0)",
         ],

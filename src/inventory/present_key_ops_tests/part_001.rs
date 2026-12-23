@@ -205,6 +205,14 @@ fn two_provider_presentation() -> Presentation {
     second.id = ModuleId(next_module);
     second.paths = vec!["/opt/vendor/libfoo-pkcs11.so".into()];
     presentation.modules.push(second);
+    // Calls at both providers.
+    let mut at_first = presentation.edges[0].clone();
+    at_first.module = first_module;
+    at_first.entry_count = 7;
+    let mut at_second = at_first.clone();
+    at_second.module = ModuleId(next_module);
+    at_second.entry_count = 5;
+    presentation.edges = vec![at_first, at_second];
     let caller = presentation.callers[0].id;
     // Only the fixture's instances resolve, whatever the harness carried.
     presentation.instances.clear();

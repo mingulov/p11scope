@@ -435,100 +435,8 @@ fn live_view_without_mechanisms_shows_no_table() {
     assert!(!out.contains("MECHANISM"), "{out}");
 }
 
-/// Live rows at a forwarding layer carry the `(forwarding layer)`
-/// marker; provider rows do not. The table holds two `C_Sign` rows,
-/// exactly one marked.
-#[test]
-fn live_table_marks_forwarding_layer_rows() {
-    let mut layer = discovered_fixture();
-    layer.id = ModuleId(7);
-    layer.admission_class = Some("closure_array");
-    layer.path = "/opt/libforward.so".into();
-    let mut backend = discovered_fixture();
-    backend.id = ModuleId(8);
-    backend.admission_class = Some("corroborated");
-    backend.path = "/opt/libbackend.so".into();
-    let mut outer = report("C_Sign", 500, 0, false);
-    outer.module = Some(ModuleId(7));
-    let mut inner = report("C_Sign", 744, 0, false);
-    inner.module = Some(ModuleId(8));
-    let mut ev = evidence();
-    ev.discovery.modules = vec![layer, backend];
-    ev.verdict();
-    let mechanisms: BTreeMap<u64, crate::semantics::MechStat> = BTreeMap::new();
-    let out = live_scoped(
-        &[outer, inner],
-        &ev,
-        Duration::ZERO,
-        "/opt/p11.so",
-        "profile",
-        CapturePolicy::Allowlisted,
-        "pid",
-        &mechanisms,
-    );
-    assert!(out.contains("C_Sign (forwarding layer)"), "{out}");
-    assert_eq!(out.matches("C_Sign").count(), 2, "{out}");
-    assert_eq!(out.matches("(forwarding layer)").count(), 1, "{out}");
-}
-
-/// A marked long-name row stays inside the name field: its CALLS
-/// value aligns with the header's CALLS column instead of pushing
-/// the row's columns right.
-#[test]
-fn live_table_forwarding_marker_keeps_column_alignment() {
-    let mut layer = discovered_fixture();
-    layer.id = ModuleId(7);
-    layer.admission_class = Some("closure_array");
-    layer.path = "/opt/libforward.so".into();
-    let mut backend = discovered_fixture();
-    backend.id = ModuleId(8);
-    backend.admission_class = Some("corroborated");
-    backend.path = "/opt/libbackend.so".into();
-    let mut outer = report("C_GetAttributeValue", 500, 0, false);
-    outer.module = Some(ModuleId(7));
-    let mut inner = report("C_Sign", 744, 0, false);
-    inner.module = Some(ModuleId(8));
-    let mut ev = evidence();
-    ev.discovery.modules = vec![layer, backend];
-    ev.verdict();
-    let mechanisms: BTreeMap<u64, crate::semantics::MechStat> = BTreeMap::new();
-    let out = live_scoped(
-        &[outer, inner],
-        &ev,
-        Duration::ZERO,
-        "/opt/p11.so",
-        "profile",
-        CapturePolicy::Allowlisted,
-        "pid",
-        &mechanisms,
-    );
-    let header = out
-        .lines()
-        .find(|line| line.starts_with("FUNCTION"))
-        .expect("function table header");
-    let calls_col = header.find("CALLS").expect("CALLS column");
-    let marked = out
-        .lines()
-        .find(|line| line.contains("C_GetAttributeValue (forwarding layer)"))
-        .expect("marked long-name row");
-    assert_eq!(
-        &marked[calls_col..calls_col + 5],
-        "  500",
-        "marked row CALLS aligns with the header: {out}"
-    );
-    let plain = out
-        .lines()
-        .find(|line| line.starts_with("C_Sign "))
-        .expect("unmarked row");
-    assert_eq!(
-        &plain[calls_col..calls_col + 5],
-        "  744",
-        "unmarked row CALLS aligns with the header: {out}"
-    );
-}
-
 /// The live name field sizes to the longest rendered name (min 28),
-/// not a fixed width: short frames stay compact, long marked rows expand.
+/// not a fixed width: short frames stay compact, long rows expand.
 #[test]
 fn live_table_name_field_sizes_to_longest_rendered_name() {
     let mut backend = discovered_fixture();
@@ -562,20 +470,16 @@ fn live_table_name_field_sizes_to_longest_rendered_name() {
         28 + 1 + 16 + 1 + 3,
         "a short frame uses the min width 28: {out}"
     );
-    let mut layer = discovered_fixture();
-    layer.id = ModuleId(7);
-    layer.admission_class = Some("closure_array");
-    layer.path = "/opt/libforward.so".into();
     let mut backend2 = discovered_fixture();
     backend2.id = ModuleId(8);
-    backend2.admission_class = Some("corroborated");
     backend2.path = "/opt/libbackend.so".into();
-    let mut outer = report("C_GetAttributeValue", 500, 0, false);
-    outer.module = Some(ModuleId(7));
+    const LONG: &str = "C_GetAttributeValue + C_SetAttribute";
+    let mut outer = report(LONG, 500, 0, false);
+    outer.module = Some(ModuleId(8));
     let mut inner = report("C_Sign", 744, 0, false);
     inner.module = Some(ModuleId(8));
     let mut ev2 = evidence();
-    ev2.discovery.modules = vec![layer, backend2];
+    ev2.discovery.modules = vec![backend2];
     ev2.verdict();
     let out2 = live_scoped(
         &[outer, inner],
@@ -595,8 +499,8 @@ fn live_table_name_field_sizes_to_longest_rendered_name() {
     // Name width + gap + PROVIDER column + gap + CALLS right-offset.
     assert_eq!(
         calls_col2,
-        38 + 1 + 16 + 1 + 3,
-        "a long marked row expands the field to its rendered name: {out2}"
+        LONG.len() + 1 + 16 + 1 + 3,
+        "a long row expands the field to its rendered name: {out2}"
     );
 }
 

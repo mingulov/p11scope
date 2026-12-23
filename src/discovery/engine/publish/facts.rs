@@ -10,7 +10,6 @@ use super::*;
 pub(in crate::discovery::engine) struct ProjectionInputs<'a> {
     pub(in crate::discovery::engine) excluded: &'a [crate::discovery::scan::ExcludedRecord],
     pub(in crate::discovery::engine) excludes: &'a [PathBuf],
-    pub(in crate::discovery::engine) forwarding: &'a [PathBuf],
     pub(in crate::discovery::engine) module_hints: &'a [PathBuf],
     pub(in crate::discovery::engine) module_only: bool,
 }
@@ -60,12 +59,9 @@ impl PublishState {
     /// evidence.
     pub(in crate::discovery::engine) fn project(&mut self, inputs: ProjectionInputs<'_>) {
         self.capture_facts.apply_to_plan(&mut self.plan);
-        self.discovery = self.capture_facts.discovery(
-            &self.plan,
-            inputs.excluded,
-            inputs.excludes,
-            inputs.forwarding,
-        );
+        self.discovery = self
+            .capture_facts
+            .discovery(&self.plan, inputs.excluded, inputs.excludes);
         // The capture facts own no `--module` inputs, so the unmatched
         // narrowing disclosure matches here, against the projected modules,
         // rather than inside `discovery()`. With no hints the match is empty:

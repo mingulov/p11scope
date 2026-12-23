@@ -157,7 +157,6 @@ pub(in crate::inventory_present) fn render_excluded_lines(
     out: &mut String,
     excluded_modules: &[crate::render::ExcludedOut],
     unmatched_excludes: &[String],
-    unmatched_forwarding: &[String],
     unmatched_modules: &[String],
 ) {
     use std::fmt::Write as _;
@@ -188,18 +187,6 @@ pub(in crate::inventory_present) fn render_excluded_lines(
             "Unmatched exclusions ({}): {}",
             unmatched_excludes.len(),
             unmatched_excludes
-                .iter()
-                .map(|input| escape_controls(input))
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-    }
-    if !unmatched_forwarding.is_empty() {
-        let _ = writeln!(
-            out,
-            "Unmatched forwarding declarations ({}): {}",
-            unmatched_forwarding.len(),
-            unmatched_forwarding
                 .iter()
                 .map(|input| escape_controls(input))
                 .collect::<Vec<_>>()

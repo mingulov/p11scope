@@ -65,7 +65,7 @@ pub(in crate::render) fn display_module_gaps(skipped: &[SkippedOut]) -> Vec<(Str
 /// instead of repeating the long planner reason per file; the header
 /// counts covered rows, so a fold reads "showing 3 of 3", never a
 /// hidden remainder. Empty when nothing was refused.
-pub(in crate::render) fn concise_module_gap_lines(ev: &Evidence, reports: &[SlotReport]) -> String {
+pub(in crate::render) fn concise_module_gap_lines(ev: &Evidence) -> String {
     let total = ev.discovery.modules_skipped.len();
     if total == 0 {
         return String::new();
@@ -85,11 +85,7 @@ pub(in crate::render) fn concise_module_gap_lines(ev: &Evidence, reports: &[Slot
     for (name, row) in display.iter() {
         if !crate::plan::is_closure_array_refusal(&row.reason) {
             lines.push((
-                format!(
-                    "  {}: {}\n",
-                    escape_controls(name),
-                    gap_line_body(ev, reports, row)
-                ),
+                format!("  {}: {}\n", escape_controls(name), gap_line_body(row)),
                 1,
             ));
             continue;
@@ -121,29 +117,36 @@ pub(in crate::render) fn concise_module_gap_lines(ev: &Evidence, reports: &[Slot
 }
 
 /// One folded concise line for identical proxy-closure refusals: the
-/// count, the shared library family, the status, and the forwarding
-/// parenthetical — never the long planner reason (that stays in
-/// `-v`). A lone member names its file; members disagreeing on a
-/// family fall back to "provider files" instead of naming a wrong one.
+/// count, the shared library family, the status, and what is not counted —
+/// never the long planner reason (that stays in `-v`). A lone member names
+/// its file; members disagreeing on a family fall back to "provider files"
+/// instead of naming a wrong one.
 pub(in crate::render) fn folded_closure_line(members: &[(&str, &SkippedOut)]) -> String {
-    const SHORT: &str = "forwarding layer; calls it forwards count at attached providers";
-    let first = members.first().map(|(_, row)| row);
-    let status = match first {
-        Some(row) if crate::plan::is_partial_coverage(&row.reason) => "partially covered",
-        _ => "not attached",
+    let partial = members
+        .first()
+        .is_some_and(|(_, row)| crate::plan::is_partial_coverage(&row.reason));
+    let status = if partial {
+        "partially covered"
+    } else {
+        "not attached"
+    };
+    let what = match (partial, members.len()) {
+        (true, _) => "calls made through functions without hooks are not counted",
+        (false, 1) => "no hooks on this file; calls made to it are not counted",
+        (false, _) => "no hooks on these files; calls made to them are not counted",
     };
     if members.len() == 1 {
         let name = members[0].0;
-        return format!("  {}: {status} ({SHORT})\n", escape_controls(name));
+        return format!("  {}: {status} ({what})\n", escape_controls(name));
     }
     let raws: Vec<&str> = members.iter().map(|(_, row)| row.name.as_str()).collect();
     match shared_library_stem(&raws) {
         Some(stem) => format!(
-            "  {} {} files {status} ({SHORT})\n",
+            "  {} {} files {status} ({what})\n",
             members.len(),
             escape_controls(&stem)
         ),
-        None => format!("  {} provider files {status} ({SHORT})\n", members.len()),
+        None => format!("  {} provider files {status} ({what})\n", members.len()),
     }
 }
 
@@ -168,7 +171,7 @@ pub(in crate::render) fn shared_library_stem(names: &[&str]) -> Option<String> {
 /// partially covered module with its reason in plain words, what is still
 /// counted, and the hint. Empty when nothing was refused. Paths and reasons
 /// come from target-namespace labels, so every one is control-escaped.
-pub(in crate::render) fn module_gap_lines(ev: &Evidence, reports: &[SlotReport]) -> String {
+pub(in crate::render) fn module_gap_lines(ev: &Evidence) -> String {
     let total = ev.discovery.modules_skipped.len();
     if total == 0 {
         return String::new();
@@ -182,7 +185,7 @@ pub(in crate::render) fn module_gap_lines(ev: &Evidence, reports: &[SlotReport])
         out.push_str(&format!(
             "  {}: {}\n",
             escape_controls(&name),
-            gap_line_body(ev, reports, skipped)
+            gap_line_body(skipped)
         ));
     }
     if total > shown {
@@ -233,18 +236,11 @@ pub(in crate::render) fn excluded_lines(ev: &Evidence) -> String {
     out
 }
 
-/// One named gap line's body: the status, the planner's reason, and the
-/// hint. A forwarding (proxy closure) layer points at the attached providers
-/// whose totals would count any calls it forwards to them — the listed
-/// counts are the providers' own, never proven forwarded — and states plainly
-/// that calls the layer answers itself are not counted (through a template
-/// that was not attached, for a prefix); a refused provider points at `--module`
-/// (unless the reason already carries that hint, as shared-scope refusals do).
-pub(in crate::render) fn gap_line_body(
-    ev: &Evidence,
-    reports: &[SlotReport],
-    skipped: &SkippedOut,
-) -> String {
+/// One named gap line's body: the status, the planner's reason, and what
+/// follows from it. A proxy closure array says what is not counted; any
+/// other refused provider points at `--module` (unless the reason already
+/// carries that hint, as shared-scope refusals do).
+pub(in crate::render) fn gap_line_body(skipped: &SkippedOut) -> String {
     let status = if crate::plan::is_partial_coverage(&skipped.reason) {
         "partially covered"
     } else {
@@ -252,14 +248,9 @@ pub(in crate::render) fn gap_line_body(
     };
     let mut body = format!("{status} - {}", escape_controls(&skipped.reason));
     if crate::plan::is_closure_array_refusal(&skipped.reason) {
-        body.push_str(&closure_forwarding_hint(ev, reports, &skipped.name));
-        body.push_str(". Calls the forwarding layer answers itself are not counted.");
+        body.push_str("; no hooks on this file; calls made to it are not counted");
     } else if crate::plan::is_closure_array_prefix(&skipped.reason) {
-        body.push_str(&closure_forwarding_hint(ev, reports, &skipped.name));
-        body.push_str(
-            ". Calls the forwarding layer answers itself through a template \
-             that was not attached are not counted.",
-        );
+        body.push_str("; calls made through functions without hooks are not counted");
     } else if !skipped.reason.contains("--module") {
         body.push_str(&format!(
             "; capture it alone with --module {}",
@@ -267,4 +258,24 @@ pub(in crate::render) fn gap_line_body(
         ));
     }
     body
+}
+
+/// Narrowing inputs that matched no mapped file, echoed whenever
+/// present: a `--module` input that matched nothing must never print
+/// as a silent empty capture. The JSON twin is the `unmatched_modules`
+/// key; never a coverage gap, so it never forces `PARTIAL`.
+pub(in crate::render) fn unmatched_module_lines(ev: &Evidence) -> String {
+    if ev.discovery.unmatched_modules.is_empty() {
+        return String::new();
+    }
+    format!(
+        "Unmatched --module inputs ({}): {}\n",
+        ev.discovery.unmatched_modules.len(),
+        ev.discovery
+            .unmatched_modules
+            .iter()
+            .map(|input| escape_controls(input))
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
 }

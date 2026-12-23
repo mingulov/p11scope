@@ -516,7 +516,6 @@ fn run_inventory_with_identity_state(
                 &[],
                 &[],
                 &[],
-                &[],
                 &HookRegistry::builtin(),
                 true,
                 Some(1),

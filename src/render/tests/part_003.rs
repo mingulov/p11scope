@@ -575,7 +575,6 @@ fn functions_out_attributes_a_holey_stable_module_id_to_its_module() {
     let out = functions_out(
         &[report],
         &[b, c],
-        &std::collections::BTreeSet::new(),
         false,
     );
     assert_eq!(out[0].module.as_ref().unwrap().ino, 22);

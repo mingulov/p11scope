@@ -244,8 +244,8 @@ fn merge_preflight_success_implies_identical_merge_results() {
     assert_eq!(plan_a.skipped, plan_b.skipped);
     assert_eq!(plan_a.entries_seen, plan_b.entries_seen);
     assert_eq!(
-        format!("{:?}", first.discovery(&plan_a, &[], &[], &[])),
-        format!("{:?}", second.discovery(&plan_b, &[], &[], &[])),
+        format!("{:?}", first.discovery(&plan_a, &[], &[])),
+        format!("{:?}", second.discovery(&plan_b, &[], &[])),
         "merges publish identical discovery"
     );
 }
@@ -343,8 +343,8 @@ fn missing_replacement_merges_identically_with_its_gap() {
     first.apply_to_plan(&mut plan_a);
     second.apply_to_plan(&mut plan_b);
     assert_eq!(
-        format!("{:?}", first.discovery(&plan_a, &[], &[], &[])),
-        format!("{:?}", second.discovery(&plan_b, &[], &[], &[])),
+        format!("{:?}", first.discovery(&plan_a, &[], &[])),
+        format!("{:?}", second.discovery(&plan_b, &[], &[])),
         "merges publish identical discovery"
     );
 }

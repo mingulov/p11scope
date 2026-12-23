@@ -132,7 +132,6 @@ pub(in crate::render) fn profile_section_value(
     ev: &Evidence,
     state: &crate::semantics::State,
     capture: &CaptureMeta,
-    forwarding: &std::collections::BTreeSet<ModuleId>,
     count_internal: bool,
 ) -> serde_json::Value {
     match key {
@@ -143,13 +142,12 @@ pub(in crate::render) fn profile_section_value(
         ProfileSection::Functions => serde_json::to_value(functions_out(
             reports,
             &ev.discovery.modules,
-            forwarding,
             count_internal,
         ))
         .expect("functions serialize"),
         ProfileSection::Lane => serde_json::Value::String("profile".to_string()),
         ProfileSection::LayerTotals => {
-            layer_totals_json(reports, forwarding, &ev.discovery.modules, count_internal)
+            layer_totals_json(reports, &ev.discovery.modules, count_internal)
         }
         ProfileSection::Logins => {
             serde_json::to_value(profile_logins_out(state)).expect("logins serialize")
@@ -174,7 +172,6 @@ pub(in crate::render) fn metrics_section_value(
     reports: &[crate::metrics::SlotReport],
     ev: &Evidence,
     capture: &CaptureMeta,
-    forwarding: &std::collections::BTreeSet<ModuleId>,
     count_internal: bool,
 ) -> serde_json::Value {
     match key {
@@ -182,13 +179,12 @@ pub(in crate::render) fn metrics_section_value(
         MetricsSection::Functions => serde_json::to_value(functions_out(
             reports,
             &ev.discovery.modules,
-            forwarding,
             count_internal,
         ))
         .expect("functions serialize"),
         MetricsSection::Lane => serde_json::Value::String("metrics".to_string()),
         MetricsSection::LayerTotals => {
-            layer_totals_json(reports, forwarding, &ev.discovery.modules, count_internal)
+            layer_totals_json(reports, &ev.discovery.modules, count_internal)
         }
         MetricsSection::Schema => {
             serde_json::Value::String("p11scope/observed-profile/v3-metrics".to_string())
@@ -256,7 +252,6 @@ impl<'a> StreamedProfileReport<'a> {
 impl serde::Serialize for StreamedProfileReport<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
-        let forwarding = forwarding_module_ids(self.ev, self.reports);
         let len = PROFILE_KEYS_SORTED.len() + usize::from(self.delivery.is_some());
         let mut map = serializer.serialize_map(Some(len))?;
         let mut delivery_emitted = false;
@@ -279,7 +274,6 @@ impl serde::Serialize for StreamedProfileReport<'_> {
                         self.ev,
                         self.state,
                         self.capture,
-                        &forwarding,
                         self.count_internal,
                     );
                     if self.measure {
@@ -345,7 +339,6 @@ impl<'a> StreamedMetricsReport<'a> {
 impl serde::Serialize for StreamedMetricsReport<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
-        let forwarding = forwarding_module_ids(self.ev, self.reports);
         let len = METRICS_KEYS_SORTED.len() + usize::from(self.delivery.is_some());
         let mut map = serializer.serialize_map(Some(len))?;
         let mut delivery_emitted = false;
@@ -367,7 +360,6 @@ impl serde::Serialize for StreamedMetricsReport<'_> {
                         self.reports,
                         self.ev,
                         self.capture,
-                        &forwarding,
                         self.count_internal,
                     );
                     if self.measure {

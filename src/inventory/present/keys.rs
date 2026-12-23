@@ -163,6 +163,20 @@ pub(super) struct InferredPartition {
     pub(super) unknown: u64,
 }
 
+/// The sentence beside key operations when more than one provider had
+/// calls: an operation that is passed on is counted at each. Rows with
+/// an unknown key name no provider, so the providers are the ones with
+/// entries.
+pub(crate) fn key_operations_sentence(
+    presentation: &Presentation,
+    observations: &crate::key_operation_projection::ObjectObservations,
+) -> Option<&'static str> {
+    if observations.key_operations.is_empty() && observations.unknown_key_operations.is_empty() {
+        return None;
+    }
+    entry_sum(presentation).operations_sentence()
+}
+
 /// Proved rows grouped by resolved provider module: instances on one
 /// module merge into its group; unresolvable labels share the
 /// unidentified group. Groups form from non-secondary rows only, so

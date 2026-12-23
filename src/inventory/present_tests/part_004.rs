@@ -665,230 +665,99 @@ fn quiet_summary_on_empty_edges_keeps_the_absence_line() {
     assert!(!summary.contains("Details:"), "{summary}");
 }
 
-/// Nested-forwarding inventory twin: a closure-array forwarding layer
-/// whose entries each contain one provider entry on the same thread.
-/// Provider edges are the logical totals; the forwarding layer is
-/// stated separately per layer in text, and JSON keeps both layers
-/// explicitly labelled with `layer_totals`.
-#[test]
-fn forwarding_layer_entries_count_separately_with_per_layer_split() {
-    let harness = varied_harness();
-    let mut presentation = capture_for(&harness, &harness.render());
+/// The varied harness with `entries` at its first modules and none
+/// elsewhere; the first of them is a proxy closure array.
+fn presentation_with_entries(harness: &Harness, entries: &[u64]) -> Presentation {
+    let mut presentation = capture_for(harness, &harness.render());
+    assert!(presentation.modules.len() >= entries.len());
     for module in &mut presentation.modules {
-        if module.admission == AdmissionState::Refused {
-            module.admission = AdmissionState::Admitted;
-        }
+        module.admission = AdmissionState::Admitted;
+        module.admission_class = Some("exact".into());
     }
-    assert!(
-        presentation.modules.len() >= 2,
-        "the twin needs two modules: {}",
-        presentation.modules.len()
-    );
-    presentation.modules[0].paths = vec!["/opt/libforward.so".into()];
     presentation.modules[0].admission_class = Some("closure_array".into());
-    presentation.modules[1].paths = vec!["/opt/libbackend.so".into()];
-    presentation.modules[1].admission_class = Some("exact".into());
-    let fwd_id = presentation.modules[0].id;
-    let prov_id = presentation.modules[1].id;
     for edge in &mut presentation.edges {
         edge.entry_count = 0;
     }
+    for (module, count) in presentation.modules.iter().zip(entries) {
+        presentation
+            .edges
+            .iter_mut()
+            .find(|edge| edge.module == module.id)
+            .expect("an edge at each module")
+            .entry_count = *count;
+    }
     presentation
-        .edges
-        .iter_mut()
-        .find(|edge| edge.module == fwd_id)
-        .expect("a forwarding edge")
-        .entry_count = 500;
-    presentation
-        .edges
-        .iter_mut()
-        .find(|edge| edge.module == prov_id)
-        .expect("a provider edge")
-        .entry_count = 744;
-    let summary = render_snapshot_summary(&presentation);
-    assert!(
-        summary.contains("Forwarding-layer entries counted separately"),
-        "forwarding split stated in plain words: {summary}"
-    );
-    assert!(
-        summary.contains("/opt/libforward.so") && summary.contains("500"),
-        "forwarding layer shown per layer: {summary}"
-    );
-    let document = crate::inventory::render_json_from_presentation(&presentation);
-    let modules = document["modules"].as_array().unwrap();
-    let fwd_json = modules
-        .iter()
-        .find(|module| module["id"] == fwd_id.label())
-        .expect("forwarding module JSON");
-    assert_eq!(fwd_json["admission"]["class"], "closure_array");
-    assert_eq!(document["layer_totals"]["logical_entries"], 744);
-    assert_eq!(document["layer_totals"]["forwarding_entries"], 500);
-    // Negative control: without the closure class the same entries read
-    // as logical and the forwarding line is gone.
-    presentation.modules[0].admission_class = Some("exact".into());
-    let plain = render_snapshot_summary(&presentation);
-    assert!(
-        !plain.contains("Forwarding-layer entries counted separately"),
-        "no forwarding line without a forwarding layer: {plain}"
-    );
-    let plain_json = crate::inventory::render_json_from_presentation(&presentation);
-    assert_eq!(plain_json["layer_totals"]["logical_entries"], 1244);
-    assert_eq!(plain_json["layer_totals"]["forwarding_entries"], 0);
 }
 
-/// Declared-forwarding inventory twin: a single-table shim (pkcs11-spy
-/// shape — corroborated, never a closure array) the operator named with
-/// `--forwarding-module` splits exactly like a closure layer under the
-/// same per-caller gates.
-#[test]
-fn declared_forwarding_edges_count_separately() {
-    let harness = varied_harness();
-    let mut presentation = capture_for(&harness, &harness.render());
-    for module in &mut presentation.modules {
-        if module.admission == AdmissionState::Refused {
-            module.admission = AdmissionState::Admitted;
-        }
-    }
-    assert!(
-        presentation.modules.len() >= 2,
-        "the twin needs two modules: {}",
-        presentation.modules.len()
+/// Text and JSON of one inventory report: the JSON total is every entry,
+/// and the text states it, with the passing-on sentence, only when more
+/// than one provider has entries.
+fn assert_entry_total(presentation: &Presentation, total: u64, several: bool) {
+    let summary = render_snapshot_summary(presentation);
+    let line = format!(
+        "Entries at all providers: {total}. {}",
+        crate::provider_sum::PASSED_ON_CALLS
     );
-    presentation.modules[0].paths = vec!["/opt/libshim.so".into()];
-    presentation.modules[0].admission_class = Some("exact".into());
-    presentation.modules[0].operator_forwarding = true;
-    presentation.modules[1].paths = vec!["/opt/libbackend.so".into()];
-    presentation.modules[1].admission_class = Some("exact".into());
-    let fwd_id = presentation.modules[0].id;
-    let prov_id = presentation.modules[1].id;
-    for edge in &mut presentation.edges {
-        edge.entry_count = 0;
-    }
-    presentation
-        .edges
-        .iter_mut()
-        .find(|edge| edge.module == fwd_id)
-        .expect("a forwarding edge")
-        .entry_count = 500;
-    presentation
-        .edges
-        .iter_mut()
-        .find(|edge| edge.module == prov_id)
-        .expect("a provider edge")
-        .entry_count = 744;
-    let summary = render_snapshot_summary(&presentation);
-    assert!(
-        summary.contains("Forwarding-layer entries counted separately"),
-        "forwarding split stated in plain words: {summary}"
+    assert_eq!(summary.contains(&line), several, "{line}: {summary}");
+    assert_eq!(
+        summary.contains(crate::provider_sum::PASSED_ON_CALLS),
+        several,
+        "{summary}"
     );
-    assert!(
-        summary.contains("/opt/libshim.so") && summary.contains("500"),
-        "declared layer shown per layer: {summary}"
-    );
-    let document = crate::inventory::render_json_from_presentation(&presentation);
-    assert_eq!(document["layer_totals"]["logical_entries"], 744);
-    assert_eq!(document["layer_totals"]["forwarding_entries"], 500);
-    // Negative control: without the declaration the same entries read
-    // as logical and the forwarding line is gone.
-    presentation.modules[0].operator_forwarding = false;
-    let plain = render_snapshot_summary(&presentation);
-    assert!(
-        !plain.contains("Forwarding-layer entries counted separately"),
-        "no forwarding line without a declaration: {plain}"
-    );
-    let plain_json = crate::inventory::render_json_from_presentation(&presentation);
-    assert_eq!(plain_json["layer_totals"]["logical_entries"], 1244);
-    assert_eq!(plain_json["layer_totals"]["forwarding_entries"], 0);
-}
-
-/// Declared-gate twin: a declared layer beside a refused backend keeps
-/// its edges logical for that caller — a disclosed overcount beats
-/// hiding the caller's entries.
-#[test]
-fn declared_layer_with_refused_backend_stays_logical() {
-    let harness = varied_harness();
-    let mut presentation = capture_for(&harness, &harness.render());
-    presentation.modules[0].paths = vec!["/opt/libshim.so".into()];
-    presentation.modules[0].admission_class = Some("exact".into());
-    presentation.modules[0].operator_forwarding = true;
-    presentation.modules[1].paths = vec!["/opt/libbackend.so".into()];
-    presentation.modules[1].admission_class = Some("exact".into());
-    presentation.modules[1].admission = AdmissionState::Refused;
-    let fwd_id = presentation.modules[0].id;
-    let prov_id = presentation.modules[1].id;
-    for edge in &mut presentation.edges {
-        edge.entry_count = 0;
-    }
-    presentation
-        .edges
-        .iter_mut()
-        .find(|edge| edge.module == fwd_id)
-        .expect("a forwarding edge")
-        .entry_count = 500;
-    presentation
-        .edges
-        .iter_mut()
-        .find(|edge| edge.module == prov_id)
-        .expect("a provider edge")
-        .entry_count = 744;
-    let (logical, forwarding) = layer_entry_totals(&presentation);
-    assert_eq!(logical, 1244, "a refused backend keeps the layer logical");
-    assert_eq!(forwarding, 0);
-}
-
-/// Coincidence hint: one caller with exactly equal entries at two
-/// attached non-layer modules gets a text hint naming both modules and
-/// the `--forwarding-module` remedy. Advisory only — totals never move.
-#[test]
-fn coincident_entries_suggest_forwarding_flag() {
-    let harness = varied_harness();
-    let mut presentation = capture_for(&harness, &harness.render());
-    for module in &mut presentation.modules {
-        if module.admission == AdmissionState::Refused {
-            module.admission = AdmissionState::Admitted;
-        }
-    }
-    presentation.modules[0].paths = vec!["/opt/libshim.so".into()];
-    presentation.modules[0].admission_class = Some("exact".into());
-    presentation.modules[1].paths = vec!["/opt/libbackend.so".into()];
-    presentation.modules[1].admission_class = Some("exact".into());
-    let fwd_id = presentation.modules[0].id;
-    let prov_id = presentation.modules[1].id;
-    for edge in &mut presentation.edges {
-        edge.entry_count = 0;
-    }
-    // One caller with exactly equal entries at both modules.
-    let caller = presentation
-        .edges
-        .iter()
-        .filter(|edge| edge.module == fwd_id)
-        .map(|edge| edge.caller)
-        .find(|caller| {
-            presentation
-                .edges
-                .iter()
-                .any(|edge| edge.module == prov_id && edge.caller == *caller)
+    let document = crate::inventory::render_json_from_presentation(presentation);
+    assert_eq!(
+        document["layer_totals"],
+        serde_json::json!({
+            "logical_entries": total,
+            "forwarding_entries": 0,
+            "made_by_recorded": false,
         })
-        .expect("a caller with edges to both modules");
-    presentation
-        .edges
-        .iter_mut()
-        .find(|edge| edge.module == fwd_id && edge.caller == caller)
-        .expect("the caller forwarding edge")
-        .entry_count = 9;
-    presentation
-        .edges
-        .iter_mut()
-        .find(|edge| edge.module == prov_id && edge.caller == caller)
-        .expect("the caller provider edge")
-        .entry_count = 9;
-    let summary = render_snapshot_summary(&presentation);
-    assert!(
-        summary.contains("--forwarding-module"),
-        "coincident entries suggest the flag: {summary}"
     );
-    assert!(
-        summary.contains("/opt/libshim.so") && summary.contains("/opt/libbackend.so"),
-        "the hint names both modules: {summary}"
+    let dir = tempfile::tempdir().expect("event log folder");
+    std::fs::set_permissions(
+        dir.path(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .expect("private folder");
+    let writer =
+        crate::inventory_events::EventWriter::create(&dir.path().join("events.jsonl"), 1 << 20, 5)
+            .expect("event writer");
+    let event = crate::inventory_events::totals_payload(0, presentation, &Default::default(), &writer);
+    assert_eq!(
+        event["entries"],
+        serde_json::json!({
+            "logical": total,
+            "forwarding": 0,
+            "made_by_recorded": false,
+        })
     );
+}
+
+/// A proxy closure array keeps its entries beside the provider behind it.
+#[test]
+fn entries_of_two_and_three_providers_add_up() {
+    let harness = varied_harness();
+    assert_entry_total(&presentation_with_entries(&harness, &[500, 744]), 1244, true);
+    assert_entry_total(&presentation_with_entries(&harness, &[49, 54, 7]), 110, true);
+}
+
+#[test]
+fn entries_of_one_provider_add_no_line() {
+    let harness = varied_harness();
+    assert_entry_total(&presentation_with_entries(&harness, &[22]), 22, false);
+    assert_entry_total(&presentation_with_entries(&harness, &[0, 744]), 744, false);
+}
+
+/// Entries of exited callers, folded into their provider, stay in the
+/// total and make their provider one of the providers.
+#[test]
+fn folded_entries_are_in_the_total() {
+    let harness = varied_harness();
+    let mut presentation = presentation_with_entries(&harness, &[500]);
+    presentation.modules[1].departed_use = Some(crate::discovery::caller_registry::DepartedUse {
+        edges: 1,
+        entries: 43,
+        ..Default::default()
+    });
+    assert_entry_total(&presentation, 543, true);
 }

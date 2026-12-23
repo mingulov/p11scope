@@ -1,7 +1,7 @@
 
 /// Concise folds identical proxy-closure refusals into one short
 /// line per distinct reason: the count, the family, the status,
-/// and the forwarding parenthetical. The long planner reason
+/// and what is not counted. The long planner reason
 /// stays in `-v` (and the JSON keeps every row).
 #[test]
 fn concise_gaps_fold_identical_closure_refusals_into_one_short_line() {
@@ -17,18 +17,18 @@ fn concise_gaps_fold_identical_closure_refusals_into_one_short_line() {
             reason: PROXY_AWAITING.into(),
         });
     }
-    let out = concise_module_gap_lines(&ev, &reports_fixture());
+    let out = concise_module_gap_lines(&ev);
     assert!(out.contains("Module gaps (showing 3 of 3):"), "{out}");
     assert!(
         out.contains(
-            "3 p11-kit files not attached (forwarding layer; calls it forwards count at attached providers)"
+            "3 p11-kit files not attached (no hooks on these files; calls made to them are not counted)"
         ),
         "{out}"
     );
     assert!(!out.contains("lookalike function tables"), "{out}");
     assert!(!out.contains("same-path file"), "{out}");
     // Verbose keeps every row with the long reason.
-    let verbose = module_gap_lines(&ev, &reports_fixture());
+    let verbose = module_gap_lines(&ev);
     assert!(
         verbose.contains("Module gaps (showing 3 of 3):"),
         "{verbose}"
@@ -57,17 +57,17 @@ fn concise_gaps_fold_keys_on_the_exact_closure_reason() {
         name: "/opt/libb.so".into(),
         reason: SECOND.into(),
     });
-    let out = concise_module_gap_lines(&ev, &reports_fixture());
+    let out = concise_module_gap_lines(&ev);
     assert!(out.contains("Module gaps (showing 3 of 3):"), "{out}");
     assert!(
         out.contains(
-            "2 a files not attached (forwarding layer; calls it forwards count at attached providers)"
+            "2 a files not attached (no hooks on these files; calls made to them are not counted)"
         ),
         "{out}"
     );
     assert!(
         out.contains(
-            "/opt/libb.so: not attached (forwarding layer; calls it forwards count at attached providers)"
+            "/opt/libb.so: not attached (no hooks on this file; calls made to it are not counted)"
         ),
         "{out}"
     );
@@ -91,11 +91,11 @@ fn concise_gaps_fold_leaves_capacity_remedies_in_place() {
         name: "/opt/x.so".into(),
         reason: "capacity".into(),
     });
-    let out = concise_module_gap_lines(&ev, &reports_fixture());
+    let out = concise_module_gap_lines(&ev);
     assert!(out.contains("Module gaps (showing 3 of 3):"), "{out}");
     assert!(
         out.contains(
-            "2 a files not attached (forwarding layer; calls it forwards count at attached providers)"
+            "2 a files not attached (no hooks on these files; calls made to them are not counted)"
         ),
         "{out}"
     );
@@ -121,11 +121,11 @@ fn concise_gaps_fold_mixed_families_into_provider_files() {
             reason: PROXY_AWAITING.into(),
         });
     }
-    let out = concise_module_gap_lines(&ev, &reports_fixture());
+    let out = concise_module_gap_lines(&ev);
     assert!(out.contains("Module gaps (showing 2 of 2):"), "{out}");
     assert!(
         out.contains(
-            "2 provider files not attached (forwarding layer; calls it forwards count at attached providers)"
+            "2 provider files not attached (no hooks on these files; calls made to them are not counted)"
         ),
         "{out}"
     );

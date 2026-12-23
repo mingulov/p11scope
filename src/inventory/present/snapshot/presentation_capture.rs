@@ -165,7 +165,6 @@ impl Presentation {
                 unbound_use: record.unbound_use.clone(),
                 departed_use: record.departed_use.clone(),
                 init: ModuleInitView::capture(registry, *id),
-                operator_forwarding: false,
                 provider_info: provider_infos.get(id).cloned(),
             });
         }
@@ -371,15 +370,8 @@ impl Presentation {
                     .map(move |path| (module.id, path.to_string(), device, module.inode))
             })
             .collect();
-        let (forwarding_declared, unmatched_forwarding) =
-            crate::render::match_forwarding_inputs(coordinator.forwarding_inputs(), &module_keys);
         let unmatched_modules =
             crate::render::match_module_inputs(coordinator.module_inputs(), &module_keys);
-        let declared: std::collections::BTreeSet<ModuleId> =
-            forwarding_declared.into_iter().collect();
-        for module in &mut modules {
-            module.operator_forwarding = declared.contains(&module.id);
-        }
         Ok(Self {
             scope_label: scope_label.to_string(),
             started_ns,
@@ -413,7 +405,6 @@ impl Presentation {
             notes_suppressed: registry.notes_suppressed(),
             excluded_modules,
             unmatched_excludes,
-            unmatched_forwarding,
             unmatched_modules,
             semantic_capture: crate::inventory_semantics::SemanticCaptureSummary::default(),
             // No Joint evidence reaches the live registry today

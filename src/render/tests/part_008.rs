@@ -620,9 +620,9 @@ fn scope_summary_names_a_partially_covered_module() {
 }
 
 /// The terminal summary names a refused proxy closure array with its
-/// lookalike reason and where its forwarded calls are counted.
+/// lookalike reason and says that calls made to it are not counted.
 #[test]
-fn scope_summary_names_a_refused_closure_array_with_its_counted_providers() {
+fn scope_summary_names_a_refused_closure_array_and_what_is_not_counted() {
     let mut trust = discovered_fixture();
     trust.id = ModuleId(1);
     trust.ino = 21;
@@ -655,21 +655,12 @@ fn scope_summary_names_a_refused_closure_array_with_its_counted_providers() {
         "{text}"
     );
     assert!(
-        text.contains(
-            "any calls it forwards to them are counted in the attached providers' totals \
-             (/opt/p11-kit-trust.so: 744 calls)"
-        ),
+        text.contains("; no hooks on this file; calls made to it are not counted"),
         "{text}"
     );
-    // O5: the unconditional claim ascribed backend counts to layer
-    // forwarding without evidence; the conditional must replace it.
     assert!(
-        !text.contains("calls it forwards are counted at"),
-        "the over-claim is gone: {text}"
-    );
-    assert!(
-        text.contains("Calls the forwarding layer answers itself are not counted"),
-        "{text}"
+        !text.contains("counted in the attached providers' totals"),
+        "a remote backend is counted nowhere: {text}"
     );
 }
 
@@ -699,149 +690,8 @@ fn scope_summary_names_a_prefix_admitted_closure_array() {
     assert!(text.contains("4 of 64 template tables attached"), "{text}");
     assert!(!text.contains("--module"), "{text}");
     assert!(
-        text.contains(
-            "Calls the forwarding layer answers itself through a template \
-             that was not attached are not counted"
-        ),
-        "{text}"
-    );
-    assert!(
-        text.contains(
-            "any calls it forwards to them are counted in the attached providers' totals"
-        ),
+        text.contains("; calls made through functions without hooks are not counted"),
         "{text}"
     );
 }
 
-/// A prefix-admitted layer's own stub slots count under its own module
-/// id; the forwarding hint must not name the layer itself among the
-/// providers below it.
-#[test]
-fn prefix_hint_excludes_the_layer_itself() {
-    let mut layer = discovered_fixture();
-    layer.id = ModuleId(7);
-    layer.ino = 71;
-    layer.path = "/opt/libp11-kit.so".into();
-    let mut backend = discovered_fixture();
-    backend.id = ModuleId(8);
-    backend.ino = 82;
-    backend.path = "/opt/p11-kit-trust.so".into();
-    let mut self_row = report("C_GetSlotList", 500, 0, false);
-    self_row.module = Some(ModuleId(7));
-    let mut backend_row = report("C_FindObjects", 744, 0, false);
-    backend_row.module = Some(ModuleId(8));
-    let mut ev = evidence();
-    ev.discovery.modules = vec![layer, backend];
-    ev.discovery.modules_skipped.push(SkippedOut {
-        name: "/opt/libp11-kit.so".into(),
-        reason: "3 of 64 template tables attached; calls through the others are not counted (closure_prefix)"
-            .into(),
-    });
-    ev.verdict();
-    let text = scope_summary("pid", &[self_row, backend_row], &ev);
-    assert!(text.contains("/opt/p11-kit-trust.so: 744 calls"), "{text}");
-    assert!(
-        !text.contains("/opt/libp11-kit.so: 500 calls"),
-        "the layer must not list itself as a provider below it: {text}"
-    );
-}
-
-/// Nested forwarding twin: one logical call observed twice — once at
-/// the forwarding layer's published stub (outer, same thread, containing
-/// the inner call) and once at the watched provider it forwards into.
-/// Every headline total counts the logical call once (provider layer);
-/// the forwarding layer is shown separately per layer, never summed in.
-#[test]
-fn headline_totals_count_nested_forwarding_once_with_per_layer_split() {
-    let mut layer = discovered_fixture();
-    layer.id = ModuleId(7);
-    layer.ino = 71;
-    layer.path = "/opt/libforward.so".into();
-    let mut backend = discovered_fixture();
-    backend.id = ModuleId(8);
-    backend.ino = 82;
-    backend.path = "/opt/libbackend.so".into();
-    // Same function, nested pair: outer at the layer, inner at the
-    // provider. The 500 outer calls each contain one inner call; the
-    // provider also answered 244 calls directly (not through the layer).
-    let mut outer = report("C_Sign", 500, 0, false);
-    outer.module = Some(ModuleId(7));
-    let mut inner = report("C_Sign", 744, 0, false);
-    inner.module = Some(ModuleId(8));
-    let mut ev = evidence();
-    ev.discovery.modules = vec![layer, backend];
-    ev.discovery.modules_skipped.push(SkippedOut {
-        name: "/opt/libforward.so".into(),
-        reason: "3 of 64 template tables attached; calls through the others are not counted (closure_prefix)"
-            .into(),
-    });
-    ev.verdict();
-    let text = scope_summary("pid", &[outer, inner], &ev);
-    assert!(
-        text.contains("744 completed calls;"),
-        "headline counts logical calls once (provider layer): {text}"
-    );
-    assert!(
-        !text.contains("1244 completed calls;"),
-        "headline must not sum both layers: {text}"
-    );
-    assert!(
-        text.contains("/opt/libforward.so")
-            && text.contains("500")
-            && text.contains("forwarding"),
-        "forwarding layer shown separately per layer in plain words: {text}"
-    );
-}
-
-/// JSON twin of the nested-forwarding headline: both layers stay
-/// present and explicitly labelled; logical totals count once.
-#[test]
-fn json_labels_both_nested_layers_and_counts_logical_once() {
-    let mut layer = discovered_fixture();
-    layer.id = ModuleId(7);
-    layer.ino = 71;
-    layer.path = "/opt/libforward.so".into();
-    let mut backend = discovered_fixture();
-    backend.id = ModuleId(8);
-    backend.ino = 82;
-    backend.path = "/opt/libbackend.so".into();
-    let mut outer = report("C_Sign", 500, 0, false);
-    outer.module = Some(ModuleId(7));
-    let mut inner = report("C_Sign", 744, 0, false);
-    inner.module = Some(ModuleId(8));
-    let mut ev = evidence();
-    ev.discovery.modules = vec![layer, backend];
-    ev.discovery.modules_skipped.push(SkippedOut {
-        name: "/opt/libforward.so".into(),
-        reason: "3 of 64 template tables attached; calls through the others are not counted (closure_prefix)"
-            .into(),
-    });
-    ev.verdict();
-    let document = json(&[outer, inner], &ev, &capture_fixture(), false);
-    let functions = document["functions"].as_array().unwrap();
-    assert_eq!(functions.len(), 2, "both layers stay present");
-    let outer_json = functions
-        .iter()
-        .find(|row| row["calls"] == 500)
-        .expect("forwarding row present");
-    let inner_json = functions
-        .iter()
-        .find(|row| row["calls"] == 744)
-        .expect("provider row present");
-    assert_eq!(
-        outer_json["forwarding_layer"], true,
-        "outer row labelled as the forwarding layer"
-    );
-    assert_eq!(
-        inner_json["forwarding_layer"], false,
-        "inner row labelled as the provider layer"
-    );
-    assert_eq!(
-        document["layer_totals"]["logical"]["calls"], 744,
-        "JSON logical totals count once"
-    );
-    assert_eq!(
-        document["layer_totals"]["forwarding"]["calls"], 500,
-        "JSON forwarding totals stay explicit"
-    );
-}

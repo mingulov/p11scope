@@ -4,8 +4,7 @@
 //!
 //! Startup validation for provider-selection flags: `--exclude-module`
 //! existence and include/exclude conflicts for `--module`,
-//! `--prearm-module`, `--forwarding-module`, `--manifest` and
-//! `--module-only`, plus the `--module-only` beside-refusals. Every
+//! `--prearm-module`, `--manifest` and `--module-only`, plus the `--module-only` beside-refusals. Every
 //! refusal is a named usage error (exit 2 at the command entry).
 
 use std::path::{Path, PathBuf};
@@ -130,40 +129,10 @@ pub fn validate_prearm_excludes(prearm: &[PathBuf], excludes: &[PathBuf]) -> Res
     Ok(())
 }
 
-/// Validate `--forwarding-module` inputs at startup (same exit-2
-/// usage-error shape as [`validate_excludes`]): a full path (contains
-/// `/`) must exist, and a declared layer matching an exclusion is
-/// refused — an excluded file gets no probes, so there is nothing to
-/// split. Bare names need no existence: they match by basename at
-/// evidence assembly.
-pub fn validate_forwarding(forwarding: &[PathBuf], excludes: &[PathBuf]) -> Result<(), String> {
-    use std::os::unix::ffi::OsStrExt as _;
-    for input in forwarding {
-        // A declaration that contradicts an exclusion is refused first: it
-        // names the operator's intent conflict, not a typo.
-        for exclude in excludes {
-            if let Some(reason) = include_exclude_conflict("--forwarding-module", input, exclude) {
-                return Err(reason);
-            }
-        }
-        if let Some(matched) = crate::discovery::scan::startup_exclude_conflict(input, excludes) {
-            return Err(format!(
-                "--forwarding-module {} is matched by --exclude-module {} (opened file); refusing a module that is both included and excluded",
-                input.display(),
-                matched.display()
-            ));
-        }
-        // A full path must resolve: a typo'd declaration must fail here,
-        // not surface later as an unmatched declaration.
-        if input.as_os_str().as_bytes().contains(&b'/') && std::fs::metadata(input).is_err() {
-            return Err(format!(
-                "--forwarding-module {} does not exist",
-                input.display()
-            ));
-        }
-    }
-    Ok(())
-}
+/// What `--forwarding-module` prints now. The option is still accepted,
+/// with its value, and does nothing: no file leaves the totals any more.
+pub const FORWARDING_MODULE_NOTE: &str = "--forwarding-module has no effect any more: \
+     every provider keeps all its calls in the totals";
 
 /// Validate `--manifest` inputs against `--exclude-module` at startup (same
 /// exit-2 usage-error shape as [`validate_excludes`]): a manifest attesting

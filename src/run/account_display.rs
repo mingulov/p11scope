@@ -241,15 +241,8 @@ pub(super) fn emit_trace_terminal_accounted<W: Write + FinishReportStream>(
     // with the terminal bytes so the file record's total below stays
     // byte-exact; its file copy lands after the file EVIDENCE so COUNT
     // still immediately precedes EVIDENCE there.
-    let sum = |field: fn(&metrics::SlotReport) -> u64| {
-        reports
-            .iter()
-            .fold(0u64, |total, row| total.saturating_add(field(row)))
-    };
     let tail = trace::terminal_summary(
-        sum(|row| row.calls),
-        sum(|row| row.errors),
-        sum(|row| row.in_flight),
+        &crate::provider_sum::ProviderSum::of_rows(reports, &evidence.discovery.modules),
         evidence,
         verbosity,
         tracer.caller_reasons(),

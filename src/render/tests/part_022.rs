@@ -113,7 +113,6 @@ fn evidence_with_every_field() -> Evidence {
         processes: 1,
     });
     discovery.unmatched_excludes.push("x".into());
-    discovery.unmatched_forwarding.push("x".into());
     discovery.unmatched_modules.push("x".into());
     discovery.gap_exit_mappings = Some(Default::default());
     discovery.slot_sizing = Some(crate::capacity::SlotSizing {
@@ -244,6 +243,8 @@ fn the_report_writes_the_fields_the_schema_names() {
     let mut missing = std::collections::BTreeSet::new();
     let mut unnamed = std::collections::BTreeSet::new();
     compare_fields(&schema, &schema, &document, "", &mut missing, &mut unnamed);
+    // Named for documents written before it was retired.
+    assert!(missing.remove(".evidence.unmatched_forwarding"));
     assert!(
         missing.is_empty(),
         "in the schema, never written: {missing:#?}"

@@ -1769,6 +1769,9 @@
         },
         "logical_entries": {
           "type": "integer"
+        },
+        "made_by_recorded": {
+          "const": false
         }
       },
       "additionalProperties": false,

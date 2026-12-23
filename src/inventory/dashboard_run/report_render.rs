@@ -123,12 +123,6 @@ pub(crate) fn render_json_from_presentation(presentation: &Presentation) -> serd
         document["unmatched_excludes"] =
             serde_json::to_value(&presentation.unmatched_excludes).unwrap_or_default();
     }
-    // Additive: `--forwarding-module` inputs that matched no mapped
-    // file, in operator order. Omitted when empty.
-    if !presentation.unmatched_forwarding.is_empty() {
-        document["unmatched_forwarding"] =
-            serde_json::to_value(&presentation.unmatched_forwarding).unwrap_or_default();
-    }
     // Additive: `--module` inputs that matched no mapped file, in
     // operator order. Omitted when empty.
     if !presentation.unmatched_modules.is_empty() {
@@ -152,19 +146,15 @@ pub(crate) fn render_json_from_presentation(presentation: &Presentation) -> serd
         &mut document,
         presentation,
     );
-    // Additive (v1): logical vs forwarding-layer entry totals. Provider
-    // edges, plus the layer edges of callers with no entries at any
-    // non-closure module or with a refused backend, are logical;
-    // closure-array edges of provider-active callers without a refused
-    // backend observe those same calls from the forwarding layer and are
-    // never summed into logical.
-    {
-        let (logical, forwarding) = crate::inventory_present::layer_entry_totals(presentation);
-        document["layer_totals"] = serde_json::json!({
-            "logical_entries": logical,
-            "forwarding_entries": forwarding,
-        });
-    }
+    // Additive (v1): entry totals. `logical_entries` is every entry at
+    // every provider. Who made a call is not recorded, so nothing is set
+    // aside and `forwarding_entries` stays zero.
+    document["layer_totals"] = serde_json::json!({
+        "logical_entries": crate::inventory_present::entry_sum(presentation).calls,
+        "forwarding_entries": 0,
+        "made_by_recorded": false,
+    });
+    debug_check_entry_total(&document);
     document
 }
 
@@ -358,4 +348,22 @@ pub(in crate::inventory) fn budgets_json(
             "identities_dropped": budgets.departed_identities_dropped,
         },
     })
+}
+
+/// Every report the tests make is checked: the entry total is the sum of
+/// the live edges and the folded ones.
+fn debug_check_entry_total(document: &serde_json::Value) {
+    if cfg!(debug_assertions) {
+        let rows = |key: &str| document[key].as_array().into_iter().flatten();
+        let live = rows("edges").map(|edge| &edge["entries"]["count"]);
+        let folded = rows("modules").map(|module| &module["departed_use"]["entries"]["count"]);
+        let sum = live.chain(folded).fold(0u64, |total, count| {
+            total.saturating_add(count.as_u64().unwrap_or(0))
+        });
+        debug_assert_eq!(
+            document["layer_totals"]["logical_entries"].as_u64(),
+            Some(sum),
+            "layer_totals.logical_entries is not the sum of the entries"
+        );
+    }
 }

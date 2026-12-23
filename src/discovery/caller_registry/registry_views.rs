@@ -169,12 +169,6 @@ impl CallerRegistry {
         if edge.entry_in_flight {
             departed.entries_in_flight = departed.entries_in_flight.saturating_add(1);
         }
-        if facts.forwarding {
-            departed.forwarding_entries =
-                departed.forwarding_entries.saturating_add(edge.entry_count);
-        } else {
-            departed.logical_entries = departed.logical_entries.saturating_add(edge.entry_count);
-        }
         bump_count(&mut departed.entry_observation, facts.observation.label());
         match &facts.coverage {
             UseCoverage::Counted {

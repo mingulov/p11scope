@@ -237,12 +237,8 @@ pub(crate) struct Presentation {
     /// the operator passed `--exclude-module`.
     pub excluded_modules: Vec<crate::render::ExcludedOut>,
     pub unmatched_excludes: Vec<String>,
-    /// `--forwarding-module` inputs that matched no mapped file. Like
-    /// `unmatched_excludes`: a declaration that matched nothing must
-    /// never silently do nothing.
-    pub unmatched_forwarding: Vec<String>,
-    /// `--module` inputs that matched no mapped file. Like
-    /// `unmatched_forwarding`: a narrowing input that matched nothing
+    /// `--module` inputs that matched no mapped file: a narrowing input
+    /// that matched nothing
     /// must never print as a silent empty capture.
     pub unmatched_modules: Vec<String>,
     pub budgets: BudgetView,

@@ -292,7 +292,6 @@ impl CaptureFacts {
         plan: &plan::AttachPlan,
         excluded: &[crate::discovery::scan::ExcludedRecord],
         excludes: &[std::path::PathBuf],
-        forwarding: &[std::path::PathBuf],
     ) -> render::DiscoveryEvidence {
         let history = self.visible_history();
         let modules: Vec<render::DiscoveredModule> = history
@@ -326,16 +325,8 @@ impl CaptureFacts {
             .filter(|outcome| corroboration_corroborates(**outcome))
             .count() as u64;
         let (excluded_modules, unmatched_excludes) = render::aggregate_excluded(excluded, excludes);
-        let module_keys: Vec<(plan::ModuleId, String, (u64, u64), u64)> = modules
-            .iter()
-            .map(|module| (module.id, module.path.clone(), module.dev, module.ino))
-            .collect();
-        let (forwarding_declared, unmatched_forwarding) =
-            render::match_forwarding_inputs(forwarding, &module_keys);
         render::DiscoveryEvidence {
             modules,
-            forwarding_declared,
-            unmatched_forwarding,
             conflicts: history.conflicts.saturating_add(derived_conflicts),
             uncorroborated: history
                 .uncorroborated

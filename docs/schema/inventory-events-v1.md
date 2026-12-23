@@ -199,7 +199,7 @@ Every line carries the same envelope plus its `kind`-specific `event`:
 - `totals` (additive): `{pass, passes, callers, modules, edges,
   instances, semantic_edges, gaps, gaps_suppressed,
   pending_aggregates, refusals,
-  entries: {logical, forwarding}, key_operations: {revision, status,
+  entries: {logical, forwarding, made_by_recorded}, key_operations: {revision, status,
   objects, known_rows, unknown_rows}, deferred: {edge_events,
   instance_events, semantic_edge_events, key_operation_events},
   stream: {rotations, evicted_events, evicted_bytes}, stdout_lost:
@@ -212,7 +212,7 @@ Every line carries the same envelope plus its `kind`-specific `event`:
   line (including the additive `pending_aggregates` of settled
   losses still awaiting disclosure — the same count the text
   coverage line reads, nonzero mid-run and zero after the final
-  flush), the layer entry totals, the key-operation row counts, the
+  flush), the entry totals, the key-operation row counts, the
   emitter deferred queues still waiting after the commit, and the
   writer accounting (`stdout_lost` reads zero on file streams, which
   never shed; `ended` carries it on stdout streams only). At most one

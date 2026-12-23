@@ -1,122 +1,44 @@
 
-/// Ownership-gap lines explain headline attribution gaps, so they
-/// count logical rows only: unattributed forwarding rows are already
-/// stated in the forwarding line, never summed here.
+/// Ownership-gap lines count every unowned row, at whatever kind of
+/// provider file.
 #[test]
-fn ownership_gap_lines_count_logical_rows_only() {
+fn ownership_gap_lines_count_every_unowned_row() {
     let mut layer = discovered_fixture();
     layer.id = ModuleId(7);
     layer.admission_class = Some("closure_array");
     layer.dev = (8, 1);
     layer.ino = 71;
     layer.path = "/opt/libforward.so".into();
-    let mut backend = discovered_fixture();
-    backend.id = ModuleId(8);
-    backend.admission_class = Some("corroborated");
-    backend.dev = (8, 1);
-    backend.ino = 82;
-    backend.path = "/opt/libbackend.so".into();
-    let mut outer = report("unknown#3", 500, 0, false);
-    outer.module = None;
-    outer.module_unresolved = true;
-    outer.target_object = Some(crate::plan::TargetObject {
-        dev: (8, 1),
-        ino: 71,
-        sha256: None,
-    });
-    let mut stray = report("unknown#4", 5, 0, false);
-    stray.module = None;
+    let unowned = |name: &str, calls: u64| {
+        let mut row = report(name, calls, 0, false);
+        row.target_object = Some(crate::plan::TargetObject {
+            dev: (8, 1),
+            ino: 71,
+            sha256: None,
+        });
+        row
+    };
+    let mut stray = unowned("unknown#4", 5);
     stray.module_unresolved = true;
-    stray.target_object = Some(crate::plan::TargetObject {
-        dev: (8, 1),
-        ino: 82,
-        sha256: None,
-    });
-    let mut contested = report("unknown#5", 7, 0, false);
-    contested.module = None;
+    let mut contested = unowned("unknown#5", 7);
     contested.module_ambiguous = true;
-    contested.target_object = Some(crate::plan::TargetObject {
-        dev: (8, 1),
-        ino: 71,
-        sha256: None,
-    });
-    let mut inner = report("C_Sign", 744, 0, false);
-    inner.module = Some(ModuleId(8));
     let mut ev = evidence();
-    ev.discovery.modules = vec![layer, backend];
+    ev.discovery.modules = vec![layer];
     ev.verdict();
-    let text = scope_summary(
+    let text = scope_summary_with_verbosity(
         "pid",
-        &[
-            outer.clone(),
-            stray.clone(),
-            contested.clone(),
-            inner.clone(),
-        ],
-        &ev,
-    );
-    assert!(
-        text.contains("749 completed calls;"),
-        "headline counts logical rows once: {text}"
-    );
-    // Owner-gap lines are verbose-only; concise keeps the headline above.
-    let verbose_text = scope_summary_with_verbosity(
-        "pid",
-        &[outer, stray, contested, inner],
+        &[stray, contested],
         &ev,
         crate::cli::TextVerbosity::Verbose,
     );
+    assert!(text.contains("12 completed calls;"), "{text}");
     assert!(
-        verbose_text.contains("\n5 completed calls have unresolved module ownership.\n"),
-        "unresolved line counts the logical stray only: {verbose_text}"
+        text.contains("\n5 completed calls have unresolved module ownership.\n"),
+        "{text}"
     );
     assert!(
-        !verbose_text.contains("505 completed calls"),
-        "forwarding rows are not summed into the unresolved line: {verbose_text}"
-    );
-    assert!(
-        !verbose_text.contains("ambiguous module ownership"),
-        "a forwarding-only ambiguity prints no ownership line: {verbose_text}"
-    );
-}
-
-/// An unattributed forwarding row matched to its layer by attach-target
-/// file identity is named in the per-layer line, not hidden behind
-/// "an unattributed forwarding target".
-#[test]
-fn unattributed_forwarding_line_names_the_identity_matched_layer() {
-    let mut layer = discovered_fixture();
-    layer.id = ModuleId(7);
-    layer.admission_class = Some("closure_array");
-    layer.dev = (8, 1);
-    layer.ino = 71;
-    layer.path = "/opt/libforward.so".into();
-    let mut backend = discovered_fixture();
-    backend.id = ModuleId(8);
-    backend.admission_class = Some("corroborated");
-    backend.ino = 82;
-    backend.path = "/opt/libbackend.so".into();
-    let mut outer = report("unknown#3", 500, 0, false);
-    outer.module = None;
-    outer.module_unresolved = true;
-    outer.target_object = Some(crate::plan::TargetObject {
-        dev: (8, 1),
-        ino: 71,
-        sha256: None,
-    });
-    let mut inner = report("C_Sign", 744, 0, false);
-    inner.module = Some(ModuleId(8));
-    let mut ev = evidence();
-    ev.discovery.modules = vec![layer, backend];
-    ev.verdict();
-    let text = scope_summary("pid", &[outer, inner], &ev);
-    assert!(
-        text.contains("/opt/libforward.so recorded 500 completed forwarding-layer calls"),
-        "the identity-matched layer is named: {text}"
-    );
-    assert!(
-        !text.contains("an unattributed forwarding target"),
-        "no unattributed label for a matched layer: {text}"
+        text.contains("\n7 completed calls have ambiguous module ownership.\n"),
+        "{text}"
     );
 }
 
@@ -321,175 +243,6 @@ fn aggregate_excluded_groups_by_file_and_names_unmatched_inputs() {
     assert_eq!(excluded[1].processes, 1);
     assert_eq!(unmatched, vec!["nope.so".to_string()]);
 }
-#[test]
-fn forwarding_match_path_matches_by_path_and_inode() {
-    use std::os::unix::fs::MetadataExt as _;
-    let dir = tempfile::tempdir().unwrap();
-    let target = dir.path().join("libtarget.so.1");
-    std::fs::write(&target, b"fake-a").unwrap();
-    let meta = std::fs::metadata(&target).unwrap();
-    let modules = vec![(
-        ModuleId(3),
-        target.display().to_string(),
-        (
-            u64::from(libc::major(meta.dev())),
-            u64::from(libc::minor(meta.dev())),
-        ),
-        meta.ino(),
-    )];
-    let (matched, unmatched) = match_forwarding_inputs(&[target], &modules);
-    assert_eq!(matched, vec![ModuleId(3)]);
-    assert!(
-        unmatched.is_empty(),
-        "identity match leaves none: {unmatched:?}"
-    );
-    // A different file never matches by path.
-    let other = dir.path().join("libother.so.1");
-    std::fs::write(&other, b"fake-b").unwrap();
-    let (matched, unmatched) = match_forwarding_inputs(&[other], &modules);
-    assert!(matched.is_empty());
-    assert_eq!(unmatched.len(), 1);
-}
-#[test]
-fn forwarding_match_path_ignores_maps_device_numbers() {
-    // Regression: the module side renders a maps/mountinfo device while
-    // the input side is an observer fstat, and the two disagree for
-    // the same file (btrfs host: st_dev 37 vs mount 0:35), so only
-    // the path and the inode corroborate the match, never the device.
-    use std::os::unix::fs::MetadataExt as _;
-    let dir = tempfile::tempdir().unwrap();
-    let target = dir.path().join("libshim.so.1");
-    std::fs::write(&target, b"fake-shim").unwrap();
-    let meta = std::fs::metadata(&target).unwrap();
-    let foreign = (
-        u64::from(libc::major(meta.dev())),
-        u64::from(libc::minor(meta.dev())).wrapping_add(1),
-    );
-    let modules = vec![(
-        ModuleId(3),
-        target.display().to_string(),
-        foreign,
-        meta.ino(),
-    )];
-    let (matched, unmatched) = match_forwarding_inputs(&[target], &modules);
-    assert_eq!(matched, vec![ModuleId(3)]);
-    assert!(
-        unmatched.is_empty(),
-        "path+inode match leaves none: {unmatched:?}"
-    );
-}
-#[test]
-fn forwarding_match_path_rotation_breaks_the_inode_link() {
-    // Same path spelling, but the file on disk rotated after
-    // discovery: the inode no longer corroborates, so the declaration
-    // stays unmatched (named, never applied to the new file).
-    use std::os::unix::fs::MetadataExt as _;
-    let dir = tempfile::tempdir().unwrap();
-    let target = dir.path().join("libshim.so.1");
-    std::fs::write(&target, b"fake-shim").unwrap();
-    let meta = std::fs::metadata(&target).unwrap();
-    let modules = vec![(
-        ModuleId(3),
-        target.display().to_string(),
-        (
-            u64::from(libc::major(meta.dev())),
-            u64::from(libc::minor(meta.dev())),
-        ),
-        meta.ino().wrapping_add(1),
-    )];
-    let (matched, unmatched) = match_forwarding_inputs(&[target], &modules);
-    assert!(matched.is_empty());
-    assert_eq!(unmatched.len(), 1);
-}
-#[test]
-fn forwarding_match_deleted_input_stays_unmatched() {
-    // Fail closed: a declared path that no longer resolves at report
-    // time matches nothing, even when a mapped module keeps the same
-    // spelling and the pre-deletion inode — path spelling alone never
-    // corroborates.
-    use std::os::unix::fs::MetadataExt as _;
-    let dir = tempfile::tempdir().unwrap();
-    let target = dir.path().join("libshim.so.1");
-    std::fs::write(&target, b"fake-shim").unwrap();
-    let ino = std::fs::metadata(&target).unwrap().ino();
-    let spelling = target.display().to_string();
-    std::fs::remove_file(&target).unwrap();
-    let modules = vec![(ModuleId(3), spelling.clone(), (8, 1), ino)];
-    let (matched, unmatched) = match_forwarding_inputs(&[target], &modules);
-    assert!(matched.is_empty(), "deleted input matches nothing");
-    assert_eq!(unmatched, vec![spelling]);
-}
-#[test]
-fn forwarding_match_bare_name_matches_every_basename() {
-    use std::path::PathBuf;
-    let modules = vec![
-        (ModuleId(3), "/opt/liba.so".into(), (8, 1), 100),
-        (ModuleId(4), "/snap/liba.so".into(), (8, 2), 200),
-        (ModuleId(5), "/opt/libb.so".into(), (8, 1), 300),
-    ];
-    let (matched, unmatched) = match_forwarding_inputs(
-        &[PathBuf::from("liba.so"), PathBuf::from("nope.so")],
-        &modules,
-    );
-    assert_eq!(matched, vec![ModuleId(3), ModuleId(4)]);
-    assert_eq!(unmatched, vec!["nope.so".to_string()]);
-}
-#[test]
-fn forwarding_match_nothing_declared_matches_nothing() {
-    let modules = vec![(ModuleId(3), "/opt/liba.so".into(), (8, 1), 100)];
-    let (matched, unmatched) = match_forwarding_inputs(&[], &modules);
-    assert!(matched.is_empty());
-    assert!(unmatched.is_empty());
-}
-
-/// Pacing twin: every declaration costs a planning unit — even a
-/// bare name against an empty module table, which otherwise
-/// converts and collects unboundedly without a stop check — and
-/// every stat, comparison and ordered-output visit counts exactly
-/// once through the shared callback.
-#[test]
-fn forwarding_match_counts_every_declaration_stat_and_comparison() {
-    use std::path::PathBuf;
-    // A bare-name declaration against zero modules still visits
-    // the callback once for its own conversion and bookkeeping.
-    let declared = vec![PathBuf::from("no-such-layer.so"); 100];
-    let modules: Vec<(ModuleId, String, (u64, u64), u64)> = Vec::new();
-    let visits = std::cell::Cell::new(0u64);
-    let (matched, unmatched) = match_forwarding_inputs_counted(&declared, &modules, || {
-        visits.set(visits.get() + 1);
-        false
-    })
-    .expect("a quiet match completes");
-    assert!(matched.is_empty());
-    assert_eq!(unmatched.len(), 100);
-    assert_eq!(
-        visits.get(),
-        100,
-        "each declaration costs one unit with zero modules"
-    );
-    // Two paths over three modules: one unit per declaration, one
-    // per stat, one per comparison, one per ordered-output visit.
-    let modules = vec![
-        (ModuleId(3), "/opt/liba.so".into(), (8, 1), 100),
-        (ModuleId(4), "/snap/liba.so".into(), (8, 2), 200),
-        (ModuleId(5), "/opt/libb.so".into(), (8, 1), 300),
-    ];
-    let declared = vec![PathBuf::from("/opt/liba.so"), PathBuf::from("/opt/libb.so")];
-    let visits = std::cell::Cell::new(0u64);
-    let (matched, unmatched) = match_forwarding_inputs_counted(&declared, &modules, || {
-        visits.set(visits.get() + 1);
-        false
-    })
-    .expect("a quiet match completes");
-    assert!(matched.is_empty(), "unresolvable paths match nothing");
-    assert_eq!(unmatched.len(), 2);
-    assert_eq!(
-        visits.get(),
-        2 + 2 + 2 * 3 + 3,
-        "declarations, stats, comparisons and ordered visits each count once"
-    );
-}
-
 /// The O-Module case: a typo'd `--module` path matches no mapped file
 /// and is reported back verbatim, in operator order.
 #[test]
@@ -523,7 +276,7 @@ fn module_match_typo_reports_the_input() {
     );
 }
 
-/// Unlike forwarding declarations, `--module` hints stay usable for
+/// `--module` hints stay usable for
 /// container targets the observer cannot open: a verbatim target-view
 /// path match counts even when the input resolves to nothing here.
 #[test]
@@ -652,39 +405,8 @@ fn scope_summary_names_a_refused_closure_array_with_nothing_below_it() {
         text.contains("/opt/libp11-kit.so: not attached - "),
         "{text}"
     );
-    assert!(text.contains("no provider below it was captured"), "{text}");
     assert!(
-        text.contains("Calls the forwarding layer answers itself are not counted"),
-        "{text}"
-    );
-}
-
-/// A refused closure array above attached-but-quiet providers says the
-/// providers counted nothing, rather than naming a count.
-#[test]
-fn scope_summary_names_a_refused_closure_array_above_quiet_providers() {
-    let mut ev = evidence();
-    ev.discovery.modules_skipped.push(SkippedOut {
-        name: "/opt/libp11-kit.so".into(),
-        reason: format!(
-            "module needs 6530 more; only 512 attach slots are available; 68 are in use \
-             (68 active, 0 retired) - refusing to attach a prefix of its 64 lookalike function \
-             tables {}",
-            crate::plan::CLOSURE_ARRAY_NOTE_DETAILED
-        ),
-    });
-    ev.verdict();
-    let text =
-        scope_summary_with_verbosity("pid", &[], &ev, crate::cli::TextVerbosity::Verbose);
-    assert!(!ev.discovery.modules.is_empty());
-    assert!(
-        text.contains(
-            "no other attached provider counted calls; the layer's own calls stay in the totals"
-        ),
-        "{text}"
-    );
-    assert!(
-        text.contains("Calls the forwarding layer answers itself are not counted"),
+        text.contains("; no hooks on this file; calls made to it are not counted"),
         "{text}"
     );
 }

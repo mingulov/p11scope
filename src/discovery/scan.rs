@@ -268,10 +268,6 @@ pub struct CaptureWorkBudget {
     /// encounter. Accumulated across member scans; the caller aggregates by
     /// file identity for process counts after all scans complete.
     excluded: Vec<ExcludedRecord>,
-    /// `--forwarding-module` inputs for this capture (set once before
-    /// scanning). Unlike excludes they filter nothing: evidence assembly
-    /// matches them against mapped files to mark declared layers.
-    forwarding: Vec<PathBuf>,
     /// File identities (`st_dev`, `st_ino`) of the program objects named
     /// by accepted manifests that hook table getters. Unlike `--module`
     /// they narrow nothing: a mapped file with one of these identities is

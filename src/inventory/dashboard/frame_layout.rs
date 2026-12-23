@@ -390,8 +390,18 @@ pub(super) fn render_full(
     // (absent = unavailable, exactly like today); when shown it
     // takes its row from the edge window so headers, log and footer
     // stay pinned.
-    let object_line =
-        object_keys_line(&presentation.object_observations).map(|line| truncate_cell(&line, width));
+    let object_line = object_keys_line(&presentation.object_observations).map(|mut line| {
+        // Cut off last on a narrow terminal, so it stands before the tallies.
+        if crate::inventory_present::key_operations_sentence(
+            presentation,
+            &presentation.object_observations,
+        )
+        .is_some()
+        {
+            line = line.replacen(" | ", " | counted at each provider | ", 1);
+        }
+        truncate_cell(&line, width)
+    });
     let extra = usize::from(object_line.is_some());
     // The promotion status line shows only while the control is enabled
     // (absent = read-only, exactly like today); when shown it takes its

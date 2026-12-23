@@ -106,8 +106,7 @@
         assert_eq!(v.forwarding_modules, vec![PathBuf::from("pkcs11-spy.so")]);
     }
 
-    /// The declaration only affects counting, and `inspect` never counts:
-    /// the flag is refused there, keeping the scan surface unchanged.
+    /// `inspect` never took the option and still refuses it.
     #[test]
     fn forwarding_module_is_refused_on_inspect() {
         let result = parse(args(&[
@@ -123,43 +122,32 @@
         );
     }
 
+    /// The option is accepted without effect: each command that takes it
+    /// prints one note, whatever the value names, and none without it.
     #[test]
-    fn forwarding_module_conflicts_with_exclude() {
-        let error = validate_forwarding(
-            &[PathBuf::from("/opt/shim.so")],
-            &[PathBuf::from("/opt/shim.so")],
-        )
-        .expect_err("same input must conflict");
-        assert!(
-            error.contains("--forwarding-module") && error.contains("--exclude-module"),
-            "the conflict names both flags: {error}"
-        );
-        let error = validate_forwarding(
-            &[PathBuf::from("/opt/shim.so")],
-            &[PathBuf::from("shim.so")],
-        )
-        .expect_err("bare-name basename match must conflict");
-        assert!(
-            error.contains("--forwarding-module") && error.contains("--exclude-module"),
-            "the conflict names both flags: {error}"
-        );
-    }
-
-    #[test]
-    fn forwarding_module_path_must_exist() {
-        let error = validate_forwarding(
-            &[PathBuf::from("/opt/definitely-missing-shim-7f3a.so")],
-            &[],
-        )
-        .expect_err("a missing path must fail");
-        assert!(
-            error.contains("--forwarding-module") && error.contains("does not exist"),
-            "a missing path names the flag: {error}"
-        );
-        assert!(
-            validate_forwarding(&[PathBuf::from("bare-name.so")], &[]).is_ok(),
-            "bare names need no existence"
-        );
+    fn forwarding_module_has_no_effect_and_says_so_once() {
+        for command in [
+            &["profile", "--pid", "42"][..],
+            &["trace", "--pid", "42"],
+            &["inventory", "--system"],
+        ] {
+            let plain = parse(args(command)).unwrap();
+            assert_eq!(plain.option_note(), None);
+            let mut with = command.to_vec();
+            with.extend(["--forwarding-module", "/opt/definitely-missing-shim.so"]);
+            with.extend(["--forwarding-module", "shim.so"]);
+            let declared = parse(args(&with)).unwrap();
+            assert_eq!(declared.option_note(), Some(FORWARDING_MODULE_NOTE));
+        }
+        let run = parse(args(&[
+            "run",
+            "--forwarding-module",
+            "shim.so",
+            "--",
+            "/bin/true",
+        ]))
+        .unwrap();
+        assert_eq!(run.option_note(), Some(FORWARDING_MODULE_NOTE));
     }
 
     #[test]

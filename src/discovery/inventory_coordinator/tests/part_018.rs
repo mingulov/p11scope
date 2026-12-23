@@ -688,7 +688,7 @@ fn fold_plan_aborts_mid_stride_on_stop_and_resumes_exact() {
     );
     drop(_hook);
     let mut visits: Vec<u64> = (1..=64).collect();
-    visits.extend(1..=348);
+    visits.extend(1..=346);
     assert_eq!(
         *seen.borrow(),
         visits,

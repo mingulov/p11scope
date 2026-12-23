@@ -189,7 +189,6 @@ pub(super) fn run_with_terminal_diagnostics(
         &[],
         &[],
         &[],
-        &[],
         hooks,
         json,
         max_scan_pids,

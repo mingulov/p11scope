@@ -433,7 +433,6 @@ fn report_render_peak_stays_section_bounded() {
         );
         // Largest section peak: build and serialize each non-evidence
         // section on its own.
-        let forwarding = super::forwarding_module_ids(&ev, &reports);
         let mut largest_section_peak = 0u64;
         for key in super::PROFILE_KEYS_SORTED {
             let super::ProfileKey::Section(section) = key else {
@@ -446,7 +445,6 @@ fn report_render_peak_stays_section_bounded() {
                     &ev,
                     &state,
                     &capture,
-                    &forwarding,
                     false,
                 );
                 let mut writer = CountingWriter { bytes: 0 };
@@ -574,7 +572,6 @@ fn report_render_peak_stays_section_bounded() {
             envelope_live,
             SMALL,
         );
-        let forwarding = super::forwarding_module_ids(&ev, &reports);
         let mut largest_section_peak = 0u64;
         for key in super::METRICS_KEYS_SORTED {
             let super::MetricsKey::Section(section) = key else {
@@ -586,7 +583,6 @@ fn report_render_peak_stays_section_bounded() {
                     &reports,
                     &ev,
                     &capture,
-                    &forwarding,
                     false,
                 );
                 let mut writer = CountingWriter { bytes: 0 };

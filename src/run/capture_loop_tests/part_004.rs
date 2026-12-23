@@ -181,7 +181,6 @@ fn canary_presentation() -> crate::inventory_present::Presentation {
                 status: "unknown",
                 detail: "semantic lane unavailable".into(),
             },
-            operator_forwarding: false,
             provider_info: None,
         }],
         edges: vec![EdgeView {
@@ -233,7 +232,6 @@ fn canary_presentation() -> crate::inventory_present::Presentation {
         notes_suppressed: 0,
         excluded_modules: Vec::new(),
         unmatched_excludes: Vec::new(),
-        unmatched_forwarding: Vec::new(),
         unmatched_modules: Vec::new(),
         object_observations: crate::key_operation_projection::ObjectObservations::unavailable(
             1,

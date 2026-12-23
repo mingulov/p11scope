@@ -376,7 +376,6 @@ impl Engine {
         self.publish.project(ProjectionInputs {
             excluded: self.budget.excluded(),
             excludes: self.budget.excludes(),
-            forwarding: self.budget.forwarding(),
             module_hints: self.inputs.module_hints(),
             module_only: !self.inputs.module_only().is_empty(),
         });

@@ -26,7 +26,7 @@ use crate::inventory_event_identity::{IdentityIndex, bounded_context, context_bu
 use crate::inventory_present::GapView;
 use crate::inventory_present::{
     Activity, Capture, EdgeView, InstanceSemanticView, InstanceView, Presence, Presentation,
-    layer_entry_totals,
+    entry_sum,
 };
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::File;

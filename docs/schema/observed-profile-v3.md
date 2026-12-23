@@ -184,11 +184,9 @@ feed shares, verdicts, `gap_classes` or `completeness`: excluded
 modules are a declared choice, not a loss, and the rest of the capture
 can still be `exact`.
 
-When a capture passes `--forwarding-module`, its evidence also contains
-the optional additive `unmatched_forwarding` key, listing the inputs
-that matched no mapped file, in operator order. Captures without the
-flag, or whose every declaration matched, omit it. Like the keys above,
-it never feeds shares, verdicts, `gap_classes` or `completeness`.
+`unmatched_forwarding` is no longer written: `--forwarding-module` has no
+effect. Documents from earlier versions may carry it (the inputs of that
+option that matched no mapped file).
 
 When a merge omits a planned row while pinless and capture end proves
 nothing was lost — a canonical committed-state observation recorded the
@@ -1121,29 +1119,27 @@ never reasons. A function with errors but no error breakdown in
 `NAME: N errors (return-code breakdown unavailable)`: a named gap,
 never a stopped view. Captures without failures render no section.
 
-## Forwarding-layer split on `functions[]` rows
+## Totals over providers: `layer_totals` and `forwarding_layer`
 
-Every `functions[]` row carries `forwarding_layer` (boolean, always
-present): true when the row counts calls at a forwarding layer (a
-closure array admitted beside watched providers), false for provider
-rows. The split needs an active provider in the same capture (a
-non-layer row with a non-null module and a call, an error, or an
-in-flight entry) and no refused backend; otherwise the layer's rows
-read `forwarding_layer: false` and stay in the totals. One logical call
-observed at both layers counts once, in the provider row; the forwarding
-row stays explicit beside it. Consumers that sum `calls` across rows must
-skip `forwarding_layer` rows to count logical calls once.
-Layer-self-answered calls, including their errors, appear only in the
-forwarding split, and one layer call reaching several providers counts
-at each.
+Every provider keeps all its calls. A call that one provider passes on to
+another is counted at each, and who made a call is not recorded.
 
-Top-level `layer_totals` (always present in both v3 documents, metrics
-and profile) splits the same totals: `logical` (provider calls, errors
-and in-flight, counted once) and `forwarding` (forwarding-layer calls,
-errors and in-flight, never summed into logical). Single-layer captures
-read `forwarding` zeros with both layers' rows labelled. Like
-`selected_detail`, this is a v3-additive disclosure that introduces no
-new schema revision: the `functions[]` item shape stays open.
+Top-level `layer_totals` (always present in both v3 documents, metrics and
+profile):
+
+- `logical`: completed calls, returned errors and entries without a return
+  over all providers. Each value is the sum of the same field over
+  `functions[]`. With more than one provider this is not the number of calls
+  the programs made.
+- `forwarding`: always zero. Kept for readers of earlier documents, in which
+  it held the calls of a proxy that `logical` left out.
+- `made_by_recorded`: `false`. Says that the two fields above do not tell
+  who made a call. Absent in documents from earlier versions.
+
+Every `functions[]` row carries `forwarding_layer` (boolean, always present,
+now always `false`). Readers that skip marked rows when they add up therefore
+add every row. These are v3-additive disclosures that introduce no new schema
+revision: the `functions[]` item shape stays open.
 
 ## Internal-call breakdown (`--count-internal-calls`)
 
@@ -1168,11 +1164,10 @@ residual above.
 Top-level `layer_totals` gains `internal` (`{"calls": N}`, calls only:
 internal firings carry no error accounting) exactly when the flag is
 on; absent otherwise. `layer_totals.internal.calls` equals the sum of
-the rows' `internal_calls`, and like `forwarding` it is never summed
-into `logical`. The machine schema shapes `functions[].internal_calls`
+the rows' `internal_calls`, and it is never summed into `logical`. The machine schema shapes `functions[].internal_calls`
 beside the other additive row keys; `layer_totals` itself stays
 undescribed there (even `logical`/`forwarding` are prose-only), so
-`internal` joins them in this document. Like the split above, this is
+`internal` joins them in this document. Like the totals above, this is
 a v3-additive disclosure that introduces no new schema revision.
 
 ## Per-provider mechanism counts

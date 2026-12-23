@@ -363,7 +363,6 @@ fn genuine_inventory_scan_never_requests_live_host_admission() {
         &[PathBuf::from("/missing/p11scope-provider")],
         &[],
         &[],
-        &[],
         &HookRegistry::builtin(),
         true,
         Some(1),
@@ -413,7 +412,6 @@ fn classic_pass_publication_reclaims_pass_heap() {
     let code = run_with_terminal_budget(
         InspectScope::Pid(std::process::id()),
         &[PathBuf::from("/missing/p11scope-provider")],
-        &[],
         &[],
         &[],
         &[],
@@ -747,7 +745,6 @@ fn system_auto_run_falls_back_to_scan_on_unavailable_host() {
         || {
             run_with_terminal_budget(
                 InspectScope::System,
-                &[],
                 &[],
                 &[],
                 &[],

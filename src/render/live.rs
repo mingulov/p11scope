@@ -776,7 +776,6 @@ pub fn live_scoped_with_internal(
         if count_internal {
             s.push_str("INTERNAL = suppressed same-provider calls (--count-internal-calls); never in CALLS.\n");
         }
-        let forwarding = forwarding_module_ids(ev, reports);
         // The name field fits the longest rendered name in this frame (min 28),
         // so marked rows keep the columns aligned without fixed padding.
         let mut rendered: Vec<(String, &SlotReport)> = Vec::with_capacity(rows.len());
@@ -784,9 +783,6 @@ pub fn live_scoped_with_internal(
             let mut name = label(r);
             if let Some(init) = initialization_out(&r.names, &r.rv_counts) {
                 name.push_str(init.text_suffix());
-            }
-            if row_is_forwarding(r, &forwarding, &ev.discovery.modules) {
-                name.push_str(" (forwarding layer)");
             }
             if verbosity == crate::cli::TextVerbosity::Verbose
                 && row_module_is_pre_copy_up(r, &ev.discovery.modules)

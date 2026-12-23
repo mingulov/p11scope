@@ -18,7 +18,6 @@ pub(super) fn run_with_terminal_budget(
     excludes: &[PathBuf],
     manifests: &[PathBuf],
     prearm_modules: &[PathBuf],
-    forwarding_modules: &[PathBuf],
     hooks: &HookRegistry,
     json: bool,
     max_scan_pids: Option<usize>,
@@ -263,7 +262,6 @@ pub(super) fn run_with_terminal_budget(
         coordinator.enable_caller_metadata(started_ns)?;
     }
     coordinator.set_manifests(manifests.to_vec());
-    coordinator.set_forwarding(forwarding_modules.to_vec());
     coordinator.set_key_sizes_requested(key_sizes);
     coordinator.set_key_operations_requested(key_operations);
     coordinator.set_provider_info_requested(provider_info);

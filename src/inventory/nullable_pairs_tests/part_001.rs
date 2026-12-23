@@ -131,8 +131,6 @@ fn departed_nulls(
         entries_first_min_ns: None,
         entries_last_max_ns: None,
         entries_in_flight: 0,
-        logical_entries: 51,
-        forwarding_entries: 0,
         entry_observation: Default::default(),
         coverage_counted: 1,
         coverage_witnessed: 0,
@@ -533,7 +531,6 @@ fn none_presentation() -> Presentation {
     });
     view.excluded_modules.clear();
     view.unmatched_excludes.clear();
-    view.unmatched_forwarding.clear();
     view.unmatched_modules.clear();
     view.instance_reload_not_excluded = None;
     view.joint_audit_subjects = None;

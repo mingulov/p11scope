@@ -654,7 +654,7 @@ fn capture_fact_stage_publishes_once_or_rolls_back_whole() {
     );
     engine.publish.capture_facts.rollback_stage();
     engine.publish.capture_facts.apply_to_plan(&mut engine.publish.plan);
-    engine.publish.discovery = engine.publish.capture_facts.discovery(&engine.publish.plan, &[], &[], &[]);
+    engine.publish.discovery = engine.publish.capture_facts.discovery(&engine.publish.plan, &[], &[]);
     assert_eq!(
         engine.publish.discovery.modules.len(),
         1,

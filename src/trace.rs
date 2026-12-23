@@ -576,26 +576,27 @@ fn caller_reason_lines(
 }
 
 /// The human tail a trace ends with, after the machine-readable
-/// terminal records: totals in the profile wording, one coverage
+/// terminal records: totals over every provider in the profile wording
+/// (with the passing-on sentence when more than one had calls), one coverage
 /// line, the per-caller error-reason roll-up when the rendered lines
 /// hold failures, and the `-v` hint in default text only.
 pub(crate) fn terminal_summary(
-    calls: u64,
-    errors: u64,
-    open: u64,
+    sum: &crate::provider_sum::ProviderSum,
     ev: &render::Evidence,
     verbosity: crate::cli::TextVerbosity,
     callers: &CallerReasons,
 ) -> Vec<String> {
-    let mut lines = vec![
-        render::totals_line(calls, errors, open),
-        render::coverage_line(ev, verbosity == crate::cli::TextVerbosity::Verbose),
-    ];
+    let mut lines = vec![render::totals_line(sum.calls, sum.errors, sum.in_flight)];
+    lines.extend(sum.calls_sentence().map(str::to_string));
+    lines.push(render::coverage_line(
+        ev,
+        verbosity == crate::cli::TextVerbosity::Verbose,
+    ));
     lines.extend(caller_reason_lines(
         callers,
         verbosity == crate::cli::TextVerbosity::Verbose,
         ev.trace_truncated,
-        errors,
+        sum.errors,
     ));
     if verbosity == crate::cli::TextVerbosity::Concise {
         lines.push(crate::cli::VERBOSE_HINT.to_string());

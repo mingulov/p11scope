@@ -3,8 +3,8 @@
 /// scope line per caller with edges, and the verbose Details caller
 /// line carries the full-ID suffix. Entry totals are fixed fixture
 /// constants (17 and 1), never recomputed with the product's sum, so a
-/// wrong per-caller sum fails this test; the forwarding shape itself
-/// is pinned by `concise_scope_totals_skip_forwarding_edges`.
+/// wrong per-caller sum fails this test; a caller of two providers is
+/// pinned by `concise_scope_totals_add_every_provider`.
 #[test]
 fn concise_enabled_frame_prints_scope_lines_and_verbose_suffix() {
     use std::collections::BTreeSet;
@@ -154,11 +154,11 @@ fn concise_disabled_frame_with_rows_prints_no_scope_lines() {
     assert!(!verbose.contains(", pod "), "{verbose}");
 }
 
-/// F10: per-caller scope totals skip forwarding-layer edges. The caller
-/// has a 500-entry forwarding edge plus a 744-entry provider edge; the
-/// scope line must read 744 (logical), never 1244 (double-count).
+/// F10: a caller's scope total is over every provider it entered. The
+/// caller has 500 entries at a proxy closure array and 744 at the
+/// provider behind it; the scope line reads both.
 #[test]
-fn concise_scope_totals_skip_forwarding_edges() {
+fn concise_scope_totals_add_every_provider() {
     let harness = varied_harness();
     let mut presentation = capture_for(&harness, &harness.render());
     for module in &mut presentation.modules {
@@ -187,7 +187,7 @@ fn concise_scope_totals_skip_forwarding_edges() {
                 .iter()
                 .any(|edge| edge.module == prov_id && edge.caller == *caller)
         })
-        .expect("a caller at both layers");
+        .expect("a caller of both providers");
     for edge in &mut presentation.edges {
         edge.entry_count = 0;
     }
@@ -195,7 +195,7 @@ fn concise_scope_totals_skip_forwarding_edges() {
         .edges
         .iter_mut()
         .find(|edge| edge.module == fwd_id && edge.caller == caller)
-        .expect("a forwarding edge")
+        .expect("a proxy edge")
         .entry_count = 500;
     presentation
         .edges
@@ -211,11 +211,7 @@ fn concise_scope_totals_skip_forwarding_edges() {
         .lines()
         .find(|line| line.starts_with("caller "))
         .expect("one scope line for the labeled caller");
-    assert!(
-        line.contains("744 entries observed"),
-        "logical total only: {line}"
-    );
-    assert!(!line.contains("1244"), "no forwarding double-count: {line}");
+    assert!(line.contains("1244 entries observed"), "{line}");
     assert!(
         line.contains("container 0123456789ab (docker, cgroup hint)"),
         "hint-marked label: {line}"

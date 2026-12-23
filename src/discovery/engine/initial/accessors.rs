@@ -93,19 +93,6 @@ impl Engine {
         (self.budget.excluded(), self.budget.excludes())
     }
 
-    /// Set the capture's `--forwarding-module` inputs on the engine
-    /// budget (inventory path; the capture path sets it in
-    /// `discover_plan`).
-    pub(crate) fn set_forwarding(&mut self, forwarding: Vec<std::path::PathBuf>) {
-        self.budget.set_forwarding(forwarding);
-    }
-
-    /// The capture's `--forwarding-module` inputs for evidence-time
-    /// matching against mapped files.
-    pub(crate) fn forwarding_inputs(&self) -> &[std::path::PathBuf] {
-        self.budget.forwarding()
-    }
-
     /// The capture's `--module` inputs for evidence-time matching
     /// against mapped files.
     pub(crate) fn module_inputs(&self) -> &[std::path::PathBuf] {

@@ -405,9 +405,8 @@ pub(in crate::inventory_present) fn concise_caller_scope_line(
 pub(in crate::inventory_present) const CONCISE_SCOPE_LINES_SHOWN: usize = 8;
 
 /// Concise per-caller scope lines, in caller order, only when the
-/// `--caller-metadata cgroup` opt-in frame is on. Totals are logical:
-/// forwarding-layer observations stay in the forwarding split above and
-/// never inflate the caller's own count. At most eight lines print, then
+/// `--caller-metadata cgroup` opt-in frame is on. A caller's total is over every
+/// provider it entered. At most eight lines print, then
 /// an overflow line; a caller-context count line (nonzero parts only)
 /// names labeled, unknown and pending callers with edges, so missing
 /// observations never vanish silently. Callers without an edge print
@@ -421,15 +420,10 @@ pub(in crate::inventory_present) fn render_concise_caller_scope_lines(
     if !presentation.caller_metadata.summary.enabled {
         return;
     }
-    let forwarding = forwarding_module_ids(presentation);
-    let active = provider_active_callers(presentation, &forwarding);
-    let refused = refused_backend_callers(presentation, &forwarding);
     let mut totals: BTreeMap<CallerId, u64> = BTreeMap::new();
     for edge in &presentation.edges {
         let total = totals.entry(edge.caller).or_default();
-        if !edge_is_forwarding(edge, &forwarding, &active, &refused) {
-            *total = total.saturating_add(edge.entry_count);
-        }
+        *total = total.saturating_add(edge.entry_count);
     }
     let mut labeled = 0usize;
     let mut unknown = 0usize;

@@ -39,11 +39,8 @@ pub struct CaptureArgs {
     /// `--prearm-module`, `--manifest`, `--max-scan-pids` and
     /// `--track-short-lived`.
     pub module_only: Vec<PathBuf>,
-    /// `--forwarding-module` inputs; empty ⇒ no declared layers.
-    /// Repeatable. A full path (contains `/`) declares exactly that file
-    /// by path and inode; a bare name declares every file with that basename.
-    /// Declared modules split out of headline totals exactly like a
-    /// closure-array forwarding layer under the same gates.
+    /// `--forwarding-module` inputs. Accepted with their values and without
+    /// effect; see [`Command::option_note`].
     pub forwarding_modules: Vec<PathBuf>,
     pub hooks: HookRegistry,
     pub scope: ScopeArg,
@@ -457,6 +454,20 @@ pub enum Command {
     Inventory(InventoryArgs),
     InventoryDiff(InventoryDiffArgs),
     InventoryCbom(InventoryCbomArgs),
+}
+
+impl Command {
+    /// The line a command prints at startup about an option that is still
+    /// accepted but does nothing.
+    pub fn option_note(&self) -> Option<&'static str> {
+        let forwarding = match self {
+            Command::Profile(a) | Command::Trace(a) => &a.forwarding_modules,
+            Command::Run(a) => &a.forwarding_modules,
+            Command::Inventory(a) => &a.forwarding_modules,
+            _ => return None,
+        };
+        (!forwarding.is_empty()).then_some(super::FORWARDING_MODULE_NOTE)
+    }
 }
 
 /// Which help text `--help` asked for: global usage or task-oriented scoped guidance.

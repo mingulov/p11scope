@@ -12,10 +12,7 @@ pub(crate) use exit_rescan::{
     EXIT_RESCAN_PUBLIC_REASON, EXIT_RESCAN_UNPROVEN_PUBLIC_REASON,
 };
 pub use exit_rescan::{ExitRescanEntry, ExitRescanEvidence};
-pub(crate) use matching::{
-    aggregate_excluded, match_forwarding_inputs, match_forwarding_inputs_counted,
-    match_module_inputs,
-};
+pub(crate) use matching::{aggregate_excluded, match_module_inputs};
 /// Which live-discovery strategy each exact bound context used (design §9.2).
 /// Only `debug_state_every_hit` leaves no completeness gap.
 #[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]
@@ -497,21 +494,9 @@ pub struct DiscoveryEvidence {
     /// empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unmatched_excludes: Vec<String>,
-    /// Modules the operator declared as forwarding layers with
-    /// `--forwarding-module`, matched to mapped files at evidence assembly.
-    /// Renderer metadata like `admission_class`: absent from the schema;
-    /// the JSON layer split travels in `functions[]` and `layer_totals`.
-    #[serde(skip)]
-    pub forwarding_declared: Vec<ModuleId>,
-    /// `--forwarding-module` inputs that matched no mapped file, in
-    /// operator order. Omitted when empty. A declared input that matched
-    /// nothing must never silently do nothing.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub unmatched_forwarding: Vec<String>,
     /// `--module` inputs that matched no mapped file, in operator
-    /// order. Omitted when empty. Like `unmatched_forwarding`: a
-    /// narrowing input that matched nothing must never print as a
-    /// silent empty capture.
+    /// order. Omitted when empty. A narrowing input that matched
+    /// nothing must never print as a silent empty capture.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unmatched_modules: Vec<String>,
     /// 6.14 Option A exit-time mapping split, `None` unless extensive
@@ -594,8 +579,6 @@ impl Default for DiscoveryEvidence {
             discovery_mode: None,
             excluded_modules: Vec::new(),
             unmatched_excludes: Vec::new(),
-            forwarding_declared: Vec::new(),
-            unmatched_forwarding: Vec::new(),
             unmatched_modules: Vec::new(),
             gap_exit_mappings: None,
             slot_sizing: None,
@@ -797,12 +780,8 @@ pub struct DiscoveredModule {
     /// deliberately absent from the public report schema.
     #[serde(skip)]
     pub id: ModuleId,
-    /// The deciding admission class label, renderer metadata like `id`:
-    /// `closure_array` marks a forwarding-layer candidate even when it was
-    /// admitted whole with no gap (counter/broad policies); the split
-    /// additionally needs an active attributed row and no refused backend.
-    /// Absent from the schema; the JSON layer split travels in `functions[]`
-    /// and `layer_totals` instead.
+    /// The deciding admission class label, renderer metadata like `id`.
+    /// Absent from the schema.
     #[serde(skip)]
     pub admission_class: Option<&'static str>,
     pub dev: (u64, u64),

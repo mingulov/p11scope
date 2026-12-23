@@ -305,6 +305,9 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
                 observations.status.label(),
                 if sessions == 1 { "" } else { "s" },
             );
+            if let Some(sentence) = key_operations_sentence(presentation, observations) {
+                let _ = writeln!(out, "  {sentence}");
+            }
             // A non-`none` reason reads on its own line so the header
             // stays short, with the machine reason beside it in verbose
             // text (JSON keeps it).
@@ -596,31 +599,10 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
         render_provider_info_lines(&mut out, presentation, verbose);
     }
     {
-        let layers = forwarding_entry_layers(presentation);
-        if !layers.is_empty() {
-            let parts: Vec<String> = layers
-                .iter()
-                .map(|(path, entries)| {
-                    format!(
-                        "{} recorded {} forwarding-layer {}",
-                        escape_controls(path),
-                        entries,
-                        if *entries == 1 { "entry" } else { "entries" }
-                    )
-                })
-                .collect();
-            let _ = writeln!(
-                out,
-                "Forwarding-layer entries counted separately (not independent calls): {}. \
-                 Provider edges, plus the layer edges of callers that entered no watched provider, are the logical totals; \
-                 entries a layer answered itself appear only here, \
-                 and a layer entry that reaches several providers counts at each.",
-                parts.join("; ")
-            );
+        let sum = entry_sum(presentation);
+        if let Some(sentence) = sum.calls_sentence() {
+            let _ = writeln!(out, "Entries at all providers: {}. {sentence}", sum.calls);
         }
-    }
-    if let Some(hint) = forwarding_suggestion(presentation) {
-        let _ = writeln!(out, "{hint}");
     }
     // Verbose keeps one line per edge with internal ids; concise and
     // quiet group per provider (see `render_concise_edges`) with one
@@ -691,7 +673,6 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
         &mut out,
         &presentation.excluded_modules,
         &presentation.unmatched_excludes,
-        &presentation.unmatched_forwarding,
         &presentation.unmatched_modules,
     );
     if summary_only {

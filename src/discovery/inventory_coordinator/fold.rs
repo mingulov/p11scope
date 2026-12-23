@@ -20,11 +20,6 @@ owned_state! {
         /// and instance scans, with no second pass over the touched map.
         #[cfg(test)]
         fold_identity_unpaced_writes: std::cell::Cell<u64>,
-        /// Declared-layer matcher visits at the fold-planning call site
-        /// (test count): every declaration, stat, comparison and ordered
-        /// visit the coordinator's stride callback observes.
-        #[cfg(test)]
-        forwarding_match_visits: std::cell::Cell<u64>,
         /// Caller rows a published presentation has rendered; retirement of
         /// a proven-exited row waits until it has appeared at least once.
         rendered_callers: BTreeSet<CallerId>,
@@ -59,8 +54,6 @@ impl CallerFold {
         Self {
             #[cfg(test)]
             fold_identity_unpaced_writes: std::cell::Cell::new(0),
-            #[cfg(test)]
-            forwarding_match_visits: std::cell::Cell::new(0),
             rendered_callers: BTreeSet::new(),
             pending_close_queue: Vec::new(),
             retired_caller_rows: 0,
@@ -82,14 +75,11 @@ impl CallerFold {
 }
 
 /// Per-call departed-fold indexes: instance owners, edges with claimed
-/// instance children, forwarding-layer modules, per-caller edge layer
-/// flags, per-caller departed-identity units, and the terminal subset
+/// instance children, per-caller departed-identity units, and the terminal subset
 /// modules. Built lazily on the first foldable caller.
 pub(super) struct FoldContext {
     instances_by_caller: HashMap<CallerId, Vec<RegistryInstanceId>>,
     claimed_children: BTreeSet<(CallerId, ModuleId)>,
-    forwarding: BTreeSet<ModuleId>,
-    edge_flags: HashMap<CallerId, (bool, bool)>,
     /// One admission unit per departed-identity write: each caller's
     /// distinct touched-module count, derived inside the same
     /// stop-paced edge and instance planning the other indexes ride,
@@ -143,17 +133,6 @@ pub(crate) struct FoldReceipt {
 }
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
-    /// Count one declared-layer matcher visit at the fold-planning
-    /// call site; test builds only.
-    fn count_forwarding_match_visit(&self) {
-        #[cfg(test)]
-        {
-            self.fold
-                .forwarding_match_visits
-                .set(self.fold.forwarding_match_visits.get().saturating_add(1));
-        }
-    }
-
     /// Record caller rows that a presentation has rendered. Retirement is
     /// only allowed after this, so a row still shown keeps its facts.
     /// Tests-only: production commits the certified set wholesale (see
@@ -175,13 +154,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     #[cfg(test)]
     pub(crate) fn fold_identity_unpaced_writes_for_test(&self) -> u64 {
         self.fold.fold_identity_unpaced_writes.get()
-    }
-
-    /// Test-only: declared-layer matcher visits at the fold-planning
-    /// call site.
-    #[cfg(test)]
-    pub(crate) fn forwarding_match_visits_for_test(&self) -> u64 {
-        self.fold.forwarding_match_visits.get()
     }
 
     /// Test-only: caller rows currently carried for retirement.
@@ -548,16 +520,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
 
     /// Per-call fold indexes, built lazily on the first foldable
     /// caller: instance owners (no per-candidate scan), edges with
-    /// claimed instance children (for edge labels), forwarding-layer
-    /// modules (for the entries split), per-caller edge layer flags
-    /// (so the commits fold from the member index without re-scanning
-    /// edges), and the terminal subset modules (for carried
+    /// claimed instance children (for edge labels), per-caller identity
+    /// units, and the terminal subset modules (for carried
     /// Joint-terminal contributions, when a lane is seated). Counts
     /// every examined row through `unit` and aborts (`None`) when it
     /// asks; the index is pure, so the caller requeues and rebuilds.
-    /// The forwarding match counts its stats as I/O units and its
-    /// comparisons as scan units through the same cursor, and stays
-    /// empty without scanning when nothing is declared.
     pub(super) fn fold_context(
         &self,
         subset: Option<&AttestedSubset>,
@@ -603,57 +570,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 return None;
             }
         }
-        let mut module_keys: Vec<(ModuleId, String, (u64, u64), u64)> = Vec::new();
-        for module in self.registry.modules() {
-            let (major, minor, ino) = match &module.key {
-                ModuleKey::Physical {
-                    dev_major,
-                    dev_minor,
-                    ino,
-                    ..
-                } => (*dev_major, *dev_minor, *ino),
-                ModuleKey::Unidentified { .. } => (0, 0, 0),
-            };
-            module_keys.push((
-                module.id,
-                module.paths.iter().next().cloned().unwrap_or_default(),
-                (major, minor),
-                ino,
-            ));
-            if unit() {
-                return None;
-            }
-        }
-        let (forwarding_declared, _) = crate::render::match_forwarding_inputs_counted(
-            self.forwarding_inputs(),
-            &module_keys,
-            || {
-                self.count_forwarding_match_visit();
-                unit()
-            },
-        )?;
-        let mut forwarding: BTreeSet<ModuleId> = forwarding_declared.into_iter().collect();
-        for module in self.registry.modules() {
-            if matches!(
-                module.admission_class.as_deref(),
-                Some("closure_array" | "closure-array")
-            ) {
-                forwarding.insert(module.id);
-            }
-            if unit() {
-                return None;
-            }
-        }
-        // Per-caller layer flags over the indexed edge keys, under the
-        // final forwarding set: provider activity and refused backends
-        // from each caller's own edges, exactly like the live
-        // presentation reads them. The flags are order-free per-caller
-        // ORs, so the index order never matters.
-        let mut edge_flags: HashMap<CallerId, (bool, bool)> = HashMap::new();
+        // The identity units over the indexed edge keys. The order never
+        // matters: they are per-caller sets.
         for (caller, keys) in sizes.edges.iter() {
-            let mut active = false;
-            let mut refused_backend = false;
-            for (key_caller, module) in keys {
+            for (_, module) in keys {
                 // Every indexed edge key counts, exactly like the
                 // admission lengths the commit folds from: the first
                 // touch of a caller/module pair reserves its identity
@@ -664,29 +584,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         .and_modify(|count| *count = count.saturating_add(1))
                         .or_insert(1);
                 }
-                let Some(edge) = self.registry.edge(*key_caller, *module) else {
-                    if unit() {
-                        return None;
-                    }
-                    continue;
-                };
-                if !forwarding.contains(&edge.module) {
-                    if edge.entry_count > 0 {
-                        active = true;
-                    }
-                    if self
-                        .registry
-                        .module(edge.module)
-                        .is_some_and(|module| module.admission == AdmissionState::Refused)
-                    {
-                        refused_backend = true;
-                    }
-                }
                 if unit() {
                     return None;
                 }
             }
-            edge_flags.insert(*caller, (active, refused_backend));
         }
         let mut subset_modules = None;
         if let Some(subset) = subset {
@@ -699,8 +600,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         Some(FoldContext {
             instances_by_caller,
             claimed_children,
-            forwarding,
-            edge_flags,
             identity_units,
             subset_modules,
         })
@@ -737,12 +636,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // land in the dropped-pair machinery (revival intact), so no
         // suspended pair pins the exited caller afterwards.
         self.drop_caller_pairs_for_fold(id, pairs);
-        // The layer split reads the paced per-pass index: provider
-        // activity and refused backends from this caller's own edges,
-        // exactly like the live presentation reads them.
-        let (active, refused_backend) = ctx.edge_flags.get(&id).copied().unwrap_or((false, false));
-        let active_set: BTreeSet<CallerId> = active.then_some(id).into_iter().collect();
-        let refused_set: BTreeSet<CallerId> = refused_backend.then_some(id).into_iter().collect();
         let mut entries = 0u64;
         let mut had_claims = false;
         // The module work rides inside the charged member traversal:
@@ -759,15 +652,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let mut folded_edges = Vec::new();
         if let Some(edge_keys) = sizes.edges.get(&id) {
             for (caller, module) in edge_keys {
-                let Some((folded, claims)) = self.fold_caller_edge_for_fold(
-                    *caller,
-                    *module,
-                    &ctx.forwarding,
-                    &ctx.claimed_children,
-                    &active_set,
-                    &refused_set,
-                    now_ns,
-                ) else {
+                let Some((folded, claims)) =
+                    self.fold_caller_edge_for_fold(*caller, *module, &ctx.claimed_children, now_ns)
+                else {
                     continue;
                 };
                 entries = entries.saturating_add(folded);

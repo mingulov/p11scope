@@ -603,6 +603,9 @@ pub(super) fn capture_profile(
         );
     }
     })();
+    let loop_result = look_before_the_end(engine, session, owned.is_some(), loop_result, |plan| {
+        state.sync_plan(plan)
+    });
     stop_capture_loop(
         engine,
         session,

@@ -483,6 +483,11 @@ pub(super) fn capture_trace(
         );
     }
     })();
+            let loop_result =
+                look_before_the_end(engine, session, owned.is_some(), loop_result, |plan| {
+                    state.sync_plan(plan);
+                    tracer.sync_plan(plan);
+                });
             let stop_started = Instant::now();
             stop_capture_loop(
                 engine,

@@ -75,6 +75,28 @@ pub(super) fn report_loader_readiness(engine: &mut Engine, session: &Session) {
     }
 }
 
+/// The time or the target of a capture ended, and it can still attach: the
+/// looks that no frame will make any more are made now. An operator stop does
+/// not wait for them, and a run's own child may be held.
+pub(super) fn look_before_the_end(
+    engine: &mut Engine,
+    session: &mut Session,
+    owned: bool,
+    loop_result: Result<CaptureEnd, ObserverFatal>,
+    mut sync_plan: impl FnMut(&crate::plan::AttachPlan),
+) -> Result<CaptureEnd, ObserverFatal> {
+    let end = loop_result?;
+    if !owned && matches!(end, CaptureEnd::DurationExpired | CaptureEnd::TargetExit) {
+        let changed = engine
+            .look_before_the_end(session)
+            .map_err(|error| ObserverFatal::lift_loop_error("loop:discovery-pass", error))?;
+        if changed {
+            sync_plan(engine.plan());
+        }
+    }
+    Ok(end)
+}
+
 /// First stop observation: request the stop immediately (before child
 /// waits, drains and snapshots) and emit the existing stop marker as the
 /// acknowledgement, adjacent to the request. No run member stays stopped

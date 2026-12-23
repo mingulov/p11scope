@@ -28,7 +28,12 @@ pub(in crate::discovery::engine) enum LookTurn {
     Spent,
     /// This frame made no looks, so its tick has all of it.
     Ticks,
+    /// The capture ends: no tick follows that would wait behind the looks.
+    Last,
 }
+
+/// How long the looks that are still owed may take when a capture ends.
+const LAST_LOOKS_NS: u64 = 1_000_000_000;
 
 owned_state! {
     pub(in crate::discovery::engine) struct LoaderState {
@@ -184,10 +189,11 @@ impl LoaderState {
     /// A frame asks to make its looks. No, once earlier ones took more than
     /// their share, until an inventory tick had a frame without looks.
     fn take_look_turn(&mut self) -> bool {
-        if self.look_turn != LookTurn::Free {
-            self.look_turn = LookTurn::Ticks;
+        if matches!(self.look_turn, LookTurn::Free | LookTurn::Last) {
+            return true;
         }
-        self.look_turn == LookTurn::Free
+        self.look_turn = LookTurn::Ticks;
+        false
     }
 
     pub(in crate::discovery::engine) fn note_look_shortage(&mut self, key: PendingLoaderScanKey) {
@@ -414,6 +420,54 @@ impl Engine {
                 None,
             )
         })
+    }
+
+    /// The capture ends and may still attach. Makes the looks that no frame
+    /// will make any more, while they go on and their time is not over.
+    /// Returns whether the plan changed.
+    pub(crate) fn look_before_the_end(&mut self, session: &mut dyn EngineSession) -> Result<bool> {
+        let ends = crate::attach::monotonic_ns().map_or(0, |now| now.saturating_add(LAST_LOOKS_NS));
+        let mut changed = false;
+        let mut pending_views = PendingViewRetirements::new();
+        let mut additions_allowed = true;
+        loop {
+            let due = self.loader.due_arm_scans();
+            let owed = due.len();
+            if owed == 0 || crate::attach::monotonic_ns().is_none_or(|now| now >= ends) {
+                break;
+            }
+            self.loader.look_turn = LookTurn::Last;
+            changed |= self
+                .with_live_frame(|engine| {
+                    engine
+                        .service_loader_arm_scans(
+                            due,
+                            &mut *session,
+                            &mut additions_allowed,
+                            &mut pending_views,
+                            false,
+                        )
+                        .map_err(anyhow::Error::from)
+                })?
+                .changed();
+            if self.loader.due_arm_scans().len() >= owed {
+                break;
+            }
+        }
+        if !pending_views.is_empty() {
+            let nested_budget = Cell::new(self.shared_allowance_remaining(&*session, 0));
+            let mut collect =
+                |session: &mut dyn EngineSession| Self::nested_pull_capped(session, &nested_budget);
+            changed |= self.process_discovery_records(
+                session,
+                &mut Vec::new(),
+                &mut pending_views,
+                &mut additions_allowed,
+                &mut collect,
+                &mut PauseClosure::new(true),
+            )?;
+        }
+        Ok(changed)
     }
 
     pub(crate) fn owes_a_look(&self) -> bool {

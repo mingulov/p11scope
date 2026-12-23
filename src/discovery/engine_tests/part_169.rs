@@ -447,3 +447,29 @@ fn long_looks_leave_the_next_tick_a_whole_frame() {
     assert_eq!(looks(&engine), before + 2);
     assert!(!engine.owes_a_look());
 }
+
+/// A look that is still owed when the capture ends is made before the attach
+/// gate closes, also while records wait: a provider mapped before the hook is
+/// found and nothing is named. After an operator stop the row stays.
+#[test]
+fn a_look_owed_at_the_end_of_a_capture_is_made() {
+    for stopped in [false, true] {
+        let (mut fixture, mut engine, mut session, key) = loader_arm_catchup_route();
+        let (library, map) = map_an_unseen_provider(&mut fixture, &mut engine);
+        let _pipes = map();
+        engine.loader.look_turn = LookTurn::Spent;
+        engine.intake.pending_discovery_records.push(QueuedDiscoveryRecord {
+            record: exec_record_for(FAKE_PID_FLOOR),
+            terminal_owner: None,
+            terminal_exports: Vec::new(),
+        });
+        engine.set_cancel_flag(crate::run::mint_test_stop_token(stopped));
+        engine.look_before_the_end(&mut session).unwrap();
+        assert_eq!(shows_provider(&engine, key.view, &library), !stopped);
+        engine.name_owed_arm_scans();
+        let named = engine.publish.counters.object_skips.iter().any(|skip| {
+            skip.reason == "the capture ended before the one-shot loader-arm catch-up scan"
+        });
+        assert_eq!(named, stopped, "stopped: {stopped}");
+    }
+}

@@ -68,7 +68,9 @@ impl Engine {
         // New processes wait for their hooks behind these looks. So one look
         // always runs, more of them only within a quarter of the frame, and
         // after looks that took longer the inventory tick has its turn first.
+        let last = self.loader.look_turn == LookTurn::Last;
         let share_ends = crate::attach::monotonic_ns()
+            .filter(|_| !last)
             .map(|now| now.saturating_add(self.frame.work_budget_ns() / 4));
         for key in self.loader.looks_in_turn(due) {
             if self.loader.look_turn == LookTurn::Spent {
@@ -85,7 +87,8 @@ impl Engine {
                 || self.budget.stopped_now().is_some()
                 || records_pending
                 || self.retire.barrier_pending()
-                || self.discovery_backlog_pending(session.staged_discovery_len())
+                // At the end no frame works records off before the look.
+                || (!last && self.discovery_backlog_pending(session.staged_discovery_len()))
                 || !self.pressure.is_idle()
                 || !self.terminal.is_clear()
                 || !pending_views.is_empty()

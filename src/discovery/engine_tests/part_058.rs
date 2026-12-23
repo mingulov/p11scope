@@ -17,6 +17,8 @@ fn refresh_releases_view_ids_for_members_that_ended_before_scan() {
         .collect();
     let (mut engine, _dir) = engine_over_cgroup_naming(&pids);
 
+    // A busy machine can use the wall-time quantum up before the first scan.
+    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     // Pop-before-mint reuses the released ID within the pass, so three
     // ended members burn exactly one mint between them.
     refresh_inventory_once(&mut engine);

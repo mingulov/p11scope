@@ -504,3 +504,53 @@ fn busy_host_provider_process_that_dies_mid_scan_is_never_silent() {
     }
     println!("{WHAT}: {ROUNDS} rounds, {hooked_rounds} hooked, {counted_rounds} counted");
 }
+
+/// The stand-still scene of the settle wait: one queued record of an owned
+/// process, and a live frame with the given work budget. The test process
+/// is held as a view, because a frame with no view at all ends the capture.
+fn stand_still_scene(frame_work_budget_ns: u64) -> SettleReport {
+    let mut engine = Engine::empty();
+    engine
+        .view_table
+        .views
+        .push(ProcessView::open(ProcessViewId(1), std::process::id()).unwrap());
+    // No process has this number: the owned one is gone by now.
+    let pid = 5_000_000;
+    let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    record.kind = p11scope_ebpf_common::DISCOVERY_KIND_EXEC;
+    record.pid_tgid = u64::from(pid) << 32;
+    record.hook_ts_ns = u64::MAX;
+    engine.frame.frame_work_budget_ns = frame_work_budget_ns;
+    engine
+        .intake
+        .pending_discovery_records
+        .push(QueuedDiscoveryRecord {
+            record,
+            terminal_owner: None,
+            terminal_exports: Vec::new(),
+        });
+    settle_episode(
+        &mut engine,
+        &mut ScriptedSession::default(),
+        &BTreeSet::from([pid]),
+        "stand-still",
+        SettleLimits {
+            stall: Duration::from_millis(300),
+            hard_end: Duration::from_secs(30),
+        },
+    )
+}
+
+/// The settle wait is red when the records stand still: a frame with no
+/// work budget leaves the queued record where it is.
+#[test]
+#[should_panic(expected = "nothing moved for 300ms")]
+fn settle_wait_fails_when_the_queued_records_stand_still() {
+    stand_still_scene(0);
+}
+
+/// The same scene with a frame that may work settles.
+#[test]
+fn settle_wait_ends_when_the_queued_records_drain() {
+    assert!(stand_still_scene(u64::MAX).ticks >= 1);
+}

@@ -873,6 +873,52 @@ fn start_live_system_capture(hints: Vec<PathBuf>, what: &str) -> (Engine, crate:
     (engine, session)
 }
 
+/// The settle loop fails when nothing moved for `stall`, or at `hard_end`
+/// however much still moves.
+#[derive(Debug, Clone, Copy)]
+struct SettleLimits {
+    stall: Duration,
+    hard_end: Duration,
+}
+
+/// What must change for a settle wait to count as moving: the owned
+/// records and requests, the loader arms and the pressure passes. Deep
+/// scans are left out, because they go on while the records stand still.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SettleProgress {
+    records: usize,
+    requests: usize,
+    arms: u64,
+    queued_arms: usize,
+    passes: u64,
+}
+
+impl SettleProgress {
+    fn of(engine: &Engine, owned: &BTreeSet<u32>) -> Self {
+        Self {
+            records: engine
+                .intake
+                .pending_discovery_records
+                .iter()
+                .filter(|queued| owned.contains(&record_pid(&queued.record)))
+                .count(),
+            requests: engine
+                .refresh_queue
+                .keys()
+                .filter(|pid| owned.contains(pid))
+                .count(),
+            arms: engine.loader.loader_arms,
+            queued_arms: engine
+                .view_table
+                .views
+                .iter()
+                .filter(|view| owned.contains(&view.pid()) && engine.resume_arm.is_queued(view.id()))
+                .count(),
+            passes: engine.pressure.pressure_service_passes,
+        }
+    }
+}
+
 struct SettleReport {
     ticks: u64,
     pending_high_water: usize,

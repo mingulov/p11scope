@@ -82,12 +82,28 @@ fn assert_arms_are_whole(engine: &Engine, what: &str) {
 /// newcomers may come and go; they must never block owned settlement.
 fn settle_live_episode(
     engine: &mut Engine,
-    session: &mut crate::attach::Session,
+    session: &mut dyn EngineSession,
     owned: &BTreeSet<u32>,
     what: &str,
 ) -> SettleReport {
+    settle_episode(engine, session, owned, what, LIVE_SETTLE_LIMITS)
+}
+
+/// [`settle_live_episode`] with its limits given. A failure carries the
+/// curve of the wait, one point every five seconds.
+fn settle_episode(
+    engine: &mut Engine,
+    session: &mut dyn EngineSession,
+    owned: &BTreeSet<u32>,
+    what: &str,
+    limits: SettleLimits,
+) -> SettleReport {
     let start = Instant::now();
-    let deadline = start + SETTLE_DEADLINE;
+    let mut progress = SettleProgress::of(engine, owned);
+    let mut moved_at = start;
+    let mut curve = Vec::new();
+    let mut curve_at = start;
+    let mut longest_tick = Duration::ZERO;
     let mut last_tick = Instant::now();
     let mut report = SettleReport {
         ticks: 0,
@@ -104,12 +120,18 @@ fn settle_live_episode(
         last_tick = tick_start;
         let force_full = report.ticks.is_multiple_of(20);
         engine
-            .drain_discovery_shallow(session, force_full)
+            .drain_discovery_shallow_from(session, force_full)
             .unwrap_or_else(|error| panic!("{what}: shallow drain failed: {error:#}"));
         engine
             .service_backlog_quantum(session)
             .unwrap_or_else(|error| panic!("{what}: service quantum failed: {error:#}"));
         report.ticks += 1;
+        longest_tick = longest_tick.max(tick_start.elapsed());
+        let now = SettleProgress::of(engine, owned);
+        if now != progress {
+            progress = now;
+            moved_at = Instant::now();
+        }
         report.pending_high_water = report
             .pending_high_water
             .max(engine.intake.pending_discovery_records.len());
@@ -141,7 +163,25 @@ fn settle_live_episode(
             );
             return report;
         }
-        if Instant::now() >= deadline {
+        let failure = if moved_at.elapsed() >= limits.stall {
+            Some(format!("nothing moved for {:?}", limits.stall))
+        } else if start.elapsed() >= limits.hard_end {
+            Some(format!("hard end {:?}", limits.hard_end))
+        } else {
+            None
+        };
+        if failure.is_some() || curve_at.elapsed() >= Duration::from_secs(5) {
+            curve_at = Instant::now();
+            curve.push(format!(
+                "t={}s ticks={} {progress:?} scans={} deferrals={} longest-tick={}ms",
+                start.elapsed().as_secs(),
+                report.ticks,
+                engine.turnover.deep_scans,
+                engine.discovery_deferrals(),
+                std::mem::take(&mut longest_tick).as_millis(),
+            ));
+        }
+        if let Some(failure) = failure {
             let episode_loss: Vec<_> = engine
                 .publish.counters
                 .object_skips
@@ -183,7 +223,7 @@ fn settle_live_episode(
                 .filter(|view| !engine.loader_registry.ids_for_view(view.id()).is_empty())
                 .count();
             panic!(
-                "{what}: unsettled after {:?}: owned-requests={} pending-owned-records={} requested-hw={} views={} owned-views={} owned-armed={} rotation={} truncated={} dropped={} passes={} attempts={} arms={} minted={} scans={} ticks={} engine-time=[{}] sample={sample_requests:?} episode_loss={episode_loss:?}",
+                "{what}: unsettled after {:?} ({failure}): owned-requests={} pending-owned-records={} requested-hw={} views={} owned-views={} owned-armed={} rotation={} truncated={} dropped={} passes={} attempts={} arms={} minted={} scans={} ticks={} engine-time=[{}] sample={sample_requests:?} episode_loss={episode_loss:?} curve={curve:#?}",
                 start.elapsed(),
                 engine
                     .refresh_queue

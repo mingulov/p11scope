@@ -11,8 +11,14 @@ const LIVE_REPEAT: usize = 25;
 const LIVE_REPEAT2: usize = 5;
 /// Hang guard for a full 257-child spawn wave plus gate protocol.
 const POPULATION_DEADLINE: Duration = Duration::from_secs(180);
-/// Hang guard for the live drain/service settle loop.
+/// Hang guard for the live waits other than the settle loop.
 const SETTLE_DEADLINE: Duration = Duration::from_secs(120);
+/// When the live settle loop gives up. A slow host that still moves keeps
+/// waiting: the bounded passes of a large burst take minutes there.
+const LIVE_SETTLE_LIMITS: SettleLimits = SettleLimits {
+    stall: Duration::from_secs(60),
+    hard_end: Duration::from_secs(600),
+};
 
 fn manifest_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

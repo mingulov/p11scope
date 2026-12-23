@@ -10,7 +10,9 @@
 //!
 //! It hides these places from an observer without the right to look into the
 //! process, such as one without root that starts a setuid program. The
-//! arguments are never hidden, so they decide then, and are read only then.
+//! arguments are not hidden with them, so they decide then, and are read only
+//! then. A `/proc` mounted with `hidepid` hides the whole process. Then the end
+//! of the pipe has to do.
 //!
 //! The kernel writes its record of the exec after all that. A capture waits
 //! for the record too, so what it stamps from then on is later than it. With
@@ -43,20 +45,30 @@ pub(in crate::run) enum ProgramLook {
     /// This observer may not see the places. A hash of the arguments, when
     /// there are any: they are compared and never kept.
     Hidden(Option<u64>),
+    /// This `/proc` does not show the process to this observer.
+    Unseen,
     /// The process ended.
     Ended,
 }
 
 impl ProgramLook {
     fn of(pid: u32) -> io::Result<Self> {
-        let stat = scopekit_procfs::stat::read_stat_path(format!("/proc/{pid}/stat"))?;
-        let look = Self::parse(&stat).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidData, "cannot parse the child's stat")
-        })?;
-        Ok(match look {
+        let stat = scopekit_procfs::stat::read_stat_path(format!("/proc/{pid}/stat"));
+        Ok(match Self::read(stat)? {
             Self::Hidden(_) => Self::Hidden(arguments_of(pid)?),
             look => look,
         })
+    }
+
+    /// The child is not reaped, so a missing entry is a hidden one.
+    fn read(stat: io::Result<String>) -> io::Result<Self> {
+        use io::ErrorKind::{InvalidData, NotFound, PermissionDenied};
+        match stat {
+            Ok(stat) => Self::parse(&stat)
+                .ok_or_else(|| io::Error::new(InvalidData, "cannot parse the child's stat")),
+            Err(error) if matches!(error.kind(), NotFound | PermissionDenied) => Ok(Self::Unseen),
+            Err(error) => Err(error),
+        }
     }
 
     fn parse(stat: &str) -> Option<Self> {
@@ -76,13 +88,15 @@ impl ProgramLook {
         })
     }
 
-    /// Whether the memory of a program is filled in, or no more needed.
+    /// Whether there is no more to wait for: the memory of the program is
+    /// filled in, gone for good, or not to be seen at all.
     fn is_whole(self) -> bool {
         !matches!(self, Self::Empty | Self::Hidden(None))
     }
 
     /// Whether this whole program is another one than `old`, which was a copy
-    /// of this process and had the arguments that `own_arguments` reads.
+    /// of this process and had the arguments that `own_arguments` reads. One
+    /// that nobody can see is taken for it: the pipe ended.
     fn differs_from(
         self,
         old: Self,
@@ -90,6 +104,7 @@ impl ProgramLook {
     ) -> io::Result<bool> {
         Ok(match self {
             Self::Hidden(arguments) => arguments != own_arguments()?,
+            Self::Unseen => true,
             look => look != old,
         })
     }
@@ -226,6 +241,13 @@ mod tests {
             places[missing] = 0;
             assert!(!stat(places).is_whole(), "{missing}");
         }
+        // A `/proc` with `hidepid` answers 1 with EPERM and 2 with ENOENT.
+        for errno in [libc::EPERM, libc::ENOENT] {
+            let look = ProgramLook::read(Err(io::Error::from_raw_os_error(errno))).unwrap();
+            assert_eq!(look, ProgramLook::Unseen);
+            assert!(look.is_whole() && differs(look));
+        }
+        assert!(ProgramLook::read(Err(io::Error::from_raw_os_error(libc::EIO))).is_err());
         // Hidden places never differ. The arguments do.
         assert_eq!(stat([1, 1, 0, 0, 0]), ProgramLook::Hidden(None));
         assert!(!ProgramLook::Hidden(None).is_whole());

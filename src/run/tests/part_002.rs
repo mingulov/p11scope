@@ -90,7 +90,10 @@ fn a_program_that_the_observer_may_not_look_into_starts() {
     child.release().unwrap();
     // SAFETY: geteuid has no preconditions.
     let root = unsafe { libc::geteuid() } == 0;
-    assert_eq!(matches!(child.program, Some(ProgramLook::Hidden(Some(_)))), !root);
+    // A `/proc` with `hidepid` hides the process as well.
+    let hidden = [ProgramLook::Unseen, ProgramLook::Hidden(None)].map(|look| std::mem::discriminant(&look));
+    let shown = std::mem::discriminant(&child.program.unwrap());
+    assert_eq!(hidden.contains(&shown), !root);
     child.terminate_and_reap().unwrap();
 }
 

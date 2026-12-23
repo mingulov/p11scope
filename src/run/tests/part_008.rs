@@ -853,3 +853,24 @@ fn a_stop_during_the_wait_for_the_exec_record_is_graceful() {
         ChildOutcome::Exited(128 + libc::SIGTERM)
     );
 }
+
+/// Nobody can look at the program (`/proc` with `hidepid`). It runs, so it is
+/// not killed; the record of its exec is still waited for.
+#[test]
+fn a_program_that_proc_does_not_show_starts() {
+    let mut child = spawn("/bin/sleep", &["60"]);
+    child.scripted_looks = [ProgramLook::Unseen; 3].into();
+    let mut asked = 0;
+    let recorded = || {
+        asked += 1;
+        Some(asked == 4)
+    };
+    let deadline = Instant::now() + EXEC_HANDOFF_TIMEOUT;
+    child
+        .release_until_recorded(deadline, || None, recorded)
+        .unwrap();
+    assert!(child.scripted_looks.is_empty());
+    assert_eq!((asked, child.program), (4, Some(ProgramLook::Unseen)));
+    assert!(child.exec_confirmed && child.still_running());
+    child.terminate_and_reap().unwrap();
+}

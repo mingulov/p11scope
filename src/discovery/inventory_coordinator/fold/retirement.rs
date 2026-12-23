@@ -36,9 +36,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// ordinary confirmed arm can stage it. The same holds when it ran another
     /// program: the key of the count holds the exec number, so growth under
     /// the old number is the old program's. Anything else (armed
-    /// retirement, a blocked recovery, a disagreeing carrier, an unproven
-    /// origin, reuse or loss) keeps the conservative
-    /// cancel path. Sticky lifetime deferral is not consulted: in the
+    /// retirement, a blocked recovery, a disagreeing carrier, reuse or loss)
+    /// keeps the conservative cancel path. Sticky lifetime deferral is not consulted: in the
     /// scan lane the candidate is always Unknown, so every lifetime
     /// advance defers.
     pub(in crate::discovery::engine::inventory_coordinator) fn retirement_exit_clean(

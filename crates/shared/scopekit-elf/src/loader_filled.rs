@@ -332,11 +332,11 @@ impl Reader<'_> {
         }
         let words = self.words(at, len as usize / width, width)?;
         let mut tags = BTreeMap::new();
-        for pair in words.chunks_exact(2) {
-            if pair[0] == u64::from(elf::DT_NULL as u32) {
+        for [tag, value] in words.as_chunks::<2>().0 {
+            if *tag == u64::from(elf::DT_NULL as u32) {
                 break;
             }
-            tags.insert(pair[0], pair[1]);
+            tags.insert(*tag, *value);
         }
         Ok(tags)
     }

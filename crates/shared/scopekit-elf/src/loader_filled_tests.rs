@@ -71,12 +71,8 @@ impl Image {
             self.put(&mut out, dynamic_at, &tags);
             self.put(&mut out, table_at, table);
         }
-        let info_at = if wide {
-            0x300 + 24 + 4
-        } else {
-            0x300 + 16 + 12
-        };
-        out[info_at] = if self.weak { 0x22 } else { 0x12 };
+        // The second symbol's info byte: 24 + 4 there, 16 + 12 with 32 bits.
+        out[0x300 + 28] = if self.weak { 0x22 } else { 0x12 };
         self.put(&mut out, DATA_AT, &self.words);
         let path = std::env::temp_dir().join(format!(
             "loader-filled-{}-{:?}",

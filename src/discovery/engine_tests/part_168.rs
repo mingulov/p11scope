@@ -45,6 +45,40 @@ fn a_missing_last_look_at_all_processes_is_named() {
     assert_eq!(final_look_rows(&engine), 1);
 }
 
+/// More processes started before the end than requests fit in the queue. The
+/// drain looks at all processes to make room, still reads every record, and
+/// sees that a process ended.
+#[test]
+fn many_starts_at_the_end_of_a_capture_are_all_worked_off() {
+    for starts in [600_u32, 6_000] {
+        let dir = tempfile::tempdir().expect("a fixture directory");
+        let driver = system_scope_build_driver(dir.path());
+        let provider = system_scope_build_fixture(dir.path(), "late");
+        let mut holder = system_scope_spawn_loaded(&driver, &provider);
+        let (mut engine, scope) = u07_engine(&[holder.pid()], std::slice::from_ref(&provider));
+        let mut session = ScriptedSession::default();
+        u07_tick(&mut engine, &mut session, &mut true);
+        assert_eq!(engine.view_table.views().len(), 1);
+        holder.reap().unwrap();
+        u07_name_members(scope.path(), &[]);
+        session.dequeues.extend((0..starts).map(|index| {
+            Ok(Some(crate::events::DiscoveryItem::Record(exec_record_for(
+                FAKE_PID_FLOOR + index,
+            ))))
+        }));
+        session.dequeues.push_back(Ok(None));
+        let ticks = engine.tick.serial();
+        engine.drain_discovery_terminal_from(&mut session).expect("the drain");
+        let looks = engine.tick.serial() - ticks;
+        println!("{starts} starts: {looks} looks");
+        assert!(session.dequeues.is_empty(), "{starts}: every record is read");
+        assert_eq!(engine.terminal_capacity_backlog_for_test(), 0);
+        assert!(engine.view_table.views().is_empty(), "{starts}: the ended process is let go");
+        assert!(looks <= 1 + u64::from(starts) / 256, "{starts} starts: {looks} looks");
+        assert_eq!(final_look_rows(&engine), 0);
+    }
+}
+
 fn final_look_rows(engine: &Engine) -> usize {
     let counters = &engine.publish.counters;
     counters

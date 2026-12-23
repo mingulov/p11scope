@@ -111,7 +111,8 @@ impl Engine {
     }
 
     /// Times the hooks that a call at `reported_ns` brought to its provider.
-    /// A hook that failed or has no time leaves the interval unknown.
+    /// A hook that failed or has no time leaves the interval unknown. The
+    /// caller asks for no time while hooks wait for a free descriptor.
     pub(in crate::discovery::engine) fn record_reported_timing(
         &mut self,
         outcome: &ApplyOutcome,

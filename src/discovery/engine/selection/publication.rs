@@ -624,6 +624,7 @@ impl Engine {
         let observed = candidate_timing_keys(&candidate, std::slice::from_ref(&observed_module));
         self.observe_causal_timing(&observed, hook_ts_ns);
         let brought = candidate.brings_hooks();
+        let waited = self.publish.hooks_are_held_back();
         let outcome =
             match self.apply_candidate_for(session, candidate, additions_allowed, observed_view) {
                 Ok(outcome) => outcome,
@@ -636,7 +637,9 @@ impl Engine {
                 }
             };
         self.record_apply_timing(&outcome);
-        self.record_reported_timing(&outcome, &observed, hook_ts_ns);
+        if !waited && !self.publish.hooks_are_held_back() {
+            self.record_reported_timing(&outcome, &observed, hook_ts_ns);
+        }
         self.name_put_off_report(&outcome, brought, observed_view);
         self.queue_apply_outcome(&outcome, pending_views);
         Ok(DiscoveryRecordOutcome::applied(

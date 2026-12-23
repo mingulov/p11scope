@@ -229,7 +229,7 @@ object, with the single stated exception of `child_still_running`.
 
 | Field | Type | Owner and meaning |
 | --- | --- | --- |
-| `attach_gap_ms` | integer or `null` | The maximum of the defined per-module earliest-causal-event-to-last-required-attach gaps. `null` — never an invented `0` — when no module has a defined gap. A `0` therefore means measured and zero. |
+| `attach_gap_ms` | integer or `null` | The longest known time that calls could pass uncounted before their hooks were in place: the maximum of the defined per-module earliest-causal-event-to-last-required-attach gaps, and of the times from a call that reported new functions of a provider to the last of their hooks. A time is left out while hooks wait for a free descriptor. `null` — never an invented `0` — when neither is known. A `0` therefore means measured and zero. |
 | `pause` | `none` \| `sigstop` \| `partial` | Derived only from the three counters below, never labelled independently: `none` when `pause_attempts` is 0, `sigstop` when every attempt closed confirmed, `partial` when any attempt did not. A pause lifecycle error prevents a successful result rather than creating a fourth value. |
 | `pause_attempts` | integer | Pause owners the coordinator opened, counted once each, plus any arming that failed before one could open. |
 | `pause_confirmed` | integer | Owners that closed with the stop observed and the child resumed. |

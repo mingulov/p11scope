@@ -345,7 +345,7 @@ fn joint_machine_discovery_leaf_deadline_does_not_poll() {
             .unwrap(),
         0
     );
-    assert!(held.capture.pending_discovery_status == CollectionStatus::Complete);
+    assert!(held.capture.discovery.pending == CollectionStatus::Complete);
 }
 
 #[test]

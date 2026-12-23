@@ -2,7 +2,7 @@
 fn held_requeue_ignores_never_bound_keys() {
     let mut io = ScriptIo::new(NativeDomainId::mint());
     let mut capture = capture(&io);
-    capture.retention_attach_ticks = Some(0);
+    capture.retention.attach_ticks = Some(0);
     // A never-bound task's burst holds pin-less.
     io.targets_absent = true;
     io.call(1, 0);
@@ -19,7 +19,7 @@ fn held_requeue_ignores_never_bound_keys() {
     );
     assert_eq!(capture.router.pending_len(), 1);
     assert!(
-        capture.jobs.is_empty(),
+        capture.work.jobs.is_empty(),
         "no scan job is queued for a never-bound held key"
     );
 }
@@ -27,7 +27,7 @@ fn held_requeue_ignores_never_bound_keys() {
 fn held_requeue_advances_past_unbound_dud_to_bound_tail() {
     let mut io = ScriptIo::new(NativeDomainId::mint());
     let mut capture = capture(&io);
-    capture.retention_attach_ticks = Some(0);
+    capture.retention.attach_ticks = Some(0);
     capture.limits.scans = 1;
     prime(&mut capture, &mut io);
     // A never-bound dud (lower token) plus a bound tail (higher token)
@@ -38,7 +38,7 @@ fn held_requeue_advances_past_unbound_dud_to_bound_tail() {
     let held = capture.tick_with(&mut io).unwrap();
     assert!(held.calls().next().is_none());
     assert_eq!(capture.router.pending_len(), 2);
-    assert!(capture.jobs.is_empty());
+    assert!(capture.work.jobs.is_empty());
     assert_eq!(held.held_requeue_skips[HELD_REQUEUE_SKIP_UNBOUND], 1);
     // Pins still absent: the pass resumes past the dud and names the
     // tail's pin-less wait. The transient wait does not advance the
@@ -68,7 +68,7 @@ fn held_requeue_advances_past_unbound_dud_to_bound_tail() {
 fn held_requeue_serves_victim_behind_four_duds_at_default_bound() {
     let mut io = ScriptIo::new(NativeDomainId::mint());
     let mut capture = capture(&io);
-    capture.retention_attach_ticks = Some(0);
+    capture.retention.attach_ticks = Some(0);
     assert_eq!(capture.limits.scans, 4);
     prime(&mut capture, &mut io);
     // Four never-bound duds (lower tokens) plus a bound victim hold
@@ -83,7 +83,7 @@ fn held_requeue_serves_victim_behind_four_duds_at_default_bound() {
     let held = capture.tick_with(&mut io).unwrap();
     assert!(held.calls().next().is_none());
     assert_eq!(capture.router.pending_len(), 5);
-    capture.held_requeue_cursor = 0;
+    capture.work.held_requeue_cursor = 0;
     io.targets_absent = false;
     // First pass spends its whole budget on duds; the victim waits.
     let first = capture.tick_with(&mut io).unwrap();
@@ -104,7 +104,7 @@ fn held_requeue_serves_victim_behind_four_duds_at_default_bound() {
 fn held_requeue_skips_retired_rebound_exec_and_admits_live() {
     let mut io = ScriptIo::new(NativeDomainId::mint());
     let mut capture = capture(&io);
-    capture.retention_attach_ticks = Some(0);
+    capture.retention.attach_ticks = Some(0);
     // Bind two tasks under distinct pins.
     let pin_a = io.pin.clone();
     let pin_c = Arc::new(PidPin::open(std::process::id()).unwrap());
@@ -122,7 +122,7 @@ fn held_requeue_skips_retired_rebound_exec_and_admits_live() {
         primed.calls().next().unwrap().route(),
         Route::Joined(_)
     ));
-    assert_eq!(capture.bindings.len(), 2);
+    assert_eq!(capture.tasks.bindings.len(), 2);
     // A second key of each task holds pin-less, jobless.
     io.targets_absent = true;
     io.semantic_call("C_Sign", 1, 0);
@@ -130,7 +130,7 @@ fn held_requeue_skips_retired_rebound_exec_and_admits_live() {
     let held = capture.tick_with(&mut io).unwrap();
     assert!(held.calls().next().is_none());
     assert_eq!(capture.router.pending_len(), 2);
-    assert!(capture.jobs.is_empty());
+    assert!(capture.work.jobs.is_empty());
     // Task 1 exec-rebinds away from its held key: the router retires
     // the old exec image (the held key is never-observed, so it stays
     // pending under the hold) while the cookie stays bound under the
@@ -144,7 +144,7 @@ fn held_requeue_skips_retired_rebound_exec_and_admits_live() {
     };
     let shed = capture.router.retire_image(old);
     assert!(shed.is_empty(), "never-observed held calls stay pending");
-    capture.bindings.get_mut(&1).expect("primed binding").image = ImageIdentity {
+    capture.tasks.bindings.get_mut(&1).expect("primed binding").image = ImageIdentity {
         task_cookie: 1,
         exec_id: 2,
     };
@@ -152,7 +152,7 @@ fn held_requeue_skips_retired_rebound_exec_and_admits_live() {
         capture.router.is_image_retired(old),
         "the old exec is retired while its cookie stays bound"
     );
-    assert!(capture.bindings.contains_key(&1));
+    assert!(capture.tasks.bindings.contains_key(&1));
     assert_eq!(capture.router.pending_len(), 2);
     // Final pass with pins: the retired old-exec key gets no job while
     // the live key joins; only the live key scans.
@@ -174,7 +174,7 @@ fn held_requeue_skips_retired_rebound_exec_and_admits_live() {
         "the retired rebound key is counted by name"
     );
     assert!(
-        capture.jobs.is_empty(),
+        capture.work.jobs.is_empty(),
         "no scan job is queued for a retired rebound key"
     );
 }
@@ -182,7 +182,7 @@ fn held_requeue_skips_retired_rebound_exec_and_admits_live() {
 fn held_requeue_counts_key_with_queued_job() {
     let mut io = ScriptIo::new(NativeDomainId::mint());
     let mut capture = capture(&io);
-    capture.retention_attach_ticks = Some(0);
+    capture.retention.attach_ticks = Some(0);
     prime(&mut capture, &mut io);
     // A new key queues its job while the scan bound is zero, so the
     // job waits unscanned.
@@ -191,7 +191,7 @@ fn held_requeue_counts_key_with_queued_job() {
     let queued = capture.tick_with(&mut io).unwrap();
     assert!(queued.calls().next().is_none());
     assert_eq!(capture.router.pending_len(), 1);
-    assert_eq!(capture.jobs.len(), 1);
+    assert_eq!(capture.work.jobs.len(), 1);
     // Next pass the requeue names the already-queued key and the sweep
     // scans it.
     capture.limits.scans = 4;
@@ -212,7 +212,7 @@ fn held_requeue_counts_key_with_queued_job() {
 fn held_requeue_skips_endpointless_key_and_serves_next() {
     let mut io = ScriptIo::new(NativeDomainId::mint());
     let mut capture = capture(&io);
-    capture.retention_attach_ticks = Some(0);
+    capture.retention.attach_ticks = Some(0);
     capture.limits.scans = 1;
     prime(&mut capture, &mut io);
     // A bound tail holds pin-less.
@@ -224,11 +224,11 @@ fn held_requeue_skips_endpointless_key_and_serves_next() {
     // Seed an endpoint-less dud ahead of the tail in token order (a
     // defensive path: collection sheds endpoint-less calls, so only a
     // directly seeded entry reaches the requeue without one).
-    let tail_token = *capture.awaiting.keys().next().unwrap();
+    let tail_token = *capture.work.awaiting.keys().next().unwrap();
     assert!(tail_token > 0);
     io.call(99, 0);
     let record = io.records.pop_back().expect("scripted call");
-    capture.awaiting.insert(
+    capture.work.awaiting.insert(
         tail_token - 1,
         Awaiting {
             record,
@@ -327,7 +327,7 @@ fn original_deadline_expires_on_empty_batch_once() {
     io.fail_cookie = Some(1);
     io.call(1, 0);
     assert!(capture.tick_with(&mut io).unwrap().calls().next().is_none());
-    let deadline = capture.jobs[0].deadline;
+    let deadline = capture.work.jobs[0].deadline;
     io.now = deadline;
     let report = capture.tick_with(&mut io).unwrap();
     assert_eq!(report.calls().count(), 1);
@@ -342,7 +342,7 @@ fn original_deadline_expires_on_empty_batch_once() {
 fn token_exhaustion_refuses_without_wrap_or_duplicate_outcome() {
     let mut io = ScriptIo::new(NativeDomainId::mint());
     let mut capture = capture(&io);
-    capture.next_token = u64::MAX;
+    capture.positions.next_token = u64::MAX;
     io.call(1, 0);
     io.call(2, 0);
     let report = capture.tick_with(&mut io).unwrap();
@@ -352,7 +352,7 @@ fn token_exhaustion_refuses_without_wrap_or_duplicate_outcome() {
             .calls()
             .all(|r| r.route() == Route::Unknown(UnknownReason::AuthorityExhausted))
     );
-    assert_eq!(capture.next_token, u64::MAX);
+    assert_eq!(capture.positions.next_token, u64::MAX);
     assert_eq!(capture.router.instances_minted(), 0);
 }
 #[test]
@@ -391,7 +391,7 @@ fn foreign_session_refuses_before_collection_or_state_mutation() {
     io.call(1, 0);
     assert!(capture.tick_with(&mut io).is_err());
     assert_eq!(io.records.len(), 1);
-    assert_eq!(capture.next_token, 1);
+    assert_eq!(capture.positions.next_token, 1);
     assert_eq!(capture.router.instances_minted(), 0);
 }
 #[test]
@@ -433,7 +433,7 @@ fn refresh_requires_pre_and_post_health_and_original_fence() {
         let report = capture.refresh_with(&mut io, pin.clone(), 0).unwrap();
         assert_eq!(report.scans, usize::from(!before));
         assert!(report.observations.is_empty());
-        assert!(capture.bindings.is_empty());
+        assert!(capture.tasks.bindings.is_empty());
         assert_eq!(capture.router.instances_minted(), 0);
         assert!(
             report

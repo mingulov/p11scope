@@ -523,7 +523,7 @@ fn joint_take_refresh_stop_counts_held_interest() {
         "exactly one interest left the queue"
     );
     assert!(
-        harness.capture.take_refresh_held.is_some(),
+        harness.capture.cadence.take_refresh_held.is_some(),
         "the missing interest is held, not dropped"
     );
     let report = harness.capture.stop();
@@ -590,7 +590,7 @@ fn joint_pending_shed_drain_covers_every_side_counter() {
     let (mut harness, _, _) = birth_sealed_witness();
     let mut posed = 0u32;
     {
-        let PendingShedSides { ingress_shed } = &harness.capture.pending_shed;
+        let PendingShedSides { ingress_shed } = &harness.capture.refresh.pending_shed;
         ingress_shed.store(1, Ordering::Relaxed);
         posed += 1;
     }
@@ -747,10 +747,10 @@ fn joint_take_refresh_stopped_sweep_counts_posed_hold() {
         .capture
         .sweep_take_refresh_with(&mut harness.io, &mut budget, deadline);
     assert!(
-        harness.capture.take_refresh_held.is_some(),
+        harness.capture.cadence.take_refresh_held.is_some(),
         "one interest picked and held"
     );
-    harness.capture.stopped = true;
+    harness.capture.stop.stopped = true;
     let mut budget = 64;
     let report = harness
         .capture
@@ -783,7 +783,7 @@ fn joint_take_refresh_requeue_refuses_full_or_contended_queue() {
         pid: 100,
     };
     {
-        let mut queue = harness.capture.refresh_interests.lock().unwrap();
+        let mut queue = harness.capture.refresh.refresh_interests.lock().unwrap();
         for cookie in 0..crate::discovery::instances::MAX_PENDING as u64 {
             queue.queued.insert((cookie, 0, 0), interest);
         }
@@ -795,7 +795,7 @@ fn joint_take_refresh_requeue_refuses_full_or_contended_queue() {
         "a full queue refuses the requeue"
     );
     {
-        let _held = harness.capture.refresh_interests.lock().unwrap();
+        let _held = harness.capture.refresh.refresh_interests.lock().unwrap();
         assert!(
             !harness
                 .capture
@@ -910,7 +910,7 @@ fn witness_over_child() -> (
     witness.candidate.receipt.pin = pin.clone();
     harness
         .capture
-        .bindings
+        .tasks.bindings
         .get_mut(&witness.candidate.receipt.image.task_cookie)
         .expect("the witness is bound")
         .pin = pin;
@@ -966,7 +966,7 @@ fn joint_take_after_exit_keeps_every_other_refusal() {
     for other in [Refusal::EpochDrift, Refusal::WitnessStale] {
         assert_eq!(settle(&mut harness, other, healthy), Err(other));
     }
-    harness.capture.stopped = true;
+    harness.capture.stop.stopped = true;
     assert_eq!(
         settle(&mut harness, Refusal::CustodyLost, healthy),
         Err(Refusal::Stopped)

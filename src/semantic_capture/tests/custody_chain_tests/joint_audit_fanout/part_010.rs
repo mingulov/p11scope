@@ -47,11 +47,11 @@ fn joint_machine_double_acquire_preflights_final_latches_first() {
         );
         {
             let mut held = fixture.scene.real.h0.0.borrow_mut();
-            held.capture.stopped = stopped;
-            held.capture.exhausted = exhausted;
-            held.capture.image_failed = image_failed;
-            held.capture.jobs.clear();
-            held.capture.awaiting.clear();
+            held.capture.stop.stopped = stopped;
+            held.capture.positions.exhausted = exhausted;
+            held.capture.coverage.image_failed = image_failed;
+            held.capture.work.jobs.clear();
+            held.capture.work.awaiting.clear();
             // The gate only tests emptiness, never the queued content.
             if busy == 1 {
                 let job = ScanJob {
@@ -66,7 +66,7 @@ fn joint_machine_double_acquire_preflights_final_latches_first() {
                     deadline: held.io.script.now,
                     birth_cut: None,
                 };
-                held.capture.jobs.push_back(job);
+                held.capture.work.jobs.push_back(job);
             }
             if busy == 2 {
                 held.io.script.call(1, 0);
@@ -76,7 +76,7 @@ fn joint_machine_double_acquire_preflights_final_latches_first() {
                     .records
                     .pop_front()
                     .expect("a scripted awaited record");
-                held.capture.awaiting.insert(
+                held.capture.work.awaiting.insert(
                     7,
                     Awaiting {
                         record,
@@ -221,11 +221,11 @@ fn joint_machine_double_acquire_commits_healthy_absence() {
     {
         let held = fixture.scene.real.h0.0.borrow();
         assert!(
-            !held.capture.stopped && !held.capture.exhausted && !held.capture.image_failed,
+            !held.capture.stop.stopped && !held.capture.positions.exhausted && !held.capture.coverage.image_failed,
             "precondition: the control capture is live"
         );
         assert!(
-            held.capture.jobs.is_empty() && held.capture.awaiting.is_empty(),
+            held.capture.work.jobs.is_empty() && held.capture.work.awaiting.is_empty(),
             "precondition: the control capture is idle"
         );
     }

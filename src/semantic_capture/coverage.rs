@@ -7,7 +7,7 @@ use super::*;
 impl SemanticCapture {
     pub(super) fn resolve(&mut self, outcomes: Vec<(u64, Route)>, report: &mut TickReport) {
         for (token, route) in outcomes {
-            if let Some(waiting) = self.awaiting.remove(&token) {
+            if let Some(waiting) = self.work.take(token) {
                 if matches!(route, Route::Joined(_))
                     && let Some(endpoint) = waiting.endpoint
                 {
@@ -35,7 +35,7 @@ impl SemanticCapture {
     /// First-cause record for the permanent coverage latch (`None`
     /// unless `fail_coverage` ran). Naming only; routing never reads it.
     pub(crate) fn coverage_failure_cause(&self) -> Option<CoverageFailureCause> {
-        self.coverage_cause.clone()
+        self.coverage.cause()
     }
 
     pub(super) fn fail_coverage(
@@ -44,19 +44,14 @@ impl SemanticCapture {
         report: &mut TickReport,
         trigger: CoverageFailureTrigger,
     ) {
-        if !self.image_failed {
-            self.image_failed = true;
-            self.coverage_cause = Some(CoverageFailureCause {
-                trigger,
-                at_ns: now_ns(),
-            });
+        if self.coverage.latch(trigger) {
             self.invalidate(InvalidationScope::CoverageFailed, report);
             // Permanent router failure does not depend on this ordinary raise.
             let _ = io.raise_fault();
         }
         let resolved = self.router.fail_image_coverage();
         self.resolve(resolved, report);
-        self.jobs.clear();
+        self.work.clear_jobs();
     }
 
     /// The scoped twin of [`Self::fail_coverage`] for a collected delivery
@@ -82,14 +77,14 @@ impl SemanticCapture {
         self.invalidate(InvalidationScope::CoverageFailed, report);
         let resolved = self.router.fail_quantum_coverage();
         self.resolve(resolved, report);
-        self.jobs.clear();
-        self.batch_failed = true;
+        self.work.clear_jobs();
+        self.coverage.fail_batch();
     }
 
     pub(super) fn exhaust(&mut self, report: &mut TickReport) {
-        if !self.exhausted {
+        if !self.positions.exhausted() {
             let position = self.allocate_position();
-            self.exhausted = true;
+            self.positions.latch_exhausted();
             report
                 .outcomes
                 .push(TickOutcome::Invalidation(Invalidation {
@@ -100,14 +95,14 @@ impl SemanticCapture {
         }
         let resolved = self.router.refuse_exhaustion();
         self.resolve(resolved, report);
-        self.jobs.clear();
+        self.work.clear_jobs();
     }
 
     pub(super) fn audit(&mut self, io: &mut impl CaptureIo, report: &mut TickReport) -> bool {
         // This audit applies whatever a cadence health read deferred.
-        self.take_refresh_audit_deferred = false;
-        if self.pending_discovery_status != CollectionStatus::Complete {
-            let status = self.pending_discovery_status;
+        self.cadence.audit_ran();
+        if !self.discovery.complete() {
+            let status = self.discovery.get();
             self.fail_coverage(
                 io,
                 report,
@@ -123,49 +118,34 @@ impl SemanticCapture {
             }
         };
         let (misses, raises) = io.hook_miss_totals();
-        self.hook_misses = misses;
-        if moved_only_by_miss_raises(self.miss_raises, raises, self.fault, health.fault) {
+        if self.fault.note_miss_totals(misses, raises, health.fault) {
             // The fault moved for hook misses only: unchanged loads
             // re-prove onto their previous instances (continuity uncertain).
             self.router.note_hook_miss_era();
         }
-        self.miss_raises = raises;
         self.audit_health(health, report)
     }
 
     pub(super) fn audit_health(&mut self, health: Health, report: &mut TickReport) -> bool {
-        if health.fault > u64::from(u32::MAX) || health.fault < self.fault {
+        if health.fault > u64::from(u32::MAX) || health.fault < self.fault.fault() {
             self.exhaust(report);
             return false;
         }
-        if health.fault != self.fault || health.sticky != self.sticky {
+        if health.fault != self.fault.fault() || health.sticky != self.fault.sticky() {
             self.invalidate(InvalidationScope::FaultEra, report);
-            self.fault = health.fault;
-            self.sticky = health.sticky;
+            self.fault.advance(health.fault, health.sticky);
         }
         let resolved = self.router.audit(health.fault, health.sticky, 0);
         self.resolve(resolved, report);
         self.prune_jobs();
-        !self.image_failed && !self.exhausted && health.sticky == 0
-    }
-
-    pub(super) fn pending_key(waiting: &Awaiting) -> (u64, u64, u32) {
-        let image = waiting.record.base.event.image;
-        (
-            image.task_cookie,
-            image.exec_id,
-            u32::from(waiting.record.base.continuity.entry_stamp.file_slot_plus1).saturating_sub(1),
-        )
+        !self.coverage.failed() && !self.positions.exhausted() && health.sticky == 0
     }
 
     pub(super) fn prune_jobs(&mut self) {
         #[cfg(test)]
-        {
-            self.walk_units_for_test += self.awaiting.len() + self.jobs.len();
-        }
-        let keys: std::collections::BTreeSet<_> =
-            self.awaiting.values().map(Self::pending_key).collect();
-        self.jobs.retain(|job| keys.contains(&job.key()));
+        self.probe
+            .walk(self.work.calls().len() + self.work.jobs().len());
+        self.work.prune_jobs();
     }
 
     pub(super) fn expire(&mut self, image: ImageIdentity, report: &mut TickReport) {
@@ -173,43 +153,11 @@ impl SemanticCapture {
         self.resolve(resolved, report);
     }
 
-    /// Hold one drained pin-less image iff its task provably started
-    /// after the lane attached: the fresh `/proc` start time (clock
-    /// ticks, the same basis as the cutover) is strictly later. A pid
-    /// reused between the BPF record and this read observes another
-    /// task's start, but the later join still requires the full image
-    /// (cookie plus exec) to match the bound scan proof, and cookies are
-    /// never reused, so a wrongly held image never joins: it waits under
-    /// the pending budget until stop. Unreadable or older tasks return
-    /// false and shed exactly as before.
-    pub(super) fn retain_post_attach(
-        &mut self,
-        now: Instant,
-        pid: u32,
-        image: ImageIdentity,
-    ) -> bool {
-        let Some(attach) = self.retention_attach_ticks else {
-            return false;
-        };
-        let Ok(start) = process_start_time(pid) else {
-            return false;
-        };
-        if start <= attach {
-            return false;
-        }
-        self.retained
-            .entry((image.task_cookie, image.exec_id))
-            .or_insert_with(|| (now_ns(), now));
-        true
-    }
-
     /// First-drain stamp of a retained image, for registration
     /// backdating: the batch observed the calls then, even though the
     /// binding proof only completed later.
     pub(crate) fn retained_registration_ns(&self, image: ImageIdentity) -> Option<u64> {
-        self.retained
-            .get(&(image.task_cookie, image.exec_id))
-            .map(|(ns, _)| *ns)
+        self.retention.drained_ns(image)
     }
 
     pub(super) fn refuse_binding(&mut self, image: ImageIdentity, report: &mut TickReport) {
@@ -251,7 +199,7 @@ impl SemanticCapture {
         report: &mut TickReport,
     ) {
         let bound = self.limits.scans;
-        let start = self.held_requeue_cursor;
+        let start = self.work.held_cursor();
         let mut seen: BTreeSet<(u64, u64, u32)> = BTreeSet::new();
         enum Action {
             Queue(ImageIdentity, Endpoint, u32, Arc<PidPin>),
@@ -267,16 +215,18 @@ impl SemanticCapture {
         let mut last_advanced = start;
         {
             let after = self
-                .awaiting
+                .work
+                .calls()
                 .range((std::ops::Bound::Excluded(start), std::ops::Bound::Unbounded));
             let wrapped = self
-                .awaiting
+                .work
+                .calls()
                 .range((std::ops::Bound::Unbounded, std::ops::Bound::Included(start)));
             for (token, waiting) in after.chain(wrapped) {
                 if seen.len() >= bound {
                     break;
                 }
-                let key = Self::pending_key(waiting);
+                let key = waiting.key();
                 if !seen.insert(key) {
                     // A second waiter for an evaluated key: past it.
                     last_advanced = *token;
@@ -284,7 +234,7 @@ impl SemanticCapture {
                 }
                 let image = waiting.record.base.event.image;
                 let pid = (waiting.record.base.event.pid_tgid >> 32) as u32;
-                if self.jobs.iter().any(|job| job.key() == key) {
+                if self.work.jobs().iter().any(|job| job.key() == key) {
                     actions.push(Action::Skip(HELD_REQUEUE_SKIP_HAS_JOB));
                     continue;
                 }
@@ -304,7 +254,7 @@ impl SemanticCapture {
                 // Only bound tasks requeue (see above); the binding also
                 // answers the capacity question, since the accept path skips
                 // its bindings check for an already-bound task.
-                if !self.bindings.contains_key(&image.task_cookie) {
+                if self.tasks.get(image.task_cookie).is_none() {
                     actions.push(Action::Skip(HELD_REQUEUE_SKIP_UNBOUND));
                     last_advanced = *token;
                     continue;
@@ -322,7 +272,7 @@ impl SemanticCapture {
                 last_advanced = *token;
             }
         }
-        self.held_requeue_cursor = last_advanced;
+        self.work.advance_held_cursor(last_advanced);
         for action in actions {
             match action {
                 Action::Skip(slot) => {
@@ -334,7 +284,7 @@ impl SemanticCapture {
                         self.exhaust(report);
                         continue;
                     };
-                    self.jobs.push_back(ScanJob {
+                    self.work.queue(ScanJob {
                         image,
                         endpoint,
                         slot,

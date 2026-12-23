@@ -72,9 +72,9 @@ mod authority_controls {
             report.calls().next().unwrap().route(),
             Route::Unknown(UnknownReason::BindingCapacity)
         );
-        assert_eq!(capture.bindings.len(), 1);
+        assert_eq!(capture.tasks.bindings.len(), 1);
         assert_eq!(capture.router.pending_len(), 0);
-        assert!(capture.jobs.is_empty());
+        assert!(capture.work.jobs.is_empty());
         assert!(capture.tick_with(&mut io).unwrap().calls().next().is_none());
         io.call(1, 0);
         assert_eq!(
@@ -106,7 +106,7 @@ mod authority_controls {
                 .any(|o| matches!(o, TickOutcome::Invalidation(i)
                 if matches!(i.scope(), InvalidationScope::TaskRetired(1))))
         );
-        assert!(capture.bindings.is_empty());
+        assert!(capture.tasks.bindings.is_empty());
         io.pin = Arc::new(PidPin::open(std::process::id()).unwrap());
         io.call(2, 0);
         assert!(matches!(
@@ -130,7 +130,7 @@ mod authority_controls {
                 .route(),
             Route::Unknown(UnknownReason::Retired)
         );
-        assert_eq!(capture.bindings.len(), 1);
+        assert_eq!(capture.tasks.bindings.len(), 1);
     }
     #[test]
     fn nonready_binding_preserves_the_original_pin_and_cached_positive() {
@@ -141,7 +141,7 @@ mod authority_controls {
             assert!(capture.tick_with(&mut io).unwrap().outcomes().iter().all(|o|
                     !matches!(o, TickOutcome::Invalidation(i) if matches!(i.scope(), InvalidationScope::TaskRetired(_)))));
         }
-        assert!(Arc::ptr_eq(&capture.bindings[&1].pin, &io.pin));
+        assert!(Arc::ptr_eq(&capture.tasks.bindings[&1].pin, &io.pin));
         io.call(1, 0);
         assert_eq!(
             capture
@@ -183,8 +183,8 @@ mod authority_controls {
                 .any(|o| matches!(o, TickOutcome::Invalidation(i)
                 if matches!(i.scope(), InvalidationScope::TaskRetired(2))))
         );
-        assert!(capture.bindings.contains_key(&1));
-        assert!(!capture.bindings.contains_key(&2));
+        assert!(capture.tasks.bindings.contains_key(&1));
+        assert!(!capture.tasks.bindings.contains_key(&2));
     }
     #[test]
     fn live_binding_is_never_replaced_by_a_new_pin() {
@@ -201,7 +201,7 @@ mod authority_controls {
                 .calls()
                 .any(|r| matches!(r.route(), Route::Joined(_)))
         );
-        assert!(Arc::ptr_eq(&capture.bindings[&1].pin, &original));
+        assert!(Arc::ptr_eq(&capture.tasks.bindings[&1].pin, &original));
         assert_eq!(capture.router.instances_minted(), 1);
     }
     #[test]
@@ -225,7 +225,7 @@ mod authority_controls {
                     .any(|r| matches!(r.route(), Route::Joined(_)))
             );
             assert_eq!(capture.router.instances_minted(), 0);
-            assert!(capture.bindings.is_empty());
+            assert!(capture.tasks.bindings.is_empty());
         }
     }
     #[test]
@@ -235,14 +235,14 @@ mod authority_controls {
         io.fail_cookie = Some(1);
         io.call(1, 0);
         capture.tick_with(&mut io).unwrap();
-        let original = capture.jobs[0].deadline;
+        let original = capture.work.jobs[0].deadline;
         assert!(io.attempts[0].1 <= io.now.checked_add(capture.limits.scan_slice).unwrap());
         io.now += Duration::from_millis(1);
         io.call(1, 0);
         capture.tick_with(&mut io).unwrap();
-        assert_eq!(capture.jobs.len(), 1);
-        assert_eq!(capture.jobs[0].deadline, original);
-        assert_eq!(capture.awaiting.len(), 2);
+        assert_eq!(capture.work.jobs.len(), 1);
+        assert_eq!(capture.work.jobs[0].deadline, original);
+        assert_eq!(capture.work.awaiting.len(), 2);
     }
     #[test]
     fn noncall_record_is_preserved_in_the_single_private_stream() {
@@ -286,7 +286,7 @@ mod authority_controls {
         io.fail_cookie = Some(1);
         io.call(1, 0);
         capture.tick_with(&mut io).unwrap();
-        let pending_token = *capture.awaiting.keys().next().unwrap();
+        let pending_token = *capture.work.awaiting.keys().next().unwrap();
         io.health.push_back(Err(scripted_health_error()));
         io.call(1, 0);
         let report = capture.tick_with(&mut io).unwrap();
@@ -333,7 +333,7 @@ mod authority_controls {
         );
         assert_eq!(capture.router.instances_minted(), 1);
         assert_eq!(capture.late_reads(), 1);
-        assert!(capture.jobs.is_empty());
+        assert!(capture.work.jobs.is_empty());
 
         // Also when it finished after the calls' own time limit.
         io.scan_advance = capture.limits.pending_for + Duration::from_millis(1);
@@ -501,10 +501,10 @@ mod authority_controls {
                     .all(|outcome| !matches!(outcome, TickOutcome::Invalidation(i)
                     if matches!(i.scope(), InvalidationScope::TaskRetired(_))))
             );
-            assert_eq!(capture.bindings.len(), 2);
+            assert_eq!(capture.tasks.bindings.len(), 2);
             assert!(Arc::ptr_eq(
-                &capture.bindings[&1].pin,
-                &capture.bindings[&2].pin
+                &capture.tasks.bindings[&1].pin,
+                &capture.tasks.bindings[&2].pin
             ));
             io.call_image(2, 0, 0);
             let again = capture.tick_with(&mut io).unwrap();
@@ -537,13 +537,13 @@ mod authority_controls {
             let forward = capture.tick_with(&mut io).unwrap();
             assert!(forward.outcomes().iter().any(|o| matches!(o, TickOutcome::Invalidation(i)
                     if matches!(i.scope(), InvalidationScope::ImageRetired(image) if image.exec_id == 2))));
-            assert_eq!(capture.bindings.len(), 1);
-            assert_eq!(capture.bindings[&1].image.exec_id, 3);
+            assert_eq!(capture.tasks.bindings.len(), 1);
+            assert_eq!(capture.tasks.bindings[&1].image.exec_id, 3);
             io.local = 1;
             io.call_image(1, 2, 0);
             let old = capture.tick_with(&mut io).unwrap();
             assert!(!old.calls().any(|r| matches!(r.route(), Route::Joined(_))));
-            assert_eq!(capture.bindings[&1].image.exec_id, 3);
+            assert_eq!(capture.tasks.bindings[&1].image.exec_id, 3);
             assert!(old.outcomes().iter().all(|o| !matches!(o, TickOutcome::Invalidation(i)
                     if matches!(i.scope(), InvalidationScope::ImageRetired(image) if image.exec_id == 3))));
         }
@@ -559,9 +559,9 @@ mod authority_controls {
             let report = capture.tick_with(&mut io).unwrap();
             assert!(report.outcomes().iter().all(|o| !matches!(o, TickOutcome::Invalidation(i)
                     if matches!(i.scope(), InvalidationScope::ImageRetired(_) | InvalidationScope::TaskRetired(_)))));
-            assert!(Arc::ptr_eq(&capture.bindings[&1].pin, &original));
+            assert!(Arc::ptr_eq(&capture.tasks.bindings[&1].pin, &original));
             assert_eq!(
-                capture.bindings[&1].image,
+                capture.tasks.bindings[&1].image,
                 ImageIdentity {
                     task_cookie: 1,
                     exec_id: 1
@@ -591,7 +591,7 @@ mod authority_controls {
                     .calls()
                     .any(|r| matches!(r.route(), Route::Joined(_)))
             );
-            assert_eq!(capture.bindings.len(), 2);
+            assert_eq!(capture.tasks.bindings.len(), 2);
             child.end();
             let first = capture.tick_with(&mut io).unwrap();
             assert_eq!(
@@ -603,7 +603,7 @@ mod authority_controls {
                     .count(),
                 1
             );
-            assert_eq!(capture.bindings.len(), 1);
+            assert_eq!(capture.tasks.bindings.len(), 1);
             let second = capture.tick_with(&mut io).unwrap();
             assert_eq!(
                 second
@@ -614,7 +614,7 @@ mod authority_controls {
                     .count(),
                 1
             );
-            assert!(capture.bindings.is_empty());
+            assert!(capture.tasks.bindings.is_empty());
             io.pin = Arc::new(PidPin::open(std::process::id()).unwrap());
             io.last_health.fault = 1;
             io.call_image(1, 99, 1);
@@ -640,9 +640,9 @@ mod authority_controls {
             ]);
             io.call_image(2, 0, 0);
             let report = capture.tick_with(&mut io).unwrap();
-            assert_eq!(capture.bindings.len(), 1);
+            assert_eq!(capture.tasks.bindings.len(), 1);
             assert_eq!(
-                capture.bindings[&1].image,
+                capture.tasks.bindings[&1].image,
                 ImageIdentity {
                     task_cookie: 1,
                     exec_id: 1
@@ -668,7 +668,7 @@ mod authority_controls {
                     .any(|r| matches!(r.route(), Route::Joined(_)))
             );
             assert_eq!(capture.router.ranges_retained(), 2);
-            assert_eq!(capture.bindings[&1].image.exec_id, 0);
+            assert_eq!(capture.tasks.bindings[&1].image.exec_id, 0);
         }
     }
 }

@@ -208,7 +208,7 @@ fn install_owner_refusal(scene: &mut AdmissionScene, refusal: OwnerRefusal) -> H
     scene.h0.0.borrow_mut().after_refresh = Some(Box::new(move |owned| match refusal {
         OwnerRefusal::Domain => owned.io.held.script.domain = NativeDomainId::mint(),
         OwnerRefusal::Arc => {
-            let binding = owned.capture.bindings.get_mut(&7).unwrap();
+            let binding = owned.capture.tasks.bindings.get_mut(&7).unwrap();
             binding.pin = Arc::new(binding.pin.try_clone().unwrap());
         }
         OwnerRefusal::Attachment => owned.io.held.watched[0] = other_target,

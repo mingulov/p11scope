@@ -27,7 +27,7 @@ impl FinishCustody {
             preparations: fixture.native.preparations.len(),
             validations: held.validations,
             finished: fixture.scene.real.lane.is_finished(),
-            stopped: held.capture.stopped,
+            stopped: held.capture.stop.stopped,
         }
     }
 
@@ -151,7 +151,7 @@ fn joint_machine_collected_finish_first_unread_work_reaches_h9() {
                 "the first owned collection is retained"
             );
         }
-        assert!(!fixture.scene.real.h0.0.borrow().capture.stopped);
+        assert!(!fixture.scene.real.h0.0.borrow().capture.stop.stopped);
         assert!(!fixture.scene.real.lane.is_finished());
         assert_eq!(fixture.finish.as_ref().unwrap().stops, 0);
         assert!(
@@ -375,7 +375,7 @@ fn joint_machine_collected_finish_preserves_last_return_before_stopped() {
             fixture.poll_finish(1).unwrap(),
             crate::discovery::engine::inventory_coordinator::JointCommitProgress::Pending
         ));
-        assert!(!fixture.scene.real.h0.0.borrow().capture.stopped);
+        assert!(!fixture.scene.real.h0.0.borrow().capture.stop.stopped);
         assert_eq!(fixture.finish.as_ref().unwrap().stops, 0);
         if fixture.reduced() == [3] && !saw_last_return {
             saw_last_return = true;
@@ -407,7 +407,7 @@ fn joint_machine_collected_finish_preserves_last_return_before_stopped() {
         last_return_published,
         "the actual original publishes before Stop"
     );
-    assert!(!fixture.scene.real.h0.0.borrow().capture.stopped);
+    assert!(!fixture.scene.real.h0.0.borrow().capture.stop.stopped);
     assert_eq!(fixture.finish.as_ref().unwrap().stops, 0);
     assert_eq!(
         fixture

@@ -235,7 +235,7 @@ fn owner_terminal_driver_begins_detailed_closes_before_native_retirement() {
         &mut scene.coordinator,
         scene.lane.take().unwrap(),
     ));
-    assert!(scene.h0.0.borrow().capture.stopped);
+    assert!(scene.h0.0.borrow().capture.stop.stopped);
     assert_eq!(scene.coordinator.registry().instances().count(), 1);
     assert_eq!(
         scene
@@ -348,7 +348,7 @@ fn owner_terminal_failed_publication_does_not_start_or_claim_early_retirement() 
         ),
     );
     assert!(
-        scene.h0.0.borrow().capture.stopped,
+        scene.h0.0.borrow().capture.stop.stopped,
         "real H0 stopped before the injected publication refusal"
     );
     assert!(scene.lane.as_ref().unwrap().staged_semantic_age().is_some());

@@ -179,7 +179,7 @@ fn collected_bounded_loss_sheds_scoped_without_fault_raise_then_recovers() {
         "a bounded per-quantum loss must not raise the global fault"
     );
     assert!(
-        !capture.image_failed,
+        !capture.coverage.image_failed,
         "a bounded per-quantum loss must not latch coverage"
     );
     // Recovery: the next healthy quantum audits, re-scans, and joins.
@@ -259,7 +259,7 @@ fn collected_permanent_failure_still_raises_fault() {
     let shed = capture.tick_collected_with(&mut io, &mut failed).unwrap();
     assert_eq!(shed.calls().count(), 1);
     assert!(
-        capture.image_failed,
+        capture.coverage.image_failed,
         "an unbounded failure latches coverage permanently"
     );
     assert!(
@@ -347,7 +347,7 @@ fn collected_counter_error_stays_a_permanent_coverage_failure() {
         "the failed quantum discloses its coverage loss"
     );
     assert!(
-        capture.image_failed,
+        capture.coverage.image_failed,
         "an unprovable counter must latch coverage: a producer-protocol \
          violation must not clear after one tick"
     );
@@ -461,7 +461,7 @@ fn collected_fault_read_error_stays_a_permanent_coverage_failure() {
             "the failed quantum discloses its coverage loss"
         );
         assert!(
-            capture.image_failed,
+            capture.coverage.image_failed,
             "{error:?}: an unreadable fault cell must latch coverage permanently"
         );
         assert!(
@@ -635,7 +635,7 @@ fn exit_tick_collected_call_joins_before_terminal_retirement() {
         exited_pin.wait_ready(Some(Duration::ZERO)).unwrap_or(false),
         "exited pin must read ready"
     );
-    capture.bindings.get_mut(&1).expect("primed binding").pin = exited_pin;
+    capture.tasks.bindings.get_mut(&1).expect("primed binding").pin = exited_pin;
     io.call(1, 0);
     let report = capture.tick_with(&mut io).unwrap();
     assert_eq!(report.calls().count(), 1);
@@ -671,7 +671,7 @@ fn exit_tick_keeps_never_scanned_key_pending_until_expiry() {
         exited_pin.wait_ready(Some(Duration::ZERO)).unwrap_or(false),
         "exited pin must read ready"
     );
-    capture.bindings.get_mut(&1).expect("primed binding").pin = exited_pin;
+    capture.tasks.bindings.get_mut(&1).expect("primed binding").pin = exited_pin;
     let exit_tick = capture.tick_with(&mut io).unwrap();
     assert!(
         exit_tick.outcomes().iter().any(|o| matches!(
@@ -710,7 +710,7 @@ fn bound_held_key_scans_once_its_pin_arrives() {
     let mut capture = capture(&io);
     // Every process counts as post-attach: pin-less calls hold for the
     // imminent binding instead of shedding.
-    capture.retention_attach_ticks = Some(0);
+    capture.retention.attach_ticks = Some(0);
     prime(&mut capture, &mut io);
     // A second key of the bound task holds pin-less: no job queued.
     io.targets_absent = true;
@@ -718,7 +718,7 @@ fn bound_held_key_scans_once_its_pin_arrives() {
     let held = capture.tick_with(&mut io).unwrap();
     assert!(held.calls().next().is_none());
     assert_eq!(capture.router.pending_len(), 1);
-    assert!(capture.jobs.is_empty());
+    assert!(capture.work.jobs.is_empty());
     // The pin arrives with no new calls: the held key still scans.
     io.targets_absent = false;
     let admitted = capture.tick_with(&mut io).unwrap();
@@ -733,7 +733,7 @@ fn bound_held_key_scans_once_its_pin_arrives() {
 fn bound_held_requeue_is_bounded_per_pass_and_resumes() {
     let mut io = ScriptIo::new(NativeDomainId::mint());
     let mut capture = capture(&io);
-    capture.retention_attach_ticks = Some(0);
+    capture.retention.attach_ticks = Some(0);
     capture.limits.scans = 1;
     // Bind two tasks under distinct pins (one pin per task, as the
     // coordinator's custody Arcs arrive).
@@ -753,7 +753,7 @@ fn bound_held_requeue_is_bounded_per_pass_and_resumes() {
         primed.calls().next().unwrap().route(),
         Route::Joined(_)
     ));
-    assert_eq!(capture.bindings.len(), 2);
+    assert_eq!(capture.tasks.bindings.len(), 2);
     // Hold one more key per task pin-less.
     io.targets_absent = true;
     io.semantic_call("C_Sign", 1, 0);
@@ -761,7 +761,7 @@ fn bound_held_requeue_is_bounded_per_pass_and_resumes() {
     let held = capture.tick_with(&mut io).unwrap();
     assert!(held.calls().next().is_none());
     assert_eq!(capture.router.pending_len(), 2);
-    assert!(capture.jobs.is_empty());
+    assert!(capture.work.jobs.is_empty());
     io.targets_absent = false;
     // One admission per pass (the scan bound), resuming across passes;
     // each pass serves its key's own pin.
@@ -797,7 +797,7 @@ fn bound_held_requeue_is_bounded_per_pass_and_resumes() {
 fn held_requeue_skips_retired_keys_and_admits_live_ones() {
     let mut io = ScriptIo::new(NativeDomainId::mint());
     let mut capture = capture(&io);
-    capture.retention_attach_ticks = Some(0);
+    capture.retention.attach_ticks = Some(0);
     // Bind two tasks under distinct pins (one pin per task, as the
     // coordinator's custody Arcs arrive).
     let pin_b = Arc::new(PidPin::open(std::process::id()).unwrap());
@@ -809,7 +809,7 @@ fn held_requeue_skips_retired_keys_and_admits_live_ones() {
         primed.calls().next().unwrap().route(),
         Route::Joined(_)
     ));
-    assert_eq!(capture.bindings.len(), 2);
+    assert_eq!(capture.tasks.bindings.len(), 2);
     // A second key of each bound task holds pin-less.
     io.targets_absent = true;
     io.semantic_call("C_Sign", 1, 0);
@@ -829,7 +829,7 @@ fn held_requeue_skips_retired_keys_and_admits_live_ones() {
         exited_pin.wait_ready(Some(Duration::ZERO)).unwrap_or(false),
         "exited pin must read ready"
     );
-    capture.bindings.get_mut(&1).expect("primed binding").pin = exited_pin;
+    capture.tasks.bindings.get_mut(&1).expect("primed binding").pin = exited_pin;
     io.targets_absent = false;
     let exit_tick = capture.tick_with(&mut io).unwrap();
     assert!(
@@ -850,7 +850,7 @@ fn held_requeue_skips_retired_keys_and_admits_live_ones() {
     );
     assert_eq!(capture.router.pending_len(), 1);
     assert!(
-        capture.jobs.is_empty(),
+        capture.work.jobs.is_empty(),
         "no scan job is queued for a retired held key"
     );
 }
@@ -858,7 +858,7 @@ fn held_requeue_skips_retired_keys_and_admits_live_ones() {
 fn held_requeue_admits_bound_key_when_bindings_full() {
     let mut io = ScriptIo::new(NativeDomainId::mint());
     let mut capture = capture(&io);
-    capture.retention_attach_ticks = Some(0);
+    capture.retention.attach_ticks = Some(0);
     prime(&mut capture, &mut io);
     // A second key of the bound task holds pin-less.
     io.targets_absent = true;

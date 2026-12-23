@@ -111,7 +111,7 @@ fn bind(harness: &mut JointBirthHarness, task_cookie: u64, pin: Arc<PidPin>) {
         pin,
         current: true,
     };
-    harness.capture.bindings.insert(task_cookie, binding);
+    harness.capture.tasks.bindings.insert(task_cookie, binding);
 }
 
 /// Route one call of the task `cookie`, which no scan has seen before.
@@ -133,7 +133,7 @@ fn newcomer(harness: &mut JointBirthHarness, task_cookie: u64) -> Vec<Route> {
 }
 
 fn bound(harness: &JointBirthHarness) -> Vec<u64> {
-    harness.capture.bindings.keys().copied().collect()
+    harness.capture.tasks.bindings.keys().copied().collect()
 }
 
 /// A dead process never keeps a live one out of a full table, whether its end
@@ -176,12 +176,12 @@ fn a_look_for_room_remembers_every_ended_task_it_saw() {
     harness.capture.limits.bindings = 6;
     // One look sees 70 and 71, the next one of this tick only live tasks.
     harness.capture.limits.terminal_reads = 2;
-    harness.capture.terminal_cursor = 0;
+    harness.capture.tasks.terminal_cursor = 0;
     end(&mut child);
     end(&mut other);
     newcomer(&mut harness, 99);
     assert_eq!(bound(&harness), [71, 72, 73, 74, 75, 99]);
-    assert!(harness.capture.ended_tasks.contains_key(&71));
+    assert!(harness.capture.tasks.ended_tasks.contains_key(&71));
 }
 
 /// Many processes that ended together leave as fast as their ends are read:
@@ -221,7 +221,7 @@ fn an_ended_task_leaves_although_the_ring_never_empties() {
             .capture
             .tick_with_inner(&mut harness.io, Some(delivery))
             .unwrap();
-        harness.capture.bindings.contains_key(&71)
+        harness.capture.tasks.bindings.contains_key(&71)
     };
     assert!(step(Some((900, 950))), "the end is seen");
     assert!(step(None), "how far this one read is unknown");
@@ -279,9 +279,9 @@ fn a_reused_pid_keeps_the_calls_of_both_processes_apart() {
         .collect();
     assert_eq!(ids.len(), 2);
     assert_ne!(ids[0], ids[1]);
-    assert!(Arc::ptr_eq(&harness.capture.bindings[&71].pin, &old));
+    assert!(Arc::ptr_eq(&harness.capture.tasks.bindings[&71].pin, &old));
     assert!(Arc::ptr_eq(
-        &harness.capture.bindings[&99].pin,
+        &harness.capture.tasks.bindings[&99].pin,
         &harness.io.pin
     ));
     drop(report);
@@ -315,7 +315,13 @@ fn a_process_whose_main_thread_exited_is_not_an_ended_one() {
             .is_ok_and(|states| states.get(&pid) == Some(&b'Z') && states.len() >= 2)
     });
     assert!(gone, "the main thread exited while a thread lives");
-    harness.capture.bindings.get_mut(&71).expect("bound").pin = pin.clone();
+    harness
+        .capture
+        .tasks
+        .bindings
+        .get_mut(&71)
+        .expect("bound")
+        .pin = pin.clone();
     harness.io.pin = pin;
     for _ in 0..4 {
         assert_eq!(quantum(&mut harness, 1), (1, 1, false));
@@ -339,7 +345,10 @@ fn a_reload_after_the_last_scan_is_not_covered_by_it() {
     harness.io.fail_cookie = Some(71);
     let (joined, current, _) = quantum(&mut harness, 2);
     assert_eq!((joined, current), (0, 0));
-    assert!(harness.capture.awaiting.is_empty(), "and nothing waits");
+    assert!(
+        harness.capture.work.awaiting.is_empty(),
+        "and nothing waits"
+    );
 }
 
 /// The last live proof answers for later calls only while no lost call was
@@ -440,6 +449,7 @@ fn a_process_that_ended_before_its_birth_is_born_attach_observed() {
     candidate.receipt.pin = pin.clone();
     harness
         .capture
+        .tasks
         .bindings
         .get_mut(&candidate.receipt.image.task_cookie)
         .expect("the task is bound")
@@ -526,6 +536,7 @@ fn a_receipt_outlives_its_process_but_not_its_partition() {
     receipt.pin = pin.clone();
     harness
         .capture
+        .tasks
         .bindings
         .get_mut(&receipt.image.task_cookie)
         .expect("the task is bound")

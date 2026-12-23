@@ -23,7 +23,7 @@ pub(super) enum EndedTask {
 }
 
 impl EndedTask {
-    fn after(self, quantum: RawQuantumIdentity, ring: Option<RingPassage>) -> Self {
+    pub(super) fn after(self, quantum: RawQuantumIdentity, ring: Option<RingPassage>) -> Self {
         let (Self::Draining { seen_in, until }, Some(ring)) = (self, ring) else {
             return self;
         };
@@ -41,7 +41,7 @@ impl EndedTask {
         }
     }
 
-    fn settled_before(self, quantum: RawQuantumIdentity) -> bool {
+    pub(super) fn settled_before(self, quantum: RawQuantumIdentity) -> bool {
         matches!(self, Self::Settling { last } if last != quantum)
     }
 }
@@ -59,22 +59,17 @@ impl SemanticCapture {
         report: &mut TickReport,
     ) {
         if let Some((quantum, ring)) = quantum {
-            for ended in self.ended_tasks.values_mut() {
-                *ended = ended.after(quantum, ring);
-            }
+            self.tasks.age_ended(quantum, ring);
             // Twice what can end up here in one tick, so none wait for long.
-            let settled: Vec<_> = self
-                .ended_tasks
-                .iter()
-                .filter(|(_, ended)| ended.settled_before(quantum))
-                .map(|(&cookie, _)| cookie)
-                .take(self.limits.terminal_reads.saturating_mul(2))
-                .collect();
+            let settled = self
+                .tasks
+                .settled_before(quantum, self.limits.terminal_reads.saturating_mul(2));
             for cookie in settled {
                 self.release_task(cookie, report);
             }
         }
-        for cookie in self.newly_ended(self.limits.terminal_reads) {
+        let domain = self.router.domain();
+        for cookie in self.tasks.newly_ended(self.limits.terminal_reads, domain) {
             self.note_ended(cookie, quantum.map(|(quantum, _)| quantum), report);
         }
         self.prune_jobs();
@@ -92,13 +87,7 @@ impl SemanticCapture {
             self.release_task(cookie, report);
             return;
         };
-        self.ended_tasks.insert(
-            cookie,
-            EndedTask::Draining {
-                seen_in,
-                until: None,
-            },
-        );
+        self.tasks.drain_ended(cookie, seen_in);
         // No scan can prove another load of an ended process.
         let resolved = self.router.end_task_scans(cookie);
         self.resolve(resolved, report);
@@ -109,19 +98,16 @@ impl SemanticCapture {
     /// keeps a live one out. Calls of it that are still unread are counted
     /// without a process then.
     pub(super) fn make_room(&mut self, report: &mut TickReport) -> bool {
-        if self.bindings.len() < self.limits.bindings {
+        if self.tasks.len() < self.limits.bindings {
             return true;
         }
-        let known = self
-            .ended_tasks
-            .iter()
-            .min_by_key(|(_, ended)| matches!(ended, EndedTask::Draining { .. }))
-            .map(|(&cookie, _)| cookie);
+        let known = self.tasks.furthest_read_ended();
         // One look per tick at tasks not yet known to have ended: a crowd of
         // newcomers must not poll every live process again and again.
         let ended = known.or_else(|| {
-            let reads = std::mem::take(&mut self.room_reads);
-            let mut ended = self.newly_ended(reads).into_iter();
+            let reads = self.tasks.take_room_reads();
+            let domain = self.router.domain();
+            let mut ended = self.tasks.newly_ended(reads, domain).into_iter();
             let first = ended.next();
             // The look went past the others too: remember them, or their
             // turn comes only after a whole round over the table.
@@ -133,54 +119,19 @@ impl SemanticCapture {
         if let Some(cookie) = ended {
             self.release_task(cookie, report);
         }
-        self.bindings.len() < self.limits.bindings
-    }
-
-    /// The next `reads` tasks in turn, reduced to those whose process ended.
-    /// The cursor advances for errors and live pins too; one pin with aliases
-    /// still spends one read per task.
-    fn newly_ended(&mut self, reads: usize) -> Vec<u64> {
-        use std::ops::Bound::{Excluded, Unbounded};
-        let after = self
-            .bindings
-            .range((Excluded(self.terminal_cursor), Unbounded));
-        let wrapped = self.bindings.range(..=self.terminal_cursor);
-        let visited: Vec<_> = after
-            .chain(wrapped)
-            .filter(|(cookie, _)| !self.ended_tasks.contains_key(cookie))
-            .take(reads)
-            .map(|(&cookie, binding)| {
-                let ended = binding.domain == self.router.domain()
-                    && binding.pin.pidfd().is_ok()
-                    && matches!(binding.pin.wait_ready(Some(Duration::ZERO)), Ok(true));
-                (cookie, ended)
-            })
-            .collect();
-        if let Some((cookie, _)) = visited.last() {
-            self.terminal_cursor = *cookie;
-        }
-        visited
-            .into_iter()
-            .filter_map(|(cookie, ended)| ended.then_some(cookie))
-            .collect()
+        self.tasks.len() < self.limits.bindings
     }
 
     /// The process of this task ended, and nothing waits for it any more.
     fn release_task(&mut self, cookie: u64, report: &mut TickReport) {
-        let Some(binding) = self.bindings.get(&cookie) else {
-            self.ended_tasks.remove(&cookie);
+        let Some(proof) = self.tasks.terminal_proof(cookie) else {
+            self.tasks.forget_ended(cookie);
             return;
-        };
-        let proof = TerminalTaskProof {
-            domain: binding.domain,
-            cookie,
-            _pin: binding.pin.clone(),
         };
         if let Some(resolved) = self.router.retire_task(proof) {
             self.invalidate(InvalidationScope::TaskRetired(cookie), report);
             self.resolve(resolved, report);
-            self.bindings.remove(&cookie); // deadbit committed before pin release
-            self.ended_tasks.remove(&cookie);
+            self.tasks.remove(cookie); // deadbit committed before pin release
         }
     }
 
@@ -198,7 +149,7 @@ impl SemanticCapture {
         )>,
         report: &mut TickReport,
     ) -> bool {
-        let Some(binding) = self.bindings.get(&image.task_cookie) else {
+        let Some(binding) = self.tasks.get(image.task_cookie) else {
             return false;
         };
         if binding.domain != self.router.domain()
@@ -228,7 +179,7 @@ impl SemanticCapture {
             })
             .map(|(cut, quantum)| (self.identity, cut.clone(), *quantum));
         if birth.is_some() {
-            self.birth_offers_formed = self.birth_offers_formed.saturating_add(1);
+            self.tallies.note_birth_formed();
         }
         report.current.push(CurrentPartitionReceipt {
             domain: self.router.domain(),

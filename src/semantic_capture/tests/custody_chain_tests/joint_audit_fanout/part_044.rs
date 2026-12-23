@@ -254,7 +254,7 @@ fn drive_r4_stop_row(row: &R4Row) {
         R4Takes::StoppedCapture => {
             let _ = h0.0.borrow_mut().capture.stop();
             assert!(
-                h0.0.borrow().capture.stopped,
+                h0.0.borrow().capture.stop.stopped,
                 "{}: control: the capture is stopped",
                 row.name,
             );

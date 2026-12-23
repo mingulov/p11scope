@@ -402,7 +402,7 @@ impl CanonicalFanoutScene {
                 )
                 .unwrap();
                 let before = (
-                    capture.next_token,
+                    capture.positions.next_token,
                     io.script.now,
                     io.script.raises,
                     io.script.health.len(),
@@ -416,7 +416,7 @@ impl CanonicalFanoutScene {
                 );
                 assert_eq!(
                     (
-                        capture.next_token,
+                        capture.positions.next_token,
                         io.script.now,
                         io.script.raises,
                         io.script.health.len(),

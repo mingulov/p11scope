@@ -139,7 +139,7 @@ fn joint_real_bind_refresh_preserves_collected_first_new() {
                 owned.io.script.now,
                 owned.io.script.health.len(),
                 owned.io.script.raises,
-                owned.capture.next_token,
+                owned.capture.positions.next_token,
                 raw.pending_h0_records(),
             );
             let mut foreign_capture =
@@ -162,7 +162,7 @@ fn joint_real_bind_refresh_preserves_collected_first_new() {
                     owned.io.script.now,
                     owned.io.script.health.len(),
                     owned.io.script.raises,
-                    owned.capture.next_token,
+                    owned.capture.positions.next_token,
                     raw.pending_h0_records(),
                 ),
                 before,
@@ -286,7 +286,7 @@ fn joint_collected_refresh_rejects_stale_or_stopped_owner() {
         let before = {
             let owned = scene.real.h0.0.borrow();
             (
-                owned.capture.next_token,
+                owned.capture.positions.next_token,
                 owned.io.script.now,
                 owned.io.script.health.len(),
                 owned.io.script.raises,
@@ -314,7 +314,7 @@ fn joint_collected_refresh_rejects_stale_or_stopped_owner() {
         let owned = scene.real.h0.0.borrow();
         assert_eq!(
             (
-                owned.capture.next_token,
+                owned.capture.positions.next_token,
                 owned.io.script.now,
                 owned.io.script.health.len(),
                 owned.io.script.raises,

@@ -85,7 +85,7 @@ impl SemanticCapture {
         // The final latches decide before any proof I/O, so a later
         // I/O failure can never mask them as retryable contention.
         self.capture_ended_refusal()?;
-        if !self.awaiting.is_empty() || !self.jobs.is_empty() {
+        if !self.work.calls().is_empty() || !self.work.jobs().is_empty() {
             return Err(Refusal::CurrentPartition);
         }
         Ok(())
@@ -106,9 +106,9 @@ impl SemanticCapture {
     ) -> Result<CommittedAbsenceBirth, crate::attach::BirthObservationRefusal> {
         use crate::attach::BirthObservationRefusal as Refusal;
         self.birth_health_with(io)?;
-        if self.stopped
-            || !self.awaiting.is_empty()
-            || !self.jobs.is_empty()
+        if self.stop.stopped()
+            || !self.work.calls().is_empty()
+            || !self.work.jobs().is_empty()
             || io.domain() != Some(self.router.domain())
             || !binding.scope_current()
             || proof.domain() != self.router.domain()
@@ -120,8 +120,8 @@ impl SemanticCapture {
             return Err(Refusal::CurrentPartition);
         }
         if proof.fence() != self.router.fence()
-            || proof.epochs().fault != self.fault
-            || proof.epochs().sticky != self.sticky
+            || proof.epochs().fault != self.fault.fault()
+            || proof.epochs().sticky != self.fault.sticky()
         {
             return Err(Refusal::NegativeFenceMismatch);
         }
@@ -131,8 +131,8 @@ impl SemanticCapture {
         }
         let pin = binding.pin();
         if !self
-            .bindings
-            .get(&proof.image().task_cookie)
+            .tasks
+            .get(proof.image().task_cookie)
             .is_some_and(|retained| {
                 retained.current
                     && retained.image == proof.image()
@@ -177,13 +177,13 @@ impl SemanticCapture {
         &self,
     ) -> Result<(), crate::attach::BirthObservationRefusal> {
         use crate::attach::BirthObservationRefusal as Refusal;
-        if self.stopped {
+        if self.stop.stopped() {
             return Err(Refusal::Stopped);
         }
-        if self.exhausted {
+        if self.positions.exhausted() {
             return Err(Refusal::AuthorityExhausted);
         }
-        if self.image_failed {
+        if self.coverage.failed() {
             return Err(Refusal::CoverageFailed);
         }
         Ok(())
@@ -195,7 +195,7 @@ impl SemanticCapture {
     ) -> Result<(), crate::attach::BirthObservationRefusal> {
         use crate::attach::BirthObservationRefusal as Refusal;
         #[cfg(test)]
-        if self.hold_takes_for_test {
+        if self.stop.takes_held() {
             return Err(Refusal::CurrentPartition);
         }
         self.capture_ended_refusal()?;
@@ -203,7 +203,10 @@ impl SemanticCapture {
             return Err(Refusal::CurrentPartition);
         }
         let health = io.health().map_err(|_| Refusal::CurrentPartition)?;
-        if health.fault != self.fault || health.sticky != self.sticky || health.sticky != 0 {
+        if health.fault != self.fault.fault()
+            || health.sticky != self.fault.sticky()
+            || health.sticky != 0
+        {
             return Err(Refusal::CurrentPartition);
         }
         Ok(())
@@ -227,8 +230,8 @@ impl SemanticCapture {
         self.birth_health_with(io)?;
         let receipt = &candidate.receipt;
         let binding = self
-            .bindings
-            .get(&receipt.image.task_cookie)
+            .tasks
+            .get(receipt.image.task_cookie)
             .ok_or(Refusal::CustodyLost)?;
         if !binding.current
             || binding.domain != receipt.domain
@@ -654,12 +657,12 @@ impl SemanticCapture {
         if io.domain() != Some(self.router.domain()) || receipt.domain != self.router.domain() {
             return Err(Refusal::Domain);
         }
-        if self.stopped {
+        if self.stop.stopped() {
             return Err(Refusal::Stopped);
         }
         let binding = self
-            .bindings
-            .get(&receipt.image.task_cookie)
+            .tasks
+            .get(receipt.image.task_cookie)
             .ok_or(Refusal::Custody)?;
         if !binding.current
             || binding.domain != receipt.domain

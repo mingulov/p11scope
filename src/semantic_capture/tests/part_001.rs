@@ -28,7 +28,7 @@
     }
 
     fn gap(capture: &SemanticCapture) -> PhysicalSemanticGap {
-        let binding = &capture.bindings[&1];
+        let binding = &capture.tasks.bindings[&1];
         PhysicalSemanticGap::test_episode(binding.domain, binding.image, binding.pin.clone())
     }
 
@@ -194,7 +194,7 @@
             "a call-less sighting offers no birth"
         );
         assert_eq!(
-            capture.birth_offers_formed, 0,
+            capture.tallies.birth_offers_formed, 0,
             "no offer counted without a call"
         );
     }
@@ -252,7 +252,7 @@
             "the first call opens the sighting offer"
         );
         assert_eq!(
-            capture.birth_offers_formed, 1,
+            capture.tallies.birth_offers_formed, 1,
             "one offer counted with its call"
         );
     }
@@ -327,7 +327,7 @@
         for (refused_file, selected_file) in [(Some(0), 0), (None, 1), (None, 0)] {
             io.fail_file = refused_file;
             let prior_attempts = io.attempted_files.len();
-            let next_token = capture.next_token;
+            let next_token = capture.positions.next_token;
             for file in [0, 1] {
                 io.semantic_call("C_SignInit", file, 0);
                 io.semantic_call("C_Sign", file, 0);
@@ -340,9 +340,9 @@
                 let file = call.endpoint().unwrap().file_slot as usize;
                 assert_eq!(call.route(), Route::Joined(original[file]));
             }
-            assert_eq!(capture.next_token, next_token + 4);
-            assert!(capture.awaiting.is_empty());
-            assert!(capture.jobs.is_empty());
+            assert_eq!(capture.positions.next_token, next_token + 4);
+            assert!(capture.work.awaiting.is_empty());
+            assert!(capture.work.jobs.is_empty());
             assert_eq!(capture.router.pending_len(), 0);
             assert_eq!(capture.router.instances_minted(), 2);
             if refused_file.is_some() {
@@ -375,9 +375,9 @@
         let pending = capture.tick_with(&mut io).unwrap();
         assert_eq!(pending.scans, 1);
         assert!(pending.calls().next().is_none());
-        assert_eq!(capture.awaiting.len(), 1);
-        let original_deadline = capture.jobs[0].deadline;
-        let original_token = *capture.awaiting.keys().next().unwrap();
+        assert_eq!(capture.work.awaiting.len(), 1);
+        let original_deadline = capture.work.jobs[0].deadline;
+        let original_token = *capture.work.awaiting.keys().next().unwrap();
 
         capture.limits.scans = 2;
         let prior_attempts = io.attempted_files.len();
@@ -398,10 +398,10 @@
             capture.validate_current_with(&mut io, &receipt, &mut later),
             Ok(())
         );
-        assert_eq!(capture.jobs.len(), 1);
-        assert_eq!(capture.jobs[0].deadline, original_deadline);
+        assert_eq!(capture.work.jobs.len(), 1);
+        assert_eq!(capture.work.jobs[0].deadline, original_deadline);
         assert_eq!(
-            capture.awaiting.keys().copied().collect::<Vec<_>>(),
+            capture.work.awaiting.keys().copied().collect::<Vec<_>>(),
             vec![original_token]
         );
     }

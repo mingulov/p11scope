@@ -85,7 +85,7 @@ impl SemanticCapture {
             io.domain() == Some(self.router.domain()),
             "foreign semantic Session"
         );
-        anyhow::ensure!(!self.stopped, "semantic capture stopped");
+        anyhow::ensure!(!self.stop.stopped(), "semantic capture stopped");
         quantum
             .h0_input(self.router.domain(), self.limits.records)
             .map_err(|reason| anyhow::anyhow!("retained semantic collection: {reason:?}"))?;
@@ -106,17 +106,21 @@ impl SemanticCapture {
     /// the route-waiting floor, and allocator exhaustion. The finalizer
     /// carries these into disposition evidence.
     pub(super) fn stamp_disposition(&self, report: &mut TickReport) {
-        report.allocated_below = self.next_token;
-        report.awaiting_floor = self.awaiting.keys().next().copied();
-        report.exhausted = report.exhausted || self.exhausted;
+        report.allocated_below = self.positions.next();
+        report.awaiting_floor = self.work.calls().keys().next().copied();
+        report.exhausted = report.exhausted || self.positions.exhausted();
     }
 
     pub(crate) fn pending_h3_watermark(&self) -> Option<(u64, Option<u64>, u64)> {
-        (!self.stopped && !self.image_failed && !self.exhausted && self.sticky == 0).then_some((
-            self.next_token,
-            self.awaiting.keys().next().copied(),
-            self.fault,
-        ))
+        (!self.stop.stopped()
+            && !self.coverage.failed()
+            && !self.positions.exhausted()
+            && self.fault.sticky() == 0)
+            .then_some((
+                self.positions.next(),
+                self.work.calls().keys().next().copied(),
+                self.fault.fault(),
+            ))
     }
 
     /// Pose the H0 fault era directly (test-only): the chain twin mints
@@ -126,13 +130,13 @@ impl SemanticCapture {
     /// Production moves fault only through health audit with invalidation.
     #[cfg(test)]
     pub(crate) fn pose_fault_for_test(&mut self, fault: u64) {
-        self.fault = fault;
+        self.fault.pose(fault);
     }
 
     /// Borrow the original pending records; no copied queue or manufactured
     /// allocation accompanies the lane's continuation inspection.
     pub(crate) fn pending_h3_originals(&self) -> impl Iterator<Item = PendingH3Original<'_>> {
-        self.awaiting.iter().map(|(position, waiting)| {
+        self.work.calls().iter().map(|(position, waiting)| {
             (
                 Some(*position),
                 waiting.collected_origin,
@@ -148,14 +152,14 @@ impl SemanticCapture {
     pub(crate) fn first_failed_quantum_audit_for_test(
         &self,
     ) -> Option<crate::semantics_objects::journal::JournalCollection> {
-        self.first_failed_quantum_audit_for_test
+        self.probe.first_failed_audit()
     }
 
     /// Tests-only seal-take hold (see the field): while set, takes
     /// hold as partition contention across the stop.
     #[cfg(test)]
     pub(crate) fn set_hold_takes_for_test(&mut self, on: bool) {
-        self.hold_takes_for_test = on;
+        self.stop.hold_takes(on);
     }
 
     /// Tests-only stop-latch read: whether the capture already
@@ -163,28 +167,14 @@ impl SemanticCapture {
     /// published finish ran the production stop, read-only.
     #[cfg(test)]
     pub(crate) fn capture_stopped_for_test(&self) -> bool {
-        self.stopped
+        self.stop.stopped()
     }
 
     /// Tests-only batch-shed pose (see the field): while set, the
     /// router sheds every tick's batch with real labels/counting.
     #[cfg(test)]
     pub(crate) fn pose_fail_batches_for_test(&mut self, on: bool) {
-        self.fail_batches_for_test = on;
-    }
-
-    /// Whether this tick's batch routes shed: the production
-    /// scoped-quantum flag, or the posed test seam (which, unlike
-    /// the flag, stays set until the test clears it).
-    pub(super) fn fail_batch_routing(&self) -> bool {
-        if self.batch_failed {
-            return true;
-        }
-        #[cfg(test)]
-        if self.fail_batches_for_test {
-            return true;
-        }
-        false
+        self.coverage.pose_fail_batches(on);
     }
 
     /// Coverage-failure state for the stuck-transaction diagnostic only:
@@ -194,8 +184,8 @@ impl SemanticCapture {
     #[cfg(test)]
     pub(crate) fn router_coverage_for_test(&self) -> RouterCoverageForTest {
         (
-            self.image_failed,
-            self.pending_discovery_status == CollectionStatus::Complete,
+            self.coverage.failed(),
+            self.discovery.complete(),
             self.router.coverage_state_for_test(),
             self.router.counters(),
         )
@@ -227,10 +217,10 @@ impl SemanticCapture {
         }
         type GroupKey = (bool, bool, Option<u64>, &'static str, bool, bool, bool);
         let mut groups: BTreeMap<GroupKey, usize> = BTreeMap::new();
-        for waiting in self.awaiting.values() {
-            let key = Self::pending_key(waiting);
+        for waiting in self.work.calls().values() {
+            let key = waiting.key();
             let image = waiting.record.base.event.image;
-            let job = self.jobs.iter().find(|job| job.key() == key);
+            let job = self.work.jobs().iter().find(|job| job.key() == key);
             let job_present = job.is_some();
             let remaining_ms = job.map(|job| {
                 job.deadline
@@ -239,23 +229,17 @@ impl SemanticCapture {
                     .unwrap_or(0)
             });
             let last_refusal = self
-                .last_refusal_by_key_for_test
-                .get(&key)
+                .probe
+                .refusal_of(key)
                 .map(refusal_name)
                 .unwrap_or("none");
-            let binding = self.bindings.get(&image.task_cookie);
+            let binding = self.tasks.get(image.task_cookie);
             let binding_present = binding.is_some();
             let binding_current = binding.is_some_and(|binding| binding.current);
             // A pin is present when a job or a binding still holds its Arc;
             // pin-less waiters have neither.
             let pin_present = job_present || binding_present;
-            let retained_hold = self
-                .retained
-                .get(&(image.task_cookie, image.exec_id))
-                .is_some_and(|(_, at)| {
-                    now.checked_duration_since(*at)
-                        .is_none_or(|age| age <= RETAINED_IMAGE_HORIZON)
-                });
+            let retained_hold = self.retention.held_within_horizon(image, now);
             *groups
                 .entry((
                     pin_present,
@@ -269,7 +253,7 @@ impl SemanticCapture {
                 .or_default() += 1;
         }
         let mut refusal_counts: BTreeMap<&'static str, usize> = BTreeMap::new();
-        for refusal in self.last_tick_refusals_for_test.iter() {
+        for refusal in self.probe.last_tick_refusals().iter() {
             *refusal_counts.entry(refusal_name(refusal)).or_default() += 1;
         }
         let groups_text = groups
@@ -298,8 +282,8 @@ impl SemanticCapture {
             .join(",");
         format!(
             "awaiting={} scans={} refusals=[{}] groups=[{}]",
-            self.awaiting.len(),
-            self.last_tick_scans_for_test,
+            self.work.calls().len(),
+            self.probe.last_tick_scans(),
             refusals_text,
             groups_text,
         )
@@ -319,7 +303,7 @@ impl SemanticCapture {
             io.domain() == Some(self.router.domain()),
             "foreign semantic Session"
         );
-        anyhow::ensure!(!self.stopped, "semantic capture stopped");
+        anyhow::ensure!(!self.stop.stopped(), "semantic capture stopped");
         self.tick_quantum = birth_cut.as_ref().map(|(_, quantum)| *quantum);
         // One storage_null snapshot per scan pass for the Q1(b) gate.
         self.router.note_storage_null(io.storage_null());
@@ -369,8 +353,8 @@ impl SemanticCapture {
                     // same custody; `accept_scan` still gates domain,
                     // exec monotonicity and currency afterwards.
                     let pin = self
-                        .bindings
-                        .get(&proof.image().task_cookie)
+                        .tasks
+                        .get(proof.image().task_cookie)
                         .map(|binding| binding.pin.clone())
                         .unwrap_or(pin);
                     let job = ScanJob {
@@ -403,8 +387,8 @@ impl SemanticCapture {
 
     pub(super) fn note_refresh_absence(&mut self, pin: &Arc<PidPin>, file: u32) {
         let images: Vec<ImageIdentity> = self
-            .bindings
-            .values()
+            .tasks
+            .bindings()
             .filter(|binding| Arc::ptr_eq(&binding.pin, pin))
             .map(|binding| binding.image)
             .collect();
@@ -453,16 +437,7 @@ impl SemanticCapture {
     }
 
     pub(super) fn allocate_position(&mut self) -> Option<u64> {
-        if self.exhausted {
-            return None;
-        }
-        let next = self
-            .next_token
-            .checked_add(1)
-            .filter(|_| self.next_token != 0)?;
-        let position = self.next_token;
-        self.next_token = next;
-        Some(position)
+        self.positions.allocate()
     }
 
     pub(super) fn invalidate(&mut self, scope: InvalidationScope, report: &mut TickReport) {
@@ -474,7 +449,7 @@ impl SemanticCapture {
                 scope,
                 position,
             }));
-        if position.is_none() && !self.exhausted {
+        if position.is_none() && !self.positions.exhausted() {
             self.exhaust(report);
         }
     }

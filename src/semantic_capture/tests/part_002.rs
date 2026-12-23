@@ -65,7 +65,7 @@
                 io.health.is_empty(),
                 "post-read audit still runs after finite refusal"
             );
-            assert!(!capture.image_failed && !capture.exhausted);
+            assert!(!capture.coverage.image_failed && !capture.positions.exhausted);
             io.receipt_refusal = None;
             assert_eq!(
                 capture.validate_current_with(&mut io, &receipt, &mut report),
@@ -96,7 +96,7 @@
                 "both surrounding audits succeed"
             );
             assert!(
-                failed_capture.image_failed,
+                failed_capture.coverage.image_failed,
                 "actual receipt read failure stays permanent"
             );
             failed_io.receipt_refusal = None;
@@ -171,7 +171,7 @@
             capture.validate_current_with(&mut io, &receipt, &mut report),
             Err(CurrentReceiptRefusal::Audit)
         );
-        assert!(capture.image_failed, "post-read health loss is permanent");
+        assert!(capture.coverage.image_failed, "post-read health loss is permanent");
         io.last_health.fault += 1;
         let original_pin = io.pin.clone();
         let retry = capture.refresh_with(&mut io, original_pin, 0).unwrap();
@@ -320,7 +320,7 @@
         assert_eq!(capture.continuity_cuts(), 1);
         assert_eq!(io.fault_cell.load(std::sync::atomic::Ordering::SeqCst), 2);
         assert_eq!(
-            capture.fault, 2,
+            capture.fault.fault, 2,
             "readback newer than returned userspace token is another loss"
         );
         assert!(barrier(&cut).position().is_some());
@@ -354,7 +354,7 @@
                 .apply_physical_gaps_with(&mut io, vec![episode])
                 .unwrap();
             assert!(
-                capture.image_failed || capture.exhausted,
+                capture.coverage.image_failed || capture.positions.exhausted,
                 "write/read/token failure permanently refuses"
             );
             let raises = io.raises;
@@ -382,7 +382,7 @@
             initial_pair(&mut capture, &mut io);
             let episode = gap(&capture);
             if ordinal {
-                capture.next_token = u64::MAX;
+                capture.positions.next_token = u64::MAX;
             } else {
                 io.last_health.fault = u64::from(u32::MAX);
             }
@@ -390,7 +390,7 @@
                 .apply_physical_gaps_with(&mut io, vec![episode])
                 .unwrap();
             assert!(
-                capture.exhausted,
+                capture.positions.exhausted,
                 "unrepresentable cut or negative position is permanent"
             );
             assert!(
@@ -510,8 +510,8 @@
             let report = capture.tick_with(&mut io).unwrap();
             assert_eq!(report.scans, 1);
             assert_eq!(report.awaited_jobs_pending, waits, "shown {shown}");
-            assert_eq!(capture.awaiting.len(), usize::from(waits));
-            assert_eq!(capture.jobs.len(), usize::from(waits));
+            assert_eq!(capture.work.awaiting.len(), usize::from(waits));
+            assert_eq!(capture.work.jobs.len(), usize::from(waits));
             let routes: Vec<_> = report.calls().map(|call| call.route()).collect();
             assert_eq!(routes.len(), usize::from(!waits));
             assert!(

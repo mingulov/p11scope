@@ -316,7 +316,7 @@ fn pass_refresh_before_finish(linked: bool, resolve_waiter: bool) -> (MachineSce
     }
     for _ in 0..128 {
         fixture.service(1).unwrap();
-        if fixture.scene.real.h0.0.borrow().capture.awaiting.len() == 1
+        if fixture.scene.real.h0.0.borrow().capture.work.awaiting.len() == 1
             && fixture.machine.retained_h0_for_test().is_some()
         {
             break;
@@ -333,7 +333,7 @@ fn pass_refresh_before_finish(linked: bool, resolve_waiter: bool) -> (MachineSce
     let waiter = {
         let held = fixture.scene.real.h0.0.borrow();
         assert!(held.stash.min_outcome_position().is_none());
-        let waiting = held.capture.awaiting.keys().copied().collect::<Vec<_>>();
+        let waiting = held.capture.work.awaiting.keys().copied().collect::<Vec<_>>();
         assert_eq!(waiting.len(), 1, "one genuine route-waiting call");
         waiting[0]
     };
@@ -375,7 +375,7 @@ fn joint_machine_finish_after_pass_refresh_invalidation_publishes() {
         let stashed = {
             let mut held = fixture.scene.real.h0.0.borrow_mut();
             assert_eq!(
-                held.capture.awaiting.keys().copied().collect::<Vec<_>>(),
+                held.capture.work.awaiting.keys().copied().collect::<Vec<_>>(),
                 [waiter],
                 "the refresh leaves the call waiting (linked={linked})"
             );
@@ -523,7 +523,7 @@ fn finish_after_pass_refresh_resolution_publishes(linked: bool, work: usize) {
     {
         let held = fixture.scene.real.h0.0.borrow();
         assert!(
-            held.capture.awaiting.is_empty(),
+            held.capture.work.awaiting.is_empty(),
             "the refresh resolved the waiter (linked={linked})"
         );
         assert_eq!(held.stash.min_outcome_position(), Some(waiter));
@@ -739,7 +739,7 @@ fn joint_machine_finish_at_q_expiry_storage_refusal_still_latches() {
                 .0
                 .borrow()
                 .capture
-                .awaiting
+                .work.awaiting
                 .keys()
                 .copied()
                 .collect::<Vec<_>>(),
@@ -764,7 +764,7 @@ fn joint_machine_pending_h0_at_q_zero_waiters_stop_and_owner_still_refuse() {
             {
                 let held = fixture.scene.real.h0.0.borrow();
                 assert!(
-                    held.capture.awaiting.is_empty(),
+                    held.capture.work.awaiting.is_empty(),
                     "the refresh resolved the waiter (linked={linked} leg={leg})"
                 );
             }

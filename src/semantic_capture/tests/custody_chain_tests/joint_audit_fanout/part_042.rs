@@ -662,7 +662,7 @@ fn seal_pending_across_stop(inject_resource_failure: bool) {
     let h0 = fixture.scene.real.h0.clone();
     let _ = h0.0.borrow_mut().capture.stop();
     assert!(
-        h0.0.borrow().capture.stopped,
+        h0.0.borrow().capture.stop.stopped,
         "control: the capture is stopped"
     );
     let mut takes = NativeFrameBirths {

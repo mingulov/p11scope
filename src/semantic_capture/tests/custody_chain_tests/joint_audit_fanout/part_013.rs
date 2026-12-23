@@ -73,8 +73,8 @@ fn joint_machine_collected_finish_budget_refusal_preserves_originals() {
     );
     assert_eq!(fixture.native.pending_q_resolutions, 1);
     assert_eq!(fixture.native.pending_q_calls, 1);
-    assert!(fixture.scene.real.h0.0.borrow().capture.awaiting.is_empty());
-    assert!(!fixture.scene.real.h0.0.borrow().capture.stopped);
+    assert!(fixture.scene.real.h0.0.borrow().capture.work.awaiting.is_empty());
+    assert!(!fixture.scene.real.h0.0.borrow().capture.stop.stopped);
     let (report, paid) = fixture
         .machine
         .retained_pending_q_report_for_test()
@@ -273,7 +273,7 @@ fn joint_machine_collected_finish_budget_refusal_preserves_originals() {
     }
     assert!(refused);
     assert_eq!(ending.finish.as_ref().unwrap().stops, 1);
-    assert!(ending.scene.real.h0.0.borrow().capture.stopped);
+    assert!(ending.scene.real.h0.0.borrow().capture.stop.stopped);
     let (report, paid) = ending.machine.retained_finish_report_for_test().unwrap();
     assert_eq!(paid, bytes);
     assert!(report.current().is_empty());

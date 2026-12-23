@@ -65,9 +65,9 @@ fn joint_birth_validate_checks_final_latches_before_fallible_reads() {
         (false, false, false, 3),
         (false, false, false, 0),
     ] {
-        harness.capture.stopped = stopped;
-        harness.capture.exhausted = exhausted;
-        harness.capture.image_failed = image_failed;
+        harness.capture.stop.stopped = stopped;
+        harness.capture.positions.exhausted = exhausted;
+        harness.capture.coverage.image_failed = image_failed;
         harness.io.receipt_refusal = None;
         harness.io.attachment_refusal = None;
         harness.io.health.clear();
@@ -181,9 +181,9 @@ fn joint_birth_validate_checks_final_latches_before_fallible_reads() {
     // A healthy take with an unreadable control row surfaces the
     // original row error after reading both rows; only the first
     // validation's attachment reads happened.
-    harness.capture.stopped = false;
-    harness.capture.exhausted = false;
-    harness.capture.image_failed = false;
+    harness.capture.stop.stopped = false;
+    harness.capture.positions.exhausted = false;
+    harness.capture.coverage.image_failed = false;
     harness.io.receipt_refusal = None;
     harness.io.attachment_refusal = None;
     harness.io.health.clear();
@@ -459,9 +459,9 @@ fn joint_birth_commit_checks_final_latches_before_attachment_reads() {
         (false, false, false, 1),
         (false, false, false, 2),
     ] {
-        harness.capture.stopped = stopped;
-        harness.capture.exhausted = exhausted;
-        harness.capture.image_failed = image_failed;
+        harness.capture.stop.stopped = stopped;
+        harness.capture.positions.exhausted = exhausted;
+        harness.capture.coverage.image_failed = image_failed;
         harness.io.attachment_refusal = None;
         harness.io.health.clear();
         harness.io.last_health = Health {
@@ -729,7 +729,7 @@ fn joint_birth_recheck_keeps_pending_original_for_actual_h0_publication() {
         .unwrap();
     let position = pending.awaiting_floor().expect("original pending position");
     assert_eq!(pending.calls().count(), 0);
-    assert_eq!(harness.capture.awaiting.len(), 1);
+    assert_eq!(harness.capture.work.awaiting.len(), 1);
     harness.io.last_health.fault = 1;
     assert!(
         witness
@@ -743,7 +743,7 @@ fn joint_birth_recheck_keeps_pending_original_for_actual_h0_publication() {
             .is_err()
     );
     assert!(
-        harness.capture.awaiting.contains_key(&position),
+        harness.capture.work.awaiting.contains_key(&position),
         "a birth read must not consume pending originals into a temporary report"
     );
     let mut resolved = harness
@@ -767,5 +767,5 @@ fn joint_birth_recheck_keeps_pending_original_for_actual_h0_publication() {
             .iter()
             .any(TickOutcome::is_invalidation)
     );
-    assert!(harness.capture.awaiting.is_empty());
+    assert!(harness.capture.work.awaiting.is_empty());
 }

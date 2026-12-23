@@ -37,67 +37,29 @@ impl SemanticCapture {
             router: Revised::new(InstanceRouter::new(domain, RouterLimits::default())),
             tick_quantum: None,
             limits,
-            next_token: 1,
-            awaiting: BTreeMap::new(),
-            jobs: VecDeque::new(),
-            bindings: BTreeMap::new(),
-            retention_attach_ticks: current_uptime_ticks(),
-            retained: BTreeMap::new(),
-            terminal_cursor: 0,
-            ended_tasks: BTreeMap::new(),
-            late_reads: Default::default(),
+            positions: Positions::new(),
+            fault: FaultEra::new(),
+            coverage: CoverageState::new(),
+            stop: StopLatch::new(),
+            discovery: DiscoveryStatus::new(),
+            work: WaitingCalls::new(),
+            joined: JoinedRotation::new(),
+            retention: Retention::new(current_uptime_ticks()),
+            tasks: TaskTable::new(),
             reads: read_budget::ReadBudget::new(limits.scan_slice),
-            room_reads: 0,
-            held_requeue_cursor: 0,
-            joined_refresh_cursor: None,
-            fault: 0,
-            sticky: 0,
-            image_failed: false,
-            coverage_cause: None,
-            exhausted: false,
-            batch_failed: false,
-            pending_discovery_status: CollectionStatus::Complete,
-            stopped: false,
+            refresh: RefreshAdmission::new(),
+            cadence: CadenceCursor::new(),
+            tallies: Tallies::new(),
             #[cfg(test)]
-            hold_takes_for_test: false,
-            #[cfg(test)]
-            fail_batches_for_test: false,
-            continuity_cuts: 0,
-            birth_offers_formed: 0,
-            birth_cooled_withheld: 0,
-            hook_misses: 0,
-            miss_raises: 0,
-            take_drift_tolerated: AtomicU64::new(0),
-            refresh_interests: Mutex::new(RefreshInterestQueue {
-                queued: BTreeMap::new(),
-                post_snapshot_creates: 0,
-            }),
-            refresh_ingress_refused: AtomicU64::new(0),
-            pending_shed: PendingShedSides {
-                ingress_shed: AtomicU32::new(0),
-            },
-            take_refresh_scans: 0,
-            take_refresh_held: None,
-            take_refresh_audit_deferred: false,
-            take_refresh_counts: TakeRefreshCounts::default(),
-            #[cfg(test)]
-            last_tick_scans_for_test: 0,
-            #[cfg(test)]
-            last_tick_refusals_for_test: Vec::new(),
-            #[cfg(test)]
-            last_refusal_by_key_for_test: BTreeMap::new(),
-            #[cfg(test)]
-            walk_units_for_test: 0,
-            #[cfg(test)]
-            first_failed_quantum_audit_for_test: None,
+            probe: TestProbe::default(),
         })
     }
 
     /// The classic attested lane owns this Session and its sole cursor. This
     /// hook never reads EVENTS, allocates positions or constructs a batch.
     pub(crate) fn service_live_discovery(&mut self, session: &mut Session) {
-        if self.stopped || session.native_domain() != Some(self.router.domain()) {
-            self.pending_discovery_status = CollectionStatus::ReadError;
+        if self.stop.stopped() || session.native_domain() != Some(self.router.domain()) {
+            self.discovery.note_refused();
             return;
         }
         self.service_live_discovery_with(|| session.discovery_dequeue());
@@ -114,7 +76,7 @@ impl SemanticCapture {
         deadline: Instant,
     ) -> anyhow::Result<usize> {
         if session.native_domain() != Some(self.router.domain()) {
-            self.pending_discovery_status = CollectionStatus::ReadError;
+            self.discovery.note_refused();
             anyhow::bail!("foreign semantic DISCOVERY Session");
         }
         self.service_live_discovery_until_with(work, deadline, || session.discovery_dequeue())
@@ -126,11 +88,11 @@ impl SemanticCapture {
         deadline: Instant,
         mut dequeue: impl FnMut() -> anyhow::Result<Option<DiscoveryItem>>,
     ) -> anyhow::Result<usize> {
-        if self.stopped {
-            self.pending_discovery_status = CollectionStatus::ReadError;
+        if self.stop.stopped() {
+            self.discovery.note_refused();
         }
         anyhow::ensure!(
-            !self.stopped && work <= crate::discovery::engine::LIVE_DISCOVERY_DRAIN_QUANTUM,
+            !self.stop.stopped() && work <= crate::discovery::engine::LIVE_DISCOVERY_DRAIN_QUANTUM,
             "semantic DISCOVERY service unavailable"
         );
         let mut records = 0;
@@ -143,9 +105,9 @@ impl SemanticCapture {
             records += usize::from(item.is_some());
             Ok(item)
         });
-        self.pending_discovery_status = self.pending_discovery_status.combine(status);
+        self.discovery.note(status);
         anyhow::ensure!(
-            self.pending_discovery_status == CollectionStatus::Complete,
+            self.discovery.complete(),
             "semantic DISCOVERY transport failed"
         );
         Ok(records)
@@ -159,7 +121,7 @@ impl SemanticCapture {
             crate::discovery::engine::LIVE_DISCOVERY_DRAIN_QUANTUM,
             dequeue,
         );
-        self.pending_discovery_status = self.pending_discovery_status.combine(status);
+        self.discovery.note(status);
     }
 
     pub(crate) fn router(&self) -> &InstanceRouter {
@@ -259,7 +221,7 @@ impl SemanticCapture {
     /// (counts only): sighting receipts minted carrying a birth, and
     /// New/AdmittedFirst births withheld by the re-offer cooldown.
     pub(crate) fn birth_offer_counts(&self) -> (u64, u64) {
-        (self.birth_offers_formed, self.birth_cooled_withheld)
+        self.tallies.birth_offer_counts()
     }
 
     /// Current partition instances for one observed (image, file) key,
@@ -284,12 +246,12 @@ impl SemanticCapture {
     /// (diagnostic only): the stop disclosure reads this beside
     /// the seal-bootstrap arms.
     pub(crate) fn take_drift_tolerated(&self) -> u64 {
-        self.take_drift_tolerated.load(Ordering::Relaxed)
+        self.tallies.take_drift_tolerated()
     }
 
     /// Count one retained take that succeeded across same-instance
     /// drift (diagnostic only).
     pub(super) fn note_take_drift_tolerated(&self) {
-        self.take_drift_tolerated.fetch_add(1, Ordering::Relaxed);
+        self.tallies.note_take_drift_tolerated();
     }
 }

@@ -43,11 +43,12 @@ impl SemanticCapture {
     ) -> Result<usize, crate::semantics_objects::journal::joint_driver::RawQuantumRefusal> {
         use crate::semantics_objects::journal::joint_driver::RawQuantumRefusal;
         quantum.validate_pending_finish(adapter, producers, discovery, q)?;
-        quantum.validate_pending_h0_owner(CollectedH0Owner(self.identity), self.next_token)?;
-        if self.stopped || self.router.domain() != producers.native_domain() {
+        quantum
+            .validate_pending_h0_owner(CollectedH0Owner(self.identity), self.positions.next())?;
+        if self.stop.stopped() || self.router.domain() != producers.native_domain() {
             return Err(RawQuantumRefusal::Stopped);
         }
-        if self.awaiting.len() > MAX_PENDING {
+        if self.work.calls().len() > MAX_PENDING {
             return Err(RawQuantumRefusal::Capacity);
         }
         let selected = |waiting: &Awaiting| {
@@ -56,7 +57,7 @@ impl SemanticCapture {
                 .is_some_and(|origin| origin.in_quantum(quantum.h0_identity()))
         };
         let mut count = 0usize;
-        for (position, waiting) in &self.awaiting {
+        for (position, waiting) in self.work.calls() {
             if selected(waiting) {
                 let origin = waiting
                     .collected_origin
@@ -82,7 +83,7 @@ impl SemanticCapture {
                     return Err(RawQuantumRefusal::Admission);
                 }
                 count += 1;
-            } else if self.awaiting.values().any(|candidate| {
+            } else if self.work.calls().values().any(|candidate| {
                 selected(candidate)
                     && candidate.record.base.event.image == waiting.record.base.event.image
             }) {
@@ -93,10 +94,11 @@ impl SemanticCapture {
         // its SAME original awaiting record in this Capture.
         for facts in self.router.pending_facts() {
             if self
-                .awaiting
+                .work
+                .calls()
                 .values()
                 .any(|waiting| selected(waiting) && waiting.record.base.event.image == facts.image)
-                && !self.awaiting.get(&facts.token).is_some_and(selected)
+                && !self.work.calls().get(&facts.token).is_some_and(selected)
             {
                 return Err(RawQuantumRefusal::Admission);
             }
@@ -131,7 +133,7 @@ impl SemanticCapture {
                 .checked_add(pending_q_array_bytes::<TickOutcome>(count)?.checked_mul(2)?)?
                 .checked_add(pending_q_array_bytes::<(u64, u64)>(count)?)?
                 .checked_add(pending_q_array_bytes::<(u64, u64, u32)>(
-                    self.awaiting.len(),
+                    self.work.calls().len(),
                 )?)?
                 .checked_add(self.router.pending_expiry_storage_bytes()?)
         })();
@@ -178,19 +180,19 @@ impl SemanticCapture {
             .try_reserve_exact(count)
             .map_err(|_| RawQuantumRefusal::Allocation)?;
         remaining_keys
-            .try_reserve_exact(self.awaiting.len())
+            .try_reserve_exact(self.work.calls().len())
             .map_err(|_| RawQuantumRefusal::Allocation)?;
         report
             .outcomes
             .try_reserve_exact(count)
             .map_err(|_| RawQuantumRefusal::Allocation)?;
         if images.capacity() != count
-            || remaining_keys.capacity() != self.awaiting.len()
+            || remaining_keys.capacity() != self.work.calls().len()
             || report.outcomes.capacity() != count
         {
             return Err(RawQuantumRefusal::Allocation);
         }
-        for waiting in self.awaiting.values().filter(|waiting| {
+        for waiting in self.work.calls().values().filter(|waiting| {
             waiting
                 .collected_origin
                 .is_some_and(|origin| origin.in_quantum(quantum.h0_identity()))
@@ -201,10 +203,10 @@ impl SemanticCapture {
         images.sort_unstable();
         images.dedup();
         let domain = self.router.domain();
-        let awaiting = &mut self.awaiting;
+        let work = &mut self.work;
         self.router
             .expire_images_into(&images, &mut |token, route| {
-                if let Some(waiting) = awaiting.remove(&token) {
+                if let Some(waiting) = work.take(token) {
                     Self::emit_in_domain(
                         domain,
                         Some(token),
@@ -216,14 +218,14 @@ impl SemanticCapture {
                     );
                 }
             });
-        if self.awaiting.is_empty() {
-            self.jobs.clear();
+        if self.work.calls().is_empty() {
+            self.work.clear_jobs();
         } else {
-            remaining_keys.extend(self.awaiting.values().map(Self::pending_key));
+            remaining_keys.extend(self.work.calls().values().map(Awaiting::key));
             remaining_keys.sort_unstable();
             remaining_keys.dedup();
-            self.jobs
-                .retain(|job| remaining_keys.binary_search(&job.key()).is_ok());
+            self.work
+                .keep_jobs(|job| remaining_keys.binary_search(&job.key()).is_ok());
         }
         self.stamp_disposition(report);
         self.note_collected_disposition(quantum, report)
@@ -243,14 +245,15 @@ impl SemanticCapture {
     ) -> Result<usize, crate::semantics_objects::journal::joint_driver::RawQuantumRefusal> {
         use crate::semantics_objects::journal::joint_driver::RawQuantumRefusal;
         quantum.validate_final_stop(adapter, producers, discovery, q)?;
-        quantum.validate_pending_h0_owner(CollectedH0Owner(self.identity), self.next_token)?;
-        if self.stopped || self.router.domain() != producers.native_domain() {
+        quantum
+            .validate_pending_h0_owner(CollectedH0Owner(self.identity), self.positions.next())?;
+        if self.stop.stopped() || self.router.domain() != producers.native_domain() {
             return Err(RawQuantumRefusal::Stopped);
         }
-        if !self.awaiting.is_empty() || self.router.pending_facts().next().is_some() {
+        if !self.work.calls().is_empty() || self.router.pending_facts().next().is_some() {
             return Err(RawQuantumRefusal::H0Undelivered);
         }
-        if self.exhausted || self.next_token.checked_add(1).is_none() {
+        if self.positions.exhausted() || self.positions.next().checked_add(1).is_none() {
             return Err(RawQuantumRefusal::IdentityExhausted);
         }
         std::mem::size_of::<TickReport>()
@@ -263,7 +266,7 @@ impl SemanticCapture {
     }
 
     pub(crate) fn owns_collected_finish(&self, owner: CollectedH0Owner) -> bool {
-        self.stopped && owner == CollectedH0Owner(self.identity)
+        self.stop.stopped() && owner == CollectedH0Owner(self.identity)
     }
 
     /// All fallible checks/reserves precede the actual Stop mutation. The
@@ -298,7 +301,7 @@ impl SemanticCapture {
         if report.outcomes.capacity() != 1 {
             return Err(RawQuantumRefusal::Capacity);
         }
-        let position = self.next_token;
+        let position = self.positions.next();
         // The existing Stop core writes into the caller's already-paid output;
         // there are no unresolved images/temporary expiry buffers at this gate.
         self.stop_into(report);
@@ -367,7 +370,7 @@ impl SemanticCapture {
             .allocate_position()
             .expect("a posed stall allocates its waiter token");
         let image = record.base.event.image;
-        self.awaiting.insert(
+        self.work.wait(
             token,
             Awaiting {
                 record,
@@ -401,11 +404,12 @@ impl SemanticCapture {
         report: &mut TickReport,
     ) -> Result<(), crate::semantics_objects::journal::joint_driver::RawQuantumRefusal> {
         use crate::semantics_objects::journal::joint_driver::RawQuantumRefusal;
-        quantum.validate_pending_h0_owner(CollectedH0Owner(self.identity), self.next_token)?;
-        if self.stopped {
+        quantum
+            .validate_pending_h0_owner(CollectedH0Owner(self.identity), self.positions.next())?;
+        if self.stop.stopped() {
             return Err(RawQuantumRefusal::Stopped);
         }
-        if self.awaiting.len() > MAX_PENDING {
+        if self.work.calls().len() > MAX_PENDING {
             return Err(RawQuantumRefusal::Capacity);
         }
         if report.outcomes.capacity() != 0
@@ -420,7 +424,7 @@ impl SemanticCapture {
         {
             return Err(RawQuantumRefusal::DispositionMismatch);
         }
-        let count = self.awaiting.len();
+        let count = self.work.calls().len();
         if count == 0 {
             return Err(RawQuantumRefusal::H0Undelivered);
         }
@@ -435,17 +439,17 @@ impl SemanticCapture {
         if images.capacity() != count || report.outcomes.capacity() != count {
             return Err(RawQuantumRefusal::Allocation);
         }
-        for waiting in self.awaiting.values() {
+        for waiting in self.work.calls().values() {
             let image = waiting.record.base.event.image;
             images.push((image.task_cookie, image.exec_id));
         }
         images.sort_unstable();
         images.dedup();
         let domain = self.router.domain();
-        let awaiting = &mut self.awaiting;
+        let work = &mut self.work;
         self.router
             .expire_images_into(&images, &mut |token, route| {
-                if let Some(waiting) = awaiting.remove(&token) {
+                if let Some(waiting) = work.take(token) {
                     Self::emit_in_domain(
                         domain,
                         Some(token),
@@ -457,7 +461,7 @@ impl SemanticCapture {
                     );
                 }
             });
-        self.jobs.clear();
+        self.work.clear_jobs();
         self.stamp_disposition(report);
         self.note_collected_disposition(quantum, report)
             .map_err(|_| RawQuantumRefusal::DispositionMismatch)?;
@@ -506,7 +510,7 @@ impl SemanticCapture {
             "foreign semantic Session"
         );
         anyhow::ensure!(
-            !self.stopped && gaps.len() <= MAX_INSTANCES,
+            !self.stop.stopped() && gaps.len() <= MAX_INSTANCES,
             "invalid physical gap publication"
         );
         // Validate the whole bounded publication before audit, CAS or state
@@ -514,8 +518,8 @@ impl SemanticCapture {
         for gap in &gaps {
             let episode = &gap.episode;
             let binding = self
-                .bindings
-                .get(&episode.image.task_cookie)
+                .tasks
+                .get(episode.image.task_cookie)
                 .ok_or_else(|| anyhow::anyhow!("physical gap custody unavailable"))?;
             anyhow::ensure!(
                 episode.domain == self.router.domain()
@@ -529,15 +533,15 @@ impl SemanticCapture {
         if gaps
             .iter()
             .all(|gap| gap.episode.applied.load(Ordering::SeqCst))
-            || self.image_failed
-            || self.exhausted
+            || self.coverage.failed()
+            || self.positions.exhausted()
         {
             return Ok(report);
         }
         if !self.audit(io, &mut report) {
             return Ok(report);
         }
-        let Some(cuts) = self.continuity_cuts.checked_add(1) else {
+        let Some(cuts) = self.tallies.next_continuity_cut() else {
             self.exhaust(&mut report);
             return Ok(report);
         };
@@ -545,12 +549,12 @@ impl SemanticCapture {
             self.exhaust(&mut report);
             return Ok(report);
         };
-        self.continuity_cuts = cuts; // Count actual successful userspace advances.
+        self.tallies.record_continuity_cuts(cuts);
         let Ok(health) = io.health() else {
             self.exhaust(&mut report);
             return Ok(report);
         };
-        if raised <= self.fault
+        if raised <= self.fault.fault()
             || raised > u64::from(u32::MAX)
             || health.fault < raised
             || health.fault > u64::from(u32::MAX)
@@ -572,6 +576,6 @@ impl SemanticCapture {
 
     /// The hook recursion-miss total at the last audit (counts only).
     pub(crate) fn hook_misses(&self) -> u64 {
-        self.hook_misses
+        self.fault.hook_misses()
     }
 }

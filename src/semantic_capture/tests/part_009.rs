@@ -412,8 +412,8 @@ fn joint_birth_witness_refuses_replaced_custody_provider_native_and_fence() {
             .is_err()
     );
     harness.io.domain = native;
-    let original_pin = harness.capture.bindings.get_mut(&71).unwrap().pin.clone();
-    harness.capture.bindings.get_mut(&71).unwrap().pin =
+    let original_pin = harness.capture.tasks.bindings.get_mut(&71).unwrap().pin.clone();
+    harness.capture.tasks.bindings.get_mut(&71).unwrap().pin =
         Arc::new(PidPin::open(original_pin.pid()).unwrap());
     assert!(
         witness
@@ -427,7 +427,7 @@ fn joint_birth_witness_refuses_replaced_custody_provider_native_and_fence() {
             .is_err(),
         "same PID and scalar identity cannot replace the original Arc"
     );
-    harness.capture.bindings.get_mut(&71).unwrap().pin = original_pin;
+    harness.capture.tasks.bindings.get_mut(&71).unwrap().pin = original_pin;
     let other = harness.io.watched[1].share();
     let original = std::mem::replace(&mut harness.io.watched[0], other);
     assert!(
@@ -841,9 +841,9 @@ fn joint_birth_witness_capture_latches_refuse_finally() {
         (true, true, true),
         (false, true, true),
     ] {
-        harness.capture.stopped = stopped;
-        harness.capture.exhausted = exhausted;
-        harness.capture.image_failed = image_failed;
+        harness.capture.stop.stopped = stopped;
+        harness.capture.positions.exhausted = exhausted;
+        harness.capture.coverage.image_failed = image_failed;
         let taken = witness
             .fresh_evidence_with(
                 &mut harness.io,
@@ -856,9 +856,9 @@ fn joint_birth_witness_capture_latches_refuse_finally() {
         let gate = harness.capture.absence_acquire_gate();
         outcomes.push(((stopped, exhausted, image_failed), taken, gate));
     }
-    harness.capture.stopped = false;
-    harness.capture.exhausted = false;
-    harness.capture.image_failed = false;
+    harness.capture.stop.stopped = false;
+    harness.capture.positions.exhausted = false;
+    harness.capture.coverage.image_failed = false;
     assert_eq!(
         outcomes,
         vec![
@@ -927,14 +927,14 @@ fn joint_birth_absence_gate_busy_refuses_current_partition() {
         (2, false, false, true),
         (1, true, true, true),
     ] {
-        harness.capture.stopped = stopped;
-        harness.capture.exhausted = exhausted;
-        harness.capture.image_failed = image_failed;
-        harness.capture.jobs.clear();
-        harness.capture.awaiting.clear();
+        harness.capture.stop.stopped = stopped;
+        harness.capture.positions.exhausted = exhausted;
+        harness.capture.coverage.image_failed = image_failed;
+        harness.capture.work.jobs.clear();
+        harness.capture.work.awaiting.clear();
         // The gate only tests emptiness, never the queued content.
         if busy == 1 {
-            harness.capture.jobs.push_back(ScanJob {
+            harness.capture.work.jobs.push_back(ScanJob {
                 image: harness.io.current_image,
                 endpoint: Endpoint {
                     object: PinnedObjectId(0),
@@ -950,7 +950,7 @@ fn joint_birth_absence_gate_busy_refuses_current_partition() {
         if busy == 2 {
             harness.io.call(1, 0);
             let record = harness.io.records.pop_front().expect("scripted record");
-            harness.capture.awaiting.insert(
+            harness.capture.work.awaiting.insert(
                 7,
                 Awaiting {
                     record,

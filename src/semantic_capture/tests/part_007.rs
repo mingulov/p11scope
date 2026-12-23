@@ -37,7 +37,7 @@ fn joint_take_refresh_cadence_counts_lost_custody_as_shed() {
     child.0.kill().unwrap();
     child.0.wait().unwrap();
     assert!(!dead.still_the_same(), "precondition: the pin is dead");
-    harness.capture.bindings.get_mut(&cookie).unwrap().pin = dead;
+    harness.capture.tasks.bindings.get_mut(&cookie).unwrap().pin = dead;
     harness.capture.request_partition_refresh(
         receipt.image,
         receipt.endpoint.file_slot,
@@ -698,7 +698,7 @@ fn joint_take_refresh_cadence_counts_requests_refused_at_ingress() {
         "a request past the cap is a counted gap"
     );
     {
-        let _held = capture.refresh_interests.lock().unwrap();
+        let _held = capture.refresh.refresh_interests.lock().unwrap();
         request(10_000);
     }
     assert_eq!(

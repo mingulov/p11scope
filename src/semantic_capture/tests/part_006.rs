@@ -532,7 +532,7 @@ fn seed_tables_past_stride(harness: &mut JointBirthHarness, entries: u64) {
     for index in 0..entries {
         harness.io.call(1_000 + index, 0);
         let record = harness.io.records.pop_back().expect("scripted call");
-        harness.capture.awaiting.insert(
+        harness.capture.work.awaiting.insert(
             u64::MAX / 2 + index,
             Awaiting {
                 record,
@@ -540,7 +540,7 @@ fn seed_tables_past_stride(harness: &mut JointBirthHarness, entries: u64) {
                 collected_origin: None,
             },
         );
-        harness.capture.bindings.insert(
+        harness.capture.tasks.bindings.insert(
             1_000 + index,
             TaskBinding {
                 domain: harness.capture.router.domain(),
@@ -622,14 +622,14 @@ fn joint_take_refresh_cadence_walks_no_table_past_its_credit() {
     while harness.capture.has_queued_take_refresh() {
         passes += 1;
         assert!(passes <= 64, "the cursor converges");
-        let before = harness.capture.walk_units_for_test;
+        let before = harness.capture.probe.walk_units;
         let mut budget = 1;
         let report =
             harness
                 .capture
                 .sweep_take_refresh_with(&mut harness.io, &mut budget, deadline);
         let spent = 1 - budget;
-        let walked = harness.capture.walk_units_for_test - before;
+        let walked = harness.capture.probe.walk_units - before;
         assert!(
             walked <= 64 * spent,
             "pass {passes}: walked {walked} entries on {spent} credit"
@@ -660,7 +660,7 @@ fn joint_take_refresh_cadence_defers_moved_fault_to_the_tick() {
         fault: 1,
         sticky: 0,
     }));
-    let walked = harness.capture.walk_units_for_test;
+    let walked = harness.capture.probe.walk_units;
     let scans = harness.io.attempts.len();
     let deadline = harness.io.now() + Duration::from_secs(10);
     let mut budget = 64;
@@ -674,7 +674,7 @@ fn joint_take_refresh_cadence_defers_moved_fault_to_the_tick() {
     assert!(report.current.is_empty() && report.observations.is_empty());
     assert_eq!(harness.io.attempts.len(), scans, "no scan after a move");
     assert_eq!(
-        harness.capture.walk_units_for_test, walked,
+        harness.capture.probe.walk_units, walked,
         "no table walk under the cadence credit"
     );
     assert!(
@@ -691,7 +691,7 @@ fn joint_take_refresh_cadence_defers_failed_health_to_the_tick() {
     let (mut harness, _, _) = raced_refresh_witness();
     seed_tables_past_stride(&mut harness, 100);
     harness.io.health.push_back(Err(scripted_health_error()));
-    let walked = harness.capture.walk_units_for_test;
+    let walked = harness.capture.probe.walk_units;
     let raises = harness.io.raises;
     let deadline = harness.io.now() + Duration::from_secs(10);
     let mut budget = 64;
@@ -700,7 +700,7 @@ fn joint_take_refresh_cadence_defers_failed_health_to_the_tick() {
         .sweep_take_refresh_with(&mut harness.io, &mut budget, deadline);
     assert!(report.outcomes.is_empty(), "no coverage failure from here");
     assert_eq!(harness.io.raises, raises, "no fault raise from here");
-    assert_eq!(harness.capture.walk_units_for_test, walked);
+    assert_eq!(harness.capture.probe.walk_units, walked);
     assert!(harness.capture.has_queued_take_refresh());
 }
 

@@ -408,15 +408,20 @@ fn successor_binding_at_horizon_sheds_never_bound_exec() {
     {
         let h0 = scene.h0.0.borrow();
         assert_eq!(
-            h0.capture.retained.len(),
+            h0.capture.retention.retained.len(),
             1,
             "only the drained image holds a marker"
         );
         assert!(
-            h0.capture.retained.contains_key(&(7, 1)),
+            h0.capture.retention.retained.contains_key(&(7, 1)),
             "the drained (7,1) holds its marker before the horizon"
         );
-        let binding = h0.capture.bindings.get(&7).expect("binding installed");
+        let binding = h0
+            .capture
+            .tasks
+            .bindings
+            .get(&7)
+            .expect("binding installed");
         assert!(
             binding.current && binding.image == newer,
             "the cookie binds the successor exec"
@@ -445,7 +450,14 @@ fn successor_binding_at_horizon_sheds_never_bound_exec() {
         "the horizon expiry frees the pending budget mid-run"
     );
     assert!(
-        !scene.h0.0.borrow().capture.retained.contains_key(&(7, 1)),
+        !scene
+            .h0
+            .0
+            .borrow()
+            .capture
+            .retention
+            .retained
+            .contains_key(&(7, 1)),
         "the shed exec leaves the retained membership"
     );
     // Stop stays finite and the full account reconciles.
@@ -516,12 +528,12 @@ fn repeated_exec_transitions_drop_historical_markers() {
                 "k={k}: burst HELD as pending"
             );
             assert_eq!(
-                h0.capture.awaiting.len(),
+                h0.capture.work.awaiting.len(),
                 2,
                 "k={k}: burst HELD in awaiting"
             );
             assert!(
-                h0.capture.retained.contains_key(&(7, k)),
+                h0.capture.retention.retained.contains_key(&(7, k)),
                 "k={k}: marker present"
             );
         }
@@ -557,13 +569,21 @@ fn repeated_exec_transitions_drop_historical_markers() {
                 0,
                 "k={k}: pending drained"
             );
-            assert!(h0.capture.awaiting.is_empty(), "k={k}: awaiting drained");
+            assert!(
+                h0.capture.work.awaiting.is_empty(),
+                "k={k}: awaiting drained"
+            );
             assert_eq!(
                 h0.capture.retained_registration_ns(image),
                 Some(stamp),
                 "k={k}: drain stamp preserved"
             );
-            let binding = h0.capture.bindings.get(&7).expect("binding installed");
+            let binding = h0
+                .capture
+                .tasks
+                .bindings
+                .get(&7)
+                .expect("binding installed");
             assert!(
                 binding.current && binding.image == image,
                 "k={k}: bound to the burst image"
@@ -591,7 +611,7 @@ fn repeated_exec_transitions_drop_historical_markers() {
             .count() as u64;
         {
             let h0 = scene.h0.0.borrow();
-            let binding = h0.capture.bindings.get(&7).expect("binding present");
+            let binding = h0.capture.tasks.bindings.get(&7).expect("binding present");
             assert!(
                 binding.current && binding.image == next,
                 "k={k}: transition installed"
@@ -610,6 +630,7 @@ fn repeated_exec_transitions_drop_historical_markers() {
             let h0 = scene.h0.0.borrow();
             let awaited: std::collections::BTreeSet<(u64, u64)> = h0
                 .capture
+                .work
                 .awaiting
                 .values()
                 .map(|waiting| {
@@ -619,13 +640,13 @@ fn repeated_exec_transitions_drop_historical_markers() {
                 .collect();
             eprintln!(
                 "k={k}: retained={} awaited={} shed={shed}",
-                h0.capture.retained.len(),
+                h0.capture.retention.retained.len(),
                 awaited.len()
             );
             assert!(
-                h0.capture.retained.len() <= awaited.len() + 1,
+                h0.capture.retention.retained.len() <= awaited.len() + 1,
                 "k={k}: retained {} <= awaited {} + 1",
-                h0.capture.retained.len(),
+                h0.capture.retention.retained.len(),
                 awaited.len()
             );
         }
@@ -641,7 +662,7 @@ fn repeated_exec_transitions_drop_historical_markers() {
             .filter(|call| matches!(call.route(), Route::Unknown(_)))
             .count() as u64;
         assert_eq!(h0.capture.router().pending_len(), 0);
-        assert!(h0.capture.awaiting.is_empty());
+        assert!(h0.capture.work.awaiting.is_empty());
     }
     assert_eq!(joined, 16, "all 8 bursts joined");
     assert_eq!(shed, 0, "zero shed overall");
@@ -652,7 +673,7 @@ fn repeated_exec_transitions_drop_historical_markers() {
         .count() as u64;
     assert_eq!(shed, 0, "stop adds no shed");
     assert!(
-        scene.h0.0.borrow().capture.retained.is_empty(),
+        scene.h0.0.borrow().capture.retention.retained.is_empty(),
         "no stranded markers"
     );
 }

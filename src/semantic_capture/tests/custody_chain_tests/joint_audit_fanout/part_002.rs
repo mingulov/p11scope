@@ -184,7 +184,7 @@ impl crate::inventory_semantics::JointMachineIo for HeldMachineIo<'_> {
             .ok_or(SemanticRefusal::Unavailable)?;
         let mut held = self.h0.0.borrow_mut();
         let HeldH0 { capture, .. } = &mut *held;
-        assert!(!capture.stopped, "the actual Capture stops only once");
+        assert!(!capture.stop.stopped, "the actual Capture stops only once");
         if finish.pose_pending_refusal_at_stop {
             // The review's at-Q shape, posed atomically with the gate:
             // a spent pass budget, a drained queue, one fresh key
@@ -234,7 +234,7 @@ impl crate::inventory_semantics::JointMachineIo for HeldMachineIo<'_> {
                 report,
             )
             .map_err(|_| SemanticRefusal::Unavailable)?;
-        assert!(capture.stopped);
+        assert!(capture.stop.stopped);
         assert!(report.current().is_empty());
         // Snapshot what the REAL at-Q drain carried, before posed
         // extras join below: the at-Q terminal-drain twin asserts the

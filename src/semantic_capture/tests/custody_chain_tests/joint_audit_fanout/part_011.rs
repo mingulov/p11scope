@@ -670,13 +670,13 @@ fn joint_machine_begin_slices_and_h0_pending_do_not_repoll() {
     fixture.scene.push(std::process::id(), 1, "C_SignInit", 4);
     for _ in 0..128 {
         fixture.service(1).unwrap();
-        if fixture.scene.real.h0.0.borrow().capture.awaiting.len() == 1
+        if fixture.scene.real.h0.0.borrow().capture.work.awaiting.len() == 1
             && fixture.machine.retained_h0_for_test().is_some()
         {
             break;
         }
     }
-    assert_eq!(fixture.scene.real.h0.0.borrow().capture.awaiting.len(), 1);
+    assert_eq!(fixture.scene.real.h0.0.borrow().capture.work.awaiting.len(), 1);
     let raw = fixture.machine.retained_raw_for_test().unwrap();
     assert_eq!(
         raw.pending_h0_records(),
@@ -822,7 +822,7 @@ impl PendingQCustody {
             capture: held.capture.identity,
             pending: held
                 .capture
-                .awaiting
+                .work.awaiting
                 .iter()
                 .map(|(position, waiting)| (*position, waiting.collected_origin.unwrap()))
                 .collect(),
@@ -874,6 +874,6 @@ impl PendingQCustody {
         assert_eq!(after.charged, self.charged);
         assert_eq!(after.resolutions, self.resolutions);
         assert_eq!(after.unobserved, self.unobserved);
-        assert!(!fixture.scene.real.h0.0.borrow().capture.stopped);
+        assert!(!fixture.scene.real.h0.0.borrow().capture.stop.stopped);
     }
 }

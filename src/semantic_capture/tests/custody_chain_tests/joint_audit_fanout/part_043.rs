@@ -20,7 +20,7 @@ fn seal_pending_across_stop_incomplete(mixed: bool) {
     let h0 = fixture.scene.real.h0.clone();
     let _ = h0.0.borrow_mut().capture.stop();
     assert!(
-        h0.0.borrow().capture.stopped,
+        h0.0.borrow().capture.stop.stopped,
         "control: the capture is stopped"
     );
     let mut takes = NativeFrameBirths {
@@ -198,7 +198,7 @@ fn joint_seal_pending_across_stop_disposes_incomplete_once_under_resource_failur
     let h0 = fixture.scene.real.h0.clone();
     let _ = h0.0.borrow_mut().capture.stop();
     assert!(
-        h0.0.borrow().capture.stopped,
+        h0.0.borrow().capture.stop.stopped,
         "control: the capture is stopped"
     );
     let mut takes = NativeFrameBirths {

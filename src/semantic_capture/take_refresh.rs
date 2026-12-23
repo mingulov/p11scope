@@ -29,40 +29,9 @@ impl SemanticCapture {
         attachment_slot: u32,
         pid: u32,
     ) {
-        // A stopped capture can never drain: refuse up front with the
-        // typed gap instead of queueing into a dead end. (Takes run on
-        // the service thread, so no other thread can stop between this
-        // check and the insert below.)
-        if self.stopped {
-            Self::count_ingress_refusal(
-                &self.refresh_ingress_refused,
-                &self.pending_shed.ingress_shed,
-            );
-            return;
-        }
-        let Ok(mut interests) = self.refresh_interests.try_lock() else {
-            Self::count_ingress_refusal(
-                &self.refresh_ingress_refused,
-                &self.pending_shed.ingress_shed,
-            );
-            return;
-        };
-        let key = (image.task_cookie, image.exec_id, file_slot);
-        if !interests.queued.contains_key(&key)
-            && (interests.queued.len() >= MAX_PENDING
-                || interests.post_snapshot_creates >= REFRESH_POST_SNAPSHOT_HEADROOM)
-        {
-            Self::count_ingress_refusal(
-                &self.refresh_ingress_refused,
-                &self.pending_shed.ingress_shed,
-            );
-            return;
-        }
-        if !interests.queued.contains_key(&key) {
-            interests.post_snapshot_creates = interests.post_snapshot_creates.saturating_add(1);
-        }
-        interests.queued.insert(
-            key,
+        self.refresh.request(
+            self.stop.stopped(),
+            (image.task_cookie, image.exec_id, file_slot),
             RefreshInterest {
                 image,
                 attachment_slot,
@@ -71,31 +40,10 @@ impl SemanticCapture {
         );
     }
 
-    /// Count one refused refresh request, diagnostically and toward
-    /// the typed shed gap. Takes the counters directly so callers
-    /// holding the queue guard stay borrow-clean. The typed increment
-    /// cannot drop on CAS contention: `try_update` retries until the
-    /// closure's value lands, and the closure always returns `Some`
-    /// (the `Err` arm is unreachable by construction).
-    pub(super) fn count_ingress_refusal(refused: &AtomicU64, shed: &AtomicU32) {
-        refused.fetch_add(1, Ordering::Relaxed);
-        let _ = shed.try_update(Ordering::Relaxed, Ordering::Relaxed, |shed| {
-            Some(shed.saturating_add(1))
-        });
-    }
-
-    /// Drain every pending shed/refusal side counter into a report's
-    /// typed shed count. Swap-take: exactly one report carries each
-    /// refusal. THE terminal routine: the tick, the cadence sweep and
-    /// both stop arms call this same routine, so a refusal pending at
-    /// any report boundary discloses through the first report that
-    /// runs. The destructure below is exhaustive on purpose (no `..`):
-    /// a new [`PendingShedSides`] field breaks compilation here until
-    /// the drain carries it.
+    /// Carry every pending shed disclosure into `report` (see
+    /// [`RefreshAdmission::drain_pending_shed`]).
     pub(super) fn drain_pending_shed(&self, report: &mut TickReport) {
-        let PendingShedSides { ingress_shed } = &self.pending_shed;
-        let shed = ingress_shed.swap(0, Ordering::Relaxed);
-        report.take_refresh_shed = report.take_refresh_shed.saturating_add(shed);
+        self.refresh.drain_pending_shed(report);
     }
 
     /// Whether a partition refresh is queued for one key
@@ -107,18 +55,14 @@ impl SemanticCapture {
         exec: u64,
         file_slot: u32,
     ) -> bool {
-        self.refresh_interests
-            .try_lock()
-            .is_ok_and(|interests| interests.queued.contains_key(&(cookie, exec, file_slot)))
+        self.refresh.contains((cookie, exec, file_slot))
     }
 
     /// Queued partition refreshes (test-only drain reach for the
     /// refresh twins).
     #[cfg(test)]
     pub(crate) fn refresh_interest_count_for_test(&self) -> usize {
-        self.refresh_interests
-            .try_lock()
-            .map_or(0, |interests| interests.queued.len())
+        self.refresh.queued_len()
     }
 
     /// Start a collection pass's interest budget: reset the
@@ -130,31 +74,21 @@ impl SemanticCapture {
     /// the queue cap on contention (the reservation covers the worst
     /// case, and the un-reset counter only over-refuses).
     pub(crate) fn begin_refresh_interest_pass(&self) -> usize {
-        self.refresh_interests
-            .try_lock()
-            .map_or(MAX_PENDING, |mut queue| {
-                queue.post_snapshot_creates = 0;
-                queue.queued.len()
-            })
+        self.refresh.begin_pass()
     }
 
     /// Drain take-requested partition refreshes for the tick's
     /// joined sweep. Fail-soft: a contended drain waits for the
     /// next tick.
     pub(super) fn take_refresh_interests(&self) -> Vec<((u64, u64, u32), RefreshInterest)> {
-        let Ok(mut interests) = self.refresh_interests.try_lock() else {
-            return Vec::new();
-        };
-        std::mem::take(&mut interests.queued).into_iter().collect()
+        self.refresh.take_all()
     }
 
     /// Pop one take-requested refresh interest (smallest key) for
     /// the budgeted cadence step. Fail-soft: a contended queue
     /// waits for the next eligible step.
     pub(super) fn take_one_refresh_interest(&self) -> Option<((u64, u64, u32), RefreshInterest)> {
-        let mut interests = self.refresh_interests.try_lock().ok()?;
-        let key = interests.queued.keys().next().copied()?;
-        interests.queued.remove_entry(&key)
+        self.refresh.take_one()
     }
 
     /// Re-queue one unprocessed refresh interest for a later step (a
@@ -167,34 +101,23 @@ impl SemanticCapture {
         key: (u64, u64, u32),
         interest: RefreshInterest,
     ) -> bool {
-        let Ok(mut interests) = self.refresh_interests.try_lock() else {
-            return false;
-        };
-        if interests.queued.contains_key(&key) {
-            return true;
-        }
-        if interests.queued.len() >= MAX_PENDING {
-            return false;
-        }
-        interests.queued.insert(key, interest);
-        true
+        self.refresh.requeue(key, interest)
     }
 
     pub(super) fn note_late_read(&self, late: bool) {
-        self.late_reads
-            .fetch_add(u64::from(late), Ordering::Relaxed);
+        self.tallies.note_late_read(late);
     }
 
     /// Scans and checks of a process that ran past their time slice.
     pub(crate) fn late_reads(&self) -> u64 {
-        self.late_reads.load(Ordering::Relaxed)
+        self.tallies.late_reads()
     }
 
     /// Take-refresh keys re-scanned by cadence sweeps
     /// (diagnostic only): the stop disclosure reads this beside
     /// the seal-bootstrap arms.
     pub(crate) fn take_refresh_scans(&self) -> u64 {
-        self.take_refresh_scans
+        self.cadence.scans()
     }
 
     /// Whether any take-refresh work waits (production reach for the
@@ -205,26 +128,14 @@ impl SemanticCapture {
     /// Fail-soft: a contended queue check reads empty and the next
     /// service retries.
     pub(crate) fn has_queued_take_refresh(&self) -> bool {
-        self.take_refresh_held.is_some()
-            || self.pending_shed.ingress_shed.load(Ordering::Relaxed) > 0
-            || self
-                .refresh_interests
-                .try_lock()
-                .is_ok_and(|interests| !interests.queued.is_empty())
+        self.cadence.holding() || self.refresh.has_work()
     }
 
     /// Take-refresh cadence telemetry (diagnostic only). The dropped
     /// total includes requests refused at ingress.
     pub(crate) fn take_refresh_counts(&self) -> TakeRefreshCounts {
-        TakeRefreshCounts {
-            scans: self.take_refresh_scans,
-            late_reads: self.late_reads(),
-            dropped: self
-                .take_refresh_counts
-                .dropped
-                .saturating_add(self.refresh_ingress_refused.load(Ordering::Relaxed)),
-            ..self.take_refresh_counts
-        }
+        self.cadence
+            .counts(self.refresh.ingress_refused(), self.late_reads())
     }
 
     /// One bounded no-call take-refresh pass through the same owned
@@ -294,37 +205,37 @@ impl SemanticCapture {
         if !self.has_queued_take_refresh() {
             return report;
         }
-        if self.stopped {
+        if self.stop.stopped() {
             // Defensive: stop() already cleared the held interest, so
             // this is reachable only with a posed hold; count it all
             // the same (a held interest dropped at stop is stale, wherever).
-            if self.take_refresh_held.take().is_some() {
+            if self.cadence.take_held().is_some() {
                 report.take_refresh_stale = report.take_refresh_stale.saturating_add(1);
             }
             return report;
         }
         // At most one interest per pass: a resumed one counts.
-        let mut started = self.take_refresh_held.is_some();
+        let mut started = self.cadence.holding();
         loop {
             // Memory-only gates first: a failed, exhausted, sticky or
             // incompletely audited capture (or a deferred health move)
             // does no I/O and keeps the held interest.
-            if self.image_failed
-                || self.exhausted
-                || self.sticky != 0
-                || self.pending_discovery_status != CollectionStatus::Complete
-                || self.take_refresh_audit_deferred
+            if self.coverage.failed()
+                || self.positions.exhausted()
+                || self.fault.sticky() != 0
+                || !self.discovery.complete()
+                || self.cadence.audit_deferred()
             {
                 break;
             }
-            if self.take_refresh_held.is_none() && started {
+            if !self.cadence.holding() && started {
                 break;
             }
             if *budget == 0 || io.now() >= service_deadline {
-                self.take_refresh_counts.yields = self.take_refresh_counts.yields.saturating_add(1);
+                self.cadence.note_yield();
                 break;
             }
-            let Some(mut held) = self.take_refresh_held.take() else {
+            let Some(mut held) = self.cadence.take_held() else {
                 started = true;
                 let Some((key, interest)) = self.take_one_refresh_interest() else {
                     break;
@@ -334,15 +245,14 @@ impl SemanticCapture {
                 // for the scan it gates.
                 *budget -= 1;
                 let Some((endpoint, pin)) = self.refresh_binding(io, key, interest) else {
-                    self.take_refresh_counts.dropped =
-                        self.take_refresh_counts.dropped.saturating_add(1);
+                    self.cadence.note_drop();
                     // A stale pick permanently drops a queued
                     // interest: count it toward the typed stale total
                     // like the tick drain does, never only diagnostic.
                     report.take_refresh_stale = report.take_refresh_stale.saturating_add(1);
                     break;
                 };
-                self.take_refresh_held = Some(HeldRefresh {
+                self.cadence.hold(HeldRefresh {
                     key,
                     interest,
                     endpoint,
@@ -355,12 +265,11 @@ impl SemanticCapture {
                 continue;
             };
             match self.refresh_stage(io, &mut held, budget, service_deadline, &mut report) {
-                RefreshFlow::Continue => self.take_refresh_held = Some(held),
+                RefreshFlow::Continue => self.cadence.hold(held),
                 RefreshFlow::Done => {}
                 RefreshFlow::Yield => {
-                    self.take_refresh_held = Some(held);
-                    self.take_refresh_counts.yields =
-                        self.take_refresh_counts.yields.saturating_add(1);
+                    self.cadence.hold(held);
+                    self.cadence.note_yield();
                     break;
                 }
             }
@@ -382,7 +291,7 @@ impl SemanticCapture {
         if endpoint.file_slot != key.2 {
             return None;
         }
-        let binding = self.bindings.get(&interest.image.task_cookie)?;
+        let binding = self.tasks.get(interest.image.task_cookie)?;
         if binding.domain != self.router.domain()
             || !binding.current
             || binding.image != interest.image
@@ -412,7 +321,7 @@ impl SemanticCapture {
         report: &mut TickReport,
     ) {
         if !self.requeue_refresh_interest(key, interest) {
-            self.take_refresh_counts.dropped = self.take_refresh_counts.dropped.saturating_add(1);
+            self.cadence.note_drop();
             report.take_refresh_shed = report.take_refresh_shed.saturating_add(1);
         }
     }
@@ -433,12 +342,7 @@ impl SemanticCapture {
             HealthStep::More => None,
             HealthStep::Read { fault, sticky } => {
                 let (_, raises) = io.hook_miss_totals();
-                Some(
-                    fault == self.fault
-                        && sticky == 0
-                        && self.sticky == 0
-                        && raises == self.miss_raises,
-                )
+                Some(self.fault.steady(fault, sticky, raises))
             }
             HealthStep::Moved | HealthStep::Failed => Some(false),
         }
@@ -454,8 +358,7 @@ impl SemanticCapture {
         interest: RefreshInterest,
         report: &mut TickReport,
     ) {
-        self.take_refresh_audit_deferred = true;
-        self.take_refresh_counts.deferred = self.take_refresh_counts.deferred.saturating_add(1);
+        self.cadence.defer_audit();
         self.release_refresh(key, interest, report);
     }
 
@@ -473,7 +376,7 @@ impl SemanticCapture {
         {
             return true;
         }
-        self.take_refresh_counts.restarts = self.take_refresh_counts.restarts.saturating_add(1);
+        self.cadence.note_restart();
         self.release_refresh(held.key, held.interest, report);
         false
     }
@@ -487,7 +390,7 @@ impl SemanticCapture {
     ) {
         report.scan_refusals.push(refusal);
         #[cfg(test)]
-        self.last_refusal_by_key_for_test.insert(job.key(), refusal);
+        self.probe.note_refusal(job.key(), refusal);
         #[cfg(not(test))]
         let _ = job;
     }
@@ -522,7 +425,7 @@ impl SemanticCapture {
         } = &held.stage
             && *proven != session
         {
-            self.take_refresh_counts.restarts = self.take_refresh_counts.restarts.saturating_add(1);
+            self.cadence.note_restart();
             held.attached = true;
             held.stage = RefreshStage::Readback { next: 0, session };
             return RefreshFlow::Continue;
@@ -591,8 +494,7 @@ impl SemanticCapture {
             }
             RefreshStage::Custody { session } => {
                 if !self.refresh_binding_holds(io, held) {
-                    self.take_refresh_counts.dropped =
-                        self.take_refresh_counts.dropped.saturating_add(1);
+                    self.cadence.note_drop();
                     // A binding that moved mid-cadence permanently loses
                     // its queued interest: count it toward the typed
                     // stale total, never only diagnostic.
@@ -601,8 +503,7 @@ impl SemanticCapture {
                 }
                 *budget -= 1;
                 if !io.custody(&held.pin) {
-                    self.take_refresh_counts.dropped =
-                        self.take_refresh_counts.dropped.saturating_add(1);
+                    self.cadence.note_drop();
                     // Lost custody loses the queued interest with it:
                     // count it toward the typed stale total.
                     report.take_refresh_stale = report.take_refresh_stale.saturating_add(1);
@@ -622,8 +523,7 @@ impl SemanticCapture {
                 storage_before,
             } => {
                 if !self.refresh_binding_holds(io, held) {
-                    self.take_refresh_counts.dropped =
-                        self.take_refresh_counts.dropped.saturating_add(1);
+                    self.cadence.note_drop();
                     // A binding that moved before the scan permanently
                     // loses its queued interest: count it toward the
                     // typed stale total, never only diagnostic.
@@ -650,7 +550,7 @@ impl SemanticCapture {
                     birth_cut: None,
                 };
                 report.scans += 1;
-                self.take_refresh_scans = self.take_refresh_scans.saturating_add(1);
+                self.cadence.note_scan();
                 let fence = self.router.fence();
                 let attempt_deadline = slice_end.min(proof_deadline).min(service_deadline);
                 let result = io.scan(&job, attempt_deadline, fence, &|| self.router.fence());
@@ -721,8 +621,7 @@ impl SemanticCapture {
                 let before = scanned.storage;
                 let after = io.storage_null();
                 if before.is_some() && after.is_some() && before != after {
-                    self.take_refresh_counts.restarts =
-                        self.take_refresh_counts.restarts.saturating_add(1);
+                    self.cadence.note_restart();
                     self.release_refresh(held.key, held.interest, report);
                     return RefreshFlow::Done;
                 }
@@ -821,7 +720,7 @@ impl SemanticCapture {
         let Some(pin) = io.target(pid) else {
             return JoinedScanOutcome::Skipped;
         };
-        let Some(binding) = self.bindings.get(&image.task_cookie) else {
+        let Some(binding) = self.tasks.get(image.task_cookie) else {
             return JoinedScanOutcome::Skipped;
         };
         if binding.domain != self.router.domain()
@@ -877,7 +776,7 @@ impl SemanticCapture {
                     }
                     report.scan_refusals.push(refusal);
                     #[cfg(test)]
-                    self.last_refusal_by_key_for_test.insert(job.key(), refusal);
+                    self.probe.note_refusal(job.key(), refusal);
                     // A process on its way out loses its maps before its
                     // pin reads as ended: what is left of this scan's own
                     // slice waits for that.
@@ -910,6 +809,6 @@ impl SemanticCapture {
     }
 
     pub(crate) fn continuity_cuts(&self) -> u64 {
-        self.continuity_cuts
+        self.tallies.continuity_cuts()
     }
 }

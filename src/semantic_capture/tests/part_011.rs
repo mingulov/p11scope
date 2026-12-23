@@ -174,7 +174,7 @@ fn object_producer_full_record_mixed_cursor_and_pending() {
             .any(|item| matches!(item, TickOutcome::Other(_))),
         "the lifecycle record still reports while calls wait"
     );
-    assert_eq!(capture.awaiting.len(), 2);
+    assert_eq!(capture.work.awaiting.len(), 2);
     io.fail_file = None;
     let resolved = capture.tick_with(&mut io).unwrap();
     assert_eq!(
@@ -191,7 +191,7 @@ fn object_producer_full_record_mixed_cursor_and_pending() {
     // A quiet tick emits nothing further: no duplicate delivery.
     let quiet = capture.tick_with(&mut io).unwrap();
     assert_eq!(quiet.calls().count(), 0);
-    assert!(capture.awaiting.is_empty());
+    assert!(capture.work.awaiting.is_empty());
 
     // The owned H3 routed call converts move-only with its exact
     // validated payload; the position is the original cursor order.
@@ -235,7 +235,7 @@ fn object_producer_full_record_mixed_cursor_and_pending() {
         )),
         "stop discloses Stopped"
     );
-    assert!(capture.awaiting.is_empty());
+    assert!(capture.work.awaiting.is_empty());
 
     // The stop-time bounded cursor delivers the 608-byte form intact.
     let mut terminal = EventDrain::over(ScriptedRecords::records([full], 1));
@@ -439,8 +439,8 @@ fn tick_report_carries_disposition_inputs() {
     io.semantic_call("C_Sign", 0, 0);
     let report = capture.tick_with(&mut io).unwrap();
     assert_eq!(report.calls().count(), 2);
-    assert_eq!(report.allocated_below(), capture.next_token);
-    assert!(capture.next_token > 1);
+    assert_eq!(report.allocated_below(), capture.positions.next_token);
+    assert!(capture.positions.next_token > 1);
     assert_eq!(report.awaiting_floor(), None);
     assert_eq!(report.shed_floor(), None);
     assert!(!report.exhausted());
@@ -451,30 +451,30 @@ fn tick_report_carries_disposition_inputs() {
     io.fail_file = Some(1);
     io.semantic_call("C_SignInit", 1, 0);
     let pending = capture.tick_with(&mut io).unwrap();
-    assert_eq!(capture.awaiting.len(), 1);
-    let token = *capture.awaiting.keys().next().unwrap();
+    assert_eq!(capture.work.awaiting.len(), 1);
+    let token = *capture.work.awaiting.keys().next().unwrap();
     assert_eq!(pending.awaiting_floor(), Some(token));
-    assert_eq!(pending.allocated_below(), capture.next_token);
-    assert!(capture.next_token > token);
+    assert_eq!(pending.allocated_below(), capture.positions.next_token);
+    assert!(capture.positions.next_token > token);
 }
 
 #[test]
 fn terminal_stop_report_carries_actual_h0_watermark() {
     let mut capture =
         SemanticCapture::in_domain(NativeDomainId::mint(), TickLimits::default()).unwrap();
-    let before = capture.next_token;
+    let before = capture.positions.next_token;
     let report = capture.stop();
     assert_eq!(report.outcomes().len(), 1);
     assert_eq!(report.outcomes()[0].position(), Some(before));
-    assert_eq!(capture.next_token, before + 1);
-    assert_eq!(report.allocated_below(), capture.next_token);
+    assert_eq!(capture.positions.next_token, before + 1);
+    assert_eq!(report.allocated_below(), capture.positions.next_token);
     assert_eq!(report.awaiting_floor(), None);
     assert!(!report.exhausted());
 
     let repeated = capture.stop();
     assert!(repeated.outcomes().is_empty());
-    assert_eq!(repeated.allocated_below(), capture.next_token);
-    assert_eq!(capture.next_token, before + 1);
+    assert_eq!(repeated.allocated_below(), capture.positions.next_token);
+    assert_eq!(capture.positions.next_token, before + 1);
 }
 
 fn retained_joint_quantum(
@@ -630,7 +630,7 @@ fn joint_collected_leaf_routes_original_records_without_second_collection() {
         report.calls().map(RoutedCall::position).collect::<Vec<_>>(),
         vec![Some(1), Some(2)]
     );
-    assert_eq!(report.allocated_below(), capture.next_token);
+    assert_eq!(report.allocated_below(), capture.positions.next_token);
     assert_eq!(io.records.len(), 1);
     assert_eq!(drain.source().remaining(), 1);
     assert_eq!(pool.snapshot().charged_bytes, held);
@@ -644,7 +644,7 @@ fn joint_collected_pending_case(expire: bool) {
     let (mut quantum, drain, pool) = retained_joint_quantum(&mut io);
     let held = pool.snapshot().charged_bytes;
     let pending = capture.tick_collected_with(&mut io, &mut quantum).unwrap();
-    assert_eq!(capture.awaiting.len(), 1);
+    assert_eq!(capture.work.awaiting.len(), 1);
     assert_eq!(pending.awaiting_floor(), Some(1));
     assert_eq!(pending.allocated_below(), 2);
     assert_eq!(pending.calls().count(), 0);
@@ -654,7 +654,7 @@ fn joint_collected_pending_case(expire: bool) {
         io.now += capture.limits.pending_for;
     }
     let resolved = capture.tick_collected_with(&mut io, &mut quantum).unwrap();
-    assert!(capture.awaiting.is_empty());
+    assert!(capture.work.awaiting.is_empty());
     assert_eq!(resolved.calls().count(), 1);
     let call = resolved.calls().next().unwrap();
     assert_eq!(call.position(), Some(1));
@@ -694,8 +694,8 @@ fn joint_collected_leaf_foreign_quantum_is_nonconsuming() {
             .tick_collected_with(&mut foreign_io, &mut quantum)
             .is_err()
     );
-    assert_eq!(foreign.next_token, 1);
-    assert!(foreign.awaiting.is_empty());
+    assert_eq!(foreign.positions.next_token, 1);
+    assert!(foreign.work.awaiting.is_empty());
     assert_eq!(foreign_io.records.len(), 1);
     assert_eq!(quantum.pending_h0_records(), 1);
     assert_eq!(drain.source().remaining(), 1);
@@ -723,7 +723,7 @@ fn joint_collected_leaf_pending_fault_preserves_original_call_position() {
     io.last_health.fault = 1;
     io.semantic_call("C_Sign", 1, 1);
     let lost = capture.tick_collected_with(&mut io, &mut quantum).unwrap();
-    assert!(capture.awaiting.is_empty());
+    assert!(capture.work.awaiting.is_empty());
     assert_eq!(lost.calls().count(), 1);
     let call = lost.calls().next().unwrap();
     assert_eq!(call.position(), Some(1));
@@ -825,7 +825,7 @@ fn collected_transient_discard_fails_its_quantum_then_recovers() {
     let (mut healed, _, _) = retained_joint_quantum(&mut io);
     let recovered = capture.tick_collected_with(&mut io, &mut healed).unwrap();
     assert!(
-        !capture.image_failed,
+        !capture.coverage.image_failed,
         "a bounded per-quantum loss must not latch coverage"
     );
     assert_eq!(recovered.calls().count(), 1);

@@ -221,14 +221,14 @@ impl LaneTestIo for AdmissionLane {
 
     fn semantic_published(&mut self) {
         let mut owned = self.0.borrow_mut();
-        if owned.capture.stopped {
+        if owned.capture.stop.stopped {
             owned.terminal_published = true;
         }
     }
     fn begin_terminal_cleanup(&mut self) -> anyhow::Result<()> {
         let mut owned = self.0.borrow_mut();
         assert!(
-            owned.capture.stopped,
+            owned.capture.stop.stopped,
             "native detach cannot precede real H0 Finish"
         );
         assert!(
@@ -246,7 +246,7 @@ impl LaneTestIo for AdmissionLane {
         out: &mut dyn std::io::Write,
     ) -> anyhow::Result<()> {
         let mut owned = self.0.borrow_mut();
-        assert!(owned.capture.stopped);
+        assert!(owned.capture.stop.stopped);
         let Some(terminal) = owned.terminal.as_mut() else {
             return Ok(());
         };

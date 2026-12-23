@@ -42,18 +42,17 @@ impl SemanticCapture {
         {
             report.scan_refusals.push(ImageQueryRefusal::Fence);
             #[cfg(test)]
-            self.last_refusal_by_key_for_test
-                .insert(job.key(), ImageQueryRefusal::Fence);
+            self.probe.note_refusal(job.key(), ImageQueryRefusal::Fence);
             return;
         }
         if io.endpoint(job.slot) != Some(job.endpoint) {
             report.scan_refusals.push(ImageQueryRefusal::Custody);
             #[cfg(test)]
-            self.last_refusal_by_key_for_test
-                .insert(job.key(), ImageQueryRefusal::Custody);
+            self.probe
+                .note_refusal(job.key(), ImageQueryRefusal::Custody);
             return;
         }
-        if let Some(existing) = self.bindings.get(&job.image.task_cookie) {
+        if let Some(existing) = self.tasks.get(job.image.task_cookie) {
             if existing.domain != self.router.domain()
                 || !Arc::ptr_eq(&existing.pin, &job.pin)
                 || job.image.exec_id < existing.image.exec_id
@@ -61,16 +60,16 @@ impl SemanticCapture {
             {
                 report.scan_refusals.push(ImageQueryRefusal::Custody);
                 #[cfg(test)]
-                self.last_refusal_by_key_for_test
-                    .insert(job.key(), ImageQueryRefusal::Custody);
+                self.probe
+                    .note_refusal(job.key(), ImageQueryRefusal::Custody);
                 return;
             }
         } else if matches!(mode, AcceptMode::Refresh { .. }) {
             // A refresh never binds a new task: that is the tick's job.
             report.scan_refusals.push(ImageQueryRefusal::Custody);
             #[cfg(test)]
-            self.last_refusal_by_key_for_test
-                .insert(job.key(), ImageQueryRefusal::Custody);
+            self.probe
+                .note_refusal(job.key(), ImageQueryRefusal::Custody);
             return;
         } else if !self.make_room(report) {
             self.refuse_binding(job.image, report);
@@ -80,14 +79,14 @@ impl SemanticCapture {
         let refresh = match mode {
             AcceptMode::Refresh { watched } => {
                 if self
-                    .bindings
-                    .get(&job.image.task_cookie)
+                    .tasks
+                    .get(job.image.task_cookie)
                     .is_none_or(|existing| existing.image != job.image)
                 {
                     report.scan_refusals.push(ImageQueryRefusal::Custody);
                     #[cfg(test)]
-                    self.last_refusal_by_key_for_test
-                        .insert(job.key(), ImageQueryRefusal::Custody);
+                    self.probe
+                        .note_refusal(job.key(), ImageQueryRefusal::Custody);
                     return;
                 }
                 Some(watched.map(|watched| *watched))
@@ -152,11 +151,11 @@ impl SemanticCapture {
                 report,
             );
         }
-        if accepted && !self.exhausted {
+        if accepted && !self.positions.exhausted() {
             let prior: Vec<_> = if refreshed {
                 #[cfg(test)]
                 debug_assert!(
-                    self.bindings.values().all(|binding| !binding.current
+                    self.tasks.bindings().all(|binding| !binding.current
                         || binding.image == job.image
                         || !Arc::ptr_eq(&binding.pin, &job.pin)),
                     "at most one current binding per pin"
@@ -164,29 +163,16 @@ impl SemanticCapture {
                 Vec::new()
             } else {
                 #[cfg(test)]
-                {
-                    self.walk_units_for_test += self.bindings.len();
-                }
-                self.bindings
-                    .values()
-                    .filter(|binding| {
-                        binding.current
-                            && binding.image != job.image
-                            && Arc::ptr_eq(&binding.pin, &job.pin)
-                    })
-                    .map(|binding| binding.image)
-                    .collect()
+                self.probe.walk(self.tasks.len());
+                self.tasks.current_images_of(&job.pin, job.image)
             };
             for image in prior {
-                self.bindings
-                    .get_mut(&image.task_cookie)
-                    .expect("retained binding")
-                    .current = false;
+                self.tasks.supersede(image.task_cookie);
                 let retired = self.router.retire_image(image);
                 self.invalidate(InvalidationScope::ImageRetired(image), report);
                 self.resolve(retired, report);
             }
-            self.bindings.insert(
+            self.tasks.bind(
                 job.image.task_cookie,
                 TaskBinding {
                     domain: self.router.domain(),
@@ -242,9 +228,9 @@ impl SemanticCapture {
                 };
                 let formed = birth.is_some();
                 if formed {
-                    self.birth_offers_formed = self.birth_offers_formed.saturating_add(1);
+                    self.tallies.note_birth_formed();
                 } else if cooled && sighting && offered {
-                    self.birth_cooled_withheld = self.birth_cooled_withheld.saturating_add(1);
+                    self.tallies.note_birth_cooled();
                 }
                 report.current.push(CurrentPartitionReceipt {
                     domain: self.router.domain(),
@@ -271,7 +257,7 @@ impl SemanticCapture {
         }
         report.observations.push(outcome);
         // Invalidation exhaustion cannot leak a previously computed join.
-        if self.exhausted {
+        if self.positions.exhausted() {
             self.resolve(
                 resolved
                     .into_iter()
@@ -299,7 +285,7 @@ impl SemanticCapture {
             io.domain() == Some(self.router.domain()),
             "foreign semantic Session"
         );
-        anyhow::ensure!(!self.stopped, "semantic capture stopped");
+        anyhow::ensure!(!self.stop.stopped(), "semantic capture stopped");
         quantum
             .h0_input(self.router.domain(), self.limits.records)
             .map_err(|reason| anyhow::anyhow!("retained semantic collection: {reason:?}"))?;
@@ -316,8 +302,8 @@ impl SemanticCapture {
             .h0_delivery(self.router.domain(), self.limits.records)
             .map_err(|reason| anyhow::anyhow!("retained semantic collection: {reason:?}"))?;
         #[cfg(test)]
-        if delivery.failed && self.first_failed_quantum_audit_for_test.is_none() {
-            self.first_failed_quantum_audit_for_test = Some(audit);
+        if delivery.failed {
+            self.probe.latch_failed_audit(audit);
         }
         let mut report = self.tick_with_inner(io, Some(delivery))?;
         self.stamp_disposition(&mut report);

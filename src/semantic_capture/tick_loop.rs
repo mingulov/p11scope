@@ -14,13 +14,13 @@ impl SemanticCapture {
             io.domain() == Some(self.router.domain()),
             "foreign semantic Session"
         );
-        anyhow::ensure!(!self.stopped, "semantic capture stopped");
+        anyhow::ensure!(!self.stop.stopped(), "semantic capture stopped");
         // One storage_null snapshot per scan pass for the Q1(b) gate.
         self.router.note_storage_null(io.storage_null());
         // Re-offer budgets resume per pass (owner rule); the at-cap
         // retry sweep budget refills with the same pass.
         self.router.begin_scan_pass();
-        self.room_reads = self.limits.terminal_reads;
+        self.tasks.refill_room_reads(self.limits.terminal_reads);
         let mut report = TickReport::default();
         let mut owned;
         let is_collected = collected.is_some();
@@ -41,10 +41,7 @@ impl SemanticCapture {
                 ),
                 None => {
                     owned = io.collect(self.limits.records);
-                    owned.status = owned.status.combine(std::mem::replace(
-                        &mut self.pending_discovery_status,
-                        CollectionStatus::Complete,
-                    ));
+                    owned.status = owned.status.combine(self.discovery.take());
                     report.collection_saturated = owned.quantum_exhausted;
                     // Legacy drain failures stay permanent: without the
                     // quantum audit their scope is unknowable.
@@ -166,7 +163,7 @@ impl SemanticCapture {
             // next tick routes normally again. The posed test seam
             // routes with the same label but stays until cleared and
             // skips the invalidation/job clearing (see the field).
-            let route = if self.fail_batch_routing() {
+            let route = if self.coverage.batch_shed() {
                 Route::Unknown(UnknownReason::CoverageFault)
             } else {
                 self.router.route(facts)
@@ -202,7 +199,7 @@ impl SemanticCapture {
                     self.tick_quantum,
                 );
             }
-            self.awaiting.insert(
+            self.work.wait(
                 token,
                 Awaiting {
                     record,
@@ -211,7 +208,7 @@ impl SemanticCapture {
                 },
             );
             let image = record.base.event.image;
-            if !self.bindings.contains_key(&image.task_cookie) && !self.make_room(&mut report) {
+            if self.tasks.get(image.task_cookie).is_none() && !self.make_room(&mut report) {
                 self.refuse_binding(image, &mut report);
                 continue;
             }
@@ -224,7 +221,7 @@ impl SemanticCapture {
                 // at Binding, so no later pin can arrive for these
                 // records: they expire instead of waiting out the
                 // quantum for a bind that cannot land in time.
-                let hold = !is_collected && self.retain_post_attach(io.now(), pid, image);
+                let hold = !is_collected && self.retention.hold(io.now(), pid, image);
                 if !hold {
                     self.expire(image, &mut report);
                 }
@@ -232,12 +229,12 @@ impl SemanticCapture {
             };
             let endpoint = endpoint.expect("checked owned endpoint");
             let key = (image.task_cookie, image.exec_id, endpoint.file_slot);
-            if !self.jobs.iter().any(|job| job.key() == key) {
+            if !self.work.jobs().iter().any(|job| job.key() == key) {
                 let Some(deadline) = io.now().checked_add(self.limits.pending_for) else {
                     self.exhaust(&mut report);
                     continue;
                 };
-                self.jobs.push_back(ScanJob {
+                self.work.queue(ScanJob {
                     image,
                     endpoint,
                     slot: record.base.event.slot,
@@ -251,10 +248,11 @@ impl SemanticCapture {
         // already-collected calls join before their task's exit retires
         // the image; retiring first shed them as retired.
         self.terminal_tasks(ring, &mut report);
-        self.batch_failed = false;
+        self.coverage.end_batch();
         self.prune_jobs();
         let expired: Vec<_> = self
-            .jobs
+            .work
+            .jobs()
             .iter()
             .filter(|job| io.now() >= job.deadline)
             .map(|job| job.image)
@@ -270,18 +268,19 @@ impl SemanticCapture {
         // the full image: a historical exec marker drops at the next prune
         // once its cookie's binding moves on.
         let awaited: BTreeSet<(u64, u64)> = self
-            .awaiting
+            .work
+            .calls()
             .values()
             .map(|waiting| {
                 let image = waiting.record.base.event.image;
                 (image.task_cookie, image.exec_id)
             })
             .collect();
-        self.retained.retain(|key, _| {
+        self.retention.keep_only(|key| {
             awaited.contains(key)
                 || self
-                    .bindings
-                    .get(&key.0)
+                    .tasks
+                    .get(key.0)
                     .is_some_and(|binding| binding.current && binding.image.exec_id == key.1)
         });
         // Held keys whose pins arrived after collection get their first
@@ -291,10 +290,10 @@ impl SemanticCapture {
             self.requeue_held_admissions(io, &birth_cut, &mut report);
         }
         // Visit each initial queued job at most once. Refused peers rotate.
-        let attempts = self.limits.scans.min(self.jobs.len());
+        let attempts = self.limits.scans.min(self.work.jobs().len());
         let mut attempted_keys = BTreeSet::new();
         for _ in 0..attempts {
-            let Some(job) = self.jobs.pop_front() else {
+            let Some(job) = self.work.next_job() else {
                 break;
             };
             if io.now() >= job.deadline {
@@ -347,7 +346,7 @@ impl SemanticCapture {
                         }
                         report.scan_refusals.push(refusal);
                         #[cfg(test)]
-                        self.last_refusal_by_key_for_test.insert(job.key(), refusal);
+                        self.probe.note_refusal(job.key(), refusal);
                         // No later scan can prove a load of a process that
                         // ended: its calls do not hold everyone else until
                         // the job's deadline.
@@ -358,14 +357,15 @@ impl SemanticCapture {
                 }
             }
             if self
-                .awaiting
+                .work
+                .calls()
                 .values()
-                .any(|waiting| Self::pending_key(waiting) == job.key())
+                .any(|waiting| waiting.key() == job.key())
             {
                 if io.now() >= job.deadline {
                     self.expire(job.image, &mut report);
                 } else {
-                    self.jobs.push_back(job);
+                    self.work.queue(job);
                 }
             }
         }
@@ -397,8 +397,7 @@ impl SemanticCapture {
             else {
                 // A stale interest is consumed (counted, and carried to
                 // a typed note with the batch).
-                self.take_refresh_counts.dropped =
-                    self.take_refresh_counts.dropped.saturating_add(1);
+                self.cadence.note_drop();
                 report.take_refresh_stale = report.take_refresh_stale.saturating_add(1);
                 continue;
             };
@@ -422,15 +421,12 @@ impl SemanticCapture {
             .filter(|key| !attempted_keys.contains(*key))
             .copied()
             .collect();
-        let split = self.joined_refresh_cursor.map_or(0, |cursor| {
-            joined_keys.partition_point(|key| *key <= cursor)
-        });
-        joined_keys.rotate_left(split);
+        self.joined.order(&mut joined_keys);
         for key in joined_keys {
             if report.scans >= self.limits.scans
-                || self.image_failed
-                || self.exhausted
-                || self.sticky != 0
+                || self.coverage.failed()
+                || self.positions.exhausted()
+                || self.fault.sticky() != 0
             {
                 break;
             }
@@ -447,7 +443,7 @@ impl SemanticCapture {
             };
             match self.scan_one_joined_key(io, joined_interests[&key], birth_cut, &mut report) {
                 JoinedScanOutcome::Scanned => {
-                    self.joined_refresh_cursor = Some(key);
+                    self.joined.scanned(key);
                 }
                 JoinedScanOutcome::Skipped => {}
                 JoinedScanOutcome::Break => break,
@@ -457,16 +453,15 @@ impl SemanticCapture {
         // job of the same key already re-observed it); a full or
         // contended queue makes the loss a counted gap.
         for (key, interest) in drained {
-            // The `|| self.stopped` disjunct below is defensive-dead:
+            // The `|| self.stop.stopped()` disjunct below is defensive-dead:
             // ticks refuse post-stop at entry, stop() clears the
             // queue, and ingress refuses past stop, so no drained
             // interest can meet it. Left untouched on purpose.
-            if attempted_keys.contains(&key) || self.stopped {
+            if attempted_keys.contains(&key) || self.stop.stopped() {
                 continue;
             }
             if !self.requeue_refresh_interest(key, interest) {
-                self.take_refresh_counts.dropped =
-                    self.take_refresh_counts.dropped.saturating_add(1);
+                self.cadence.note_drop();
                 report.take_refresh_shed = report.take_refresh_shed.saturating_add(1);
             }
         }
@@ -476,49 +471,31 @@ impl SemanticCapture {
         // Exactly-bound images are skipped: their scans resolve or refuse
         // them. A never-bound exec expires at its own horizon even when
         // its cookie's binding has moved on to a successor exec.
-        let over_horizon: Vec<ImageIdentity> =
-            self.retained
-                .iter()
-                .filter(|((cookie, exec), (_, at))| {
-                    io.now()
-                        .checked_duration_since(*at)
-                        .is_some_and(|age| age > RETAINED_IMAGE_HORIZON)
-                        && !self.bindings.get(cookie).is_some_and(|binding| {
-                            binding.current && binding.image.exec_id == *exec
-                        })
-                })
-                .map(|((cookie, exec), _)| ImageIdentity {
-                    task_cookie: *cookie,
-                    exec_id: *exec,
-                })
-                .collect();
+        let over_horizon = self.retention.over_horizon(io.now(), |cookie, exec| {
+            self.tasks
+                .get(cookie)
+                .is_some_and(|binding| binding.current && binding.image.exec_id == exec)
+        });
         for image in over_horizon {
             self.expire(image, &mut report);
-            self.retained.remove(&(image.task_cookie, image.exec_id));
+            self.retention.forget(image);
         }
         report.pending_scans = attempted_keys.len();
         let now = io.now();
-        report.awaited_jobs_pending = self.jobs.iter().any(|job| {
+        report.awaited_jobs_pending = self.work.jobs().iter().any(|job| {
             now < job.deadline
                 && self
-                    .awaiting
+                    .work
+                    .calls()
                     .values()
-                    .any(|waiting| Self::pending_key(waiting) == job.key())
+                    .any(|waiting| waiting.key() == job.key())
         });
-        report.awaited_hold_pending = self.awaiting.values().any(|waiting| {
+        report.awaited_hold_pending = self.work.calls().values().any(|waiting| {
             let image = waiting.record.base.event.image;
-            self.retained
-                .get(&(image.task_cookie, image.exec_id))
-                .is_some_and(|(_, at)| {
-                    now.checked_duration_since(*at)
-                        .is_none_or(|age| age <= RETAINED_IMAGE_HORIZON)
-                })
+            self.retention.held_within_horizon(image, now)
         });
         #[cfg(test)]
-        {
-            self.last_tick_scans_for_test = report.scans;
-            self.last_tick_refusals_for_test = report.scan_refusals.clone();
-        }
+        self.probe.note_tick(report.scans, &report.scan_refusals);
         Ok(report)
     }
 
@@ -529,7 +506,7 @@ impl SemanticCapture {
     }
 
     pub(super) fn stop_into(&mut self, report: &mut TickReport) {
-        if self.stopped {
+        if self.stop.stopped() {
             // A repeat stop still drains: refusals counted after the
             // terminal stop (post-stop requests fail closed into the
             // same pending counter) disclose through the next stop
@@ -538,7 +515,7 @@ impl SemanticCapture {
             self.stamp_disposition(report);
             return;
         }
-        self.stopped = true;
+        self.stop.stop();
         // The terminal drain runs before invalidation: a refusal
         // pending after the last tick/sweep (e.g. a final-quantum
         // birth revalidation refused at admission with an empty
@@ -551,25 +528,23 @@ impl SemanticCapture {
         // creation is refused at ingress). On a contended lock the
         // queue stays for post-stop ticks, which count each dropped
         // interest at the drain below.
-        if self.take_refresh_held.take().is_some() {
+        if self.cadence.take_held().is_some() {
             report.take_refresh_stale = report.take_refresh_stale.saturating_add(1);
         }
-        if let Ok(mut interests) = self.refresh_interests.try_lock() {
-            let stranded = interests.queued.len();
-            interests.queued.clear();
-            report.take_refresh_stale = report.take_refresh_stale.saturating_add(stranded as u32);
-        }
+        let stranded = self.refresh.strand_all();
+        report.take_refresh_stale = report.take_refresh_stale.saturating_add(stranded as u32);
         self.invalidate(InvalidationScope::Stopped, report);
         let images: Vec<_> = self
-            .awaiting
+            .work
+            .calls()
             .values()
             .map(|w| w.record.base.event.image)
             .collect();
         for image in images {
             self.expire(image, report);
         }
-        self.jobs.clear();
-        self.retained.clear();
+        self.work.clear_jobs();
+        self.retention.clear();
         self.stamp_disposition(report);
     }
 }

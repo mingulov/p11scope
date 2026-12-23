@@ -34,7 +34,7 @@ fn joint_machine_delayed_scan_still_births_after_resolve() {
         for _ in 0..128 {
             fixture.service(1).unwrap();
             let held = fixture.scene.real.h0.0.borrow();
-            let waiting = held.capture.awaiting.len();
+            let waiting = held.capture.work.awaiting.len();
             let phase = fixture.machine.diagnostic_snapshot_for_test().0;
             if fault_file0 && waiting == 1 && phase == "AwaitH0" {
                 break;
@@ -47,7 +47,7 @@ fn joint_machine_delayed_scan_still_births_after_resolve() {
             {
                 let held = fixture.scene.real.h0.0.borrow();
                 assert_eq!(
-                    held.capture.awaiting.len(),
+                    held.capture.work.awaiting.len(),
                     1,
                     "precondition: one route-waiting call holds the delay"
                 );
@@ -70,12 +70,12 @@ fn joint_machine_delayed_scan_still_births_after_resolve() {
             fixture.scene.real.h0.0.borrow_mut().io.script.fail_file = None;
             for _ in 0..128 {
                 fixture.service(1).unwrap();
-                if fixture.scene.real.h0.0.borrow().capture.awaiting.is_empty() {
+                if fixture.scene.real.h0.0.borrow().capture.work.awaiting.is_empty() {
                     break;
                 }
             }
             assert!(
-                fixture.scene.real.h0.0.borrow().capture.awaiting.is_empty(),
+                fixture.scene.real.h0.0.borrow().capture.work.awaiting.is_empty(),
                 "the delayed scan resolves the waiter"
             );
         } else {
@@ -173,11 +173,11 @@ fn joint_machine_h0_true_stall_without_job_expires_and_publishes() {
     {
         let mut held = fixture.scene.real.h0.0.borrow_mut();
         assert!(
-            !held.capture.awaiting.is_empty(),
+            !held.capture.work.awaiting.is_empty(),
             "the injected stall needs awaiting tokens",
         );
-        held.capture.jobs.clear();
-        held.capture.retained.clear();
+        held.capture.work.jobs.clear();
+        held.capture.retention.retained.clear();
     }
     let mut saw_trip = false;
     for pass in 0..50 {

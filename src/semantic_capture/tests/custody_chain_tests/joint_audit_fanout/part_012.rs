@@ -65,7 +65,7 @@ fn pending_h0_finish_fixture(
     }
     for _ in 0..128 {
         fixture.service(1).unwrap();
-        if fixture.scene.real.h0.0.borrow().capture.awaiting.len() == 1
+        if fixture.scene.real.h0.0.borrow().capture.work.awaiting.len() == 1
             && fixture.machine.retained_h0_for_test().is_some()
         {
             break;
@@ -145,7 +145,7 @@ fn joint_machine_collected_finish_resolves_pending_h0_union_once() {
             fixture
                 .resolve_pending_q(&q, observer.discovery_domain(), 1)
                 .unwrap();
-            if fixture.scene.real.h0.0.borrow().capture.awaiting.is_empty()
+            if fixture.scene.real.h0.0.borrow().capture.work.awaiting.is_empty()
                 && fixture
                     .machine
                     .retained_pending_q_report_for_test()
@@ -158,9 +158,9 @@ fn joint_machine_collected_finish_resolves_pending_h0_union_once() {
         assert_eq!(fixture.native.pending_q_calls, 1);
         {
             let held = fixture.scene.real.h0.0.borrow();
-            assert!(held.capture.awaiting.is_empty());
-            assert!(held.capture.jobs.is_empty());
-            assert!(!held.capture.stopped);
+            assert!(held.capture.work.awaiting.is_empty());
+            assert!(held.capture.work.jobs.is_empty());
+            assert!(!held.capture.stop.stopped);
             assert_eq!(
                 held.capture.router.unknown_counts()
                     [&crate::discovery::instances::UnknownReason::Unobserved],
@@ -363,8 +363,8 @@ fn joint_machine_collected_finish_rejects_foreign_stale_duplicate() {
         let mut retained = fixture.scene.real.h0.0.borrow_mut();
         let mut foreign = other_original.scene.real.h0.0.borrow_mut();
         std::mem::swap(
-            &mut retained.capture.awaiting,
-            &mut foreign.capture.awaiting,
+            &mut retained.capture.work.awaiting,
+            &mut foreign.capture.work.awaiting,
         );
     }
     assert!(
@@ -376,8 +376,8 @@ fn joint_machine_collected_finish_rejects_foreign_stale_duplicate() {
         let mut retained = fixture.scene.real.h0.0.borrow_mut();
         let mut foreign = other_original.scene.real.h0.0.borrow_mut();
         std::mem::swap(
-            &mut retained.capture.awaiting,
-            &mut foreign.capture.awaiting,
+            &mut retained.capture.work.awaiting,
+            &mut foreign.capture.work.awaiting,
         );
     }
     before.assert_unchanged(&fixture);
@@ -386,7 +386,7 @@ fn joint_machine_collected_finish_rejects_foreign_stale_duplicate() {
         fixture
             .resolve_pending_q(&q, observer.discovery_domain(), 1)
             .unwrap();
-        if fixture.scene.real.h0.0.borrow().capture.awaiting.is_empty()
+        if fixture.scene.real.h0.0.borrow().capture.work.awaiting.is_empty()
             && fixture
                 .machine
                 .retained_pending_q_report_for_test()
@@ -528,7 +528,7 @@ fn joint_machine_collected_finish_rejects_foreign_stale_duplicate() {
     let raw = full.real.h0.0.borrow_mut().collected.take().unwrap();
     assert!(raw.h0_identity() == identity);
     assert_eq!(raw.pending_h0_records(), 0);
-    assert_eq!(full.real.h0.0.borrow().capture.awaiting.len(), 1);
+    assert_eq!(full.real.h0.0.borrow().capture.work.awaiting.len(), 1);
     assert!(
         ready
             .current_receipts()
@@ -554,7 +554,7 @@ fn joint_machine_collected_finish_rejects_foreign_stale_duplicate() {
     )
     .expect("pending-at-Q does not demand the final global Q drain from a full original");
     assert_eq!(full.drain.source_mut().remaining(), 1);
-    assert_eq!(full.real.h0.0.borrow().capture.awaiting.len(), 1);
+    assert_eq!(full.real.h0.0.borrow().capture.work.awaiting.len(), 1);
 
     // The Finish association is tied to the retained Q/producer/ledger and
     // actual coordinator, rather than a Copy receipt from another publication.

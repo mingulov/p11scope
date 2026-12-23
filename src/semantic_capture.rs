@@ -37,23 +37,55 @@ use std::time::{Duration, Instant};
 mod accept_scan;
 mod birth_commit;
 mod birth_receipts;
+mod cadence_cursor;
 mod capture_io;
 mod collected;
 mod coverage;
+mod coverage_state;
+mod discovery_status;
 mod ended_task;
+mod fault_era;
 mod health;
+mod joined_rotation;
 mod live_discovery;
+mod positions;
+#[cfg(test)]
+mod probe;
 mod read_budget;
+mod refresh_admission;
 mod refresh_queue;
 mod report;
+mod retention;
+mod revised;
+mod stop_latch;
 mod take_refresh;
+mod tallies;
+mod tasks;
 mod tick_loop;
 mod tick_refresh;
+mod waiting;
 pub(crate) use birth_receipts::*;
+use cadence_cursor::CadenceCursor;
 use capture_io::*;
+use coverage_state::CoverageState;
+use discovery_status::DiscoveryStatus;
+use fault_era::FaultEra;
 pub(crate) use health::*;
+use joined_rotation::JoinedRotation;
+use positions::Positions;
+#[cfg(test)]
+use probe::TestProbe;
+use refresh_admission::RefreshAdmission;
 pub(crate) use refresh_queue::*;
 pub(crate) use report::*;
+use retention::Retention;
+use revised::Revised;
+use stop_latch::StopLatch;
+use tallies::Tallies;
+use tasks::TaskBinding;
+use tasks::TaskTable;
+pub(crate) use tasks::TerminalTaskProof;
+use waiting::WaitingCalls;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Endpoint {
@@ -177,6 +209,18 @@ struct Awaiting {
     collected_origin: Option<CollectedCallOrigin>,
 }
 
+impl Awaiting {
+    /// The (task cookie, exec id, file slot) whose scan can route this call.
+    fn key(&self) -> (u64, u64, u32) {
+        let image = self.record.base.event.image;
+        (
+            image.task_cookie,
+            image.exec_id,
+            u32::from(self.record.base.continuity.entry_stamp.file_slot_plus1).saturating_sub(1),
+        )
+    }
+}
+
 /// Only this owner's actual collection allocator constructs the position.
 pub(crate) struct H0Allocation(u64);
 impl H0Allocation {
@@ -184,29 +228,8 @@ impl H0Allocation {
         self.0
     }
 }
-struct TaskBinding {
-    domain: NativeDomainId,
-    image: ImageIdentity,
-    pin: Arc<PidPin>,
-    current: bool,
-}
-
-/// Only a retained owning binding can mint this proof, and only after the
-/// original pidfd itself becomes READY. Retain the Arc through deadbit commit.
-pub(crate) struct TerminalTaskProof {
-    domain: NativeDomainId,
-    cookie: u64,
-    _pin: Arc<PidPin>,
-}
-impl TerminalTaskProof {
-    pub(crate) fn domain(&self) -> NativeDomainId {
-        self.domain
-    }
-    pub(crate) fn cookie(&self) -> u64 {
-        self.cookie
-    }
-}
-
+/// The fields left here are what no component decides: the capture's identity,
+/// its router, its configured limits and the tick in progress.
 pub(crate) struct SemanticCapture {
     identity: u64,
     router: Revised<InstanceRouter>,
@@ -215,140 +238,22 @@ pub(crate) struct SemanticCapture {
     /// retry.
     tick_quantum: Option<crate::semantics_objects::journal::joint_driver::RawQuantumIdentity>,
     limits: TickLimits,
-    next_token: u64,
-    awaiting: BTreeMap<u64, Awaiting>,
-    jobs: VecDeque<ScanJob>,
-    bindings: BTreeMap<u64, TaskBinding>,
-    /// Post-attach retention cutover (clock ticks since boot, rounded up
-    /// at construction). `None` disables retention: every pin-less drain
-    /// sheds immediately, exactly as before.
-    retention_attach_ticks: Option<u64>,
-    /// Pin-less images held for the imminent binding: first-drain
-    /// monotonic ns per image, for registration backdating, plus the
-    /// capture-clock retention instant for the horizon. Membership only;
-    /// the records wait in `awaiting`/router-pending under the existing
-    /// pending budget. Entries leave when their records are gone and no
-    /// binding holds that exact image, or when the retention horizon
-    /// expires them; a joined image keeps its drain stamp for conversion.
-    /// At most one entry per pending or bound image.
-    retained: BTreeMap<(u64, u64), (u64, Instant)>,
-    terminal_cursor: u64,
-    /// Bound tasks whose process was seen ended (collected ticks only).
-    ended_tasks: BTreeMap<u64, ended_task::EndedTask>,
-    /// Scans and checks of a process that ran past their time slice.
-    late_reads: AtomicU64,
+    positions: Positions,
+    fault: FaultEra,
+    coverage: CoverageState,
+    stop: StopLatch,
+    discovery: DiscoveryStatus,
+    work: WaitingCalls,
+    joined: JoinedRotation,
+    retention: Retention,
+    tasks: TaskTable,
+    refresh: RefreshAdmission,
+    cadence: CadenceCursor,
+    tallies: Tallies,
     /// The time the reads of processes have in one pass.
     reads: read_budget::ReadBudget,
-    /// Pins this tick may still read to make room in a full table.
-    room_reads: usize,
-    /// Resume cursor (awaiting token) for the held-admission requeue:
-    /// each pass visits held keys after it, then wraps. This carries
-    /// no authority.
-    held_requeue_cursor: u64,
-    /// Fairness among tick-local Joined partitions when Pending scans leave
-    /// fewer scan slots than the later calls need. This carries no authority.
-    joined_refresh_cursor: Option<(u64, u64, u32)>,
-    fault: u64,
-    sticky: u64,
-    image_failed: bool,
-    /// First-cause record for the permanent coverage latch, set once
-    /// by `fail_coverage` alongside `image_failed`. Naming only;
-    /// routing never reads it.
-    coverage_cause: Option<CoverageFailureCause>,
-    exhausted: bool,
-    /// A scoped quantum failure failed this tick's batch: every call in it
-    /// routes CoverageFault exactly as under `image_failed`, but the flag
-    /// clears when the batch ends, so the next tick audits normally. Set
-    /// only by `fail_quantum_coverage`, only for a collected delivery
-    /// whose audit proves a bounded loss.
-    batch_failed: bool,
-    /// A discovery-only live service can run while the previous H0 batch is
-    /// retained. Keep failures until the next collection audits its real prefix.
-    pending_discovery_status: CollectionStatus,
-    stopped: bool,
-    /// Tests-only seal-take hold: while set, every birth-health check
-    /// refuses with partition contention (retry), even after the
-    /// capture stopped. The live stop cell holds a seal pending across
-    /// the stop with this, then clears it so the take hits its final
-    /// Stopped refusal. Memory-only flag, no budget impact.
     #[cfg(test)]
-    hold_takes_for_test: bool,
-    /// Tests-only batch-shed pose: while set, every tick's batch
-    /// routes shed with the real CoverageFault label and counting,
-    /// approximating (not reproducing) a scoped quantum failure: it
-    /// skips the coverage invalidation and job clearing the natural
-    /// shed performs, so posed records match the natural shed's
-    /// labels and counts but not its full side effects. The shed
-    /// cell forces its q1 shed deterministically with this.
-    /// Memory-only flag, no budget impact.
-    #[cfg(test)]
-    fail_batches_for_test: bool,
-    continuity_cuts: u64,
-    /// Diagnostic-only birth-funnel formation: sighting receipts minted
-    /// carrying a birth, and New/AdmittedFirst births withheld by the
-    /// one-observation re-offer cooldown despite a present cut.
-    /// Saturating; instrumentation only, never authority.
-    birth_offers_formed: u64,
-    birth_cooled_withheld: u64,
-    /// Hook recursion-miss total and miss-caused fault raises at the last
-    /// audit (counts only): a raise count that moved marks the fault move
-    /// as a hook-miss era for the router's instance carry.
-    hook_misses: u64,
-    miss_raises: u64,
-    /// Retained takes that succeeded across same-instance drift (the
-    /// receipt was stale but current truth still names its
-    /// instance): diagnostic only, counted under shared borrows.
-    take_drift_tolerated: AtomicU64,
-    /// Partition refreshes a raced take requested, by
-    /// (task cookie, exec id, file slot): the next tick re-observes
-    /// these keys through the normal joined sweep, so the router
-    /// follows current truth and the retried take validates. Takes
-    /// request under shared borrows; the tick drains. Creation takes
-    /// a budget unit (see [`RefreshInterestQueue`]).
-    refresh_interests: Mutex<RefreshInterestQueue>,
-    /// Refresh requests refused at ingress (a full queue, a spent
-    /// creation budget, or a contended lock): counted in the
-    /// cadence's dropped total.
-    refresh_ingress_refused: AtomicU64,
-    /// Pending-disclosure shed/refusal side counters (see
-    /// [`PendingShedSides`]): drained by [`Self::drain_pending_shed`]
-    /// into every tick, cadence and stop report.
-    pending_shed: PendingShedSides,
-    /// Take-refresh keys re-scanned by cadence sweeps
-    /// (diagnostic only): counted under the exclusive sweep
-    /// borrow; the stop disclosure reads this beside the
-    /// seal-bootstrap arms.
-    take_refresh_scans: u64,
-    /// The cadence cursor's held interest and resume stage (`None`
-    /// when idle). See [`Self::sweep_take_refresh_with`].
-    take_refresh_held: Option<HeldRefresh>,
-    /// A cadence health read saw the fault, sticky or miss-raise state
-    /// move (or fail): the cursor leaves applying it to the next
-    /// tick's audit and does no further I/O until that audit runs.
-    take_refresh_audit_deferred: bool,
-    take_refresh_counts: TakeRefreshCounts,
-    /// Last tick's scan count and refusals, for the stuck-transaction
-    /// diagnostic only. Test-visible; production behavior never reads it.
-    #[cfg(test)]
-    last_tick_scans_for_test: usize,
-    #[cfg(test)]
-    last_tick_refusals_for_test: Vec<ImageQueryRefusal>,
-    /// Last scan refusal per awaited (cookie, exec, file) key, for the
-    /// stuck-transaction diagnostic only. Test-visible.
-    #[cfg(test)]
-    last_refusal_by_key_for_test: BTreeMap<(u64, u64, u32), ImageQueryRefusal>,
-    /// Entries visited by whole-table walks (pending-job prune and
-    /// the pin's prior-binding walk), for the budgeted cadence twins
-    /// only. Test-visible; production behavior never reads it.
-    #[cfg(test)]
-    walk_units_for_test: usize,
-    /// First failed collected quantum's audit, latched for the
-    /// stuck-transaction diagnostic only. Later (usually empty,
-    /// healthy) quanta must not overwrite the failure that shed.
-    /// Test-visible; production behavior never reads it.
-    #[cfg(test)]
-    first_failed_quantum_audit_for_test:
-        Option<crate::semantics_objects::journal::JournalCollection>,
+    probe: TestProbe,
 }
 
 pub(crate) type PendingH3Original<'a> = (

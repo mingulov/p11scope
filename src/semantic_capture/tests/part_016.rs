@@ -368,7 +368,7 @@
                     use crate::events::BoundedRecordSource;
                     engagement.events_consumer = drain.source().consumer();
                 }
-                engagement.awaiting_max = engagement.awaiting_max.max(self.capture.awaiting.len());
+                engagement.awaiting_max = engagement.awaiting_max.max(self.capture.work.awaiting.len());
                 engagement.attempted_files.extend(
                     self.io.attempted_files[self.attempted_drained..]
                         .iter()

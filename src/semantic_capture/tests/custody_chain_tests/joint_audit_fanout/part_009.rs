@@ -167,7 +167,7 @@ fn joint_machine_collected_finish_idle_uses_same_cursor_q() {
                 progress,
                 crate::discovery::engine::inventory_coordinator::JointCommitProgress::Pending
             ));
-            assert!(!fixture.scene.real.h0.0.borrow().capture.stopped);
+            assert!(!fixture.scene.real.h0.0.borrow().capture.stop.stopped);
             assert_eq!(finish.stops, 0);
             assert!(!fixture.scene.real.lane.is_finished());
             assert_eq!(
@@ -234,7 +234,7 @@ fn joint_machine_collected_finish_idle_uses_same_cursor_q() {
             .reference_collected_finish_discovery_backlog(0),
         (0, false)
     );
-    assert!(!fixture.scene.real.h0.0.borrow().capture.stopped);
+    assert!(!fixture.scene.real.h0.0.borrow().capture.stop.stopped);
     fixture.finish_published();
     let at_stop = fixture.finish.as_ref().unwrap().at_stop.as_ref().unwrap();
     assert!(
@@ -321,7 +321,7 @@ fn joint_machine_collected_finish_pending_publication_blocks_detach() {
     }
     assert!(refused);
     assert_eq!(fixture.finish.as_ref().unwrap().stops, 1);
-    assert!(fixture.scene.real.h0.0.borrow().capture.stopped);
+    assert!(fixture.scene.real.h0.0.borrow().capture.stop.stopped);
     assert!(fixture.machine.retained_finish_report_for_test().is_some());
     assert!(!fixture.scene.real.lane.is_finished());
     assert!(

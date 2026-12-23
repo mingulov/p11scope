@@ -551,7 +551,7 @@ impl MachineScene {
     fn reach_finish_stop_ready(&mut self) {
         for _ in 0..512 {
             if self.machine.finish_stop_ready_for_test() {
-                assert!(!self.scene.real.h0.0.borrow().capture.stopped);
+                assert!(!self.scene.real.h0.0.borrow().capture.stop.stopped);
                 assert_eq!(self.finish.as_ref().unwrap().stops, 0);
                 return;
             }

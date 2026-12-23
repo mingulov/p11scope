@@ -83,7 +83,7 @@ fn evicted_zero_stamp_call_routes_unstamped_not_nofile() {
     assert_eq!(report.calls().count(), 1);
     let call = report.calls().next().unwrap();
     assert_eq!(call.route(), Route::Unknown(UnknownReason::Unstamped));
-    assert!(capture.awaiting.is_empty());
+    assert!(capture.work.awaiting.is_empty());
 }
 
 #[test]
@@ -100,7 +100,7 @@ fn stamped_wrong_slot_call_still_routes_nofile() {
     assert_eq!(report.calls().count(), 1);
     let call = report.calls().next().unwrap();
     assert_eq!(call.route(), Route::Unknown(UnknownReason::NoFile));
-    assert!(capture.awaiting.is_empty());
+    assert!(capture.work.awaiting.is_empty());
 }
 
 #[test]
@@ -148,7 +148,7 @@ fn coverage_cause_names_discovery_transport_latch() {
             "{status:?}: audit refuses"
         );
         let after = now_ns();
-        assert!(capture.image_failed, "{status:?}: the latch sets");
+        assert!(capture.coverage.image_failed, "{status:?}: the latch sets");
         let cause = capture
             .coverage_failure_cause()
             .expect("the latch records its cause");
@@ -185,7 +185,7 @@ fn coverage_cause_names_health_read_latch() {
             Route::Unknown(UnknownReason::CoverageFault),
             "{error:?}: the tick sheds coverage-fault"
         );
-        assert!(capture.image_failed, "{error:?}: the latch sets");
+        assert!(capture.coverage.image_failed, "{error:?}: the latch sets");
         let cause = capture
             .coverage_failure_cause()
             .expect("the latch records its cause");
@@ -219,7 +219,7 @@ fn coverage_cause_names_receipt_read_latch() {
         Err(CurrentReceiptRefusal::Audit)
     );
     let after = now_ns();
-    assert!(capture.image_failed, "a failed receipt read latches");
+    assert!(capture.coverage.image_failed, "a failed receipt read latches");
     let cause = capture
         .coverage_failure_cause()
         .expect("the latch records its cause");
@@ -394,7 +394,7 @@ fn coverage_cause_names_collected_quantum_latch() {
             "{fault_error:?}/{counter_error}: the quantum sheds coverage-fault"
         );
         assert!(
-            capture.image_failed,
+            capture.coverage.image_failed,
             "{fault_error:?}/{counter_error}: the latch sets"
         );
         let cause = capture
@@ -430,7 +430,7 @@ fn coverage_cause_names_legacy_drain_latch() {
             Route::Unknown(UnknownReason::CoverageFault),
             "{status:?}: the drain sheds coverage-fault"
         );
-        assert!(capture.image_failed, "{status:?}: the latch sets");
+        assert!(capture.coverage.image_failed, "{status:?}: the latch sets");
         let cause = capture
             .coverage_failure_cause()
             .expect("the latch records its cause");
@@ -461,7 +461,7 @@ fn coverage_cause_names_legacy_drain_latch() {
     io.over_deliver = 1;
     let failed = capture.tick_with(&mut io).unwrap();
     assert_eq!(failed.calls().count(), 2);
-    assert!(capture.image_failed, "an over-limit drain latches");
+    assert!(capture.coverage.image_failed, "an over-limit drain latches");
     let cause = capture
         .coverage_failure_cause()
         .expect("the latch records its cause");
@@ -547,7 +547,7 @@ fn coverage_cause_first_latch_wins_and_absent_without_latch() {
         Route::Unknown(UnknownReason::CoverageFault),
         "the bounded quantum sheds its own tick"
     );
-    assert!(!capture.image_failed, "a bounded loss never latches");
+    assert!(!capture.coverage.image_failed, "a bounded loss never latches");
     assert!(
         capture.coverage_failure_cause().is_none(),
         "the scoped twin records no cause"

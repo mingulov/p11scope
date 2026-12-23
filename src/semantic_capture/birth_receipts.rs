@@ -308,12 +308,9 @@ impl CommittedAbsenceBirth {
             && self.proof.image() == image
             && self.proof.file_slot() == endpoint.file_slot
             && Arc::ptr_eq(&self.pin, pin)
-            && capture
-                .bindings
-                .get(&image.task_cookie)
-                .is_some_and(|binding| {
-                    binding.current && binding.image == image && Arc::ptr_eq(&binding.pin, pin)
-                })
+            && capture.tasks.get(image.task_cookie).is_some_and(|binding| {
+                binding.current && binding.image == image && Arc::ptr_eq(&binding.pin, pin)
+            })
             && self.proof.attach_generation() == attached.generation()
             && attached.domain() == self.proof.domain()
             && self.proof.fence() == capture.router.fence()

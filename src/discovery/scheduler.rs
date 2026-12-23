@@ -49,6 +49,8 @@ pub(crate) struct FairnessCheckpoint {
     reconcile_sweeps: u64,
     new_view_cursor: Option<u32>,
     retained_view_cursor: Option<u32>,
+    polled_view_cursor: Option<u32>,
+    poll_ran_last: bool,
     first_scan_class: InventoryScanClass,
     tick_scan_started: bool,
     tick_deadline_ns: Option<u64>,
@@ -90,6 +92,9 @@ pub(crate) struct DiscoveryScheduler {
     max_new_views: usize,
     new_view_cursor: Option<u32>,
     retained_view_cursor: Option<u32>,
+    polled_view_cursor: Option<u32>,
+    /// The last scan of a retained view was a poll.
+    poll_ran_last: bool,
     first_scan_class: InventoryScanClass,
     tick_scan_started: bool,
     scan_share: ScanShare,
@@ -160,6 +165,8 @@ impl DiscoveryScheduler {
             max_new_views: MAX_NEW_VIEWS_PER_TICK,
             new_view_cursor: None,
             retained_view_cursor: None,
+            polled_view_cursor: None,
+            poll_ran_last: false,
             first_scan_class: InventoryScanClass::Retained,
             tick_scan_started: false,
             scan_share: ScanShare::new(),
@@ -607,8 +614,32 @@ impl DiscoveryScheduler {
         Self::rotated_after(ids, self.retained_view_cursor)
     }
 
+    /// The views to scan again: those that something asked for and those that
+    /// are only polled take turns, so neither has to wait for the whole round
+    /// of the other.
+    pub(crate) fn rescan_order(&self, requested: &[u32], polled: &[u32]) -> Vec<u32> {
+        let mut requested = self.retained_view_order(requested).into_iter();
+        let mut polled = Self::rotated_after(polled, self.polled_view_cursor).into_iter();
+        let mut order = Vec::with_capacity(requested.len() + polled.len());
+        if !self.poll_ran_last && self.retained_view_cursor.is_some() {
+            order.extend(polled.next());
+        }
+        while requested.len() + polled.len() > 0 {
+            order.extend(requested.next());
+            order.extend(polled.next());
+        }
+        order
+    }
+
+    pub(crate) fn note_polled_view_attempt(&mut self, id: u32) {
+        self.polled_view_cursor = Some(id);
+        self.poll_ran_last = true;
+        self.note_scan_attempt(InventoryScanClass::Retained);
+    }
+
     pub(crate) fn note_retained_view_attempt(&mut self, id: u32) {
         self.retained_view_cursor = Some(id);
+        self.poll_ran_last = false;
         self.note_scan_attempt(InventoryScanClass::Retained);
     }
 
@@ -755,6 +786,8 @@ impl DiscoveryScheduler {
             reconcile_sweeps: self.reconcile_sweeps,
             new_view_cursor: self.new_view_cursor,
             retained_view_cursor: self.retained_view_cursor,
+            polled_view_cursor: self.polled_view_cursor,
+            poll_ran_last: self.poll_ran_last,
             first_scan_class: self.first_scan_class,
             tick_scan_started: self.tick_scan_started,
             tick_deadline_ns: self.tick_deadline_ns,
@@ -782,6 +815,8 @@ impl DiscoveryScheduler {
         self.reconcile_sweeps = checkpoint.reconcile_sweeps;
         self.new_view_cursor = checkpoint.new_view_cursor;
         self.retained_view_cursor = checkpoint.retained_view_cursor;
+        self.polled_view_cursor = checkpoint.polled_view_cursor;
+        self.poll_ran_last = checkpoint.poll_ran_last;
         self.first_scan_class = checkpoint.first_scan_class;
         self.tick_scan_started = checkpoint.tick_scan_started;
         self.tick_deadline_ns = checkpoint.tick_deadline_ns;

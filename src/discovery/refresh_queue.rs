@@ -91,6 +91,8 @@ pub(crate) struct RefreshRequest {
     // typed fact plus an empty loader registry — never on mere queue
     // presence, which also covers ordinary rescans.
     pub(crate) deferred_rearm: Option<ProcessViewId>,
+    /// Only a poll asked for it. Any other request ends that.
+    pub(crate) optional: bool,
 }
 
 /// What one queue intake decided. Filing (marks, counters, age notes,
@@ -290,6 +292,13 @@ impl RefreshQueue {
         self.relief_allowance = RELIEF_SCAN_PER_PASS;
     }
 
+    /// Marks the request of `pid` as made by a poll, or not.
+    pub(crate) fn set_optional(&mut self, pid: u32, optional: bool) {
+        if let Some(request) = self.queue.get_mut(&pid) {
+            request.optional = optional;
+        }
+    }
+
     /// Queues (or re-queues) one refresh intent: consumed records
     /// renew (fresh serial, restamped renewal clock) so completion
     /// drops exactly the snapshot set, while retry re-queues are
@@ -317,6 +326,7 @@ impl RefreshQueue {
         #[cfg(test)]
         let occupancy = self.queue.len();
         if existing.is_some() && !consumed {
+            self.set_optional(pid, false);
             return RefreshIntake::Accepted {
                 serial: existing.as_ref().map_or(0, |request| request.serial),
                 owner: existing.as_ref().and_then(|request| request.owner),
@@ -369,6 +379,7 @@ impl RefreshQueue {
                 // If the re-arm never landed, the next pass finds no mark
                 // and files the gap instead of retrying forever.
                 deferred_rearm: None,
+                optional: false,
             },
         );
         #[cfg(test)]

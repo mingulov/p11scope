@@ -25,13 +25,7 @@ impl Engine {
         let mut failed_pids = BTreeSet::new();
         let mut deferred_pids = BTreeSet::new();
         let mut skipped = Vec::new();
-        let ids: Vec<u32> = views.iter().map(|view| view.0).collect();
-        let ordered: Vec<ProcessViewId> = self
-            .scheduler
-            .retained_view_order(&ids)
-            .into_iter()
-            .map(ProcessViewId)
-            .collect();
+        let ordered = self.rescan_order(views);
         for (index, view_id) in ordered.iter().enumerate() {
             // The tick's deep-scan quantum stops the phase before another
             // scan: the current and remaining views defer to the next tick
@@ -64,7 +58,11 @@ impl Engine {
                 skipped.push(skip);
                 continue;
             };
-            self.scheduler.note_retained_view_attempt(view_id.0);
+            if self.is_only_polled(*view_id) {
+                self.scheduler.note_polled_view_attempt(view_id.0);
+            } else {
+                self.scheduler.note_retained_view_attempt(view_id.0);
+            }
             let broad_admit = self.selection.broad_admit();
             let cancel = self.inputs.cancel_flag().map(Arc::as_ref);
             // The scan takes this mark on entry (see the initial scan).
@@ -362,6 +360,7 @@ impl Engine {
                 break;
             }
             if self.request_refresh(pid, crate::attach::monotonic_ns()) {
+                self.refresh_queue.set_optional(pid, true);
                 polling += 1;
                 last_queued = Some(pid);
                 self.turnover.note_polled(pid);

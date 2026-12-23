@@ -342,3 +342,26 @@ fn tables_of_learned_files_past_the_limit_are_named() {
     assert!(has_row(&load.engine, crate::render::LEARNED_TABLE_CAP_REASON));
     assert_eq!(load.engine.learn.table_scans_asked().len(), limit);
 }
+
+/// A scan that something asked for comes before the polls that wait, also for
+/// a process that was going to be polled.
+#[test]
+fn a_requested_scan_comes_before_the_polls_that_wait() {
+    let children = e06_spawn_sleeps(MAX_POLLING_RESCANS + 1);
+    let mut engine = Engine::empty();
+    engine.inputs.scope = Scope::System;
+    let mut pids: Vec<_> = children.iter().map(|child| child.pid()).collect();
+    pids.sort_unstable();
+    for (id, pid) in (0..).zip(&pids) {
+        let view = ProcessView::open(ProcessViewId(id), *pid).unwrap();
+        engine.view_table.views.push(view);
+    }
+    let views: BTreeSet<_> = engine.view_table.views.iter().map(ProcessView::id).collect();
+    engine.queue_polling_rescans(&pids);
+    assert_eq!(engine.refresh_queue.len(), MAX_POLLING_RESCANS);
+    for last in [MAX_POLLING_RESCANS, 3] {
+        assert!(engine.request_refresh(pids[last], Some(1)));
+        let first = engine.rescan_order(&views)[..2].to_vec();
+        assert!(first.contains(&ProcessViewId(last as u32)), "{last}: {first:?}");
+    }
+}

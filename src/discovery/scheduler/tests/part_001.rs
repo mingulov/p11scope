@@ -525,6 +525,24 @@ fn tick_deadline_bounds_only_the_installed_phase() {
     );
 }
 
+/// One scan fits in a tick, and new polls never stop coming: a requested scan
+/// waits for one poll at most, and the polls go on.
+#[test]
+fn requested_scans_do_not_wait_for_the_round_of_the_polls() {
+    let mut scheduler = DiscoveryScheduler::new();
+    assert_eq!(scheduler.rescan_order(&[9], &[0, 1, 2]), [9, 0, 1, 2]);
+    scheduler.note_polled_view_attempt(0);
+    assert_eq!(scheduler.rescan_order(&[8, 9], &[1, 2, 3]), [8, 1, 9, 2, 3]);
+    scheduler.note_retained_view_attempt(8);
+    assert_eq!(scheduler.rescan_order(&[8, 9], &[1, 2, 3]), [1, 9, 2, 8, 3]);
+    scheduler.note_polled_view_attempt(1);
+    assert_eq!(scheduler.rescan_order(&[8, 9], &[1, 2, 3]), [9, 2, 8, 3, 1]);
+    let before = scheduler.fairness_checkpoint();
+    scheduler.note_retained_view_attempt(9);
+    scheduler.restore_fairness(before);
+    assert_eq!(scheduler.rescan_order(&[8, 9], &[1, 2, 3]), [9, 2, 8, 3, 1]);
+}
+
 #[test]
 fn retained_attempt_cursor_rotates_wraps_and_survives_departure() {
     let mut scheduler = DiscoveryScheduler::new();

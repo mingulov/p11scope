@@ -162,4 +162,25 @@ impl Engine {
             ScanShare::Rest,
         )
     }
+
+    /// Whether a poll alone asked for the scan of this view.
+    pub(super) fn is_only_polled(&self, id: ProcessViewId) -> bool {
+        let mut views = self.view_table.views().iter();
+        views
+            .find(|view| view.id() == id)
+            .and_then(|view| self.refresh_queue.get(&view.pid()))
+            .is_some_and(|request| request.optional)
+    }
+
+    /// The order in which `views` are scanned again.
+    pub(in crate::discovery::engine) fn rescan_order(
+        &self,
+        views: &BTreeSet<ProcessViewId>,
+    ) -> Vec<ProcessViewId> {
+        let (polled, requested): (Vec<_>, Vec<_>) =
+            views.iter().partition(|view| self.is_only_polled(**view));
+        let ids = |views: Vec<&ProcessViewId>| views.iter().map(|view| view.0).collect::<Vec<_>>();
+        let order = self.scheduler.rescan_order(&ids(requested), &ids(polled));
+        order.into_iter().map(ProcessViewId).collect()
+    }
 }

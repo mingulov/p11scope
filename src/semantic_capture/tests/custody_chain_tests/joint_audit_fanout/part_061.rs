@@ -399,17 +399,16 @@ fn joint_birth_per_key_resource_skips_healthy_joint_duplicate() {
         }
     };
 
-    // Ample room: the healthy duplicate stays final AlreadySelected
+    // Ample room: the healthy duplicate is skipped
     // with no re-offer, no consume and no loss; the fresh control
     // reaches the native callback.
     let ample_joint = run(AMPLE, true);
     assert_eq!(ample_joint.installed, 0, "ample joint: installs nothing");
     assert_eq!(ample_joint.reoffers, 0, "ample joint: never re-offers");
     assert_eq!(ample_joint.consumes, 0, "ample joint: never consumes");
-    assert_eq!(
-        ample_joint.refusals,
-        ["joint_birth_registration_AlreadySelected"],
-        "ample joint: final duplicate verdict"
+    assert!(
+        ample_joint.refusals.is_empty(),
+        "ample joint: a duplicate lost nothing"
     );
     assert!(
         ample_joint.deferred.is_empty(),
@@ -497,10 +496,9 @@ fn joint_birth_per_key_resource_skips_healthy_joint_duplicate() {
             "room {room} joint: per-key capacity never re-offers a healthy duplicate"
         );
         assert_eq!(joint_trial.consumes, 0, "room {room} joint: never consumes");
-        assert_eq!(
-            joint_trial.refusals,
-            ["joint_birth_registration_AlreadySelected"],
-            "room {room} joint: final duplicate verdict"
+        assert!(
+            joint_trial.refusals.is_empty(),
+            "room {room} joint: a duplicate lost nothing"
         );
         assert!(
             joint_trial.deferred.is_empty(),
@@ -714,7 +712,8 @@ fn decide_and_finish_births(
             ingested,
             &scene.producers,
             births,
-            |candidate, absence, input, binding, proof, adapter| {
+            |offer, absence, input, binding, proof, adapter| {
+                let candidate = offer.take();
                 let (row, control, _) =
                     publisher.publish_stamped(&["0", "0"], attached.generation());
                 let mut rows = NativeBirthRows { row, control };
@@ -849,7 +848,8 @@ fn joint_birth_funnel_accounts_every_offer() {
             &ingested,
             &scene.producers,
             &mut births,
-            |candidate, absence, input, binding, proof, adapter| {
+            |offer, absence, input, binding, proof, adapter| {
+                let candidate = offer.take();
                 let (row, control, _) =
                     publisher.publish_stamped(&["0", "0"], attached.generation());
                 let mut rows = NativeBirthRows { row, control };

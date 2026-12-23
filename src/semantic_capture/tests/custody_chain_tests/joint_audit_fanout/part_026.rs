@@ -753,7 +753,7 @@ fn joint_machine_unhealthy_reseed_refuses_before_install() {
             &ingested,
             &scene.producers,
             &mut births,
-            |_candidate: crate::semantic_capture::H0BirthCandidate,
+            |_offer: &mut crate::semantic_capture::BirthOffer,
              _absence: Option<crate::semantic_capture::CommittedAbsenceBirth>,
              _input: &crate::discovery::caller_registry::instance_input::AdmittedInstanceCall,
              _binding: &crate::discovery::engine::inventory_coordinator::semantics::SemanticCallerBinding,

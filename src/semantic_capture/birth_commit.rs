@@ -4,9 +4,9 @@
 
 use super::*;
 
-/// Reads of one process that run out of time in one pass before what they
-/// would prove waits for a later pass.
-const BIRTH_READS_PER_PASS: usize = 4;
+/// Slices of time that the repeated checks of all current receipts of one
+/// pass share. The calls of the batch cannot wait for another pass.
+const RECEIPT_RECHECK_SLICES: u32 = 4;
 
 impl SemanticCapture {
     /// Acquire while the original H0 owner is idle, after the quiet prefix was
@@ -296,8 +296,8 @@ impl SemanticCapture {
         use crate::attach::BirthObservationRefusal as Refusal;
         let receipt = &candidate.receipt;
         let (tolerated, effective) = self.check_birth_standing(io, candidate, retained)?;
-        let deadline = io
-            .now()
+        let started = io.now();
+        let deadline = started
             .checked_add(self.limits.scan_slice)
             .ok_or(Refusal::TakeDeadline)?;
         let state = io.receipt_state(
@@ -307,7 +307,8 @@ impl SemanticCapture {
             receipt.attachment_slot,
             deadline,
         );
-        self.note_late_read(io.now() >= deadline);
+        let cut = matches!(state, Err(CurrentReceiptRefusal::Deadline));
+        self.note_read(started, io.now(), cut);
         let state = state.map_err(|refusal| match refusal {
             CurrentReceiptRefusal::Custody => Refusal::CustodyLost,
             CurrentReceiptRefusal::Attachment => Refusal::AttachmentMismatch,
@@ -347,30 +348,45 @@ impl SemanticCapture {
     /// scan that proved its load ran while it lived.
     ///
     /// A read that ran out of time says nothing about the process: on a busy
-    /// host the observer itself did not get to run. It is repeated at once a
-    /// few times, and after that the birth is offered again in a later pass,
-    /// so one slow process never holds up the others. Age alone refuses
-    /// nothing: every read compares the process, its program and its loads
-    /// with what the scan proved.
+    /// host the observer itself did not get to run. The birth is then checked
+    /// again in the next pass. Age alone refuses nothing: every read compares
+    /// the process, its program and its loads with what the scan proved.
     pub(super) fn validate_birth_even_if_ended(
         &self,
         io: &mut impl CaptureIo,
         candidate: &H0BirthCandidate,
     ) -> Result<(), crate::attach::BirthObservationRefusal> {
         use crate::attach::BirthObservationRefusal as Refusal;
-        let mut outcome = Err(Refusal::TakeDeadline);
-        for _ in 0..BIRTH_READS_PER_PASS {
-            outcome = match self.validate_birth_candidate(io, candidate, false) {
-                Err(Refusal::CustodyLost) if candidate.process_ended() => self
-                    .check_birth_standing(io, candidate, false)
-                    .map(|(tolerated, _)| tolerated),
-                outcome => outcome,
-            };
-            if outcome != Err(Refusal::TakeDeadline) {
-                break;
+        match self.validate_birth_candidate(io, candidate, false) {
+            Err(Refusal::CustodyLost) if candidate.process_ended() => {
+                self.check_birth_standing(io, candidate, false).map(drop)
             }
+            outcome => outcome.map(drop),
         }
-        outcome.map(drop)
+    }
+
+    /// A pass starts: its reads have one slice of time together.
+    pub(crate) fn begin_read_pass(&self) {
+        self.pass_reads.store(0, Ordering::Relaxed);
+    }
+
+    /// Whether the reads of this pass have used up its time. It says only
+    /// that no further one starts; a finished one always counts.
+    pub(crate) fn read_pass_over(&self) -> bool {
+        self.pass_reads_took() >= self.limits.scan_slice
+    }
+
+    fn pass_reads_took(&self) -> Duration {
+        Duration::from_nanos(self.pass_reads.load(Ordering::Relaxed))
+    }
+
+    /// A read can be cut a little before its time is over: the kernel side
+    /// has the same limit and starts nothing it could not finish.
+    fn note_read(&self, started: Instant, now: Instant, cut: bool) {
+        let spent = now.saturating_duration_since(started);
+        let nanos = u64::try_from(spent.as_nanos()).unwrap_or(u64::MAX);
+        self.pass_reads.fetch_add(nanos, Ordering::Relaxed);
+        self.note_late_read(cut || spent >= self.limits.scan_slice);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -569,7 +585,7 @@ impl SemanticCapture {
     pub(crate) fn consume_birth(
         &mut self,
         session: &mut Session,
-        candidate: H0BirthCandidate,
+        offer: &mut BirthOffer,
         absence: Option<CommittedAbsenceBirth>,
         admitted: &crate::discovery::caller_registry::instance_input::AdmittedInstanceCall,
         binding: &crate::discovery::engine::inventory_coordinator::semantics::SemanticCallerBinding,
@@ -577,13 +593,26 @@ impl SemanticCapture {
         proof: &JournalDomainProof,
         adapter: &JournalAdapter,
     ) -> Result<RetainedBirthWitness, crate::attach::BirthObservationRefusal> {
-        self.validate_birth_even_if_ended(
-            &mut SessionIo {
-                session,
-                targets: &[],
-            },
-            &candidate,
-        )?;
+        use crate::attach::BirthObservationRefusal as Refusal;
+        offer.read = !self.read_pass_over();
+        let checked = if offer.read {
+            let candidate = offer.candidate.as_ref().ok_or(Refusal::BindingMismatch)?;
+            self.validate_birth_even_if_ended(
+                &mut SessionIo {
+                    session,
+                    targets: &[],
+                },
+                candidate,
+            )
+        } else {
+            Err(Refusal::TakeDeadline)
+        };
+        if let Err(refusal) = checked {
+            offer.absence = absence;
+            return Err(refusal);
+        }
+        let candidate = offer.candidate.take().ok_or(Refusal::BindingMismatch)?;
+        let from_absence = absence.is_some();
         let losses = SessionIo {
             session,
             targets: &[],
@@ -596,13 +625,17 @@ impl SemanticCapture {
                 candidate, absence, admitted, binding, attachment, proof, adapter, &mut rows,
             )?
         };
-        self.validate_birth_even_if_ended(
+        if let Err(refusal) = self.validate_birth_even_if_ended(
             &mut SessionIo {
                 session,
                 targets: &[],
             },
             &witness.candidate,
-        )?;
+        ) {
+            // The absence is used up, so a birth from one is not repeated.
+            offer.candidate = (!from_absence).then_some(witness.candidate);
+            return Err(refusal);
+        }
         witness.last_live.set(LastLiveBirth {
             losses,
             ..witness.last_live.get()
@@ -670,8 +703,9 @@ impl SemanticCapture {
             return Err(Refusal::Partition);
         }
         let mut state = Err(Refusal::Deadline);
-        for _ in 0..BIRTH_READS_PER_PASS {
-            let Some(deadline) = io.now().checked_add(self.limits.scan_slice) else {
+        for _ in 0..RECEIPT_RECHECK_SLICES {
+            let started = io.now();
+            let Some(deadline) = started.checked_add(self.limits.scan_slice) else {
                 break;
             };
             state = io.receipt_state(
@@ -681,9 +715,11 @@ impl SemanticCapture {
                 receipt.attachment_slot,
                 deadline,
             );
-            self.note_late_read(io.now() >= deadline);
-            // Out of time says nothing about the process: read again.
-            if !matches!(state, Err(Refusal::Deadline)) {
+            let cut = matches!(state, Err(Refusal::Deadline));
+            self.note_read(started, io.now(), cut);
+            // Out of time says nothing about the process: read again, as
+            // long as the receipts of this pass have time left together.
+            if !cut || self.pass_reads_took() >= self.limits.scan_slice * RECEIPT_RECHECK_SLICES {
                 break;
             }
         }
@@ -714,6 +750,17 @@ impl SemanticCapture {
                     return Err(Refusal::Partition);
                 }
                 return Ok(());
+            }
+            // Still out of time: the next pass proves it again. The caller
+            // names the calls of this batch that needed it.
+            Err(Refusal::Deadline) => {
+                self.request_partition_refresh(
+                    receipt.image,
+                    receipt.endpoint.file_slot,
+                    receipt.attachment_slot,
+                    receipt.pin.pid(),
+                );
+                return Err(Refusal::Deadline);
             }
             result => result?,
         };

@@ -142,6 +142,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         PreparedBirthDisposition {
             installed: 0,
             reoffers,
+            unfinished: false,
             pass: Some(BirthsPassAccounting {
                 domain: batch.domain,
                 installed: 0,

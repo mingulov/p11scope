@@ -364,6 +364,42 @@ fn a_lost_call_ends_what_the_last_live_read_covers() {
     assert_eq!(settle(None), Err(Refusal::CustodyLost));
 }
 
+/// The process ended between the check that it lives and the read of its
+/// marker row. While it lives, an unreadable row refuses.
+#[test]
+fn a_row_that_went_with_its_process_is_answered_by_the_last_live_read() {
+    let (mut harness, witness, evidence, mut child) = witness_over_child();
+    let mut settle = || {
+        witness.settle_take(
+            Err(Refusal::RowUnreadable),
+            &mut harness.io,
+            Ok(p11scope_ebpf_common::JournalAdmissionControl::default()),
+            &harness.capture,
+            SealCut::scripted(10, 12),
+            None,
+        )
+    };
+    assert_eq!(settle(), Err(Refusal::RowUnreadable));
+    end(&mut child);
+    assert_eq!(settle(), Ok(evidence));
+}
+
+/// A check whose process ends half way fails for that process alone: the
+/// failed read is not one of the whole capture.
+#[test]
+fn a_read_that_failed_with_its_process_is_a_lost_process() {
+    use CurrentReceiptRefusal as Current;
+    let (mut child, pin) = sleeper();
+    let seen = |refusal| capture_io::lost_with_its_process(refusal, &pin);
+    for live in [Current::Audit, Current::Epoch, Current::Attachment] {
+        assert_eq!(seen(live), live);
+    }
+    end(&mut child);
+    assert_eq!(seen(Current::Audit), Current::Custody);
+    assert_eq!(seen(Current::Epoch), Current::Custody);
+    assert_eq!(seen(Current::Attachment), Current::Attachment);
+}
+
 /// The rows of a process that ended: its marker row went with it.
 struct EndedRows;
 
@@ -416,6 +452,18 @@ fn a_process_that_ended_before_its_birth_is_born_attach_observed() {
             candidate.receipt.image,
             pin,
         );
+    // The first check runs out of time; the process ends before the next.
+    harness.io.late_receipt_reads = 1;
+    assert_eq!(
+        harness
+            .capture
+            .validate_birth_even_if_ended(&mut harness.io, &candidate),
+        Err(Refusal::TakeDeadline)
+    );
+    let candidate = candidate
+        .into_receipt()
+        .into_birth_candidate()
+        .unwrap_or_else(|_| panic!("the birth is still offered"));
     harness.io.receipt_refusal = Some(CurrentReceiptRefusal::Custody);
     assert_eq!(
         harness

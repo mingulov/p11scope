@@ -46,6 +46,7 @@ impl SemanticCapture {
             terminal_cursor: 0,
             ended_tasks: BTreeMap::new(),
             late_reads: Default::default(),
+            pass_reads: Default::default(),
             room_reads: 0,
             held_requeue_cursor: 0,
             joined_refresh_cursor: None,

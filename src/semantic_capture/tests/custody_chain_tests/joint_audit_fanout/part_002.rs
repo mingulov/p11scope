@@ -483,7 +483,7 @@ impl crate::inventory_semantics::JointMachineIo for HeldMachineIo<'_> {
     fn consume_birth(
         &mut self,
         _lane: &mut AttestedSemanticLane,
-        candidate: H0BirthCandidate,
+        offer: &mut BirthOffer,
         absence: Option<CommittedAbsenceBirth>,
         input: &crate::discovery::caller_registry::instance_input::AdmittedInstanceCall,
         binding: &SemanticCallerBinding,
@@ -508,7 +508,12 @@ impl crate::inventory_semantics::JointMachineIo for HeldMachineIo<'_> {
         let mut rows = NativeBirthRows { row, control };
         let mut owned = self.h0.0.borrow_mut();
         let HeldH0 { capture, io, .. } = &mut *owned;
-        capture.validate_birth_candidate(io, &candidate, false)?;
+        let candidate = offer.take();
+        if let Err(refusal) = capture.validate_birth_even_if_ended(io, &candidate) {
+            offer.candidate = Some(candidate);
+            offer.absence = absence;
+            return Err(refusal);
+        }
         let file = candidate.receipt.endpoint().file_slot;
         let result = capture.finish_birth(
             candidate,
@@ -543,7 +548,7 @@ impl crate::inventory_semantics::JointMachineIo for HeldMachineIo<'_> {
     fn consume_birth_at_q(
         &mut self,
         lane: &mut AttestedSemanticLane,
-        candidate: H0BirthCandidate,
+        offer: &mut BirthOffer,
         absence: Option<CommittedAbsenceBirth>,
         input: &crate::discovery::caller_registry::instance_input::AdmittedInstanceCall,
         binding: &SemanticCallerBinding,
@@ -553,7 +558,7 @@ impl crate::inventory_semantics::JointMachineIo for HeldMachineIo<'_> {
     ) -> Result<RetainedBirthWitness, BirthObservationRefusal> {
         self.validate_finish_q(q)
             .map_err(|_| BirthObservationRefusal::BindingMismatch)?;
-        self.consume_birth(lane, candidate, absence, input, binding, proof, adapter)
+        self.consume_birth(lane, offer, absence, input, binding, proof, adapter)
     }
 
     fn acquire_absence(
@@ -818,7 +823,7 @@ impl crate::inventory_semantics::JointMachineIo for StageProbeIo {
     fn consume_birth(
         &mut self,
         _lane: &mut AttestedSemanticLane,
-        _candidate: crate::semantic_capture::H0BirthCandidate,
+        _offer: &mut crate::semantic_capture::BirthOffer,
         _absence: Option<crate::semantic_capture::CommittedAbsenceBirth>,
         _input: &crate::discovery::caller_registry::instance_input::AdmittedInstanceCall,
         _binding: &SemanticCallerBinding,

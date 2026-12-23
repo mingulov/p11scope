@@ -75,7 +75,7 @@ impl crate::inventory_semantics::JointMachineIo for DiscoveryScriptIo<'_> {
     fn consume_birth(
         &mut self,
         _lane: &mut AttestedSemanticLane,
-        _candidate: H0BirthCandidate,
+        _offer: &mut BirthOffer,
         _absence: Option<CommittedAbsenceBirth>,
         _input: &crate::discovery::caller_registry::instance_input::AdmittedInstanceCall,
         _binding: &SemanticCallerBinding,

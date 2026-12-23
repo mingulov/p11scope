@@ -12,6 +12,9 @@ use super::*;
 pub(crate) struct PreparedBirthDisposition {
     pub(crate) installed: usize,
     pub(crate) reoffers: Vec<BirthReoffer>,
+    /// Births of this batch still wait for their check: the next pass
+    /// decides them, before any of their calls is staged.
+    pub(crate) unfinished: bool,
     /// This pass's window accounting, filled by every Ok exit
     /// (the compiler enforces it: no exit compiles without
     /// stating its accounting). The wrapper observes `Some`
@@ -67,6 +70,10 @@ pub(super) fn index_batch_entries(
     by_binding
 }
 
+/// Why calls have no key details when the check of a birth never finished.
+const BIRTH_NOT_CHECKED: &str =
+    "the check of the process was cut short too often; its later calls have no key details either";
+
 /// One provider instance of one process image.
 type InstanceOf = (u64, u64, crate::discovery::instances::InstanceId);
 
@@ -87,26 +94,35 @@ fn calls_per_instance(batch: &PreparedSemanticBatch) -> BTreeMap<InstanceOf, usi
     calls
 }
 
-/// How much a refusal of the whole batch concerns: the calls of the
-/// processes whose birth it held, and how many processes those are.
-fn batch_extent(batch: &PreparedSemanticBatch) -> String {
-    let images: BTreeSet<(u64, u64)> = batch
+/// What a refusal of the whole batch costs: the calls at the provider
+/// instances whose birth it held, and how many processes made them. A
+/// process whose key history is already followed loses nothing by it.
+fn batch_extent(registry: &CallerRegistry, batch: &PreparedSemanticBatch) -> String {
+    let held: BTreeSet<InstanceOf> = batch
         .current
         .iter()
         .filter(|receipt| receipt.birth_quantum().is_some())
-        .map(|receipt| (receipt.image().task_cookie, receipt.image().exec_id))
-        .collect();
-    let calls = batch
-        .entries
-        .iter()
-        .filter(|entry| {
-            matches!(&entry.input, Some(Ok(input)) if {
-                let image = input.journal_binding().1;
-                images.contains(&(image.task_cookie, image.exec_id))
-            })
+        .flat_map(|receipt| {
+            let image = receipt.image();
+            receipt
+                .instances()
+                .iter()
+                .map(move |router| (image.task_cookie, image.exec_id, *router))
         })
-        .count();
-    format!("{calls} calls of {} processes", images.len())
+        .collect();
+    let mut processes = BTreeSet::new();
+    let mut calls = 0usize;
+    for entry in &batch.entries {
+        if let Some(instance) = instance_of(entry)
+            && held.contains(&instance)
+            && let Some(Ok(input)) = &entry.input
+            && !registry.held_feed_is_healthy_duplicate(input)
+        {
+            calls += 1;
+            processes.insert((instance.0, instance.1));
+        }
+    }
+    format!("{calls} calls of {} processes", processes.len())
 }
 
 pub(super) fn deferred_disposition(
@@ -133,7 +149,7 @@ pub(super) fn deferred_disposition(
         // feed: nothing was delayed, so no delay is disclosed.
         return reoffers;
     }
-    let extent = batch_extent(batch);
+    let extent = batch_extent(registry, batch);
     disclose_s1_birth_deferred(registry, None, None, format!("{deferred_reason}: {extent}"));
     reoffers
 }
@@ -160,6 +176,7 @@ pub(super) fn refuse_unlinked_joint_births(
     Some(PreparedBirthDisposition {
         installed: 0,
         reoffers: Vec::new(),
+        unfinished: false,
         pass: Some(BirthsPassAccounting {
             domain: producers.native_domain(),
             installed: 0,
@@ -219,7 +236,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         producers: &SessionDrainProducers,
         births: &mut RetainedJointBirths,
         mut consume: impl FnMut(
-            crate::semantic_capture::H0BirthCandidate,
+            &mut crate::semantic_capture::BirthOffer,
             Option<crate::semantic_capture::CommittedAbsenceBirth>,
             &AdmittedInstanceCall,
             &SemanticCallerBinding,
@@ -265,6 +282,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             return Ok(PreparedBirthDisposition {
                 installed: 0,
                 reoffers: Vec::new(),
+                unfinished: false,
                 pass: None,
             });
         }
@@ -355,6 +373,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             return Ok(PreparedBirthDisposition {
                 installed: 0,
                 reoffers: Vec::new(),
+                unfinished: false,
                 pass: Some(BirthsPassAccounting {
                     domain,
                     installed: 0,
@@ -476,16 +495,18 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     ));
                 }
                 let reason = refusal.reason();
+                let extent = batch_extent(&self.registry, batch);
                 disclose_s1_birth_refusal(
                     &mut self.registry,
                     None,
                     None,
-                    format!("{reason}: {}", batch_extent(batch)),
+                    format!("{reason}: {extent}"),
                 );
                 let domain = batch.domain;
                 return Ok(PreparedBirthDisposition {
                     installed: 0,
                     reoffers: Vec::new(),
+                    unfinished: false,
                     pass: Some(BirthsPassAccounting {
                         domain,
                         installed: 0,
@@ -498,6 +519,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         batch.births_decided = true;
         let mut installed = 0;
         let mut cursor = 0;
+        // Births this pass could not decide: checks that were cut short, and
+        // those it had no time left for.
+        let mut cut = Vec::new();
+        let mut unread = Vec::new();
+        let mut pass_over = false;
         while cursor < association.len() {
             // A refusal may not stage a gap while the registration plan
             // retains its original positions: the next sibling still
@@ -507,6 +533,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             let entry = association[cursor].entry;
             while cursor < association.len() && association[cursor].current == current {
                 cursor += 1;
+            }
+            if pass_over {
+                unread.push(batch.current.swap_remove(current));
+                continue;
             }
             let Some(entry) = entry else {
                 let receipt = &batch.current[current];
@@ -572,17 +602,24 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // Captured while the receipt sits at `current`: the
             // re-offer key if a capacity arm below refuses.
             let reoffer_key = (receipt.image(), receipt.endpoint().file_slot);
-            // A validated healthy duplicate resolves before any per-key
-            // witness allocation: AlreadySelected stays final with no
-            // deferral, no re-offer and no eviction. All other keys —
-            // pristine upgrades, drained S1Only rows, genuine pressure —
-            // keep the witness-first order below.
+            let birth_key = (
+                reoffer_key.0.task_cookie,
+                reoffer_key.0.exec_id,
+                reoffer_key.1,
+            );
+            // A second offer for a process whose key history is already
+            // followed: nothing is installed, evicted or lost, so there is
+            // nothing to tell. Decided before any per-key allocation; all
+            // other keys keep the witness-first order below.
             if registrations.peek_healthy_duplicate(input, &batch.registrations) {
+                continue;
+            }
+            // Its checks ran out of time too often: no further one, and no
+            // new observation either.
+            if self.birth_reoffer.gave_up_on(birth_key) {
                 association[first].refusal = Some((
                     caller,
-                    BirthRefusal::Registration(
-                        crate::discovery::caller_registry::instance_input::JointReceiptInstallRefusal::AlreadySelected,
-                    ),
+                    BirthRefusal::Native(crate::attach::BirthObservationRefusal::TakeDeadline),
                 ));
                 continue;
             }
@@ -708,19 +745,31 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 unreachable!("only an early-refused birth skips its reservations");
             };
             let absence = slot.take_absence();
-            let witness = match consume(candidate, absence, input, binding, &proof, adapter) {
+            let mut offer = crate::semantic_capture::BirthOffer::new(candidate);
+            let witness = match consume(&mut offer, absence, input, binding, &proof, adapter) {
                 Ok(witness) => witness,
                 Err(reason) => {
                     drop(reservation);
-                    drop(slot);
-                    // The observer ran out of time; the process proved
-                    // nothing against itself. Offer its birth again.
-                    if reason == crate::attach::BirthObservationRefusal::TakeDeadline {
-                        association[first].deferred = Some(DeferredBirth {
-                            image: reoffer_key.0,
-                            file: reoffer_key.1,
-                            transient_pressure: true,
-                        });
+                    // Out of time says nothing about the process. Its birth
+                    // stays in this batch, on its own observation: a new one
+                    // would need another scan, and its calls would lose their
+                    // provider until then.
+                    if reason == crate::attach::BirthObservationRefusal::TakeDeadline
+                        && let Some(candidate) = offer.candidate.take()
+                        && offer
+                            .absence
+                            .take()
+                            .is_none_or(|absence| slot.retain_absence(absence).is_ok())
+                    {
+                        if !offer.read {
+                            pass_over = true;
+                            unread.push(candidate.into_receipt());
+                            continue;
+                        }
+                        if self.birth_reoffer.birth_check_was_cut(birth_key) {
+                            cut.push(candidate.into_receipt());
+                            continue;
+                        }
                     }
                     association[first].refusal = Some((caller, BirthRefusal::Native(reason)));
                     continue;
@@ -741,11 +790,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // An install clears the key's decline streak: pressure
             // cleared for this key, so a later episode gets a fresh
             // bounded grace instead of inheriting this one's.
-            self.birth_reoffer.installed((
-                reoffer_key.0.task_cookie,
-                reoffer_key.0.exec_id,
-                reoffer_key.1,
-            ));
+            self.birth_reoffer.installed(birth_key);
             installed += 1;
         }
         drop(registrations);
@@ -765,6 +810,29 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let mut calls = None;
         for link in &association {
             if let Some((caller, refusal)) = link.refusal {
+                // The observer gave up, so it says what that cost.
+                if matches!(
+                    refusal,
+                    BirthRefusal::Native(crate::attach::BirthObservationRefusal::TakeDeadline)
+                ) && let Some(caller) = caller
+                {
+                    let lost = link
+                        .entry
+                        .and_then(|entry| instance_of(&batch.entries[entry]))
+                        .and_then(|instance| {
+                            calls
+                                .get_or_insert_with(|| calls_per_instance(batch))
+                                .get(&instance)
+                                .copied()
+                        })
+                        .unwrap_or(0);
+                    self.registry.note_calls_without_details(
+                        caller,
+                        None,
+                        lost as u64,
+                        BIRTH_NOT_CHECKED,
+                    );
+                }
                 let pid = caller
                     .and_then(|caller| self.adapter.record(caller))
                     .map(|record| record.pid);
@@ -774,22 +842,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                             &mut self.registry,
                             caller,
                             pid,
-                            match refusal {
-                                BirthRefusal::Native(_) => format!(
-                                    "{}: {} calls so far without key details",
-                                    refusal.deferred_reason(),
-                                    link.entry
-                                        .and_then(|entry| instance_of(&batch.entries[entry]))
-                                        .and_then(|instance| {
-                                            calls
-                                                .get_or_insert_with(|| calls_per_instance(batch))
-                                                .get(&instance)
-                                                .copied()
-                                        })
-                                        .unwrap_or(0)
-                                ),
-                                _ => refusal.deferred_reason(),
-                            },
+                            refusal.deferred_reason(),
                         );
                         reoffers.push(BirthReoffer {
                             caller,
@@ -811,6 +864,20 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             }
         }
         births.order_for_native_reads();
+        let unfinished = !cut.is_empty() || !unread.is_empty();
+        if unfinished {
+            // Only the births still owed keep their offer. The last one is
+            // decided first: those not looked at yet come before the checks
+            // that were cut short, so a slow process holds up only itself.
+            for receipt in &mut batch.current {
+                receipt.end_birth_offer();
+            }
+            batch.current.append(&mut cut);
+            batch.current.extend(unread.into_iter().rev());
+            batch.births_decided = false;
+        }
+        // A pass that decided nothing is none for the loss window.
+        let pass = (!unfinished || pass.installed != 0 || pass.refused != 0).then_some(pass);
         self.joint_births.joint_births_installed = self
             .joint_births
             .joint_births_installed
@@ -818,7 +885,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         Ok(PreparedBirthDisposition {
             installed,
             reoffers,
-            pass: Some(pass),
+            unfinished,
+            pass,
         })
     }
 
@@ -845,7 +913,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         producers: &SessionDrainProducers,
         births: &mut RetainedJointBirths,
         consume: impl FnMut(
-            crate::semantic_capture::H0BirthCandidate,
+            &mut crate::semantic_capture::BirthOffer,
             Option<crate::semantic_capture::CommittedAbsenceBirth>,
             &AdmittedInstanceCall,
             &SemanticCallerBinding,
@@ -883,7 +951,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                             .filter(|receipt| receipt.birth_quantum().is_some())
                             .count();
                         batch.births_decided = true;
-                        (batch.domain, affected, batch_extent(batch))
+                        (batch.domain, affected, batch_extent(&self.registry, batch))
                     }
                     _ => (producers.native_domain(), 0, "no batch was held".into()),
                 };
@@ -896,6 +964,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 PreparedBirthDisposition {
                     installed: 0,
                     reoffers: Vec::new(),
+                    unfinished: false,
                     pass: Some(BirthsPassAccounting {
                         domain,
                         installed: 0,

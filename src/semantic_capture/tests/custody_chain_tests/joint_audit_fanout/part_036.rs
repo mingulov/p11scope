@@ -221,45 +221,114 @@ fn joint_loss_window_repeat_decision_observes_nothing() {
     );
 }
 
-/// A birth check that is still out of time goes back on the queue, with a
-/// row that has its process and its calls, and the next one is served.
-#[test]
-fn a_late_birth_check_is_offered_again_and_holds_up_nobody() {
-    use crate::attach::BirthObservationRefusal;
-    use crate::inventory_semantics::RetainedJointBirths;
-    let (mut scene, ingested, _, _) = prepared_birth_originals(2, false, false);
-    let coordinator = &mut scene.real.scene.coordinator;
-    let mut births = RetainedJointBirths::new();
-    let mut checked = 0;
-    let disposition = coordinator
+/// One pass over the births of a prepared batch. `check` says, for each
+/// birth looked at, whether its check is cut short or there was no time for
+/// it at all; any other birth is refused for good. Returns whether births
+/// are still owed and how many new observations are asked for.
+fn births_pass(
+    scene: &mut JointScene,
+    ingested: &IngestedRaw,
+    births: &mut crate::inventory_semantics::RetainedJointBirths,
+    mut check: impl FnMut(u32) -> Option<bool>,
+) -> (bool, usize) {
+    use crate::attach::BirthObservationRefusal as Refusal;
+    let result = scene
+        .real
+        .scene
+        .coordinator
         .decide_joint_births(
-            &ingested,
+            ingested,
             &scene.producers,
-            &mut births,
-            |_, _, _, _, _, _| {
-                checked += 1;
-                Err(if checked == 1 {
-                    BirthObservationRefusal::TakeDeadline
-                } else {
-                    BirthObservationRefusal::RowUnreadable
-                })
+            births,
+            |offer, _, _, _, _, _| {
+                let candidate = offer.candidate.as_ref().expect("undecided");
+                match check(candidate.receipt.endpoint().file_slot) {
+                    Some(read) => {
+                        offer.read = read;
+                        Err(Refusal::TakeDeadline)
+                    }
+                    None => Err(Refusal::RowUnreadable),
+                }
             },
         )
         .unwrap();
-    assert_eq!(checked, 2, "the second one is checked too");
-    assert_eq!(disposition.reoffers.len(), 1, "only the late one comes back");
-    let caller = disposition.reoffers[0].caller;
-    let rows: Vec<_> = coordinator
-        .registry()
-        .staged_gaps_for_test()
-        .into_iter()
-        .filter(|gap| gap.subject == crate::inventory_present::JOINT_BIRTH_DEFERRED_SUBJECT)
-        .collect();
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    assert!(caller.is_some() && rows[0].caller == caller, "{rows:?}");
+    (result.unfinished, result.reoffers.len())
+}
+
+/// A birth check that ran out of time keeps its process and its place in the
+/// batch: no new observation, no row, and the others are decided first.
+#[test]
+fn a_cut_birth_check_waits_in_its_batch_and_holds_up_nobody() {
+    let (mut scene, ingested, _, _) = prepared_birth_originals(3, false, false);
+    let mut births = crate::inventory_semantics::RetainedJointBirths::new();
+    let mut seen = Vec::new();
+    // The first one looked at is slow, and the pass has no time for a third.
+    let first = births_pass(&mut scene, &ingested, &mut births, |slot| {
+        seen.push(slot);
+        [Some(true), None, Some(false)][seen.len() - 1]
+    });
+    assert_eq!(first, (true, 0));
     assert_eq!(
-        rows[0].reason,
-        "joint_birth_deferred_native_TakeDeadline: 1 calls so far without key details"
+        scene
+            .real
+            .scene
+            .coordinator
+            .prepared_births_decided_for_test(),
+        Some(false),
+        "none of the calls may move on"
+    );
+    let second = births_pass(&mut scene, &ingested, &mut births, |slot| {
+        seen.push(slot);
+        None
+    });
+    assert_eq!(second, (false, 0));
+    assert_eq!(seen.len(), 5);
+    assert_eq!(seen[3], seen[2], "the one without a check comes first");
+    assert_eq!(seen[4], seen[0], "the slow one after it");
+    assert!(
+        scene
+            .real
+            .scene
+            .coordinator
+            .registry()
+            .staged_gaps_for_test()
+            .iter()
+            .all(|gap| !gap.reason.contains("TakeDeadline")),
+        "a check that is repeated is no loss"
+    );
+}
+
+/// A process whose checks are always cut short is given up after a fixed
+/// number of them, by name and with its calls, and is not observed anew.
+#[test]
+fn a_birth_that_is_never_checked_in_time_ends_with_a_named_loss() {
+    let (mut scene, ingested, _, _) = prepared_birth_originals(1, false, false);
+    let mut births = crate::inventory_semantics::RetainedJointBirths::new();
+    let mut checks = 0;
+    for pass in 1.. {
+        let result = births_pass(&mut scene, &ingested, &mut births, |_| {
+            checks += 1;
+            Some(true)
+        });
+        assert_eq!(result.1, 0, "pass {pass}: no new observation");
+        if !result.0 {
+            break;
+        }
+        assert!(pass < 100, "the checks end");
+    }
+    assert_eq!(checks, 8);
+    let registry = scene.real.scene.coordinator.registry();
+    let rows = registry.calls_without_details_for_test();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].1, 1);
+    assert!(rows[0].2.contains("cut short too often"), "{rows:?}");
+    assert_eq!(
+        registry
+            .staged_gaps_for_test()
+            .iter()
+            .filter(|gap| gap.reason.contains("TakeDeadline"))
+            .count(),
+        1
     );
 }
 
@@ -474,8 +543,8 @@ fn joint_birth_batch_deferral_reoffers_mixed_partition_receipt() {
         .collect();
     assert_eq!(
         deferred,
-        ["joint_birth_deferred_resource_capacity: 2 calls of 1 processes"],
-        "the association-storage delay is a counted gap"
+        ["joint_birth_deferred_resource_capacity: 1 calls of 1 processes"],
+        "only the partition without a feed loses its call"
     );
 }
 
@@ -513,7 +582,8 @@ fn joint_birth_queued_registrations_preserve_actual_first_slot() {
             &ingested,
             &scene.producers,
             &mut births,
-            |candidate, absence, input, binding, proof, adapter| {
+            |offer, absence, input, binding, proof, adapter| {
+                let candidate = offer.take();
                 assert!(
                     input.collected_origin() == inputs[0].collected_origin(),
                     "an earlier queued S1 registration owns the last slot, never the later New"

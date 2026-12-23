@@ -23,6 +23,9 @@ owned_state! {
         /// fresh past any run (saturation at 2^32-1 passes is
         /// unreachable: one streak increment per Births pass).
         birth_decline_streak: HashMap<(u64, u64, u32), u32>,
+        /// Birth checks of a process that ran out of time. Only a birth
+        /// that succeeds takes them back.
+        cut_birth_checks: HashMap<(u64, u64, u32), u8>,
         /// Deferred birth re-offers the Births tail has not executed
         /// yet, in decision order: each pass executes a bounded share
         /// (see [`semantics::BIRTHS_TAIL_UNITS_PER_PASS`]). Bounded by
@@ -40,6 +43,7 @@ impl BirthReofferState {
     pub(crate) fn new() -> Self {
         Self {
             birth_decline_streak: HashMap::new(),
+            cut_birth_checks: HashMap::new(),
             births_reoffer_queue: VecDeque::new(),
             #[cfg(test)]
             last_births_tail: None,
@@ -49,6 +53,21 @@ impl BirthReofferState {
     /// A birth installed for the key: its run of declines is over.
     pub(crate) fn installed(&mut self, key: (u64, u64, u32)) {
         self.birth_decline_streak.remove(&key);
+        self.cut_birth_checks.remove(&key);
+    }
+
+    /// Count a birth check that ran out of time. Returns whether there will
+    /// be another one.
+    pub(crate) fn birth_check_was_cut(&mut self, key: (u64, u64, u32)) -> bool {
+        let cut = self.cut_birth_checks.entry(key).or_insert(0);
+        *cut = cut.saturating_add(1);
+        *cut < MAX_CUT_BIRTH_CHECKS
+    }
+
+    pub(crate) fn gave_up_on(&self, key: (u64, u64, u32)) -> bool {
+        self.cut_birth_checks
+            .get(&key)
+            .is_some_and(|cut| *cut >= MAX_CUT_BIRTH_CHECKS)
     }
 }
 
@@ -151,6 +170,10 @@ pub(crate) struct BirthsTailPass {
 /// budget still caps the splits; transient pressure (a blip or two)
 /// drains long before the cap.
 pub(crate) const MAX_BIRTH_DECLINES_PER_KEY: u32 = 3;
+
+/// Checks of one process that may run out of time before its birth is given
+/// up. The calls of its batch wait for it, one pass per check.
+pub(crate) const MAX_CUT_BIRTH_CHECKS: u8 = 8;
 
 pub(super) fn birth_reoffer_keys(
     registry: &CallerRegistry,

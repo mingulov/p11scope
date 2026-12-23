@@ -194,7 +194,7 @@ pub(crate) trait JointMachineIo {
     fn consume_birth_at_q(
         &mut self,
         lane: &mut AttestedSemanticLane,
-        candidate: H0BirthCandidate,
+        offer: &mut BirthOffer,
         absence: Option<CommittedAbsenceBirth>,
         input: &AdmittedInstanceCall,
         binding: &SemanticCallerBinding,
@@ -202,7 +202,7 @@ pub(crate) trait JointMachineIo {
         adapter: &JournalAdapter,
         _q: &CollectedFinishQ,
     ) -> Result<RetainedBirthWitness, BirthObservationRefusal> {
-        self.consume_birth(lane, candidate, absence, input, binding, proof, adapter)
+        self.consume_birth(lane, offer, absence, input, binding, proof, adapter)
     }
 
     fn with_native_at_q<R>(
@@ -295,7 +295,7 @@ pub(crate) trait JointMachineIo {
     fn consume_birth(
         &mut self,
         lane: &mut AttestedSemanticLane,
-        candidate: H0BirthCandidate,
+        offer: &mut BirthOffer,
         absence: Option<CommittedAbsenceBirth>,
         input: &AdmittedInstanceCall,
         binding: &SemanticCallerBinding,

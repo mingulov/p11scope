@@ -1001,6 +1001,9 @@ impl LiveJointMachine {
                 base,
             } => {
                 budget.spend(1);
+                if let Some(capture) = lane.live_capture_mut() {
+                    capture.begin_read_pass();
+                }
                 // D2 structural exit: every pass accounts at the
                 // wrapper's single point. Only a batch that is not
                 // this lane's escapes as Err (owner refusals) and
@@ -1017,12 +1020,12 @@ impl LiveJointMachine {
                         &original,
                         &self.producers,
                         &mut self.births,
-                        |candidate, absence, input, binding, proof, adapter| match q {
+                        |offer, absence, input, binding, proof, adapter| match q {
                             Some(q) => io.consume_birth_at_q(
-                                lane, candidate, absence, input, binding, proof, adapter, q
+                                lane, offer, absence, input, binding, proof, adapter, q
                             ),
                             None => io.consume_birth(
-                                lane, candidate, absence, input, binding, proof, adapter
+                                lane, offer, absence, input, binding, proof, adapter
                             ),
                         },
                     )
@@ -1053,6 +1056,19 @@ impl LiveJointMachine {
                 lane.note_reseed_rearms_for_test(&tail.rearm_started);
                 #[cfg(not(test))]
                 let _ = tail;
+                if disposition.unfinished {
+                    // The time of this pass is used up, or a check was
+                    // cut short: the other work goes on, and the births
+                    // still owed are decided before their calls move on.
+                    return (
+                        Phase::Births {
+                            original,
+                            identity,
+                            base,
+                        },
+                        Ok(Step::Yield),
+                    );
+                }
                 (
                     Phase::Staging {
                         original,

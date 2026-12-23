@@ -728,3 +728,38 @@ fn calls_published_after_their_process_retired_are_named() {
     assert_eq!((rows[0].caller, rows[0].pid), (Some(caller), Some(4711)));
     assert!(rows[0].reason.starts_with("3 calls: "), "{rows:?}");
 }
+
+/// The current state of a process cannot be read in time for its calls: they
+/// lose their key details, by name. One read that succeeds saves them.
+#[test]
+fn calls_whose_process_cannot_be_checked_in_time_are_named() {
+    use crate::inventory_semantics::JointServiceProgress;
+    for (cut_reads, named) in [(3, 0), (usize::MAX, 1)] {
+        let mut fixture = MachineScene::new(1);
+        fixture.prime(1);
+        let pid = std::process::id();
+        fixture.scene.push(pid, 0, "C_SignInit", 2);
+        let h0 = fixture.scene.real.h0.clone();
+        h0.0.borrow_mut().io.script.late_receipt_reads = cut_reads;
+        fixture.machine.begin_commit(true).unwrap();
+        let mut published = false;
+        for _ in 0..2_000 {
+            match fixture.service(64) {
+                Ok(JointServiceProgress::Published) => {
+                    published = true;
+                    break;
+                }
+                Ok(JointServiceProgress::Pending) => {}
+                Err(reason) => panic!("the commit must not refuse: {reason:?}"),
+            }
+        }
+        assert!(published, "{cut_reads} cut reads");
+        let losses = watchdog_named_losses(&fixture);
+        assert_eq!(losses.len(), named, "{cut_reads} cut reads: {losses:?}");
+        assert!(
+            losses
+                .iter()
+                .all(|loss| loss.0 == 1 && loss.1.contains("cut short"))
+        );
+    }
+}

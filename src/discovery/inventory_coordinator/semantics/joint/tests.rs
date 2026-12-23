@@ -124,7 +124,7 @@ fn prepare_joint_births_calls_the_unlinked_guard_first() {
         .expect("the Births phase consults the unlinked guard");
     for anchor in [
         "reserve_for_current",
-        "consume(candidate",
+        "consume(&mut offer",
         "disclose_s1_birth_refusal",
     ] {
         let work = body

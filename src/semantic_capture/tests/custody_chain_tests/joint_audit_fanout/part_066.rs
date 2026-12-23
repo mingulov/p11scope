@@ -192,7 +192,8 @@ fn decide_and_finish_births_ready(
             ingested,
             &scene.producers,
             births,
-            |candidate, absence, input, binding, proof, adapter| {
+            |offer, absence, input, binding, proof, adapter| {
+                let candidate = offer.take();
                 let (row, control, _) =
                     publisher.publish_stamped(&["0", "1"], attached.generation());
                 let mut rows = NativeBirthRows { row, control };
@@ -824,7 +825,8 @@ fn meter_decide_ok_visits_stay_bounded() {
                 &ingested,
                 &scene.producers,
                 &mut births,
-                |candidate, absence, input, binding, proof, adapter| {
+                |offer, absence, input, binding, proof, adapter| {
+                    let candidate = offer.take();
                     native_calls += 1;
                     let (row, control, _) =
                         publisher.publish_stamped(&["0", "0"], attached.generation());

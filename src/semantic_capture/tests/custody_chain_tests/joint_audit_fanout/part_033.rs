@@ -86,7 +86,8 @@ fn joint_birth_reservation_keeps_original_until_one_install() {
                 &ingested,
                 &scene.producers,
                 &mut births,
-                |candidate, absence, input, binding, proof, adapter| {
+                |offer, absence, input, binding, proof, adapter| {
+                    let candidate = offer.take();
                     native_calls += 1;
                     let (row, control, _) =
                         publisher.publish_stamped(&["0", "0"], attached.generation());
@@ -508,7 +509,8 @@ fn joint_birth_reservation_refuses_foreign_or_late_subject() {
             &ingested,
             &scene.producers,
             &mut births,
-            |candidate, absence, input, binding, proof, adapter| {
+            |offer, absence, input, binding, proof, adapter| {
+                let candidate = offer.take();
                 native_calls += 1;
                 let (row, control, _) =
                     publisher.publish_stamped(&["0", "0"], attached.generation() + 1);

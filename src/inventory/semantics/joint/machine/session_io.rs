@@ -453,7 +453,7 @@ impl JointMachineIo for SessionMachineIo {
     fn consume_birth(
         &mut self,
         lane: &mut AttestedSemanticLane,
-        candidate: H0BirthCandidate,
+        offer: &mut BirthOffer,
         absence: Option<CommittedAbsenceBirth>,
         input: &AdmittedInstanceCall,
         binding: &SemanticCallerBinding,
@@ -465,7 +465,7 @@ impl JointMachineIo for SessionMachineIo {
             .map_err(|_| BirthObservationRefusal::BindingMismatch)?;
         live.capture.consume_birth(
             &mut live.session,
-            candidate,
+            offer,
             absence,
             input,
             binding,
@@ -479,7 +479,7 @@ impl JointMachineIo for SessionMachineIo {
     fn consume_birth_at_q(
         &mut self,
         lane: &mut AttestedSemanticLane,
-        candidate: H0BirthCandidate,
+        offer: &mut BirthOffer,
         absence: Option<CommittedAbsenceBirth>,
         input: &AdmittedInstanceCall,
         binding: &SemanticCallerBinding,
@@ -492,7 +492,7 @@ impl JointMachineIo for SessionMachineIo {
             .map_err(|_| BirthObservationRefusal::BindingMismatch)?;
         live.capture.consume_birth(
             &mut live.session,
-            candidate,
+            offer,
             absence,
             input,
             binding,

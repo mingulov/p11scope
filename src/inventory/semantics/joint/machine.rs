@@ -26,7 +26,7 @@ use crate::inventory_semantics::{
     SemanticBatch, SemanticRefusal, finish_grant_admissible,
 };
 use crate::semantic_capture::{
-    CommittedAbsenceBirth, CurrentPartitionReceipt, H0BirthCandidate, InvalidationScope,
+    BirthOffer, CommittedAbsenceBirth, CurrentPartitionReceipt, InvalidationScope,
     ReloadNotExcludedReport, RetainedBirthWitness, TickOutcome, TickReport,
     union_reload_disclosures,
 };

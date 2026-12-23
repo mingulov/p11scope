@@ -236,6 +236,8 @@ pub(crate) struct SemanticCapture {
     ended_tasks: BTreeMap<u64, ended_task::EndedTask>,
     /// Scans and checks of a process that ran past their time slice.
     late_reads: AtomicU64,
+    /// Nanoseconds the reads of the current pass took together.
+    pass_reads: AtomicU64,
     /// Pins this tick may still read to make room in a full table.
     room_reads: usize,
     /// Resume cursor (awaiting token) for the held-admission requeue:

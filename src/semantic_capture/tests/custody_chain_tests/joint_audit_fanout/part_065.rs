@@ -695,7 +695,8 @@ fn doomed_segment_birth_refusals_with(
             &ingested,
             &scene.producers,
             &mut births,
-            |candidate, absence, input, binding, proof, adapter| {
+            |offer, absence, input, binding, proof, adapter| {
+                let candidate = offer.take();
                 consumed.set(true);
                 let (row, control, _) =
                     publisher.publish_stamped(&["0", "0"], attached.generation());

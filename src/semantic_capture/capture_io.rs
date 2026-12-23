@@ -207,6 +207,20 @@ pub(super) fn collect_event_prefix<S: crate::events::RecordSource>(
     }
 }
 
+/// A process that ends between two reads of one check shows as a failed or
+/// changed read. That says it is gone, nothing about its loads, and it must
+/// not end the coverage of everyone else.
+pub(super) fn lost_with_its_process(
+    refusal: CurrentReceiptRefusal,
+    pin: &PidPin,
+) -> CurrentReceiptRefusal {
+    use CurrentReceiptRefusal as Refusal;
+    match refusal {
+        Refusal::Epoch | Refusal::Audit if pin.original_ended() => Refusal::Custody,
+        refusal => refusal,
+    }
+}
+
 pub(super) struct SessionIo<'a> {
     pub(super) session: &'a mut Session,
     pub(super) targets: &'a [Arc<PidPin>],
@@ -284,7 +298,8 @@ impl CaptureIo for SessionIo<'_> {
     ) -> Result<ReceiptState, CurrentReceiptRefusal> {
         let (image, epochs, watched) = self
             .session
-            .semantic_receipt_state(pin, image, endpoint, slot, deadline)?;
+            .semantic_receipt_state(pin, image, endpoint, slot, deadline)
+            .map_err(|refusal| lost_with_its_process(refusal, pin))?;
         Ok(ReceiptState {
             image,
             epochs,

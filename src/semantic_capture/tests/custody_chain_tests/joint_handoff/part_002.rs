@@ -395,7 +395,8 @@ macro_rules! prepare_births {
                 $ingested,
                 &$fixture.producers,
                 &mut births,
-                |candidate, absence, input, binding, proof, adapter| {
+                |offer, absence, input, binding, proof, adapter| {
+                    let candidate = offer.take();
                     // A READY marker row: the re-minted observation
                     // births through the exec-marker arm.
                     let (row, control, _) =

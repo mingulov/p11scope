@@ -551,37 +551,61 @@ fn joint_birth_witness_stale_fence_refuses_witness_stale() {
 }
 
 /// The observer that did not get to run in time has learned nothing about
-/// the process: the read is repeated, and its age alone refuses nothing.
+/// the process: the same birth can be checked again, and its age alone
+/// refuses nothing.
 #[test]
 fn a_birth_check_that_ran_out_of_time_is_repeated() {
     use crate::attach::BirthObservationRefusal as Refusal;
-    for (late_reads, expected) in [
-        (0, Ok(())),
-        (1, Ok(())),
-        (3, Ok(())),
-        (4, Err(Refusal::TakeDeadline)),
-    ] {
-        let mut harness = JointBirthHarness::new();
-        harness.push_create(1);
-        let mut raw = harness.collect();
-        let (mut report, _) = harness.route(&mut raw);
-        let candidate = report
-            .take_current()
-            .pop()
-            .unwrap()
+    let mut harness = JointBirthHarness::new();
+    harness.push_create(1);
+    let mut raw = harness.collect();
+    let (mut report, _) = harness.route(&mut raw);
+    let mut receipt = report.take_current().pop().unwrap();
+    // Far older than the scan's own time limit.
+    harness.io.now += Duration::from_secs(60);
+    harness.io.late_receipt_reads = 3;
+    for check in 0..4 {
+        let candidate = receipt
             .into_birth_candidate()
-            .unwrap_or_else(|_| panic!("actual New candidate"));
-        // Far older than the scan's own time limit.
-        harness.io.now += Duration::from_secs(60);
-        harness.io.late_receipt_reads = late_reads;
+            .unwrap_or_else(|_| panic!("the birth is still offered"));
         assert_eq!(
             harness
                 .capture
                 .validate_birth_even_if_ended(&mut harness.io, &candidate),
-            expected,
-            "{late_reads} late reads"
+            if check < 3 {
+                Err(Refusal::TakeDeadline)
+            } else {
+                Ok(())
+            }
         );
+        receipt = candidate.into_receipt();
     }
+}
+
+/// The reads of one pass share one slice of time. Past it no further read
+/// starts; the one that used it up still counts.
+#[test]
+fn the_reads_of_a_pass_share_one_slice() {
+    let mut harness = JointBirthHarness::new();
+    harness.push_create(1);
+    let mut raw = harness.collect();
+    let (mut report, _) = harness.route(&mut raw);
+    let receipt = report.take_current().pop().unwrap();
+    let candidate = receipt
+        .into_birth_candidate()
+        .unwrap_or_else(|_| panic!("actual New candidate"));
+    let slice = harness.capture.limits.scan_slice;
+    harness.capture.begin_read_pass();
+    harness.io.receipt_advance = slice / 2;
+    for over in [false, true] {
+        harness
+            .capture
+            .validate_birth_even_if_ended(&mut harness.io, &candidate)
+            .expect("a finished read counts");
+        assert_eq!(harness.capture.read_pass_over(), over);
+    }
+    harness.capture.begin_read_pass();
+    assert!(!harness.capture.read_pass_over());
 }
 
 /// Round 13 ruling 1: the capture's three never-clearing latches

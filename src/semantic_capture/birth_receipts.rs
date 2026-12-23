@@ -164,6 +164,11 @@ impl CurrentPartitionReceipt {
         domain == self.domain && image == self.image && self.ids.contains(&router)
     }
 
+    /// This receipt's birth is decided: it offers none any more.
+    pub(crate) fn end_birth_offer(&mut self) {
+        self.birth = None;
+    }
+
     pub(crate) fn matches_birth_admission(
         &self,
         input: &crate::discovery::caller_registry::instance_input::AdmittedInstanceCall,
@@ -206,6 +211,40 @@ pub(crate) struct H0BirthCandidate {
     pub(super) capture: u64,
     pub(super) cut: JournalBirthCut,
     pub(super) quantum: crate::semantics_objects::journal::joint_driver::RawQuantumIdentity,
+}
+
+impl H0BirthCandidate {
+    /// The receipt this candidate came from, still offering its birth.
+    pub(crate) fn into_receipt(mut self) -> CurrentPartitionReceipt {
+        self.receipt.birth = Some((self.capture, self.cut, self.quantum));
+        self.receipt
+    }
+}
+
+/// One birth on its way to a decision. A check that was cut short leaves
+/// the candidate (and the absence it came with) in here, so the same birth
+/// can be checked again; a decided one is gone.
+pub(crate) struct BirthOffer {
+    pub(crate) candidate: Option<H0BirthCandidate>,
+    pub(crate) absence: Option<CommittedAbsenceBirth>,
+    /// Whether its process was looked at in this pass. False when the time
+    /// of the pass was already used up by the births before it.
+    pub(crate) read: bool,
+}
+
+impl BirthOffer {
+    pub(crate) fn new(candidate: H0BirthCandidate) -> Self {
+        Self {
+            candidate: Some(candidate),
+            absence: None,
+            read: true,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take(&mut self) -> H0BirthCandidate {
+        self.candidate.take().expect("the offer is undecided")
+    }
 }
 
 pub(crate) struct CommittedAbsenceBirth {
@@ -525,7 +564,9 @@ impl RetainedBirthWitness {
                 });
                 Ok(evidence)
             }
-            Err(Refusal::CustodyLost)
+            // Its marker row went with it, also when it ended between the
+            // check that it lives and the read of that row.
+            Err(Refusal::CustodyLost | Refusal::RowUnreadable)
                 if self.candidate.process_ended() && self.last_live_covers(io, cut.frontier) =>
             {
                 capture.check_birth_standing(io, &self.candidate, true)?;

@@ -61,7 +61,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // Receipts: presence proves H0 association either way; only the
         // lane owner's validation admits coverage.
         let mut coverages = Vec::new();
+        let mut cut = Vec::new();
         let mut validation = crate::semantic_capture::TickReport::default();
+        if let Some(capture) = lane.live_capture_mut() {
+            capture.begin_read_pass();
+        }
         for receipt in &current {
             self.observe_proven_image(receipt);
             // A late provider can first appear in this SAME collected batch,
@@ -137,6 +141,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             };
             match validated {
                 Ok(coverage) => coverages.push(coverage),
+                // Costs only the calls that need it, named below.
+                Err(CurrentReceiptRefusal::Deadline) => cut.push(receipt),
                 Err(reason) => {
                     let code = crate::semantic_capture::current_receipt_refusal_code(reason);
                     // An audit refusal under the coverage latch names the
@@ -703,6 +709,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // found no binding for their image. Counted here, armed on
         // the lane's router after staging like the marks.
         let mut binding_misses: u64 = 0;
+        // Calls whose receipt could not be checked in time, per process.
+        let mut unproven: BTreeMap<CallerId, u64> = BTreeMap::new();
         let staged: Vec<(
             Option<CallerId>,
             u64,
@@ -741,6 +749,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                                     && coverage.image() == evidence.image()
                                     && coverage.instances().contains(&evidence.router())
                             });
+                            if coverage.is_none()
+                                && cut.iter().any(|receipt| {
+                                    receipt.domain() == evidence.domain()
+                                        && receipt.image() == evidence.image()
+                                        && receipt.instances().contains(&evidence.router())
+                                })
+                            {
+                                *unproven.entry(caller).or_insert(0) += 1;
+                            }
                             // Joined is historical evidence: a call without same-batch
                             // current proof (cached, quiet provider) still adds
                             // history-only API returns under a disclosed reason, never
@@ -796,6 +813,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 (caller, token, converted)
             })
             .collect();
+        for (caller, calls) in unproven {
+            self.registry.note_calls_without_details(
+                caller,
+                None,
+                calls,
+                "the check of the process for them was cut short",
+            );
+        }
         for (module, rv) in init_taps {
             self.registry.note_module_init(module, rv);
         }

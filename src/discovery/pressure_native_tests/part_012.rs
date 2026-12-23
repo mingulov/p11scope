@@ -181,7 +181,9 @@ fn pressure_live256_genuine_episode_admits_late_then_head() {
         "{WHAT}: every owned EXEC queued (serial delta {})",
         engine.refresh_queue.last_serial_for_test() - serial_before
     );
-    // Task 2: exact tickets on owned pids only, late rearm on 256, head 0.
+    // Task 2: exact tickets on owned pids only, one of them for the late
+    // process, head 0. Which one is open: arms that a frame puts off may be
+    // made after those of the next processes.
     assert_eq!(engine.loader.loader_arms, 256, "{WHAT}: exactly 256 arm attempts");
     assert_arms_are_whole(&engine, WHAT);
     assert_eq!(
@@ -197,14 +199,9 @@ fn pressure_live256_genuine_episode_admits_late_then_head() {
         .map(ProcessView::id)
         .unwrap();
     assert_eq!(
-        engine
-            .loader_registry
-            .ids_for_view(late_view)
-            .iter()
-            .map(|id| id.get())
-            .collect::<Vec<_>>(),
-        vec![256],
-        "{WHAT}: the late rearm holds ticket 256"
+        engine.loader_registry.ids_for_view(late_view).len(),
+        1,
+        "{WHAT}: the late process is armed"
     );
     if let Some(head_view) = engine.view_table.views.iter().find(|view| view.pid() == head_pid) {
         assert!(

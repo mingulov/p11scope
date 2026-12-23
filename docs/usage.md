@@ -3481,6 +3481,8 @@ What this tool proves, and what it deliberately does not claim to:
 
 ## Related docs
 
+- [`docs/findings.md`](findings.md) — real cases found with p11scope, each
+  with its command.
 - [`docs/privacy/allowlist-v1.md`](privacy/allowlist-v1.md) — the
   field-by-field decoder inventory, policy boundary, and implemented
   hostile-pointer canary coverage, extended by

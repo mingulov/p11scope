@@ -17,6 +17,9 @@ Pick one demo (each takes a few minutes):
 - [Chrome or Chromium](chrome.md) — watch your already-running browser
   check certificates while you browse.
 
+What such a look has already turned up in real programs:
+[real cases](../findings.md).
+
 ## What you need (once)
 
 - Linux on a regular PC (x86-64), kernel 6.6 or newer, with

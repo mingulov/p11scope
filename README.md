@@ -123,6 +123,7 @@ p11scope sends no telemetry and makes no network connections.
 - [Install](docs/install.md#install) — bundles, packages, helper, building from source.
 - [Operator's guide](docs/usage.md) — running captures and reading the evidence.
 - [Overview](docs/overview.md) — what it observes, honest claims, tested targets.
+- [What it shows in real programs](docs/findings.md) — real cases: Triple DES in Firefox, a hidden call in OpenSC.
 - [Troubleshooting](docs/troubleshooting.md) — refusals and empty captures.
 - [Kubernetes](deploy/k8s/README.md) — node DaemonSet observer.
 - [Why not just pkcs11-spy?](docs/overview.md#why-not-just-pkcs11-spy) — shims compared.

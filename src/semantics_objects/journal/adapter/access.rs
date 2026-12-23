@@ -123,13 +123,11 @@ impl JournalAdapter {
     }
 
     /// The records behind the ones read so far were made after the fault
-    /// moved to `epoch`: every key history ends here, and what is collected
-    /// next begins at that epoch.
-    pub(crate) fn break_at_fault_move(&mut self, epoch: u64) {
+    /// moved: every key history ends here, and what is collected next begins
+    /// new ones in its own time.
+    pub(crate) fn break_at_fault_move(&mut self) {
         self.stream.break_stream();
-        if self.audit.last_fault().is_some_and(|last| last < epoch) {
-            self.audit.pin_fault(epoch);
-        }
+        self.audit.forget_fault();
     }
 
     /// Record a watchdog scoped break for one stuck session: each

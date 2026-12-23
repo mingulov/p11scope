@@ -232,10 +232,10 @@ impl HeldMachineIo<'_> {
     }
 
     /// As [`JointMachineIo::reach_skipped_hooks`] does for the Session.
-    fn reach_skip(&mut self) -> Option<u64> {
+    fn reach_skip(&mut self) -> bool {
         let script = &mut self.h0.0.borrow_mut().io.script;
         let at = script.check_hooks(self.drain);
-        (script.hooks.ring.reach_skip(at)).then_some(script.last_health.fault)
+        script.hooks.ring.reach_skip(at)
     }
 }
 

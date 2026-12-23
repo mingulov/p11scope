@@ -69,13 +69,16 @@ impl RawJointQuantum {
             || (self.cuts.is_some() && !contiguous)
             || owner.adapter.stream.is_stopped()
             || owner.adapter.stream.is_invalidated()
-            || owner
+            || overflow
+            || self.affecting_images().any(|image| image.0 == 0);
+        // The fault moved between two collections: every history ends, but
+        // nothing in this one is in doubt, so that new ones may begin.
+        let fault_moved = !unlocalized
+            && owner
                 .adapter
                 .audit
                 .last_fault()
-                .is_some_and(|last| last != self.audit.fault_before)
-            || overflow
-            || self.affecting_images().any(|image| image.0 == 0);
+                .is_some_and(|last| last != self.audit.fault_before);
         let affecting = self.affecting_images().next().is_some();
         // Before any journal key exists, no image in a disposed quantum
         // is provably another caller's (there is no bound caller to
@@ -205,11 +208,14 @@ impl RawJointQuantum {
             owner.adapter.note_break_dispose();
         } else if owner.adapter.stream.is_invalidated() && !was_invalidated {
             // Diagnostic-only (Task 0): this disposal newly invalidated
-            // the stream (an empty quantum after the fault moved, an
-            // overflow, ...) — staged custody is voided although the
+            // the stream (an overflow, ...) — staged custody is voided although the
             // stream flag stays clear. Count it as a dispose-side void
             // so the source split stays complete. Behavior unchanged:
             // only the counter moves; stream_broken is not set here.
+            owner.adapter.note_break_dispose();
+        }
+        if fault_moved {
+            owner.adapter.break_at_fault_move();
             owner.adapter.note_break_dispose();
         }
         if unlocalized {

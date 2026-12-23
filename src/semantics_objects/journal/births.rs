@@ -593,7 +593,7 @@ impl JournalAdapter {
             //
             // A linked lane re-syncs only after an unlocalized raw
             // disposal (`invalidated`), whatever its cause: a malformed
-            // record, a changed or unreadable fault counter, a
+            // record, an unreadable fault counter, a
             // non-contiguous cut, a failed collection or an image-0
             // record. The dispose-side disposal already refused every
             // key (their Joint output stays lossy, never recovered),

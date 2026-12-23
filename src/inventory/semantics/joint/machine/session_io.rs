@@ -149,15 +149,9 @@ impl JointMachineIo for SessionMachineIo {
         Ok(observed)
     }
 
-    fn reach_skipped_hooks(&mut self, lane: &mut AttestedSemanticLane) -> Option<u64> {
-        let live = self.live_owner(lane).ok()?;
-        if !live.session.events_reach_skip() {
-            return None;
-        }
-        // The histories end also when the epoch cannot be read now.
-        let io = live.session.joint_collection_io().ok();
-        let epoch = io.and_then(|(_, _, fault)| fault.fault_epoch().ok());
-        Some(epoch.unwrap_or(0))
+    fn reach_skipped_hooks(&mut self, lane: &mut AttestedSemanticLane) -> bool {
+        self.live_owner(lane)
+            .is_ok_and(|live| live.session.events_reach_skip())
     }
 
     fn stands_at_skipped_hooks(&mut self, lane: &mut AttestedSemanticLane) -> bool {

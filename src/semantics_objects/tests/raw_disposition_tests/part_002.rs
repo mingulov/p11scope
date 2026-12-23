@@ -25,12 +25,10 @@ fn joint_void_break_dispose_ignores_clean_empty_dispose() {
 }
 
 #[test]
-fn joint_void_break_dispose_counts_unlocalized_empty_dispose() {
-    // Failure twin: disposing an EMPTY quantum after the fault counter
-    // moved since the last audit is treated as unlocalized: it sets
-    // invalidated and refuses every key (journal.rs refuse_disposed_raw)
-    // without setting the stream-broken flag. It still voided staged
-    // custody, so it counts one dispose-side void. Healthy twin:
+fn an_empty_dispose_after_a_fault_move_ends_the_histories_and_refuses_no_key() {
+    // Nothing in an empty quantum is in doubt when the fault moved before it:
+    // the stream breaks, the next Idle voids what was staged, and new key
+    // histories may begin. Healthy twin:
     // joint_void_break_dispose_ignores_clean_empty_dispose.
     let events = EventsDomain::test_standin(0xb233);
     let retained = producers(&events);
@@ -38,26 +36,19 @@ fn joint_void_break_dispose_counts_unlocalized_empty_dispose() {
     let mut owner = JointCaptureOwner::new(JournalLimits::policy(), pool.reserver());
     owner.ledger_mut().prepare_capacity().unwrap();
     let raw = collect(&mut owner, &pool, &retained, &events, []);
-    // The last audit pinned 8; this quantum opens at 7 (SteadyFault),
-    // so the fault moved.
+    // The last audit pinned another epoch than the 7 (SteadyFault) at which
+    // this quantum opens.
     owner.adapter.audit.last_fault = Some(8);
-    let _ = raw
+    let disposed = raw
         .dispose_without_ingest(&mut owner, &retained, RawDisposeReason::Empty)
         .unwrap_or_else(|(_, reason)| panic!("empty disposal: {reason:?}"));
-    assert!(
-        !owner.adapter.stream_broken_for_test(),
-        "an empty disposal sets no stream-broken flag"
-    );
-    assert!(
-        owner.adapter.invalidated_for_test(),
-        "the fault move invalidated the stream"
-    );
+    assert!(disposed.failure().is_none(), "no key is refused");
+    assert!(owner.adapter.stream_broken_for_test());
+    assert!(!owner.adapter.invalidated_for_test());
     let after = owner.adapter.joint_void_diagnosis();
-    assert_eq!(
-        (after.break_dispose, after.break_ingest),
-        (1, 0),
-        "the unlocalized empty disposal counts one dispose-side void"
-    );
+    assert_eq!((after.break_dispose, after.break_ingest), (1, 0));
+    assert!(owner.start_void_ingest_break().is_ok_and(|started| started));
+    assert_eq!(owner.adapter.audit.last_fault, None, "the chain begins anew");
 }
 
 #[test]

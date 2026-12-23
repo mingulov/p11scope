@@ -69,7 +69,7 @@ impl crate::inventory_semantics::JointMachineIo for HeldMachineIo<'_> {
         Ok(observed)
     }
 
-    fn reach_skipped_hooks(&mut self, _lane: &mut AttestedSemanticLane) -> Option<u64> {
+    fn reach_skipped_hooks(&mut self, _lane: &mut AttestedSemanticLane) -> bool {
         self.reach_skip()
     }
 

@@ -35,6 +35,12 @@ impl AuditChain {
         self.last_fault = Some(epoch);
     }
 
+    /// Every history ends here: the chain begins again with the time of
+    /// whatever is collected next.
+    pub(super) fn forget_fault(&mut self) {
+        self.last_fault = None;
+    }
+
     /// Absorb a fault move seen at consumption position `at`. Only a move
     /// past the baseline advances it and counts as an audit failure; one that
     /// came after the collection (`behind`) counts from the next one on.

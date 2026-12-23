@@ -192,12 +192,13 @@ impl LiveJointMachine {
                 if coordinator.joint_capture().void_cleanup_pending() {
                     return (Phase::Voiding, Ok(Step::Continue));
                 }
+                let skipped = io.reach_skipped_hooks(lane);
                 if self.producers.journal_linked() {
                     // Key histories end where hooks were skipped, also when
                     // no call was lost there.
-                    if let Some(epoch) = io.reach_skipped_hooks(lane) {
+                    if skipped {
                         let adapter = coordinator.joint_capture_mut().adapter_mut();
-                        adapter.break_at_fault_move(epoch);
+                        adapter.break_at_fault_move();
                         self.closing_histories = true;
                     }
                     // The void runs sliced through resumable phases:

@@ -68,10 +68,9 @@ pub(crate) trait JointMachineIo {
     ) -> Result<Option<CollectedFinishQ>, SemanticRefusal> {
         Ok(None)
     }
-    /// Whether the next quantum follows skipped hooks, once for each skip:
-    /// the fault epoch that begins there.
-    fn reach_skipped_hooks(&mut self, _lane: &mut AttestedSemanticLane) -> Option<u64> {
-        None
+    /// Whether the next quantum follows skipped hooks, once for each skip.
+    fn reach_skipped_hooks(&mut self, _lane: &mut AttestedSemanticLane) -> bool {
+        false
     }
     /// Whether `reach_skipped_hooks` has a skip to tell, by the checks so far.
     fn stands_at_skipped_hooks(&mut self, _lane: &mut AttestedSemanticLane) -> bool {

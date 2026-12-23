@@ -198,7 +198,7 @@ impl Session {
     /// requested scope, process-creation boundary, and exec/exit links. Dropping the local
     /// session detaches every link before this finite result is returned.
     pub(crate) fn preflight(scope: &Scope) -> Result<AttachPreflight> {
-        let session = Self::start_inner(
+        Self::start_inner(
             scope,
             CapturePolicy::Allowlisted,
             None,
@@ -213,8 +213,9 @@ impl Session {
             host_stats_slots(),
         )?;
         Ok(AttachPreflight {
-            lifecycle: session.lifecycle_tracking_unavailable().is_none(),
-            scope: session.process_creation_tracking_unavailable().is_none(),
+            // A session that lacks either fails to start.
+            lifecycle: true,
+            scope: true,
         })
     }
 

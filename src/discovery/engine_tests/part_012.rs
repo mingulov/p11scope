@@ -655,24 +655,6 @@ fn system_finish_sweep_counts_each_pending_generation_once() {
 }
 
 #[test]
-fn cgroup_boundary_unavailability_latches_one_ingress_sentinel() {
-    let mut engine = Engine::empty();
-    engine.inputs.scope = Scope::Cgroup {
-        id: 1,
-        path: PathBuf::from("/sys/fs/cgroup/test"),
-        dir: Arc::new(File::open("/dev/null").unwrap()),
-    };
-    let mut session = ScriptedSession::default();
-    session.process_creation_tracking_unavailable = Some("creation unavailable");
-    engine.record_session_lifecycle_tracking(&session);
-    engine.record_session_lifecycle_tracking(&session);
-    assert_eq!(engine.pid_descendant_gaps(), 1);
-    session.process_creation_tracking_unavailable = None;
-    engine.record_session_lifecycle_tracking(&session);
-    assert_eq!(engine.pid_descendant_gaps(), 1);
-}
-
-#[test]
 fn cgroup_same_pid_unseen_generation_after_closed_interval_counts_once() {
     let first = ProcessView::open(ProcessViewId(33), std::process::id()).unwrap();
     let pid = first.pid();

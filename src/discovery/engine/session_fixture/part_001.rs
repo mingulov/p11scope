@@ -59,8 +59,6 @@ pub(crate) struct ScriptedSession {
     pub(crate) detach_exports: Vec<DynamicExportIdentity>,
     pub(crate) detach_failed: bool,
     detach_failures: Vec<String>,
-    pub(crate) lifecycle_tracking_unavailable: Option<&'static str>,
-    pub(crate) process_creation_tracking_unavailable: Option<&'static str>,
     pub(crate) detached: Vec<LoaderContextId>,
     /// Slot counts of every `detach_slots` call, in order.
     pub(crate) detached_slots: Vec<usize>,

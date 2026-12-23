@@ -336,7 +336,6 @@ pub(crate) fn evidence_for(
     pause_engine_incomplete_retirements: u64,
     pause_refusal: Option<PauseRefusal>,
     child_still_running: Option<bool>,
-    capture_tracking_degraded: bool,
     scheduling: render::SchedulingEvidence,
     uretprobe_override: Option<render::UretprobeOverride>,
     handoff_child_pid: Option<u32>,
@@ -425,9 +424,7 @@ pub(crate) fn evidence_for(
         unpublished_mechanisms,
         template_tail_failures: kernel_evidence.template_tail_failures,
         process_tracking_fallbacks: tracking_evidence.fallbacks,
-        process_tracking_failures: tracking_evidence
-            .failures
-            .saturating_add(u64::from(capture_tracking_degraded)),
+        process_tracking_failures: tracking_evidence.failures,
         process_tracking_evictions: tracking_evidence.evictions,
         state_reconciliations: semantic.state_reconciliations,
         session_cancel_ambiguities: semantic.session_cancel_ambiguities,
@@ -611,7 +608,6 @@ pub(crate) fn physical_gap_public_evidence_for_test(engine: &Engine) -> [serde_j
         0,
         None,
         None,
-        false,
         render::SchedulingEvidence::default(),
         None,
         None,

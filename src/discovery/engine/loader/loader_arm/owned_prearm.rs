@@ -200,9 +200,7 @@ impl Engine {
                         format!("loader registry mark-attached failed: {error}"),
                     );
                 }
-                if session.lifecycle_tracking_unavailable().is_none() {
-                    self.owned_run.expect_initial_exec(view_id, context);
-                }
+                self.owned_run.expect_initial_exec(view_id, context);
                 Ok(OwnedLoaderPrearmOutcome::Armed)
             }
             OwnedPrearmAttachDisposition::Unavailable { reason } => {

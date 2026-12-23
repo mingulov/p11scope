@@ -39,7 +39,6 @@ fn terminal_snapshot_without_last_good_seals_events_only() {
         0,
         None,
         None,
-        false,
         crate::render::SchedulingEvidence::default(),
         None,
         None,

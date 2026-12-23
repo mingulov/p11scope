@@ -23,15 +23,6 @@ impl Engine {
         self.note_facts_mutated();
     }
 
-    pub(in crate::discovery::engine) fn record_lifecycle_tracking_unavailable(
-        &mut self,
-        fact: Option<&str>,
-    ) {
-        if let Some(fact) = fact {
-            self.mark_partial("live lifecycle tracking", fact);
-        }
-    }
-
     pub(in crate::discovery::engine) fn invalidate_causal_timing(&mut self) {
         self.timings.invalidate();
     }

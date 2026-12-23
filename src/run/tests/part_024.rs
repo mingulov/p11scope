@@ -129,7 +129,7 @@ fn terminal_skew_is_filed_apart_from_unexplained() {
 }
 
 #[test]
-fn lifecycle_attach_degradation_is_reported_and_forces_partial() {
+fn a_process_tracking_failure_is_reported_and_forces_partial() {
     let (engine, _) = crate::discovery::engine::tests::selection_output_engines();
     let state = semantics::State::new(engine.plan());
     let evidence = evidence_for(
@@ -143,7 +143,10 @@ fn lifecycle_attach_degradation_is_reported_and_forces_partial() {
         &[],
         &[],
         metrics::KernelEvidence::default(),
-        process::TrackingEvidence::default(),
+        process::TrackingEvidence {
+            failures: 1,
+            ..Default::default()
+        },
         0,
         &state,
         false,
@@ -152,7 +155,6 @@ fn lifecycle_attach_degradation_is_reported_and_forces_partial() {
         0,
         None,
         None,
-        true,
         render::SchedulingEvidence::default(),
         None,
         None,
@@ -181,11 +183,6 @@ fn lifecycle_attach_degradation_is_reported_and_forces_partial() {
 }
 
 #[test]
-fn pid_scope_process_creation_tracking_is_not_required_or_counted() {
-    assert!(!initial_tracking_evidence(&Scope::Pid(41), true, false));
-}
-
-#[test]
 fn cgroup_creator_events_are_hints_and_never_count_descendant_gaps() {
     let scope = Scope::Cgroup {
         id: 1,
@@ -211,23 +208,6 @@ fn cgroup_creator_events_are_hints_and_never_count_descendant_gaps() {
             &event,
         ));
     }
-}
-
-#[test]
-fn unavailable_cgroup_creation_boundary_does_not_precount_a_creator_gap() {
-    let scope = Scope::Cgroup {
-        id: 1,
-        path: PathBuf::from("/sys/fs/cgroup/test"),
-        dir: Arc::new(File::open("/dev/null").unwrap()),
-    };
-    assert!(initial_tracking_evidence(&scope, true, false));
-}
-
-#[test]
-fn system_scope_counts_creation_and_lifecycle_tracking_like_cgroup_scope() {
-    assert!(initial_tracking_evidence(&Scope::System, true, false));
-    assert!(initial_tracking_evidence(&Scope::System, false, true));
-    assert!(!initial_tracking_evidence(&Scope::System, false, false));
 }
 
 #[test]

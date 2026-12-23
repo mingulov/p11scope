@@ -25,7 +25,6 @@ pub(super) fn run_terminal(
     drain: Duration,
     live_display: &LiveDisplay,
     uretprobe_override: &Option<render::UretprobeOverride>,
-    capture_tracking_degraded: bool,
     poll_terminal_cancellation: &impl Fn(),
     end: CaptureEnd,
     stop_ns: Option<u64>,
@@ -200,7 +199,6 @@ pub(super) fn run_terminal(
                 Some(owned.still_running)
             }
         }),
-        capture_tracking_degraded,
         consumers
             .scheduling
             .snapshot(crate::events::TERMINAL_DRAIN_BOUND as u64),

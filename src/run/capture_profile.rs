@@ -140,11 +140,6 @@ pub(super) fn capture_profile(
         Ok(outcome.malformed)
     };
     let mut malformed_records: u64 = 0;
-    let capture_tracking_degraded = initial_tracking_evidence(
-        scope,
-        session.process_creation_tracking_unavailable().is_some(),
-        session.lifecycle_tracking_unavailable().is_some(),
-    );
     let mut stdout_open = stdout_open_init;
     let wall_start = SystemTime::now();
     let mut scheduling = SchedulingAccumulator::default();
@@ -516,7 +511,6 @@ pub(super) fn capture_profile(
                     .as_deref()
                     .and_then(|owned| owned.coordinator.refusal()),
                 owned.as_deref().map(|owned| owned.still_running),
-                capture_tracking_degraded,
                 scheduling.snapshot(crate::events::TERMINAL_DRAIN_BOUND as u64),
                 uretprobe_override.clone(),
                 owned
@@ -734,7 +728,6 @@ pub(super) fn capture_profile(
                         drain,
                         &live_display,
                         &uretprobe_override,
-                        capture_tracking_degraded,
                         &poll_terminal_cancellation,
                         // Sealing during a quiesce failure: the watches end
                         // stopped, never as a clean scope end.
@@ -954,7 +947,6 @@ pub(super) fn capture_profile(
                         drain,
                         &live_display,
                         &uretprobe_override,
-                        capture_tracking_degraded,
                         &poll_terminal_cancellation,
                         end,
                         watch_stop_ns,

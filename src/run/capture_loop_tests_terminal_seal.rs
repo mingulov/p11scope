@@ -81,7 +81,6 @@ fn terminal_seal_carries_nesting_cells_with_untracked_gap() {
         0,
         None,
         None,
-        false,
         crate::render::SchedulingEvidence::default(),
         None,
         None,

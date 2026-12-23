@@ -354,26 +354,6 @@ impl Engine {
     pub(super) fn close_cgroup_admissions_at_removal(&mut self, views: &BTreeSet<ProcessViewId>) {
         self.update_cgroup_admissions_at_removal(views, crate::attach::monotonic_ns());
     }
-
-    pub(super) fn record_session_lifecycle_tracking(&mut self, session: &impl EngineSession) {
-        self.record_lifecycle_tracking_unavailable(session.lifecycle_tracking_unavailable());
-        if self.admits_generations()
-            && session.capture_policy().uses_events()
-            && (session.process_creation_tracking_unavailable().is_some()
-                || session.lifecycle_tracking_unavailable().is_some())
-        {
-            if self.cgroup.pid_descendant_gaps == 0 {
-                self.cgroup.pid_descendant_gaps = 1;
-            }
-            let boundary = match self.inputs.scope() {
-                Scope::System => {
-                    "a required process-creation or lifecycle boundary was unavailable"
-                }
-                _ => "a required cgroup creation or lifecycle boundary was unavailable",
-            };
-            self.mark_partial("live lifecycle tracking", boundary);
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -36,10 +36,6 @@ fn wide_highslot_gate(exec: bool) -> Result<()> {
         session.attach_failures().is_empty() && session.attached_probes() == 4_098,
         "high-slot test did not retain all 2049 physical probe pairs"
     );
-    ensure!(
-        session.lifecycle_tracking_unavailable().is_none()
-            && session.process_creation_tracking_unavailable().is_none()
-    );
     let stats_meta = crate::attach::read_map_metadata(
         "STATS",
         detailed_map_data(session.ebpf.map("STATS").context("STATS")?)?,

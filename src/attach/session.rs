@@ -304,16 +304,6 @@ impl Session {
         self.instance.hook_stats(&self.ebpf)
     }
 
-    pub(crate) fn lifecycle_tracking_unavailable(&self) -> Option<&str> {
-        // A session whose lifecycle hooks do not attach fails to start, so
-        // a running one never lacks them.
-        None
-    }
-
-    pub(crate) fn process_creation_tracking_unavailable(&self) -> Option<&str> {
-        None
-    }
-
     /// Shed the transient startup grant once attach is complete; see
     /// [`drop_post_setup_capabilities_for`]. Callers invoke this after
     /// their session starts, before the capture loop. `owned` is true

@@ -103,7 +103,6 @@ impl Engine {
         {
             return self.finish_start_capture_attempt(snapshot, Err(error));
         }
-        self.record_session_lifecycle_tracking(&session);
         self.hold_back_unhooked_at_start(&mut session);
         let result = (|| {
             // Lifecycle producers have been live since the load, and the

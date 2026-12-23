@@ -255,14 +255,6 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
     scheduling.sync_engine_stages(context.engine);
     scheduling.sync_newcomer_stats(context.engine, crate::attach::monotonic_ns());
     scheduling.sync_tail_stats(context.engine);
-    let capture_tracking_degraded = initial_tracking_evidence(
-        context.scope,
-        context
-            .session
-            .process_creation_tracking_unavailable()
-            .is_some(),
-        context.session.lifecycle_tracking_unavailable().is_some(),
-    );
     let ring_outcome = note_terminal_ring_reading(&mut *context.engine, &*context.session);
     let mut ev = evidence_for(
         context.engine,
@@ -284,7 +276,6 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
         context.owned.coordinator.engine_incomplete_retirements(),
         context.owned.coordinator.refusal(),
         Some(context.owned.still_running),
-        capture_tracking_degraded,
         scheduling.snapshot(crate::events::TERMINAL_DRAIN_BOUND as u64),
         context.uretprobe_override.clone(),
         context.owned.still_running.then_some(context.owned.pid),

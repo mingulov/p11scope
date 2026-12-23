@@ -4,19 +4,6 @@
 
 use super::*;
 
-pub(super) fn initial_tracking_evidence(
-    scope: &Scope,
-    process_creation_tracking_unavailable: bool,
-    lifecycle_tracking_unavailable: bool,
-) -> bool {
-    match scope {
-        Scope::Pid(_) => lifecycle_tracking_unavailable,
-        Scope::Cgroup { .. } | Scope::System => {
-            process_creation_tracking_unavailable || lifecycle_tracking_unavailable
-        }
-    }
-}
-
 // Proof service follows the existing discovery cadence. Both sides of the
 // complete tick share the actual frame's ticket and ordinary discovery budget.
 pub(super) fn with_trace_identity_frame<S: crate::attach::detailed_identity::TraceIo, T>(

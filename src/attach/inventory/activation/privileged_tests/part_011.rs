@@ -253,10 +253,6 @@ fn detailed_sweep_gate(n: u32, cell: Option<&'static str>) -> Result<()> {
         session.attach_failures().is_empty() && session.attached_probes() == 2 * n as usize,
         "wide Detailed did not retain every paired static probe"
     );
-    ensure!(
-        session.lifecycle_tracking_unavailable().is_none()
-            && session.process_creation_tracking_unavailable().is_none()
-    );
     let map_max = |name| -> Result<u32> {
         let map = session
             .ebpf

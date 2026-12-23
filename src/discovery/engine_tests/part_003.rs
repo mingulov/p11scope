@@ -59,36 +59,6 @@ fn live_maps_snapshot_charges_the_budget_and_honors_the_installed_deadline() {
 }
 
 #[test]
-fn lifecycle_tier_gap_uses_existing_public_discovery_evidence() {
-    let mut engine = Engine::empty();
-    let mut session = ScriptedSession::default();
-    session.lifecycle_tracking_unavailable =
-        Some("live lifecycle tracking unavailable: tracefs not found");
-    engine.record_session_lifecycle_tracking(&session);
-    record_object_skips(
-        &mut engine.publish.plan,
-        &engine.publish.counters.object_skips,
-        &mut engine
-            .publish.capture_facts
-            .visible_history_mut()
-            .scan_gap_tombstones,
-    );
-    engine.publish_current_capture_facts().unwrap();
-    assert_eq!(engine.publish.plan.skipped.len(), 1);
-    assert_eq!(
-        render::capture_skipped_out(&engine.publish.plan.skipped[0]),
-        render::SkippedOut {
-            name: "discovery subject".into(),
-            reason: "discovery unavailable".into(),
-        }
-    );
-    assert!(
-        !engine.publish.plan.skipped.is_empty(),
-        "the final engine plan supplies the existing public PARTIAL projection"
-    );
-}
-
-#[test]
 fn unvalidated_discovery_accounting_changes_only_bounded_loss_evidence() {
     let (mut engine, owner) = Engine::retiring_loader_context(std::process::id());
     let view = ProcessViewId(0);

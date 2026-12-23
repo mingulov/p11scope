@@ -375,7 +375,6 @@ fn pin_omission_notes_propagate_through_evidence_for() {
         0,
         None,
         None,
-        false,
         render::SchedulingEvidence::default(),
         None,
         None,

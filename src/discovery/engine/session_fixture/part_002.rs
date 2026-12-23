@@ -347,14 +347,6 @@ impl EngineSession for ScriptedSession {
         &self.detach_failures
     }
 
-    fn lifecycle_tracking_unavailable(&self) -> Option<&str> {
-        self.lifecycle_tracking_unavailable
-    }
-
-    fn process_creation_tracking_unavailable(&self) -> Option<&str> {
-        self.process_creation_tracking_unavailable
-    }
-
     fn changed_files(
         &self,
         hooked: BTreeSet<PinnedObjectId>,

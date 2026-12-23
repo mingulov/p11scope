@@ -285,7 +285,6 @@ fn terminal_evidence_for(scheduling: render::SchedulingEvidence) -> render::Evid
         0,
         None,
         None,
-        false,
         scheduling,
         None,
         None,

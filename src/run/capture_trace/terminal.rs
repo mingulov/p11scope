@@ -17,7 +17,6 @@ pub(super) fn seal_trace_terminal(
     trace_limit: u64,
     max_events: Option<u64>,
     stdout_is_file: bool,
-    capture_tracking_degraded: bool,
     uretprobe_override: &Option<render::UretprobeOverride>,
     poll_terminal_cancellation: &impl Fn(),
 ) -> Result<render::Evidence> {
@@ -185,7 +184,6 @@ pub(super) fn seal_trace_terminal(
                     Some(owned.still_running)
                 }
             }),
-            capture_tracking_degraded,
             consumers
                 .scheduling
                 .snapshot(crate::events::TERMINAL_DRAIN_BOUND as u64),

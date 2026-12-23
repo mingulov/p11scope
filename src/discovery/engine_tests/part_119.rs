@@ -686,7 +686,6 @@ fn learned_proof_gaps_seal_into_terminal_evidence() {
         0,
         None,
         None,
-        false,
         render::SchedulingEvidence::default(),
         None,
         None,

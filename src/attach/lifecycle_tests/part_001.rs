@@ -744,8 +744,6 @@ fn detailed_nonleader_exit_gate() -> Result<()> {
         BackendSelection::Singles,
     )?;
     ensure!(session.attach_failures().is_empty() && session.attached_probes() == 2);
-    ensure!(session.lifecycle_tracking_unavailable().is_none());
-    ensure!(session.process_creation_tracking_unavailable().is_none());
     let ids = OwnedIds::observe(&session)?;
     let result = (|| -> Result<()> {
         assert_maps(

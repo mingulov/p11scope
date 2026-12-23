@@ -199,7 +199,6 @@ pub(crate) trait EngineSession {
         true
     }
     fn counter_snapshot(&self) -> Result<CounterSnapshot>;
-    fn process_creation_tracking_unavailable(&self) -> Option<&str>;
     fn read_selection_table(
         &mut self,
         view: &ProcessView,
@@ -208,7 +207,6 @@ pub(crate) trait EngineSession {
         budget: &mut CaptureWorkBudget,
     ) -> std::result::Result<(MapEntry, ScannedTable), ()>;
     fn detach_failures(&self) -> &[String];
-    fn lifecycle_tracking_unavailable(&self) -> Option<&str>;
     fn preflight_targets(&self, targets: &[plan::Slot], objects: &PinnedObjects) -> Result<()>;
     /// The hooks left in the old bytes of a rewritten file.
     fn old_hooks(&self, _: &BTreeSet<u32>, _: &BTreeSet<PinnedObjectId>) -> OldHooks {
@@ -551,10 +549,6 @@ impl EngineSession for Session {
         Session::counter_snapshot(self)
     }
 
-    fn process_creation_tracking_unavailable(&self) -> Option<&str> {
-        Session::process_creation_tracking_unavailable(self)
-    }
-
     fn read_selection_table(
         &mut self,
         view: &ProcessView,
@@ -567,10 +561,6 @@ impl EngineSession for Session {
 
     fn detach_failures(&self) -> &[String] {
         Session::detach_failures(self)
-    }
-
-    fn lifecycle_tracking_unavailable(&self) -> Option<&str> {
-        Session::lifecycle_tracking_unavailable(self)
     }
 
     fn preflight_targets(&self, targets: &[plan::Slot], objects: &PinnedObjects) -> Result<()> {

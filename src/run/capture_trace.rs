@@ -100,11 +100,6 @@ pub(super) fn capture_trace(
 
             let mut stdout_open = stdout_open_init;
             let mut malformed_records: u64 = 0;
-            let capture_tracking_degraded = initial_tracking_evidence(
-                scope,
-                session.process_creation_tracking_unavailable().is_some(),
-                session.lifecycle_tracking_unavailable().is_some(),
-            );
             let mut last_reported_loss: u64 = 0;
             let mut scheduling = SchedulingAccumulator::default();
             scheduling.note_resource(crate::timing::ResourcePoint::Start, resource_start);
@@ -856,7 +851,6 @@ pub(super) fn capture_trace(
                                 trace_limit,
                                 max_events,
                                 stdout_is_file,
-                                capture_tracking_degraded,
                                 &uretprobe_override,
                                 &poll_terminal_cancellation,
                             )

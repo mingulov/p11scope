@@ -243,8 +243,8 @@ match the mechanism before calling a rerun green.
   instead of being withdrawn as a proven-dead member.
 - Disposition: tracked as
   [KI-25](../known-limitations.md#ki-25), with an intermittent row
-  in `tests/known-failing.json` that holds the current signature and
-  reason. The fix is planned.
+  in the [known-failing list](../testing/known-failing.md) that holds
+  the current signature and reason. The fix is planned.
 
 ### `browser-cr-run-sign-softokn-undiscovered` (CR-RUN-SIGN; branch run 45548719334)
 

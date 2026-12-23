@@ -94,6 +94,8 @@ struct HookMisses {
     unseen: u64,
     /// Skip this many while the next image scan runs.
     in_next_scan: u64,
+    /// Skip this many again before every health read.
+    in_every_check: u64,
     seen: u64,
     raises: u64,
     ring: crate::attach::CheckedEvents,
@@ -317,7 +319,7 @@ impl ScriptIo {
     /// The health read finds skipped hook runs and raises the fault for
     /// them, once. Calls that enter after this carry the new fault.
     fn read_hook_misses(&mut self) -> bool {
-        let unseen = std::mem::take(&mut self.hooks.unseen);
+        let unseen = std::mem::take(&mut self.hooks.unseen) + self.hooks.in_every_check;
         let filled = self.hooks.filled;
         self.hooks.ring.note_check(filled, unseen != 0);
         if unseen == 0 {

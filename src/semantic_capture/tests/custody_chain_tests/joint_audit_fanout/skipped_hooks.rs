@@ -184,6 +184,20 @@ impl SigningScene {
         fate
     }
 
+    /// The capture ends.
+    #[track_caller]
+    fn finish(&mut self) {
+        use crate::discovery::engine::inventory_coordinator::JointCommitProgress;
+        self.machine.enable_finish_fixture(Vec::new());
+        self.machine.begin_finish().unwrap();
+        let finished = (0..8192).any(|_| {
+            let progress = self.machine.poll_finish(1);
+            matches!(progress, Ok(JointCommitProgress::Published(_)))
+        });
+        assert!(finished, "{:#?}", self.rows());
+        assert_eq!(self.machine.scene.drain.source().pending_records(), 0);
+    }
+
     /// One more batch, some time later.
     fn batch(&mut self) -> Fate {
         self.course(|scene| {
@@ -315,6 +329,27 @@ fn a_skip_before_the_first_scan_does_not_end_key_tracking() {
     }
 }
 
+/// Nothing can be proved meanwhile, but the ring must not fill up.
+#[test]
+fn skips_in_every_check_do_not_stop_the_reader() {
+    let mut scene = SigningScene::settled(2);
+    let fate = scene.course(|scene| {
+        scene.hooks(|hooks| hooks.in_every_check = 1);
+        scene.sign(10);
+        assert!(scene.drain() <= 4);
+        scene.hooks(|hooks| hooks.in_every_check = 0);
+    });
+    assert_eq!(fate, scene.lost(10), "{:#?}", scene.rows());
+    // The last skips still end the histories that the next calls begin:
+    // these count without a key, and the report names it.
+    let first = scene.batch();
+    let all = scene.all_of(5);
+    assert_eq!((first.joined, first.shed), (all.joined, 0));
+    let rows = scene.rows();
+    assert!(rows.iter().any(|row| row.contains("history_loss")), "{rows:#?}");
+    scene.assert_recovered();
+}
+
 /// The program replaced its key while hooks were skipped, and the new key has
 /// the handle of the old one. Later signatures must not go to the old key.
 #[test]
@@ -374,15 +409,7 @@ fn the_final_read_goes_on_behind_a_skip() {
         scene.skip(1);
         scene.check();
         scene.sign(after);
-        scene.machine.enable_finish_fixture(Vec::new());
-        scene.machine.begin_finish().unwrap();
-        let finished = (0..8192).any(|_| {
-            use crate::discovery::engine::inventory_coordinator::JointCommitProgress;
-            let progress = scene.machine.poll_finish(1);
-            matches!(progress, Ok(JointCommitProgress::Published(_)))
-        });
-        assert!(finished, "{before} {after}: {:#?}", scene.rows());
-        assert_eq!(scene.machine.scene.drain.source().pending_records(), 0);
+        scene.finish();
         let fate = scene.fate() - start;
         assert_eq!(
             fate.joined + fate.shed,
@@ -392,4 +419,14 @@ fn the_final_read_goes_on_behind_a_skip() {
         );
         assert_eq!(fate, scene.all_of((before + after) as u64), "{before} {after}");
     }
+}
+
+#[test]
+fn skips_in_every_check_do_not_stop_the_final_read() {
+    let mut scene = SigningScene::settled(2);
+    let start = scene.fate();
+    scene.hooks(|hooks| hooks.in_every_check = 1);
+    scene.sign(3);
+    scene.finish();
+    assert_eq!(scene.fate() - start, scene.lost(3), "{:#?}", scene.rows());
 }

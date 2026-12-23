@@ -46,17 +46,14 @@ impl Engine {
     /// Manifest objects stay in the subset — a changed manifest fails
     /// closed into replacement.
     pub(in crate::discovery::engine) fn view_pins_unchanged(&self, view: ProcessViewId) -> bool {
-        let mut subset = self.publish.pinned().clone();
-        for other in self
+        let others = self
             .view_table
             .views()
             .iter()
             .map(ProcessView::id)
             .filter(|id| *id != view)
-        {
-            subset = subset.without_view(other);
-        }
-        subset.check_unchanged().unwrap_or(false)
+            .collect();
+        self.publish.pinned().unchanged_without(&others)
     }
 
     /// Whether this view is the owned run child's current view: the one

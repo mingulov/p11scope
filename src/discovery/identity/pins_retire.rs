@@ -388,8 +388,7 @@ impl PinnedObjects {
     ///
     /// Retirement requires proof: callers retire through
     /// [`retire_view_only_if_proven_gone`](Self::retire_view_only_if_proven_gone),
-    /// never this raw custody op. Pure scratch filtering uses
-    /// [`without_view`](Self::without_view) instead.
+    /// never this raw custody op.
     pub(super) fn remove_view_except(
         &mut self,
         view: ProcessViewId,
@@ -508,13 +507,56 @@ impl PinnedObjects {
         self.remove_view_except(view, keep, proof)
     }
 
-    /// Pure scratch filter: a clone without one view's pins. Query
-    /// helpers and comparison fixtures use this instead of mutating
-    /// committed custody; it retires nothing.
+    /// Pure scratch filter for tests: a clone without one view's pins.
+    #[cfg(test)]
     pub fn without_view(mut self, view: ProcessViewId) -> Self {
         // An empty keep carries nothing, so the proof names no row.
         self.remove_view_except(view, &BTreeSet::new(), RetirementProof::OperatorRemoval);
         self
+    }
+
+    /// Whether the files that stay when the views in `without` leave are
+    /// still the pinned ones. A file leaves with them when only they claim
+    /// it and no global raw names it. One walk over the claims, no copy of
+    /// the store, and no change is recorded: this only asks.
+    pub(crate) fn unchanged_without(&self, without: &BTreeSet<ProcessViewId>) -> bool {
+        let mut leaving = BTreeSet::new();
+        let mut staying = BTreeSet::new();
+        for (owner, claims) in &self.ownership {
+            let side = if without.contains(owner) {
+                &mut leaving
+            } else {
+                &mut staying
+            };
+            // A provider's functions follow each other: file each run once.
+            let mut last = None;
+            for id in claims
+                .tables
+                .iter()
+                .chain(claims.targets.iter().map(|(id, _)| id))
+                .chain(&claims.pins)
+            {
+                if last != Some(id) {
+                    side.insert(*id);
+                    last = Some(id);
+                }
+            }
+        }
+        for (raw, id) in &self.raw_to_id {
+            if raw.mount_namespace.is_none() {
+                staying.insert(*id);
+            }
+        }
+        self.by_id
+            .iter()
+            .filter(|(id, _)| staying.contains(id) || !leaving.contains(id))
+            .all(|(_id, entry)| {
+                #[cfg(test)]
+                if super::pin_check_fault_test::take(*_id).is_some() {
+                    return false;
+                }
+                pin_of(&entry.file).is_ok_and(|pin| pin == entry.pin)
+            })
     }
 
     /// Every object a raw alias still names: a view-owned raw mapping

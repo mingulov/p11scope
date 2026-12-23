@@ -272,6 +272,52 @@
     }
 
     #[test]
+    fn a_question_about_some_views_equals_removing_the_others_one_by_one() {
+        // One changed file, claimed by every choice of four owners, once
+        // with a global raw: the answer is "unchanged" exactly when the
+        // file leaves with the views that are not asked about.
+        let owners = [1, 2, 3, 4].map(crate::process::ProcessViewId);
+        let without = BTreeSet::from([owners[0], owners[1]]);
+        let main = module(overlay(895));
+        let raw = RawObjectInstance::scanned(&main, main.key, &main.path).unwrap();
+        let mut unchanged = 0;
+        for case in 0..16 * 3 * 2 {
+            let (claimed, kind, global) = (case % 16, case / 16 % 3, case / 48 == 1);
+            let mut store = view_pin(&main, 8903, SHA, 1, false);
+            let id = store.raw_to_id[&raw];
+            for (bit, owner) in owners.into_iter().enumerate() {
+                if claimed & (1 << bit) == 0 {
+                    continue;
+                }
+                let claims = store.ownership.entry(owner).or_default();
+                match kind {
+                    0 => claims.tables.push(id),
+                    1 => claims.targets.extend([(id, 1), (id, 2)]),
+                    _ => claims.pins.push(id),
+                }
+                store
+                    .raw_ownership
+                    .entry(owner)
+                    .or_default()
+                    .file_fresh(raw.clone());
+            }
+            if global {
+                let mut globalized = raw.clone();
+                globalized.mount_namespace = None;
+                store.raw_to_id.insert(globalized, id);
+            }
+            let removed = without
+                .iter()
+                .fold(store.clone(), |rest, view| rest.without_view(*view));
+            let answer = store.unchanged_without(&without);
+            assert_eq!(answer, removed.check_unchanged().unwrap(), "case {case}");
+            assert!(!store.provider_changed(), "asking records nothing");
+            unchanged += usize::from(answer);
+        }
+        assert_eq!(unchanged, 9, "claimed by one or both others, not global");
+    }
+
+    #[test]
     fn proving_pins_conflict_checks_own_and_entry_digests() {
         // Target-identity check: any shared raw observation (the
         // module's own file or a table-entry dependency) with both

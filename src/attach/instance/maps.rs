@@ -10,22 +10,18 @@ pub(crate) struct InstanceMaps<'a> {
 }
 
 impl InstanceMaps<'_> {
-    pub(super) fn array_u64(&self, name: &str, index: u32) -> Result<u64> {
-        let map: Array<&MapData, u64> =
-            Array::try_from(self.ebpf.map(name).with_context(|| format!("{name} map"))?)?;
-        Ok(map.get(&index, 0)?)
-    }
-
     pub(crate) fn global(&self, file_slot: u32) -> Result<u64> {
-        self.array_u64("G_EPOCH", file_slot)
+        let map: Array<&MapData, u64> =
+            Array::try_from(self.ebpf.map("G_EPOCH").context("G_EPOCH map")?)?;
+        Ok(map.get(&file_slot, 0)?)
     }
 
     pub(crate) fn fault(&self) -> Result<u64> {
-        self.array_u64("INSTANCE_GEN", instance::GEN_FAULT)
+        crate::bpf_maps::instance::generation::cell(self.ebpf, instance::GEN_FAULT)
     }
 
     pub(crate) fn sticky(&self) -> Result<u64> {
-        self.array_u64("INSTANCE_GEN", instance::GEN_STICKY)
+        crate::bpf_maps::instance::generation::cell(self.ebpf, instance::GEN_STICKY)
     }
 
     /// The live attach cell (`INSTANCE_GEN[GEN_ATTACH]`): the closure
@@ -33,7 +29,7 @@ impl InstanceMaps<'_> {
     /// seal reads it inside its brackets; the observer compares it to
     /// the claimed closure. UNRUN: live map access stays out of tests.
     pub(crate) fn attach_cell(&self) -> Result<u64> {
-        self.array_u64("INSTANCE_GEN", instance::GEN_ATTACH)
+        crate::bpf_maps::instance::generation::cell(self.ebpf, instance::GEN_ATTACH)
     }
 
     pub(crate) fn counters(&self) -> Result<InstanceCounters> {
@@ -58,11 +54,7 @@ impl InstanceMaps<'_> {
     pub(crate) fn journal_admission_control(
         &self,
     ) -> Result<p11scope_ebpf_common::JournalAdmissionControl> {
-        let map: Array<&MapData, p11scope_ebpf_common::JournalAdmissionControl> = Array::try_from(
-            crate::bpf_maps::instance::journal_marker::map(self.ebpf)
-                .context("JOURNAL_MARKER_CTL map")?,
-        )?;
-        Ok(map.get(&0, 0)?)
+        crate::bpf_maps::instance::journal_marker::admission(self.ebpf)
     }
 
     /// The image cookie through the same pidfd (TASK_COOKIE on the leader).
@@ -80,13 +72,7 @@ impl InstanceMaps<'_> {
     /// [`Self::raise_fault`] reporting whether this raise moved the cell
     /// itself (won its compare-and-swap).
     pub(crate) fn raise_fault_won(&self) -> Result<(u64, bool)> {
-        let data = match crate::bpf_maps::instance::generation::map(self.ebpf)
-            .context("INSTANCE_GEN map")?
-        {
-            aya::maps::Map::Array(data) => data,
-            other => bail!("unexpected INSTANCE_GEN variant {other:?}"),
-        };
-        raise_mmapped_fault(data.fd().as_fd())
+        crate::bpf_maps::instance::generation::raise_fault(self.ebpf)
     }
 
     /// Mints one closure generation from the mmapable attach cell: the
@@ -95,13 +81,7 @@ impl InstanceMaps<'_> {
     /// access stays out of tests; the CAS core and the mmapable
     /// wrapper are pinned over local atomics and file-backed pages.
     pub(crate) fn mint_attach_generation(&self) -> Result<u64> {
-        let data = match crate::bpf_maps::instance::generation::map(self.ebpf)
-            .context("INSTANCE_GEN map")?
-        {
-            aya::maps::Map::Array(data) => data,
-            other => bail!("unexpected INSTANCE_GEN variant {other:?}"),
-        };
-        fetch_add_mmapped_attach(data.fd().as_fd())
+        crate::bpf_maps::instance::generation::mint_attach_generation(self.ebpf)
     }
 
     /// Full cells from this object's original pidfd and watched file. The
@@ -134,7 +114,7 @@ impl InstanceMaps<'_> {
 
 /// Bounded checked CAS on the mmapable fault cell, the only userspace writer
 /// path that cannot lose a concurrent native compare-exchange raise.
-pub(super) fn raise_mmapped_fault(fd: BorrowedFd<'_>) -> Result<(u64, bool)> {
+pub(crate) fn raise_mmapped_fault(fd: BorrowedFd<'_>) -> Result<(u64, bool)> {
     // SAFETY: a shared mapping of the BPF_F_MMAPABLE array's first page.
     let address = unsafe {
         libc::mmap(
@@ -239,7 +219,7 @@ pub(in crate::attach) fn mint_attach_cell(cell: &std::sync::atomic::AtomicU64) -
 /// production mint behind [`InstanceMaps::mint_attach_generation`].
 /// Userspace is the cell's sole writer (native only stamps FROM it at
 /// exec), so the bounded CAS cannot lose to a native writer.
-pub(super) fn fetch_add_mmapped_attach(fd: BorrowedFd<'_>) -> Result<u64> {
+pub(crate) fn fetch_add_mmapped_attach(fd: BorrowedFd<'_>) -> Result<u64> {
     use p11scope_ebpf_common::instance::GEN_ATTACH;
     // SAFETY: a shared mapping of the BPF_F_MMAPABLE array's first page.
     let address = unsafe {
@@ -273,10 +253,11 @@ pub(super) fn task_storage_lookup<T: Copy + Default>(
     name: &str,
     pidfd: BorrowedFd<'_>,
 ) -> Result<Option<T>> {
-    let data = match ebpf.map(name).with_context(|| format!("{name} map"))? {
-        aya::maps::Map::Unsupported(data) => data,
-        other => bail!("unexpected {name} map variant {other:?}"),
-    };
+    let data =
+        match crate::bpf_maps::for_table_read(ebpf, name).with_context(|| format!("{name} map"))? {
+            aya::maps::Map::Unsupported(data) => data,
+            other => bail!("unexpected {name} map variant {other:?}"),
+        };
     let key = pidfd.as_raw_fd();
     let mut value = T::default();
     let attr = BpfMapElementAttr {

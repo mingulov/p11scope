@@ -263,13 +263,7 @@ impl Session {
     }
 
     pub(super) fn semantic_descriptors(&self) -> Result<Vec<SlotSemantics>> {
-        let descriptors: Array<_, SlotSemantics> = Array::try_from(
-            crate::bpf_maps::descriptors::slots::map(&self.ebpf).context("DESCRIPTORS map")?,
-        )?;
-        descriptors
-            .iter()
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(anyhow::Error::from)
+        crate::bpf_maps::descriptors::slots::all(&self.ebpf)
     }
 
     /// Cumulative EVENTS ring reserve failures (EVIDENCE_RING_LOSS,
@@ -510,10 +504,8 @@ impl Session {
         deadline: Option<std::time::Instant>,
     ) -> std::result::Result<u32, crate::semantic_capture::CurrentReceiptRefusal> {
         use crate::semantic_capture::CurrentReceiptRefusal as Refusal;
-        let map =
-            crate::bpf_maps::descriptors::slots::map(&self.ebpf).ok_or(Refusal::Attachment)?;
-        let descriptors: Array<_, SlotSemantics> =
-            Array::try_from(map).map_err(|_| Refusal::Attachment)?;
+        let descriptors =
+            crate::bpf_maps::descriptors::slots::view(&self.ebpf).ok_or(Refusal::Attachment)?;
         semantic_receipt_readback_range(
             self.policy,
             descriptors.len() as usize,

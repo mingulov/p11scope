@@ -271,17 +271,7 @@ impl Session {
                         // downgrade in place, and only their BPF
                         // entries read the switch cells.
                         if count_only_armed {
-                            let mut config: Array<_, u64> = Array::try_from(
-                                crate::bpf_maps::config::flags::map_mut(&mut ebpf)
-                                    .context("CONFIG map")?,
-                            )?;
-                            let flags = config.get(&CFG_FLAGS, 0).context("CONFIG flags")?
-                                | FLAG_COUNT_ONLY_ARMED;
-                            anyhow::ensure!(
-                                p11scope_ebpf_common::valid_config(flags),
-                                "refusing invalid armed CONFIG {flags:#x}"
-                            );
-                            config.set(CFG_FLAGS, flags, 0).context("arming CONFIG")?;
+                            crate::bpf_maps::config::flags::arm_count_only(&mut ebpf)?;
                         }
                         debug_assert!(process_creation_capture_enabled(scope, policy));
                     }
@@ -296,21 +286,16 @@ impl Session {
                         prepared_owner_limit = Some(owner_limit_from_start(&ebpf)?);
                     }
                     SessionPreparation::PublishDescriptors => {
-                        let mut semantics: Array<_, SlotSemantics> = Array::try_from(
-                            crate::bpf_maps::descriptors::slots::map_mut(&mut ebpf)
-                                .context("DESCRIPTORS map")?,
-                        )?;
+                        let mut semantics =
+                            crate::bpf_maps::descriptors::slots::publication(&mut ebpf)?;
                         publish_descriptors(
                             &mut semantics,
                             |semantics, index, value| {
-                                semantics.set(index, value, 0).map_err(anyhow::Error::from)
-                            },
-                            |semantics| {
                                 semantics
-                                    .iter()
-                                    .collect::<Result<Vec<_>, _>>()
+                                    .describe(index, value)
                                     .map_err(anyhow::Error::from)
                             },
+                            |semantics| semantics.described(),
                         )
                         .context("publishing DESCRIPTORS")?;
                     }

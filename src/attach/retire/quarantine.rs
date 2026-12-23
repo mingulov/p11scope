@@ -245,45 +245,6 @@ pub(in crate::attach) fn revival_detached_from(
         .collect()
 }
 
-/// Whether any START row names `slot`. Map or iteration failures read
-/// as a match: finality needs proof, not absence of evidence.
-pub(in crate::attach) fn start_rows_name_slot(ebpf: &Ebpf, slot: u32) -> bool {
-    let map = match crate::bpf_maps::call_starts::start::map(ebpf) {
-        Some(map) => map,
-        None => return true,
-    };
-    let starts: HashMap<_, p11scope_ebpf_common::StartKey, p11scope_ebpf_common::CallStart> =
-        match HashMap::try_from(map) {
-            Ok(starts) => starts,
-            Err(_) => return true,
-        };
-    starts.iter().any(|entry| match entry {
-        Ok((key, _)) => key.slot == slot,
-        Err(_) => true,
-    })
-}
-
-/// Whether any OBJECT_START row names `slot`. Values are opaque bytes
-/// to the scan; failures read as a match, as for START.
-pub(in crate::attach) fn object_start_rows_name_slot(ebpf: &Ebpf, slot: u32) -> bool {
-    let map = match crate::bpf_maps::call_starts::object_start::map(ebpf) {
-        Some(map) => map,
-        None => return true,
-    };
-    let starts: HashMap<
-        _,
-        p11scope_ebpf_common::StartKey,
-        [u8; size_of::<p11scope_ebpf_common::object_wire::ObjectStart>()],
-    > = match HashMap::try_from(map) {
-        Ok(starts) => starts,
-        Err(_) => return true,
-    };
-    starts.iter().any(|entry| match entry {
-        Ok((key, _)) => key.slot == slot,
-        Err(_) => true,
-    })
-}
-
 /// Detaches each concrete registered link in producer order. A program can
 /// own many links (one per static or dynamic slot), so ordering the producers
 /// is not enough: every individual link must receive one best-effort attempt.

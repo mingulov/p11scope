@@ -229,34 +229,35 @@ impl<'a> CounterPreparation<'a> {
         // required empty. A foreign/stale key never activates staging early.
         for name in ["COUNTER_BANKS", "COUNTER_BANK_META", "COUNTER_BANK_COMMIT"] {
             let empty = match name {
-                "COUNTER_BANKS" => {
-                    HashOfMaps::<_, u32>::try_from(ebpf.map(name).context("counter outer map")?)?
-                        .keys()
-                        .next()
-                        .is_none()
-                }
+                "COUNTER_BANKS" => HashOfMaps::<_, u32>::try_from(
+                    crate::bpf_maps::for_table_read(ebpf, name).context("counter outer map")?,
+                )?
+                .keys()
+                .next()
+                .is_none(),
                 "COUNTER_BANK_META" if self.banks.geometry.is_legacy() => {
                     HashMap::<_, u32, BankMetadata>::try_from(
-                        ebpf.map(name).context("counter metadata map")?,
+                        crate::bpf_maps::for_table_read(ebpf, name)
+                            .context("counter metadata map")?,
                     )?
                     .keys()
                     .next()
                     .is_none()
                 }
                 "COUNTER_BANK_META" => HashMap::<_, u32, CountsBankRoute>::try_from(
-                    ebpf.map(name).context("counter metadata map")?,
+                    crate::bpf_maps::for_table_read(ebpf, name).context("counter metadata map")?,
                 )?
                 .keys()
                 .next()
                 .is_none(),
                 _ if self.banks.geometry.is_legacy() => HashMap::<_, u64, BankCommit>::try_from(
-                    ebpf.map(name).context("counter commit map")?,
+                    crate::bpf_maps::for_table_read(ebpf, name).context("counter commit map")?,
                 )?
                 .keys()
                 .next()
                 .is_none(),
                 _ => HashMap::<_, u64, CountsBankCommit>::try_from(
-                    ebpf.map(name).context("counter commit map")?,
+                    crate::bpf_maps::for_table_read(ebpf, name).context("counter commit map")?,
                 )?
                 .keys()
                 .next()

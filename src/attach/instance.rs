@@ -59,6 +59,7 @@ mod checked_events;
 mod hook_health;
 mod lto;
 mod maps;
+pub(crate) use maps::{fetch_add_mmapped_attach, raise_mmapped_fault};
 mod programs;
 mod tracking;
 

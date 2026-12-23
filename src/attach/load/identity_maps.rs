@@ -462,18 +462,11 @@ pub(in crate::attach) fn prepare_identity(
     prepare_identity_with(root_pidfd.is_some(), gate, |step| {
         match step {
             IdentityPreparation::WriteCookie => {
-                let mut control: Array<_, ImageIdentityControl> = Array::try_from(
-                    crate::bpf_maps::identity_controls::cookie::map_mut(ebpf)
-                        .context("COOKIE_CTL map")?,
-                )?;
-                control.set(0, cookie, 0)?;
+                crate::bpf_maps::identity_controls::cookie::install(ebpf, cookie)?;
             }
             IdentityPreparation::ReadCookie => {
-                let control: Array<_, ImageIdentityControl> = Array::try_from(
-                    crate::bpf_maps::identity_controls::cookie::map(ebpf)
-                        .context("COOKIE_CTL map")?,
-                )?;
-                if cookie_control_fields(control.get(&0, 0)?) != cookie_control_fields(cookie) {
+                let control = crate::bpf_maps::identity_controls::cookie::control(ebpf)?;
+                if cookie_control_fields(control) != cookie_control_fields(cookie) {
                     bail!("COOKIE_CTL exact readback differs from initial control");
                 }
             }
@@ -504,18 +497,11 @@ pub(in crate::attach) fn prepare_identity(
                 validate_loader_gate_control_readback(gate_control, control.get(&0, 0)?)?;
             }
             IdentityPreparation::WriteOwner => {
-                let mut control: Array<_, ThreadOwnerControl> = Array::try_from(
-                    crate::bpf_maps::identity_controls::thread_owner::map_mut(ebpf)
-                        .context("OWNER_CTL map")?,
-                )?;
-                control.set(0, owner, 0)?;
+                crate::bpf_maps::identity_controls::thread_owner::install(ebpf, owner)?;
             }
             IdentityPreparation::ReadOwner => {
-                let control: Array<_, ThreadOwnerControl> = Array::try_from(
-                    crate::bpf_maps::identity_controls::thread_owner::map(ebpf)
-                        .context("OWNER_CTL map")?,
-                )?;
-                if owner_control_fields(control.get(&0, 0)?) != owner_control_fields(owner) {
+                let control = crate::bpf_maps::identity_controls::thread_owner::control(ebpf)?;
+                if owner_control_fields(control) != owner_control_fields(owner) {
                     bail!("OWNER_CTL exact readback differs from initial control");
                 }
             }

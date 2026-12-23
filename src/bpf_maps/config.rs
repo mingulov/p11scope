@@ -1,18 +1,40 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! Scope and capture flags.
+//! Scope and capture flags. Only userspace writes; the programs read.
 
 pub(crate) mod flags {
-    use aya::{Ebpf, maps::Map};
+    use anyhow::{Context as _, Result};
+    use aya::Ebpf;
+    use aya::maps::{Array, MapData};
+    use p11scope_ebpf_common::{CFG_FLAGS, FLAG_COUNT_ONLY_ARMED};
 
     const NAME: &str = "CONFIG";
 
-    /// Userspace writes at load; the programs only read.
-    pub(crate) fn map(ebpf: &Ebpf) -> Option<&Map> {
-        ebpf.map(NAME)
+    fn writable(ebpf: &mut Ebpf) -> Result<Array<&mut MapData, u64>> {
+        Ok(Array::try_from(ebpf.map_mut(NAME).context("CONFIG map")?)?)
     }
 
-    pub(crate) fn map_mut(ebpf: &mut Ebpf) -> Option<&mut Map> {
-        ebpf.map_mut(NAME)
+    /// Publishes one cell of the scope and capture policy.
+    pub(crate) fn publish(ebpf: &mut Ebpf, index: u32, value: u64) -> Result<()> {
+        writable(ebpf)?.set(index, value, 0)?;
+        Ok(())
+    }
+
+    /// Lets this session's programs read the count-only switches.
+    pub(crate) fn arm_count_only(ebpf: &mut Ebpf) -> Result<()> {
+        let mut config = writable(ebpf)?;
+        let flags = config.get(&CFG_FLAGS, 0).context("CONFIG flags")? | FLAG_COUNT_ONLY_ARMED;
+        anyhow::ensure!(
+            p11scope_ebpf_common::valid_config(flags),
+            "refusing invalid armed CONFIG {flags:#x}"
+        );
+        config.set(CFG_FLAGS, flags, 0).context("arming CONFIG")?;
+        Ok(())
+    }
+
+    /// One published cell.
+    pub(crate) fn cell(ebpf: &Ebpf, index: u32) -> Result<u64> {
+        let map: Array<_, u64> = Array::try_from(ebpf.map(NAME).context("CONFIG map")?)?;
+        Ok(map.get(&index, 0)?)
     }
 }

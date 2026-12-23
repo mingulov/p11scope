@@ -5,8 +5,7 @@
 //! Native kernel control state, finite-name evidence and notices. Lives outside the parent ratchet row; included via `mod`.
 
 use super::Session;
-use anyhow::{Context as _, Result};
-use aya::maps::Array;
+use anyhow::Result;
 use p11scope_ebpf_common::{
     IMAGE_IDENTITY_TICKET_LIMIT, ImageBankSelect, ImageIdentityControl, LOADER_GATE_SLOTS,
     LoaderGateControl, OWNER_BAD_CONTROL, OWNER_BAD_RECORD, OWNER_BOOKKEEPING_FAILED,
@@ -248,16 +247,9 @@ impl ImageTransitions {
     }
 }
 
-/// One `Array` control cell, when the loaded object carries it.
-pub(super) fn control_cell<T: aya::Pod>(session: &Session, name: &str) -> Result<Option<T>> {
-    let Some(map) = session.ebpf.map(name) else {
-        return Ok(None);
-    };
-    let cell: Array<_, T> = Array::try_from(map).with_context(|| format!("{name} control map"))?;
-    Ok(Some(
-        cell.get(&0, 0)
-            .with_context(|| format!("{name} control cell"))?,
-    ))
+/// The root affiliation control, when the loaded object carries it.
+pub(super) fn root_cell(session: &Session) -> Result<Option<RootAffiliationControl>> {
+    crate::bpf_maps::report_cell_of(session.ebpf.map("ROOT_CTL"), "ROOT_CTL")
 }
 
 static HALT_NOTICE: AtomicBool = AtomicBool::new(false);
@@ -309,9 +301,9 @@ pub(super) fn identity_notice_line(control: &KernelControl) -> Option<String> {
 /// default, like the combined read.
 pub fn kernel_control(session: &Session) -> Result<KernelControl> {
     let control = KernelControl::from_cells(
-        control_cell::<ThreadOwnerControl>(session, "OWNER_CTL")?,
-        control_cell::<ImageIdentityControl>(session, "COOKIE_CTL")?,
-        control_cell::<RootAffiliationControl>(session, "ROOT_CTL")?,
+        crate::bpf_maps::identity_controls::thread_owner::report_cell(&session.ebpf)?,
+        crate::bpf_maps::identity_controls::cookie::report_cell(&session.ebpf)?,
+        root_cell(session)?,
     );
     notice_kernel_control(&control);
     Ok(control)

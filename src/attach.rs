@@ -19,11 +19,11 @@ use aya::programs::{BtfTracePoint, RawTracePoint, UProbe};
 use aya::{Btf, Ebpf, EbpfLoader};
 use p11scope_ebpf_common::object_wire::{ObjectDescriptorWire, publish_object_descriptors};
 use p11scope_ebpf_common::{
-    ARG_NONE, CFG_FLAGS, CounterMode, DISCOVERY_COUNTER_EXPORT_BOUNDED_READ_FAILURES,
+    ARG_NONE, CounterMode, DISCOVERY_COUNTER_EXPORT_BOUNDED_READ_FAILURES,
     DISCOVERY_COUNTER_EXPORT_STATE_FAILURES, DISCOVERY_COUNTER_LOADER_HITS,
     DISCOVERY_COUNTER_LOADER_STATE_READ_FAILURES, DISCOVERY_COUNTER_RING_LOSS,
     EVIDENCE_ABI_REFUSALS, EVIDENCE_LENGTH_INSERT_FAILURES, EVIDENCE_LENGTH_STASH_MISMATCHES,
-    EVIDENCE_RING_LOSS, FLAG_COUNT_ONLY_ARMED, FLAG_POLICY_AGGREGATE, FLAG_POLICY_ALLOWLISTED,
+    EVIDENCE_RING_LOSS, FLAG_POLICY_AGGREGATE, FLAG_POLICY_ALLOWLISTED,
     FLAG_POLICY_UNSAFE_UNVALIDATED_METADATA, FUNCTION_NAME_MAX_BYTES, FunctionNameKey,
     IMAGE_IDENTITY_TICKET_LIMIT, ImageBankSelect, ImageIdentityControl, LoaderGateControl,
     MAX_DESCRIPTORS, PAIR_CALLS_SECOND_SLOT, PRODUCED_DISCOVERY, PRODUCED_EVENTS, PauseKey,
@@ -118,6 +118,11 @@ mod instance;
 #[cfg(test)]
 pub(crate) use instance::CheckedEvents;
 pub(crate) use instance::InstanceHooksCause;
+// For the INSTANCE_GEN owner, which alone holds that map.
+pub(crate) use instance::{fetch_add_mmapped_attach, raise_mmapped_fault};
+pub(crate) use load::policy_map_data;
+// For the OBJECT_START owner, which empties its map at a stop.
+pub(crate) use object_stop::scrub_named_map_after_quiescence;
 pub(crate) mod member_stop;
 pub(crate) mod prearm_witness;
 #[cfg(test)]

@@ -147,23 +147,6 @@ pub(super) fn read_inventory_health_flavor(
     deadline: Instant,
     flavor: InventoryFlavor,
 ) -> InventoryHealthSnapshot {
-    fn per_cpu<const N: usize>(ebpf: &Ebpf, name: &str, deadline: Instant) -> Result<[u64; N]> {
-        let map: PerCpuArray<_, u64> =
-            PerCpuArray::try_from(ebpf.map(name).with_context(|| format!("{name} map"))?)?;
-        let mut values = [0; N];
-        for (index, value) in values.iter_mut().enumerate() {
-            ensure!(
-                Instant::now() < deadline,
-                "Inventory health deadline before {name}[{index}]"
-            );
-            *value = map
-                .get(&(index as u32), 0)?
-                .iter()
-                .try_fold(0u64, |sum, value| sum.checked_add(*value))
-                .with_context(|| format!("{name}[{index}] per-CPU sum overflow"))?;
-        }
-        Ok(values)
-    }
     fn keep<T>(value: Result<T>, failures: &mut Vec<String>) -> Option<T> {
         match value {
             Ok(value) => Some(value),
@@ -174,10 +157,20 @@ pub(super) fn read_inventory_health_flavor(
         }
     }
     let mut health = InventoryHealthSnapshot::default();
-    health.discovery_counters = keep(per_cpu(ebpf, "COUNTERS", deadline), &mut health.failures);
-    health.evidence = keep(per_cpu(ebpf, "EVIDENCE", deadline), &mut health.failures);
+    health.discovery_counters = keep(
+        crate::bpf_maps::counters::discovery::health_sums(ebpf, deadline),
+        &mut health.failures,
+    );
+    health.evidence = keep(
+        crate::bpf_maps::counters::evidence::health_sums(ebpf, deadline),
+        &mut health.failures,
+    );
     health.usage_evidence = keep(
-        per_cpu(ebpf, "USAGE_EVIDENCE", deadline),
+        crate::bpf_maps::counters::per_cpu_sums(
+            ebpf.map("USAGE_EVIDENCE"),
+            "USAGE_EVIDENCE",
+            deadline,
+        ),
         &mut health.failures,
     );
     health.owner = keep(
@@ -186,11 +179,7 @@ pub(super) fn read_inventory_health_flavor(
                 Instant::now() < deadline,
                 "Inventory health deadline before OWNER_CTL"
             );
-            let map: Array<_, ThreadOwnerControl> = Array::try_from(
-                crate::bpf_maps::identity_controls::thread_owner::map(ebpf)
-                    .context("OWNER_CTL map")?,
-            )?;
-            Ok(map.get(&0, 0)?)
+            crate::bpf_maps::identity_controls::thread_owner::control(ebpf)
         })(),
         &mut health.failures,
     );

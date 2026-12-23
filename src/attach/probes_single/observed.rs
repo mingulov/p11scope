@@ -293,17 +293,14 @@ pub(in crate::attach) fn clear_count_only_switches(
     ebpf: &mut Ebpf,
     slots: &[Slot],
 ) -> Vec<(u32, String)> {
-    let Some(map) = crate::bpf_maps::count_only::switches::map_mut(ebpf) else {
-        return Vec::new();
-    };
-    let Ok(mut switch) = Array::<_, u32>::try_from(map) else {
+    let Some(Ok(mut switch)) = crate::bpf_maps::count_only::switches::open(ebpf) else {
         return Vec::new();
     };
     let mut failed = Vec::new();
     for slot in slots {
         let cleared = (|| -> Result<()> {
-            switch.set(slot.index, SLOT_COUNT_ONLY_CLEARED, 0)?;
-            let read: u32 = switch.get(&slot.index, 0)?;
+            switch.clear_count_only(slot.index)?;
+            let read: u32 = switch.read(slot.index)?;
             anyhow::ensure!(
                 read == SLOT_COUNT_ONLY_CLEARED,
                 "read back {read}, expected cleared"

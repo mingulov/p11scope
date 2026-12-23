@@ -16,8 +16,8 @@ use aya::{Ebpf, EbpfLoader};
 #[cfg(not(p11scope_small_discovery_ring))]
 use p11scope_ebpf_common::INVENTORY_DISCOVERY_BYTES;
 use p11scope_ebpf_common::{
-    INVENTORY_INFO_BYTES, INVENTORY_OWNER_LIMIT, INVENTORY_USAGE_VERSION, ImageIdentityControl,
-    InventoryUsageConfig, PRODUCED_CELLS, ThreadOwnerControl,
+    INVENTORY_INFO_BYTES, INVENTORY_OWNER_LIMIT, INVENTORY_USAGE_VERSION, InventoryUsageConfig,
+    PRODUCED_CELLS, ThreadOwnerControl,
 };
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
@@ -298,41 +298,29 @@ impl PreparedInventory {
                     )?;
                 }
                 InventoryPreparation::WriteOwner => {
-                    let mut map: Array<_, ThreadOwnerControl> = Array::try_from(
-                        crate::bpf_maps::identity_controls::thread_owner::map_mut(
-                            state.ebpf_mut()?,
-                        )
-                        .context("OWNER_CTL map")?,
-                    )?;
-                    map.set(
-                        0,
+                    crate::bpf_maps::identity_controls::thread_owner::install(
+                        state.ebpf_mut()?,
                         ThreadOwnerControl {
                             limit: INVENTORY_OWNER_LIMIT,
                             ..ThreadOwnerControl::default()
                         },
-                        0,
                     )?;
                 }
                 InventoryPreparation::ReadOwner => {
-                    let map: Array<_, ThreadOwnerControl> = Array::try_from(
-                        crate::bpf_maps::identity_controls::thread_owner::map(state.ebpf()?)
-                            .context("OWNER_CTL map")?,
+                    validate_inventory_owner_control(
+                        crate::bpf_maps::identity_controls::thread_owner::control(state.ebpf()?)?,
                     )?;
-                    validate_inventory_owner_control(map.get(&0, 0)?)?;
                 }
                 InventoryPreparation::WriteCallerControl => {
-                    let mut map: Array<_, ImageIdentityControl> = Array::try_from(
-                        crate::bpf_maps::identity_controls::cookie::map_mut(state.ebpf_mut()?)
-                            .context("COOKIE_CTL map")?,
+                    crate::bpf_maps::identity_controls::cookie::install(
+                        state.ebpf_mut()?,
+                        crate::capacity::TicketPolicy::v2().control_image(),
                     )?;
-                    map.set(0, crate::capacity::TicketPolicy::v2().control_image(), 0)?;
                 }
                 InventoryPreparation::ReadCallerControl => {
-                    let map: Array<_, ImageIdentityControl> = Array::try_from(
-                        crate::bpf_maps::identity_controls::cookie::map(state.ebpf()?)
-                            .context("COOKIE_CTL map")?,
+                    callers::validate_caller_control(
+                        crate::bpf_maps::identity_controls::cookie::control(state.ebpf()?)?,
                     )?;
-                    callers::validate_caller_control(map.get(&0, 0)?)?;
                 }
                 InventoryPreparation::Freeze(name) => {
                     let map = state

@@ -115,31 +115,8 @@ unsafe impl Send for CoverageControl {}
 
 impl CoverageControl {
     pub(in crate::attach) fn new(ebpf: &aya::Ebpf) -> anyhow::Result<Self> {
-        use anyhow::{Context as _, ensure};
-        let map = super::super::policy_map_data(
-            "INSTANCE_GEN",
-            crate::bpf_maps::instance::generation::map(ebpf).context("INSTANCE_GEN")?,
-        )?;
-        // SAFETY: exact mmapable array checked before construction; one page
-        // contains all four aligned u64 cells and lives until this owner drops.
-        let address = unsafe {
-            libc::mmap(
-                std::ptr::null_mut(),
-                4096,
-                libc::PROT_READ | libc::PROT_WRITE,
-                libc::MAP_SHARED,
-                map.fd().as_fd().as_raw_fd(),
-                0,
-            )
-        };
-        ensure!(
-            address != libc::MAP_FAILED,
-            "mapping image coverage: {}",
-            std::io::Error::last_os_error()
-        );
         Ok(Self {
-            address: std::ptr::NonNull::new(address.cast())
-                .context("null image coverage mapping")?,
+            address: crate::bpf_maps::instance::generation::map_cells(ebpf)?,
         })
     }
     pub(super) fn cell(&self) -> &std::sync::atomic::AtomicU64 {

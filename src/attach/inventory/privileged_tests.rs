@@ -6,6 +6,7 @@ use crate::capacity::CallerBudget;
 use crate::discovery::identity::PinnedObjectId;
 use aya::programs::{ProgramError, loaded_links};
 use aya_obj::generated::bpf_cmd;
+use p11scope_ebpf_common::ImageIdentityControl;
 use std::collections::BTreeSet;
 use std::os::fd::{AsFd as _, AsRawFd as _, FromRawFd as _, OwnedFd};
 use std::time::{Duration, Instant};

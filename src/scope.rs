@@ -7,7 +7,7 @@
 use crate::attach::{CapturePolicy, Scope};
 use anyhow::{Context as _, Result, bail};
 use aya::Ebpf;
-use aya::maps::{Array, CgroupArray, HashMap};
+use aya::maps::CgroupArray;
 use p11scope_ebpf_common::{
     CFG_FLAGS, FLAG_CGROUP_FILTER, FLAG_PAUSE_ENABLED, FLAG_PID_FILTER, FLAG_POLICY_INVENTORY,
     FLAG_SYSTEM_FILTER, FLAG_TRACK_SHORT_LIVED, valid_config, valid_inventory_config,
@@ -753,21 +753,11 @@ trait ScopePublicationIo {
 struct EbpfScopeIo<'a>(&'a mut Ebpf);
 impl ScopePublicationIo for EbpfScopeIo<'_> {
     fn insert_pid(&mut self, pid: u32, token: u64) -> Result<()> {
-        let mut map: HashMap<_, u32, u64> = HashMap::try_from(
-            crate::bpf_maps::scope_filter::pids::map_mut(self.0).context("PID_FILTER map")?,
-        )?;
-        map.insert(pid, token, 0)?;
-        Ok(())
+        crate::bpf_maps::scope_filter::pids::allow_process(self.0, pid, token)
     }
 
     fn insert_pid_start(&mut self, pid: u32, tick: u64) -> Result<bool> {
-        let Some(map) = crate::bpf_maps::scope_filter::starts::map_mut(self.0) else {
-            return Ok(false);
-        };
-        let mut starts: HashMap<_, u32, u64> =
-            HashMap::try_from(map).context("PID_START_TICK map")?;
-        starts.insert(pid, tick, 0)?;
-        Ok(true)
+        crate::bpf_maps::scope_filter::starts::witness_birth(self.0, pid, tick)
     }
 
     fn insert_cgroup(&mut self, directory: File) -> Result<()> {
@@ -781,32 +771,19 @@ impl ScopePublicationIo for EbpfScopeIo<'_> {
     }
 
     fn read_pids(&mut self) -> Result<BTreeMap<u32, u64>> {
-        let map: HashMap<_, u32, u64> = HashMap::try_from(
-            crate::bpf_maps::scope_filter::pids::map(self.0).context("PID_FILTER map")?,
-        )?;
-        Ok(map.iter().collect::<Result<_, _>>()?)
+        crate::bpf_maps::scope_filter::pids::allowed(self.0)
     }
 
     fn read_pid_starts(&mut self) -> Result<BTreeMap<u32, u64>> {
-        let Some(map) = crate::bpf_maps::scope_filter::starts::map(self.0) else {
-            return Ok(BTreeMap::new());
-        };
-        let starts: HashMap<_, u32, u64> = HashMap::try_from(map).context("PID_START_TICK map")?;
-        Ok(starts.iter().collect::<Result<_, _>>()?)
+        crate::bpf_maps::scope_filter::starts::witnessed(self.0)
     }
 
     fn write_config(&mut self, index: u32, value: u64) -> Result<()> {
-        let mut map: Array<_, u64> = Array::try_from(
-            crate::bpf_maps::config::flags::map_mut(self.0).context("CONFIG map")?,
-        )?;
-        map.set(index, value, 0)?;
-        Ok(())
+        crate::bpf_maps::config::flags::publish(self.0, index, value)
     }
 
     fn read_config(&mut self, index: u32) -> Result<u64> {
-        let map: Array<_, u64> =
-            Array::try_from(crate::bpf_maps::config::flags::map(self.0).context("CONFIG map")?)?;
-        Ok(map.get(&index, 0)?)
+        crate::bpf_maps::config::flags::cell(self.0, index)
     }
 }
 

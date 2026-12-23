@@ -567,7 +567,7 @@ pub(in crate::attach) fn prepare_marker_control(
     ebpf: &aya::Ebpf,
     roots: StaticRoots,
 ) -> Result<()> {
-    const NAME: &str = "JOURNAL_MARKER_CTL";
+    const NAME: &str = crate::bpf_maps::instance::journal_marker::LABEL;
     let expected = cfg!(p11scope_birth_marker);
     let map = crate::bpf_maps::instance::journal_marker::map(ebpf);
     if roots == StaticRoots::CounterBanks || !expected {

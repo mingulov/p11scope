@@ -46,7 +46,7 @@ pub(super) fn read(
     reserve: &SemanticResourceReserver,
 ) -> Result<CounterRead, ReadStage> {
     let source = NativeSource::new(
-        |name| session.ebpf.map(name),
+        |name| crate::bpf_maps::for_table_read(&session.ebpf, name),
         mode,
         session.slot_object_failures(),
     )?;
@@ -99,7 +99,7 @@ pub(super) fn read_bound(
     // mode; only the bank cells vary. The read mode still comes from the
     // prepared binding.
     let native = NativeSource::with_bounds(
-        |name| session.ebpf.map(name),
+        |name| crate::bpf_maps::for_table_read(&session.ebpf, name),
         binding.mode(),
         CounterMode::Counts,
         binding.rv_keys(),
@@ -636,19 +636,21 @@ impl<'a> NativeSource<'a> {
         expected_cpus: Option<usize>,
         publication_failures: u64,
     ) -> Result<Self, ReadStage> {
-        let stats = lookup("STATS").ok_or(ReadStage::Shape(ReaderShapeCause::StatsMapMissing))?;
+        let stats = lookup(crate::bpf_maps::counters::slot_stats::LABEL)
+            .ok_or(ReadStage::Shape(ReaderShapeCause::StatsMapMissing))?;
         let rvs = lookup("RV_COUNTS").ok_or(ReadStage::Shape(ReaderShapeCause::RvMapMissing))?;
-        let starts = lookup("START").ok_or(ReadStage::Shape(ReaderShapeCause::StartsMapMissing))?;
+        let starts = lookup(crate::bpf_maps::call_starts::start::LABEL)
+            .ok_or(ReadStage::Shape(ReaderShapeCause::StartsMapMissing))?;
         let health =
             lookup("COUNTER_HEALTH").ok_or(ReadStage::Shape(ReaderShapeCause::HealthMapMissing))?;
-        let evidence =
-            lookup("EVIDENCE").ok_or(ReadStage::Shape(ReaderShapeCause::EvidenceMapMissing))?;
+        let evidence = lookup(crate::bpf_maps::counters::evidence::LABEL)
+            .ok_or(ReadStage::Shape(ReaderShapeCause::EvidenceMapMissing))?;
         let internal =
             lookup("INTERNAL").ok_or(ReadStage::Shape(ReaderShapeCause::InternalMapMissing))?;
-        let owner =
-            lookup("OWNER_CTL").ok_or(ReadStage::Shape(ReaderShapeCause::OwnerMapMissing))?;
-        let cookie =
-            lookup("COOKIE_CTL").ok_or(ReadStage::Shape(ReaderShapeCause::CookieMapMissing))?;
+        let owner = lookup(crate::bpf_maps::identity_controls::thread_owner::LABEL)
+            .ok_or(ReadStage::Shape(ReaderShapeCause::OwnerMapMissing))?;
+        let cookie = lookup(crate::bpf_maps::identity_controls::cookie::LABEL)
+            .ok_or(ReadStage::Shape(ReaderShapeCause::CookieMapMissing))?;
         let root = lookup("ROOT_CTL").ok_or(ReadStage::Shape(ReaderShapeCause::RootMapMissing))?;
         shape(
             stats,

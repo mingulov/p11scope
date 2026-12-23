@@ -11,7 +11,7 @@ pub use kernel_control::{
 };
 #[cfg(test)]
 use kernel_control::{OWNER_POISON_NAMES, identity_notice_line};
-use kernel_control::{control_cell, notice_kernel_control};
+use kernel_control::{notice_kernel_control, root_cell};
 
 // Staged private collector; Session acquisition and admission charging follow
 // separately. Existing readers and their public report layout stay unchanged.
@@ -768,12 +768,13 @@ pub(crate) fn kernel_evidence_with_gaps(session: &Session) -> Result<KernelEvide
             .map_err(|_| ());
         read_legacy_evidence_cell(value, bit)
     };
-    // Typed control reads with gaps: control_cell returns Ok(None) for map
+    // Typed control reads with gaps: a control cell reads Ok(None) for map
     // absence (Inventory flavors, no gap bit) and Err for get failures (gap).
     let (control, control_unknown) = compose_legacy_controls(
-        control_cell::<ThreadOwnerControl>(session, "OWNER_CTL").map_err(|_| ()),
-        control_cell::<ImageIdentityControl>(session, "COOKIE_CTL").map_err(|_| ()),
-        control_cell::<RootAffiliationControl>(session, "ROOT_CTL").map_err(|_| ()),
+        crate::bpf_maps::identity_controls::thread_owner::report_cell(&session.ebpf)
+            .map_err(|_| ()),
+        crate::bpf_maps::identity_controls::cookie::report_cell(&session.ebpf).map_err(|_| ()),
+        root_cell(session).map_err(|_| ()),
     );
     let mut unknown = control_unknown;
     notice_kernel_control(&control);
@@ -845,7 +846,7 @@ pub fn loader_transitions(session: &Session) -> Result<Option<LoaderTransitions>
 /// evidence linkage.
 pub fn image_transitions(session: &Session) -> Result<Option<ImageTransitions>> {
     let select = session.image_bank_select()?;
-    let bank_a = control_cell::<ImageIdentityControl>(session, "COOKIE_CTL")?;
+    let bank_a = crate::bpf_maps::identity_controls::cookie::report_cell(&session.ebpf)?;
     let bank_b = session.bank_b_control()?;
     Ok(ImageTransitions::from_cells(select, bank_a, bank_b))
 }

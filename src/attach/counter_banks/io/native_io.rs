@@ -278,15 +278,12 @@ impl BankIo for NativeIo<'_> {
         if held.id != expected_id {
             return Err(BankRefusal::Quarantined);
         }
-        let mut outer: HashOfMaps<_, u32> = HashOfMaps::try_from(
-            crate::bpf_maps::counter_banks::banks::map_mut(&mut self.session.ebpf)
-                .ok_or(BankRefusal::Shape(BankShapeCause::InsertInnerOuterMissing))?,
-        )
-        .map_err(|_| BankRefusal::Shape(BankShapeCause::InsertInnerOuterView))?;
-        let result = outer.insert(
+        let mut outer = crate::bpf_maps::counter_banks::banks::directory(&mut self.session.ebpf)
+            .ok_or(BankRefusal::Shape(BankShapeCause::InsertInnerOuterMissing))?
+            .map_err(|_| BankRefusal::Shape(BankShapeCause::InsertInnerOuterView))?;
+        let result = outer.insert_new_bank(
             bank,
             map_data(&held.map, BankShapeCause::InsertInnerHeldVariant)?,
-            crate::attach::bpf_sys::BPF_NOEXIST,
         );
         match outer_id(&self.session.ebpf, self.geometry, bank)? {
             Some(id) if id == expected_id && result.is_ok() => Ok(()),
@@ -542,12 +539,12 @@ impl BankIo for NativeIo<'_> {
         {
             return Err(BankRefusal::Ownership);
         }
-        let mut outer: HashOfMaps<_, u32> = HashOfMaps::try_from(
-            crate::bpf_maps::counter_banks::banks::map_mut(&mut self.session.ebpf)
-                .ok_or(BankRefusal::Shape(BankShapeCause::RemoveBankOuterMissing))?,
-        )
-        .map_err(|_| BankRefusal::Shape(BankShapeCause::RemoveBankOuterView))?;
-        outer.remove(&bank).map_err(|_| BankRefusal::Ownership)?;
+        let mut outer = crate::bpf_maps::counter_banks::banks::directory(&mut self.session.ebpf)
+            .ok_or(BankRefusal::Shape(BankShapeCause::RemoveBankOuterMissing))?
+            .map_err(|_| BankRefusal::Shape(BankShapeCause::RemoveBankOuterView))?;
+        outer
+            .remove_bank(bank)
+            .map_err(|_| BankRefusal::Ownership)?;
         if outer_id(&self.session.ebpf, self.geometry, bank)?.is_some() {
             return Err(BankRefusal::Ownership);
         }

@@ -149,7 +149,8 @@ pub(in crate::attach) fn prepare_maps(ebpf: &aya::Ebpf, full: bool) -> anyhow::R
         ("IMAGE_QUERY_CTL", aya::maps::MapType::Array, 4, 56, 1, 0),
         ("INSTANCE_GEN", aya::maps::MapType::Array, 4, 8, 4, 1024),
     ] {
-        let map = ebpf.map(name).with_context(|| format!("{name} map"))?;
+        let map =
+            crate::bpf_maps::for_table_read(ebpf, name).with_context(|| format!("{name} map"))?;
         let data = super::super::policy_map_data(name, map)?;
         validate_image_map_contract(
             name,

@@ -28,7 +28,10 @@ pub(in crate::attach::counter_banks) fn exact_map(
     flags: u32,
 ) -> Result<(), BankRefusal> {
     let cause = profile_map_cause(name);
-    let data = map_data(ebpf.map(name).ok_or(BankRefusal::Shape(cause))?, cause)?;
+    let data = map_data(
+        crate::bpf_maps::for_table_read(ebpf, name).ok_or(BankRefusal::Shape(cause))?,
+        cause,
+    )?;
     let actual =
         crate::attach::read_map_metadata(name, data).map_err(|_| BankRefusal::Shape(cause))?;
     crate::attach::compare_map_metadata(
@@ -64,7 +67,10 @@ pub(in crate::attach::counter_banks) fn validate_maps(
 ) -> Result<(), BankRefusal> {
     validate_maps_for(geometry, |name| {
         let cause = profile_map_cause(name);
-        let data = map_data(ebpf.map(name).ok_or(BankRefusal::Shape(cause))?, cause)?;
+        let data = map_data(
+            crate::bpf_maps::for_table_read(ebpf, name).ok_or(BankRefusal::Shape(cause))?,
+            cause,
+        )?;
         crate::attach::read_map_metadata(name, data).map_err(|_| BankRefusal::Shape(cause))
     })
 }

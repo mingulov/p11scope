@@ -174,15 +174,9 @@ pub(super) type SlotCompletion = (u32, Option<u64>);
 
 pub(super) type TargetAttachResult = (Vec<u32>, Vec<SlotCompletion>);
 
-/// The set state of one `SLOT_COUNT_ONLY` cell: userspace only ever
-/// writes 0->1 while the slot's link is live, and the BPF programs
-/// treat any nonzero cell as count-only.
-pub(super) const SLOT_COUNT_ONLY_SET: u32 = 1;
-
-/// The cleared state of one `SLOT_COUNT_ONLY` cell: the sanctioned
-/// detach+replace path writes it before the new link goes live, so a
-/// downgraded slot index can return to semantic capture.
-pub(super) const SLOT_COUNT_ONLY_CLEARED: u32 = 0;
+pub(super) use crate::bpf_maps::count_only::switches::{
+    SLOT_COUNT_ONLY_CLEARED, SLOT_COUNT_ONLY_SET,
+};
 
 pub(super) fn static_probe_side(program: &str) -> Option<ProbeSide> {
     match program {
@@ -241,8 +235,7 @@ impl Session {
     /// strict equality check.
     pub(super) fn count_only_switched(&self, attached: &AttachedSemanticSet) -> BTreeSet<u32> {
         let mut switched = BTreeSet::new();
-        let gate: Option<Array<_, u32>> = crate::bpf_maps::count_only::switches::map(&self.ebpf)
-            .and_then(|map| Array::try_from(map).ok());
+        let gate = crate::bpf_maps::count_only::switches::gate(&self.ebpf);
         let Some(gate) = gate else {
             return switched;
         };

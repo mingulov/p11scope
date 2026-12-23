@@ -214,19 +214,19 @@ impl ScopeBitmap {
             write_permissive_cleared(ebpf)?;
             self.permissive = false;
         }
-        let map =
-            crate::bpf_maps::scope_bitmap::words::map_mut(ebpf).ok_or_else(|| ProbeError {
+        let mut array = crate::bpf_maps::scope_bitmap::words::open(ebpf)
+            .ok_or_else(|| ProbeError {
                 stage: "scope-map",
                 detail: "scope_bitmap map missing from the loaded object".into(),
+            })?
+            .map_err(|error| ProbeError {
+                stage: "scope-cast",
+                detail: error.to_string(),
             })?;
-        let mut array = aya::maps::Array::<_, u64>::try_from(map).map_err(|error| ProbeError {
-            stage: "scope-cast",
-            detail: error.to_string(),
-        })?;
         self.replace_with(
             tgids,
             |word, bits| {
-                array.set(word, bits, 0).map_err(|error| ProbeError {
+                array.scope_tasks(word, bits).map_err(|error| ProbeError {
                     stage: "scope-write",
                     detail: error.to_string(),
                 })

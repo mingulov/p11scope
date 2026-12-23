@@ -93,8 +93,7 @@ impl Session {
         // too: the BPF cell read fails open (unset, so the probes run
         // the cookie descriptor) and skipping keeps userspace coherent
         // with what the probes run. Packet 2 owns this gate.
-        let gate: Option<Array<_, u32>> = crate::bpf_maps::count_only::switches::map(&self.ebpf)
-            .and_then(|map| Array::try_from(map).ok());
+        let gate = crate::bpf_maps::count_only::switches::gate(&self.ebpf);
         if let Some(gate) = gate {
             for slot in targets {
                 if slot.descriptor_index == 0 {
@@ -586,31 +585,28 @@ impl Session {
         if eligible.is_empty() {
             return outcome;
         }
-        let mut switch: Array<_, u32> =
-            match crate::bpf_maps::count_only::switches::map_mut(&mut self.ebpf) {
-                Some(map) => match Array::try_from(map) {
-                    Ok(switch) => switch,
-                    Err(error) => {
-                        for slot in &eligible {
-                            outcome.refused.push((
-                                slot.index,
-                                InPlaceDowngradeRefusal::SwitchMapShape(format!("{error:#}")),
-                            ));
-                        }
-                        return outcome;
-                    }
-                },
-                None => {
-                    for slot in &eligible {
-                        outcome
-                            .refused
-                            .push((slot.index, InPlaceDowngradeRefusal::NoSwitchMap));
-                    }
-                    return outcome;
+        let mut switch = match crate::bpf_maps::count_only::switches::open(&mut self.ebpf) {
+            Some(Ok(switch)) => switch,
+            Some(Err(error)) => {
+                for slot in &eligible {
+                    outcome.refused.push((
+                        slot.index,
+                        InPlaceDowngradeRefusal::SwitchMapShape(format!("{error:#}")),
+                    ));
                 }
-            };
+                return outcome;
+            }
+            None => {
+                for slot in &eligible {
+                    outcome
+                        .refused
+                        .push((slot.index, InPlaceDowngradeRefusal::NoSwitchMap));
+                }
+                return outcome;
+            }
+        };
         for slot in &eligible {
-            let current: u32 = match switch.get(&slot.index, 0) {
+            let current: u32 = match switch.read(slot.index) {
                 Ok(current) => current,
                 Err(error) => {
                     outcome.refused.push((
@@ -629,7 +625,7 @@ impl Session {
                     .push((slot.index, InPlaceDowngradeRefusal::SwitchAlreadySet));
                 continue;
             }
-            if let Err(error) = switch.set(slot.index, SLOT_COUNT_ONLY_SET, 0) {
+            if let Err(error) = switch.set_count_only(slot.index) {
                 outcome.refused.push((
                     slot.index,
                     InPlaceDowngradeRefusal::SwitchWrite(format!("{error:#}")),
@@ -638,7 +634,7 @@ impl Session {
             }
             // The cell is written as 1 and read back: only an exact set
             // state commits the downgrade.
-            let read: u32 = match switch.get(&slot.index, 0) {
+            let read: u32 = match switch.read(slot.index) {
                 Ok(read) => read,
                 Err(error) => {
                     outcome.refused.push((

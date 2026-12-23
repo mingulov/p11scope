@@ -398,7 +398,8 @@ impl Session {
         if entered != returned {
             return false;
         }
-        !start_rows_name_slot(&self.ebpf, slot) && !object_start_rows_name_slot(&self.ebpf, slot)
+        !crate::bpf_maps::call_starts::start::rows_name_slot(&self.ebpf, slot)
+            && !crate::bpf_maps::call_starts::object_start::rows_name_slot(&self.ebpf, slot)
     }
 
     /// Quarantines attach units under one detach reason: the first reason

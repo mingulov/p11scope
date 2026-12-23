@@ -54,7 +54,7 @@ const JOURNAL_MAPS: [(&str, ExactMapMetadata); 4] = [
     ),
     ("JOURNAL_CTL", map_metadata(MapType::Array, 4, 24, 1, 0)),
     (
-        "JOURNAL_MARKER_CTL",
+        crate::bpf_maps::instance::journal_marker::LABEL,
         map_metadata(MapType::Array, 4, 16, 1, 0),
     ),
     (
@@ -383,7 +383,7 @@ pub(crate) fn validate_journal_maps(ebpf: &Ebpf, key_sizes: bool) -> Result<()> 
 /// session instead of starting. The journal object always carries
 /// the map, so presence is required unconditionally.
 pub(crate) fn prepare_journal_marker_control(ebpf: &Ebpf) -> Result<()> {
-    const NAME: &str = "JOURNAL_MARKER_CTL";
+    const NAME: &str = crate::bpf_maps::instance::journal_marker::LABEL;
     let map = crate::bpf_maps::instance::journal_marker::map(ebpf);
     let Some(map) = map else {
         return journal_marker_control_verdict(false, None);

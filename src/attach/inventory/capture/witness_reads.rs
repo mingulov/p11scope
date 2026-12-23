@@ -349,7 +349,11 @@ pub(super) fn assess_health(book: &mut CaptureBook, health: &CaptureHealth) -> H
         &previous.identity,
         &current.identity,
     );
-    compare("EVIDENCE", &previous.evidence, &current.evidence);
+    compare(
+        crate::bpf_maps::counters::evidence::LABEL,
+        &previous.evidence,
+        &current.evidence,
+    );
     compare(
         "OWNER_CTL(admission_failures,reclamation_failures)",
         &previous.owner_failures,

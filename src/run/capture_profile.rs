@@ -904,7 +904,7 @@ pub(super) fn capture_profile(
                         )?;
                         note_post_q_record(
                             &mut consumers.stop_quiescence.post_q_events,
-                            "EVENTS",
+                            crate::bpf_maps::rings::events::LABEL,
                             post_q_record,
                         );
                         // End-of-run reap: transfer+retire until nothing

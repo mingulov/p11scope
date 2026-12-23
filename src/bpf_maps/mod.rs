@@ -20,5 +20,27 @@ pub(crate) mod rings;
 pub(crate) mod scope_bitmap;
 pub(crate) mod scope_filter;
 
+use anyhow::{Context as _, Result};
+use aya::Ebpf;
+use aya::maps::{Array, Map};
+
+/// Any map, read only, for the steps that validate maps from a table of
+/// names. Nothing written through this: it lends no writable handle.
+pub(crate) fn for_table_read<'a>(ebpf: &'a Ebpf, name: &str) -> Option<&'a Map> {
+    ebpf.map(name)
+}
+
+/// Cell 0 of one `Array` control map, when the loaded object carries it.
+pub(crate) fn report_cell_of<T: aya::Pod>(map: Option<&Map>, name: &str) -> Result<Option<T>> {
+    let Some(map) = map else {
+        return Ok(None);
+    };
+    let cell: Array<_, T> = Array::try_from(map).with_context(|| format!("{name} control map"))?;
+    Ok(Some(
+        cell.get(&0, 0)
+            .with_context(|| format!("{name} control cell"))?,
+    ))
+}
+
 #[cfg(test)]
 mod tests;

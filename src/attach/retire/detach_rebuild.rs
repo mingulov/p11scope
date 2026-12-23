@@ -117,9 +117,7 @@ impl Session {
         // below; their links still detach with the group.
         let mut switch_refused: Vec<(u32, String)> = Vec::new();
         {
-            let gate: Option<Array<_, u32>> =
-                crate::bpf_maps::count_only::switches::map(&self.ebpf)
-                    .and_then(|map| Array::try_from(map).ok());
+            let gate = crate::bpf_maps::count_only::switches::gate(&self.ebpf);
             if let Some(gate) = gate {
                 for target in &survivors {
                     if target.slot.descriptor_index == 0 {

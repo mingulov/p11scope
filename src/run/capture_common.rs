@@ -301,7 +301,7 @@ pub(super) fn terminal_discovery_outcome(
     };
     note_post_q_record(
         &mut consumers.stop_quiescence.post_q_discovery,
-        "DISCOVERY",
+        crate::bpf_maps::rings::discovery::LABEL,
         post_q_discovery,
     );
     consumers

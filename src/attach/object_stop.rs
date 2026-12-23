@@ -15,7 +15,12 @@ use aya::maps::{HashMap, Map, MapType};
 /// against its own (flag-dependent) capacity. The scrub below consumes
 /// this table; the default suite pins it exactly.
 pub(super) const STOP_SCRUB_TABLE: [(&str, usize, bool, bool); 2] = [
-    ("OBJECT_START", 432, false, false),
+    (
+        crate::bpf_maps::call_starts::object_start::LABEL,
+        432,
+        false,
+        false,
+    ),
     ("EVIDENCE_START", 32, true, true),
 ];
 
@@ -26,7 +31,9 @@ pub(super) fn scrub_after_quiescence(ebpf: &mut Ebpf, gate: &StopGate) -> Result
     let start_max = match crate::bpf_maps::call_starts::start::map(ebpf)
         .context("START map for object scrub")?
     {
-        Map::HashMap(data) => read_map_metadata("START", data)?.max_entries,
+        Map::HashMap(data) => {
+            read_map_metadata(crate::bpf_maps::call_starts::start::LABEL, data)?.max_entries
+        }
         _ => bail!("unexpected START map variant for object scrub"),
     };
     let journal = ebpf.map("JOURNAL_START").is_some();
@@ -35,9 +42,18 @@ pub(super) fn scrub_after_quiescence(ebpf: &mut Ebpf, gate: &StopGate) -> Result
         if journal_only && !journal {
             continue;
         }
-        let map = ebpf
-            .map_mut(name)
-            .with_context(|| format!("{name} map for stop scrub"))?;
+        // The call map with an owner empties through it.
+        if name == crate::bpf_maps::call_starts::object_start::LABEL {
+            cleared += crate::bpf_maps::call_starts::object_start::clear_open_calls(
+                ebpf, gate, start_max,
+            )?;
+            continue;
+        }
+        let map = match name {
+            "EVIDENCE_START" => ebpf.map_mut("EVIDENCE_START"),
+            _ => bail!("no stop scrub for {name}"),
+        };
+        let map = map.with_context(|| format!("{name} map for stop scrub"))?;
         let max_entries = if own_max {
             match &*map {
                 Map::HashMap(data) => read_map_metadata(name, data)?.max_entries,
@@ -47,7 +63,6 @@ pub(super) fn scrub_after_quiescence(ebpf: &mut Ebpf, gate: &StopGate) -> Result
             start_max
         };
         cleared += match width {
-            432 => scrub_named_map_after_quiescence::<432>(map, gate, max_entries, name)?,
             32 => scrub_named_map_after_quiescence::<32>(map, gate, max_entries, name)?,
             _ => bail!("unknown stop-scrub width for {name}"),
         };
@@ -55,7 +70,7 @@ pub(super) fn scrub_after_quiescence(ebpf: &mut Ebpf, gate: &StopGate) -> Result
     Ok(cleared)
 }
 
-fn scrub_named_map_after_quiescence<const N: usize>(
+pub(crate) fn scrub_named_map_after_quiescence<const N: usize>(
     map: &mut Map,
     gate: &StopGate,
     max_entries: u32,

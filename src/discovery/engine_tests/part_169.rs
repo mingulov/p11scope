@@ -159,6 +159,64 @@ fn a_look_during_a_hook_retirement_stays_owed() {
     }
 }
 
+/// A look that takes hooks off starts a retirement itself. It is still owed
+/// then, but it reports the change: the run loop follows the plan by that.
+#[test]
+fn a_look_that_starts_a_hook_retirement_reports_the_change() {
+    let (mut fixture, mut engine, mut session, key) = loader_arm_catchup_route();
+    let replacement = fixture.replace_mapped_provider();
+    engine.inputs.module_hints.push(replacement);
+    session.global_retirement = Some(std::cell::RefCell::new(
+        crate::attach::RetirementFixture::new(
+            &engine.publish.plan.slots,
+            &engine.publish.pinned,
+            Box::new(|owned, _| {
+                drop(owned);
+                Ok(())
+            }),
+        ),
+    ));
+    let hooked = engine.publish.plan.active_slot_count();
+    let outcome = service_arm_catchup_only(&mut engine, &mut session, true, false);
+    assert!(engine.retire.barrier_pending());
+    assert!(engine.publish.plan.active_slot_count() < hooked);
+    assert!(outcome.changed());
+    assert!(engine.loader.pending_loader_arm_scans.contains(&key));
+}
+
+/// A loader hook that meets a hook retirement is asked for again, at the start
+/// and later.
+#[test]
+fn an_arm_during_a_hook_retirement_is_made_afterwards() {
+    for at_the_start in [false, true] {
+        let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+        let (view, pid) = (engine.view_table.views[0].id(), child.pid());
+        let mut arm = |engine: &mut Engine| {
+            let mut session = ScriptedSession::default();
+            let mut pending = PendingViewRetirements::new();
+            if at_the_start {
+                let (fatal, _) =
+                    engine.arm_initial_views(&mut session, &mut true, &mut pending, &|| false);
+                assert!(fatal.is_none());
+            } else {
+                engine
+                    .arm_loader_or_partial(0, &mut session, &mut true, &mut pending)
+                    .unwrap();
+            }
+        };
+        engine.retire.begin_barrier(RetirementTicket::detached_for_test());
+        arm(&mut engine);
+        assert!(engine.loader_registry.ids_for_view(view).is_empty());
+        let request = engine.refresh_queue.get(&pid);
+        assert!(request.is_some_and(|request| request.deferred_rearm == Some(view)));
+
+        engine.retire.pending_global_retirement = None;
+        arm(&mut engine);
+        assert!(!engine.loader_registry.ids_for_view(view).is_empty());
+        child.close();
+    }
+}
+
 /// A look that no allowance is large enough for ends with a row. It is not
 /// owed for ever.
 #[test]

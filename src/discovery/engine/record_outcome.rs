@@ -53,7 +53,10 @@ pub(super) enum DiscoveryRecordOutcome {
     /// The look after an arm was cut short from outside, by the capture's
     /// stop, a used-up allowance or a pending hook retirement. It is still
     /// owed.
-    LoaderScanCut,
+    LoaderScanCut {
+        /// Hooks were taken off meanwhile, so the plan is another one.
+        changed: bool,
+    },
 }
 
 impl DiscoveryRecordOutcome {
@@ -66,12 +69,11 @@ impl DiscoveryRecordOutcome {
 
     pub(super) fn changed(self) -> bool {
         match self {
-            Self::Applied { changed, .. } => changed,
+            Self::Applied { changed, .. } | Self::LoaderScanCut { changed } => changed,
             Self::Rejected(_)
             | Self::TerminalSelectionHandoff { .. }
             | Self::HandlesDeferred
-            | Self::LoaderScanDeferred
-            | Self::LoaderScanCut => false,
+            | Self::LoaderScanDeferred => false,
         }
     }
 

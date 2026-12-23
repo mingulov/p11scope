@@ -20,7 +20,7 @@ impl Engine {
             self.mark_partial(&skip.subject, &skip.reason);
         }
         if !given_up {
-            return DiscoveryRecordOutcome::LoaderScanCut;
+            return DiscoveryRecordOutcome::LoaderScanCut { changed: false };
         }
         self.mark_partial(LOOK_SUBJECT, LOOK_INCOMPLETE);
         DiscoveryRecordOutcome::applied(false, false)
@@ -827,7 +827,7 @@ impl Engine {
         }
         // Put off by a pending hook retirement: nothing was applied.
         if !record_path && outcome.disposition == ApplyDisposition::Deferred {
-            return Ok(DiscoveryRecordOutcome::LoaderScanCut);
+            return Ok(DiscoveryRecordOutcome::LoaderScanCut { changed });
         }
         Ok(DiscoveryRecordOutcome::applied(changed, required_complete))
     }

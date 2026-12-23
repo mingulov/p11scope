@@ -205,7 +205,7 @@ impl Engine {
             }
             // The allowance ended in this look, whatever it says of itself:
             // the next pass looks again, unless that happened too often.
-            let cut = matches!(looked, Ok(DiscoveryRecordOutcome::LoaderScanCut));
+            let cut = matches!(looked, Ok(DiscoveryRecordOutcome::LoaderScanCut { .. }));
             if !cut
                 && !matches!(looked, Err(LoaderStepError::Fatal(_)))
                 && self.budget.waits_for_next_pass()
@@ -263,8 +263,12 @@ impl Engine {
                 complete = false;
                 break;
             }
-            if matches!(outcome, DiscoveryRecordOutcome::LoaderScanCut) {
+            if let DiscoveryRecordOutcome::LoaderScanCut {
+                changed: cut_changed,
+            } = outcome
+            {
                 // Whatever cut it stops the rest as well.
+                changed |= cut_changed;
                 complete = false;
                 break;
             }

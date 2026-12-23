@@ -197,10 +197,12 @@ impl Engine {
             // denied this arm before any binding was attempted: the
             // refused apply committed nothing and disclosed nothing, so
             // a still-valid view retries next tick instead of filing an
-            // unbound gap for loads that were never refused. Loud
-            // denials keep today's record under their disclosed cause.
-            let silent_deny =
-                outcome.silent_proven_exit_abort || (outcome.accepted() && !outcome.detach_failed);
+            // unbound gap for loads that were never refused. The same when
+            // hooks were being retired. Loud denials keep today's record
+            // under their disclosed cause.
+            let silent_deny = outcome.silent_proven_exit_abort
+                || outcome.disposition == ApplyDisposition::Deferred
+                || (outcome.accepted() && !outcome.detach_failed);
             let still_valid = self
                 .view_table
                 .views()

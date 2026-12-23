@@ -716,6 +716,26 @@ fn refused_getter_scope(
     (engine, scope, view, pid)
 }
 
+/// A process without a provider is not to be armed, but a manifest names
+/// getters in its file. The report names them when the capture ends before
+/// they were looked up, and not once that is done.
+#[test]
+fn manifest_getters_still_put_off_at_the_end_of_a_capture_are_named() {
+    let sleeps = e06_spawn_sleeps(1);
+    let (mut engine, _scope, view, _) = refused_getter_scope(&sleeps);
+    assert!(engine.loader_arming_gated(view));
+    for settled in [true, false] {
+        if settled {
+            engine.getter.getter_sites_settled.insert(view);
+        } else {
+            engine.getter.getter_sites_settled.remove(&view);
+        }
+        engine.record_resume_arm(view);
+        engine.settle_frame_deferrals_at_capture_end();
+        assert_eq!(owed_arm_rows(&engine), usize::from(!settled));
+    }
+}
+
 /// Tick export loop twin of the stride retry: a refreshed view whose
 /// getter maps read is refused with additions open is requested by the
 /// attach itself (`AttachOpen`), so the request outlives the tick's

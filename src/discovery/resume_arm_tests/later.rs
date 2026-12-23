@@ -31,16 +31,6 @@ fn attach_test_context(engine: &mut Engine, view: ProcessViewId) {
         .expect("mark attached");
 }
 
-fn owed_arm_rows(engine: &Engine) -> usize {
-    engine
-        .publish
-        .counters
-        .object_skips
-        .iter()
-        .filter(|skip| skip.reason.contains("put off for a process"))
-        .count()
-}
-
 /// A process without a provider in a shared scope is never armed. A frame
 /// that ends before its turn leaves nothing owed, and the report no row.
 #[test]

@@ -39,6 +39,17 @@ fn retain_provider_module_for(view: ProcessViewId, engine: &mut Engine, path: &s
     });
 }
 
+/// Rows that name hooks which were still to be set at the end.
+fn owed_arm_rows(engine: &Engine) -> usize {
+    engine
+        .publish
+        .counters
+        .object_skips
+        .iter()
+        .filter(|skip| skip.reason.contains("put off for a process"))
+        .count()
+}
+
 fn serve_up_to(engine: &mut Engine, bound: usize) -> bool {
     let mut session = ScriptedSession::default();
     let mut additions = true;

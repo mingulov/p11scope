@@ -266,16 +266,16 @@ impl Engine {
         }
     }
 
-    /// Whether a queued view is to be armed and is not, or is armed and has
-    /// exports or manifest getters to hook. A run-tree member is armed without
-    /// a provider and then waits for nothing.
+    /// Whether hooks are still to be set for a queued view: its manifest
+    /// getters, which need no arm, or its arm, or the exports after it. A
+    /// run-tree member is armed without a provider and then waits for nothing.
     fn waits_for_hooks(&self, view: ProcessViewId) -> bool {
-        !self.loader_arming_gated(view)
-            && (!self.loader_view_has_live_context(view)
-                || self.publish.modules().iter().any(|module| {
-                    module.scanned.view == view && !module.scanned.exports.is_empty()
-                })
-                || (self.getter_manifest_active() && !self.getter.sites_settled(view)))
+        (self.getter_manifest_active() && !self.getter.sites_settled(view))
+            || (!self.loader_arming_gated(view)
+                && (!self.loader_view_has_live_context(view)
+                    || self.publish.modules().iter().any(|module| {
+                        module.scanned.view == view && !module.scanned.exports.is_empty()
+                    })))
     }
 
     /// Work the next pass serves with no refresh request behind it: a

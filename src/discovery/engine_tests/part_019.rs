@@ -602,6 +602,9 @@ fn engine_over_cgroup_naming(pids: &[u32]) -> (Engine, tempfile::TempDir) {
     std::fs::write(dir.path().join("cgroup.procs"), listing).expect("a cgroup.procs");
     let mut engine = Engine::empty();
     engine.inputs.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
+    // A busy machine can use the wall-time slice of a tick up before its first
+    // scan. A test of that slice sets its own.
+    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     (engine, dir)
 }
 

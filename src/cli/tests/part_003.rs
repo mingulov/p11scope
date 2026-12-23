@@ -122,6 +122,10 @@
         );
         assert!(TextVerbosity::resolve(true, true).is_err());
         assert_eq!(TextVerbosity::default(), TextVerbosity::Concise);
+        // Another test may have set the level that all tests share.
+        let _serial = TEXT_VERBOSITY_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         assert_eq!(text_verbosity(), TextVerbosity::Concise);
     }
 

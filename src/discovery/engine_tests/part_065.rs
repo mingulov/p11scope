@@ -266,7 +266,8 @@ fn byte_identical_distinct_entry_objects_conflict_and_attach_the_union() {
             unpinned: vec![],
             address: 0x7000,
             file_offset: Some(0),
-            live_return: false,
+            // A table no getter returned would only be a guess.
+            live_return: true,
             manifest_supported: false,
             extension_impossible: false,
         }],

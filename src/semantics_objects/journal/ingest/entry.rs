@@ -6,7 +6,7 @@ use super::*;
 
 impl JournalAdapter {
     pub(crate) fn consumed_frontier(&self) -> ConsumptionOrdinal {
-        ConsumptionOrdinal(self.stream.consumed_through)
+        ConsumptionOrdinal(self.stream.consumed_through())
     }
 
     /// Ingest one consumed record in delivery order, assigning it the next
@@ -19,7 +19,7 @@ impl JournalAdapter {
     pub(crate) fn ingest_any(&mut self, item: JournalIngestItem) -> JournalDisposition {
         // Direct fixtures/legacy consumers have no cursor-to-ordinal proof.
         // Never permit a later real cut to backfill that missing prefix.
-        self.stream.stream_broken = true;
+        self.stream.break_stream();
         self.ingest_any_from_raw(item, None, false)
     }
 
@@ -28,11 +28,7 @@ impl JournalAdapter {
     /// fenced loss (the caller raises `voided_through`), so no later
     /// birth answers for it as seen history.
     pub(in crate::semantics_objects::journal) fn note_disposed_without_sighting(&mut self) {
-        let Some(next) = self.stream.consumed_through.checked_add(1) else {
-            self.stream.invalidated = true;
-            return;
-        };
-        self.stream.consumed_through = next;
+        self.stream.advance();
     }
 
     /// Assign the next original consumed position and record its actual
@@ -43,11 +39,7 @@ impl JournalAdapter {
         item: &JournalIngestItem,
         proved_irrelevant: bool,
     ) -> Option<ConsumptionOrdinal> {
-        let Some(next) = self.stream.consumed_through.checked_add(1) else {
-            self.stream.invalidated = true;
-            return None;
-        };
-        self.stream.consumed_through = next;
+        let next = self.stream.advance()?;
         let ordinal = ConsumptionOrdinal(next);
         let mut sighted: [(u64, u64); 2] = [(0, 0); 2];
         let mut sighted_len = 0;
@@ -121,8 +113,8 @@ impl JournalAdapter {
         match item {
             JournalIngestItem::Journal(record) => {
                 if let JournalRecord::Begin(begin) = record
-                    && !self.stream.stopped
-                    && !self.stream.invalidated
+                    && !self.stream.is_stopped()
+                    && !self.stream.is_invalidated()
                 {
                     self.ingest_begin(next, begin, resource)
                 } else {
@@ -149,42 +141,16 @@ impl JournalAdapter {
         history: bool,
         ordinal: u64,
     ) -> bool {
-        if let Some(sighting) = self.domains.sightings.edit().get_mut(&image) {
-            sighting.first_seen = sighting.first_seen.min(ordinal);
-            if affecting {
-                sighting.first_affecting = Some(
-                    sighting
-                        .first_affecting
-                        .map_or(ordinal, |at| at.min(ordinal)),
-                );
-            }
-            if history {
-                sighting.first_history =
-                    Some(sighting.first_history.map_or(ordinal, |at| at.min(ordinal)));
-            }
-            return true;
-        }
-        if *self.taint.taint_overflow {
-            return false;
-        }
-        if self.domains.sightings.len() >= self.limits.image_sightings {
-            return false;
-        }
-        self.domains.sightings.edit().insert(
-            image,
-            ImageSighting {
-                first_seen: ordinal,
-                first_affecting: affecting.then_some(ordinal),
-                first_history: history.then_some(ordinal),
-            },
-        );
-        true
+        let saturated = **self.taint.overflow();
+        let limit = self.limits.image_sightings;
+        self.domains
+            .note_sighting(image, affecting, history, ordinal, saturated, limit)
     }
 
     /// The plan's ingest entry: one audited journal record to its finite
     /// disposition. Wire matching only; no model input.
     pub(crate) fn ingest(&mut self, record: AuditedJournalRecord) -> JournalDisposition {
-        if self.stream.stopped || self.stream.invalidated {
+        if self.stream.is_stopped() || self.stream.is_invalidated() {
             return JournalDisposition::Refused;
         }
         match record.record {

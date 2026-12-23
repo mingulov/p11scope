@@ -18,7 +18,7 @@ impl JournalAdapter {
         ) else {
             return None;
         };
-        let entry = self.staged.open.get(&resource.invocation())?;
+        let entry = self.staged.open().get(&resource.invocation())?;
         let end = entry.end?;
         (origin.position() == admitted.h0_ordinal()
             && entry.collected_origin == Some(origin)
@@ -39,8 +39,7 @@ impl JournalAdapter {
             && entry.corroborated_return.is_none()
             && self
                 .session
-                .resource_producers
-                .as_ref()
+                .producers()
                 .is_some_and(|producers| resource.matches_producers(producers)))
         .then_some(entry)
     }
@@ -64,7 +63,7 @@ impl JournalAdapter {
         ) else {
             return None;
         };
-        let entry = self.staged.open.get(&resource.invocation())?;
+        let entry = self.staged.open().get(&resource.invocation())?;
         if entry.end.is_some() {
             return None;
         }
@@ -83,8 +82,7 @@ impl JournalAdapter {
             && entry.abandon.is_none()
             && self
                 .session
-                .resource_producers
-                .as_ref()
+                .producers()
                 .is_some_and(|producers| resource.matches_producers(producers)))
         .then_some(entry)
     }
@@ -129,16 +127,15 @@ impl JournalAdapter {
         if origin.position() != admitted.h0_ordinal()
             || !self
                 .session
-                .resource_producers
-                .as_ref()
+                .producers()
                 .is_some_and(|producers| resource.matches_producers(producers))
         {
             return PlainS1Cause::Unclaimable;
         }
-        if self.staged.open.contains_key(&resource.invocation()) {
+        if self.staged.open().contains_key(&resource.invocation()) {
             return PlainS1Cause::Unclaimable;
         }
-        if self.voids.void_wiped.contains_key(&resource.invocation()) {
+        if self.voids.wiped().contains_key(&resource.invocation()) {
             PlainS1Cause::Voided
         } else {
             PlainS1Cause::Unretained
@@ -174,14 +171,13 @@ impl JournalAdapter {
         };
         if !self
             .session
-            .resource_producers
-            .as_ref()
+            .producers()
             .is_some_and(|producers| resource.matches_producers(producers))
         {
             return false;
         }
         let native = resource.invocation();
-        let Some(entry) = self.staged.open.get(&native) else {
+        let Some(entry) = self.staged.open().get(&native) else {
             return false;
         };
         if entry.function != fingerprint.function || !disposes_unclaimable_original(entry.function)
@@ -223,8 +219,11 @@ impl JournalAdapter {
         if missing_terminal {
             self.note_derived_absence(entry.image, native, entry.function);
         }
-        let entry = self.take_open(native).expect("checked retained original");
-        self.retained_member_dec(
+        let entry = self
+            .staged
+            .take_open(native)
+            .expect("checked retained original");
+        self.staged.retained_member_dec(
             identity_of_begin(&entry.begin),
             RetainedMember::Open(native),
         );
@@ -262,20 +261,14 @@ impl JournalAdapter {
         let end = entry.end?;
         let origin = entry.collected_origin?;
         if entry.image != (key.cookie, key.exec)
-            || self
-                .session
-                .resource_producers
-                .as_ref()?
-                .native_domain()
-                .journal_tag()
-                != key.domain_tag
+            || self.session.producers()?.native_domain().journal_tag() != key.domain_tag
         {
             return None;
         }
         let shape = shape_of_entry(entry);
         let mut originals = self
             .claim_store
-            .claims
+            .claims()
             .get(&shape.identity)
             .into_iter()
             .flat_map(|claimants| {
@@ -346,13 +339,7 @@ impl JournalAdapter {
         let resource = admitted
             .joint_resource_origin()
             .expect("checked original END");
-        let mut entry = self
-            .staged
-            .open
-            .get_mut(&resource.invocation())
-            .expect("checked physical original");
-        entry.s1only_subject = Some(key);
-        self.staged.s1only_open.insert(resource.invocation());
+        self.staged.mark_s1only(resource.invocation(), key);
         Ok(())
     }
 
@@ -396,26 +383,30 @@ impl JournalAdapter {
         // Identity, not enrichment, decides "the same invocation" here:
         // any same-identity BEGIN, refused BEGIN or claim refuses.
         let identity = fingerprint.identity();
-        if self.staged.open.contains_key(&resource.invocation())
-            || self.staged.open.values().any(|entry| {
+        if self.staged.open().contains_key(&resource.invocation())
+            || self.staged.open().values().any(|entry| {
                 entry.collected_origin == Some(origin)
                     || identity_of_begin(&entry.begin) == identity
             })
             || self
                 .staged
-                .refused
+                .refused()
                 .iter()
                 .any(|entry| entry.identity() == identity)
-            || self.claim_store.claims.iter().any(|(claimed, claimants)| {
-                claimants.iter().any(|(key, claims)| {
-                    !claims.is_empty()
-                        && (*claimed == identity
-                            || (key.domain_tag == native.journal_tag()
-                                && claims
-                                    .iter()
-                                    .any(|claim| claim.admission == admitted.h0_ordinal())))
+            || self
+                .claim_store
+                .claims()
+                .iter()
+                .any(|(claimed, claimants)| {
+                    claimants.iter().any(|(key, claims)| {
+                        !claims.is_empty()
+                            && (*claimed == identity
+                                || (key.domain_tag == native.journal_tag()
+                                    && claims
+                                        .iter()
+                                        .any(|claim| claim.admission == admitted.h0_ordinal())))
+                    })
                 })
-            })
         {
             return false;
         }

@@ -80,6 +80,7 @@ fn object_journal_uses_quorum_mint_has_no_history_scan() {
         ".values()",
         ".keys()",
         "image_keys.get",
+        "image_keys().get",
         "claims.values",
         "claims.edit",
         "while ",

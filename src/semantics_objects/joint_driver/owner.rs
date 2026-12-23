@@ -126,9 +126,9 @@ impl JointCaptureOwner {
     /// pending scoped break. Publication into `pending_void` waits
     /// for `poll_void_cleanup` to complete, as does collection.
     pub(crate) fn start_void_ingest_break(&mut self) -> Result<bool, RawQuantumRefusal> {
-        if self.adapter.stream.invalidated
-            || self.adapter.stream.stopped
-            || self.adapter.stream.consumed_through == u64::MAX
+        if self.adapter.stream.is_invalidated()
+            || self.adapter.stream.is_stopped()
+            || self.adapter.stream.consumed_through() == u64::MAX
         {
             return Ok(false);
         }
@@ -140,8 +140,8 @@ impl JointCaptureOwner {
         // always completes first), so the abort only defends
         // non-machine callers; the bounded test seam carries the
         // lane's lease-resizing takeover instead.
-        if self.adapter.stream.stream_broken {
-            self.adapter.voids.scoped_recovery = None;
+        if self.adapter.stream.is_broken() {
+            self.adapter.voids.abort_recovery();
             let bytes = super::super::joint_audit::raw_disposition_storage_bound(
                 &self.adapter,
                 &self.model,
@@ -160,7 +160,9 @@ impl JointCaptureOwner {
                 .void_ingest_break_start(&mut self.model, INGEST_BREAK_VOID_GAP);
             // The stream watermark breaks absence/attach chains
             // stream-wide; scoped voids must not set it.
-            self.adapter.audit.last_audit_failure = Some(self.adapter.stream.consumed_through);
+            self.adapter
+                .audit
+                .note_failure(self.adapter.stream.consumed_through());
             self.last_void_scope = Some(JointVoidScope::Stream);
             self.void_cleanup = Some(PendingVoid {
                 failure,
@@ -177,7 +179,7 @@ impl JointCaptureOwner {
         // refused preflight keeps the scope for retry instead of
         // dropping it, and neither break runs twice. Slices run in
         // `poll_void_cleanup`; the scope records at completion.
-        if self.adapter.voids.scoped_recovery.is_some() {
+        if self.adapter.voids.recovering() {
             return Ok(true);
         }
         if !self.adapter.scoped_break_pending() {
@@ -200,11 +202,11 @@ impl JointCaptureOwner {
             drop(lease);
             return Ok(false);
         };
-        let upper = self.adapter.stream.consumed_through;
+        let upper = self.adapter.stream.consumed_through();
         let recovery = self
             .adapter
             .begin_scoped_recovery(break_scope, upper, bytes, lease);
-        self.adapter.voids.scoped_recovery = Some(recovery);
+        self.adapter.voids.stand_recovery(recovery);
         Ok(true)
     }
 
@@ -213,13 +215,12 @@ impl JointCaptureOwner {
     /// slices. Returns whether the void completed (and published)
     /// and the units spent.
     pub(crate) fn poll_void_cleanup(&mut self, units: usize) -> (bool, usize) {
-        if self.adapter.voids.scoped_recovery.is_some() {
+        if self.adapter.voids.recovering() {
             let mut budget = units;
             let mut recovery = self
                 .adapter
                 .voids
-                .scoped_recovery
-                .take()
+                .take_recovery()
                 .expect("a scoped recovery stands while polled");
             let done = loop {
                 if budget == 0 {
@@ -232,7 +233,7 @@ impl JointCaptureOwner {
             };
             let spent = units - budget;
             if !done {
-                self.adapter.voids.scoped_recovery = Some(recovery);
+                self.adapter.voids.stand_recovery(recovery);
                 return (false, spent);
             }
             self.finish_scoped_recovery(recovery);
@@ -250,7 +251,7 @@ impl JointCaptureOwner {
 
     /// Whether a started void still owns sweep or recovery work.
     pub(crate) fn void_cleanup_pending(&self) -> bool {
-        self.void_cleanup.is_some() || self.adapter.voids.scoped_recovery.is_some()
+        self.void_cleanup.is_some() || self.adapter.voids.recovering()
     }
 
     /// Whether a sliced scoped recovery stands: its Voiding visits
@@ -258,7 +259,7 @@ impl JointCaptureOwner {
     /// behind it sees the honest remainder), while stream sweeps
     /// keep the coarse visit credit.
     pub(crate) fn scoped_recovery_pending(&self) -> bool {
-        self.adapter.voids.scoped_recovery.is_some()
+        self.adapter.voids.recovering()
     }
 
     /// Publish a completed void cleanup into `pending_void`, merging
@@ -291,7 +292,9 @@ impl JointCaptureOwner {
             };
             // The stream watermark breaks absence/attach chains
             // stream-wide; scoped voids must not set it.
-            self.adapter.audit.last_audit_failure = Some(self.adapter.stream.consumed_through);
+            self.adapter
+                .audit
+                .note_failure(self.adapter.stream.consumed_through());
             self.last_void_scope = Some(JointVoidScope::Stream);
             self.carry_pending_void(
                 failure,
@@ -307,7 +310,7 @@ impl JointCaptureOwner {
             .domains
             .iter()
             .filter_map(|key| {
-                self.adapter.domains.keys.get(key).map(|state| {
+                self.adapter.domains.key_states().get(key).map(|state| {
                     crate::semantics_objects::ObjectDomain::sealed(
                         &super::super::JournalDomainProof {
                             key: *key,
@@ -360,9 +363,9 @@ impl JointCaptureOwner {
                 return Ok(RecoveryProgress::Yielded);
             }
         }
-        if self.adapter.stream.invalidated
-            || self.adapter.stream.stopped
-            || self.adapter.stream.consumed_through == u64::MAX
+        if self.adapter.stream.is_invalidated()
+            || self.adapter.stream.is_stopped()
+            || self.adapter.stream.consumed_through() == u64::MAX
         {
             return Ok(RecoveryProgress::Done(false));
         }
@@ -375,9 +378,9 @@ impl JointCaptureOwner {
         // so resumption keys off the standing recovery, and the
         // invalidated short-circuit above plus the re-sync keep a
         // completed void from restarting.
-        if self.adapter.stream.stream_broken {
+        if self.adapter.stream.is_broken() {
             let resuming =
-                matches!(self.adapter.voids.scoped_recovery, Some(ref recovery) if recovery.stream);
+                matches!(self.adapter.voids.recovery(), Some(recovery) if recovery.stream);
             if !resuming {
                 // A model-domain retirement the aborted recovery left
                 // mid-rows still completes first (its refusal already
@@ -394,8 +397,7 @@ impl JointCaptureOwner {
                 let carried_len = self
                     .adapter
                     .voids
-                    .scoped_recovery
-                    .as_ref()
+                    .recovery()
                     .map_or(0, |aborted| aborted.effects.effects.len());
                 let carried_bytes = carried_len
                     .checked_mul(2)
@@ -409,37 +411,28 @@ impl JointCaptureOwner {
                 )
                 .and_then(|bytes| bytes.checked_add(carried_bytes))
                 .ok_or(RawQuantumRefusal::Capacity)?;
-                let held = self
-                    .adapter
-                    .voids
-                    .scoped_recovery
-                    .as_mut()
-                    .and_then(|aborted| aborted.lease.take());
+                let held = self.adapter.voids.take_recovery_lease();
                 let Some(reserver) = self.adapter.ledger.resource_reserver() else {
-                    if let Some(aborted) = self.adapter.voids.scoped_recovery.as_mut() {
-                        aborted.lease = held;
-                    }
+                    self.adapter.voids.return_recovery_lease(held);
                     return Err(RawQuantumRefusal::ForeignLedger);
                 };
                 let lease = match reserver.resize(held, bytes) {
                     Ok(lease) => lease,
                     Err((held, refusal)) => {
-                        if let Some(aborted) = self.adapter.voids.scoped_recovery.as_mut() {
-                            aborted.lease = held;
-                        }
+                        self.adapter.voids.return_recovery_lease(held);
                         return Err(RawQuantumRefusal::Resource(refusal));
                     }
                 };
-                let (standing, carried) = match self.adapter.voids.scoped_recovery.take() {
+                let (standing, carried) = match self.adapter.voids.take_recovery() {
                     Some(aborted) => (aborted.model_retire, aborted.effects),
                     None => (None, super::super::ObjectEffects::default()),
                 };
                 self.adapter.drop_scoped_break();
-                let upper = self.adapter.stream.consumed_through;
+                let upper = self.adapter.stream.consumed_through();
                 let mut recovery = self.adapter.begin_stream_recovery(upper, bytes, lease);
                 recovery.model_retire = standing;
                 recovery.effects = carried;
-                self.adapter.voids.scoped_recovery = Some(recovery);
+                self.adapter.voids.stand_recovery(recovery);
             }
         }
         // Resume a recovery in progress (scoped or stream), or start
@@ -447,7 +440,7 @@ impl JointCaptureOwner {
         // while prepaying: a refused preflight keeps the scope for
         // retry instead of dropping it, and neither break runs
         // twice.
-        let mut recovery = match self.adapter.voids.scoped_recovery.take() {
+        let mut recovery = match self.adapter.voids.take_recovery() {
             Some(recovery) => recovery,
             None => {
                 if !self.adapter.scoped_break_pending() {
@@ -481,7 +474,7 @@ impl JointCaptureOwner {
                     drop(lease);
                     return Ok(RecoveryProgress::Done(false));
                 };
-                let upper = self.adapter.stream.consumed_through;
+                let upper = self.adapter.stream.consumed_through();
                 self.adapter
                     .begin_scoped_recovery(break_scope, upper, bytes, lease)
             }
@@ -496,7 +489,7 @@ impl JointCaptureOwner {
         // domain its fence-all phase visited instead.
         loop {
             if *budget == 0 {
-                self.adapter.voids.scoped_recovery = Some(recovery);
+                self.adapter.voids.stand_recovery(recovery);
                 return Ok(RecoveryProgress::Yielded);
             }
             let (adapter, model) = self.parts();
@@ -517,7 +510,9 @@ impl JointCaptureOwner {
             };
             // The stream watermark breaks absence/attach chains
             // stream-wide; scoped voids must not set it.
-            self.adapter.audit.last_audit_failure = Some(self.adapter.stream.consumed_through);
+            self.adapter
+                .audit
+                .note_failure(self.adapter.stream.consumed_through());
             self.last_void_scope = Some(JointVoidScope::Stream);
             self.carry_pending_void(
                 failure,
@@ -533,7 +528,7 @@ impl JointCaptureOwner {
             .domains
             .iter()
             .filter_map(|key| {
-                self.adapter.domains.keys.get(key).map(|state| {
+                self.adapter.domains.key_states().get(key).map(|state| {
                     crate::semantics_objects::ObjectDomain::sealed(
                         &super::super::JournalDomainProof {
                             key: *key,
@@ -612,7 +607,7 @@ impl JointCaptureOwner {
         &mut self,
         members: &[(u32, u64, (u64, u64), u64)],
     ) {
-        if !self.adapter.stream.stopped {
+        if !self.adapter.stream.is_stopped() {
             self.adapter.break_scoped_for_watchdog(members);
         }
     }

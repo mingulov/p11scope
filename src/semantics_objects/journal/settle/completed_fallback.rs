@@ -46,13 +46,12 @@ impl JournalAdapter {
             || key.caller != target.caller().0
             || self
                 .domains
-                .keys
+                .key_states()
                 .get(&key)
                 .is_none_or(|state| state.era != proof.era)
             || self
                 .session
-                .resource_producers
-                .as_ref()
+                .producers()
                 .is_none_or(|own| own.native_domain().journal_tag() != key.domain_tag)
             || batch.audited().disposition() != SealFailureDisposition::Fallback
         {
@@ -75,10 +74,10 @@ impl JournalAdapter {
                     return Ok(FailureBatchProgress::Yielded);
                 }
                 let next = match batch.cursor.after {
-                    None => self.staged.open.first_key_value(),
+                    None => self.staged.open().first_key_value(),
                     Some(native) => self
                         .staged
-                        .open
+                        .open()
                         .range((
                             std::ops::Bound::Excluded(native),
                             std::ops::Bound::Unbounded,
@@ -216,9 +215,9 @@ impl JournalAdapter {
             for release in plan {
                 match release.kind {
                     PlannedStopReleaseKind::Stale => {
-                        if let Some(entry) = self.take_open(release.native) {
+                        if let Some(entry) = self.staged.take_open(release.native) {
                             let identity = identity_of_begin(&entry.begin);
-                            self.retained_member_dec(
+                            self.staged.retained_member_dec(
                                 identity,
                                 RetainedMember::Open(release.native),
                             );
@@ -231,8 +230,8 @@ impl JournalAdapter {
                         }
                     }
                     PlannedStopReleaseKind::Attributed => {
-                        if let Some(entry) = self.take_open(release.native) {
-                            self.retained_member_dec(
+                        if let Some(entry) = self.staged.take_open(release.native) {
+                            self.staged.retained_member_dec(
                                 identity_of_begin(&entry.begin),
                                 RetainedMember::Open(release.native),
                             );
@@ -242,8 +241,8 @@ impl JournalAdapter {
                         }
                     }
                     PlannedStopReleaseKind::Unattributed => {
-                        if let Some(entry) = self.take_open(release.native) {
-                            self.retained_member_dec(
+                        if let Some(entry) = self.staged.take_open(release.native) {
+                            self.staged.retained_member_dec(
                                 identity_of_begin(&entry.begin),
                                 RetainedMember::Open(release.native),
                             );
@@ -291,7 +290,7 @@ impl JournalAdapter {
                     // complete, so re-verify exactly or refuse.
                     let entry = self
                         .staged
-                        .open
+                        .open()
                         .get(&native)
                         .ok_or(RawQuantumRefusal::DispositionMismatch)?;
                     if self.completed_fallback_original(
@@ -310,7 +309,7 @@ impl JournalAdapter {
                     Some((Some(native), admission, HeadConsumeMode::Exact, None))
                 } else {
                     // Unmapped stop head: re-classify the current entry.
-                    match self.staged.open.get(&native) {
+                    match self.staged.open().get(&native) {
                         None => {
                             // Its open vanished before the walk (dropped
                             // pre-seal): dispose the counted difference.
@@ -397,9 +396,10 @@ impl JournalAdapter {
                 original.expect("preflight exact consumed head");
             match native {
                 Some(native) => {
-                    if let Some(entry) = self.take_open(native) {
+                    if let Some(entry) = self.staged.take_open(native) {
                         let found = identity_of_begin(&entry.begin);
-                        self.retained_member_dec(found, RetainedMember::Open(native));
+                        self.staged
+                            .retained_member_dec(found, RetainedMember::Open(native));
                         self.ledger.release_h8open(entry.begin_ordinal);
                         let drained = self.drain_my_claims(&found, key);
                         if mode == HeadConsumeMode::Exact {
@@ -488,14 +488,14 @@ impl JournalAdapter {
         // Production-dead (tests only): insurance bumps if a
         // caller ever arrives.
         #[cfg(test)]
-        self.note_births_visits(self.staged.open.len());
+        self.note_births_visits(self.staged.open().len());
         #[cfg(test)]
-        self.note_births_visits(self.staged.refused.len());
-        self.staged.open.values().all(|entry| {
+        self.note_births_visits(self.staged.refused().len());
+        self.staged.open().values().all(|entry| {
             entry.image != image
                 || entry.begin_ordinal > birth_cut
                 || !(self.converts_here(key, live, entry) || entry.converted_for == Some(key))
-        }) && self.staged.refused.iter().all(|refused| {
+        }) && self.staged.refused().iter().all(|refused| {
             refused.image != image
                 || refused.cut > birth_cut
                 || !self.refused_converts_here(key, live, refused)

@@ -148,7 +148,7 @@ fn scoped_preserve_never_reads_a_queued_claim_before_paying() {
             .or_default()
             .push_back(claim);
         adapter.claim_store.claim_counts += 1;
-        adapter.index_claim(key);
+        adapter.claim_store.index_claim(key);
     }
     harness.owner.adapter_mut().break_scoped_for_watchdog(&[(
         key.caller,

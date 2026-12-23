@@ -192,16 +192,16 @@ impl<'a> JournalLeaves<'a> {
         credit: &mut Credit<'_>,
     ) -> ClaimProbe {
         let keys = image
-            .and_then(|image| self.adapter.domains.image_keys.get(&image))
+            .and_then(|image| self.adapter.domains.image_keys().get(&image))
             .map_or(0, Vec::len);
         if deposit.named.is_some()
-            && (deposit.claims_seen != self.adapter.claim_store.claim_counts
+            && (deposit.claims_seen != self.adapter.claim_store.claim_count()
                 || deposit.keys_seen != keys)
         {
             // The claim set moved since this decision was priced.
             *deposit = ProbeDeposit::default();
         }
-        let claimants = self.adapter.claim_store.claims.get(&shape.identity);
+        let claimants = self.adapter.claim_store.claims().get(&shape.identity);
         let named = match deposit.named {
             Some(named) => named,
             None => {
@@ -213,7 +213,7 @@ impl<'a> JournalLeaves<'a> {
                     paid: 0,
                     named: Some(named),
                     total: None,
-                    claims_seen: self.adapter.claim_store.claim_counts,
+                    claims_seen: self.adapter.claim_store.claim_count(),
                     keys_seen: keys,
                 };
                 named
@@ -270,7 +270,7 @@ impl<'a> JournalLeaves<'a> {
     /// Count the identity's queued claims a paid decision reads (test
     /// instrumentation only: the probe already paid one unit per claim).
     fn visit_claims(&self, shape: &StagedShape) {
-        if let Some(claimants) = self.adapter.claim_store.claims.get(&shape.identity) {
+        if let Some(claimants) = self.adapter.claim_store.claims().get(&shape.identity) {
             for _ in claimants.values().flatten() {
                 self.visit();
             }
@@ -360,14 +360,14 @@ impl<'a> JournalLeaves<'a> {
         recovery: &ScopedRecovery,
         _paid: Paid,
     ) -> Option<(JournalNativeKey, Classified)> {
-        let (native, entry) = super::next_after(&self.adapter.staged.open, after)?;
+        let (native, entry) = super::next_after(self.adapter.staged.open(), after)?;
         self.visit();
         if recovery.stream {
             return Some((native, Classified::Wipe));
         }
         let barrier = entry.converted_ticket.is_none()
             && entry.begin_ordinal <= recovery.upper
-            && !self.adapter.domains.image_keys.contains_key(&entry.image);
+            && !self.adapter.domains.image_keys().contains_key(&entry.image);
         if barrier {
             return Some((native, Classified::Wipe));
         }
@@ -390,14 +390,18 @@ impl<'a> JournalLeaves<'a> {
         recovery: &ScopedRecovery,
         _paid: Paid,
     ) -> Option<(CallIdentity, Classified)> {
-        let refused = self.adapter.staged.refused.get(index)?;
+        let refused = self.adapter.staged.refused().get(index)?;
         self.visit();
         let identity = refused.identity();
         if recovery.stream {
             return Some((identity, Classified::Wipe));
         }
         let barrier = refused.cut <= recovery.upper
-            && !self.adapter.domains.image_keys.contains_key(&refused.image);
+            && !self
+                .adapter
+                .domains
+                .image_keys()
+                .contains_key(&refused.image);
         let class = if barrier {
             Classified::Wipe
         } else if recovery.scope.images.contains(&refused.image) {
@@ -410,7 +414,7 @@ impl<'a> JournalLeaves<'a> {
 
     /// The refused-begin count (O(1) metadata).
     pub(in crate::semantics_objects) fn refused_len(&self) -> usize {
-        self.adapter.staged.refused.len()
+        self.adapter.staged.refused().len()
     }
 
     // ---- Preservation --------------------------------------------------
@@ -421,7 +425,7 @@ impl<'a> JournalLeaves<'a> {
         native: JournalNativeKey,
         _paid: Paid,
     ) -> PreserveRead {
-        let Some(entry) = self.adapter.staged.open.get(&native) else {
+        let Some(entry) = self.adapter.staged.open().get(&native) else {
             return PreserveRead::Settled;
         };
         self.visit();
@@ -456,7 +460,7 @@ impl<'a> JournalLeaves<'a> {
         _paid: Paid,
     ) -> (bool, usize) {
         self.visit();
-        let listed = self.adapter.domains.image_keys.get(&image);
+        let listed = self.adapter.domains.image_keys().get(&image);
         (listed.is_some(), listed.map_or(0, Vec::len))
     }
 
@@ -468,7 +472,7 @@ impl<'a> JournalLeaves<'a> {
         _paid: Paid,
     ) -> Option<(JournalDomainKey, bool)> {
         self.visit();
-        let key = *self.adapter.domains.image_keys.get(&image)?.get(index)?;
+        let key = *self.adapter.domains.image_keys().get(&image)?.get(index)?;
         Some((key, self.adapter.key_is_live(key)))
     }
 
@@ -511,19 +515,8 @@ impl<'a> JournalLeaves<'a> {
     /// grounds it, for incarnation fencing.
     fn refuse_key(&mut self, key: JournalDomainKey, capable: bool) -> Option<DomainRetirement> {
         let lived = self.adapter.key_is_live(key);
-        let (era, registered) = {
-            let state = self
-                .adapter
-                .domains
-                .keys
-                .edit()
-                .get_mut(&key)
-                .expect("refused key");
-            state.refused = true;
-            (state.era, state.model_registered)
-        };
-        self.adapter.note_refused_mark(key, capable);
-        self.adapter.claim_store.claims_prune_dirty |= lived;
+        let (era, registered) = self.adapter.domains.refuse(key, capable);
+        self.adapter.claim_store.note_key_death(lived);
         registered.then(|| {
             DomainRetirement::abandon(ObjectDomain::sealed(&JournalDomainProof { key, era }))
         })
@@ -531,7 +524,7 @@ impl<'a> JournalLeaves<'a> {
 
     /// Whether taint-overflow key marks are still owed (O(1)).
     pub(in crate::semantics_objects) fn overflow_owed(&self) -> bool {
-        !self.adapter.taint.taint_overflow_pending.is_empty()
+        self.adapter.has_taint_overflow_pending()
     }
 
     /// One owed taint-overflow step (one unit): mark one key, or close
@@ -552,18 +545,14 @@ impl<'a> JournalLeaves<'a> {
         taint: &BTreeSet<(u64, u64)>,
         _paid: Paid,
     ) -> Option<JournalNativeKey> {
-        let (native, entry) = super::next_after(&self.adapter.staged.open, after)?;
+        let (native, entry) = super::next_after(self.adapter.staged.open(), after)?;
         self.visit();
         if taint.contains(&entry.image) {
             let (image, function, begin_ordinal) =
                 (entry.image, entry.function, entry.begin_ordinal);
             self.adapter.note_derived_absence(image, native, function);
             self.drop_open(native);
-            self.adapter
-                .voids
-                .void_wiped
-                .edit()
-                .insert(native, begin_ordinal);
+            self.adapter.voids.note_wiped(native, begin_ordinal);
         }
         Some(native)
     }
@@ -571,9 +560,9 @@ impl<'a> JournalLeaves<'a> {
     /// Remove one open entry, releasing its census membership and
     /// custody exactly once.
     fn drop_open(&mut self, native: JournalNativeKey) -> Option<super::OpenEntry> {
-        let removed = self.adapter.take_open(native)?;
+        let removed = self.adapter.staged.take_open(native)?;
         if removed.converted_ticket.is_none() {
-            self.adapter.retained_member_dec(
+            self.adapter.staged.retained_member_dec(
                 identity_of_begin(&removed.begin),
                 RetainedMember::Open(native),
             );
@@ -592,7 +581,7 @@ impl<'a> JournalLeaves<'a> {
         _paid: Paid,
     ) {
         self.visit();
-        let refused = self.adapter.staged.refused[read];
+        let refused = self.adapter.staged.refused()[read];
         let dropped = match rule {
             RefusedDrop::Images(images) => images.contains(&refused.image),
             RefusedDrop::Identities(identities) => identities.contains(&refused.identity()),
@@ -600,10 +589,10 @@ impl<'a> JournalLeaves<'a> {
             RefusedDrop::This(drop) => drop,
         };
         if dropped {
-            self.adapter.retained_refused_dec(&refused);
+            self.adapter.staged.retained_refused_dec(&refused);
         } else {
             if *write != read {
-                self.adapter.staged.refused.edit()[*write] = refused;
+                self.adapter.staged.shift_refused(*write, refused);
             }
             *write += 1;
         }
@@ -611,16 +600,14 @@ impl<'a> JournalLeaves<'a> {
 
     /// Drop the compacted tail (a bulk free).
     pub(in crate::semantics_objects) fn truncate_refused(&mut self, write: usize) {
-        self.adapter.staged.refused.edit().truncate(write);
+        self.adapter.staged.truncate_refused(write);
     }
 
     /// Drop every claim and the retained census (bulk frees, stream
     /// recoveries only).
     pub(in crate::semantics_objects) fn clear_claims_and_census(&mut self) {
-        self.adapter.claim_store.claims.edit().clear();
-        self.adapter.claim_store.claims_by_key.clear();
-        self.adapter.claim_store.claim_counts = 0;
-        self.adapter.staged.retained_counts.clear();
+        self.adapter.claim_store.clear();
+        self.adapter.staged.clear_census();
     }
 
     /// Fence one stuck domain key (one unit) at the recovery's upper,
@@ -632,15 +619,11 @@ impl<'a> JournalLeaves<'a> {
         _paid: Paid,
     ) -> Option<DomainRetirement> {
         self.visit();
-        let state = self.adapter.domains.keys.edit().get_mut(&key)?;
-        state.void_fence = state.void_fence.max(upper);
-        if !state.model_registered {
+        let (era, registered) = self.adapter.domains.fence_key(key, upper)?;
+        if !registered {
             return None;
         }
-        let domain = ObjectDomain::sealed(&JournalDomainProof {
-            key,
-            era: state.era,
-        });
+        let domain = ObjectDomain::sealed(&JournalDomainProof { key, era });
         Some(DomainRetirement::void(
             domain,
             RefCut::sealed(ConsumptionOrdinal(upper)),
@@ -658,34 +641,26 @@ impl<'a> JournalLeaves<'a> {
         upper: u64,
         _paid: Paid,
     ) -> Option<FenceAllVisit> {
-        let key = super::next_after(&self.adapter.domains.keys, after).map(|(key, _)| key)?;
+        let key =
+            super::next_after(self.adapter.domains.key_states(), after).map(|(key, _)| key)?;
         self.visit();
         if mode == RecoveryMode::RefuseAll {
             let lived = self.adapter.key_is_live(key);
-            let state = self
-                .adapter
-                .domains
-                .keys
-                .edit()
-                .get_mut(&key)
-                .expect("refused key");
-            state.bootstraps.clear();
-            let scope = JournalDomainProof {
-                key,
-                era: state.era,
-            }
-            .domain();
+            let state = self.adapter.domains.drop_pins(key).expect("refused key");
+            let (era, refused) = (state.era, state.refused);
+            let registered = state.model_registered;
+            let scope = JournalDomainProof { key, era }.domain();
             let mut retire = None;
-            if !state.refused {
-                state.refused = true;
-                if state.model_registered {
+            if !refused {
+                self.adapter.domains.refuse(key, true);
+                if registered {
                     retire = Some(DomainRetirement::abandon(scope));
                 }
-                self.adapter.claim_store.claims_prune_dirty |= lived;
+                self.adapter.claim_store.note_key_death(lived);
             }
             // Unlocalized disposal evidences stream corruption:
             // unknown effects from live frames never mint past it.
-            self.adapter.note_refused_mark(key, true);
+            self.adapter.domains.note_refused_mark(key, true);
             return Some(FenceAllVisit {
                 key,
                 scope,
@@ -693,23 +668,18 @@ impl<'a> JournalLeaves<'a> {
                 count_unregistered: false,
             });
         }
-        let state = self
+        let (era, registered) = self
             .adapter
             .domains
-            .keys
-            .edit()
-            .get_mut(&key)
+            .fence_key(key, upper)
             .expect("fenced key");
-        state.void_fence = state.void_fence.max(upper);
-        let pending_unregistered = state.bootstraps.is_empty() && !state.model_registered;
-        state.bootstraps.clear();
-        let scope = JournalDomainProof {
-            key,
-            era: state.era,
-        }
-        .domain();
-        let retire = state
-            .model_registered
+        let pending_unregistered = self.adapter.domains.key_states()[&key]
+            .bootstraps
+            .is_empty()
+            && !registered;
+        self.adapter.domains.drop_pins(key);
+        let scope = JournalDomainProof { key, era }.domain();
+        let retire = registered
             .then(|| DomainRetirement::void(scope, RefCut::sealed(ConsumptionOrdinal(upper))));
         Some(FenceAllVisit {
             key,

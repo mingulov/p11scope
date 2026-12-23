@@ -456,7 +456,7 @@ fn object_journal_predecessor_retire_without_open_entry_reports_nothing_retained
         })
         .expect("post-void staged call");
     let creation = scene.fixture.admit_original_event("C_CreateObject", event);
-    scene.adapter.take_open(native).expect("open entry taken");
+    scene.adapter.staged.take_open(native).expect("open entry taken");
     assert_eq!(
         scene.adapter.retire_predecessor_original(&creation, &used),
         PredecessorRetireOutcome::NothingRetained,

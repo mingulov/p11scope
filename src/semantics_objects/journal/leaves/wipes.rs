@@ -13,7 +13,7 @@ impl<'a> JournalLeaves<'a> {
         native: JournalNativeKey,
         _paid: Paid,
     ) -> WipeOpen {
-        let Some(entry) = self.adapter.staged.open.get(&native) else {
+        let Some(entry) = self.adapter.staged.open().get(&native) else {
             return WipeOpen::Done;
         };
         self.visit();
@@ -61,11 +61,7 @@ impl<'a> JournalLeaves<'a> {
             self.adapter
                 .note_derived_absence(entry.image, native, entry.function);
         }
-        self.adapter
-            .voids
-            .void_wiped
-            .edit()
-            .insert(native, entry.begin_ordinal);
+        self.adapter.voids.note_wiped(native, entry.begin_ordinal);
     }
 
     // ---- Stop and scope ------------------------------------------------
@@ -77,7 +73,7 @@ impl<'a> JournalLeaves<'a> {
         after: Option<JournalNativeKey>,
         _paid: Paid,
     ) -> Option<(JournalNativeKey, Option<JournalDomainKey>)> {
-        let (native, entry) = super::super::next_after(&self.adapter.staged.open, after)?;
+        let (native, entry) = super::super::next_after(self.adapter.staged.open(), after)?;
         self.visit();
         Some((native, entry.converted_for))
     }
@@ -88,7 +84,7 @@ impl<'a> JournalLeaves<'a> {
         index: usize,
         _paid: Paid,
     ) -> Option<((u64, u64), StagedShape)> {
-        let refused = self.adapter.staged.refused.get(index)?;
+        let refused = self.adapter.staged.refused().get(index)?;
         self.visit();
         Some((refused.image, refused.shape()))
     }
@@ -100,7 +96,7 @@ impl<'a> JournalLeaves<'a> {
         after: Option<JournalDomainKey>,
         _paid: Paid,
     ) -> Option<(JournalDomainKey, ObjectDomain)> {
-        let (key, state) = super::super::next_after(&self.adapter.domains.keys, after)?;
+        let (key, state) = super::super::next_after(self.adapter.domains.key_states(), after)?;
         self.visit();
         Some((
             key,
@@ -121,27 +117,18 @@ impl<'a> JournalLeaves<'a> {
         _paid: Paid,
     ) -> DomainRetirement {
         self.visit();
-        let era = self.adapter.domains.keys[&key].era;
+        let era = self.adapter.domains.key_states()[&key].era;
         let lived = self.adapter.key_is_live(key);
-        self.adapter
-            .domains
-            .keys
-            .edit()
-            .get_mut(&key)
-            .expect("stopped key")
-            .refused = true;
-        self.adapter.note_refused_mark(key, false);
-        self.adapter.claim_store.claims_prune_dirty |= lived;
+        self.adapter.domains.refuse(key, false);
+        self.adapter.claim_store.note_key_death(lived);
         DomainRetirement::abandon(ObjectDomain::sealed(&JournalDomainProof { key, era }))
     }
 
     /// Drop staged custody whole (bulk frees; one unit, as before).
     pub(in crate::semantics_objects) fn stop_clear(&mut self, _paid: Paid) {
-        self.adapter.clear_open();
+        self.adapter.staged.clear_open();
         self.adapter.ledger.release_all_h8open();
-        self.adapter.staged.refused.edit().clear();
-        self.adapter.staged.retained_counts.clear();
-        self.adapter.staged.retained_census_drift = false;
+        self.adapter.staged.clear_refused();
     }
 
     /// Close one finished recovery (O(1) bookkeeping): a stream break
@@ -155,15 +142,14 @@ impl<'a> JournalLeaves<'a> {
     ) {
         match mode {
             RecoveryMode::Break => {
-                self.adapter.staged.retained_census_drift = false;
+                self.adapter.staged.forget_drift();
                 if stream {
-                    self.adapter.stream.invalidated = true;
-                    let fenced = (*self.adapter.stream.voided_through).max(upper);
-                    *self.adapter.stream.voided_through.edit() = fenced;
+                    self.adapter.stream.invalidate();
+                    self.adapter.stream.void_through(upper);
                 }
             }
             RecoveryMode::AuditVoid { .. } | RecoveryMode::RefuseAll => {
-                self.adapter.staged.retained_census_drift = false;
+                self.adapter.staged.forget_drift();
             }
             RecoveryMode::Stop
             | RecoveryMode::ScopeOnly
@@ -185,7 +171,7 @@ impl<'a> JournalLeaves<'a> {
         key: JournalDomainKey,
         _paid: Paid,
     ) -> Option<(JournalNativeKey, DoomOpen)> {
-        let (native, entry) = super::super::next_after(&self.adapter.staged.open, after)?;
+        let (native, entry) = super::super::next_after(self.adapter.staged.open(), after)?;
         self.visit();
         if entry.image != key.image() {
             return Some((native, DoomOpen::Skip));
@@ -211,12 +197,12 @@ impl<'a> JournalLeaves<'a> {
         _paid: Paid,
     ) -> Option<StagedShape> {
         self.visit();
-        let refused = self.adapter.staged.refused[read];
+        let refused = self.adapter.staged.refused()[read];
         if refused.image == key.image() {
             return Some(refused.shape());
         }
         if *write != read {
-            self.adapter.staged.refused.edit()[*write] = refused;
+            self.adapter.staged.shift_refused(*write, refused);
         }
         *write += 1;
         None
@@ -247,13 +233,13 @@ impl<'a> JournalLeaves<'a> {
         Option<ObjectDomain>,
         Option<DomainRetirement>,
     )> {
-        let key =
-            super::super::next_after(&self.adapter.domains.keys, after).map(|(key, _)| key)?;
+        let key = super::super::next_after(self.adapter.domains.key_states(), after)
+            .map(|(key, _)| key)?;
         self.visit();
         if !self.adapter.is_tainted(key.image()) {
             return Some((key, None, None));
         }
-        let state = &self.adapter.domains.keys[&key];
+        let state = &self.adapter.domains.key_states()[&key];
         let scope = JournalDomainProof {
             key,
             era: state.era,
@@ -274,7 +260,7 @@ impl<'a> JournalLeaves<'a> {
         after: Option<JournalNativeKey>,
         _paid: Paid,
     ) -> Option<JournalNativeKey> {
-        let (native, entry) = super::super::next_after(&self.adapter.staged.open, after)?;
+        let (native, entry) = super::super::next_after(self.adapter.staged.open(), after)?;
         self.visit();
         if self.adapter.is_tainted(entry.image) {
             self.drop_open(native);
@@ -292,8 +278,8 @@ impl<'a> JournalLeaves<'a> {
         credit: &mut Credit<'_>,
     ) -> ClaimsStep {
         let Some(identity) = current else {
-            let Some(identity) =
-                super::super::next_after(&self.adapter.claim_store.claims, after).map(|(id, _)| id)
+            let Some(identity) = super::super::next_after(self.adapter.claim_store.claims(), after)
+                .map(|(id, _)| id)
             else {
                 return ClaimsStep::Done;
             };
@@ -310,28 +296,22 @@ impl<'a> JournalLeaves<'a> {
         let first = self
             .adapter
             .claim_store
-            .claims
+            .claims()
             .get(&identity)
             .and_then(|claimants| claimants.keys().next().copied());
         let Some(claimant) = first else {
             // Every queue dropped: the emptied identity leaves (O(1)).
-            self.adapter.claim_store.claims.edit().remove(&identity);
+            self.adapter.claim_store.drop_identity(&identity);
             return ClaimsStep::Visited(identity);
         };
         let Some(_unit) = credit.pay() else {
             return ClaimsStep::Yield;
         };
         self.visit();
-        let queue = self
-            .adapter
+        self.adapter
             .claim_store
-            .claims
-            .edit()
-            .get_mut(&identity)
-            .and_then(|claimants| claimants.remove(&claimant))
+            .drop_claimant(&identity, claimant)
             .expect("visited claimant");
-        self.adapter.claim_store.claim_counts -= queue.len();
-        self.adapter.unindex_claims(claimant, queue.len());
         ClaimsStep::Removed
     }
 
@@ -345,18 +325,18 @@ impl<'a> JournalLeaves<'a> {
         after: Option<JournalNativeKey>,
         _paid: Paid,
     ) -> Option<(JournalNativeKey, S1Subject)> {
-        let native = super::super::next_member_after(&self.adapter.staged.s1only_open, after)?;
+        let native = super::super::next_member_after(self.adapter.staged.s1only(), after)?;
         self.visit();
         let Some(key) = self
             .adapter
             .staged
-            .open
+            .open()
             .get(&native)
             .and_then(|entry| entry.s1only_subject)
         else {
             return Some((native, S1Subject::None));
         };
-        match self.adapter.domains.keys.get(&key) {
+        match self.adapter.domains.key_states().get(&key) {
             Some(state) => Some((
                 native,
                 S1Subject::Domain(
@@ -381,7 +361,7 @@ impl<'a> JournalLeaves<'a> {
         after: Option<JournalDomainKey>,
         _paid: Paid,
     ) -> Option<(JournalDomainKey, Option<ObjectDomain>)> {
-        let (key, state) = super::super::next_after(&self.adapter.domains.keys, after)?;
+        let (key, state) = super::super::next_after(self.adapter.domains.key_states(), after)?;
         self.visit();
         let domain = self.adapter.is_tainted(key.image()).then(|| {
             JournalDomainProof {
@@ -402,7 +382,7 @@ impl<'a> JournalLeaves<'a> {
         union: &[ObjectDomain],
         _paid: Paid,
     ) -> Option<(JournalDomainKey, Option<DomainRetirement>)> {
-        let (key, state) = super::super::next_after(&self.adapter.domains.keys, after)?;
+        let (key, state) = super::super::next_after(self.adapter.domains.key_states(), after)?;
         self.visit();
         let domain = JournalDomainProof {
             key,
@@ -429,18 +409,18 @@ impl<'a> JournalLeaves<'a> {
         after: Option<JournalNativeKey>,
         _paid: Paid,
     ) -> Option<(JournalNativeKey, Option<StagedShape>)> {
-        let native = super::super::next_member_after(&self.adapter.staged.s1only_open, after)?;
+        let native = super::super::next_member_after(self.adapter.staged.s1only(), after)?;
         self.visit();
         let shape = self
             .adapter
             .staged
-            .open
+            .open()
             .get(&native)
             .filter(|entry| {
                 entry.s1only_subject.is_some_and(|key| {
                     self.adapter
                         .domains
-                        .keys
+                        .key_states()
                         .get(&key)
                         .is_none_or(|state| state.refused)
                 })

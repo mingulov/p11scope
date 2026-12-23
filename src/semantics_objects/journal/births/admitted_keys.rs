@@ -52,24 +52,24 @@ impl JournalAdapter {
         let quarantined = self.quarantine_end_applies(admitted);
         let quarantine_mint = quarantined.is_some_and(|last| {
             key.incarnation == last.incarnation.saturating_add(1)
-                && !self.domains.keys.contains_key(&key)
+                && !self.domains.key_states().contains_key(&key)
         });
         let quarantine_matters = quarantine_mint
             && quarantined.is_some_and(|last| {
                 let dead_alone = self
                     .domains
-                    .keys
+                    .key_states()
                     .get(&last)
                     .is_some_and(|state| state.refused || state.tainted || state.era_ended)
                     && self.incarnation_mint_eligible(last);
                 !dead_alone
-                    || self.image_taint_blocks((key.cookie, key.exec), *self.stream.voided_through)
+                    || self.image_taint_blocks((key.cookie, key.exec), self.stream.voided_through())
             });
         if quarantine_mint
             && let Some(last) = quarantined
             && self
                 .domains
-                .keys
+                .key_states()
                 .get(&last)
                 .is_some_and(|state| !state.refused && !state.tainted && !state.era_ended)
         {
@@ -77,14 +77,8 @@ impl JournalAdapter {
             // like every other retirement (fix2 R2 — the flag's proof
             // is that a clean flag means nothing droppable).
             let lived = self.key_is_live(last);
-            self.domains
-                .keys
-                .edit()
-                .get_mut(&last)
-                .expect("quarantined key")
-                .era_ended = true;
-            self.note_ended_mark(last);
-            self.claim_store.claims_prune_dirty |= lived;
+            self.domains.end_era(last);
+            self.claim_store.note_key_death(lived);
         }
         if quarantine_mint {
             self.lift_quarantine_ended_taint((key.cookie, key.exec));
@@ -93,65 +87,40 @@ impl JournalAdapter {
         // fenced binding, or a fresh binding beside void-fenced live
         // registered siblings (the probe already refused unfenced
         // ones).
-        let fresh = !self.domains.keys.contains_key(&key);
+        let fresh = !self.domains.key_states().contains_key(&key);
         let minted_incarnation = fresh && key.incarnation > 0;
         let fenced_siblings = fresh
             && !minted_incarnation
             && self
                 .domains
-                .image_keys
+                .image_keys()
                 .get(&(key.cookie, key.exec))
                 .is_some_and(|siblings| {
                     siblings.iter().any(|sibling| {
                         *sibling != key
                             && self.key_is_live(*sibling)
-                            && self.domains.keys.get(sibling).is_some_and(|state| {
+                            && self.domains.key_states().get(sibling).is_some_and(|state| {
                                 state.model_registered
                                     && state.void_fence > 0
                                     && state.void_fence >= state.sealed_through
                             })
                     })
                 });
-        if let std::collections::btree_map::Entry::Vacant(vacant) =
-            self.domains.keys.edit().entry(key)
-        {
+        // Newborn keys start unfenced: the death rule mints only past a
+        // real void fence (one mint per void era per binding — the brake
+        // that stops doom/mint cycles), and quarantine-end scopes itself
+        // on the global fence plus current post-fence proof instead.
+        if self.domains.insert_key(key) {
             if minted_incarnation {
-                self.diagnosis.reentry_incarnations =
-                    self.diagnosis.reentry_incarnations.saturating_add(1);
+                self.diagnosis.note_incarnation();
                 if quarantine_matters {
-                    self.diagnosis.reentry_quarantine_ends =
-                        self.diagnosis.reentry_quarantine_ends.saturating_add(1);
+                    self.diagnosis.note_quarantine_end();
                 }
             } else if fenced_siblings {
-                self.diagnosis.reentry_sibling_binds =
-                    self.diagnosis.reentry_sibling_binds.saturating_add(1);
+                self.diagnosis.note_sibling_bind();
             }
-            // Newborn keys start unfenced: the death rule mints only
-            // past a real void fence (one mint per void era per
-            // binding — the brake that stops doom/mint cycles), and
-            // quarantine-end scopes itself on the global fence plus
-            // current post-fence proof instead.
-            vacant.insert(JournalDomainState::default());
-            self.domains
-                .image_keys
-                .edit()
-                .entry((key.cookie, key.exec))
-                .or_default()
-                .push(key);
-            let latest = self
-                .domains
-                .binding_latest
-                .entry(JournalDomainKey {
-                    incarnation: 0,
-                    ..key
-                })
-                .or_insert(key);
-            if key.incarnation >= latest.incarnation {
-                *latest = key;
-            }
-            self.note_binding_domain_tag(key);
         }
-        let era = self.domains.keys[&key].era;
+        let era = self.domains.key_states()[&key].era;
         Ok(JournalDomainProof { key, era })
     }
 
@@ -182,7 +151,7 @@ impl JournalAdapter {
         let (_, image, _, _) = admitted.journal_binding();
         self.image_taint_blocks(
             (image.task_cookie, image.exec_id),
-            *self.stream.voided_through,
+            self.stream.voided_through(),
         ) && self.retained_admission_entry(admitted).is_none()
     }
 
@@ -238,8 +207,12 @@ impl JournalAdapter {
         let identity = identity_of_begin(&entry.begin);
         self.consume_claim(&identity, proof.key)
             .expect("checked sole own claim");
-        let entry = self.take_open(native).expect("checked retained original");
-        self.retained_member_dec(identity, RetainedMember::Open(native));
+        let entry = self
+            .staged
+            .take_open(native)
+            .expect("checked retained original");
+        self.staged
+            .retained_member_dec(identity, RetainedMember::Open(native));
         self.ledger.release_h8open(entry.begin_ordinal);
         PredecessorRetireOutcome::Retired
     }
@@ -316,15 +289,18 @@ impl JournalAdapter {
         let Some(return_ns) = admitted.journal_return_ns() else {
             return false;
         };
-        if !Self::advance_physical_return_floor(
-            &mut self.thread_order.physical_return_floors,
-            identity.pid_tgid,
-            return_ns,
-        ) {
+        if !self
+            .thread_order
+            .advance_return(identity.pid_tgid, return_ns)
+        {
             return false;
         }
-        let entry = self.take_open(native).expect("checked retained original");
-        self.retained_member_dec(identity, RetainedMember::Open(native));
+        let entry = self
+            .staged
+            .take_open(native)
+            .expect("checked retained original");
+        self.staged
+            .retained_member_dec(identity, RetainedMember::Open(native));
         self.ledger.release_h8open(entry.begin_ordinal);
         if !end_present {
             // The delayed terminal is still arrievable: record its
@@ -364,7 +340,7 @@ impl JournalAdapter {
                 },
             )?;
         }
-        let era = self.domains.keys[&key].era;
+        let era = self.domains.key_states()[&key].era;
         Ok(JournalDomainProof { key, era })
     }
 }

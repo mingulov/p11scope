@@ -4,14 +4,191 @@
 
 use super::*;
 
+owned_state! {
+    /// Diagnostic-only counts. Never authority.
+    pub(in crate::semantics_objects::journal) struct Diagnosis {
+        /// Diagnostic-only break source counts (Task 0): breaks recorded
+        /// through the dispose arm vs the ingest arm. Saturating;
+        /// instrumentation only, never authority.
+        break_dispose: u64,
+        break_ingest: u64,
+        /// Diagnostic-only audit voids (Task 0): seals voided through
+        /// reject_audit. Saturating; instrumentation only.
+        void_audit: u64,
+        /// Diagnostic-only re-sync total (Task 0): linked-lane re-syncs
+        /// that fenced a void. Saturating; instrumentation only.
+        void_resync: u64,
+        /// Diagnostic-only below-fence seal endings (Task 0): seals refused
+        /// at the void-fence check. Saturating; instrumentation only.
+        seal_below_fence: u64,
+        /// Diagnostic-only audit-void split (scope round): the `void_audit`
+        /// total by voiding gap, with `fault_changed` split further by site
+        /// (chain check vs seal-time re-read). Saturating; instrumentation
+        /// only, never authority.
+        audit_fault_changed_chain: u64,
+        audit_fault_changed_reread: u64,
+        audit_h3_loss: u64,
+        audit_discarded: u64,
+        audit_malformed: u64,
+        audit_counter_unprovable: u64,
+        audit_fault_unreadable: u64,
+        audit_resource_unavailable: u64,
+        /// Diagnostic-only absorbed post-collection faults: `FaultChanged`
+        /// audits the seal absorbed instead of voiding, split by site (chain
+        /// check vs seal-time re-read) like the void split. Outside the void
+        /// sum (absorbs void nothing); saturating, instrumentation only.
+        audit_fault_absorbed_chain: u64,
+        audit_fault_absorbed_reread: u64,
+        /// Diagnostic-only voids that ended at least one Joint feed (scope
+        /// round): one per void however many feeds it ended. Saturating;
+        /// instrumentation only, never authority.
+        voids_ended_joint_feed: u64,
+        /// Diagnostic-only Joint re-entry counts: new keys bound past
+        /// void-fenced siblings, fresh incarnations minted for dead fenced
+        /// bindings, fenced taint quarantines lifted, and quarantines
+        /// ended on new object proof. Saturating; instrumentation only,
+        /// never authority.
+        reentry_sibling_binds: u64,
+        reentry_incarnations: u64,
+        reentry_taint_lifts: u64,
+        reentry_quarantine_ends: u64,
+        reentry_uses_quorums: u64,
+        /// Diagnostic-only seal bootstrap refusal arms: which
+        /// bootstrap check refused a seal, by arm. Saturating;
+        /// instrumentation only, never authority.
+        seal_bootstrap: SealBootstrapCounts,
+        /// Diagnostic-only per-stage seal gates: which gate refused,
+        /// waited or passed a seal. Saturating; instrumentation only,
+        /// never authority. Gauges in the stored copy are stale until
+        /// `seal_stage_diagnosis` overwrites them.
+        seal_stages: SealStageCounts,
+        contradictions: JournalContradictionDiagnosis,
+    }
+}
+
+impl Diagnosis {
+    /// A post-collection fault move the seal absorbed, by site.
+    pub(in crate::semantics_objects::journal) fn note_absorbed_fault(&mut self, chain: bool) {
+        if chain {
+            self.audit_fault_absorbed_chain = self.audit_fault_absorbed_chain.saturating_add(1);
+        } else {
+            self.audit_fault_absorbed_reread = self.audit_fault_absorbed_reread.saturating_add(1);
+        }
+    }
+
+    /// A seal the audit voided, split by gap; `chain` says where a fault move was seen.
+    pub(in crate::semantics_objects::journal) fn note_audit_void(
+        &mut self,
+        gap: JournalGap,
+        chain: bool,
+    ) {
+        self.void_audit = self.void_audit.saturating_add(1);
+        match gap {
+            JournalGap::FaultChanged if chain => {
+                self.audit_fault_changed_chain = self.audit_fault_changed_chain.saturating_add(1);
+            }
+            JournalGap::FaultChanged => {
+                self.audit_fault_changed_reread = self.audit_fault_changed_reread.saturating_add(1);
+            }
+            JournalGap::H3Loss => {
+                self.audit_h3_loss = self.audit_h3_loss.saturating_add(1);
+            }
+            JournalGap::Discarded => {
+                self.audit_discarded = self.audit_discarded.saturating_add(1);
+            }
+            JournalGap::Malformed => {
+                self.audit_malformed = self.audit_malformed.saturating_add(1);
+            }
+            JournalGap::CounterUnprovable => {
+                self.audit_counter_unprovable = self.audit_counter_unprovable.saturating_add(1);
+            }
+            JournalGap::FaultUnreadable => {
+                self.audit_fault_unreadable = self.audit_fault_unreadable.saturating_add(1);
+            }
+            JournalGap::ResourceUnavailable => {
+                self.audit_resource_unavailable = self.audit_resource_unavailable.saturating_add(1);
+            }
+            _ => {}
+        }
+    }
+
+    /// A linked-lane re-sync fenced one void.
+    pub(in crate::semantics_objects::journal) fn note_resync_void(&mut self) {
+        self.void_resync = self.void_resync.saturating_add(1);
+    }
+
+    /// A seal refused at the void fence.
+    pub(in crate::semantics_objects::journal) fn note_below_fence(&mut self) {
+        self.seal_below_fence = self.seal_below_fence.saturating_add(1);
+    }
+
+    /// A new key bound past void-fenced siblings.
+    pub(in crate::semantics_objects::journal) fn note_sibling_bind(&mut self) {
+        self.reentry_sibling_binds = self.reentry_sibling_binds.saturating_add(1);
+    }
+
+    /// A fresh incarnation of a dead fenced binding.
+    pub(in crate::semantics_objects::journal) fn note_incarnation(&mut self) {
+        self.reentry_incarnations = self.reentry_incarnations.saturating_add(1);
+    }
+
+    /// A quarantine ended on new object proof.
+    pub(in crate::semantics_objects::journal) fn note_quarantine_end(&mut self) {
+        self.reentry_quarantine_ends = self.reentry_quarantine_ends.saturating_add(1);
+    }
+
+    /// A fenced taint quarantine lifted.
+    pub(in crate::semantics_objects::journal) fn note_taint_lift(&mut self) {
+        self.reentry_taint_lifts = self.reentry_taint_lifts.saturating_add(1);
+    }
+
+    /// A uses-quorum mint.
+    pub(in crate::semantics_objects::journal) fn note_uses_quorum(&mut self) {
+        self.reentry_uses_quorums = self.reentry_uses_quorums.saturating_add(1);
+    }
+
+    pub(in crate::semantics_objects::journal) fn note_contradiction(&mut self, cause: TaintCause) {
+        self.contradictions.note(cause);
+    }
+
+    pub(in crate::semantics_objects::journal) fn new() -> Self {
+        Self {
+            break_dispose: 0,
+            break_ingest: 0,
+            void_audit: 0,
+            void_resync: 0,
+            seal_below_fence: 0,
+            audit_fault_changed_chain: 0,
+            audit_fault_changed_reread: 0,
+            audit_h3_loss: 0,
+            audit_discarded: 0,
+            audit_malformed: 0,
+            audit_counter_unprovable: 0,
+            audit_fault_unreadable: 0,
+            audit_resource_unavailable: 0,
+            audit_fault_absorbed_chain: 0,
+            audit_fault_absorbed_reread: 0,
+            voids_ended_joint_feed: 0,
+            reentry_sibling_binds: 0,
+            reentry_incarnations: 0,
+            reentry_taint_lifts: 0,
+            reentry_quarantine_ends: 0,
+            reentry_uses_quorums: 0,
+            seal_bootstrap: SealBootstrapCounts::default(),
+            seal_stages: SealStageCounts::default(),
+            contradictions: JournalContradictionDiagnosis::default(),
+        }
+    }
+}
+
 impl JournalAdapter {
     /// Whether one image is refused future proof: individually
     /// retained, or untracked past taint saturation (the conservative
     /// bounded fallback — an image whose taint could not be recorded
     /// is never silently admitted).
     pub(in crate::semantics_objects::journal) fn is_tainted(&self, image: (u64, u64)) -> bool {
-        self.taint.tainted_images.contains(&image)
-            || (*self.taint.taint_overflow && !self.domains.sightings.contains_key(&image))
+        self.taint.tainted_images().contains(&image)
+            || (**self.taint.overflow() && !self.domains.sightings().contains_key(&image))
     }
 
     /// Taint one image permanently: attestation for it is refused, its keys'
@@ -35,8 +212,7 @@ impl JournalAdapter {
     pub(in crate::semantics_objects::journal) fn note_break_dispose(&mut self) {
         if self
             .session
-            .resource_producers
-            .as_ref()
+            .producers()
             .is_some_and(|producers| producers.journal_linked())
         {
             self.diagnosis.break_dispose = self.diagnosis.break_dispose.saturating_add(1);
@@ -49,8 +225,7 @@ impl JournalAdapter {
     pub(in crate::semantics_objects::journal) fn note_break_ingest(&mut self) {
         if self
             .session
-            .resource_producers
-            .as_ref()
+            .producers()
             .is_some_and(|producers| producers.journal_linked())
         {
             self.diagnosis.break_ingest = self.diagnosis.break_ingest.saturating_add(1);
@@ -76,7 +251,7 @@ impl JournalAdapter {
     /// authority.
     /// Current fallback pass clock (diagnostic row ordinals).
     pub(crate) fn fallback_pass_clock(&self) -> u64 {
-        self.domains.fallback_pass
+        self.domains.fallback_pass()
     }
 
     pub(crate) fn joint_reentry_counts(&self) -> JointReentryCounts {
@@ -257,9 +432,9 @@ impl JournalAdapter {
     /// never authority.
     pub(crate) fn seal_stage_diagnosis(&self) -> SealStageCounts {
         let mut counts = self.diagnosis.seal_stages;
-        counts.open_staged = self.staged.open.len() as u64;
-        counts.refused_staged = self.staged.refused.len() as u64;
-        counts.claims_held = self.claim_store.claim_counts as u64;
+        counts.open_staged = self.staged.open().len() as u64;
+        counts.refused_staged = self.staged.refused().len() as u64;
+        counts.claims_held = self.claim_store.claim_count() as u64;
         counts
     }
 
@@ -296,7 +471,7 @@ impl JournalAdapter {
         let mut refused = 0u64;
         let mut tainted = 0u64;
         let mut pending = 0u64;
-        for (key, state) in &self.domains.keys {
+        for (key, state) in self.domains.key_states() {
             if state.refused {
                 refused = refused.saturating_add(1);
             }
@@ -325,7 +500,7 @@ impl JournalAdapter {
             audit_fault_absorbed_chain: counts.audit_fault_absorbed_chain,
             audit_fault_absorbed_reread: counts.audit_fault_absorbed_reread,
             voids_ended_joint_feed: counts.voids_ended_joint_feed,
-            keys_total: self.domains.keys.len() as u64,
+            keys_total: self.domains.key_states().len() as u64,
             keys_refused: refused,
             keys_tainted: tainted,
             keys_pending: pending,

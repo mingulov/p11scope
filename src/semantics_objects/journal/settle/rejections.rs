@@ -4,6 +4,68 @@
 
 use super::*;
 
+owned_state! {
+    /// Deferred rejections: queued, running, finished, and the inline allowance.
+    pub(in crate::semantics_objects::journal) struct Rejections {
+        /// Deferred adapter rejections (audit voids and scopes, unlocalized
+        /// raw refusals, stops, seal-time dooms), in decision order: queued
+        /// plans, the active cursor, and finished results awaiting the
+        /// frame (or raw disposal) that holds their failure. Their O(1)
+        /// refusals published when they were decided; the per-row work
+        /// runs through the caller's budget, never inside the deciding call.
+        rejection_queue: VecDeque<RejectionPlan>,
+        rejection_active: Option<(u64, bool, ScopedRecovery)>,
+        rejection_done: Vec<CompletedRejection>,
+        rejection_seq: u64,
+        /// The latest unlocalized raw disposal's rejection ticket, taken by
+        /// the negative audit frame that carries its failure.
+        raw_rejection: Option<u64>,
+        /// The inline allowance a deciding call may spend on its own
+        /// rejection (at most one credit; a budgeted caller lowers it to
+        /// what its service budget has left) and what the last deciding
+        /// calls spent, so that caller can charge it.
+        inline_credit: usize,
+        inline_spent: usize,
+        /// Test-only one-shot: the next failure delivery replays as if a
+        /// head's reducer reservation had already failed (the production
+        /// `resource_failed` cursor state), so its heads dispose.
+        #[cfg(test)]
+        replay_resource_failure_once: bool,
+    }
+}
+
+impl Rejections {
+    /// Keep an unlocalized raw disposal's ticket for the frame that
+    /// carries its failure.
+    pub(in crate::semantics_objects::journal) fn hold_raw(&mut self, ticket: u64) {
+        self.raw_rejection = Some(ticket);
+    }
+
+    pub(in crate::semantics_objects::journal) fn holds_raw(&self) -> bool {
+        self.raw_rejection.is_some()
+    }
+
+    /// Re-bound the next deciding call's inline allowance, leaving the
+    /// spent count as it is.
+    pub(in crate::semantics_objects::journal) fn limit_inline(&mut self, steps: usize) {
+        self.inline_credit = steps.min(SCOPED_RECOVERY_SLICE);
+    }
+
+    pub(in crate::semantics_objects::journal) fn new() -> Self {
+        Self {
+            rejection_queue: VecDeque::new(),
+            rejection_active: None,
+            rejection_done: Vec::new(),
+            rejection_seq: 0,
+            raw_rejection: None,
+            inline_credit: SCOPED_RECOVERY_SLICE,
+            inline_spent: 0,
+            #[cfg(test)]
+            replay_resource_failure_once: false,
+        }
+    }
+}
+
 impl JournalAdapter {
     /// Queue one deferred rejection decided by a seal, audit or raw
     /// disposal (its O(1) refusals already published) and return its
@@ -19,7 +81,7 @@ impl JournalAdapter {
         self.rejections.rejection_queue.push_back(RejectionPlan {
             ticket,
             mode,
-            upper: self.stream.consumed_through,
+            upper: self.stream.consumed_through(),
             scope,
             retire,
             doom: None,
@@ -198,7 +260,7 @@ impl JournalAdapter {
         );
         if stream {
             // The synchronous void rebuilt the wipe record at the void.
-            self.voids.void_wiped.edit().clear();
+            self.voids.clear_wiped();
         }
         let phase = match plan.mode {
             RecoveryMode::AuditVoid { .. } | RecoveryMode::RefuseAll | RecoveryMode::Break => {
@@ -217,7 +279,7 @@ impl JournalAdapter {
         // The scope is prepaid at exactly one domain per key, like the
         // synchronous snapshot: reserve it exactly at activation.
         let stream_scope = if plan.scope {
-            Vec::with_capacity(self.domains.keys.len())
+            Vec::with_capacity(self.domains.key_states().len())
         } else {
             Vec::new()
         };

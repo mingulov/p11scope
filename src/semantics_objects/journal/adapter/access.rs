@@ -47,19 +47,19 @@ impl JournalAdapter {
         mut remove: impl FnMut(&JournalNativeKey, &OpenEntry) -> bool,
     ) {
         #[cfg(test)]
-        self.note_seal_apply_visits(self.staged.open.len());
+        self.note_seal_apply_visits(self.staged.open().len());
         let mut keys = [(0, 0); MAX_UNSETTLED_STAGED];
         let mut count = 0;
-        for (key, entry) in &self.staged.open {
+        for (key, entry) in self.staged.open() {
             if remove(key, entry) {
                 keys[count] = *key;
                 count += 1;
             }
         }
         for key in &keys[..count] {
-            let removed = self.take_open(*key).expect("retained key");
+            let removed = self.staged.take_open(*key).expect("retained key");
             if removed.converted_ticket.is_none() {
-                self.retained_member_dec(
+                self.staged.retained_member_dec(
                     identity_of_begin(&removed.begin),
                     RetainedMember::Open(*key),
                 );
@@ -72,13 +72,7 @@ impl JournalAdapter {
         &mut self,
         producers: &crate::attach::SessionDrainProducers,
     ) -> bool {
-        match &self.session.resource_producers {
-            Some(retained) => retained.same_producers(producers),
-            None => {
-                self.session.resource_producers = Some(producers.clone());
-                true
-            }
-        }
+        self.session.bind_producers(producers)
     }
 
     /// The current consumption frontier: the highest ordinal consumed, in
@@ -89,20 +83,20 @@ impl JournalAdapter {
     /// opaque frontier through, never minting from raw cuts.
     #[cfg(test)]
     pub(crate) fn consumed_through_for_test(&self) -> u64 {
-        self.stream.consumed_through
+        self.stream.consumed_through()
     }
 
     /// Whether history through `ordinal` is voided: births naming a cut
     /// strictly below the voided ordinal refuse (`BelowVoidFence`).
     #[cfg(test)]
     pub(crate) fn voids_through_for_test(&self, ordinal: ConsumptionOrdinal) -> bool {
-        *self.stream.voided_through >= ordinal.0
+        self.stream.voided_through() >= ordinal.0
     }
 
     /// Test-only read of the exact void fence.
     #[cfg(test)]
     pub(crate) fn voided_through_for_test(&self) -> u64 {
-        *self.stream.voided_through
+        self.stream.voided_through()
     }
 
     /// Test-only route to the production image taint, for a stashed
@@ -118,14 +112,14 @@ impl JournalAdapter {
     /// resolves and clears this only through `resolve_birth_cut`.
     #[cfg(test)]
     pub(crate) fn stream_broken_for_test(&self) -> bool {
-        self.stream.stream_broken
+        self.stream.is_broken()
     }
 
     /// Break the linked stream while ingesting, as a non-contiguous cut
     /// does in `IngestedRaw` ingestion (no raw disposal, custody held).
     #[cfg(test)]
     pub(crate) fn break_stream_for_test(&mut self) {
-        self.stream.stream_broken = true;
+        self.stream.break_stream();
     }
 
     /// Record a watchdog scoped break for one stuck session: each
@@ -149,37 +143,26 @@ impl JournalAdapter {
                 (self.binding_scoped_key(base), *image)
             })
             .collect();
-        let entry = self
-            .voids
-            .scoped_break
-            .get_or_insert_with(ScopedWatchdogBreak::default);
-        for (key, image) in scoped {
-            if !entry.domains.contains(&key) {
-                entry.domains.push(key);
-            }
-            if !entry.images.contains(&image) {
-                entry.images.push(image);
-            }
-        }
+        self.voids.pend_break(scoped);
     }
 
     /// Take the pending watchdog scoped break for the Idle void, if one
     /// stands.
     pub(crate) fn take_scoped_break(&mut self) -> Option<ScopedWatchdogBreak> {
-        self.voids.scoped_break.take()
+        self.voids.take_break()
     }
 
     /// Whether a watchdog scoped break pends: the Idle void observes
     /// this while prepaying and takes the break only once its lease
     /// exists, so a temporary pool refusal keeps the scope for retry.
     pub(crate) fn scoped_break_pending(&self) -> bool {
-        self.voids.scoped_break.is_some()
+        self.voids.break_pending()
     }
 
     /// Drop a pending watchdog scoped break unconsumed: a stream void
     /// already wiped its whole scope.
     pub(crate) fn drop_scoped_break(&mut self) {
-        self.voids.scoped_break = None;
+        self.voids.drop_break();
     }
 
     /// Test-only read of the scoped recovery progress: (phase label,
@@ -187,7 +170,7 @@ impl JournalAdapter {
     /// recovery stands.
     #[cfg(test)]
     pub(crate) fn scoped_recovery_progress_for_test(&self) -> Option<(&'static str, usize, usize)> {
-        let recovery = self.voids.scoped_recovery.as_ref()?;
+        let recovery = self.voids.recovery()?;
         let phase = match recovery.phase {
             ScopedRecoveryPhase::ClassifyOpen { .. } => "classify-open",
             ScopedRecoveryPhase::ClassifyRefused { .. } => "classify-refused",

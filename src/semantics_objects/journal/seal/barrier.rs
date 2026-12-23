@@ -17,7 +17,7 @@ impl JournalAdapter {
     /// [`Self::has_seal_barrier_bounded`] and yields.
     #[cfg(test)]
     pub(crate) fn has_seal_barrier(&self) -> bool {
-        self.has_unbound_staging(self.stream.consumed_through)
+        self.has_unbound_staging(self.stream.consumed_through())
     }
 
     /// The revisions of every seal-scan input. Equal values prove no
@@ -25,17 +25,17 @@ impl JournalAdapter {
     /// sighting, void fence or wipe record changed in between.
     pub(in crate::semantics_objects::journal) fn seal_input_revision(&self) -> SealInputRevision {
         SealInputRevision {
-            open: self.staged.open.revision(),
-            refused: self.staged.refused.revision(),
-            image_keys: self.domains.image_keys.revision(),
-            claims: self.claim_store.claims.revision(),
-            keys: self.domains.keys.revision(),
-            tainted_images: self.taint.tainted_images.revision(),
-            taint_evidence: self.taint.taint_evidence.revision(),
-            taint_overflow: self.taint.taint_overflow.revision(),
-            sightings: self.domains.sightings.revision(),
-            voided_through: self.stream.voided_through.revision(),
-            void_wiped: self.voids.void_wiped.revision(),
+            open: self.staged.open().revision(),
+            refused: self.staged.refused().revision(),
+            image_keys: self.domains.image_keys().revision(),
+            claims: self.claim_store.claims().revision(),
+            keys: self.domains.key_states().revision(),
+            tainted_images: self.taint.tainted_images().revision(),
+            taint_evidence: self.taint.evidence().revision(),
+            taint_overflow: self.taint.overflow().revision(),
+            sightings: self.domains.sightings().revision(),
+            voided_through: self.stream.voided_revision(),
+            void_wiped: self.voids.wiped().revision(),
         }
     }
 
@@ -76,17 +76,16 @@ impl JournalAdapter {
     /// next tick only while its barrier inputs (open, refused, image
     /// bindings, consumed frontier) are unchanged, restarting otherwise.
     pub(crate) fn has_seal_barrier_bounded(&mut self, budget: &mut usize) -> BarrierCheck {
-        let frontier = self.stream.consumed_through;
+        let frontier = self.stream.consumed_through();
         let stamp = (
-            self.staged.open.revision(),
-            self.staged.refused.revision(),
-            self.domains.image_keys.revision(),
+            self.staged.open().revision(),
+            self.staged.refused().revision(),
+            self.domains.image_keys().revision(),
             frontier,
         );
         let mut scan = self
             .sealing
-            .barrier_scan
-            .take()
+            .take_barrier_scan()
             .filter(|scan| scan.stamp == stamp)
             .unwrap_or(BarrierScan {
                 stamp,
@@ -96,20 +95,20 @@ impl JournalAdapter {
             });
         loop {
             if *budget == 0 {
-                self.sealing.barrier_scan = Some(scan);
+                self.sealing.keep_barrier_scan(scan);
                 return BarrierCheck::Yielded;
             }
             let allowance = SCOPED_RECOVERY_SLICE.min(*budget);
             let mut examined = 0usize;
             if !scan.refused_phase {
                 let range = match scan.open_after {
-                    None => self.staged.open.range((
+                    None => self.staged.open().range((
                         std::ops::Bound::<JournalNativeKey>::Unbounded,
                         std::ops::Bound::<JournalNativeKey>::Unbounded,
                     )),
                     Some(last) => self
                         .staged
-                        .open
+                        .open()
                         .range((std::ops::Bound::Excluded(last), std::ops::Bound::Unbounded)),
                 };
                 for (key, entry) in range {
@@ -120,10 +119,10 @@ impl JournalAdapter {
                     scan.open_after = Some(*key);
                     if entry.converted_ticket.is_none()
                         && entry.begin_ordinal <= frontier
-                        && !self.domains.image_keys.contains_key(&entry.image)
+                        && !self.domains.image_keys().contains_key(&entry.image)
                     {
                         *budget = budget.saturating_sub(examined);
-                        self.sealing.barrier_scan = None;
+                        self.sealing.drop_barrier_scan();
                         return BarrierCheck::Barrier;
                     }
                 }
@@ -134,21 +133,21 @@ impl JournalAdapter {
                     continue;
                 }
             } else {
-                while scan.refused_index < self.staged.refused.len() && examined < allowance {
-                    let refused = &self.staged.refused[scan.refused_index];
+                while scan.refused_index < self.staged.refused().len() && examined < allowance {
+                    let refused = &self.staged.refused()[scan.refused_index];
                     scan.refused_index += 1;
                     examined += 1;
                     if refused.cut <= frontier
-                        && !self.domains.image_keys.contains_key(&refused.image)
+                        && !self.domains.image_keys().contains_key(&refused.image)
                     {
                         *budget = budget.saturating_sub(examined);
-                        self.sealing.barrier_scan = None;
+                        self.sealing.drop_barrier_scan();
                         return BarrierCheck::Barrier;
                     }
                 }
                 *budget = budget.saturating_sub(examined);
-                if examined < allowance || scan.refused_index >= self.staged.refused.len() {
-                    self.sealing.barrier_scan = None;
+                if examined < allowance || scan.refused_index >= self.staged.refused().len() {
+                    self.sealing.drop_barrier_scan();
                     return BarrierCheck::Clear;
                 }
             }
@@ -220,13 +219,13 @@ impl JournalAdapter {
                 }
                 SealScanPhase::Open { after } => {
                     let range = match after {
-                        None => self.staged.open.range((
+                        None => self.staged.open().range((
                             std::ops::Bound::<JournalNativeKey>::Unbounded,
                             std::ops::Bound::<JournalNativeKey>::Unbounded,
                         )),
                         Some(last) => self
                             .staged
-                            .open
+                            .open()
                             .range((std::ops::Bound::Excluded(last), std::ops::Bound::Unbounded)),
                     };
                     let mut finished = true;
@@ -255,14 +254,14 @@ impl JournalAdapter {
                                 self.inherited_fallback_fence(key).is_some()
                                     && (self
                                         .staged
-                                        .open
+                                        .open()
                                         .range((
                                             std::ops::Bound::Excluded(*native),
                                             std::ops::Bound::Unbounded,
                                         ))
                                         .next()
                                         .is_some()
-                                        || !self.staged.refused.is_empty());
+                                        || !self.staged.refused().is_empty());
                             scan.phase = SealScanPhase::Done;
                             break;
                         }
@@ -275,7 +274,7 @@ impl JournalAdapter {
                     }
                 }
                 SealScanPhase::Refused { mut index } => {
-                    while index < self.staged.refused.len() {
+                    while index < self.staged.refused().len() {
                         if *budget == 0 {
                             scan.phase = SealScanPhase::Refused { index };
                             return BarrierCheck::Yielded;
@@ -288,7 +287,7 @@ impl JournalAdapter {
                                 .barrier_row_visits
                                 .set(self.sealing.barrier_row_visits.get().saturating_add(1));
                         }
-                        let refused = self.staged.refused[index];
+                        let refused = self.staged.refused()[index];
                         index += 1;
                         self.visit_seal_refused(scan, image, &refused);
                         if scan.facts.birth_mismatch {
@@ -296,7 +295,7 @@ impl JournalAdapter {
                             // the count unknown.
                             scan.facts.straddlers_unscanned |=
                                 self.inherited_fallback_fence(key).is_some()
-                                    && index < self.staged.refused.len();
+                                    && index < self.staged.refused().len();
                             break;
                         }
                     }

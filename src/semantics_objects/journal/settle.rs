@@ -10,6 +10,7 @@ mod convert;
 mod failures;
 mod recovery;
 mod rejections;
+pub(super) use rejections::Rejections;
 mod stop_originals;
 
 /// One stop-loss head recorded for counted-loss disposal (r4): the

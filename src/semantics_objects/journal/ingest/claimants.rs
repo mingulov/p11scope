@@ -35,18 +35,17 @@ impl JournalAdapter {
         model: &mut ObjectSemantics,
         gap: JournalGap,
     ) -> SealFailure {
-        let upper = self.stream.consumed_through;
+        let upper = self.stream.consumed_through();
         let mut effects = self.preserve_abandonment_refusals(model, upper);
         effects
             .effects
             .extend(self.fence_void(model, upper).effects);
-        self.stream.invalidated = true;
+        self.stream.invalidate();
         self.void_staged_start();
         // Bind future births at void time, like reject_audit: births
         // naming a cut below the void refuse even when their key did
         // not exist at the void, without waiting for the re-sync.
-        let fenced = (*self.stream.voided_through).max(upper);
-        *self.stream.voided_through.edit() = fenced;
+        self.stream.void_through(upper);
         SealFailure {
             take_failed: None,
             scope: self.affected_failure_scope(),
@@ -77,25 +76,7 @@ impl JournalAdapter {
     }
 
     pub(in crate::semantics_objects::journal) fn has_s1only_subjects(&self) -> bool {
-        !self.staged.s1only_open.is_empty()
-    }
-
-    /// Remove one open entry, keeping the S1-only subject index exact.
-    pub(in crate::semantics_objects::journal) fn take_open(
-        &mut self,
-        native: JournalNativeKey,
-    ) -> Option<OpenEntry> {
-        let removed = self.staged.open.remove(&native)?;
-        if removed.s1only_subject.is_some() {
-            self.staged.s1only_open.remove(&native);
-        }
-        Some(removed)
-    }
-
-    /// Drop every open entry (a bulk free) and the S1-only subject index.
-    pub(in crate::semantics_objects::journal) fn clear_open(&mut self) {
-        self.staged.open.clear();
-        self.staged.s1only_open.clear();
+        !self.staged.s1only().is_empty()
     }
 
     /// Whether every queued claim on this identity reports a return that
@@ -107,7 +88,7 @@ impl JournalAdapter {
         function: u32,
     ) -> bool {
         self.claim_store
-            .claims
+            .claims()
             .get(identity)
             .is_none_or(|claimants| {
                 claimants
@@ -119,50 +100,6 @@ impl JournalAdapter {
             })
     }
 
-    /// One owed taint-overflow step (paid by the caller): mark the next
-    /// key of the image past the adapter cursor, or close that image when
-    /// its key list is exhausted. A cursor past every pending image wraps
-    /// (no read). Marks are idempotent and the refusal already published
-    /// at enqueue, so yielding between steps never double-applies.
-    pub(in crate::semantics_objects::journal) fn taint_overflow_step(&mut self, _paid: Paid) {
-        loop {
-            if self.taint.taint_overflow_pending.is_empty() {
-                self.taint.taint_overflow_after = None;
-                return;
-            }
-            let Some((image, at)) = next_after(
-                &self.taint.taint_overflow_pending,
-                self.taint.taint_overflow_after,
-            )
-            .map(|(image, at)| (image, *at)) else {
-                self.taint.taint_overflow_after = None;
-                continue;
-            };
-            let key = self
-                .domains
-                .image_keys
-                .get(&image)
-                .and_then(|listed| listed.get(at))
-                .copied();
-            let Some(key) = key else {
-                self.taint.taint_overflow_pending.remove(&image);
-                self.taint.taint_overflow_after = Some(image);
-                if self.taint.taint_overflow_pending.is_empty() {
-                    self.taint.taint_overflow_after = None;
-                }
-                return;
-            };
-            let lived = self.key_is_live(key);
-            if let Some(state) = self.domains.keys.edit().get_mut(&key) {
-                state.tainted = true;
-                self.note_tainted_mark(key);
-            }
-            self.claim_store.claims_prune_dirty |= lived;
-            self.taint.taint_overflow_pending.insert(image, at + 1);
-            return;
-        }
-    }
-
     /// Dispose one exact S1-only original: its own claim (when the paid
     /// decision could check it) leaves the store, its key records the
     /// original refusal, and its custody refunds.
@@ -171,7 +108,7 @@ impl JournalAdapter {
         native: JournalNativeKey,
         with_claim: bool,
     ) {
-        let Some(entry) = self.take_open(native) else {
+        let Some(entry) = self.staged.take_open(native) else {
             return;
         };
         let key = entry.s1only_subject.expect("selected original subject");
@@ -182,9 +119,7 @@ impl JournalAdapter {
             assert_eq!(claim.admission, original.admission);
             assert_eq!(claim.return_ns, original.return_ns);
         }
-        if let Some(state) = self.domains.keys.edit().get_mut(&key) {
-            state.s1only_original_refused = true;
-        }
+        self.domains.refuse_original(key);
         self.ledger.release_h8open(entry.begin_ordinal);
     }
 
@@ -201,7 +136,7 @@ impl JournalAdapter {
     #[cfg(test)]
     pub(crate) fn proof_refused_for_test(&self, proof: JournalDomainProof) -> bool {
         self.domains
-            .keys
+            .key_states()
             .get(&proof.key)
             .is_some_and(|state| state.era == proof.era && state.refused)
     }
@@ -215,13 +150,13 @@ impl JournalAdapter {
         frontier: ConsumptionOrdinal,
     ) -> bool {
         !self.has_s1only_subjects()
-            && self.claim_store.claim_counts == 0
+            && self.claim_store.claim_count() == 0
             && !self
                 .staged
-                .refused
+                .refused()
                 .iter()
                 .any(|entry| entry.cut <= frontier.0)
-            && self.staged.open.values().all(|entry| {
+            && self.staged.open().values().all(|entry| {
                 entry.begin_ordinal <= frontier.0
                     && entry.raw_resource.as_ref().is_some_and(|resource| {
                         self.ledger.matches_unconverted_original(
@@ -261,7 +196,7 @@ impl JournalAdapter {
         &self,
         frontier: ConsumptionOrdinal,
     ) -> Option<&'static str> {
-        self.staged.open.values().find_map(|entry| {
+        self.staged.open().values().find_map(|entry| {
             let key = entry.s1only_subject?;
             let (Some(end), Some(origin), Some(resource)) =
                 (entry.end, entry.collected_origin, entry.raw_resource)
@@ -401,7 +336,7 @@ impl JournalAdapter {
         &self,
         shape: &StagedShape,
     ) -> Option<&BTreeMap<JournalDomainKey, VecDeque<AdmittedJournalClaim>>> {
-        let claimants = self.claim_store.claims.get(&shape.identity)?;
+        let claimants = self.claim_store.claims().get(&shape.identity)?;
         claimants
             .values()
             .flatten()
@@ -416,7 +351,7 @@ impl JournalAdapter {
         identity: &CallIdentity,
     ) -> bool {
         self.claim_store
-            .claims
+            .claims()
             .get(identity)
             .is_some_and(|claimants| claimants.values().any(|claims| !claims.is_empty()))
     }

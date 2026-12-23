@@ -62,17 +62,17 @@ impl RawJointQuantum {
         let overflow = owner
             .adapter
             .stream
-            .consumed_through
+            .consumed_through()
             .checked_add(self.ordered.len() as u64)
             .is_none();
         let unlocalized = self.collection_failed()
             || (self.cuts.is_some() && !contiguous)
-            || owner.adapter.stream.stopped
-            || owner.adapter.stream.invalidated
+            || owner.adapter.stream.is_stopped()
+            || owner.adapter.stream.is_invalidated()
             || owner
                 .adapter
                 .audit
-                .last_fault
+                .last_fault()
                 .is_some_and(|last| last != self.audit.fault_before)
             || overflow
             || self.affecting_images().any(|image| image.0 == 0);
@@ -88,7 +88,7 @@ impl RawJointQuantum {
         // terminal is expected-absent, and the next admission that
         // binds above the fence lifts the quarantine, so the image
         // recovers from fresh proof instead of never entering Joint.
-        let pre_key = !unlocalized && owner.adapter.domains.keys.is_empty();
+        let pre_key = !unlocalized && owner.adapter.domains.key_states().is_empty();
         let pregrant_open: Vec<((u64, u64), super::super::JournalNativeKey, u32)> = if pre_key {
             self.invocations
                 .iter()
@@ -115,17 +115,17 @@ impl RawJointQuantum {
             open_counts.keys().copied().collect();
         // The disposal's own fence: every item below consumes one
         // position (overflow is unlocalized, so never pre-key).
-        let pregrant_fence = (*owner.adapter.stream.voided_through).max(
+        let pregrant_fence = (owner.adapter.stream.voided_through()).max(
             owner
                 .adapter
                 .stream
-                .consumed_through
+                .consumed_through()
                 .saturating_add(self.ordered.len() as u64),
         );
         // Diagnostic-only (Task 0): snapshot the invalidation flag before
         // the refusal below, so the break arm can tell a disposal that
         // newly voided the stream from one that found it already void.
-        let was_invalidated = owner.adapter.stream.invalidated;
+        let was_invalidated = owner.adapter.stream.is_invalidated();
         let failure = (unlocalized || affecting).then(|| {
             let gap = if overflow {
                 JournalGap::CutExhausted
@@ -186,22 +186,24 @@ impl RawJointQuantum {
             // The disposed affecting records are lost history: fence
             // the whole consumed interval so no later birth or seal
             // can certify across it.
-            let fenced =
-                (*owner.adapter.stream.voided_through).max(owner.adapter.stream.consumed_through);
+            let fenced = (owner.adapter.stream.voided_through())
+                .max(owner.adapter.stream.consumed_through());
             debug_assert_eq!(
                 fenced, pregrant_fence,
                 "the quarantine evidence is the fence"
             );
-            *owner.adapter.stream.voided_through.edit() = fenced;
+            owner.adapter.stream.void_through(fenced);
         }
         if contiguous && !unlocalized {
-            owner.adapter.stream.stream_boundary =
-                self.cuts.as_ref().and_then(|cuts| cuts.end.clone());
+            owner
+                .adapter
+                .stream
+                .read_to(self.cuts.as_ref().and_then(|cuts| cuts.end.clone()));
         } else if !self.ordered.is_empty() || self.collection_failed() {
-            owner.adapter.stream.stream_broken = true;
+            owner.adapter.stream.break_stream();
             // Diagnostic-only (Task 0): the dispose side recorded a break.
             owner.adapter.note_break_dispose();
-        } else if owner.adapter.stream.invalidated && !was_invalidated {
+        } else if owner.adapter.stream.is_invalidated() && !was_invalidated {
             // Diagnostic-only (Task 0): this disposal newly invalidated
             // the stream (an empty quantum after the fault moved, an
             // overflow, ...) — staged custody is voided although the
@@ -211,7 +213,10 @@ impl RawJointQuantum {
             owner.adapter.note_break_dispose();
         }
         if unlocalized {
-            owner.adapter.audit.last_audit_failure = Some(owner.adapter.stream.consumed_through);
+            owner
+                .adapter
+                .audit
+                .note_failure(owner.adapter.stream.consumed_through());
         }
         let frontier = owner.adapter.consumed_frontier();
         let raw = self.release_storage(&mut owner.adapter.ledger);
@@ -241,7 +246,7 @@ impl RawJointQuantum {
             Some(refusal)
         } else if grant.domain_tag != producers.native_domain().journal_tag()
             || grant.events_id != producers.events_id()
-            || adapter.session.drain_pins.get(&grant.domain_tag) != Some(&grant.events_id)
+            || adapter.session.drain_of(grant.domain_tag) != Some(grant.events_id)
         {
             Some(RawQuantumRefusal::DrainUnbound)
         } else {
@@ -252,7 +257,7 @@ impl RawJointQuantum {
         }
         let clean_stream = self.contiguous_stream(adapter);
         if !clean_stream {
-            adapter.stream.stream_broken = true;
+            adapter.stream.break_stream();
             // Diagnostic-only (Task 0): the ingest side recorded a break.
             adapter.note_break_ingest();
         }
@@ -271,17 +276,15 @@ impl RawJointQuantum {
             {
                 // This is the only production origin transfer: the same
                 // charged H0 table and exact successfully retained END.
-                let mut entry = adapter
+                adapter
                     .staged
-                    .open
-                    .get_mut(&(end.thread(), end.sequence()))
-                    .expect("the actual END was just retained");
-                assert!(entry.collected_origin.is_none());
-                entry.collected_origin = origin;
+                    .record_origin((end.thread(), end.sequence()), origin);
             }
         }
         if clean_stream {
-            adapter.stream.stream_boundary = self.cuts.as_ref().and_then(|cuts| cuts.end.clone());
+            adapter
+                .stream
+                .read_to(self.cuts.as_ref().and_then(|cuts| cuts.end.clone()));
         }
         let frontier = adapter.consumed_frontier();
         let raw = self.release_storage(&mut adapter.ledger);

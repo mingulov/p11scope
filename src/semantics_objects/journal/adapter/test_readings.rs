@@ -217,7 +217,7 @@ impl JournalAdapter {
             self.ledger
                 .charge_h8open(entry.begin_ordinal, 1)
                 .expect("synthetic custody charges");
-            self.retained_member_inc(
+            self.staged.retained_member_inc(
                 identity_of_begin(&entry.begin),
                 RetainedMember::Open(native),
             );
@@ -265,7 +265,7 @@ impl JournalAdapter {
                 layout: 0,
                 corroborated_return: None,
             };
-            self.retained_refused_inc(&refused);
+            self.staged.retained_refused_inc(&refused);
             self.staged.refused.edit().push(refused);
         }
     }
@@ -308,7 +308,7 @@ impl JournalAdapter {
             layout: 0,
             corroborated_return: None,
         };
-        self.retained_refused_inc(&refused);
+        self.staged.retained_refused_inc(&refused);
         self.staged.refused.edit().push(refused);
     }
 
@@ -381,7 +381,7 @@ impl JournalAdapter {
         self.ledger
             .charge_h8open(custody, 1)
             .expect("synthetic custody charges");
-        self.retained_member_inc(
+        self.staged.retained_member_inc(
             identity_of_begin(&entry.begin),
             RetainedMember::Open(native),
         );
@@ -420,7 +420,7 @@ impl JournalAdapter {
     /// recovery cannot land, so the machine keeps the latched stop
     /// instead of spending re-arms on it.
     pub(crate) fn lost_quantum_can_resync(&self, linked: bool) -> bool {
-        !self.stream.stopped && (!linked || self.stream.consumed_through != u64::MAX)
+        !self.stream.is_stopped() && (!linked || self.stream.consumed_through() != u64::MAX)
     }
 
     /// Stop the adapter (tests: the stopped twin poses the lane the
@@ -436,8 +436,7 @@ impl JournalAdapter {
         producers: &crate::attach::SessionDrainProducers,
     ) -> bool {
         self.session
-            .resource_producers
-            .as_ref()
+            .producers()
             .is_some_and(|held| held.same_producers(producers))
     }
 

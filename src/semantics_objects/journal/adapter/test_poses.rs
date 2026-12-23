@@ -323,7 +323,7 @@ impl JournalAdapter {
         );
         mine.push_back(AdmittedJournalClaim { admission, ..front });
         self.claim_store.claim_counts += 1;
-        self.index_claim(key);
+        self.claim_store.index_claim(key);
         true
     }
 
@@ -345,7 +345,7 @@ impl JournalAdapter {
             .get_mut(&proof.key)
             .expect("posed key")
             .refused = true;
-        self.note_refused_mark(proof.key, true);
+        self.domains.note_refused_mark(proof.key, true);
         self.claim_store.claims_prune_dirty |= lived;
         let fenced = (*self.stream.voided_through).max(self.stream.consumed_through);
         *self.stream.voided_through.edit() = fenced;
@@ -429,7 +429,7 @@ impl JournalAdapter {
             .entry(image)
             .or_default()
             .push(sibling);
-        self.note_binding_domain_tag(sibling);
+        self.domains.note_binding_domain_tag(sibling);
         Some(sibling)
     }
 
@@ -543,10 +543,10 @@ impl JournalAdapter {
     /// claims, so the twin drives a staged head with no open entry.
     #[cfg(test)]
     pub(crate) fn drop_open_for_test(&mut self, native: JournalNativeKey) -> bool {
-        let Some(entry) = self.take_open(native) else {
+        let Some(entry) = self.staged.take_open(native) else {
             return false;
         };
-        self.retained_member_dec(
+        self.staged.retained_member_dec(
             identity_of_begin(&entry.begin),
             RetainedMember::Open(native),
         );
@@ -640,7 +640,7 @@ impl JournalAdapter {
                 ..template
             });
         self.claim_store.claim_counts += 1;
-        self.index_claim(key);
+        self.claim_store.index_claim(key);
         true
     }
 

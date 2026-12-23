@@ -35,10 +35,10 @@ impl JournalAdapter {
         frontier: u64,
     ) -> Option<FallbackFenceDecision> {
         let key = proof.key;
-        let state = self.domains.keys.get(&key)?;
+        let state = self.domains.key_states().get(&key)?;
         if self
             .domains
-            .death_marks
+            .death_marks()
             .get(&key)
             .is_some_and(|marks| marks.fallback.is_some())
         {
@@ -50,7 +50,7 @@ impl JournalAdapter {
             .checked_sub(1)
             .and_then(|incarnation| {
                 self.domains
-                    .death_marks
+                    .death_marks()
                     .get(&JournalDomainKey { incarnation, ..key })
             })
             .and_then(|marks| marks.fallback)
@@ -60,31 +60,28 @@ impl JournalAdapter {
             _ => 0,
         };
         let wait = fallback_backoff_passes(chain);
-        {
-            let state = self.domains.keys.edit().get_mut(&key).expect("closed key");
-            state.void_fence = state.void_fence.max(frontier);
-        }
-        let expires_at = self.domains.fallback_pass.saturating_add(u64::from(wait));
-        let marks = self.domains.death_marks.entry(key).or_default();
-        marks.fallback = Some(FallbackFenceMark {
-            fence: frontier,
-            chain,
-            expires_at,
-        });
-        // The close consumes this key's straddler tally: it names them
+        self.domains.fence_key(key, frontier).expect("closed key");
+        let expires_at = self.domains.fallback_pass().saturating_add(u64::from(wait));
+        // The close consumes this key\'s straddler tally: it names them
         // once, and a later close never re-reports them.
-        let straddler = marks.straddler.take();
-        let straddlers_at_least = std::mem::take(&mut marks.straddlers_unscanned);
+        let (straddlers, straddlers_at_least) = self.domains.set_fallback(
+            key,
+            FallbackFenceMark {
+                fence: frontier,
+                chain,
+                expires_at,
+            },
+        );
         Some(FallbackFenceDecision {
             fence: frontier,
             chain,
             backoff_passes: wait,
             successor_allowed: !self
                 .domains
-                .death_marks
+                .death_marks()
                 .get(&key)
                 .is_some_and(|marks| marks.refused_capable == Some(true)),
-            straddlers: u32::from(straddler.is_some()),
+            straddlers,
             straddlers_at_least,
         })
     }
@@ -96,7 +93,7 @@ impl JournalAdapter {
         proof: &JournalDomainProof,
     ) -> Option<FallbackFence> {
         self.domains
-            .death_marks
+            .death_marks()
             .get(&proof.key)
             .and_then(|marks| marks.fallback)
             .map(|mark| FallbackFence {
@@ -111,7 +108,7 @@ impl JournalAdapter {
     #[cfg(test)]
     pub(crate) fn fallback_fence_count_for_test(&self) -> usize {
         self.domains
-            .death_marks
+            .death_marks()
             .values()
             .filter(|marks| marks.fallback.is_some())
             .count()
@@ -127,7 +124,7 @@ impl JournalAdapter {
     ) {
         let expires_at = self
             .domains
-            .fallback_pass
+            .fallback_pass()
             .saturating_add(u64::from(fence.wait));
         self.domains
             .death_marks
@@ -147,7 +144,7 @@ impl JournalAdapter {
     /// its sole production caller is the machine's Births arm, beside
     /// the reseed cooldown tick.
     pub(crate) fn tick_fallback_backoff(&mut self) {
-        self.domains.fallback_pass = self.domains.fallback_pass.saturating_add(1);
+        self.domains.tick_pass();
     }
 
     /// Arm the one-shot replay resource failure (see the field).
@@ -199,25 +196,25 @@ impl JournalAdapter {
         &self,
         key: JournalDomainKey,
     ) -> bool {
-        let Some(state) = self.domains.keys.get(&key) else {
+        let Some(state) = self.domains.key_states().get(&key) else {
             return false;
         };
         (!state.refused
             || self
                 .domains
-                .death_marks
+                .death_marks()
                 .get(&key)
                 .is_some_and(|marks| marks.refused_capable.is_some()))
             && (!state.tainted
                 || self
                     .domains
-                    .death_marks
+                    .death_marks()
                     .get(&key)
                     .is_some_and(|marks| marks.tainted))
             && (!state.era_ended
                 || self
                     .domains
-                    .death_marks
+                    .death_marks()
                     .get(&key)
                     .is_some_and(|marks| marks.ended))
     }
@@ -235,24 +232,27 @@ impl JournalAdapter {
         &self,
         image: (u64, u64),
     ) -> bool {
-        if !self.taint.tainted_images.contains(&image) {
+        if !self.taint.tainted_images().contains(&image) {
             return false;
         }
-        if *self.stream.voided_through == 0 {
+        if self.stream.voided_through() == 0 {
             return false;
         }
-        self.domains.image_keys.get(&image).is_some_and(|siblings| {
-            siblings.iter().any(|key| {
-                self.domains.keys.get(key).is_some_and(|state| {
-                    (state.refused || state.tainted || state.era_ended)
-                        && self.quarantine_death_recorded(*key)
-                        || (!state.refused
-                            && !state.tainted
-                            && !state.era_ended
-                            && self.image_taint_blocks(image, *self.stream.voided_through))
+        self.domains
+            .image_keys()
+            .get(&image)
+            .is_some_and(|siblings| {
+                siblings.iter().any(|key| {
+                    self.domains.key_states().get(key).is_some_and(|state| {
+                        (state.refused || state.tainted || state.era_ended)
+                            && self.quarantine_death_recorded(*key)
+                            || (!state.refused
+                                && !state.tainted
+                                && !state.era_ended
+                                && self.image_taint_blocks(image, self.stream.voided_through()))
+                    })
                 })
             })
-        })
     }
 
     /// Whether a live-flagged key may mint a quarantine-end successor on
@@ -266,12 +266,12 @@ impl JournalAdapter {
     /// births bind it directly, and the birth layer names the doom wait.
     pub(super) fn fenced_live_quarantine_served(&self, key: JournalDomainKey) -> bool {
         self.domains
-            .keys
+            .key_states()
             .get(&key)
             .is_some_and(|state| !state.refused && !state.tainted && !state.era_ended)
             && self
                 .domains
-                .death_marks
+                .death_marks()
                 .get(&key)
                 .and_then(|marks| marks.fallback)
                 .is_some_and(|mark| self.fallback_wait(mark) == 0)
@@ -301,10 +301,10 @@ impl JournalAdapter {
         admitted: &AdmittedInstanceCall,
         latest: JournalDomainKey,
     ) -> bool {
-        let Some(state) = self.domains.keys.get(&latest) else {
+        let Some(state) = self.domains.key_states().get(&latest) else {
             return false;
         };
-        if *self.stream.voided_through == 0 {
+        if self.stream.voided_through() == 0 {
             return false;
         }
         let image = (latest.cookie, latest.exec);
@@ -312,7 +312,7 @@ impl JournalAdapter {
             if !self.quarantine_death_recorded(latest) {
                 return false;
             }
-        } else if !self.image_taint_blocks(image, *self.stream.voided_through)
+        } else if !self.image_taint_blocks(image, self.stream.voided_through())
             && !self.fenced_live_quarantine_served(latest)
         {
             return false;
@@ -352,8 +352,8 @@ impl JournalAdapter {
             // Shape probe only, never filed: no taint epoch.
             filed_pass: 0,
         };
-        self.staged.open.values().any(|entry| {
-            entry.begin_ordinal > *self.stream.voided_through
+        self.staged.open().values().any(|entry| {
+            entry.begin_ordinal > self.stream.voided_through()
                 && entry.end.is_some()
                 && entry.abandon.is_none()
                 && entry.converted_ticket.is_none()
@@ -397,42 +397,5 @@ impl JournalAdapter {
         }
         let last = latest?;
         self.quarantine_end_eligible(admitted, last).then_some(last)
-    }
-
-    /// Drop an image taint a quarantine-end mint supersedes (counted,
-    /// idempotent): permanent taints lift here, on new object proof,
-    /// because the fresh incarnation converts only its own claimed
-    /// post-fence calls in a fresh model domain. The old incarnation
-    /// is already ended or dead, so nothing resumes on confused
-    /// history; live siblings resume same-domain under seal gating
-    /// (their seals fail closed on any confusion). Shed-tainted
-    /// images hold no keys and never reach this path.
-    pub(in crate::semantics_objects::journal) fn lift_quarantine_ended_taint(
-        &mut self,
-        image: (u64, u64),
-    ) -> bool {
-        if !self.taint.tainted_images.contains(&image) {
-            return false;
-        }
-        // A pending image stays blocked until its bounded sweep
-        // finishes (fix3 B2): the drain owns it, so the
-        // quarantine-end bind waits for the owed expiry record.
-        // An expired-but-undiscovered image likewise belongs to
-        // the sweep (D1): lifting it here would steal its owed
-        // record, and its tainted-era claims would prune
-        // uncounted under pressure.
-        if self.sweep_owns(image) || self.taint_expired(image) {
-            return false;
-        }
-        if !self.image_taint_blocks(image, *self.stream.voided_through) {
-            return false;
-        }
-        self.taint.tainted_images.edit().remove(&image);
-        self.taint.taint_evidence.edit().remove(&image);
-        self.taint.shed_only_taints.remove(&image);
-        self.purge_state_changing_absences(image);
-        self.diagnosis.reentry_taint_lifts = self.diagnosis.reentry_taint_lifts.saturating_add(1);
-        self.claim_store.claims_prune_dirty = true;
-        true
     }
 }

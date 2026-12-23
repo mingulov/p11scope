@@ -64,8 +64,7 @@ impl RawProvenance {
         if !self.producers.same_producers(producers)
             || !adapter
                 .session
-                .resource_producers
-                .as_ref()
+                .producers()
                 .is_some_and(|own| own.same_producers(producers))
             || self.cuts.as_ref().is_some_and(|cuts| {
                 !producers.matches_events(cuts.start.events())

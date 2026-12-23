@@ -427,7 +427,7 @@ fn object_journal_uses_quorum_bindings_do_not_cross() {
         .entry((COOKIE, EXEC))
         .or_default()
         .push(key_b);
-    scene.adapter.note_binding_domain_tag(key_b);
+    scene.adapter.domains.note_binding_domain_tag(key_b);
     scene.adapter.domains.binding_latest.insert(
         JournalDomainKey {
             incarnation: 0,
@@ -545,7 +545,7 @@ fn object_journal_uses_quorum_ambiguous_binding_refuses() {
         .entry((COOKIE, EXEC))
         .or_default()
         .push(key_b);
-    scene.adapter.note_binding_domain_tag(key_b);
+    scene.adapter.domains.note_binding_domain_tag(key_b);
     scene.adapter.domains.binding_latest.insert(
         JournalDomainKey {
             incarnation: 0,
@@ -707,7 +707,7 @@ fn object_journal_binding_tag_index_unique_ambiguous_sticks() {
         incarnation: 1,
         ..key_a
     };
-    scene.adapter.note_binding_domain_tag(key_a2);
+    scene.adapter.domains.note_binding_domain_tag(key_a2);
     assert_eq!(
         scene.adapter.domains.binding_domain_tags.get(&triple).copied(),
         Some(DomainTagResolution::Unique(key_a.domain_tag)),
@@ -718,14 +718,14 @@ fn object_journal_binding_tag_index_unique_ambiguous_sticks() {
         domain_tag: key_a.domain_tag.wrapping_add(1),
         ..key_a
     };
-    scene.adapter.note_binding_domain_tag(key_b);
+    scene.adapter.domains.note_binding_domain_tag(key_b);
     assert_eq!(
         scene.adapter.domains.binding_domain_tags.get(&triple).copied(),
         Some(DomainTagResolution::Ambiguous),
         "two tags refuse"
     );
     // Another same-tag note never heals it.
-    scene.adapter.note_binding_domain_tag(key_a2);
+    scene.adapter.domains.note_binding_domain_tag(key_a2);
     assert_eq!(
         scene.adapter.domains.binding_domain_tags.get(&triple).copied(),
         Some(DomainTagResolution::Ambiguous),
@@ -772,7 +772,7 @@ fn object_journal_uses_quorum_indexes_hold_under_volume() {
             .entry((COOKIE, EXEC))
             .or_default()
             .push(key);
-        scene.adapter.note_binding_domain_tag(key);
+        scene.adapter.domains.note_binding_domain_tag(key);
         scene.adapter.domains.binding_latest.insert(
             JournalDomainKey {
                 incarnation: 0,
@@ -827,7 +827,7 @@ fn object_journal_uses_quorum_indexes_hold_under_volume() {
                 ..template
             });
         scene.adapter.claim_store.claim_counts += 1;
-        scene.adapter.index_claim(key_a);
+        scene.adapter.claim_store.index_claim(key_a);
     }
     assert_eq!(scene.adapter.claim_store.claim_counts, 201, "201 staged claims");
     scene.adapter.check_claims_by_key();

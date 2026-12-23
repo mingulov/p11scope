@@ -13,8 +13,7 @@ impl RawJointQuantum {
         if !self.matches_producers(producers)
             || !adapter
                 .session
-                .resource_producers
-                .as_ref()
+                .producers()
                 .is_some_and(|retained| retained.same_producers(producers))
         {
             return Err(RawQuantumRefusal::ForeignCapture);
@@ -32,7 +31,7 @@ impl RawJointQuantum {
         producers: &SessionDrainProducers,
     ) -> Result<(), RawQuantumRefusal> {
         self.validate_owner(adapter, producers)?;
-        if adapter.stream.stopped || adapter.stream.invalidated {
+        if adapter.stream.is_stopped() || adapter.stream.is_invalidated() {
             return Err(RawQuantumRefusal::Stopped);
         }
         if !self.h0_reported
@@ -53,7 +52,7 @@ impl RawJointQuantum {
         producers: &SessionDrainProducers,
     ) -> Result<(), RawQuantumRefusal> {
         self.validate_owner(adapter, producers)?;
-        if adapter.stream.stopped || adapter.stream.invalidated {
+        if adapter.stream.is_stopped() || adapter.stream.is_invalidated() {
             return Err(RawQuantumRefusal::Stopped);
         }
         let cuts = self
@@ -71,8 +70,7 @@ impl RawJointQuantum {
             || adapter.consumed_frontier() != cuts.birth.ordinal
             || !adapter
                 .stream
-                .stream_boundary
-                .as_ref()
+                .boundary()
                 .is_some_and(|boundary| boundary.same_boundary(&cuts.start))
         {
             return Err(RawQuantumRefusal::StaleFrontier);
@@ -250,7 +248,7 @@ impl RawJointQuantum {
         {
             return Err(RawQuantumRefusal::StaleFrontier);
         }
-        if adapter.stream.stopped || adapter.stream.invalidated {
+        if adapter.stream.is_stopped() || adapter.stream.is_invalidated() {
             return Err(RawQuantumRefusal::Stopped);
         }
         if !self.h0_reported || !self.ordinary.is_empty() {

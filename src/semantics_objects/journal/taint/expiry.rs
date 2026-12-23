@@ -42,11 +42,11 @@ impl JournalAdapter {
         let triple = (image, router, caller);
         #[cfg(test)]
         debug_assert_eq!(
-            self.domains.binding_domain_tags.get(&triple).copied(),
+            self.domains.binding_domain_tags().get(&triple).copied(),
             self.resolve_binding_tag_by_scan(image, router, caller),
             "the tag index matches the image key list"
         );
-        let domain_tag = match self.domains.binding_domain_tags.get(&triple).copied() {
+        let domain_tag = match self.domains.binding_domain_tags().get(&triple).copied() {
             None => return Err(UsesQuorumRefusal::NoBinding),
             Some(DomainTagResolution::Ambiguous) => {
                 return Err(UsesQuorumRefusal::AmbiguousBinding);
@@ -67,13 +67,13 @@ impl JournalAdapter {
         // Budget (fix2 F2): the same domain-keys ceiling as
         // attestation — the mint fails closed instead of exhausting
         // the population the normal path protects.
-        if self.domains.keys.len() >= self.limits.domain_keys {
+        if self.domains.key_states().len() >= self.limits.domain_keys {
             return Err(UsesQuorumRefusal::KeysExhausted);
         }
-        if self.image_taint_blocks(image, *self.stream.voided_through) {
+        if self.image_taint_blocks(image, self.stream.voided_through()) {
             return Err(UsesQuorumRefusal::TaintedImage);
         }
-        if *self.stream.voided_through == 0 {
+        if self.stream.voided_through() == 0 {
             return Err(UsesQuorumRefusal::Voidless);
         }
         // Proof (fix2 F1): a capacity retry is not proof the key is
@@ -85,7 +85,7 @@ impl JournalAdapter {
         let fenced_doomed = live_latest
             && self
                 .domains
-                .death_marks
+                .death_marks()
                 .get(&latest)
                 .is_some_and(|marks| marks.fallback.is_some());
         if live_latest && !fenced_doomed {
@@ -98,10 +98,10 @@ impl JournalAdapter {
         if live_latest
             && self
                 .domains
-                .quorum_mints
+                .quorum_mints()
                 .get(&base)
                 .is_some_and(|(incarnation, era)| {
-                    *incarnation == latest.incarnation && *era == *self.stream.voided_through
+                    *incarnation == latest.incarnation && *era == self.stream.voided_through()
                 })
         {
             return Err(UsesQuorumRefusal::AlreadyMinted);
@@ -112,7 +112,7 @@ impl JournalAdapter {
         };
         // E3/QE races stay safe: the keys.contains guard lets exactly
         // one mint win.
-        if self.domains.keys.contains_key(&key) {
+        if self.domains.key_states().contains_key(&key) {
             return Err(UsesQuorumRefusal::KeyExists);
         }
         // Counted retirement (fix2 F1): era-end every live key of
@@ -135,49 +135,22 @@ impl JournalAdapter {
             // on every test mint.
             #[cfg(test)]
             debug_assert_eq!(
-                self.claim_store
-                    .claims_by_key
-                    .get(&old)
-                    .copied()
-                    .unwrap_or(0),
+                self.claim_store.by_key().get(&old).copied().unwrap_or(0),
                 self.orphaned_claims_by_scan(&old),
                 "the per-key claim index matches the claim store"
             );
-            orphaned_claims = orphaned_claims.saturating_add(
-                self.claim_store
-                    .claims_by_key
-                    .get(&old)
-                    .copied()
-                    .unwrap_or(0),
-            );
-            if let Some(state) = self.domains.keys.edit().get_mut(&old) {
-                state.era_ended = true;
-            }
-            self.note_ended_mark(old);
+            orphaned_claims = orphaned_claims
+                .saturating_add(self.claim_store.by_key().get(&old).copied().unwrap_or(0));
+            self.domains.end_era(old);
             retired += 1;
         }
         if retired > 0 {
-            self.claim_store.claims_prune_dirty = true;
+            self.claim_store.mark_prune_due();
         }
+        self.domains.insert_key(key);
         self.domains
-            .keys
-            .edit()
-            .insert(key, JournalDomainState::default());
-        self.domains
-            .image_keys
-            .edit()
-            .entry((key.cookie, key.exec))
-            .or_default()
-            .push(key);
-        let slot = self.domains.binding_latest.entry(base).or_insert(key);
-        if key.incarnation >= slot.incarnation {
-            *slot = key;
-        }
-        self.note_binding_domain_tag(key);
-        self.domains
-            .quorum_mints
-            .insert(base, (key.incarnation, *self.stream.voided_through));
-        self.diagnosis.reentry_uses_quorums = self.diagnosis.reentry_uses_quorums.saturating_add(1);
+            .note_quorum_mint(base, key.incarnation, self.stream.voided_through());
+        self.diagnosis.note_uses_quorum();
         Ok(UsesQuorumMint {
             key,
             retired,
@@ -203,7 +176,7 @@ impl JournalAdapter {
     pub(crate) fn sweep_expired_taints(&mut self, budget: &mut usize) -> Vec<ExpiredImageTaint> {
         let mut credit = Credit::slice(SCOPED_RECOVERY_SLICE, budget);
         let mut out = Vec::new();
-        let fallback = self.domains.fallback_pass;
+        let fallback = self.domains.fallback_pass();
         // Discovery: due expiry rows join the pending set (one unit
         // per popped row; a pass with nothing due spends nothing).
         // Runs only while nothing pends: the drain owns the slice
@@ -345,14 +318,13 @@ impl JournalAdapter {
             self.taint.taint_causes.remove(&image);
             self.taint.taint_passes.remove(&image);
             self.taint.shed_only_taints.remove(&image);
-            self.diagnosis.reentry_taint_lifts =
-                self.diagnosis.reentry_taint_lifts.saturating_add(1);
-            self.claim_store.claims_prune_dirty = true;
+            self.diagnosis.note_taint_lift();
+            self.claim_store.mark_prune_due();
             out.push(ExpiredImageTaint {
                 image,
                 cause: pending.cause,
                 pruned_claims: pending.pruned,
-                pass: self.domains.fallback_pass,
+                pass: self.domains.fallback_pass(),
             });
             if self.taint.sweep_pending.is_empty() {
                 self.reset_sweep_cursors();
@@ -402,7 +374,7 @@ impl JournalAdapter {
             {
                 assert!(
                     rows == 1
-                        || stamp.saturating_add(TAINT_TTL_PASSES) <= self.domains.fallback_pass,
+                        || stamp.saturating_add(TAINT_TTL_PASSES) <= self.domains.fallback_pass(),
                     "image {image:?}: a live quarantine keeps its row"
                 );
             }
@@ -436,7 +408,7 @@ impl JournalAdapter {
     pub(super) fn sweep_prune_pending_slice(&mut self, credit: &mut Credit) -> bool {
         loop {
             let Some((identity, _)) =
-                next_after(&self.claim_store.claims, self.taint.sweep_claims_after)
+                next_after(self.claim_store.claims(), self.taint.sweep_claims_after)
             else {
                 self.taint.sweep_claims_after = None;
                 self.taint.sweep_claim_key_after = None;
@@ -448,7 +420,7 @@ impl JournalAdapter {
             let after_key = self.taint.sweep_claim_key_after;
             let key =
                 self.claim_store
-                    .claims
+                    .claims()
                     .get(&identity)
                     .and_then(|claimants| match after_key {
                         None => claimants.keys().next().copied(),
@@ -486,14 +458,16 @@ impl JournalAdapter {
                 continue;
             };
             let mut dropped = 0usize;
-            let exhausted =
-                self.sweep_prune_deque(credit, &identity, &key, quarantined_at, &mut dropped);
+            let exhausted = self.claim_store.drop_expired_claims(
+                credit,
+                &identity,
+                &key,
+                quarantined_at,
+                &mut dropped,
+            );
             // Apply this deque's drops before any yield: counts
             // never lag the store.
-            for _ in 0..dropped {
-                self.claim_store.claim_counts -= 1;
-                self.unindex_claim(key);
-            }
+            self.claim_store.note_expired(key, dropped);
             if let Some(pending) = self.taint.sweep_pending.get_mut(&identity.image) {
                 pending.pruned += dropped;
             }
@@ -506,76 +480,10 @@ impl JournalAdapter {
             // vacated identity advances the cursors at once: the
             // next step must not read a stale key cursor under the
             // following identity.
-            let vacated_key = self
-                .claim_store
-                .claims
-                .get(&identity)
-                .and_then(|claimants| claimants.get(&key))
-                .is_some_and(VecDeque::is_empty);
-            if vacated_key
-                && let Some(claimants) = self.claim_store.claims.edit().get_mut(&identity)
-            {
-                claimants.remove(&key);
-            }
-            if self
-                .claim_store
-                .claims
-                .get(&identity)
-                .is_some_and(BTreeMap::is_empty)
-            {
-                self.claim_store.claims.edit().remove(&identity);
+            if self.claim_store.vacate(&identity, key) {
                 self.taint.sweep_claims_after = Some(identity);
                 self.taint.sweep_claim_key_after = None;
             }
-        }
-    }
-
-    /// Examine one claimant deque front-to-back (fix3 B2): each
-    /// claim pays one unit; tainted-era claims (filed before the
-    /// quarantine stamp's TTL elapsed) pop into `dropped`. Claims
-    /// file in pass order (the one production filing appends at the
-    /// current pass, and the pass never decreases), so the first
-    /// survivor ends the deque: every later claim is at least as
-    /// fresh. It stays at the front, and the deque completes. The
-    /// caller applies the drops. Returns whether the slice exhausted
-    /// mid-deque (the unexamined claim returns to the front: only
-    /// drops left before it, so the next slice examines it first).
-    pub(super) fn sweep_prune_deque(
-        &mut self,
-        credit: &mut Credit,
-        identity: &CallIdentity,
-        key: &JournalDomainKey,
-        quarantined_at: u64,
-        dropped: &mut usize,
-    ) -> bool {
-        loop {
-            let Some(mine) = self
-                .claim_store
-                .claims
-                .edit()
-                .get_mut(identity)
-                .and_then(|claimants| claimants.get_mut(key))
-            else {
-                return false;
-            };
-            let Some(claim) = mine.pop_front() else {
-                return false;
-            };
-            let Some(_unit) = credit.pay() else {
-                mine.push_front(claim);
-                return true;
-            };
-            if claim_survives_expiry(&claim, quarantined_at) {
-                #[cfg(test)]
-                assert!(
-                    mine.iter()
-                        .all(|later| claim_survives_expiry(later, quarantined_at)),
-                    "claims file in pass order: every claim behind a survivor survives"
-                );
-                mine.push_front(claim);
-                return false;
-            }
-            *dropped += 1;
         }
     }
 

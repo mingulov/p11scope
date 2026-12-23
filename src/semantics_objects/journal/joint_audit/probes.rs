@@ -254,9 +254,9 @@ impl IngestedJointQuantum {
         assert!(!adapter.is_tainted((exact.key.cookie, exact.key.exec)));
         assert!(adapter.is_tainted((image.key.cookie, image.key.exec)));
         assert!(!adapter.is_tainted((healthy.key.cookie, healthy.key.exec)));
-        assert!(adapter.domains.keys[&exact.key].s1only_original_refused);
-        assert!(!adapter.domains.keys[&image.key].s1only_original_refused);
-        assert!(!adapter.domains.keys[&healthy.key].s1only_original_refused);
+        assert!(adapter.domains.key_states()[&exact.key].s1only_original_refused);
+        assert!(!adapter.domains.key_states()[&image.key].s1only_original_refused);
+        assert!(!adapter.domains.key_states()[&healthy.key].s1only_original_refused);
         assert_eq!(self.pending_refused_proof(adapter, exact.key), Some(exact));
         assert_eq!(self.pending_refused_proof(adapter, image.key), Some(image));
         assert_eq!(self.pending_refused_proof(adapter, healthy.key), None);
@@ -269,7 +269,7 @@ impl IngestedJointQuantum {
             &mut self.raw_failure.as_mut().unwrap().scope,
             SealFailureScope::AffectedDomains(purported),
         );
-        let healthy_refused = adapter.domains.keys[&healthy.key].refused;
+        let healthy_refused = adapter.domains.key_states()[&healthy.key].refused;
         adapter
             .domains
             .keys

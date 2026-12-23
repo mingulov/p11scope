@@ -21,7 +21,7 @@ impl JournalAdapter {
         let facts = &mut scan.facts;
         let unconverted = entry.converted_ticket.is_none();
         let within = entry.begin_ordinal <= frontier;
-        if unconverted && within && !self.domains.image_keys.contains_key(&entry.image) {
+        if unconverted && within && !self.domains.image_keys().contains_key(&entry.image) {
             facts.barrier = true;
             let terminated = entry.end.is_some_and(|end| end.ordinal <= frontier)
                 || entry
@@ -163,7 +163,7 @@ impl JournalAdapter {
         let (key, frontier, birth_cut) = (stamp.key, stamp.frontier, stamp.birth_cut);
         let facts = &mut scan.facts;
         let within = refused.cut <= frontier;
-        if within && !self.domains.image_keys.contains_key(&refused.image) {
+        if within && !self.domains.image_keys().contains_key(&refused.image) {
             facts.barrier = true;
             facts.barrier_settled = true;
         }
@@ -245,7 +245,7 @@ impl JournalAdapter {
     ) {
         let claims = self
             .claim_store
-            .claims
+            .claims()
             .get(identity)
             .and_then(|claimants| claimants.get(&key));
         let have = claims.map_or(0, VecDeque::len);
@@ -336,7 +336,7 @@ impl JournalAdapter {
     /// (one lookup), never a walk.
     pub(crate) fn image_key_extent(&self, cookie: u64, exec: u64) -> usize {
         self.domains
-            .image_keys
+            .image_keys()
             .get(&(cookie, exec))
             .map_or(0, Vec::len)
     }
@@ -364,7 +364,7 @@ impl JournalAdapter {
         while at < stop {
             let Some(key) = self
                 .domains
-                .image_keys
+                .image_keys()
                 .get(&(cookie, exec))
                 .and_then(|keys| keys.get(at))
                 .copied()
@@ -379,16 +379,7 @@ impl JournalAdapter {
             {
                 visited += 1;
             }
-            if let Some(state) = self.domains.keys.edit().get_mut(&key) {
-                state.bootstraps.clear();
-            }
-            // A reseed starts a new episode: a straddler tallied
-            // by the refused earlier birth belongs to that episode
-            // and never reaches a later close.
-            if let Some(marks) = self.domains.death_marks.get_mut(&key) {
-                marks.straddler = None;
-                marks.straddlers_unscanned = false;
-            }
+            self.domains.reseed(key);
         }
         #[cfg(test)]
         self.note_births_visits(visited);
@@ -400,20 +391,20 @@ impl JournalAdapter {
     /// was never attested. Such entries barrier every seal past them.
     #[cfg(test)] // Synchronous oracle for the paid seal scan's differential tests.
     pub(in crate::semantics_objects::journal) fn has_unbound_staging(&self, frontier: u64) -> bool {
-        self.staged.open.values().any(|entry| {
+        self.staged.open().values().any(|entry| {
             #[cfg(test)]
             self.sealing
                 .barrier_row_visits
                 .set(self.sealing.barrier_row_visits.get().saturating_add(1));
             entry.converted_ticket.is_none()
                 && entry.begin_ordinal <= frontier
-                && !self.domains.image_keys.contains_key(&entry.image)
-        }) || self.staged.refused.iter().any(|refused| {
+                && !self.domains.image_keys().contains_key(&entry.image)
+        }) || self.staged.refused().iter().any(|refused| {
             #[cfg(test)]
             self.sealing
                 .barrier_row_visits
                 .set(self.sealing.barrier_row_visits.get().saturating_add(1));
-            refused.cut <= frontier && !self.domains.image_keys.contains_key(&refused.image)
+            refused.cut <= frontier && !self.domains.image_keys().contains_key(&refused.image)
         })
     }
 
@@ -434,7 +425,7 @@ impl JournalAdapter {
         let live = self.live_keys_for_image((key.cookie, key.exec));
         if self
             .staged
-            .refused
+            .refused()
             .iter()
             .any(|entry| entry.image == (key.cookie, key.exec) && entry.cut <= frontier.0)
         {
@@ -442,7 +433,7 @@ impl JournalAdapter {
         }
         let mut waiting = false;
         let mut needed = BTreeMap::<CallIdentity, usize>::new();
-        for entry in self.staged.open.values().filter(|entry| {
+        for entry in self.staged.open().values().filter(|entry| {
             entry.image == (key.cookie, key.exec)
                 && entry.begin_ordinal <= frontier.0
                 && entry.converted_ticket.is_none()
@@ -468,7 +459,7 @@ impl JournalAdapter {
         waiting
             && needed.into_iter().all(|(identity, count)| {
                 self.claim_store
-                    .claims
+                    .claims()
                     .get(&identity)
                     .and_then(|claimants| claimants.get(&key))
                     .is_some_and(|claims| claims.len() >= count)

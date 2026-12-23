@@ -22,7 +22,7 @@ impl BootstrapReceipt {
         adapter: &JournalAdapter,
         grant: &SessionBirthGrant,
     ) -> Result<Self, BirthRefusal> {
-        if grant.closure_generation != adapter.audit.closure_generation {
+        if grant.closure_generation != adapter.audit.closure_generation() {
             return Err(BirthRefusal::ClosureStale);
         }
         let fenced_through = adapter.key_resume_fence(grant.proof.key);

@@ -8,6 +8,7 @@ mod audit_types;
 mod claimants;
 mod classification;
 mod counters;
+pub(super) use counters::Diagnosis;
 mod entry;
 mod h3_evidence;
 mod intake;

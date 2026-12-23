@@ -38,13 +38,13 @@ impl JournalAdapter {
         }
         let own_first = self
             .domains
-            .sightings
+            .sightings()
             .get(&image)
             .map(|sighting| sighting.first_seen)
             .unwrap_or(u64::MAX);
         let mint = self
             .domains
-            .sightings
+            .sightings()
             .range((image.0, 0)..=(image.0, u64::MAX))
             .filter(|(_, sighting)| {
                 sighting.first_history.is_none() && sighting.first_seen < own_first
@@ -122,7 +122,7 @@ impl JournalAdapter {
         if self.image_taint_blocks(image, fenced_through) {
             return Err(BirthRefusal::ImageTainted);
         }
-        let Some(sighting) = self.domains.sightings.get(&image) else {
+        let Some(sighting) = self.domains.sightings().get(&image) else {
             return Err(BirthRefusal::ImageUnknown);
         };
         match birth {
@@ -143,7 +143,7 @@ impl JournalAdapter {
                         .is_some_and(|at| at <= birth_cut && at > fenced_through)
                     || self
                         .audit
-                        .last_audit_failure
+                        .last_failure()
                         .is_some_and(|at| at >= sighting.first_seen && at > fenced_through)
                 {
                     return Err(BirthRefusal::AbsenceUnproven);
@@ -156,7 +156,7 @@ impl JournalAdapter {
                 // a chain break above the cut refuses.
                 if self
                     .audit
-                    .last_audit_failure
+                    .last_failure()
                     .is_some_and(|at| at > birth_cut && at > fenced_through)
                 {
                     return Err(BirthRefusal::AttachHistoryBroken);
@@ -174,11 +174,7 @@ impl JournalAdapter {
     /// seals. A supplied integer never advances the closure: production
     /// grants mint only through the H0 owner's validated association.
     pub(crate) fn install_closure_grant(&mut self, grant: &SessionClosureGrant) -> bool {
-        if grant.generation < self.audit.closure_generation {
-            return false;
-        }
-        self.audit.closure_generation = grant.generation;
-        true
+        self.audit.advance_closure(grant.generation)
     }
 
     /// Read-only twin of the key-binding refusal checks: which refusal
@@ -190,11 +186,11 @@ impl JournalAdapter {
         &self,
         admitted: &AdmittedInstanceCall,
     ) -> Result<(), AttestationRefusal> {
-        if self.stream.stopped || self.stream.invalidated {
+        if self.stream.is_stopped() || self.stream.is_invalidated() {
             return Err(AttestationRefusal::Stopped);
         }
         let key = self.resolve_binding_key(admitted);
-        let fresh = !self.domains.keys.contains_key(&key);
+        let fresh = !self.domains.key_states().contains_key(&key);
         let fenced_through = self.key_resume_fence(key);
         if self.image_taint_blocks((key.cookie, key.exec), fenced_through)
             && self.quarantine_end_applies(admitted).is_none()
@@ -202,7 +198,7 @@ impl JournalAdapter {
             return Err(AttestationRefusal::ImageTainted);
         }
         if fresh
-            && let Some(siblings) = self.domains.image_keys.get(&(key.cookie, key.exec))
+            && let Some(siblings) = self.domains.image_keys().get(&(key.cookie, key.exec))
             && siblings.iter().any(|sibling| {
                 // A second live key refuses only beside a live,
                 // registered sibling whose conversion still blocks
@@ -214,13 +210,13 @@ impl JournalAdapter {
                 // covers the re-entry rule too.
                 sibling != &key
                     && self.key_is_live(*sibling)
-                    && self.domains.keys[sibling].model_registered
+                    && self.domains.key_states()[sibling].model_registered
                     && self.sibling_blocks_rebirth(*sibling)
             })
         {
             return Err(AttestationRefusal::ImageSealed);
         }
-        if fresh && self.domains.keys.len() >= self.limits.domain_keys {
+        if fresh && self.domains.key_states().len() >= self.limits.domain_keys {
             return Err(AttestationRefusal::KeysExhausted);
         }
         Ok(())
@@ -251,7 +247,7 @@ impl JournalAdapter {
             .set(self.domains.binding_resolutions.get().saturating_add(1));
         let latest = self
             .domains
-            .binding_latest
+            .binding_latest()
             .get(&JournalDomainKey {
                 incarnation: 0,
                 ..base
@@ -267,27 +263,6 @@ impl JournalAdapter {
         (live, latest)
     }
 
-    /// Record one bound key's domain tag under its (image,
-    /// router, caller) triple. Called beside both production
-    /// `image_keys` appends; tests posing keys directly maintain it
-    /// the same way. Ambiguity sticks: once two tags share a
-    /// triple, the append-only history keeps them shared.
-    pub(in crate::semantics_objects::journal) fn note_binding_domain_tag(
-        &mut self,
-        key: JournalDomainKey,
-    ) {
-        let triple = ((key.cookie, key.exec), key.router, key.caller);
-        self.domains
-            .binding_domain_tags
-            .entry(triple)
-            .and_modify(|slot| {
-                if *slot != DomainTagResolution::Unique(key.domain_tag) {
-                    *slot = DomainTagResolution::Ambiguous;
-                }
-            })
-            .or_insert(DomainTagResolution::Unique(key.domain_tag));
-    }
-
     /// Test oracle: the former full walk of the image's key list.
     #[cfg(test)]
     pub(in crate::semantics_objects::journal) fn binding_incarnations_by_scan(
@@ -296,7 +271,7 @@ impl JournalAdapter {
     ) -> (Option<JournalDomainKey>, Option<JournalDomainKey>) {
         let mut live = None;
         let mut latest = None;
-        if let Some(siblings) = self.domains.image_keys.get(&(base.cookie, base.exec)) {
+        if let Some(siblings) = self.domains.image_keys().get(&(base.cookie, base.exec)) {
             for sibling in siblings {
                 if !sibling.same_binding(&base) {
                     continue;
@@ -322,7 +297,7 @@ impl JournalAdapter {
     ) -> Option<DomainTagResolution> {
         let mut domain_tag = None;
         let mut ambiguous = false;
-        if let Some(keys) = self.domains.image_keys.get(&image) {
+        if let Some(keys) = self.domains.image_keys().get(&image) {
             for key in keys {
                 if key.router == router && key.caller == caller {
                     match domain_tag {
@@ -352,7 +327,7 @@ impl JournalAdapter {
         key: &JournalDomainKey,
     ) -> usize {
         self.claim_store
-            .claims
+            .claims()
             .values()
             .filter_map(|claimants| claimants.get(key))
             .map(VecDeque::len)
@@ -365,7 +340,7 @@ impl JournalAdapter {
     #[cfg(test)]
     pub(in crate::semantics_objects::journal) fn check_claims_by_key(&self) {
         let mut scanned: BTreeMap<JournalDomainKey, usize> = BTreeMap::new();
-        for claimants in self.claim_store.claims.values() {
+        for claimants in self.claim_store.claims().values() {
             for (key, mine) in claimants {
                 if !mine.is_empty() {
                     *scanned.entry(*key).or_insert(0) += mine.len();
@@ -373,47 +348,10 @@ impl JournalAdapter {
             }
         }
         assert_eq!(
-            self.claim_store.claims_by_key, scanned,
+            *self.claim_store.by_key(),
+            scanned,
             "the per-key claim index matches the claim store"
         );
-    }
-
-    /// Count one filed claim under its key (fix3 B2).
-    pub(in crate::semantics_objects::journal) fn index_claim(&mut self, key: JournalDomainKey) {
-        *self.claim_store.claims_by_key.entry(key).or_insert(0) += 1;
-    }
-
-    /// Drop one consumed/pruned claim from its key's count (fix3
-    /// B2); zero-count keys leave the map. Fail loud on drift:
-    /// every test mint differentially checks this index against a
-    /// full scan, so production drift is a bug, never a count.
-    pub(in crate::semantics_objects::journal) fn unindex_claim(&mut self, key: JournalDomainKey) {
-        let count = self
-            .claim_store
-            .claims_by_key
-            .get_mut(&key)
-            .expect("removed claim was indexed");
-        *count -= 1;
-        if *count == 0 {
-            self.claim_store.claims_by_key.remove(&key);
-        }
-    }
-
-    /// Drop several removed claims from one key's count (fix3 B2).
-    pub(in crate::semantics_objects::journal) fn unindex_claims(
-        &mut self,
-        key: JournalDomainKey,
-        removed: usize,
-    ) {
-        let count = self
-            .claim_store
-            .claims_by_key
-            .get_mut(&key)
-            .expect("removed claims were indexed");
-        *count -= removed;
-        if *count == 0 {
-            self.claim_store.claims_by_key.remove(&key);
-        }
     }
 
     pub(in crate::semantics_objects::journal) fn resolve_binding_key(
@@ -451,7 +389,7 @@ impl JournalAdapter {
         };
         let permanently_dead = self
             .domains
-            .keys
+            .key_states()
             .get(&last)
             .is_some_and(|state| state.refused || state.tainted || state.era_ended);
         // No live incarnation exists here, so quarantine-end needs no
@@ -494,24 +432,24 @@ impl JournalAdapter {
         &self,
         latest: JournalDomainKey,
     ) -> bool {
-        self.domains.keys.get(&latest).is_some_and(|state| {
+        self.domains.key_states().get(&latest).is_some_and(|state| {
             state.void_fence > 0
                 && (!state.refused
                     || self
                         .domains
-                        .death_marks
+                        .death_marks()
                         .get(&latest)
                         .is_some_and(|marks| marks.refused_capable == Some(false)))
                 && (!state.tainted
                     || self
                         .domains
-                        .death_marks
+                        .death_marks()
                         .get(&latest)
                         .is_some_and(|marks| marks.tainted))
                 && (!state.era_ended
                     || self
                         .domains
-                        .death_marks
+                        .death_marks()
                         .get(&latest)
                         .is_some_and(|marks| marks.ended))
         })
@@ -551,7 +489,7 @@ impl JournalAdapter {
             return Some(SuccessorRule::Death);
         }
         let blocked = permanently_dead
-            || self.image_taint_blocks((last.cookie, last.exec), *self.stream.voided_through)
+            || self.image_taint_blocks((last.cookie, last.exec), self.stream.voided_through())
             || self.fenced_live_quarantine_served(last);
         (blocked && self.quarantine_end_eligible(admitted, last))
             .then_some(SuccessorRule::QuarantineEnd)
@@ -564,7 +502,7 @@ impl JournalAdapter {
         key: JournalDomainKey,
     ) -> Option<u32> {
         self.domains
-            .death_marks
+            .death_marks()
             .get(&key)
             .and_then(|marks| marks.fallback)
             .map(|mark| self.fallback_wait(mark))
@@ -576,7 +514,7 @@ impl JournalAdapter {
         &self,
         mark: FallbackFenceMark,
     ) -> u32 {
-        u32::try_from(mark.expires_at.saturating_sub(self.domains.fallback_pass))
+        u32::try_from(mark.expires_at.saturating_sub(self.domains.fallback_pass()))
             .unwrap_or(u32::MAX)
     }
 
@@ -598,11 +536,11 @@ impl JournalAdapter {
     ) -> u64 {
         let own = self
             .domains
-            .keys
+            .key_states()
             .get(&key)
             .map_or(0, |state| state.void_fence);
         let inherited = self.inherited_fallback_fence(key).unwrap_or(0);
-        own.max(*self.stream.voided_through).max(inherited)
+        own.max(self.stream.voided_through()).max(inherited)
     }
 
     /// The predecessor's fallback fence when `key` is a successor
@@ -615,7 +553,7 @@ impl JournalAdapter {
             .checked_sub(1)
             .and_then(|incarnation| {
                 self.domains
-                    .death_marks
+                    .death_marks()
                     .get(&JournalDomainKey { incarnation, ..key })
             })
             .and_then(|marks| marks.fallback)

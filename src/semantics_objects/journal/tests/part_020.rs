@@ -430,7 +430,7 @@ fn seal_time_doom_keeps_a_sibling_exact_history_on_a_wide_image() {
             .or_default()
             .push_back(claim);
         scene.adapter.claim_store.claim_counts += 1;
-        scene.adapter.index_claim(sibling);
+        scene.adapter.claim_store.index_claim(sibling);
         native
     };
     let doomed_ordinal = scene
@@ -576,7 +576,7 @@ fn seal_time_doom_keeps_a_sibling_exact_refused_begin_on_a_wide_image() {
             .or_default()
             .push_back(claim);
         scene.adapter.claim_store.claim_counts += 1;
-        scene.adapter.index_claim(sibling);
+        scene.adapter.claim_store.index_claim(sibling);
     }
     let bootstrap = scene.bootstrap(proof, 0);
     let failure = scene

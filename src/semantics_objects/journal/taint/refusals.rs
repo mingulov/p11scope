@@ -35,7 +35,7 @@ impl JournalAdapter {
         gap: JournalGap,
     ) -> SealFailure {
         if unlocalized {
-            self.stream.invalidated = true;
+            self.stream.invalidate();
             let ticket = self.issue_rejection(RecoveryMode::RefuseAll, true, None);
             let mut failure = SealFailure {
                 take_failed: None,
@@ -46,7 +46,7 @@ impl JournalAdapter {
                 fence: None,
             };
             if !self.settle_inline(model, ticket, &mut failure) {
-                self.rejections.raw_rejection = Some(ticket);
+                self.rejections.hold_raw(ticket);
             }
             return failure;
         }
@@ -67,7 +67,7 @@ impl JournalAdapter {
             fence: None,
         };
         if !self.settle_inline(model, ticket, &mut failure) {
-            self.rejections.raw_rejection = Some(ticket);
+            self.rejections.hold_raw(ticket);
         }
         failure
     }
@@ -102,7 +102,7 @@ impl JournalAdapter {
             fence: None,
         };
         if !self.settle_inline(model, ticket, &mut failure) {
-            self.rejections.raw_rejection = Some(ticket);
+            self.rejections.hold_raw(ticket);
         }
         failure
     }
@@ -121,8 +121,7 @@ impl JournalAdapter {
     ) -> (u64, u64) {
         let tag = self
             .session
-            .resource_producers
-            .as_ref()
+            .producers()
             .map_or(0, |producers| producers.native_domain().journal_tag());
         let mut entry = self
             .staged
@@ -140,7 +139,7 @@ impl JournalAdapter {
         entry.s1only_subject = Some(key);
         self.staged.s1only_open.insert(native);
         assert!(
-            !self.domains.keys.contains_key(&key),
+            !self.domains.key_states().contains_key(&key),
             "the subject key is unminted"
         );
         key.image()
@@ -154,6 +153,6 @@ impl JournalAdapter {
     }
 
     pub(crate) fn taint_lifts_at_fence_for_test(&self, image: (u64, u64)) -> bool {
-        !self.image_taint_blocks(image, *self.stream.voided_through)
+        !self.image_taint_blocks(image, self.stream.voided_through())
     }
 }

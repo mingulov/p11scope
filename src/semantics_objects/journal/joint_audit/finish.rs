@@ -108,7 +108,7 @@ impl IngestedJointQuantum {
         // Zero eligible heads still require the same exact continuation and
         // native prefix. A refused finish must leave the baseline unchanged.
         let (_, owner, _, _, _) = ports.split();
-        owner.adapter_mut().audit.last_fault = Some(fault_after);
+        owner.adapter_mut().audit.pin_fault(fault_after);
         Ok(disposed)
     }
 

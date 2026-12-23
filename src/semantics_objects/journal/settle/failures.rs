@@ -5,6 +5,11 @@
 use super::*;
 
 impl JournalAdapter {
+    /// Grant the one grace frame for a barrier still in flight at `frontier`.
+    pub(crate) fn take_unbound_in_flight_grace(&self, frontier: u64) -> bool {
+        self.sealing.take_unbound_grace(frontier)
+    }
+
     /// The one preservation decision for an unbounded abandonment
     /// against its image's completed basis (batch and sliced paths): a
     /// sole live key is doomed, a keyless image is tainted, and a shared
@@ -51,7 +56,7 @@ impl JournalAdapter {
         budget: &mut usize,
     ) -> bool {
         let build = bases.entry(image).or_insert_with(|| {
-            let listed = self.domains.image_keys.get(&image);
+            let listed = self.domains.image_keys().get(&image);
             PreservedBasis {
                 live: BTreeSet::new(),
                 keyed: listed.is_some(),
@@ -67,7 +72,7 @@ impl JournalAdapter {
         while build.next < extent && *left > 0 {
             let key = self
                 .domains
-                .image_keys
+                .image_keys()
                 .get(&image)
                 .and_then(|listed| listed.get(build.next))
                 .copied();
@@ -92,7 +97,7 @@ impl JournalAdapter {
     ) -> Option<ObjectDomain> {
         let proof = bootstrap.proof();
         self.domains
-            .keys
+            .key_states()
             .get(&proof.key)
             .filter(|state| state.era == proof.era)
             .map(|state| {
@@ -109,8 +114,8 @@ impl JournalAdapter {
         // requested allocation is capacity * size_of::<ObjectDomain>();
         // the failure releases it on drop. H9's byte envelope remains a
         // separate enforcement carry; a None byte limit is not enforcement.
-        let mut domains = Vec::with_capacity(self.domains.keys.len());
-        domains.extend(self.domains.keys.iter().map(|(key, state)| {
+        let mut domains = Vec::with_capacity(self.domains.key_states().len());
+        domains.extend(self.domains.key_states().iter().map(|(key, state)| {
             JournalDomainProof {
                 key: *key,
                 era: state.era,
@@ -148,44 +153,19 @@ impl JournalAdapter {
 
     /// A seal wait, recording its cause for this attempt.
     pub(in crate::semantics_objects::journal) fn wait(&self, why: SealWait) -> SealFailure {
-        self.sealing.seal_wait.set(why);
+        self.sealing.record_wait(why);
         self.failure(JournalGap::BoundNotReady)
     }
 
     /// The last seal attempt's wait cause (`None` when it did not wait).
     pub(crate) fn last_seal_wait(&self) -> SealWait {
-        self.sealing.seal_wait.get()
+        self.sealing.wait_cause()
     }
 
     /// Whether the last decided seal wait could only be grounded by a
     /// future terminal, decided on the same paid scan as the wait.
     pub(crate) fn last_seal_awaits_terminal(&self) -> bool {
-        self.sealing.seal_awaits_terminal.get()
-    }
-
-    /// Whether the last decided `UnboundStaging` wait may advance the
-    /// frame at `frontier` as future input, recording the grace when it
-    /// does. Only a barrier made entirely of unbound BEGINs still in
-    /// flight at the cut qualifies: their returns, and the S1 calls
-    /// that dispose or refuse their images, arrive in a later quantum,
-    /// so retrying this immutable frame can only end in the
-    /// no-progress void. The grace is per frontier, not per row: a
-    /// barrier whose oldest in-flight row is newer than the last granted
-    /// frontier gets one grace frame; a barrier still holding a row at
-    /// or below it (even beside newer rows) retries toward the void shed
-    /// as before. Re-asking for the granted frontier is idempotent (a
-    /// settle that yields for budget asks again).
-    pub(crate) fn take_unbound_in_flight_grace(&self, frontier: u64) -> bool {
-        let granted = self.sealing.unbound_grace_through.get();
-        let grants = unbound_in_flight_grace_applies(
-            self.sealing.seal_unbound_in_flight.get(),
-            granted,
-            frontier,
-        );
-        if grants {
-            self.sealing.unbound_grace_through.set(frontier);
-        }
-        grants
+        self.sealing.awaits_terminal()
     }
 
     pub(in crate::semantics_objects::journal) fn failure(&self, gap: JournalGap) -> SealFailure {
@@ -226,14 +206,8 @@ impl JournalAdapter {
             super::super::state::DomainRetirement::abandon(domain),
         );
         let lived = self.key_is_live(key);
-        self.domains
-            .keys
-            .edit()
-            .get_mut(&key)
-            .expect("sealed key")
-            .refused = true;
-        self.note_refused_mark(key, capable);
-        self.claim_store.claims_prune_dirty |= lived;
+        self.domains.refuse(key, capable);
+        self.claim_store.note_key_death(lived);
         let mut failure = SealFailure {
             take_failed: None,
             gap: JournalGap::DomainTainted,
@@ -297,37 +271,7 @@ impl JournalAdapter {
         key: JournalDomainKey,
     ) {
         let lived = self.key_is_live(key);
-        self.domains
-            .keys
-            .edit()
-            .get_mut(&key)
-            .expect("sealed key")
-            .tainted = true;
-        self.note_tainted_mark(key);
-        self.claim_store.claims_prune_dirty |= lived;
-    }
-
-    /// Record one key's refusal grounding (capable frame or dead
-    /// frame) for incarnation fencing.
-    pub(in crate::semantics_objects::journal) fn note_refused_mark(
-        &mut self,
-        key: JournalDomainKey,
-        capable: bool,
-    ) {
-        let marks = self.domains.death_marks.entry(key).or_default();
-        marks.refused_capable = Some(marks.refused_capable.map_or(capable, |was| was || capable));
-    }
-
-    /// Record one key's taint for incarnation fencing.
-    pub(in crate::semantics_objects::journal) fn note_tainted_mark(
-        &mut self,
-        key: JournalDomainKey,
-    ) {
-        self.domains.death_marks.entry(key).or_default().tainted = true;
-    }
-
-    /// Record one key's clean close for incarnation fencing.
-    pub(in crate::semantics_objects::journal) fn note_ended_mark(&mut self, key: JournalDomainKey) {
-        self.domains.death_marks.entry(key).or_default().ended = true;
+        assert!(self.domains.taint_key(key), "sealed key");
+        self.claim_store.note_key_death(lived);
     }
 }

@@ -143,7 +143,7 @@ fn object_journal_sweep_slice_prunes_across_passes_with_exact_units() {
             .or_default()
             .push_back(scripted_sweep_claim(100 + n, 0, (COOKIE, EXEC)));
         scene.adapter.claim_store.claim_counts += 1;
-        scene.adapter.index_claim(key_a);
+        scene.adapter.claim_store.index_claim(key_a);
     }
     for n in 0..10u64 {
         let identity = CallIdentity {
@@ -160,7 +160,7 @@ fn object_journal_sweep_slice_prunes_across_passes_with_exact_units() {
             .or_default()
             .push_back(scripted_sweep_claim(10_000 + n, 20, (COOKIE, EXEC)));
         scene.adapter.claim_store.claim_counts += 1;
-        scene.adapter.index_claim(key_a);
+        scene.adapter.claim_store.index_claim(key_a);
     }
     scene.adapter.check_claims_by_key();
     scene
@@ -263,7 +263,7 @@ fn object_journal_sweep_long_deque_ends_at_its_first_survivor() {
                 .or_default()
                 .push_back(scripted_sweep_claim(admission, filed_pass, (COOKIE, EXEC)));
             scene.adapter.claim_store.claim_counts += 1;
-            scene.adapter.index_claim(key_a);
+            scene.adapter.claim_store.index_claim(key_a);
         };
         for n in 0..drops {
             file(&mut scene, 100 + n, 0);
@@ -342,7 +342,7 @@ fn object_journal_sweep_restamp_mid_drain_adopts_and_records_all() {
             .or_default()
             .push_back(scripted_sweep_claim(200 + n, 0, (COOKIE, EXEC)));
         scene.adapter.claim_store.claim_counts += 1;
-        scene.adapter.index_claim(key_a);
+        scene.adapter.claim_store.index_claim(key_a);
     }
     scene
         .adapter
@@ -408,7 +408,7 @@ fn object_journal_sweep_fresh_claim_filed_mid_drain_survives() {
             .or_default()
             .push_back(scripted_sweep_claim(300 + n, 0, (COOKIE, EXEC)));
         scene.adapter.claim_store.claim_counts += 1;
-        scene.adapter.index_claim(key_a);
+        scene.adapter.claim_store.index_claim(key_a);
     }
     scene
         .adapter
@@ -439,7 +439,7 @@ fn object_journal_sweep_fresh_claim_filed_mid_drain_survives() {
             (COOKIE, EXEC),
         ));
     scene.adapter.claim_store.claim_counts += 1;
-    scene.adapter.index_claim(key_a);
+    scene.adapter.claim_store.index_claim(key_a);
     let mut records = Vec::new();
     for _ in 0..4 {
         let mut budget = SCOPED_RECOVERY_SLICE;
@@ -552,7 +552,7 @@ fn object_journal_sweep_one_cycle_serves_every_pending_image() {
                 .or_default()
                 .push_back(scripted_sweep_claim(400 + base + n, 0, image));
             scene.adapter.claim_store.claim_counts += 1;
-            scene.adapter.index_claim(key_a);
+            scene.adapter.claim_store.index_claim(key_a);
         }
         scene
             .adapter
@@ -735,7 +735,7 @@ fn object_journal_sweep_mid_drain_expiry_waits_for_own_record() {
             .or_default()
             .push_back(scripted_sweep_claim(500 + n, 0, (COOKIE, EXEC)));
         scene.adapter.claim_store.claim_counts += 1;
-        scene.adapter.index_claim(key_a);
+        scene.adapter.claim_store.index_claim(key_a);
     }
     scene
         .adapter
@@ -759,7 +759,7 @@ fn object_journal_sweep_mid_drain_expiry_waits_for_own_record() {
             .or_default()
             .push_back(scripted_sweep_claim(600 + n, 10, (COOKIE + 1, EXEC)));
         scene.adapter.claim_store.claim_counts += 1;
-        scene.adapter.index_claim(key_a);
+        scene.adapter.claim_store.index_claim(key_a);
     }
     scene
         .adapter
@@ -857,7 +857,7 @@ fn object_journal_sweep_prune_reads_one_key_per_step() {
             .or_default()
             .push_back(scripted_sweep_claim(700 + n as u64, 0, (COOKIE, EXEC)));
         scene.adapter.claim_store.claim_counts += 1;
-        scene.adapter.index_claim(key);
+        scene.adapter.claim_store.index_claim(key);
     }
     scene.adapter.check_claims_by_key();
     scene

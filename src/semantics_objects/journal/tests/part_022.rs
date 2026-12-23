@@ -482,7 +482,7 @@ fn object_journal_remint_transfers_dead_key_claim_without_taint() {
         .entry((key_b.cookie, key_b.exec))
         .or_default()
         .push(key_b);
-    scene.adapter.note_binding_domain_tag(key_b);
+    scene.adapter.domains.note_binding_domain_tag(key_b);
     let base = JournalDomainKey {
         incarnation: 0,
         ..key_b

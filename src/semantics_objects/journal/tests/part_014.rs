@@ -480,10 +480,10 @@ fn joint_keepup_retained_index_keeps_rewrite_rules() {
     let agreeing = keepup_claim_for_begin(&open_begin, open_begin.session_word());
     let foreign = keepup_claim_for_begin(&open_begin, open_begin.session_word() ^ 0x10);
     assert_eq!(naive_retained_named(&scene.adapter, &agreeing), 1);
-    assert_eq!(scene.adapter.retained_named(&identity, &agreeing), 1);
+    assert_eq!(scene.adapter.staged.retained_named(&identity, &agreeing), 1);
     assert_eq!(naive_retained_named(&scene.adapter, &foreign), 0);
     assert_eq!(
-        scene.adapter.retained_named(&identity, &foreign),
+        scene.adapter.staged.retained_named(&identity, &foreign),
         0,
         "an identity match with a disagreeing session names nothing"
     );
@@ -500,14 +500,14 @@ fn joint_keepup_retained_index_keeps_rewrite_rules() {
     assert_eq!(
         scene
             .adapter
-            .retained_named(&refused_identity, &refused_agreeing),
+            .staged.retained_named(&refused_identity, &refused_agreeing),
         1
     );
     assert_eq!(naive_retained_named(&scene.adapter, &refused_foreign), 0);
     assert_eq!(
         scene
             .adapter
-            .retained_named(&refused_identity, &refused_foreign),
+            .staged.retained_named(&refused_identity, &refused_foreign),
         0
     );
 }
@@ -528,7 +528,7 @@ fn joint_keepup_retained_census_drift_rebuilds_exactly() {
     // Drift: the census lost the member, as a missed update would.
     scene.adapter.staged.retained_counts.clear();
     scene.adapter.staged.retained_census_drift = true;
-    assert_eq!(scene.adapter.retained_named(&identity, &claim), 1);
+    assert_eq!(scene.adapter.staged.retained_named(&identity, &claim), 1);
     assert!(!scene.adapter.staged.retained_census_drift, "the read rebuilt it");
     assert_eq!(
         indexed_retained_counts(&scene.adapter),
@@ -554,7 +554,7 @@ fn joint_keepup_retained_census_drift_stops_debug_builds() {
     scene.adapter.staged.retained_counts.clear();
     scene
         .adapter
-        .retained_member_dec(identity_of_begin(&staged), RetainedMember::Open(native));
+        .staged.retained_member_dec(identity_of_begin(&staged), RetainedMember::Open(native));
 }
 
 #[test]

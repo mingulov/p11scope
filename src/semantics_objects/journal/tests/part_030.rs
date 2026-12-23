@@ -196,7 +196,7 @@ fn ended_unfenced_sibling_does_not_block_a_fresh_binding() {
         .get_mut(&proof.key)
         .expect("sealed key")
         .era_ended = true;
-    scene.adapter.note_ended_mark(proof.key);
+    scene.adapter.domains.note_ended_mark(proof.key);
     {
         let state = scene.adapter.domains.keys.get(&proof.key).expect("ended key");
         assert!(state.era_ended, "the sibling ended");

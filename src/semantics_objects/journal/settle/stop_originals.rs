@@ -5,26 +5,6 @@
 use super::*;
 
 impl JournalAdapter {
-    /// Advance one physical namespace's return fence past a consumed
-    /// proved return. The single consumption point for normal claim
-    /// consumption and exact orphan release alike: a proved return
-    /// that leaves the store must fence stale begins on its thread,
-    /// across exec and native-ticket resets. False (fail closed, no
-    /// write) when the namespace was never reserved: only callers
-    /// holding proved returns call this. Takes the fence map, not the
-    /// adapter, so claim consumption can advance mid-borrow.
-    pub(in crate::semantics_objects::journal) fn advance_physical_return_floor(
-        floors: &mut BTreeMap<u64, u64>,
-        pid_tgid: u64,
-        return_ns: u64,
-    ) -> bool {
-        let Some(floor) = floors.get_mut(&pid_tgid) else {
-            return false;
-        };
-        *floor = (*floor).max(return_ns);
-        true
-    }
-
     /// Consume one queued admission for a converted (or refused)
     /// call, returning its H0 ordinal. Every conversion holds a claim
     /// (attribution requires it, and coverage is checked before
@@ -36,35 +16,13 @@ impl JournalAdapter {
         identity: &CallIdentity,
         key: JournalDomainKey,
     ) -> Option<AdmittedJournalClaim> {
-        let mut vacated = false;
-        let mut popped = None;
-        if let Some(claimants) = self.claim_store.claims.edit().get_mut(identity) {
-            if let Some(ordinals) = claimants.get_mut(&key) {
-                popped = ordinals.pop_front();
-                if let Some(claim) = popped {
-                    self.claim_store.claim_counts -= 1;
-                    assert!(
-                        Self::advance_physical_return_floor(
-                            &mut self.thread_order.physical_return_floors,
-                            identity.pid_tgid,
-                            claim.return_ns
-                        ),
-                        "physical namespace reserved before claim consumption"
-                    );
-                }
-                if ordinals.is_empty() {
-                    claimants.remove(&key);
-                }
-            }
-            vacated = claimants.is_empty();
-        }
-        if popped.is_some() {
-            self.unindex_claim(key);
-        }
-        if vacated {
-            self.claim_store.claims.edit().remove(identity);
-        }
-        popped
+        let claim = self.claim_store.pop(identity, key)?;
+        assert!(
+            self.thread_order
+                .advance_return(identity.pid_tgid, claim.return_ns),
+            "physical namespace reserved before claim consumption"
+        );
+        Some(claim)
     }
 
     /// The stop split, purely: map one entry's evidence to its
@@ -183,7 +141,7 @@ impl JournalAdapter {
     ) -> Result<StopOriginalOutcome, joint_driver::RawQuantumRefusal> {
         use joint_driver::RawQuantumRefusal;
         let shape = shape_of_entry(entry);
-        let claimants = self.claim_store.claims.get(&shape.identity);
+        let claimants = self.claim_store.claims().get(&shape.identity);
         let my_claims = claimants
             .and_then(|claimants| claimants.get(&key))
             .map_or(0, |claims| claims.len());
@@ -261,11 +219,11 @@ impl JournalAdapter {
         let floors_ok = match entry.end {
             Some(_) => self
                 .thread_order
-                .physical_return_floors
-                .contains_key(&shape.identity.pid_tgid),
+                .return_floor(shape.identity.pid_tgid)
+                .is_some(),
             None => true,
         };
-        let bound = self.domains.image_keys.get(&entry.image);
+        let bound = self.domains.image_keys().get(&entry.image);
         let evidence = StopOriginalEvidence {
             my_claims,
             claiming_keys,

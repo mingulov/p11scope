@@ -295,6 +295,7 @@ impl JournalAdapter {
         fault: &impl FaultEpoch,
     ) -> Result<(), SealFailure> {
         self.check_collection_owner(audit)?;
+        self.audit.begin_collection();
         let seal_epoch = fault.fault_epoch();
         if let Err(gap) = audit.check(
             self.audit.last_fault(),
@@ -406,8 +407,13 @@ impl JournalAdapter {
                         self.diagnosis.note_absorbed_fault(chain);
                     }
                     let freshest = audit.fault_after.max(epoch);
+                    let behind = epoch > audit.fault_after
+                        && self
+                            .audit
+                            .last_fault()
+                            .is_none_or(|last| last == audit.fault_before);
                     self.audit
-                        .absorb_fault(freshest, self.stream.consumed_through());
+                        .absorb_fault(freshest, self.stream.consumed_through(), behind);
                     return Ok(());
                 }
             }

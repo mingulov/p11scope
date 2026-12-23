@@ -49,7 +49,7 @@ fn seal_post_collection_reread_absorbs_without_void() {
     );
     assert_eq!(scene.adapter.audit.last_fault, Some(9));
     assert!(
-        scene.adapter.audit.last_audit_failure.is_some(),
+        scene.adapter.audit.newest_failure().is_some(),
         "absorb still trips the absence chain"
     );
     assert_eq!(scene.adapter.voided_through_for_test(), 0);
@@ -141,7 +141,7 @@ fn repeat_fault_observation_absorbs_silently() {
             &moved,
         )
         .expect("first observation absorbs");
-    let tripped = scene.adapter.audit.last_audit_failure;
+    let tripped = scene.adapter.audit.newest_failure();
     assert_eq!(scene.adapter.audit.last_fault, Some(9));
     scene.attest();
     let again = begin_bytes(1, 3, create, 0);
@@ -173,7 +173,7 @@ fn repeat_fault_observation_absorbs_silently() {
         (0, 0),
         "absorbs count no void bucket"
     );
-    assert_eq!(scene.adapter.audit.last_audit_failure, tripped);
+    assert_eq!(scene.adapter.audit.newest_failure(), tripped);
 }
 
 #[test]
@@ -324,7 +324,7 @@ fn repeat_fault_observation_absorb_counts_once() {
         1,
         "the first absorb counts"
     );
-    let tripped = scene.adapter.audit.last_audit_failure;
+    let tripped = scene.adapter.audit.newest_failure();
     scene.attest();
     let again = begin_bytes(1, 3, create, 0);
     scene.ingest(&again);
@@ -354,7 +354,7 @@ fn repeat_fault_observation_absorb_counts_once() {
         after.audit_fault_absorbed_chain, 0,
         "the stale-bracket repeat counts nothing new"
     );
-    assert_eq!(scene.adapter.audit.last_audit_failure, tripped);
+    assert_eq!(scene.adapter.audit.newest_failure(), tripped);
 }
 
 #[test]

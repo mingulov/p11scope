@@ -143,7 +143,7 @@ impl JournalAdapter {
                         .is_some_and(|at| at <= birth_cut && at > fenced_through)
                     || self
                         .audit
-                        .last_failure()
+                        .newest_failure()
                         .is_some_and(|at| at >= sighting.first_seen && at > fenced_through)
                 {
                     return Err(BirthRefusal::AbsenceUnproven);

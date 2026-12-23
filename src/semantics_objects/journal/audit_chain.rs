@@ -6,6 +6,9 @@ owned_state! {
     /// failure, the H3 void watermark and the closure generation.
     pub(super) struct AuditChain {
         last_audit_failure: Option<u64>,
+        /// A failure right behind the newest collection: it breaks what goes
+        /// on from there, not that collection.
+        failure_behind: Option<u64>,
         /// H0 positions below this watermark were voided by an H3-loss
         /// seal: re-presented barriers at or below it wait instead of
         /// voiding twice. Monotone; H0's allocator ascends, so each new
@@ -33,16 +36,31 @@ impl AuditChain {
     }
 
     /// Absorb a fault move seen at consumption position `at`. Only a move
-    /// past the baseline advances it and counts as an audit failure.
-    pub(super) fn absorb_fault(&mut self, freshest: u64, at: u64) {
+    /// past the baseline advances it and counts as an audit failure; one that
+    /// came after the collection (`behind`) counts from the next one on.
+    pub(super) fn absorb_fault(&mut self, freshest: u64, at: u64, behind: bool) {
         if self.last_fault.is_none_or(|last| freshest > last) {
-            self.last_audit_failure = Some(at);
+            if behind {
+                self.failure_behind = Some(at);
+            } else {
+                self.last_audit_failure = Some(at);
+            }
             self.last_fault = Some(freshest);
         }
     }
 
+    /// Another collection is audited.
+    pub(super) fn begin_collection(&mut self) {
+        self.last_audit_failure = self.last_audit_failure.max(self.failure_behind.take());
+    }
+
     pub(super) fn last_failure(&self) -> Option<u64> {
         self.last_audit_failure
+    }
+
+    /// The newest failure, also one behind the newest collection.
+    pub(super) fn newest_failure(&self) -> Option<u64> {
+        self.last_audit_failure.max(self.failure_behind)
     }
 
     /// An audit failed at consumption position `at`.
@@ -76,6 +94,7 @@ impl AuditChain {
     pub(super) fn new() -> Self {
         Self {
             last_audit_failure: None,
+            failure_behind: None,
             h3_voided_below: 0,
             last_fault: None,
             closure_generation: 0,

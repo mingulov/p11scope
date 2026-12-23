@@ -316,6 +316,10 @@ impl InstanceRouter {
             }
             resolved(call.facts.token, Route::Unknown(reason));
             count += 1;
+            if let Some(file) = stamp_file(&call.facts) {
+                let key = (ImageKey::from(call.facts.image), file);
+                self.retries.first_call_lost(&key);
+            }
             false
         });
         self.note_unknown_n(reason, count);

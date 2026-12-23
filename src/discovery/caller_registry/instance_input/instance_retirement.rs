@@ -82,6 +82,20 @@ pub(crate) struct InstanceRecord {
     pub(crate) last_seen_ns: u64,
 }
 
+impl InstanceRecord {
+    /// Whether a new birth proof may start this instance's key history
+    /// again. After a loss the record stays uncertain until the first call
+    /// past the loss is applied; the proof is offered with that very call,
+    /// so waiting for it would leave the call without its key.
+    pub(super) fn may_be_proved_again(&self) -> bool {
+        match self.state {
+            InstanceLifecycle::Observed => true,
+            InstanceLifecycle::Uncertain => self.reason == Some(InstanceReason::SemanticLoss),
+            InstanceLifecycle::Retired => false,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct InstanceSemanticRecord {
     pub(crate) id: RegistryInstanceId,

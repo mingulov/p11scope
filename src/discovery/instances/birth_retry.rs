@@ -109,6 +109,14 @@ impl BirthRetryState {
         self.birth_retry.remove(key);
     }
 
+    /// A call that waited for a scan was lost: a birth still held for the
+    /// key's first call goes with the next one instead.
+    pub(super) fn first_call_lost(&mut self, key: &(ImageKey, u32)) {
+        if let Some(retry) = self.birth_retry.get_mut(key) {
+            retry.first_call = None;
+        }
+    }
+
     /// The image retired: drop everything kept for its files. Returns how
     /// many plain rows went (the retry and re-offer tables meter their own).
     pub(super) fn image_retired(&mut self, image: ImageKey) -> usize {

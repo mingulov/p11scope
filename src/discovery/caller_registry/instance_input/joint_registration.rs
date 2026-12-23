@@ -225,7 +225,7 @@ impl CallerRegistry {
         let Some(record) = self.instance_state.records.get(&id) else {
             return Some("joint_birth_unregistered".into());
         };
-        if record.state != InstanceLifecycle::Observed {
+        if !record.may_be_proved_again() {
             let cause = record
                 .reason
                 .map_or(record.state.label(), InstanceReason::label);
@@ -273,7 +273,7 @@ impl CallerRegistry {
 
     /// Whether a later birth's grant may reseed Joint for an
     /// already-registered key whose feed ended a segment: the record is
-    /// an observed, non-exhausted, bound instance with no blocking
+    /// an observed (or merely lossy), non-exhausted, bound instance with no blocking
     /// negative, and its feed is a degraded S1Only feed holding its old
     /// receipt with drained staging and no watchdog trip. Unlike
     /// upgrade, reseed allows calls before the birth: the closed
@@ -288,7 +288,7 @@ impl CallerRegistry {
         let Some(record) = self.instance_state.records.get(&id) else {
             return false;
         };
-        if record.state != InstanceLifecycle::Observed {
+        if !record.may_be_proved_again() {
             return false;
         }
         if self.retired.contains(record.caller) {
@@ -331,7 +331,7 @@ impl CallerRegistry {
         let Some(record) = self.instance_state.records.get(&id) else {
             return false;
         };
-        if record.state != InstanceLifecycle::Observed {
+        if !record.may_be_proved_again() {
             return false;
         }
         if self.retired.contains(record.caller) {

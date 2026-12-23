@@ -4,11 +4,11 @@
 
 use super::*;
 
-/// Reason twin: an untouched registration invalidated by a barrier
-/// loss (zero calls) refuses the late grant too, and the gap names
-/// the loss, not calls before the birth.
+/// A loss before the first call leaves the registration uncertain. The next
+/// birth proof selects Joint all the same: refused here, the call it comes
+/// with would count without its key and bar every later birth.
 #[test]
-pub(super) fn invalidated_untouched_registration_names_its_actual_blocker() {
+pub(super) fn a_loss_before_the_first_call_does_not_bar_the_next_birth() {
     let mut scene = UnlinkedScene::new();
     scene.registry.note_journal_linked(true);
     let key = scene.key(1);
@@ -41,21 +41,8 @@ pub(super) fn invalidated_untouched_registration_names_its_actual_blocker() {
     scene.registry.publish();
     assert_eq!(
         scene.registry.feed_mode_for_test(id),
-        Some(FeedMode::S1Only),
-        "an invalidated instance never selects Joint late"
-    );
-    scene.registry.publish();
-    let reasons: Vec<_> = scene
-        .registry
-        .gaps()
-        .iter()
-        .filter(|gap| gap.subject == crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT)
-        .map(|gap| gap.reason.clone())
-        .collect();
-    assert_eq!(
-        reasons,
-        ["joint_birth_semantic_loss"],
-        "the refused birth names the loss, not calls: {:?}",
+        Some(FeedMode::Joint),
+        "{:?}",
         scene.registry.gaps()
     );
 }
@@ -223,107 +210,6 @@ pub(super) fn reseed_grant_original_is_not_an_s1only_subject() {
         healthy.registry.feed_mode_for_test(id),
         Some(FeedMode::Joint),
         "the predicted reseed is the one the birth applies"
-    );
-}
-
-/// Grant plus an exempted original that the drain then refuses:
-/// the loss staged before the re-registration invalidates the
-/// untouched instance, so the upgrade refuses with a named gap,
-/// the exempted call still counts once via S1Only, the lane never
-/// trips the watchdog, and a second call still progresses.
-#[test]
-pub(super) fn late_grant_exempted_original_refused_at_drain_counts_once() {
-    let mut scene = UnlinkedScene::new();
-    scene.registry.note_journal_linked(true);
-    let key = scene.key(1);
-    let (_, id) = scene.register(1);
-    scene
-        .registry
-        .note_instance_semantic_loss(InstanceSemanticLoss {
-            scope: InstanceScope::Exact(key.clone()),
-            position: Some(SemanticPosition {
-                domain: key.domain,
-                ordinal: 1,
-            }),
-            reason: InstanceReason::SemanticLoss,
-        });
-    scene
-        .registry
-        .note_instance(AdmittedInstance::scripted(key.clone(), scene.caller));
-    assert!(
-        scene
-            .registry
-            .install_joint_receipt(key.clone(), birth_receipt_with_cut(41)),
-        "the late grant installs"
-    );
-    let first = AdmittedInstanceCall::scripted(
-        key.clone(),
-        scene.caller,
-        2,
-        s1_call("C_Sign", RV_OK, MECHANISM),
-    );
-    assert!(
-        !scene.registry.admitted_feed_is_s1only(&first),
-        "the first original is exempted while the grant is held"
-    );
-    scene.registry.observe_instance_semantic(first);
-    scene.registry.publish();
-    assert_eq!(
-        scene.registry.feed_mode_for_test(id),
-        Some(FeedMode::S1Only),
-        "the invalidated feed never selects Joint late"
-    );
-    scene.registry.publish();
-    assert!(
-        scene.registry.gaps().iter().any(|gap| gap.subject
-            == crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT
-            && gap.reason == "joint_birth_semantic_loss"),
-        "the refused birth names the loss: {:?}",
-        scene.registry.gaps()
-    );
-    let observations = scene.registry.joint_observations(2);
-    assert!(
-        observations
-            .unattributed
-            .iter()
-            .any(|row| row.reason == "started_before_attach" && row.count == 1),
-        "the exempted call counts exactly once: {:?}",
-        observations.unattributed
-    );
-    assert!(
-        !observations
-            .unattributed
-            .iter()
-            .any(|row| row.reason == "watchdog_no_progress"),
-        "no watchdog trip: {:?}",
-        observations.unattributed
-    );
-    let record = scene
-        .registry
-        .instance_semantic_edges()
-        .find(|record| record.id == id)
-        .expect("edge retained");
-    assert!(
-        !record.feed.watchdog_tripped(),
-        "the lane keeps progressing"
-    );
-    scene
-        .registry
-        .observe_instance_semantic(AdmittedInstanceCall::scripted(
-            key.clone(),
-            scene.caller,
-            3,
-            s1_call("C_Sign", RV_OK, MECHANISM),
-        ));
-    scene.registry.publish();
-    let later = scene.registry.joint_observations(3);
-    assert!(
-        later
-            .unattributed
-            .iter()
-            .any(|row| row.reason == "started_before_attach" && row.count == 2),
-        "a second call still progresses: {:?}",
-        later.unattributed
     );
 }
 

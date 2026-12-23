@@ -4,18 +4,10 @@
 
 use super::*;
 
-/// Devin 2 + spark F1, armed leg: the arm ran and a live context is
-/// bound when the frame dies — the intent is re-recorded (no refresh),
-/// and the view rides the tick's incomplete set to the tested tail.
-/// The preflighted context makes the bound postcheck deterministic
-/// without caps: the arm itself no-ops on the bound view.
-#[test]
-fn post_arm_frame_exhaustion_with_live_context_rerecords_without_refresh() {
+/// A live loader context for `view`, without an arm.
+fn attach_test_context(engine: &mut Engine, view: ProcessViewId) {
     use scopekit_elf::SymbolFact;
 
-    let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
-    let (_child, view) = retained_sleeper_view(&mut engine, 47);
-    let pid = _child.pid();
     let prepared = engine
         .loader_registry
         .preflight(LoaderContextSpec {
@@ -37,6 +29,80 @@ fn post_arm_frame_exhaustion_with_live_context_rerecords_without_refresh() {
         .loader_registry
         .mark_attached(id)
         .expect("mark attached");
+}
+
+fn owed_arm_rows(engine: &Engine) -> usize {
+    engine
+        .publish
+        .counters
+        .object_skips
+        .iter()
+        .filter(|skip| skip.reason.contains("put off for a process"))
+        .count()
+}
+
+/// A process without a provider in a shared scope is never armed. A frame
+/// that ends before its turn leaves nothing owed, and the report no row.
+#[test]
+fn a_process_that_is_not_to_be_armed_is_owed_nothing_at_the_end() {
+    let child = SettledChild::spawn();
+    let (mut engine, _dir) = engine_over_cgroup_naming(&[child.id()]);
+    let view = ProcessViewId(0);
+    engine
+        .view_table
+        .views
+        .push(ProcessView::open(view, child.id()).unwrap());
+    engine.view_table.ids.set_next(1);
+    assert!(engine.loader_arming_gated(view));
+    assert!(engine.request_refresh(child.id(), crate::attach::monotonic_ns()));
+    engine.frame.frame_work_budget_ns = 0;
+    let deferrals = engine.frame.frame_deferrals;
+    engine
+        .with_live_frame(|live| {
+            refresh_inventory_once(live);
+            Ok(())
+        })
+        .unwrap();
+    assert!(
+        engine.frame.frame_deferrals > deferrals,
+        "its turn was put off"
+    );
+    assert!(engine.view_table.views.iter().any(|held| held.id() == view));
+    assert!(!engine.resume_arm.is_queued(view));
+    engine.settle_frame_deferrals_at_capture_end();
+    assert_eq!(owed_arm_rows(&engine), 0);
+}
+
+/// A member of a run tree is armed without a provider. Queued for the hooks
+/// after its arm it waits for none, so the report has no row. With a provider
+/// whose exports are to be hooked it has one.
+#[test]
+fn an_armed_run_member_is_owed_hooks_only_with_a_provider() {
+    for provider in [false, true] {
+        let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
+        let (_child, view) = retained_sleeper_view(&mut engine, 47);
+        attach_test_context(&mut engine, view);
+        if provider {
+            retain_provider_module_for(view, &mut engine, "/opt/p.so");
+            assert!(!engine.publish.modules[0].scanned.exports.is_empty());
+        }
+        engine.record_resume_arm(view);
+        engine.settle_frame_deferrals_at_capture_end();
+        assert_eq!(owed_arm_rows(&engine), usize::from(provider));
+    }
+}
+
+/// Devin 2 + spark F1, armed leg: the arm ran and a live context is
+/// bound when the frame dies — the intent is re-recorded (no refresh),
+/// and the view rides the tick's incomplete set to the tested tail.
+/// The preflighted context makes the bound postcheck deterministic
+/// without caps: the arm itself no-ops on the bound view.
+#[test]
+fn post_arm_frame_exhaustion_with_live_context_rerecords_without_refresh() {
+    let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
+    let (_child, view) = retained_sleeper_view(&mut engine, 47);
+    let pid = _child.pid();
+    attach_test_context(&mut engine, view);
     assert!(engine.loader_view_has_live_context(view));
     engine.record_resume_arm(view);
     engine.resume_arm.lose_frame_after_arm_for_test = true;

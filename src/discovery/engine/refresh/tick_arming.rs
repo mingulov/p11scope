@@ -72,7 +72,10 @@ impl Engine {
                 // without forcing a rescan (validated at serve time).
                 if self.frame_work_exhausted() {
                     self.note_frame_deferral();
-                    self.record_resume_arm(tick_view_ids[position]);
+                    // A view that is not to be armed is owed nothing.
+                    if !self.loader_arming_gated(tick_view_ids[position]) {
+                        self.record_resume_arm(tick_view_ids[position]);
+                    }
                     return Ok(false);
                 }
                 if let Some(child) = child_priority

@@ -256,14 +256,26 @@ impl Engine {
     /// for the hooks that follow it, was not watched whole.
     pub(super) fn name_owed_arms(&mut self) {
         let owed = std::mem::take(&mut self.resume_arm.resume_arms.queue);
-        let waits = self
-            .view_table
-            .views()
-            .iter()
-            .any(|view| owed.contains_key(&view.id()) && !self.exit_proven(view.id()));
+        let waits = self.view_table.views().iter().any(|view| {
+            owed.contains_key(&view.id())
+                && self.waits_for_hooks(view.id())
+                && !self.exit_proven(view.id())
+        });
         if waits {
             self.mark_partial(LOADER_ARMING_SUBJECT, OWED_ARM_REASON);
         }
+    }
+
+    /// Whether a queued view is to be armed and is not, or is armed and has
+    /// exports or manifest getters to hook. A run-tree member is armed without
+    /// a provider and then waits for nothing.
+    fn waits_for_hooks(&self, view: ProcessViewId) -> bool {
+        !self.loader_arming_gated(view)
+            && (!self.loader_view_has_live_context(view)
+                || self.publish.modules().iter().any(|module| {
+                    module.scanned.view == view && !module.scanned.exports.is_empty()
+                })
+                || (self.getter_manifest_active() && !self.getter.sites_settled(view)))
     }
 
     /// Work the next pass serves with no refresh request behind it: a

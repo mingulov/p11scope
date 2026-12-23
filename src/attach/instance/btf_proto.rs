@@ -181,16 +181,17 @@ pub(super) fn copy_vma_proto_kind(raw: &[u8]) -> Option<CopyVmaTarget> {
 /// hook will compute for this file: the filesystem-wide `s_dev` (shared by
 /// every btrfs subvolume, not the subvolume's anonymous device) and the
 /// real inode.
-/// Calibrates the kernel file key of `path` from the observer's own mapping
-/// and records that mapping's `/proc/self/map_files` identity. The key
+/// Calibrates the kernel file key of the held `file` from the observer's own
+/// mapping and records that mapping's `/proc/self/map_files` identity. The key
 /// (`s_dev`, `i_ino`) may collide across btrfs subvolumes or overlay layers;
 /// the identity is what a scan compares, resolved by the same kernel path as
 /// the target's `/proc/<pid>/map_files` entries.
+/// The file is the one already held: a new open would ask the filesystem
+/// again, and a hung FUSE or NFS server would block it.
 pub(super) fn calibrate(
     ebpf: &mut Ebpf,
-    path: &Path,
+    file: &File,
 ) -> Result<(InstanceFileKey, MappedFileIdentity)> {
-    let file = File::open(path).with_context(|| format!("reopening {}", path.display()))?;
     // SAFETY: gettid has no preconditions.
     let tid = unsafe { libc::syscall(libc::SYS_gettid) } as u32;
     let mut calib: Array<_, InstanceCalib> = Array::try_from(

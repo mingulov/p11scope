@@ -579,8 +579,8 @@ impl InstanceTracking {
         objects: &PinnedObjects,
     ) -> Result<WatchedFile, String> {
         let target = objects.retain_inventory_target(object)?;
-        let path = target.attach_path();
-        let (key, identity) = calibrate(ebpf, &path).map_err(|error| format!("{error:#}"))?;
+        let (file, _) = target.borrowed_file_and_digest();
+        let (key, identity) = calibrate(ebpf, file).map_err(|error| format!("{error:#}"))?;
         if !target.check_unchanged()? {
             return Err("watched object changed during calibration".into());
         }

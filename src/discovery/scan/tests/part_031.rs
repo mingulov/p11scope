@@ -342,7 +342,10 @@ fn a_provider_written_through_a_shared_mapping_is_found_once_the_facts_are_old()
     use std::os::fd::AsRawFd as _;
     let provider = ElfExportFactsFixture::new_provider();
     let mut provider = std::fs::read(&provider.path).unwrap();
-    let mut fixture = PlainFileFixture::new(ElfExportFactsFixture::new());
+    // The kernel stamps a file again at the first write after it wrote a page
+    // back to the disk. A tmpfs has no disk, and locked pages stay.
+    let dir = tempfile::tempdir_in("/dev/shm").unwrap();
+    let mut fixture = PlainFileFixture::new(ElfExportFactsFixture::new_in(dir));
     let mut budget = CaptureWorkBudget::default();
 
     let file = std::fs::OpenOptions::new()
@@ -366,6 +369,8 @@ fn a_provider_written_through_a_shared_mapping_is_found_once_the_facts_are_old()
         )
     };
     assert_ne!(map, libc::MAP_FAILED);
+    // SAFETY: the mapping made above.
+    assert_eq!(unsafe { libc::mlock(map, size) }, 0);
     // SAFETY: `map` is `size` writable bytes that nothing else borrows.
     let bytes = unsafe { std::slice::from_raw_parts_mut(map.cast::<u8>(), size) };
     // The first write to a page stamps the file; later ones do not.

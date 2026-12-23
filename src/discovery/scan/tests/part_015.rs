@@ -108,7 +108,10 @@ impl ScanIo for ElfExportFactsFixture {
 
 impl ElfExportFactsFixture {
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
+        Self::new_in(tempfile::tempdir().unwrap())
+    }
+
+    fn new_in(dir: tempfile::TempDir) -> Self {
         let path = dir.path().join("provider.so");
         std::fs::copy("/bin/sh", &path).unwrap();
         Self::wrap(dir, path)

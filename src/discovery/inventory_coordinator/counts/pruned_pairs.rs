@@ -445,7 +445,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let (start, end) =
             Self::rotate_sweep_window(&mut expired, &mut self.pruned_pairs.pair_drain_cursor);
         let source = self.adapter.source();
-        let mut victims = Vec::new();
+        let mut victims = HashSet::new();
         for (key, _, pid) in &expired[start..end] {
             let owner_start = self
                 .pruned_pairs
@@ -453,7 +453,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 .get(key)
                 .and_then(|tomb| tomb.owner_start);
             if Self::tombstone_owner_gone(gone_memo, start_memo, source, *pid, owner_start) {
-                victims.push(*key);
+                victims.insert(*key);
             }
         }
         self.name_calls_after_refusal(|key| victims.contains(key));

@@ -29,6 +29,24 @@ impl PairCounts {
         );
     }
 
+    /// A further waiting count of a pair that is refused already was refused
+    /// too, and its gap names the calls up to `told`.
+    pub(super) fn raise_refused_pair(&mut self, key: &PairKey, caller: CallerId, told: u64) {
+        let Some(pair) = self
+            .refused_pairs
+            .get_mut(key)
+            .filter(|pair| pair.caller == caller)
+        else {
+            return;
+        };
+        pair.told = pair.told.max(told);
+        let up_to = pair.told;
+        pair.later = pair.later.filter(|later| later.count > up_to);
+        if let Some(PairTarget::Dropped { base, .. }) = self.pair_targets.get_mut(key) {
+            *base = up_to.max(*base);
+        }
+    }
+
     /// A later count of a pair without a target. Pairs that no known process
     /// owns are not here: their provider has the count as a lower bound.
     pub(super) fn note_count_after_refusal(&mut self, key: &PairKey, read: PairCount) {

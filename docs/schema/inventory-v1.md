@@ -456,6 +456,9 @@ and never proves an app identity. See the app identity rows of
   first count of a caller found no row, `rejected demoted count` for
   later calls, `revived folded count` for a caller that came back after
   its rows were folded. Rows and these gaps add up to the kernel's count.
+  Two things to know when adding: equal gaps are one gap with `repeats`,
+  so multiply its number by that; and calls of a module that is not
+  `admitted` have no such gap.
   `caller exited before it could be identified` and its neighbours count
   something else: the calls whose key details are missing. Those calls
   can be counted in a row all the same.

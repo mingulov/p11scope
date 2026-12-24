@@ -12,6 +12,9 @@ owned_state! {
         /// Pending-count placements the last publication decided, in apply
         /// order (P3): drained by the coordinator after each publish.
         pending_count_decisions: Vec<PendingCountDecision>,
+        /// Waiting counts whose calls a later waiting count has too: when
+        /// both are refused, only the later one names them.
+        contained_counts: std::collections::HashSet<u64>,
     }
 }
 
@@ -20,6 +23,7 @@ impl WitnessCounts {
         Self {
             witness_placement: WitnessPlacement::default(),
             pending_count_decisions: Vec::new(),
+            contained_counts: std::collections::HashSet::new(),
         }
     }
 
@@ -30,6 +34,11 @@ impl WitnessCounts {
     /// A witness row named no module.
     pub(crate) fn note_unresolved(&mut self) {
         self.witness_placement.unresolved += 1;
+    }
+
+    /// A later waiting count has all calls of this one.
+    pub(crate) fn note_contained(&mut self, pending_id: u64) {
+        self.contained_counts.insert(pending_id);
     }
 
     /// The last publication's count placements, in apply order.
@@ -250,7 +259,10 @@ impl CallerRegistry {
                 reason: PendingRejection::Ambiguous,
             },
         };
-        if let PendingCountOutcome::Rejected { reason } = &outcome {
+        let contained = self.witness.contained_counts.remove(&pending_id);
+        if let PendingCountOutcome::Rejected { reason } = &outcome
+            && !contained
+        {
             self.disclose_refused_count((caller, pid), modules, count, base > 0, *reason);
         }
         self.witness

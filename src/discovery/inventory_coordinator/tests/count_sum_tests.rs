@@ -13,14 +13,17 @@ enum Step {
     Mapped,
     /// The kernel's row, with the count at that time.
     Row(u64),
+    /// The same, read like a later count: nothing is published with it.
+    RowOnly(u64),
     /// A later count of the same row.
     Count(u64),
     /// The process stays without news until its refused pair is put away.
     Quiet,
 }
 
-/// The calls of pid 8 in rows and in gaps when the capture has ended.
-fn told(steps: &[Step]) -> (u64, u64) {
+/// The calls of pid 8 in rows and in gaps when the capture has ended, with a
+/// publication after every group of steps.
+fn told(groups: &[&[Step]]) -> (u64, u64) {
     let (mut native, _) = NativeScene::new();
     native.answer(8, 500, 42);
     native.scene.source.spawn(8, 500);
@@ -30,27 +33,35 @@ fn told(steps: &[Step]) -> (u64, u64) {
         .adapter
         .admit(8, ImageAuthority::ScanPinned, 50)
         .unwrap();
-    for step in steps {
-        match *step {
-            Step::Mapped => {
-                let at = native.stamps.tick();
-                native.scene.project(8, at);
-            }
-            Step::Row(count) => {
-                let mut row = native.row(42, 1, 8, 100, 0);
-                row.entry_count = count;
-                native.witness(vec![row]);
-            }
-            Step::Count(count) => {
-                native.counts_read(Vec::new(), vec![(42, 1, 0, count)]);
-                native.drain();
-            }
-            Step::Quiet => {
-                let at = native.stamps.tick();
-                native
-                    .scene
-                    .coordinator
-                    .prune_departed_native_state(at + EXEC_STATE_GRACE_NS);
+    for group in groups {
+        for step in *group {
+            match *step {
+                Step::Mapped => {
+                    let at = native.stamps.tick();
+                    native.scene.project(8, at);
+                }
+                Step::Row(count) => {
+                    let mut row = native.row(42, 1, 8, 100, 0);
+                    row.entry_count = count;
+                    native.witness(vec![row]);
+                }
+                Step::RowOnly(count) => {
+                    let mut row = native.row(42, 1, 8, 100, 0);
+                    row.entry_count = count;
+                    native.read(vec![row]);
+                    native.drain();
+                }
+                Step::Count(count) => {
+                    native.counts_read(Vec::new(), vec![(42, 1, 0, count)]);
+                    native.drain();
+                }
+                Step::Quiet => {
+                    let at = native.stamps.tick();
+                    native
+                        .scene
+                        .coordinator
+                        .prune_departed_native_state(at + EXEC_STATE_GRACE_NS);
+                }
             }
         }
         native.scene.coordinator.commit_batch(false).unwrap();
@@ -63,14 +74,15 @@ fn told(steps: &[Step]) -> (u64, u64) {
     }
     let registry = &coordinator.registry;
     let rows = registry.edges().filter(|edge| edge.caller == caller);
-    let gaps = registry.gaps().iter().filter(|gap| {
+    let gaps = registry.gaps().iter().zip(registry.gap_repeats());
+    let gaps = gaps.filter(|(gap, _)| {
         gap.caller == Some(caller) && REFUSED_COUNT_SUBJECTS.contains(&gap.subject.as_str())
     });
     (
         rows.map(|edge| edge.entry_count).sum(),
-        gaps.map(|gap| {
+        gaps.map(|(gap, repeats)| {
             assert_eq!(gap.pid, Some(8), "the gap names the process");
-            gap.units.expect("a refused count has its number")
+            gap.units.expect("a refused count has its number") * repeats
         })
         .sum(),
     )
@@ -93,6 +105,62 @@ fn rows_and_gaps_add_up_to_the_kernels_count() {
         (&[Row(3), Count(10), Quiet, Count(25)], (0, 25)),
     ];
     for (steps, want) in cases {
-        assert_eq!(told(steps), want, "{steps:?}");
+        let each: Vec<_> = steps.iter().map(std::slice::from_ref).collect();
+        assert_eq!(told(&each), want, "{steps:?}");
+    }
+}
+
+/// Several readings may wait for one publication. They start at the same
+/// calls, so when it refuses them only the last one names them.
+#[test]
+fn calls_refused_together_are_named_once() {
+    use Step::*;
+    let cases: [(&[&[Step]], u64); 12] = [
+        (&[&[RowOnly(3), Count(10)]], 10),
+        (&[&[RowOnly(3), Count(10), Count(25)]], 25),
+        (&[&[RowOnly(3), Count(10), Count(25)], &[Count(30)]], 30),
+        (&[&[RowOnly(3), Mapped, Count(10)]], 10),
+        (&[&[RowOnly(3), Mapped, Count(10)], &[Count(30)]], 30),
+        (&[&[Mapped], &[RowOnly(3), Count(10)]], 10),
+        (
+            &[&[Mapped], &[RowOnly(3), Count(10), Count(25)], &[Count(30)]],
+            30,
+        ),
+        (&[&[Row(3)], &[Count(10), RowOnly(10), Count(25)]], 25),
+        (
+            &[
+                &[Row(3)],
+                &[Count(10), RowOnly(10), Count(25)],
+                &[Count(30)],
+            ],
+            30,
+        ),
+        (
+            &[
+                &[Row(3)],
+                &[Count(10), RowOnly(10), Count(25), Mapped],
+                &[Count(30)],
+            ],
+            30,
+        ),
+        (
+            &[
+                &[Row(3)],
+                &[RowOnly(3), Count(10)],
+                &[RowOnly(10)],
+                &[Mapped, Count(25)],
+            ],
+            25,
+        ),
+        // Two equal gaps are one with a repeat.
+        (&[&[Row(5)], &[Row(10)], &[Row(15)]], 15),
+    ];
+    for (groups, kernel) in cases {
+        let (rows, gaps) = told(groups);
+        assert_eq!(
+            rows + gaps,
+            kernel,
+            "{groups:?}: {rows} in rows, {gaps} in gaps"
+        );
     }
 }

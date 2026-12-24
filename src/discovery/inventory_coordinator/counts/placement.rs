@@ -14,6 +14,8 @@ owned_state! {
         placement_generations: HashMap<PairKey, Option<u64>>,
         /// The next pending-count handle (P3): minted in staging order.
         next_pending_id: u64,
+        /// For each pair its last waiting count, and the count it starts after.
+        last_pending: HashMap<PairKey, (u64, u64)>,
     }
 }
 
@@ -23,6 +25,7 @@ impl CountPlacement {
             pending_ids: HashMap::new(),
             placement_generations: HashMap::new(),
             next_pending_id: 0,
+            last_pending: HashMap::new(),
         }
     }
 
@@ -47,6 +50,7 @@ impl CountPlacement {
     /// The pair left: a decision still under way must not place on it.
     pub(crate) fn forget(&mut self, key: &PairKey) {
         self.placement_generations.remove(key);
+        self.last_pending.remove(key);
     }
 
     pub(crate) fn pending(&self) -> impl Iterator<Item = &PendingCountObservation> {
@@ -279,6 +283,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         } else {
             None
         };
+        if let Some((earlier, earlier_base)) =
+            self.placement.last_pending.insert(key, (pending_id, base))
+            && earlier_base == base
+        {
+            self.registry.note_contained_count(earlier);
+        }
         self.placement.pending_ids.insert(
             pending_id,
             PendingCountObservation {
@@ -322,6 +332,19 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 continue;
             };
             let key = pending.key;
+            if self
+                .placement
+                .last_pending
+                .get(&key)
+                .is_some_and(|(last, _)| *last == decision.pending_id)
+            {
+                self.placement.last_pending.remove(&key);
+            }
+            // Also when this decision is stale below: its gap is written.
+            if matches!(decision.outcome, PendingCountOutcome::Rejected { .. }) {
+                self.pairs
+                    .raise_refused_pair(&key, pending.caller, pending.observation.count);
+            }
             self.diagnostic_pending_result(decision.pending_id, &pending, Some(&decision.outcome));
             if pending.generation.is_none()
                 || self

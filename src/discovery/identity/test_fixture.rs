@@ -684,6 +684,11 @@ pub(crate) fn split_prearm_pin(
     pins
 }
 
+/// Records what the self-mapping probe showed when this object was opened.
+pub(crate) fn prove_maps_key(pins: &mut PinnedObjects, id: PinnedObjectId, key: ObjectKey) {
+    pins.by_id.get_mut(&id).unwrap().probed_maps_key = Some(key);
+}
+
 /// Re-points every entry's mount-resolved mapping at `key` in the
 /// forged split mount: two pre-arm spellings of one file resolving
 /// in one mount, so only the filed key separates them.

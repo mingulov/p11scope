@@ -148,6 +148,9 @@ versioned separately and are opaque, exact dispatch keys.
 #### Kernels and filesystems
 
 - Programs running from an overlay or a mounted file are named.
+- On an overlay with a kernel before 6.8, `run` with `--counter-mode` and
+  `--prearm-module`, `profile --pid` with a provider named in advance, and
+  `--select-endpoint` count again. They showed no calls at all.
 - Paths that are not UTF-8 are read, and process names that are not
   UTF-8 no longer hide a process.
 

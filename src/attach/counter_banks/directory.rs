@@ -105,14 +105,11 @@ pub(super) fn retained_binding(
     {
         return Err(BankRefusal::Ownership);
     }
-    if let Some(expected) = plan.and_then(|plan| plan.borrowed_target_object_of(slot)) {
-        let key = held.object_key();
-        if expected.dev != (key.device.major, key.device.minor)
-            || expected.ino != key.inode
-            || expected.sha256.as_deref() != Some(digest)
-        {
-            return Err(BankRefusal::Ownership);
-        }
+    if let Some(expected) = plan.and_then(|plan| plan.borrowed_target_object_of(slot))
+        && (expected.sha256.as_deref() != Some(digest)
+            || !held.matches_key(expected.dev, expected.ino))
+    {
+        return Err(BankRefusal::Ownership);
     }
     let metadata = file.metadata().map_err(|_| BankRefusal::Ownership)?;
     Ok((metadata.dev(), metadata.ino(), slot.file_offset))

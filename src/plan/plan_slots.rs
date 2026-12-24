@@ -415,6 +415,16 @@ impl AttachPlan {
         }
     }
 
+    /// The plan as it reads after its pin was filed under another key.
+    #[cfg(test)]
+    pub(crate) fn set_target_object_for_test(
+        &mut self,
+        object: PinnedObjectId,
+        target: TargetObject,
+    ) {
+        self.object_identities.insert(object, target);
+    }
+
     pub const fn admission_policy(&self) -> AdmissionPolicy {
         self.admission_policy
     }

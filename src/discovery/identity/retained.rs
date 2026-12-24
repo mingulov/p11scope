@@ -372,6 +372,18 @@ impl RetainedInventoryTarget {
         self.entry.raw.key
     }
 
+    /// Whether this device and inode name the held file: the key it is filed under, or the
+    /// one the kernel showed for it in `/proc` maps when it was opened. The
+    /// two differ on overlayfs before Linux 6.8, and an object that is filed
+    /// under the first can be filed under the second after it was retained.
+    /// The same question as [`PinnedObjects::object_matches_key`].
+    pub(crate) fn matches_key(&self, dev: (u64, u64), ino: u64) -> bool {
+        [Some(self.entry.raw.key), self.entry.probed_maps_key]
+            .into_iter()
+            .flatten()
+            .any(|key| (key.device.major, key.device.minor) == dev && key.inode == ino)
+    }
+
     /// Whether this retained object is the witness-proven pre-copy-up
     /// side of its key (routing metadata, not identity).
     pub(crate) fn pre_copy_up(&self) -> bool {

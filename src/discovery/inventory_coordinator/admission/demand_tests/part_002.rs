@@ -521,6 +521,7 @@ fn a_native_scan_older_than_the_first_call_ends_no_mapping() {
         .module;
     // An owner without committed modules: the scan did not see the library.
     let owner = crate::process::ProcessViewId::for_test(9);
+    coordinator.native_owners.bind(caller, owner);
     for (scan_started_ns, mapping, interruptions) in [
         (first_call - 1, MappingState::Mapped, 0),
         (first_call + 1, MappingState::Ended, 1),
@@ -589,6 +590,7 @@ fn a_call_into_one_library_does_not_date_the_first_call_into_another() {
     }
     let caller = caller.expect("both calls name one caller");
     let owner = crate::process::ProcessViewId::for_test(9);
+    coordinator.native_owners.bind(caller, owner);
     let commit = InventoryCommit {
         owner,
         complete: true,

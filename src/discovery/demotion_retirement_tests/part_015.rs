@@ -366,7 +366,7 @@ fn the_last_calls_are_counted_also_when_no_look_confirmed_the_row() {
                 let recoveries = &scene.native.scene.coordinator.recovery.recoveries;
                 let states: Vec<_> = recoveries
                     .values()
-                    .map(|recovery| (recovery.ordinary_checkpoint != 0, recovery.blocked))
+                    .map(|recovery| (recovery.ordinary_checkpoint() != 0, recovery.blocked()))
                     .collect();
                 assert_eq!(states, [(confirmed, false)], "{case}");
                 last_calls_after(&mut scene, after, known, [2_100, 2_150]);

@@ -73,11 +73,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         .map(|module| ((*caller, module), complete(*staged, *staged_ns))),
                     _ => None,
                 },
-                PairTarget::Suspended { caller, .. } => self
-                    .recovery
-                    .recoveries
-                    .get(key)
-                    .map(|recovery| ((*caller, recovery.carrier), recovery.counted_until_ns)),
+                PairTarget::Suspended { caller, .. } => {
+                    self.recovery.recoveries.get(key).map(|recovery| {
+                        ((*caller, recovery.carrier()), recovery.counted_until_ns())
+                    })
+                }
                 PairTarget::Dropped { .. } => None,
             };
             if let Some((row, at_ns)) = row {

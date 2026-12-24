@@ -449,7 +449,7 @@ fn demotion_retirement_round3_three_slot_movement_and_mixed_revocation_are_bound
             .recovery.recoveries
             .values()
             .any(|recovery| recovery
-                .pending_reads
+                .pending_reads()
                 .iter()
                 .flatten()
                 .any(|tag| tag.read.count == 9 && tag.scan.started_ns() == 350)),
@@ -479,17 +479,17 @@ fn demotion_retirement_round3_three_slot_movement_and_mixed_revocation_are_bound
     // the new S400/read10 may qualify; detached9 supplies neither boundary.
     for recovery in scene.native.scene.coordinator.recovery.recoveries.values() {
         let read = recovery
-            .fence
+            .fence()
             .expect("actual full source/read survives classification");
         assert!(
             matches!(read.count, 8 | 10),
             "discarded scalar9 cannot supply a fence"
         );
         assert_eq!(
-            recovery.scan.as_ref().unwrap().started_ns(),
+            recovery.scan().unwrap().started_ns(),
             if read.count == 8 { 300 } else { 400 }
         );
-        assert!(recovery.sighting.is_none());
+        assert!(recovery.sighting().is_none());
     }
     for &(pid, _, ticket) in &members {
         scene.native.answer(
@@ -503,10 +503,10 @@ fn demotion_retirement_round3_three_slot_movement_and_mixed_revocation_are_bound
         receipts.assert_bounded();
     }
     for recovery in scene.native.scene.coordinator.recovery.recoveries.values() {
-        assert_eq!(edge_count(&scene.native, recovery.caller, "a.so"), 5);
+        assert_eq!(edge_count(&scene.native, recovery.caller(), "a.so"), 5);
         assert_eq!(
-            edge_count(&scene.native, recovery.caller, "b.so"),
-            10 - recovery.fence.unwrap().count
+            edge_count(&scene.native, recovery.caller(), "b.so"),
+            10 - recovery.fence().unwrap().count
         );
     }
     assert!(
@@ -549,7 +549,7 @@ fn demotion_retirement_round3_later_obsolete_read_keeps_selected_continuation() 
             .coordinator
             .recovery.recoveries
             .values()
-            .all(|recovery| recovery.fence.is_some_and(|read| read.count == 8))
+            .all(|recovery| recovery.fence().is_some_and(|read| read.count == 8))
     );
     let original: HashMap<_, _> = scene
         .native
@@ -561,9 +561,9 @@ fn demotion_retirement_round3_later_obsolete_read_keeps_selected_continuation() 
             (
                 key,
                 (
-                    recovery.epoch,
-                    recovery.fence.unwrap(),
-                    recovery.scan.as_ref().unwrap().started_ns(),
+                    recovery.epoch(),
+                    recovery.fence().unwrap(),
+                    recovery.scan().unwrap().started_ns(),
                 ),
             )
         })
@@ -587,7 +587,7 @@ fn demotion_retirement_round3_later_obsolete_read_keeps_selected_continuation() 
         .iter()
         .filter(|(_, recovery)| {
             recovery
-                .pending_reads
+                .pending_reads()
                 .iter()
                 .flatten()
                 .any(|tag| tag.read.count == 9 && tag.scan.started_ns() == 450)
@@ -615,26 +615,26 @@ fn demotion_retirement_round3_later_obsolete_read_keeps_selected_continuation() 
     for key in waiting_reads {
         let recovery = &scene.native.scene.coordinator.recovery.recoveries[&key];
         let (epoch, fence, started) = original[&key];
-        if recovery.epoch != epoch {
+        if recovery.epoch() != epoch {
             continue;
         } // A actually completed: a genuine new epoch.
         preserved += 1;
         assert_eq!(
             (
-                edge_count(&scene.native, recovery.caller, "a.so"),
-                edge_count(&scene.native, recovery.caller, "b.so")
+                edge_count(&scene.native, recovery.caller(), "a.so"),
+                edge_count(&scene.native, recovery.caller(), "b.so")
             ),
             (5, 2)
         );
         assert_eq!(
             (
-                recovery.fence.unwrap().count,
-                recovery.fence.unwrap().anchor_ns,
-                recovery.fence.unwrap().last_ns
+                recovery.fence().unwrap().count,
+                recovery.fence().unwrap().anchor_ns,
+                recovery.fence().unwrap().last_ns
             ),
             (8, fence.anchor_ns, fence.last_ns)
         );
-        assert_eq!(recovery.scan.as_ref().unwrap().started_ns(), started);
+        assert_eq!(recovery.scan().unwrap().started_ns(), started);
         assert!(
             !scene
                 .native
@@ -643,7 +643,7 @@ fn demotion_retirement_round3_later_obsolete_read_keeps_selected_continuation() 
                 .registry
                 .gaps()
                 .iter()
-                .any(|gap| gap.caller == Some(recovery.caller) && gap.reason.contains("(8, 9]")),
+                .any(|gap| gap.caller == Some(recovery.caller()) && gap.reason.contains("(8, 9]")),
             "unexamined obsolete9 cannot consume the surviving valid continuation"
         );
     }
@@ -722,11 +722,11 @@ fn demotion_retirement_round3_cancellation_preserves_historical_predecessor() {
         assert_eq!(scene.counts(), (5, 0));
         let recovery = &scene.native.scene.coordinator.recovery.recoveries[&key];
         assert!(
-            recovery.fence.is_none()
-                && recovery.sighting.is_none()
-                && recovery.pending_reads.iter().all(Option::is_none)
+            recovery.fence().is_none()
+                && recovery.sighting().is_none()
+                && recovery.pending_reads().iter().all(Option::is_none)
         );
-        assert!(!recovery.recovered);
+        assert!(!recovery.recovered());
         let gaps = scene.native.scene.coordinator.registry.gaps().len();
         scene.native.scene.coordinator.commit_batch(false).unwrap();
         scene.horizons();
@@ -794,12 +794,12 @@ fn demotion_retirement_round3_predecessor_decision_order_and_replay_are_immutabl
         let recovery = &scene.native.scene.coordinator.recovery.recoveries[&key];
         assert_eq!(
             (
-                recovery.fence.unwrap().count,
-                recovery.fence.unwrap().anchor_ns
+                recovery.fence().unwrap().count,
+                recovery.fence().unwrap().anchor_ns
             ),
             (8, eight.anchor_ns)
         );
-        assert_eq!(recovery.watermark, 10);
+        assert_eq!(recovery.watermark(), 10);
         let gaps = scene.native.scene.coordinator.registry.gaps().len();
         // Replay actual historical decisions after placement generation changed.
         crate::discovery::caller_registry::tests::deliver_pending_decisions(
@@ -810,7 +810,7 @@ fn demotion_retirement_round3_predecessor_decision_order_and_replay_are_immutabl
         scene.native.scene.coordinator.commit_batch(false).unwrap();
         assert_eq!(scene.counts(), (5, 2));
         assert_eq!(
-            scene.native.scene.coordinator.recovery.recoveries[&key].watermark,
+            scene.native.scene.coordinator.recovery.recoveries[&key].watermark(),
             10
         );
         assert_eq!(scene.native.scene.coordinator.registry.gaps().len(), gaps);

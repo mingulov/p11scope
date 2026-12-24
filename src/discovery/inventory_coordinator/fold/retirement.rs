@@ -61,35 +61,23 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let ownership = self
             .pairs
             .ownership()
-            .ordinary_view(recovery.caller, key.object);
+            .ordinary_view(recovery.caller(), key.object);
         let changed = matches!(
             ownership.candidate,
             Some(CurrentCandidates::Sole { module, .. })
-            if self.registry.module_id_for(module) != Some(recovery.carrier)
+            if self.registry.module_id_for(module) != Some(recovery.carrier())
         );
         !changed
-            && self.adapter.record(recovery.caller).is_some_and(|record| {
-                record.retired
-                    && matches!(
-                        record.lifecycle,
-                        CallerLifecycle::Exited | CallerLifecycle::ExecRetired
-                    )
-            })
-    }
-
-    /// Whether the retirement authority holds live state for this pair: an
-    /// epoch (armed or pending), a fence, or a refused receipt. Sticky
-    /// `deferred_count` alone is not arming, nor are tagged reads (saved
-    /// advances stay inert until an epoch consumes them): in a lane whose
-    /// ownership never resolves, every advance defers and tags, and that
-    /// permanent deferral must not veto present-tense ordinary proof.
-    pub(in crate::discovery::engine::inventory_coordinator) fn retirement_armed(
-        recovery: &PairRecovery,
-    ) -> bool {
-        recovery.epoch.is_some()
-            || recovery.epoch_pending
-            || recovery.fence.is_some()
-            || recovery.receipt_refused
+            && self
+                .adapter
+                .record(recovery.caller())
+                .is_some_and(|record| {
+                    record.retired
+                        && matches!(
+                            record.lifecycle,
+                            CallerLifecycle::Exited | CallerLifecycle::ExecRetired
+                        )
+                })
     }
 
     pub(in crate::discovery::engine::inventory_coordinator) fn cancel_retirement_candidate(
@@ -107,44 +95,31 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             DiagnosticDecision::Rejected,
         );
         let predecessor = self.generic_predecessor(key, recovery);
-        let protected = recovery.deferred_count
-            || recovery.epoch.is_some()
-            || recovery.scan.is_some()
-            || recovery.pending_reads.iter().any(Option::is_some);
-        recovery.withhold_reads();
-        if let Some(read) = recovery.fence.take() {
-            recovery.withheld_through = recovery.withheld_through.max(read.count);
-        }
-        recovery.epoch = None;
-        recovery.epoch_pending = false;
-        recovery.scan = None;
-        recovery.sighting = None;
-        recovery.deferred_count = predecessor && protected;
+        recovery.cancel(predecessor);
         if !predecessor {
             // No surviving allocation candidate remains after genuine revocation.
             // The held read is classified first: flushing first would fold a
             // retained read into the unknown prefix and suppress this emit.
             // The flush below then discloses only the remainder beyond held.
-            let flushed = recovery.withheld_through.max(recovery.discarded_through);
+            let flushed = recovery.unknown_through();
             if let Some(held) = held {
                 self.diagnostic_withheld(
                     key,
                     recovery,
-                    recovery.watermark,
+                    recovery.watermark(),
                     held.count,
                     reason,
                     Some(held),
                 );
                 self.name_uncounted_calls(
-                    recovery.caller,
-                    recovery.watermark,
+                    recovery.caller(),
+                    recovery.watermark(),
                     held.count,
                     withheld_why(reason),
                 );
-                recovery.watermark = recovery.watermark.max(held.count);
+                recovery.tell(held.count);
             }
-            recovery.withheld_through = recovery.watermark.max(flushed);
-            recovery.discarded_through = recovery.watermark;
+            recovery.withhold_through(flushed);
             self.flush_withheld_prefix(key, recovery, reason);
             self.suspend_recovery(key, recovery);
         }

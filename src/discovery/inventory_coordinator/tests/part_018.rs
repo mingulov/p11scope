@@ -20,9 +20,7 @@ fn purge_keeps_recovery_for_servicing_settle() {
         },
     );
     let mut recovery = PairRecovery::scripted(live, 0, ModuleId(3));
-    recovery.watermark = 10;
-    recovery.withheld_through = 16;
-    recovery.discarded_through = 10;
+    recovery.script_reads(10, 16, 10);
     native.scene.coordinator.recovery.recoveries.insert(key, recovery);
     native.scene.coordinator.recovery.recovery_order.push(key);
     let mut gone_memo = std::collections::HashMap::new();
@@ -102,9 +100,7 @@ fn stop_keeps_recoveries_for_later_settle() {
         },
     );
     let mut recovery = PairRecovery::scripted(id, 0, ModuleId(3));
-    recovery.watermark = 10;
-    recovery.withheld_through = 16;
-    recovery.discarded_through = 10;
+    recovery.script_reads(10, 16, 10);
     native.scene.coordinator.recovery.recoveries.insert(key, recovery);
     native.scene.coordinator.recovery.recovery_order.push(key);
     native.scene.coordinator.stop();
@@ -119,10 +115,10 @@ fn stop_keeps_recoveries_for_later_settle() {
         .expect("the recovery survives stop");
     assert_eq!(
         (
-            kept.caller,
-            kept.watermark,
-            kept.withheld_through,
-            kept.discarded_through
+            kept.caller(),
+            kept.watermark(),
+            kept.withheld_through(),
+            kept.discarded_through()
         ),
         (id, 10, 16, 10),
         "the withheld prefix stays intact"

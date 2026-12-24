@@ -161,7 +161,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .with_pair(key.diagnostic_key())
             .with_private_ids(
                 None,
-                recovery.and_then(|recovery| recovery.epoch.map(|epoch| epoch.0)),
+                recovery.and_then(|recovery| recovery.epoch().map(|epoch| epoch.0)),
                 None,
             );
         self.diagnostic_identity(&mut record, caller);
@@ -173,14 +173,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         record.pre = Some(observation.anchor_ns);
         record.post = Some(observation.last_ns);
         record.baseline_pre = (base != 0).then_some(since);
-        record.fence = recovery.and_then(|recovery| recovery.fence.map(|read| read.count));
+        record.fence = recovery.and_then(|recovery| recovery.fence().map(|read| read.count));
         record.observation_ref = nonzero_ref(observation.diagnostic_observation);
         record.transition_ref = recovery
             .and_then(|recovery| nonzero_ref(recovery.diagnostic.transition_ref))
             .or_else(|| nonzero_ref(observation.diagnostic_transition));
         // Ordinary targets retain PRE only; a matching immutable recovery fence
         // also retains the genuine read POST. Never infer it from newer counts.
-        if let Some(fence) = recovery.and_then(|recovery| recovery.fence)
+        if let Some(fence) = recovery.and_then(|recovery| recovery.fence())
             && fence.count == base
             && fence.anchor_ns == since
         {
@@ -268,8 +268,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             reason,
             decision,
             held.map_or(0, |held| held.diagnostic_observation),
-            recovery.watermark,
-            recovery.fence.map_or(0, |read| read.count),
+            recovery.watermark(),
+            recovery.fence().map_or(0, |read| read.count),
         );
         if recovery.diagnostic.wait == Some(state) {
             self.diag
@@ -282,21 +282,21 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let mut record = if let Some(held) = held {
             self.diagnostic_count_record(
                 key,
-                recovery.caller,
+                recovery.caller(),
                 held,
-                recovery.watermark,
-                recovery.watermark,
-                recovery.fence.map_or(0, |read| read.anchor_ns),
+                recovery.watermark(),
+                recovery.watermark(),
+                recovery.fence().map_or(0, |read| read.anchor_ns),
             )
         } else {
             let mut record = DiagnosticRecord::new(DiagnosticKind::CountDecision)
                 .with_pair(key.diagnostic_key());
-            self.diagnostic_identity(&mut record, recovery.caller);
+            self.diagnostic_identity(&mut record, recovery.caller());
             record.context_unavailable = true;
             record
         };
-        record = record.with_private_ids(None, recovery.epoch.map(|epoch| epoch.0), None);
-        record.fence = recovery.fence.map(|read| read.count);
+        record = record.with_private_ids(None, recovery.epoch().map(|epoch| epoch.0), None);
+        record.fence = recovery.fence().map(|read| read.count);
         record.transition_ref = nonzero_ref(recovery.diagnostic.transition_ref);
         record.decision = Some(decision);
         record.reason = Some(reason);
@@ -370,16 +370,16 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let mut record = DiagnosticRecord::new(DiagnosticKind::OwnershipTransition)
             .with_pair(key.diagnostic_key())
             .with_private_ids(None, epoch, None);
-        self.diagnostic_identity(&mut record, recovery.caller);
+        self.diagnostic_identity(&mut record, recovery.caller());
         record.reason = Some(reason);
         record.prior_eligibility = recovery.diagnostic.ownership.map(|state| state.0);
         record.new_eligibility = Some(eligibility);
         record.module = module.map(|module| module.0);
-        record.base = Some(recovery.watermark);
-        record.checkpoint = Some(recovery.ordinary_checkpoint);
+        record.base = Some(recovery.watermark());
+        record.checkpoint = Some(recovery.ordinary_checkpoint());
         record.sequence = Some(raw_sequence);
-        record.fence = recovery.fence.map(|read| read.count);
-        if recovery.epoch.map(|epoch| epoch.0) != epoch {
+        record.fence = recovery.fence().map(|read| read.count);
+        if recovery.epoch().map(|epoch| epoch.0) != epoch {
             record.fence = None;
             record.context_unavailable = true;
         }
@@ -409,8 +409,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             return;
         }
         let state = (
-            recovery.epoch.map(|epoch| epoch.0),
-            recovery.fence.map_or(0, |read| read.count),
+            recovery.epoch().map(|epoch| epoch.0),
+            recovery.fence().map_or(0, |read| read.count),
             proven,
         );
         if recovery.diagnostic.selection == Some(state) {
@@ -419,7 +419,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let mut record = DiagnosticRecord::new(DiagnosticKind::OwnershipTransition)
             .with_pair(key.diagnostic_key())
             .with_private_ids(None, state.0, None);
-        self.diagnostic_identity(&mut record, recovery.caller);
+        self.diagnostic_identity(&mut record, recovery.caller());
         record.reason = Some(if proven {
             DiagnosticReason::SoleOwner
         } else {
@@ -428,7 +428,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             diagnostic_revocation_reason(
                 self.pairs
                     .ownership()
-                    .revocation_cause(recovery.caller, key.object),
+                    .revocation_cause(recovery.caller(), key.object),
             )
             .unwrap_or(DiagnosticReason::OwnershipTransition)
         });
@@ -444,14 +444,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         } else {
             Eligibility::Unproven
         });
-        record.base = Some(recovery.watermark);
+        record.base = Some(recovery.watermark());
         record.fence = nonzero_ref(state.1);
         record.transition_ref = nonzero_ref(recovery.diagnostic.transition_ref);
-        if let Some(scan) = &recovery.scan {
+        if let Some(scan) = &recovery.scan() {
             record.baseline_pre = Some(scan.started_ns());
             record.baseline_post = Some(scan.finished_ns());
         }
-        if let Some(read) = recovery.fence {
+        if let Some(read) = recovery.fence() {
             record.absolute = Some(read.count);
             record.pre = Some(read.anchor_ns);
             record.post = Some(read.last_ns);
@@ -597,14 +597,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
         let mut record = DiagnosticRecord::new(DiagnosticKind::CountDecision)
             .with_pair(key.diagnostic_key())
-            .with_private_ids(None, recovery.epoch.map(|epoch| epoch.0), None);
-        self.diagnostic_identity(&mut record, recovery.caller);
+            .with_private_ids(None, recovery.epoch().map(|epoch| epoch.0), None);
+        self.diagnostic_identity(&mut record, recovery.caller());
         record.decision = Some(DiagnosticDecision::Withheld);
         record.reason = Some(reason);
         record.base = Some(after);
         record.after = Some(after);
         record.through = Some(through);
-        record.fence = recovery.fence.map(|read| read.count);
+        record.fence = recovery.fence().map(|read| read.count);
         record.transition_ref = nonzero_ref(recovery.diagnostic.transition_ref);
         if let Some(read) = read {
             record.absolute = Some(read.count);

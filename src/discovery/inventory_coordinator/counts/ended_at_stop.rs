@@ -15,19 +15,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         key: PairKey,
         recovery: &PairRecovery,
     ) -> bool {
-        if !recovery.blocked && !Self::retirement_armed(recovery) {
+        if !recovery.blocked() && !recovery.armed() {
             return true;
         }
-        let told = recovery.watermark;
-        (recovery.recovered || !recovery.blocked && recovery.epoch.is_none())
-            && !recovery.epoch_pending
-            && !recovery.receipt_refused
-            && recovery.fence.is_none_or(|fence| fence.count <= told)
-            && recovery.withheld_through <= told
+        recovery.proof_is_history()
             && matches!(
                 self.pairs.pair_targets.get(&key),
                 Some(PairTarget::Bound { caller, staged, .. })
-                    if *caller == recovery.caller && *staged == told
+                    if *caller == recovery.caller() && *staged == recovery.watermark()
             )
     }
 
@@ -50,14 +45,16 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         {
             return false;
         }
-        self.adapter.record(recovery.caller).is_some_and(|record| {
-            !record.retired
-                && self.adapter.live_id(record.pid) == Some(recovery.caller)
-                && self
-                    .adapter
-                    .live_pin(record.pid)
-                    .is_some_and(|(_, pin)| !self.adapter.source().still_the_same(pin))
-        })
+        self.adapter
+            .record(recovery.caller())
+            .is_some_and(|record| {
+                !record.retired
+                    && self.adapter.live_id(record.pid) == Some(recovery.caller())
+                    && self
+                        .adapter
+                        .live_pin(record.pid)
+                        .is_some_and(|(_, pin)| !self.adapter.source().still_the_same(pin))
+            })
     }
 
     /// Nothing is added to a row any more. Names the calls of every pair that
@@ -85,8 +82,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             }
         }
         for (key, recovery) in &self.recovery.recoveries {
-            let withheld = recovery.withheld_through.max(recovery.discarded_through);
-            note(*key, recovery.caller, withheld, recovery.watermark);
+            let through = recovery.unknown_through();
+            note(*key, recovery.caller(), through, recovery.watermark());
         }
         // A pair that there was no room for has no target. What was read since
         // is held under its key.

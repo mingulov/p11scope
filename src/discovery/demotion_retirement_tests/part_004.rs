@@ -43,7 +43,7 @@ fn round4_processed_return_requires_fence(intermediate_read: bool) {
         let updates = late_b
             .iter()
             .map(|key| {
-                let caller = scene.native.scene.coordinator.recovery.recoveries[key].caller;
+                let caller = scene.native.scene.coordinator.recovery.recoveries[key].caller();
                 let ticket = members.iter().find(|member| member.1 == caller).unwrap().2;
                 (ticket, 1, 0, 7)
             })
@@ -53,11 +53,11 @@ fn round4_processed_return_requires_fence(intermediate_read: bool) {
         let coordinator = &scene.native.scene.coordinator;
         late_b.retain(|key| {
             let recovery = &coordinator.recovery.recoveries[key];
-            recovery.epoch.is_none()
-                && !recovery.blocked
-                && recovery.deferred_count
+            recovery.epoch().is_none()
+                && !recovery.blocked()
+                && recovery.deferred_count()
                 && recovery
-                    .pending_reads
+                    .pending_reads()
                     .iter()
                     .flatten()
                     .any(|tag| tag.scan.started_ns() == 300 && tag.read.count == 7)
@@ -81,17 +81,17 @@ fn round4_processed_return_requires_fence(intermediate_read: bool) {
         returning = late_b.iter().copied().find(|key| {
             let coordinator = &scene.native.scene.coordinator;
             let recovery = &coordinator.recovery.recoveries[key];
-            recovery.epoch.is_none()
-                && !recovery.blocked
-                && recovery.watermark == 5
+            recovery.epoch().is_none()
+                && !recovery.blocked()
+                && recovery.watermark() == 5
                 && matches!(
                     coordinator.pairs.pair_targets.get(key),
                     Some(PairTarget::Bound { staged: 5, .. })
                 )
-                && round4_sole_is(&scene, recovery.caller, key.object, "a.so")
+                && round4_sole_is(&scene, recovery.caller(), key.object, "a.so")
                 && (!intermediate_read
                     || recovery
-                        .pending_reads
+                        .pending_reads()
                         .iter()
                         .flatten()
                         .any(|tag| tag.scan.started_ns() == 300 && tag.read.count == 7))
@@ -104,7 +104,7 @@ fn round4_processed_return_requires_fence(intermediate_read: bool) {
     let key = returning.expect(
         "fixture must finish A while the same positively processed B transition is unserviced",
     );
-    let caller = scene.native.scene.coordinator.recovery.recoveries[&key].caller;
+    let caller = scene.native.scene.coordinator.recovery.recoveries[&key].caller();
     let &(pid, _, ticket) = members.iter().find(|member| member.1 == caller).unwrap();
     assert_eq!(edge_count(&scene.native, caller, "a.so"), 5);
     assert_eq!(edge_count(&scene.native, caller, "b.so"), 0);
@@ -142,13 +142,13 @@ fn round4_processed_return_requires_fence(intermediate_read: bool) {
     );
     let recovery = &scene.native.scene.coordinator.recovery.recoveries[&key];
     let fence = recovery
-        .fence
+        .fence()
         .expect("returning A needs its actual first10 as a new fence");
     assert_eq!(
         (fence.count, fence.anchor_ns, fence.last_ns),
         (10, actual_ten.anchor_ns, actual_ten.last_ns)
     );
-    assert_eq!(recovery.scan.as_ref().unwrap().started_ns(), 400);
+    assert_eq!(recovery.scan().unwrap().started_ns(), 400);
     QUERY_CLOCK.with(|clock| clock.set(scene.native.stamps.tick()));
     scene
         .native
@@ -364,7 +364,7 @@ fn demotion_retirement_late_mapping_stages_withheld_growth() {
         .recovery.recoveries
         .values()
         .next()
-        .map(|recovery| recovery.ordinary_checkpoint)
+        .map(|recovery| recovery.ordinary_checkpoint())
         .unwrap();
     // First flap stales the checkpoint; incomplete scans keep
     // absences uncertain so the edge survives the Unknown phase.
@@ -605,7 +605,7 @@ fn round4_queued_accepted_interval(shared: bool, noncompeting: bool) {
     );
     round4_finish_sole(&mut scene, "a.so");
     assert_eq!(scene.counts(), (5, 0));
-    let checkpoint = scene.native.scene.coordinator.recovery.recoveries[&key].ordinary_checkpoint;
+    let checkpoint = scene.native.scene.coordinator.recovery.recoveries[&key].ordinary_checkpoint();
     assert_ne!(checkpoint, 0);
     assert_eq!(
         scene
@@ -711,7 +711,7 @@ fn round4_queued_accepted_interval(shared: bool, noncompeting: bool) {
         );
     } else {
         let fence = scene.native.scene.coordinator.recovery.recoveries[&key]
-            .fence
+            .fence()
             .expect("actual returning-A boundary");
         assert_eq!(
             (fence.count, fence.anchor_ns, fence.last_ns),

@@ -12,6 +12,10 @@ fn change_only_pair(scene: &mut LiveOrder, change: impl FnOnce(&mut PairRecovery
     change(recoveries.get_mut(&key).unwrap());
 }
 
+fn open_part(scene: &mut LiveOrder, part: OpenPart) {
+    change_only_pair(scene, |recovery| recovery.script_open(part));
+}
+
 fn staged_in_row(scene: &LiveOrder) -> Option<u64> {
     let (key, _) = only_pair(scene);
     match scene.native.scene.coordinator.pairs.pair_targets.get(&key) {
@@ -46,9 +50,9 @@ fn proven_again() -> (LiveOrder, u64) {
         let count = 2_000 + 10 * step;
         scene.pass(false, Some(count));
         let (_, recovery) = only_pair(&scene);
-        let fence = recovery.fence.map(|read| read.count);
+        let fence = recovery.fence().map(|read| read.count);
         let (blocked, recovered, told) =
-            (recovery.blocked, recovery.recovered, recovery.watermark);
+            (recovery.blocked(), recovery.recovered(), recovery.watermark());
         let staged = staged_in_row(&scene);
         if blocked
             && recovered
@@ -100,9 +104,7 @@ fn the_last_calls_are_counted_after_a_second_proof() {
             if ordinary_again {
                 // Growth that went on without the proof leaves the fence.
                 change_only_pair(&mut scene, |recovery| {
-                    recovery.blocked = false;
-                    recovery.recovered = false;
-                    recovery.epoch = None;
+                    recovery.script_ordinary();
                 });
             }
             let row = |scene: &LiveOrder| -> u64 {
@@ -134,22 +136,19 @@ fn the_last_calls_stay_refused_while_the_tie_is_open() {
     type Open = fn(&mut LiveOrder);
     let open: [(&str, Open); 6] = [
         ("the first reading of the proof is not told yet", |scene| {
-            change_only_pair(scene, |recovery| {
-                let told = recovery.watermark;
-                recovery.fence.as_mut().unwrap().count = told + 1;
-            });
+            open_part(scene, OpenPart::FirstReading);
         }),
         ("a new proof waits", |scene| {
-            change_only_pair(scene, |recovery| recovery.epoch_pending = true);
+            open_part(scene, OpenPart::NewProof);
         }),
         ("the proof has not succeeded", |scene| {
-            change_only_pair(scene, |recovery| recovery.recovered = false);
+            open_part(scene, OpenPart::Success);
         }),
         ("a reading was contradicted", |scene| {
-            change_only_pair(scene, |recovery| recovery.receipt_refused = true);
+            open_part(scene, OpenPart::Contradicted);
         }),
         ("earlier calls wait for their gap", |scene| {
-            change_only_pair(scene, |recovery| recovery.withheld_through += 1);
+            open_part(scene, OpenPart::Withheld);
         }),
         ("a reading is placed, but the row does not know it", |scene| {
             let (key, _) = only_pair(scene);
@@ -215,8 +214,9 @@ fn the_last_calls_of_many_processes_are_all_told_in_one_step() {
         }
         let coordinator = &mut scene.native.scene.coordinator;
         for recovery in coordinator.recovery.recoveries.values_mut() {
-            recovery.blocked = proven_again;
-            recovery.recovered = proven_again;
+            if proven_again {
+                recovery.script_proven_again();
+            }
         }
         if shared {
             let a = scene.a.clone();
@@ -396,7 +396,7 @@ fn a_held_count_is_named_for_the_caller_who_has_the_pair() {
     for staged in [2_150, 2_100] {
         let (mut scene, told) = proven_again();
         let (key, recovery) = only_pair(&scene);
-        let (old, endpoint, carrier) = (recovery.caller, recovery.endpoint, recovery.carrier);
+        let (old, endpoint, carrier) = (recovery.caller(), recovery.endpoint(), recovery.carrier());
         scene.native.scene.source.spawn(8, 500);
         let coordinator = &mut scene.native.scene.coordinator;
         let adapter = &mut coordinator.adapter;
@@ -417,8 +417,7 @@ fn a_held_count_is_named_for_the_caller_who_has_the_pair() {
         let held = coordinator.pairs.pair_counts.get_mut(&key).unwrap();
         held.read.count = 2_150;
         let earlier = coordinator.recovery.recoveries.get_mut(&key).unwrap();
-        (earlier.watermark, earlier.discarded_through) = (told, told);
-        earlier.withheld_through = told + 7;
+        earlier.script_reads(told, told + 7, told);
         assert_eq!(named_at_the_end(&mut scene, new), [2_150 - staged, 7]);
         assert_ne!(old, new);
     }
@@ -431,7 +430,7 @@ fn open_calls_of_a_pair_without_an_entry_are_named() {
     for bound in [true, false] {
         let (mut scene, told) = proven_again();
         let (key, recovery) = only_pair(&scene);
-        let caller = recovery.caller;
+        let caller = recovery.caller();
         let coordinator = &mut scene.native.scene.coordinator;
         coordinator.recovery.recoveries.clear();
         coordinator.recovery.recovery_order.clear();

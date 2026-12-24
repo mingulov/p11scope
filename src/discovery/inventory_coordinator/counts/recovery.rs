@@ -15,14 +15,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let Some(recovery) = self.recovery.recoveries.get(&key) else {
             return false;
         };
-        if recovery.epoch != Some(epoch) || recovery.epoch_pending || recovery.receipt_refused {
+        if recovery.epoch() != Some(epoch) || recovery.epoch_pending() || recovery.receipt_refused()
+        {
             return false;
         }
-        let Some(record) = self.adapter.record(recovery.caller) else {
+        let Some(record) = self.adapter.record(recovery.caller()) else {
             return false;
         };
         if record.retired
-            || self.adapter.live_id(record.pid) != Some(recovery.caller)
+            || self.adapter.live_id(record.pid) != Some(recovery.caller())
             || self
                 .adapter
                 .live_pin(record.pid)
@@ -31,7 +32,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         {
             return false;
         }
-        let Some(scan) = recovery.scan.as_ref() else {
+        let Some(scan) = recovery.scan() else {
             return false;
         };
         if record.start_time != scan.generation().start_time
@@ -45,7 +46,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 || capture.unproven.is_some()
                 || self
                     .attach_set
-                    .endpoint(recovery.endpoint)
+                    .endpoint(recovery.endpoint())
                     .is_none_or(|endpoint| {
                         endpoint.object.index() != key.object
                             || capture.changed_objects.contains(&endpoint.object)
@@ -53,12 +54,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }) {
             return false;
         }
-        matches!(self.pairs.count_ownership.candidates(recovery.caller, key.object), CurrentCandidates::Sole { epoch: current, module, .. }
+        matches!(self.pairs.count_ownership.candidates(recovery.caller(), key.object), CurrentCandidates::Sole { epoch: current, module, .. }
             if current == epoch && self.registry.module_id_for(&module)
-                .and_then(|id| self.registry.module(id).zip(self.registry.edge(recovery.caller, id)))
+                .and_then(|id| self.registry.module(id).zip(self.registry.edge(recovery.caller(), id)))
                 .is_some_and(|(module, edge)| module.admission == AdmissionState::Admitted
                     && edge.mapping == MappingState::Mapped && !edge.double_loaded))
-            && recovery.sighting.as_ref().is_some_and(|sighting| {
+            && recovery.sighting().is_some_and(|sighting| {
                 matches!(
                     self.binder.check_current_binding(sighting),
                     CurrentBindingCheck::Proven
@@ -75,13 +76,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         module: &ModuleKey,
         held: Option<PairCount>,
     ) {
-        recovery.deferred_count = false;
-        recovery.clear_reads();
-        recovery.epoch_pending = false;
-        recovery.epoch = None;
-        recovery.scan = None;
-        recovery.sighting = None;
-        recovery.fence = None;
+        recovery.resume();
         let Some(PairTarget::Bound {
             staged, staged_ns, ..
         }) = self.pairs.pair_targets.get(&key)
@@ -93,14 +88,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             return;
         };
         self.stage_pair_count(
-            recovery.caller,
+            recovery.caller(),
             module,
             rebased_count(count, staged),
             staged_ns,
             staged,
             Some((key, count.count)),
         );
-        recovery.watermark = recovery.watermark.max(count.count);
+        recovery.tell(count.count);
         if let Some(PairTarget::Bound {
             base,
             staged,
@@ -142,7 +137,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 PairTarget::Bound { caller, .. }
                     | PairTarget::Pending { caller, .. }
                     | PairTarget::Suspended { caller, .. }
-            ) if *caller == recovery.caller
+            ) if *caller == recovery.caller()
         );
         // A held read for a different live caller belongs to that
         // caller, not to this recovery: never gap it here.
@@ -159,25 +154,21 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         } else {
             None
         };
-        recovery.withhold_reads();
-        if let Some(read) = recovery.fence.take() {
-            recovery.withheld_through = recovery.withheld_through.max(read.count);
-        }
-        let flushed = recovery.withheld_through.max(recovery.discarded_through);
+        recovery.withhold();
+        let flushed = recovery.unknown_through();
         if let Some(held) = gap_held {
             self.diagnostic_withheld(
                 key,
                 &recovery,
-                recovery.watermark,
+                recovery.watermark(),
                 held.count,
                 DiagnosticReason::IdentityChanged,
                 Some(held),
             );
-            self.name_uncounted_calls(recovery.caller, recovery.watermark, held.count, "");
-            recovery.watermark = recovery.watermark.max(held.count);
+            self.name_uncounted_calls(recovery.caller(), recovery.watermark(), held.count, "");
+            recovery.tell(held.count);
         }
-        recovery.withheld_through = recovery.watermark.max(flushed);
-        recovery.discarded_through = recovery.watermark;
+        recovery.withhold_through(flushed);
         self.flush_withheld_prefix(key, &mut recovery, DiagnosticReason::IdentityChanged);
         if live_same_caller {
             // The Dropped base remembers attributed or disclosed
@@ -185,9 +176,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // revival rebinds past the disclosed range instead of
             // attributing it again.
             let (base, base_since) = self.pair_drop_base(&key);
-            let base = base.max(recovery.watermark);
+            let base = base.max(recovery.watermark());
             let _ = self.take_pruned_pair_base(&key);
-            let (pid, owner_start) = self.record_pid_and_start_or_unknown(recovery.caller);
+            let (pid, owner_start) = self.record_pid_and_start_or_unknown(recovery.caller());
             self.pairs.pair_targets.insert(
                 key,
                 PairTarget::Dropped {
@@ -239,22 +230,18 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         key: PairKey,
         recovery: &mut PairRecovery,
     ) {
-        recovery.blocked = true;
-        recovery.recovered = false;
-        match self.pairs.pair_targets.get(&key) {
-            Some(PairTarget::Bound { staged_ns, .. }) => recovery.counted_until_ns = *staged_ns,
-            Some(PairTarget::Pending { base_since, .. }) => {
-                recovery.counted_until_ns = *base_since;
-            }
-            _ => {}
-        }
+        recovery.suspend(match self.pairs.pair_targets.get(&key) {
+            Some(PairTarget::Bound { staged_ns, .. }) => Some(*staged_ns),
+            Some(PairTarget::Pending { base_since, .. }) => Some(*base_since),
+            _ => None,
+        });
         self.pairs.pair_targets.insert(
             key,
             PairTarget::Suspended {
-                caller: recovery.caller,
-                endpoint: recovery.endpoint,
-                base: recovery.watermark,
-                base_since: recovery.fence.map_or(0, |fence| fence.anchor_ns),
+                caller: recovery.caller(),
+                endpoint: recovery.endpoint(),
+                base: recovery.watermark(),
+                base_since: recovery.fence().map_or(0, |fence| fence.anchor_ns),
             },
         );
     }
@@ -270,18 +257,136 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.diagnostic_withheld(
             key,
             recovery,
-            recovery.watermark,
-            recovery.withheld_through,
+            recovery.watermark(),
+            recovery.withheld_through(),
             release,
             None,
         );
         self.name_uncounted_calls(
-            recovery.caller,
-            recovery.watermark,
-            recovery.withheld_through,
+            recovery.caller(),
+            recovery.watermark(),
+            recovery.withheld_through(),
             "",
         );
-        recovery.watermark = recovery.watermark.max(recovery.withheld_through);
-        recovery.withheld_through = recovery.watermark;
+        recovery.tell_withheld();
+    }
+
+    /// Remember the first count advance of the current ownership receipt.
+    pub(in crate::discovery::engine::inventory_coordinator) fn remember_retirement_advance(
+        &mut self,
+        key: PairKey,
+        count: PairCount,
+        advanced: bool,
+    ) {
+        let Some(recovery) = self.recovery.of(&key) else {
+            return;
+        };
+        let ownership = self
+            .pairs
+            .ownership()
+            .ordinary_view(recovery.caller(), key.object);
+        let sole = match ownership.candidate {
+            Some(CurrentCandidates::Sole { module, epoch, .. }) => Some((module, *epoch)),
+            _ => None,
+        };
+        let deferred = self
+            .pairs
+            .ownership()
+            .deferred(recovery.caller(), key.object);
+        let changed = sole.is_some_and(|(module, _)| {
+            self.registry.module_id_for(module) != Some(recovery.carrier())
+        });
+        let continuing = sole.is_some_and(|(_, epoch)| recovery.epoch() == Some(epoch));
+        let continuity = recovery.ordinary_checkpoint() != 0
+            && recovery.ordinary_checkpoint() == ownership.sequence
+            && (ownership.startup || sole.is_some() && !changed)
+            && !deferred;
+        let ordinary = !recovery.blocked()
+            && !recovery.recovered()
+            && continuity
+            && (recovery.epoch().is_none() || recovery.epoch_pending() && continuing);
+        let view = self.pairs.ownership().receipt_view(recovery.caller());
+        let scan = if continuing {
+            recovery.scan().cloned()
+        } else {
+            self.pairs.ownership().supporting_scan(recovery.caller())
+        };
+        let recovery = self
+            .recovery
+            .recoveries
+            .get_mut(&key)
+            .expect("checked exact pair");
+        let mut work = ReceiptWork::new();
+        // Candidate lookup already visits the caller, index and summary. Charge
+        // the additional failure, checkpoint and publication-interlock guards.
+        work.spend(3);
+        recovery.defer_count(deferred || changed || !continuity);
+        let was_refused = recovery.receipt_refused();
+        recovery.normalize_reads(&view, continuing || ordinary, &mut work);
+        if !was_refused && recovery.receipt_refused() {
+            if let Some(recorder) = self.diag.recorder() {
+                record_recovery_refusal(
+                    recorder,
+                    &self.adapter,
+                    key,
+                    recovery,
+                    DiagnosticReason::CountInvalid,
+                );
+            }
+            self.registry.record_gap(RegistryGap {
+                caller: Some(recovery.caller()), module: None, pid: None,
+                subject: "count retirement earlier read invariant refused".into(),
+                reason: "a late earlier equivalent read contradicts a finalized boundary; history remains immutable and future retirement attribution is refused".into(), budget: None,
+                units: None,
+            });
+        }
+        if recovery.receipt_refused() || ordinary {
+            return;
+        }
+        let Some(scan) = scan else { return };
+        // Historical Pending requests retain their observation and generation.
+        // Deferral protects newer reads even when blocked=true and epoch=None.
+        if (continuing && recovery.fence().is_some())
+            || !advanced
+            || !count.retirement_usable
+            || count.count <= recovery.watermark()
+            || count.anchor_ns <= scan.finished_ns()
+        {
+            return;
+        }
+        let mut vacant = None;
+        for index in 0..3 {
+            work.visit();
+            match &recovery.pending_reads()[index] {
+                Some(tag) if Arc::ptr_eq(&tag.scan, &scan) || tag.scan.equivalent(&scan) => return,
+                None => vacant = Some(index),
+                _ => {}
+            }
+        }
+        work.visit();
+        if let Some(index) = vacant {
+            recovery.keep_read(index, TaggedCountRead { scan, read: count });
+        } else {
+            // Three identities are the caller's entire retained receipt view.
+            // A fourth after normalization is an invariant failure, not a spill
+            // queue, an overwritten first read or a successful conservative path.
+            recovery.refuse_fourth_read(count.count);
+            if let Some(recorder) = self.diag.recorder() {
+                record_recovery_refusal(
+                    recorder,
+                    &self.adapter,
+                    key,
+                    recovery,
+                    DiagnosticReason::BudgetRefused,
+                );
+            }
+            self.registry.record_gap(RegistryGap {
+                caller: Some(recovery.caller()), module: None, pid: None,
+                subject: "count retirement receipt invariant refused".into(),
+                reason: "a fourth unresolved current receipt remained after fixed-slot normalization; future retirement attribution is refused".into(),
+                budget: Some(BudgetRefusal { resource: "inventory_count_retirements", limit: 3, requested: 4 }),
+                units: None,
+            });
+        }
     }
 }

@@ -179,7 +179,7 @@ fn round4_late_initial_handle_requires_new_fence(delayed_staging: bool, competin
         "an old first read cannot acquire ordinary authority from current summary state at staging/publication"
     );
     let fence = scene.native.scene.coordinator.recovery.recoveries[&key]
-        .fence
+        .fence()
         .expect("the second exact pair needs its own new actual10 boundary");
     assert_eq!(
         (fence.count, fence.anchor_ns, fence.last_ns),

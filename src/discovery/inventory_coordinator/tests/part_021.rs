@@ -137,7 +137,7 @@ fn fold_oversized_mixed_members_defer_around_fitting_sibling() {
                 .coordinator
                 .recovery.recoveries
                 .get(key)
-                .map(|recovery| recovery.caller),
+                .map(|recovery| recovery.caller()),
             Some(heavy),
             "the deferred recovery {key:?} stays owned by the oversized caller"
         );
@@ -266,7 +266,7 @@ fn fold_oversized_mixed_members_defer_around_fitting_sibling() {
                 .coordinator
                 .recovery.recoveries
                 .get(key)
-                .map(|recovery| recovery.caller),
+                .map(|recovery| recovery.caller()),
             Some(heavy),
             "the deferred recovery {key:?} stays owned past two passes"
         );

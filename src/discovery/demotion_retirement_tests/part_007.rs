@@ -35,25 +35,6 @@ fn demotion_retirement_round3_receipt_allocations_plateau_and_release() {
         receipts.assert_bounded();
     }
     println!(
-        "round3 PairRecovery offsets caller={} endpoint={} carrier={} epoch={} scan={} sighting={} fence={} tags={} H={} D={} watermark={} blocked={} recovered={} deferred={} refused={} epoch_pending={}",
-        std::mem::offset_of!(PairRecovery, caller),
-        std::mem::offset_of!(PairRecovery, endpoint),
-        std::mem::offset_of!(PairRecovery, carrier),
-        std::mem::offset_of!(PairRecovery, epoch),
-        std::mem::offset_of!(PairRecovery, scan),
-        std::mem::offset_of!(PairRecovery, sighting),
-        std::mem::offset_of!(PairRecovery, fence),
-        std::mem::offset_of!(PairRecovery, pending_reads),
-        std::mem::offset_of!(PairRecovery, withheld_through),
-        std::mem::offset_of!(PairRecovery, discarded_through),
-        std::mem::offset_of!(PairRecovery, watermark),
-        std::mem::offset_of!(PairRecovery, blocked),
-        std::mem::offset_of!(PairRecovery, recovered),
-        std::mem::offset_of!(PairRecovery, deferred_count),
-        std::mem::offset_of!(PairRecovery, receipt_refused),
-        std::mem::offset_of!(PairRecovery, epoch_pending)
-    );
-    println!(
         "round3 actual layouts: PairRecovery={} TaggedCountRead={} OwnershipScan={} CompleteMemberScan={} ArcStrong={} ArcWeak={} retained_receipt_peak={} max_exe_path_capacity={} conservative_allocations=4R+3C+P",
         std::mem::size_of::<PairRecovery>(),
         std::mem::size_of::<TaggedCountRead>(),
@@ -116,14 +97,14 @@ fn demotion_retirement_round3_old_prefix_finishes_before_unproven_first_read() {
             .coordinator
             .recovery.recoveries
             .values()
-            .find(|recovery| recovery.caller == caller)
+            .find(|recovery| recovery.caller() == caller)
             .unwrap();
         assert_eq!(
-            recovery.watermark, 7,
+            recovery.watermark(), 7,
             "old saved7 has independent historical disposition"
         );
-        assert!(recovery.fence.is_none() && recovery.sighting.is_none());
-        assert_eq!(recovery.scan.as_ref().unwrap().started_ns(), 300);
+        assert!(recovery.fence().is_none() && recovery.sighting().is_none());
+        assert_eq!(recovery.scan().unwrap().started_ns(), 300);
         if generic_callers.contains(&caller) {
             assert!(
                 scene
@@ -174,10 +155,10 @@ fn demotion_retirement_round3_old_prefix_finishes_before_unproven_first_read() {
     }
     for recovery in scene.native.scene.coordinator.recovery.recoveries.values() {
         assert_eq!(
-            recovery.watermark, 7,
+            recovery.watermark(), 7,
             "selection/failing fresh query cannot authenticate8"
         );
-        assert!(recovery.fence.is_some_and(|read| read.count == 8));
+        assert!(recovery.fence().is_some_and(|read| read.count == 8));
     }
     for &(pid, _, ticket) in &members {
         scene.native.answer(
@@ -193,16 +174,16 @@ fn demotion_retirement_round3_old_prefix_finishes_before_unproven_first_read() {
     for (key, recovery) in &scene.native.scene.coordinator.recovery.recoveries {
         assert_eq!(
             (
-                edge_count(&scene.native, recovery.caller, "a.so"),
-                edge_count(&scene.native, recovery.caller, "b.so")
+                edge_count(&scene.native, recovery.caller(), "a.so"),
+                edge_count(&scene.native, recovery.caller(), "b.so")
             ),
             (5, 2)
         );
         assert_eq!(
             (
-                recovery.fence.unwrap().count,
-                recovery.fence.unwrap().anchor_ns,
-                recovery.fence.unwrap().last_ns
+                recovery.fence().unwrap().count,
+                recovery.fence().unwrap().anchor_ns,
+                recovery.fence().unwrap().last_ns
             ),
             (8, original[key].anchor_ns, original[key].last_ns)
         );
@@ -214,7 +195,7 @@ fn demotion_retirement_round3_old_prefix_finishes_before_unproven_first_read() {
                 .registry
                 .gaps()
                 .iter()
-                .any(|gap| gap.caller == Some(recovery.caller)
+                .any(|gap| gap.caller == Some(recovery.caller())
                     && gap.reason.contains("(7, 8]")
                     && gap.reason.contains("1 unattributed calls"))
         );
@@ -284,9 +265,9 @@ fn demotion_retirement_round3_delayed_predecessor_and_later_discard_keep_origina
             .recovery.recoveries
             .values()
             .all(
-                |recovery| recovery.fence.is_some_and(|read| read.count == 8)
-                    && recovery.watermark == 5
-                    && recovery.sighting.is_none()
+                |recovery| recovery.fence().is_some_and(|read| read.count == 8)
+                    && recovery.watermark() == 5
+                    && recovery.sighting().is_none()
             )
     );
     let epochs = scene
@@ -295,7 +276,7 @@ fn demotion_retirement_round3_delayed_predecessor_and_later_discard_keep_origina
         .coordinator
         .recovery.recoveries
         .iter()
-        .map(|(&key, recovery)| (key, recovery.epoch))
+        .map(|(&key, recovery)| (key, recovery.epoch()))
         .collect::<HashMap<_, _>>();
     for (a_present, at) in [(false, 400), (true, 450)] {
         let catalog = members_catalog(&scene, &members, a_present, at);
@@ -316,7 +297,7 @@ fn demotion_retirement_round3_delayed_predecessor_and_later_discard_keep_origina
         .iter()
         .filter(|(_, recovery)| {
             recovery
-                .pending_reads
+                .pending_reads()
                 .iter()
                 .flatten()
                 .any(|tag| tag.read.count == 9 && tag.scan.started_ns() == 450)
@@ -360,25 +341,25 @@ fn demotion_retirement_round3_delayed_predecessor_and_later_discard_keep_origina
     let mut continued = 0;
     for key in waiting {
         let recovery = &scene.native.scene.coordinator.recovery.recoveries[&key];
-        if recovery.epoch != epochs[&key] {
+        if recovery.epoch() != epochs[&key] {
             continue;
         }
         continued += 1;
         assert_eq!(
             (
-                edge_count(&scene.native, recovery.caller, "a.so"),
-                edge_count(&scene.native, recovery.caller, "b.so")
+                edge_count(&scene.native, recovery.caller(), "a.so"),
+                edge_count(&scene.native, recovery.caller(), "b.so")
             ),
             (5, 2)
         );
         assert_eq!(
             (
-                recovery.fence.unwrap().count,
-                recovery.fence.unwrap().anchor_ns
+                recovery.fence().unwrap().count,
+                recovery.fence().unwrap().anchor_ns
             ),
             (8, original[&key].anchor_ns)
         );
-        assert_eq!(recovery.scan.as_ref().unwrap().started_ns(), 300);
+        assert_eq!(recovery.scan().unwrap().started_ns(), 300);
         assert!(
             scene
                 .native
@@ -387,7 +368,7 @@ fn demotion_retirement_round3_delayed_predecessor_and_later_discard_keep_origina
                 .registry
                 .gaps()
                 .iter()
-                .any(|gap| gap.caller == Some(recovery.caller) && gap.reason.contains("(7, 8]"))
+                .any(|gap| gap.caller == Some(recovery.caller()) && gap.reason.contains("(7, 8]"))
         );
         assert!(
             !scene
@@ -397,7 +378,7 @@ fn demotion_retirement_round3_delayed_predecessor_and_later_discard_keep_origina
                 .registry
                 .gaps()
                 .iter()
-                .any(|gap| gap.caller == Some(recovery.caller) && gap.reason.contains("(8, 9]"))
+                .any(|gap| gap.caller == Some(recovery.caller()) && gap.reason.contains("(8, 9]"))
         );
     }
     assert!(
@@ -452,7 +433,7 @@ fn demotion_retirement_round3_rollover_classifies_new_candidate_before_later_dis
         .coordinator
         .recovery.recoveries
         .iter()
-        .map(|(&key, recovery)| (key, recovery.epoch))
+        .map(|(&key, recovery)| (key, recovery.epoch()))
         .collect::<HashMap<_, _>>();
     assert!(
         scene
@@ -462,8 +443,8 @@ fn demotion_retirement_round3_rollover_classifies_new_candidate_before_later_dis
             .recovery.recoveries
             .values()
             .all(
-                |recovery| recovery.fence.is_some_and(|read| read.count == 8)
-                    && recovery.sighting.is_none()
+                |recovery| recovery.fence().is_some_and(|read| read.count == 8)
+                    && recovery.sighting().is_none()
             )
     );
     // A-only is positively processed, so the B epoch genuinely ends. Its new
@@ -483,18 +464,18 @@ fn demotion_retirement_round3_rollover_classifies_new_candidate_before_later_dis
         .recovery.recoveries
         .iter()
         .map(|(&key, recovery)| {
-            assert!(recovery.epoch != old_epochs[&key]);
-            assert_eq!(recovery.fence.unwrap().count, 10);
+            assert!(recovery.epoch() != old_epochs[&key]);
+            assert_eq!(recovery.fence().unwrap().count, 10);
             assert_eq!(
-                recovery.watermark, 8,
+                recovery.watermark(), 8,
                 "only the actually revoked old8 is unknown history"
             );
             (
                 key,
                 (
-                    recovery.epoch,
-                    recovery.fence.unwrap(),
-                    recovery.scan.as_ref().unwrap().started_ns(),
+                    recovery.epoch(),
+                    recovery.fence().unwrap(),
+                    recovery.scan().unwrap().started_ns(),
                 ),
             )
         })
@@ -511,7 +492,7 @@ fn demotion_retirement_round3_rollover_classifies_new_candidate_before_later_dis
         .iter()
         .filter(|(_, recovery)| {
             recovery
-                .pending_reads
+                .pending_reads()
                 .iter()
                 .flatten()
                 .any(|tag| tag.read.count == 11 && tag.scan.started_ns() == 550)
@@ -529,7 +510,7 @@ fn demotion_retirement_round3_rollover_classifies_new_candidate_before_later_dis
     }
     let continuing = waiting
         .into_iter()
-        .filter(|key| scene.native.scene.coordinator.recovery.recoveries[key].epoch == original[key].0)
+        .filter(|key| scene.native.scene.coordinator.recovery.recoveries[key].epoch() == original[key].0)
         .collect::<Vec<_>>();
     assert!(
         !continuing.is_empty(),
@@ -539,18 +520,18 @@ fn demotion_retirement_round3_rollover_classifies_new_candidate_before_later_dis
         let recovery = &scene.native.scene.coordinator.recovery.recoveries[key];
         let (_, full_read, started) = original[key];
         assert_eq!(
-            recovery.watermark, 8,
+            recovery.watermark(), 8,
             "conditional11 cannot account through valid new-epoch10"
         );
         assert_eq!(
             (
-                recovery.fence.unwrap().count,
-                recovery.fence.unwrap().anchor_ns,
-                recovery.fence.unwrap().last_ns
+                recovery.fence().unwrap().count,
+                recovery.fence().unwrap().anchor_ns,
+                recovery.fence().unwrap().last_ns
             ),
             (10, full_read.anchor_ns, full_read.last_ns)
         );
-        assert_eq!(recovery.scan.as_ref().unwrap().started_ns(), started);
+        assert_eq!(recovery.scan().unwrap().started_ns(), started);
     }
     round3_restore_bindings(&mut scene, &members);
     for _ in 0..80 {
@@ -561,12 +542,12 @@ fn demotion_retirement_round3_rollover_classifies_new_candidate_before_later_dis
         let recovery = &scene.native.scene.coordinator.recovery.recoveries[&key];
         assert_eq!(
             (
-                edge_count(&scene.native, recovery.caller, "a.so"),
-                edge_count(&scene.native, recovery.caller, "b.so")
+                edge_count(&scene.native, recovery.caller(), "a.so"),
+                edge_count(&scene.native, recovery.caller(), "b.so")
             ),
             (7, 0)
         );
-        assert_eq!(recovery.fence.unwrap().count, 10);
+        assert_eq!(recovery.fence().unwrap().count, 10);
         assert!(
             !scene
                 .native
@@ -575,7 +556,7 @@ fn demotion_retirement_round3_rollover_classifies_new_candidate_before_later_dis
                 .registry
                 .gaps()
                 .iter()
-                .any(|gap| gap.caller == Some(recovery.caller) && gap.reason.contains("(10, 11]"))
+                .any(|gap| gap.caller == Some(recovery.caller()) && gap.reason.contains("(10, 11]"))
         );
     }
 }
@@ -602,20 +583,20 @@ fn demotion_retirement_round3_failed_authority_invalidates_then_requires_actual_
         .unwrap();
     assert_eq!(
         scene.native.scene.coordinator.recovery.recoveries[&key]
-            .fence
+            .fence()
             .unwrap()
             .count,
         8
     );
-    assert_eq!(scene.native.scene.coordinator.recovery.recoveries[&key].watermark, 7);
+    assert_eq!(scene.native.scene.coordinator.recovery.recoveries[&key].watermark(), 7);
     scene.observe(false, false, 400);
     for _ in 0..20 {
         scene.horizons();
         receipts.assert_bounded();
     }
     let recovery = &scene.native.scene.coordinator.recovery.recoveries[&key];
-    assert!(recovery.fence.is_none() && recovery.sighting.is_none() && recovery.epoch.is_none());
-    assert_eq!(recovery.watermark, 10);
+    assert!(recovery.fence().is_none() && recovery.sighting().is_none() && recovery.epoch().is_none());
+    assert_eq!(recovery.watermark(), 10);
     assert_eq!(scene.counts(), (5, 0));
     scene.observe(false, true, 450);
     scene.count(10);
@@ -625,7 +606,7 @@ fn demotion_retirement_round3_failed_authority_invalidates_then_requires_actual_
     }
     assert!(
         scene.native.scene.coordinator.recovery.recoveries[&key]
-            .fence
+            .fence()
             .is_none(),
         "equal held maximum is not a new fence"
     );
@@ -640,13 +621,13 @@ fn demotion_retirement_round3_failed_authority_invalidates_then_requires_actual_
     let recovery = &scene.native.scene.coordinator.recovery.recoveries[&key];
     assert_eq!(
         (
-            recovery.fence.unwrap().count,
-            recovery.fence.unwrap().anchor_ns,
-            recovery.fence.unwrap().last_ns
+            recovery.fence().unwrap().count,
+            recovery.fence().unwrap().anchor_ns,
+            recovery.fence().unwrap().last_ns
         ),
         (12, actual.anchor_ns, actual.last_ns)
     );
-    assert_eq!(recovery.scan.as_ref().unwrap().started_ns(), 450);
+    assert_eq!(recovery.scan().unwrap().started_ns(), 450);
     scene.count(14);
     for _ in 0..20 {
         scene.horizons();
@@ -724,10 +705,10 @@ fn demotion_retirement_round3_historical7_selected8_discard9_and_three_live_tags
         .recovery.recoveries
         .iter()
         .map(|(&key, recovery)| {
-            assert_eq!(recovery.fence.unwrap().count, 8);
-            assert_eq!(recovery.watermark, 5);
-            assert!(recovery.sighting.is_none());
-            (key, (recovery.epoch, recovery.fence.unwrap()))
+            assert_eq!(recovery.fence().unwrap().count, 8);
+            assert_eq!(recovery.watermark(), 5);
+            assert!(recovery.sighting().is_none());
+            (key, (recovery.epoch(), recovery.fence().unwrap()))
         })
         .collect::<HashMap<_, _>>();
     let catalog = members_catalog(&scene, &members, false, 400);
@@ -790,7 +771,7 @@ fn demotion_retirement_round3_historical7_selected8_discard9_and_three_live_tags
         .iter()
         .filter(|(_, recovery)| {
             let mut counts = recovery
-                .pending_reads
+                .pending_reads()
                 .iter()
                 .flatten()
                 .map(|tag| tag.read.count)
@@ -806,9 +787,9 @@ fn demotion_retirement_round3_historical7_selected8_discard9_and_three_live_tags
     );
     for key in &collisions {
         let recovery = &scene.native.scene.coordinator.recovery.recoveries[key];
-        assert_eq!((recovery.fence.unwrap().count, recovery.watermark), (8, 5));
-        assert!(recovery.discarded_through >= 9 && recovery.sighting.is_none());
-        assert_eq!(recovery.scan.as_ref().unwrap().started_ns(), 300);
+        assert_eq!((recovery.fence().unwrap().count, recovery.watermark()), (8, 5));
+        assert!(recovery.discarded_through() >= 9 && recovery.sighting().is_none());
+        assert_eq!(recovery.scan().unwrap().started_ns(), 300);
     }
     for (&id, &(count, generation)) in &history {
         let pending = scene.native.scene.coordinator.placement.pending_ids.get(&id).unwrap();
@@ -838,26 +819,26 @@ fn demotion_retirement_round3_historical7_selected8_discard9_and_three_live_tags
     let mut preserved = 0;
     for key in collisions {
         let recovery = &scene.native.scene.coordinator.recovery.recoveries[&key];
-        if recovery.epoch != original[&key].0 {
+        if recovery.epoch() != original[&key].0 {
             continue;
         }
         preserved += 1;
         assert_eq!(
             (
-                edge_count(&scene.native, recovery.caller, "a.so"),
-                edge_count(&scene.native, recovery.caller, "b.so")
+                edge_count(&scene.native, recovery.caller(), "a.so"),
+                edge_count(&scene.native, recovery.caller(), "b.so")
             ),
             (5, 4)
         );
         assert_eq!(
             (
-                recovery.fence.unwrap().count,
-                recovery.fence.unwrap().anchor_ns,
-                recovery.fence.unwrap().last_ns
+                recovery.fence().unwrap().count,
+                recovery.fence().unwrap().anchor_ns,
+                recovery.fence().unwrap().last_ns
             ),
             (8, original[&key].1.anchor_ns, original[&key].1.last_ns)
         );
-        assert_eq!(recovery.scan.as_ref().unwrap().started_ns(), 300);
+        assert_eq!(recovery.scan().unwrap().started_ns(), 300);
         assert!(
             !scene
                 .native
@@ -866,7 +847,7 @@ fn demotion_retirement_round3_historical7_selected8_discard9_and_three_live_tags
                 .registry
                 .gaps()
                 .iter()
-                .any(|gap| gap.caller == Some(recovery.caller) && gap.reason.contains("(8, 9]"))
+                .any(|gap| gap.caller == Some(recovery.caller()) && gap.reason.contains("(8, 9]"))
         );
     }
     assert!(

@@ -172,9 +172,7 @@ fn fold_discloses_withheld_prefix_when_target_and_recovery_share_a_key() {
         },
     );
     let mut recovery = PairRecovery::scripted(id, 0, ModuleId(3));
-    recovery.watermark = 10;
-    recovery.withheld_through = 16;
-    recovery.discarded_through = 10;
+    recovery.script_reads(10, 16, 10);
     native.scene.coordinator.recovery.recoveries.insert(key, recovery);
     native.scene.coordinator.recovery.recovery_order.push(key);
     native.scene.coordinator.note_rendered_callers(&[id]);
@@ -222,9 +220,7 @@ fn fold_discloses_shared_withheld_prefix_for_bound_and_pending_targets() {
         ),
     );
     let mut bound_recovery = PairRecovery::scripted(bound_id, 0, ModuleId(3));
-    bound_recovery.watermark = 10;
-    bound_recovery.withheld_through = 16;
-    bound_recovery.discarded_through = 10;
+    bound_recovery.script_reads(10, 16, 10);
     native
         .scene
         .coordinator
@@ -246,9 +242,7 @@ fn fold_discloses_shared_withheld_prefix_for_bound_and_pending_targets() {
         },
     );
     let mut pending_recovery = PairRecovery::scripted(pending_id, 0, ModuleId(3));
-    pending_recovery.watermark = 10;
-    pending_recovery.withheld_through = 16;
-    pending_recovery.discarded_through = 10;
+    pending_recovery.script_reads(10, 16, 10);
     native
         .scene
         .coordinator
@@ -329,9 +323,7 @@ fn fold_gaps_held_read_with_shared_prefix_for_bound_and_pending_targets() {
     };
     let stalled = |id| {
         let mut recovery = PairRecovery::scripted(id, 0, ModuleId(3));
-        recovery.watermark = 10;
-        recovery.withheld_through = 16;
-        recovery.discarded_through = 10;
+        recovery.script_reads(10, 16, 10);
         recovery
     };
     let bound_id = stage_exited_caller(&mut native, 5110, 100);
@@ -448,9 +440,7 @@ fn fold_gaps_held_read_with_shared_withheld_prefix() {
         },
     );
     let mut recovery = PairRecovery::scripted(id, 0, ModuleId(3));
-    recovery.watermark = 10;
-    recovery.withheld_through = 16;
-    recovery.discarded_through = 10;
+    recovery.script_reads(10, 16, 10);
     native.scene.coordinator.recovery.recoveries.insert(key, recovery);
     native.scene.coordinator.recovery.recovery_order.push(key);
     native.scene.coordinator.pairs.pair_counts.insert(
@@ -523,9 +513,7 @@ fn fold_discloses_stranded_withheld_prefix_on_disjoint_keys() {
     let bare_id = stage_exited_caller(&mut native, 5040, 100);
     let bare_key = PairKey::scripted(domain, 540, 0, 0);
     let mut bare = PairRecovery::scripted(bare_id, 0, ModuleId(3));
-    bare.watermark = 10;
-    bare.withheld_through = 16;
-    bare.discarded_through = 10;
+    bare.script_reads(10, 16, 10);
     native.scene.coordinator.recovery.recoveries.insert(bare_key, bare);
     native.scene.coordinator.recovery.recovery_order.push(bare_key);
     let dropped_id = stage_exited_caller(&mut native, 5050, 100);
@@ -540,9 +528,7 @@ fn fold_discloses_stranded_withheld_prefix_on_disjoint_keys() {
         },
     );
     let mut dropped = PairRecovery::scripted(dropped_id, 0, ModuleId(3));
-    dropped.watermark = 10;
-    dropped.withheld_through = 16;
-    dropped.discarded_through = 10;
+    dropped.script_reads(10, 16, 10);
     native
         .scene
         .coordinator
@@ -614,9 +600,7 @@ fn fold_leaves_other_callers_recovery_for_its_own_fold() {
         ),
     );
     let mut stuck = PairRecovery::scripted(old, 0, ModuleId(3));
-    stuck.watermark = 10;
-    stuck.withheld_through = 16;
-    stuck.discarded_through = 10;
+    stuck.script_reads(10, 16, 10);
     native.scene.coordinator.recovery.recoveries.insert(key, stuck);
     native.scene.coordinator.recovery.recovery_order.push(key);
     native.scene.coordinator.note_rendered_callers(&[new]);
@@ -704,9 +688,7 @@ fn servicing_settles_dropped_recovery_with_exact_gap() {
         },
     );
     let mut recovery = PairRecovery::scripted(live, 0, ModuleId(3));
-    recovery.watermark = 10;
-    recovery.withheld_through = 16;
-    recovery.discarded_through = 10;
+    recovery.script_reads(10, 16, 10);
     native.scene.coordinator.recovery.recoveries.insert(key, recovery);
     native.scene.coordinator.recovery.recovery_order.push(key);
     native
@@ -781,9 +763,7 @@ fn servicing_settles_record_gone_recovery_and_drops_its_target() {
         },
     );
     let mut recovery = PairRecovery::scripted(gone, 0, ModuleId(3));
-    recovery.watermark = 10;
-    recovery.withheld_through = 16;
-    recovery.discarded_through = 10;
+    recovery.script_reads(10, 16, 10);
     native.scene.coordinator.recovery.recoveries.insert(key, recovery);
     native.scene.coordinator.recovery.recovery_order.push(key);
     native
@@ -848,9 +828,7 @@ fn servicing_retains_live_recovery() {
         ),
     );
     let mut recovery = PairRecovery::scripted(live, 0, ModuleId(3));
-    recovery.watermark = 10;
-    recovery.withheld_through = 10;
-    recovery.discarded_through = 10;
+    recovery.script_reads(10, 10, 10);
     native.scene.coordinator.recovery.recoveries.insert(key, recovery);
     native.scene.coordinator.recovery.recovery_order.push(key);
     native

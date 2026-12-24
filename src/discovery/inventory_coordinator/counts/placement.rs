@@ -179,7 +179,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 *target_since = observation.anchor_ns;
             }
             if let Some(recovery) = self.recovery.recoveries.get_mut(&key) {
-                recovery.watermark = recovery.watermark.max(observation.count);
+                recovery.tell(observation.count);
             }
             return false;
         }
@@ -205,7 +205,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             self.placement
                 .note_told_beside(key, caller, observation.count);
             if let Some(recovery) = self.recovery.recoveries.get_mut(&key) {
-                recovery.watermark = recovery.watermark.max(observation.count);
+                recovery.tell(observation.count);
             }
             self.placement.placement_generations.insert(key, None);
             return false;
@@ -225,7 +225,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             self.placement
                 .note_told_beside(key, caller, observation.count);
             if let Some(recovery) = self.recovery.recoveries.get_mut(&key) {
-                recovery.watermark = recovery.watermark.max(observation.count);
+                recovery.tell(observation.count);
             }
             return false;
         }
@@ -262,9 +262,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let mut work = ReceiptWork::new();
         let origin = if let Some(recovery) = self.recovery.recoveries.get(&key) {
             work.visit();
-            match recovery.epoch.filter(|_| recovery.blocked) {
+            match recovery.proof_epoch() {
                 Some(epoch) => PendingCountOrigin::Recovered(epoch),
-                None => PendingCountOrigin::Ordinary(recovery.ordinary_checkpoint),
+                None => PendingCountOrigin::Ordinary(recovery.ordinary_checkpoint()),
             }
         } else {
             // Registration moves before the original immutable handle. Its
@@ -446,36 +446,22 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         {
                             self.recovery.recoveries.insert(
                                 key,
-                                PairRecovery {
-                                    caller: pending.caller,
-                                    endpoint: pending.endpoint,
-                                    carrier: self
-                                        .registry
+                                PairRecovery::first_placed(
+                                    pending.caller,
+                                    pending.endpoint,
+                                    self.registry
                                         .module_id_for(&module)
                                         .expect("placed module is registered"),
-                                    ordinary_checkpoint: match pending.origin {
+                                    match pending.origin {
                                         PendingCountOrigin::Ordinary(checkpoint) => checkpoint,
                                         PendingCountOrigin::Untracked
                                         | PendingCountOrigin::Recovered(_) => {
                                             unreachable!("checked original token")
                                         }
                                     },
-                                    epoch: None,
-                                    scan: None,
-                                    sighting: None,
-                                    fence: None,
-                                    pending_reads: [None, None, None],
-                                    withheld_through: pending.observation.count,
-                                    discarded_through: pending.observation.count,
-                                    watermark: pending.observation.count,
-                                    blocked: false,
-                                    recovered: false,
-                                    deferred_count: false,
-                                    receipt_refused: false,
-                                    counted_until_ns: 0,
-                                    epoch_pending: false,
-                                    diagnostic: RecoveryDiagnostics::default(),
-                                },
+                                    pending.observation.count,
+                                    0,
+                                ),
                             );
                             self.recovery.recovery_order.push(key);
                         } else {
@@ -485,15 +471,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         }
                     }
                     if let Some(recovery) = self.recovery.recoveries.get_mut(&key) {
-                        recovery.carrier = self
-                            .registry
-                            .module_id_for(&module)
-                            .expect("placed module is registered");
-                        recovery.watermark = recovery.watermark.max(pending.observation.count);
-                        recovery.recovered |=
-                            matches!(pending.origin, PendingCountOrigin::Recovered(_));
-                        recovery.blocked =
-                            matches!(pending.origin, PendingCountOrigin::Recovered(_));
+                        recovery.place(
+                            self.registry
+                                .module_id_for(&module)
+                                .expect("placed module is registered"),
+                            pending.observation.count,
+                            matches!(pending.origin, PendingCountOrigin::Recovered(_)),
+                        );
                     }
                     self.registry.note_counted_until(
                         pending.caller,
@@ -516,12 +500,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 PendingCountOutcome::Rejected { .. } => {
                     let before = self.counted_until_without(key, pending.caller);
                     if let Some(recovery) = self.recovery.recoveries.get_mut(&key) {
-                        if let Some(until_ns) = before {
-                            recovery.counted_until_ns = until_ns;
-                        }
-                        recovery.blocked = true;
-                        recovery.recovered = false;
-                        recovery.watermark = recovery.watermark.max(pending.observation.count);
+                        recovery.suspend(before);
+                        recovery.tell(pending.observation.count);
                         self.pairs.pair_targets.insert(
                             key,
                             PairTarget::Suspended {

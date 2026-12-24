@@ -181,9 +181,9 @@ fn demotion_retirement_round2_direct_bound_transition_keeps_first_advance() {
             .coordinator
             .recovery.recoveries
             .values()
-            .all(|recovery| !recovery.blocked
-                && recovery.epoch.is_none()
-                && recovery.watermark == 5)
+            .all(|recovery| !recovery.blocked()
+                && recovery.epoch().is_none()
+                && recovery.watermark() == 5)
     );
     for &(_, caller, _) in &members {
         assert_eq!(edge_count(&scene.native, caller, "a.so"), 5);
@@ -196,8 +196,8 @@ fn demotion_retirement_round2_direct_bound_transition_keeps_first_advance() {
         .coordinator
         .recovery.recoveries
         .iter()
-        .filter(|(_, recovery)| !recovery.blocked)
-        .map(|(&key, recovery)| (key, recovery.caller))
+        .filter(|(_, recovery)| !recovery.blocked())
+        .map(|(&key, recovery)| (key, recovery.caller()))
         .collect();
     assert!(
         !unarmed.is_empty(),
@@ -237,14 +237,14 @@ fn demotion_retirement_round2_direct_bound_transition_keeps_first_advance() {
             "the actual transition must retain first8 before generic pending accounting can erase it"
         );
         let recovery = scene.native.scene.coordinator.recovery.recoveries.get(&key).unwrap();
-        let fence = recovery.fence.expect("original advancing fence");
+        let fence = recovery.fence().expect("original advancing fence");
         let original = original_eights.get(&key).unwrap();
         assert_eq!(fence.count, 8);
         assert_eq!(
             (fence.anchor_ns, fence.last_ns),
             (original.anchor_ns, original.last_ns)
         );
-        assert_eq!(recovery.scan.as_ref().unwrap().started_ns(), 300);
+        assert_eq!(recovery.scan().unwrap().started_ns(), 300);
     }
     for &(_, caller, _) in &members {
         assert_eq!(
@@ -270,9 +270,9 @@ fn demotion_retirement_round2_membership_change_with_present_owner_keeps_fence()
             .coordinator
             .recovery.recoveries
             .values()
-            .all(|recovery| !recovery.blocked
-                && recovery.epoch.is_none()
-                && recovery.watermark == 5)
+            .all(|recovery| !recovery.blocked()
+                && recovery.epoch().is_none()
+                && recovery.watermark() == 5)
     );
     let original_revision = scene.native.scene.coordinator.attach_set.count_revision();
     let retarget = |at| {
@@ -306,7 +306,7 @@ fn demotion_retirement_round2_membership_change_with_present_owner_keeps_fence()
             .coordinator
             .recovery.recoveries
             .values()
-            .any(|recovery| !recovery.blocked)
+            .any(|recovery| !recovery.blocked())
     );
     receipts.assert_bounded();
     scene.native.counts_read(
@@ -343,7 +343,7 @@ fn demotion_retirement_round2_membership_change_with_present_owner_keeps_fence()
         );
     }
     for (key, recovery) in &scene.native.scene.coordinator.recovery.recoveries {
-        let fence = recovery.fence.expect("original actual first advance");
+        let fence = recovery.fence().expect("original actual first advance");
         let original = original_eights.get(key).unwrap();
         assert_eq!(fence.count, 8);
         assert_eq!(
@@ -351,7 +351,7 @@ fn demotion_retirement_round2_membership_change_with_present_owner_keeps_fence()
             (original.anchor_ns, original.last_ns)
         );
         assert_eq!(
-            recovery.scan.as_ref().unwrap().started_ns(),
+            recovery.scan().unwrap().started_ns(),
             300,
             "the new membership revision requires its original supporting scan"
         );
@@ -438,19 +438,19 @@ fn demotion_retirement_round2_settled_fence_survives_unrelated_revision() {
         .values()
         .next()
         .unwrap();
-    let original_epoch = recovery.epoch.expect("original Sole epoch was selected");
+    let original_epoch = recovery.epoch().expect("original Sole epoch was selected");
     let original_fence = recovery
-        .fence
+        .fence()
         .expect("first advancing read selected before proof settles");
     assert_eq!(original_fence.count, 8);
-    assert_eq!(recovery.scan.as_ref().unwrap().started_ns(), 300);
+    assert_eq!(recovery.scan().unwrap().started_ns(), 300);
     assert!(matches!(
         scene
             .native
             .scene
             .coordinator
             .binder
-            .check_current_binding(recovery.sighting.as_ref().unwrap()),
+            .check_current_binding(recovery.sighting().unwrap()),
         CurrentBindingCheck::Pending
     ));
     scene.count(10);
@@ -486,13 +486,13 @@ fn demotion_retirement_round2_settled_fence_survives_unrelated_revision() {
         .next()
         .unwrap();
     let fence = recovery
-        .fence
+        .fence()
         .expect("settled fence survives unrelated index reconstruction");
     assert!(
-        recovery.epoch == Some(original_epoch),
+        recovery.epoch() == Some(original_epoch),
         "logical Sole epoch is unchanged"
     );
-    assert_eq!(recovery.scan.as_ref().unwrap().started_ns(), 300);
+    assert_eq!(recovery.scan().unwrap().started_ns(), 300);
     assert_eq!(
         (fence.count, fence.anchor_ns, fence.last_ns),
         (8, original_fence.anchor_ns, original_fence.last_ns)
@@ -568,8 +568,8 @@ fn demotion_retirement_fix_many_pairs_keep_the_actual_first_advance() {
         members.len()
     );
     for recovery in scene.native.scene.coordinator.recovery.recoveries.values() {
-        assert_eq!(recovery.scan.as_ref().unwrap().started_ns(), 300);
-        assert!(recovery.sighting.is_some() && recovery.fence.is_none());
+        assert_eq!(recovery.scan().unwrap().started_ns(), 300);
+        assert!(recovery.sighting().is_some() && recovery.fence().is_none());
     }
     receipts.assert_bounded();
     let queries = scene.native.cookies.queries;
@@ -588,7 +588,7 @@ fn demotion_retirement_fix_many_pairs_keep_the_actual_first_advance() {
             .coordinator
             .recovery.recoveries
             .values()
-            .any(|recovery| recovery.fence.is_none()),
+            .any(|recovery| recovery.fence().is_none()),
         "the actual bounded service leaves at least one pair unvisited"
     );
     receipts.assert_bounded();
@@ -627,14 +627,14 @@ fn demotion_retirement_fix_many_pairs_keep_the_actual_first_advance() {
         );
     }
     for (key, recovery) in &scene.native.scene.coordinator.recovery.recoveries {
-        let fence = recovery.fence.unwrap();
+        let fence = recovery.fence().unwrap();
         let original = original_eights.get(key).unwrap();
         assert_eq!(fence.count, 8);
         assert_eq!(
             (fence.anchor_ns, fence.last_ns),
             (original.anchor_ns, original.last_ns)
         );
-        assert_eq!(recovery.scan.as_ref().unwrap().started_ns(), 300);
+        assert_eq!(recovery.scan().unwrap().started_ns(), 300);
     }
     assert_eq!(
         scene.native.cookies.queries, queries,

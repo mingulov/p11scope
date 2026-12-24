@@ -66,11 +66,11 @@ impl Orders {
             self.step('C');
             let recoveries = &self.scene.native.scene.coordinator.recovery.recoveries;
             let proven = |recovery: &PairRecovery| {
-                recovery.blocked
-                    && recovery.recovered
+                recovery.blocked()
+                    && recovery.recovered()
                     && recovery
-                        .fence
-                        .is_some_and(|fence| fence.count < recovery.watermark)
+                        .fence()
+                        .is_some_and(|fence| fence.count < recovery.watermark())
             };
             if recoveries.len() == Self::PIDS.len() && recoveries.values().all(proven) {
                 return;

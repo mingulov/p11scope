@@ -383,7 +383,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // decides, and its decisions finalize the target.
         for (key, caller, modules, count, staged, base, base_since) in retry {
             if self.recovery.recoveries.get(&key).is_some_and(|recovery| {
-                recovery.deferred_count || (recovery.blocked && recovery.epoch.is_some())
+                recovery.deferred_count() || (recovery.blocked() && recovery.epoch().is_some())
             }) {
                 continue;
             }
@@ -436,10 +436,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 // rowless refresh stalls and later discloses as
                 // owner-unproven. A genuine block still skips.
                 let held = match self.recovery.recoveries.get(&key) {
-                    Some(recovery) if recovery.blocked => true,
+                    Some(recovery) if recovery.blocked() => true,
                     // The reconciliation adds them.
                     Some(recovery) if self.last_calls_are_its_own(key, recovery) => true,
-                    Some(recovery) if !recovery.deferred_count => false,
+                    Some(recovery) if !recovery.deferred_count() => false,
                     Some(recovery) if self.retirement_exit_clean(key, recovery) => {
                         // A clean exit freezes the pair's history: its
                         // origin was current at death, so post-death
@@ -455,11 +455,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         let changed = matches!(
                             ownership.candidate,
                             Some(CurrentCandidates::Sole { module, .. })
-                            if self.registry.module_id_for(module) != Some(recovery.carrier)
+                            if self.registry.module_id_for(module) != Some(recovery.carrier())
                         );
-                        Self::retirement_armed(recovery)
-                            || recovery.ordinary_checkpoint == 0
-                            || recovery.ordinary_checkpoint != ownership.sequence
+                        recovery.armed()
+                            || recovery.ordinary_checkpoint() == 0
+                            || recovery.ordinary_checkpoint() != ownership.sequence
                             || changed
                     }
                     None => false,
@@ -486,7 +486,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         Some((key, count.count)),
                     );
                     if let Some(recovery) = self.recovery.recoveries.get_mut(&key) {
-                        recovery.watermark = recovery.watermark.max(count.count);
+                        recovery.tell(count.count);
                     }
                     if let Some(PairTarget::Bound {
                         base,
@@ -511,7 +511,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 .recovery
                 .recoveries
                 .get(&key)
-                .is_some_and(|recovery| recovery.blocked || recovery.deferred_count)
+                .is_some_and(|recovery| recovery.blocked() || recovery.deferred_count())
             {
                 continue;
             }
@@ -556,7 +556,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             }
             self.bump_placement_generation(key);
             if let Some(recovery) = self.recovery.recoveries.get_mut(&key) {
-                recovery.blocked = modules.len() != 1;
+                recovery.wait_for_row(modules.len() != 1);
             }
             self.pairs.pair_targets.insert(
                 key,
@@ -636,23 +636,26 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         };
         if !self.binder.domain_active(key.image.domain())
             || proof.domain() != key.image.domain()
-            || capture.bound != Some(recovery.caller)
+            || capture.bound != Some(recovery.caller())
         {
             return false;
         }
         let scope = proof.scope();
         if !matches!(capture.scope, CaptureScopeCoverage::Pid(held) if held == scope)
-            || !self.adapter.record(recovery.caller).is_some_and(|record| {
-                record.pid == scope.pid && record.start_time == scope.start_time
-            })
+            || !self
+                .adapter
+                .record(recovery.caller())
+                .is_some_and(|record| {
+                    record.pid == scope.pid && record.start_time == scope.start_time
+                })
         {
             return false;
         }
         matches!(self.pairs.pair_targets.get(&key), Some(PairTarget::Bound {
             caller, module, endpoint, ..
-        }) if *caller == recovery.caller
-            && self.registry.module_id_for(module) == Some(recovery.carrier)
-            && *endpoint == recovery.endpoint
+        }) if *caller == recovery.caller()
+            && self.registry.module_id_for(module) == Some(recovery.carrier())
+            && *endpoint == recovery.endpoint()
             && self.attach_set.endpoint(*endpoint).is_some_and(|entry| entry.object.index() == key.object
                 && !capture.changed_objects.contains(&entry.object)))
     }
@@ -862,9 +865,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 .recovery
                 .recoveries
                 .get_mut(&key)
-                .filter(|recovery| recovery.epoch.is_none())
+                .filter(|recovery| recovery.epoch().is_none())
         {
-            recovery.blocked = false;
+            recovery.wait_for_row(false);
         }
         self.bump_placement_generation(key);
         let _ = self.take_pruned_pair_base(&key);
@@ -895,7 +898,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     }
 
     pub(super) fn generic_predecessor(&self, key: PairKey, recovery: &PairRecovery) -> bool {
-        (recovery.epoch.is_none() || recovery.epoch_pending)
+        (recovery.epoch().is_none() || recovery.epoch_pending())
             && matches!(self.pairs.pair_targets.get(&key), Some(PairTarget::Pending { base, staged, .. }) if staged > base)
     }
 

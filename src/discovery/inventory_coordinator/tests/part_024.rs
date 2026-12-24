@@ -631,27 +631,10 @@ fn shared_cancel_cites_the_held_read_instead_of_an_unknown_prefix() {
     };
     // Live cancel state: the watermark is behind the shared unit while
     // a folded read already advanced the withheld tip onto it.
-    let mut recovery = PairRecovery {
-        caller: CallerId(1),
-        endpoint: EndpointId(1),
-        carrier: ModuleId(1),
-        ordinary_checkpoint: 0,
-        epoch: None,
-        scan: None,
-        sighting: None,
-        fence: None,
-        pending_reads: [None, None, None],
-        withheld_through: 33,
-        discarded_through: 32,
-        watermark: 32,
-        blocked: true,
-        recovered: false,
-        deferred_count: false,
-        receipt_refused: false,
-        counted_until_ns: 0,
-        epoch_pending: false,
-        diagnostic: RecoveryDiagnostics::default(),
-    };
+    let mut recovery = PairRecovery::scripted(CallerId(1), 1, ModuleId(1));
+    recovery.script_reads(32, 33, 32);
+    recovery.script_proven_again();
+    recovery.script_open(OpenPart::Success);
     coordinator.cancel_retirement_candidate(
         key,
         &mut recovery,

@@ -16,7 +16,6 @@ pub(super) fn valid_retirement_refresh(batch: &WitnessBatch, count: u64) -> bool
         && !batch.refresh_deadline_reached
 }
 
-/// Fixed-size recovery state per exact pair with successfully placed history.
 /// Split withheld coverage at a same-carrier resolution: historical
 /// reads order by anchor against the resolving scan's finish
 /// (post-scan eligible, predating set the disclosed base). The held
@@ -59,42 +58,43 @@ pub(in crate::discovery::engine::inventory_coordinator) fn split_withheld_growth
     (split_base, split_since, split_top)
 }
 
+/// Fixed-size recovery state per exact pair with successfully placed history.
+/// Its fields change only through the named steps below.
 pub(in crate::discovery::engine::inventory_coordinator) struct PairRecovery {
-    pub(in crate::discovery::engine::inventory_coordinator) caller: CallerId,
-    pub(in crate::discovery::engine::inventory_coordinator) endpoint: EndpointId,
-    pub(in crate::discovery::engine::inventory_coordinator) carrier: ModuleId,
+    caller: CallerId,
+    endpoint: EndpointId,
+    carrier: ModuleId,
     /// Frozen with this exact pair's original ordinary observation. Historical
     /// handles never refresh it; selected recovery has its independent epoch.
-    pub(in crate::discovery::engine::inventory_coordinator) ordinary_checkpoint: u64,
-    pub(in crate::discovery::engine::inventory_coordinator) epoch: Option<OwnershipEpoch>,
-    pub(in crate::discovery::engine::inventory_coordinator) scan: Option<Arc<OwnershipScan>>,
-    pub(in crate::discovery::engine::inventory_coordinator) sighting:
-        Option<CurrentBindingSighting>,
+    ordinary_checkpoint: u64,
+    epoch: Option<OwnershipEpoch>,
+    scan: Option<Arc<OwnershipScan>>,
+    sighting: Option<CurrentBindingSighting>,
     /// Ownership-selected original read. Retention is unproven: until a genuine
     /// sighting exists it causes no accounting, gap or allocation side effect.
     /// Only the subsequent Proven binding check permits new-owner allocation.
-    pub(in crate::discovery::engine::inventory_coordinator) fence: Option<PairCount>,
-    pub(in crate::discovery::engine::inventory_coordinator) pending_reads:
-        [Option<TaggedCountRead>; 3],
+    fence: Option<PairCount>,
+    pending_reads: [Option<TaggedCountRead>; 3],
     /// Actual saved obsolete reads can justify an unknown prefix after any
     /// historical generic predecessor finishes. At/below watermark it is only
     /// normalized storage: watermark may include an immutable staged request,
     /// not successful placement. Only its excess can be new unknown coverage.
     /// This never supplies a fence.
-    pub(in crate::discovery::engine::inventory_coordinator) withheld_through: u64,
+    withheld_through: u64,
     /// Conditional actual detached reads: no known loss or read authority.
     /// Current logical-epoch classification precedes any historical conversion.
-    pub(in crate::discovery::engine::inventory_coordinator) discarded_through: u64,
-    pub(in crate::discovery::engine::inventory_coordinator) watermark: u64,
+    discarded_through: u64,
+    watermark: u64,
     /// The start of the last reading that was added before the pair waited.
-    pub(in crate::discovery::engine::inventory_coordinator) counted_until_ns: u64,
-    pub(in crate::discovery::engine::inventory_coordinator) blocked: bool,
-    pub(in crate::discovery::engine::inventory_coordinator) recovered: bool,
-    pub(in crate::discovery::engine::inventory_coordinator) deferred_count: bool,
-    pub(in crate::discovery::engine::inventory_coordinator) receipt_refused: bool,
+    counted_until_ns: u64,
+    blocked: bool,
+    recovered: bool,
+    deferred_count: bool,
+    receipt_refused: bool,
     /// Selected ownership may wait for original generic publication handles.
     /// Its placement generation and target are untouched until those finish.
-    pub(in crate::discovery::engine::inventory_coordinator) epoch_pending: bool,
+    epoch_pending: bool,
+    /// Only the diagnostics write it; it decides nothing.
     pub(in crate::discovery::engine::inventory_coordinator) diagnostic: RecoveryDiagnostics,
 }
 
@@ -106,27 +106,7 @@ impl PairRecovery {
         endpoint: u32,
         carrier: ModuleId,
     ) -> Self {
-        Self {
-            caller,
-            endpoint: EndpointId(endpoint),
-            carrier,
-            ordinary_checkpoint: 0,
-            epoch: None,
-            scan: None,
-            sighting: None,
-            fence: None,
-            pending_reads: [None, None, None],
-            withheld_through: 0,
-            discarded_through: 0,
-            watermark: 0,
-            counted_until_ns: 0,
-            blocked: false,
-            recovered: false,
-            deferred_count: false,
-            receipt_refused: false,
-            epoch_pending: false,
-            diagnostic: RecoveryDiagnostics::default(),
-        }
+        Self::first_placed(caller, EndpointId(endpoint), carrier, 0, 0, 0)
     }
 }
 
@@ -209,13 +189,423 @@ pub(in crate::discovery::engine::inventory_coordinator) fn classify_recovery_sig
     }
 }
 
+/// What is known of the pair. Reading never changes it.
 impl PairRecovery {
+    pub(in crate::discovery::engine::inventory_coordinator) fn caller(&self) -> CallerId {
+        self.caller
+    }
+    pub(in crate::discovery::engine::inventory_coordinator) fn endpoint(&self) -> EndpointId {
+        self.endpoint
+    }
+    pub(in crate::discovery::engine::inventory_coordinator) fn carrier(&self) -> ModuleId {
+        self.carrier
+    }
+    pub(in crate::discovery::engine::inventory_coordinator) fn ordinary_checkpoint(&self) -> u64 {
+        self.ordinary_checkpoint
+    }
+    pub(in crate::discovery::engine::inventory_coordinator) fn epoch(
+        &self,
+    ) -> Option<OwnershipEpoch> {
+        self.epoch
+    }
+    pub(in crate::discovery::engine::inventory_coordinator) fn scan(
+        &self,
+    ) -> Option<&Arc<OwnershipScan>> {
+        self.scan.as_ref()
+    }
+    pub(in crate::discovery::engine::inventory_coordinator) fn sighting(
+        &self,
+    ) -> Option<&CurrentBindingSighting> {
+        self.sighting.as_ref()
+    }
+    pub(in crate::discovery::engine::inventory_coordinator) fn fence(&self) -> Option<PairCount> {
+        self.fence
+    }
+    pub(in crate::discovery::engine::inventory_coordinator) fn pending_reads(
+        &self,
+    ) -> &[Option<TaggedCountRead>; 3] {
+        &self.pending_reads
+    }
+    pub(in crate::discovery::engine::inventory_coordinator) fn withheld_through(&self) -> u64 {
+        self.withheld_through
+    }
+    #[cfg(test)]
+    pub(in crate::discovery::engine::inventory_coordinator) fn discarded_through(&self) -> u64 {
+        self.discarded_through
+    }
+    pub(in crate::discovery::engine::inventory_coordinator) fn watermark(&self) -> u64 {
+        self.watermark
+    }
+    pub(in crate::discovery::engine::inventory_coordinator) fn counted_until_ns(&self) -> u64 {
+        self.counted_until_ns
+    }
+    pub(in crate::discovery::engine::inventory_coordinator) fn blocked(&self) -> bool {
+        self.blocked
+    }
+    pub(in crate::discovery::engine::inventory_coordinator) fn recovered(&self) -> bool {
+        self.recovered
+    }
+    pub(in crate::discovery::engine::inventory_coordinator) fn deferred_count(&self) -> bool {
+        self.deferred_count
+    }
+    pub(in crate::discovery::engine::inventory_coordinator) fn receipt_refused(&self) -> bool {
+        self.receipt_refused
+    }
+    pub(in crate::discovery::engine::inventory_coordinator) fn epoch_pending(&self) -> bool {
+        self.epoch_pending
+    }
+
+    /// Whether the retirement authority holds live state for this pair: an
+    /// epoch (armed or pending), a fence, or a refused receipt. Sticky
+    /// `deferred_count` alone is not arming, nor are tagged reads (saved
+    /// advances stay inert until an epoch consumes them): in a lane whose
+    /// ownership never resolves, every advance defers and tags, and that
+    /// permanent deferral must not veto present-tense ordinary proof.
+    pub(in crate::discovery::engine::inventory_coordinator) fn armed(&self) -> bool {
+        self.epoch.is_some() || self.epoch_pending || self.fence.is_some() || self.receipt_refused
+    }
+
+    /// The epoch that later calls of this pair must be proven for.
+    pub(in crate::discovery::engine::inventory_coordinator) fn proof_epoch(
+        &self,
+    ) -> Option<OwnershipEpoch> {
+        self.epoch.filter(|_| self.blocked)
+    }
+
+    /// The marks that are there come from a second proof that succeeded, or
+    /// from one that ordinary growth has passed, and its first reading is told.
+    pub(in crate::discovery::engine::inventory_coordinator) fn proof_is_history(&self) -> bool {
+        (self.recovered || !self.blocked && self.epoch.is_none())
+            && !self.epoch_pending
+            && !self.receipt_refused
+            && self.fence.is_none_or(|fence| fence.count <= self.watermark)
+            && self.withheld_through <= self.watermark
+    }
+
+    /// The end of the calls whose owner is unknown, as far as it was read.
+    pub(in crate::discovery::engine::inventory_coordinator) fn unknown_through(&self) -> u64 {
+        self.withheld_through.max(self.discarded_through)
+    }
+}
+
+/// The steps. Each keeps the fields that belong together in one place.
+impl PairRecovery {
+    /// The first count of the pair stands in its row.
+    pub(in crate::discovery::engine::inventory_coordinator) fn first_placed(
+        caller: CallerId,
+        endpoint: EndpointId,
+        carrier: ModuleId,
+        ordinary_checkpoint: u64,
+        count: u64,
+        counted_until_ns: u64,
+    ) -> Self {
+        Self {
+            caller,
+            endpoint,
+            carrier,
+            ordinary_checkpoint,
+            epoch: None,
+            scan: None,
+            sighting: None,
+            fence: None,
+            pending_reads: [None, None, None],
+            withheld_through: count,
+            discarded_through: count,
+            watermark: count,
+            counted_until_ns,
+            blocked: false,
+            recovered: false,
+            deferred_count: false,
+            receipt_refused: false,
+            epoch_pending: false,
+            diagnostic: RecoveryDiagnostics::default(),
+        }
+    }
+
+    /// The calls up to `count` are in a row, on the way there or in a gap.
+    pub(in crate::discovery::engine::inventory_coordinator) fn tell(&mut self, count: u64) {
+        self.watermark = self.watermark.max(count);
+    }
+
+    /// As `tell`, and no withheld calls remain below or above `count`.
+    pub(in crate::discovery::engine::inventory_coordinator) fn tell_all(&mut self, count: u64) {
+        self.watermark = count;
+        self.withheld_through = count;
+    }
+
+    /// The withheld calls were named in a gap.
+    pub(in crate::discovery::engine::inventory_coordinator) fn tell_withheld(&mut self) {
+        self.tell(self.withheld_through);
+        self.withheld_through = self.watermark;
+    }
+
+    /// The calls between the told ones and `through` wait for their gap.
+    pub(in crate::discovery::engine::inventory_coordinator) fn withhold_through(
+        &mut self,
+        through: u64,
+    ) {
+        self.withheld_through = self.watermark.max(through);
+        self.discarded_through = self.watermark;
+    }
+
+    /// Give up the first reading of a proof. Its calls stay withheld.
+    fn withhold_fence(&mut self) {
+        if let Some(read) = self.fence.take() {
+            self.withheld_through = self.withheld_through.max(read.count);
+        }
+    }
+
+    /// Give up all readings that wait for a proof. Their calls stay withheld.
+    pub(in crate::discovery::engine::inventory_coordinator) fn withhold(&mut self) {
+        self.withhold_reads();
+        self.withhold_fence();
+    }
+
+    /// Drop the proof under way with its readings. The count stays deferred
+    /// when an earlier count still waits for its row and a proof was needed.
+    pub(in crate::discovery::engine::inventory_coordinator) fn cancel(
+        &mut self,
+        predecessor: bool,
+    ) {
+        let protected = self.deferred_count
+            || self.epoch.is_some()
+            || self.scan.is_some()
+            || self.pending_reads.iter().any(Option::is_some);
+        self.withhold();
+        self.forget_proof();
+        self.epoch_pending = false;
+        self.deferred_count = predecessor && protected;
+    }
+
+    fn forget_proof(&mut self) {
+        self.epoch = None;
+        self.scan = None;
+        self.sighting = None;
+    }
+
+    /// Refuse every later proof: a fourth reading `count` found no place.
+    pub(in crate::discovery::engine::inventory_coordinator) fn refuse_fourth_read(
+        &mut self,
+        count: u64,
+    ) {
+        self.receipt_refused = true;
+        self.deferred_count = true;
+        self.withhold();
+        self.discarded_through = self.discarded_through.max(count);
+        self.forget_proof();
+    }
+
+    pub(in crate::discovery::engine::inventory_coordinator) fn defer_count(
+        &mut self,
+        deferred: bool,
+    ) {
+        self.deferred_count |= deferred;
+    }
+
+    /// Keep the first reading of a scan until its owner is known.
+    pub(in crate::discovery::engine::inventory_coordinator) fn keep_read(
+        &mut self,
+        index: usize,
+        read: TaggedCountRead,
+    ) {
+        self.pending_reads[index] = Some(read);
+    }
+
+    /// The owner is settled without a proof: a reading that is held covers
+    /// all calls, so nothing stays withheld.
+    pub(in crate::discovery::engine::inventory_coordinator) fn resume(&mut self) {
+        self.clear_reads();
+        self.forget_proof();
+        self.fence = None;
+        self.epoch_pending = false;
+        self.deferred_count = false;
+    }
+
+    /// The owner was the same all the time: go on counting without a proof
+    /// after `base`, where the calls up to it are told. A fence that was
+    /// consumed stays as evidence of what was named; the discarded bound
+    /// stays too.
+    pub(in crate::discovery::engine::inventory_coordinator) fn resume_ordinary(
+        &mut self,
+        checkpoint: u64,
+        base: u64,
+    ) {
+        self.ordinary_checkpoint = checkpoint;
+        self.deferred_count = false;
+        self.blocked = false;
+        self.epoch = None;
+        self.epoch_pending = false;
+        self.sighting = None;
+        self.pending_reads = [None, None, None];
+        self.tell_all(base);
+    }
+
+    /// Start a proof for a new epoch, with the reading taken for its scan.
+    pub(in crate::discovery::engine::inventory_coordinator) fn start_proof(
+        &mut self,
+        epoch: OwnershipEpoch,
+        scan: &Arc<OwnershipScan>,
+        selected: Option<TaggedCountRead>,
+    ) {
+        self.withhold_fence();
+        self.epoch = Some(epoch);
+        self.scan = Some(
+            selected
+                .as_ref()
+                .map_or_else(|| scan.clone(), |tag| tag.scan.clone()),
+        );
+        self.fence = selected.map(|tag| tag.read);
+        self.sighting = None;
+        self.deferred_count = true;
+        self.epoch_pending = true;
+    }
+
+    /// The first reading for the proof under way.
+    pub(in crate::discovery::engine::inventory_coordinator) fn fence_with(
+        &mut self,
+        selected: TaggedCountRead,
+    ) {
+        self.fence = Some(selected.read);
+        if self
+            .scan
+            .as_ref()
+            .is_none_or(|old| selected.scan.started_ns() < old.started_ns())
+        {
+            self.scan = Some(selected.scan);
+        }
+    }
+
+    /// No earlier count waits for its row any more: the proof may go on.
+    pub(in crate::discovery::engine::inventory_coordinator) fn proof_goes_on(&mut self) {
+        self.epoch_pending = false;
+        self.deferred_count = false;
+    }
+
+    pub(in crate::discovery::engine::inventory_coordinator) fn sighted(
+        &mut self,
+        sighting: CurrentBindingSighting,
+    ) {
+        self.sighting = Some(sighting);
+    }
+
+    /// Decide what the discarded readings mean before the withheld calls are
+    /// named. True when older unknown calls contradict the first reading of
+    /// the proof, which is given up then.
+    pub(in crate::discovery::engine::inventory_coordinator) fn classify_discarded(
+        &mut self,
+    ) -> bool {
+        let Some(read) = self.fence else {
+            // All conditional tags are detached from this new current
+            // authority and no full surviving candidate claims their range.
+            self.withheld_through = self.unknown_through();
+            self.discarded_through = self.watermark;
+            return false;
+        };
+        if self.discarded_through <= read.count {
+            // This actually saved obsolete prefix precedes the full
+            // source-validated boundary. H is independent old history.
+            self.withheld_through = self.unknown_through();
+        }
+        // A qualifying full tag/selected epoch independently proves
+        // current sampled continuation. D above it supplies no loss.
+        self.discarded_through = self.watermark;
+        if self.withheld_through <= read.count || self.withheld_through <= self.watermark {
+            return false;
+        }
+        // Independently unknown H contradicts this candidate. All
+        // affected future claims are revoked before true loss.
+        self.withhold();
+        self.withheld_through = self.unknown_through();
+        self.discarded_through = self.watermark;
+        true
+    }
+
+    /// A waiting count got its row, after a second proof or without one.
+    /// Later calls of a living process count only through that proof.
+    pub(in crate::discovery::engine::inventory_coordinator) fn place(
+        &mut self,
+        carrier: ModuleId,
+        count: u64,
+        proven_again: bool,
+    ) {
+        self.carrier = carrier;
+        self.tell(count);
+        self.recovered |= proven_again;
+        self.blocked = proven_again;
+    }
+
+    /// The pair counts for nobody until a proof succeeds.
+    pub(in crate::discovery::engine::inventory_coordinator) fn suspend(
+        &mut self,
+        counted_until_ns: Option<u64>,
+    ) {
+        self.blocked = true;
+        self.recovered = false;
+        if let Some(until_ns) = counted_until_ns {
+            self.counted_until_ns = until_ns;
+        }
+    }
+
+    /// A count waits for its row; `shared` when more than one could own it.
+    pub(in crate::discovery::engine::inventory_coordinator) fn wait_for_row(
+        &mut self,
+        shared: bool,
+    ) {
+        self.blocked = shared;
+    }
+
+    /// Test-only: the calls told, withheld and discarded so far.
+    #[cfg(test)]
+    pub(in crate::discovery::engine::inventory_coordinator) fn script_reads(
+        &mut self,
+        told: u64,
+        withheld: u64,
+        discarded: u64,
+    ) {
+        self.watermark = told;
+        self.withheld_through = withheld;
+        self.discarded_through = discarded;
+    }
+
+    /// Test-only: open one part of a proof that has succeeded.
+    #[cfg(test)]
+    pub(in crate::discovery::engine::inventory_coordinator) fn script_open(
+        &mut self,
+        part: OpenPart,
+    ) {
+        match part {
+            OpenPart::FirstReading => {
+                self.fence.as_mut().unwrap().count = self.watermark + 1;
+            }
+            OpenPart::NewProof => self.epoch_pending = true,
+            OpenPart::Success => self.recovered = false,
+            OpenPart::Contradicted => self.receipt_refused = true,
+            OpenPart::Withheld => self.withheld_through += 1,
+        }
+    }
+
+    /// Test-only: the last count was placed by a second proof.
+    #[cfg(test)]
+    pub(in crate::discovery::engine::inventory_coordinator) fn script_proven_again(&mut self) {
+        self.blocked = true;
+        self.recovered = true;
+    }
+
+    /// Test-only: ordinary growth has passed the proof.
+    #[cfg(test)]
+    pub(in crate::discovery::engine::inventory_coordinator) fn script_ordinary(&mut self) {
+        self.blocked = false;
+        self.recovered = false;
+        self.epoch = None;
+    }
+
+    /// Nothing waits for a proof, and nothing is withheld.
     pub(super) fn clear_reads(&mut self) {
         self.pending_reads = [None, None, None];
         self.withheld_through = self.watermark;
         self.discarded_through = self.watermark;
     }
-    pub(in crate::discovery::engine::inventory_coordinator) fn withhold_reads(&mut self) {
+    fn withhold_reads(&mut self) {
         for slot in &mut self.pending_reads {
             if let Some(tag) = slot.take() {
                 self.discarded_through = self.discarded_through.max(tag.read.count);
@@ -351,129 +741,13 @@ impl PairRecovery {
     }
 }
 
-impl<Source: ProcessSource> InventoryCoordinator<Source> {
-    /// Remember the first count advance of the current ownership receipt.
-    pub(in crate::discovery::engine::inventory_coordinator) fn remember_retirement_advance(
-        &mut self,
-        key: PairKey,
-        count: PairCount,
-        advanced: bool,
-    ) {
-        let Some(recovery) = self.recovery.of(&key) else {
-            return;
-        };
-        let ownership = self
-            .pairs
-            .ownership()
-            .ordinary_view(recovery.caller, key.object);
-        let sole = match ownership.candidate {
-            Some(CurrentCandidates::Sole { module, epoch, .. }) => Some((module, *epoch)),
-            _ => None,
-        };
-        let deferred = self.pairs.ownership().deferred(recovery.caller, key.object);
-        let changed = sole.is_some_and(|(module, _)| {
-            self.registry.module_id_for(module) != Some(recovery.carrier)
-        });
-        let continuing = sole.is_some_and(|(_, epoch)| recovery.epoch == Some(epoch));
-        let continuity = recovery.ordinary_checkpoint != 0
-            && recovery.ordinary_checkpoint == ownership.sequence
-            && (ownership.startup || sole.is_some() && !changed)
-            && !deferred;
-        let ordinary = !recovery.blocked
-            && !recovery.recovered
-            && continuity
-            && (recovery.epoch.is_none() || recovery.epoch_pending && continuing);
-        let view = self.pairs.ownership().receipt_view(recovery.caller);
-        let scan = if continuing {
-            recovery.scan.clone()
-        } else {
-            self.pairs.ownership().supporting_scan(recovery.caller)
-        };
-        let recovery = self
-            .recovery
-            .recoveries
-            .get_mut(&key)
-            .expect("checked exact pair");
-        let mut work = ReceiptWork::new();
-        // Candidate lookup already visits the caller, index and summary. Charge
-        // the additional failure, checkpoint and publication-interlock guards.
-        work.spend(3);
-        recovery.deferred_count |= deferred || changed || !continuity;
-        let was_refused = recovery.receipt_refused;
-        recovery.normalize_reads(&view, continuing || ordinary, &mut work);
-        if !was_refused && recovery.receipt_refused {
-            if let Some(recorder) = self.diag.recorder() {
-                record_recovery_refusal(
-                    recorder,
-                    &self.adapter,
-                    key,
-                    recovery,
-                    DiagnosticReason::CountInvalid,
-                );
-            }
-            self.registry.record_gap(RegistryGap {
-                caller: Some(recovery.caller), module: None, pid: None,
-                subject: "count retirement earlier read invariant refused".into(),
-                reason: "a late earlier equivalent read contradicts a finalized boundary; history remains immutable and future retirement attribution is refused".into(), budget: None,
-                units: None,
-            });
-        }
-        if recovery.receipt_refused || ordinary {
-            return;
-        }
-        let Some(scan) = scan else { return };
-        // Historical Pending requests retain their observation and generation.
-        // Deferral protects newer reads even when blocked=true and epoch=None.
-        if (continuing && recovery.fence.is_some())
-            || !advanced
-            || !count.retirement_usable
-            || count.count <= recovery.watermark
-            || count.anchor_ns <= scan.finished_ns()
-        {
-            return;
-        }
-        let mut vacant = None;
-        for index in 0..3 {
-            work.visit();
-            match &recovery.pending_reads[index] {
-                Some(tag) if Arc::ptr_eq(&tag.scan, &scan) || tag.scan.equivalent(&scan) => return,
-                None => vacant = Some(index),
-                _ => {}
-            }
-        }
-        work.visit();
-        if let Some(index) = vacant {
-            recovery.pending_reads[index] = Some(TaggedCountRead { scan, read: count });
-        } else {
-            // Three identities are the caller's entire retained receipt view.
-            // A fourth after normalization is an invariant failure, not a spill
-            // queue, an overwritten first read or a successful conservative path.
-            recovery.receipt_refused = true;
-            recovery.deferred_count = true;
-            recovery.withhold_reads();
-            recovery.discarded_through = recovery.discarded_through.max(count.count);
-            if let Some(read) = recovery.fence.take() {
-                recovery.withheld_through = recovery.withheld_through.max(read.count);
-            }
-            recovery.epoch = None;
-            recovery.scan = None;
-            recovery.sighting = None;
-            if let Some(recorder) = self.diag.recorder() {
-                record_recovery_refusal(
-                    recorder,
-                    &self.adapter,
-                    key,
-                    recovery,
-                    DiagnosticReason::BudgetRefused,
-                );
-            }
-            self.registry.record_gap(RegistryGap {
-                caller: Some(recovery.caller), module: None, pid: None,
-                subject: "count retirement receipt invariant refused".into(),
-                reason: "a fourth unresolved current receipt remained after fixed-slot normalization; future retirement attribution is refused".into(),
-                budget: Some(BudgetRefusal { resource: "inventory_count_retirements", limit: 3, requested: 4 }),
-                units: None,
-            });
-        }
-    }
+/// Test-only: what can be open about the tie of a pair.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+pub(in crate::discovery::engine::inventory_coordinator) enum OpenPart {
+    FirstReading,
+    NewProof,
+    Success,
+    Contradicted,
+    Withheld,
 }

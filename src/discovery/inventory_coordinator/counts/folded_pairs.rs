@@ -235,7 +235,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 .recovery
                 .recoveries
                 .get(&key)
-                .is_some_and(|recovery| recovery.caller == caller)
+                .is_some_and(|recovery| recovery.caller() == caller)
         {
             // The held read belongs to this same caller (its live
             // target names it), so the settle gaps it with the
@@ -562,7 +562,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             if unit() {
                 return None;
             }
-            recoveries.entry(recovery.caller).or_default().push(*key);
+            recoveries.entry(recovery.caller()).or_default().push(*key);
         }
         let mut order_pos: HashMap<PairKey, usize> = HashMap::new();
         for (pos, key) in self.recovery.recovery_order.iter().enumerate() {

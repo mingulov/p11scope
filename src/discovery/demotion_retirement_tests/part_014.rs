@@ -84,9 +84,9 @@ fn recovery_staging_gaps_latched_revival_then_stages_growth() {
         .next()
         .expect("the ceremony leaves a recovery");
     assert_eq!(key.exec, 1, "the recovery keys the ceremony pair");
-    let watermark = scene.native.scene.coordinator.recovery.recoveries[&key].watermark;
+    let watermark = scene.native.scene.coordinator.recovery.recoveries[&key].watermark();
     let fence_anchor = scene.native.scene.coordinator.recovery.recoveries[&key]
-        .fence
+        .fence()
         .expect("ceremony leaves a fence")
         .anchor_ns;
     // Evict the ceremony key's fold so only its own revival trips the
@@ -216,7 +216,7 @@ fn recovery_staging_gaps_latched_revival_then_stages_growth() {
         "a refused revival stages no growth onto any edge"
     );
     assert_eq!(
-        scene.native.scene.coordinator.recovery.recoveries[&key].watermark, 12,
+        scene.native.scene.coordinator.recovery.recoveries[&key].watermark(), 12,
         "the arm advances the watermark past the disclosed read"
     );
     // Advance past the consumed latch: normal growth stages through

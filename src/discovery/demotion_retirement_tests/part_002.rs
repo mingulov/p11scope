@@ -455,8 +455,8 @@ fn demotion_retirement_pending_proof_reuses_first_fence_and_supporting_scan() {
         .values()
         .next()
         .unwrap();
-    assert_eq!(recovery.fence.unwrap().count, 8);
-    assert_eq!(recovery.scan.as_ref().unwrap().started_ns(), 300);
+    assert_eq!(recovery.fence().unwrap().count, 8);
+    assert_eq!(recovery.scan().unwrap().started_ns(), 300);
     assert_eq!(scene.counts(), (5, 0), "horizons still pending");
     scene.horizons();
     assert_eq!(
@@ -731,8 +731,8 @@ fn demotion_retirement_long_stable_index_and_repeated_observations_keep_first_fe
         .values()
         .next()
         .unwrap();
-    assert_eq!(recovery.fence.unwrap().count, 8);
-    assert_eq!(recovery.scan.as_ref().unwrap().started_ns(), 300);
+    assert_eq!(recovery.fence().unwrap().count, 8);
+    assert_eq!(recovery.scan().unwrap().started_ns(), 300);
 }
 
 #[test]

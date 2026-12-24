@@ -29,7 +29,7 @@ fn demotion_retirement_round6_dropped_pair_recovery_settles_at_fold() {
         ),
         "the placed pair targets the caller before the drop"
     );
-    let watermark = coordinator.recovery.recoveries[&key].watermark;
+    let watermark = coordinator.recovery.recoveries[&key].watermark();
     // A newer held absolute the recovery has not yet accounted: staged
     // only (no commit), so the watermark stays behind and the drop
     // base diverges from it — the realistic distinct-quantity case.
@@ -61,7 +61,7 @@ fn demotion_retirement_round6_dropped_pair_recovery_settles_at_fold() {
         coordinator
             .recovery.recoveries
             .get(&key)
-            .is_some_and(|recovery| recovery.caller == folded),
+            .is_some_and(|recovery| recovery.caller() == folded),
         "the drop leaves the live recovery naming the caller"
     );
     assert_ne!(
@@ -70,14 +70,10 @@ fn demotion_retirement_round6_dropped_pair_recovery_settles_at_fold() {
     );
     // A withheld range the fold must disclose, not silence.
     let withheld = watermark.saturating_add(5);
-    scene
-        .native
-        .scene
-        .coordinator
-        .recovery.recoveries
-        .get_mut(&key)
-        .expect("live recovery")
-        .withheld_through = withheld.max(base);
+    let recoveries = &mut scene.native.scene.coordinator.recovery.recoveries;
+    let recovery = recoveries.get_mut(&key).expect("live recovery");
+    let (told, discarded) = (recovery.watermark(), recovery.discarded_through());
+    recovery.script_reads(told, withheld.max(base), discarded);
     let gaps_before = scene
         .native
         .scene
@@ -131,7 +127,7 @@ fn demotion_retirement_round6_dropped_pair_recovery_settles_at_fold() {
         coordinator
             .recovery.recoveries
             .values()
-            .all(|recovery| recovery.caller != folded),
+            .all(|recovery| recovery.caller() != folded),
         "no stranded recovery names the folded caller"
     );
     assert!(
@@ -233,10 +229,10 @@ fn demotion_retirement_round6_gone_caller_recovery_settles_without_suspend() {
         .next()
         .copied()
         .expect("the shared scene places one pair with a recovery");
-    let watermark = coordinator.recovery.recoveries[&key].watermark;
-    let endpoint = coordinator.recovery.recoveries[&key].endpoint;
-    let carrier = coordinator.recovery.recoveries[&key].carrier;
-    let checkpoint = coordinator.recovery.recoveries[&key].ordinary_checkpoint;
+    let watermark = coordinator.recovery.recoveries[&key].watermark();
+    let endpoint = coordinator.recovery.recoveries[&key].endpoint();
+    let carrier = coordinator.recovery.recoveries[&key].carrier();
+    let checkpoint = coordinator.recovery.recoveries[&key].ordinary_checkpoint();
     scene
         .native
         .counts_read(Vec::new(), vec![(41, 1, 0, watermark.saturating_add(3))]);
@@ -315,30 +311,9 @@ fn demotion_retirement_round6_gone_caller_recovery_settles_without_suspend() {
         .coordinator
         .recovery.recovery_order
         .retain(|ordered| *ordered != key);
-    scene.native.scene.coordinator.recovery.recoveries.insert(
-        key,
-        PairRecovery {
-            caller: gone,
-            endpoint,
-            carrier,
-            ordinary_checkpoint: checkpoint,
-            epoch: None,
-            scan: None,
-            sighting: None,
-            fence: None,
-            pending_reads: [None, None, None],
-            withheld_through: base.saturating_add(2),
-            discarded_through: watermark,
-            watermark,
-            blocked: false,
-            recovered: false,
-            deferred_count: false,
-            receipt_refused: false,
-            counted_until_ns: 0,
-            epoch_pending: false,
-            diagnostic: RecoveryDiagnostics::default(),
-        },
-    );
+    let mut recovery = PairRecovery::first_placed(gone, endpoint, carrier, checkpoint, 0, 0);
+    recovery.script_reads(watermark, base.saturating_add(2), watermark);
+    scene.native.scene.coordinator.recovery.recoveries.insert(key, recovery);
     scene.native.scene.coordinator.recovery.recovery_order.push(key);
     round2_quiet_ownership(&mut scene);
     // Servicing stages gap mutations; commit applies them so the

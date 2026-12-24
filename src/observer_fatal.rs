@@ -5,8 +5,7 @@
 //! the observer-wide site that raised it (BPF load/attach, ring setup, output
 //! write, or an internal invariant breach); per-process failures travel as
 //! typed gaps (`crate::discovery::loader_outcome`), never as this type.
-//! The reasons are the closed list [`FatalSite`]; a new one is added there
-//! and in `typed_per_process_boundary_is_mechanical`. There is deliberately no
+//! The reasons are the closed list [`FatalSite`]. There is deliberately no
 //! `From<anyhow::Error>` (and no `From<LoaderStepError>`) so a bare `?`
 //! cannot silently promote an unclassified error into a fatal.
 

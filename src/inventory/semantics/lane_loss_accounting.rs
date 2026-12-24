@@ -269,8 +269,7 @@ impl AttestedSemanticLane {
     }
 
     /// Fold one cumulative counter read into the lane: `Some(delta)`
-    /// on a rise. The kernel counter only grows, so the last read
-    /// stands as the next baseline.
+    /// on a rise above the highest value read, the next baseline.
     pub(super) fn note_ring_loss_total(&mut self, total: u64) -> Option<u64> {
         self.ring_loss.note_total(total)
     }
@@ -366,8 +365,7 @@ impl AttestedSemanticLane {
     }
 
     /// Fold one cumulative counter read into the lane: per-counter
-    /// deltas on a rise. The kernel counters only grow, so the last
-    /// read stands as the next baseline.
+    /// deltas on a rise above the highest value read of each.
     pub(super) fn note_length_stash_totals(
         &mut self,
         insert: u64,

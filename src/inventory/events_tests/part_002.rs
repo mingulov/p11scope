@@ -242,9 +242,11 @@ fn event_log_rotation_stays_in_the_directory_it_opened() {
     assert_ne!(kept[1], "events.jsonl.1", "the oldest rotation is gone");
 }
 
-/// Retention deletes only the file it rotated there.
+/// Retention deletes only the file it rotated there. Another file at the
+/// name stays, the record says so, and the stream goes on: sequence numbers
+/// are never reused, so later rotations take new names.
 #[test]
-fn event_log_eviction_refuses_a_replaced_rotation() {
+fn event_log_eviction_leaves_a_replaced_rotation_and_goes_on() {
     let dir = private_tempdir();
     let path = dir.path().join("events.jsonl");
     let mut writer = EventWriter::create(&path, 1, 2).unwrap();
@@ -255,11 +257,42 @@ fn event_log_eviction_refuses_a_replaced_rotation() {
     let other = dir.path().join("other");
     std::fs::write(&other, b"someone else's").unwrap();
     std::fs::rename(&other, &rotated).unwrap();
-    let error = writer
-        .append("second", serde_json::json!({}), 3)
-        .unwrap_err();
-    assert!(error.contains("refusing to remove"), "{error}");
+    writer.append("second", serde_json::json!({}), 3).unwrap();
+    let live = std::fs::read_to_string(&path).unwrap();
+    let before = std::fs::read_to_string(dir.path().join("events.jsonl.2")).unwrap();
+    assert!(
+        (live + &before).contains("the name holds another file; it was left in place"),
+        "the record names what happened"
+    );
+    for at in 4..=8 {
+        writer.append("later", serde_json::json!({}), at).unwrap();
+    }
+    writer.finish(serde_json::json!({}), 9).unwrap();
     assert_eq!(std::fs::read(&rotated).unwrap(), b"someone else's");
+    let mut names: Vec<String> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    // The live file, one rotation of this stream and the file left alone.
+    assert_eq!(names.len(), 3, "{names:?}");
+    assert_eq!(names[..2], ["events.jsonl", "events.jsonl.1"]);
+    let text: String = [&names[2], &names[0]]
+        .iter()
+        .map(|name| std::fs::read_to_string(dir.path().join(name)).unwrap())
+        .collect();
+    assert!(text.contains("\"kind\":\"ended\""), "{text}");
+}
+
+/// Where inode numbers change, another number proves nothing and retention
+/// goes on deleting.
+#[test]
+fn event_log_eviction_trusts_inode_numbers_only_where_they_stay() {
+    assert!(renumbers(libc::MSDOS_SUPER_MAGIC as u64));
+    assert!(renumbers(0x2011_BAB0));
+    assert!(renumbers(libc::FUSE_SUPER_MAGIC as u64));
+    assert!(!renumbers(libc::EXT4_SUPER_MAGIC as u64));
+    assert!(!renumbers(libc::TMPFS_MAGIC as u64));
 }
 
 /// A retained victim this run handed over — to the sudo invoker or to

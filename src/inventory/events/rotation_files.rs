@@ -187,7 +187,7 @@ pub(super) fn remove_retained_file(
     directory: &File,
     victim: &Path,
     rotated: (u64, u64),
-) -> Result<(), String> {
+) -> Result<Eviction, String> {
     let failed = |error: std::io::Error| {
         format!(
             "evicting retained event file {} failed: {error}",
@@ -201,7 +201,7 @@ pub(super) fn remove_retained_file(
         ))
     };
     let Some(entry) = crate::output::entry_at(directory, victim).map_err(failed)? else {
-        return Ok(());
+        return Ok(Eviction::Done);
     };
     if entry.mode & libc::S_IFMT != libc::S_IFREG {
         return refused("not a regular file");
@@ -215,14 +215,40 @@ pub(super) fn remove_retained_file(
     if !eviction_handover_accepts(entry.owner, current, sudo, named) {
         return refused(&format!("owned by uid {}", entry.owner));
     }
-    if entry.identity != rotated {
-        return refused("another file than the one rotated there");
+    if entry.identity != rotated && keeps_inode_numbers(directory) {
+        return Ok(Eviction::LeftAnotherFile);
     }
     // Check and unlink are two steps; in a held directory with the identity
     // just compared that is enough.
     match crate::output::remove_at(directory, victim) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Ok(()) => Ok(Eviction::Done),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Eviction::Done),
         Err(error) => Err(failed(error)),
     }
+}
+
+/// What retention did with a rotation's name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Eviction {
+    /// The rotation is gone, by this call or before it.
+    Done,
+    /// Someone put another file at the name; it is theirs and stays.
+    LeftAnotherFile,
+}
+
+/// FAT, exFAT and FUSE give a file another inode number once the kernel has
+/// forgotten it, so there a changed number is no sign of another file, and
+/// leaving such files would let the rotations grow without end.
+fn keeps_inode_numbers(directory: &File) -> bool {
+    !crate::scope::filesystem_magic(directory).is_ok_and(renumbers)
+}
+
+pub(super) fn renumbers(filesystem: u64) -> bool {
+    const EXFAT_SUPER_MAGIC: u64 = 0x2011_BAB0;
+    [
+        libc::MSDOS_SUPER_MAGIC as u64,
+        EXFAT_SUPER_MAGIC,
+        libc::FUSE_SUPER_MAGIC as u64,
+    ]
+    .contains(&filesystem)
 }

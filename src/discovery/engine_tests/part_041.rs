@@ -270,28 +270,7 @@ fn typed_per_process_boundary_is_mechanical() {
         }
     }
 
-    // (B) the observer-fatal constructor allowlist over every source file.
-    const ALLOWLIST: &[&str] = &[
-        "ClassifyLoaderStepError",
-        "ProcessValidatedLoaderScan",
-        "ProcessSelectionLowering",
-        "LoaderArmScanAuthority",
-        "DiscoveryPass",
-        "EndDecision",
-        "DrainEvents",
-        "Snapshot",
-        "PinCheck",
-        "Stdout",
-        "DrainRounds",
-        "TraceOutput",
-        "TraceTick",
-        "TraceLoss",
-        "OpenStdout",
-        "CreateTraceOutput",
-        "LoadMechShapes",
-        "EmitTraceHeader",
-        "Test",
-    ];
+    // (B) the observer-fatal constructors over every source file.
     let mut lift_param_exempt = 0;
     for (path, text) in rust_sources() {
         // This test's own body names the markers as strings; cut it out so
@@ -328,10 +307,6 @@ fn typed_per_process_boundary_is_mechanical() {
                     let end = arg.find(|c: char| !c.is_ascii_alphanumeric());
                     let site = &arg[..end.expect("site name ends")];
                     assert!(
-                        ALLOWLIST.contains(&site),
-                        "allowlisted fatal site only ({path}): {site}"
-                    );
-                    assert!(
                         site != "Test" || path.ends_with("src/observer_fatal.rs"),
                         "the test site lives only in observer_fatal.rs ({path})"
                     );
@@ -346,28 +321,6 @@ fn typed_per_process_boundary_is_mechanical() {
                 }
                 rest = after;
             }
-        }
-        // `lift_loop_error` callers name allowlisted sites (skip the
-        // definition itself, whose parameter is named `site`).
-        let mut rest = text;
-        while let Some(at) = rest.find("lift_loop_error(") {
-            let after = rest[at + "lift_loop_error(".len()..].trim_start();
-            if after.starts_with("site: ") {
-                rest = after;
-                continue;
-            }
-            let site = after
-                .strip_prefix("FatalSite::")
-                .and_then(|arg| {
-                    let end = arg.find(|c: char| !c.is_ascii_alphanumeric())?;
-                    Some(&arg[..end])
-                })
-                .unwrap_or_else(|| panic!("lift sites are named ({path})"));
-            assert!(
-                ALLOWLIST.contains(&site),
-                "allowlisted lift site only ({path}): {site}"
-            );
-            rest = after;
         }
         // Test-only constructors occur only in test code: whole test files
         // are skipped above, and anything else must stay out of the

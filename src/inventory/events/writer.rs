@@ -516,7 +516,16 @@ impl EventWriter {
             let Some(directory) = &self.directory else {
                 return Err("internal error: retention without a held directory".into());
             };
-            remove_retained_file(directory, &victim, oldest.identity)?;
+            let eviction = remove_retained_file(directory, &victim, oldest.identity)?;
+            let reason = match eviction {
+                Eviction::Done => format!(
+                    "retention keeps at most {} files; the oldest rotation was deleted and its events (plus the earlier evictions its records covered) are accounted here, not silently lost",
+                    self.max_files,
+                ),
+                Eviction::LeftAnotherFile => {
+                    "the name holds another file; it was left in place".to_string()
+                }
+            };
             let total_events = oldest.events.saturating_add(oldest.covered_events);
             let total_bytes = oldest.bytes.saturating_add(oldest.covered_bytes);
             self.evicted_events = self.evicted_events.saturating_add(oldest.events);
@@ -532,10 +541,7 @@ impl EventWriter {
                 "evicted_bytes": oldest.bytes,
                 "covered_events": oldest.covered_events,
                 "covered_bytes": oldest.covered_bytes,
-                "reason": format!(
-                    "retention keeps at most {} files; the oldest rotation was deleted and its events (plus the earlier evictions its records covered) are accounted here, not silently lost",
-                    self.max_files,
-                ),
+                "reason": reason,
             });
             let line = serde_json::json!({
                 "schema": EVENT_SCHEMA,

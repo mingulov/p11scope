@@ -64,6 +64,22 @@ impl WindingLane {
         &self.seat
     }
 
+    pub(in crate::inventory) fn lane_mut(
+        &mut self,
+    ) -> Option<&mut crate::inventory_semantics::AttestedSemanticLane> {
+        self.seat.lane_mut()
+    }
+
+    /// Take the winding lane out of its seat.
+    pub(in crate::inventory) fn unseat(
+        &mut self,
+    ) -> Option<crate::inventory_semantics::AttestedSemanticLane> {
+        self.seat.unseat()
+    }
+
+    /// The whole seat, for tests that pose it. Production reaches only the
+    /// lane: writing over the seat would drop it without its hold.
+    #[cfg(test)]
     pub(in crate::inventory) fn seat_mut(&mut self) -> &mut LaneSeat {
         &mut self.seat
     }

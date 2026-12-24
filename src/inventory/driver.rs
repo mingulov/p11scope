@@ -185,7 +185,7 @@ impl Drop for ClassicDriver<'_> {
         self.own_terminal_joint_publications(TerminalPath::Drop);
         if let Some(winding) = self.selected.winding_mut() {
             let joined = winding.joined();
-            if let Some(lane) = winding.seat_mut().unseat() {
+            if let Some(lane) = winding.unseat() {
                 // Snapshot the winding lane's decoder total before the
                 // exit hold takes it out of reach: the tails print after
                 // this drop. An already-joined shell skips it: the join

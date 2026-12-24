@@ -17,7 +17,7 @@ impl ClassicDriver<'_> {
         }
         let outcome = {
             let winding = self.selected.winding_mut().expect("a winding lane retires");
-            let Some(lane) = winding.seat_mut().lane_mut() else {
+            let Some(lane) = winding.lane_mut() else {
                 return false;
             };
             match lane.poll_wound_down(
@@ -44,7 +44,6 @@ impl ClassicDriver<'_> {
                     .selected
                     .winding_mut()
                     .expect("a winding lane retires")
-                    .seat_mut()
                     .unseat()
                     .expect("winding lane");
                 // The consume below destroys the lane: name whatever
@@ -81,7 +80,6 @@ impl ClassicDriver<'_> {
                     .selected
                     .winding_mut()
                     .expect("a winding lane retires")
-                    .seat_mut()
                     .unseat()
                     .expect("winding lane");
                 // The exit hold below takes the lane out of reach:
@@ -145,7 +143,6 @@ impl ClassicDriver<'_> {
                     .selected
                     .winding_mut()
                     .expect("a winding lane retires")
-                    .seat_mut()
                     .lane_mut()
                     .expect("winding lane");
                 SemanticStopCounts::read(lane, &mut *self.coordinator)
@@ -169,7 +166,6 @@ impl ClassicDriver<'_> {
                     .selected
                     .winding_mut()
                     .expect("a winding lane retires")
-                    .seat_mut()
                     .lane_mut()
                     .expect("winding lane");
                 match lane.take_joined_session() {
@@ -203,7 +199,7 @@ impl ClassicDriver<'_> {
                     // No commit can latch past this join (retirement
                     // never validates): name whatever latched before
                     // it, even when the counts gate stayed silent.
-                    if let Some(lane) = winding.seat_mut().lane_mut() {
+                    if let Some(lane) = winding.lane_mut() {
                         name_latched_coverage_cause(lane, &mut warn);
                     }
                 }

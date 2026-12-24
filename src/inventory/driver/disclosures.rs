@@ -143,7 +143,7 @@ impl ClassicDriver<'_> {
         let retiring = self
             .selected
             .winding_mut()
-            .and_then(|winding| winding.seat_mut().lane_mut());
+            .and_then(|winding| winding.lane_mut());
         if let Some(lane) = retiring {
             name_latched_coverage_cause(lane, &mut warn);
         }

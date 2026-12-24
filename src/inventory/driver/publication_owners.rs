@@ -141,13 +141,9 @@ impl ClassicDriver<'_> {
         } else {
             // Legacy lanes wind down at the wound-down phase; ticks
             // reap the detach and retire through the shared tail.
-            let mut retiring = RetiringDomain::winding(seat, false);
-            retiring
-                .winding_mut()
-                .expect("winding")
-                .seat_mut()
-                .set_finish(JointFinishDriver::Published);
-            self.selected.retire(retiring);
+            let mut seat = seat;
+            seat.set_finish(JointFinishDriver::Published);
+            self.selected.retire(RetiringDomain::winding(seat, false));
         }
         let update = PromotionStatusUpdate::new(
             installed.capture,
@@ -386,7 +382,7 @@ impl ClassicDriver<'_> {
             PublicationOwner::Winding => self
                 .selected
                 .winding_mut()
-                .and_then(|winding| winding.seat_mut().lane_mut()),
+                .and_then(|winding| winding.lane_mut()),
             PublicationOwner::Nothing | PublicationOwner::Orphan => None,
         };
         match lane {
@@ -541,7 +537,6 @@ impl ClassicDriver<'_> {
                 .selected
                 .winding_mut()
                 .expect("undisclosed winding checked above")
-                .seat_mut()
                 .lane_mut()
                 .expect("undisclosed winding checked above");
             SemanticStopCounts::read(lane, &mut *self.coordinator)

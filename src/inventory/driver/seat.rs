@@ -61,8 +61,10 @@ impl LaneSeat {
     }
 
     /// Seat a lane, with nothing kept from an earlier one but the summary.
+    /// The seat must be empty: a lane written over would be dropped without
+    /// its exit hold.
     pub(in crate::inventory) fn install(&mut self, lane: AttestedSemanticLane) {
-        debug_assert!(self.lane.is_none(), "a seated lane is never displaced");
+        assert!(self.lane.is_none(), "a seated lane is never displaced");
         *self = Self {
             summary: self.summary,
             ..Self::new(Some(lane))

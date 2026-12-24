@@ -341,21 +341,13 @@ impl Session {
             &admission,
         ) {
             Ok(session) => Ok((session, fallback)),
-            Err(error)
-                if selection == BackendSelection::Auto
-                    && backend == AttachBackend::Multi
-                    && error.downcast_ref::<BackendFallbackRequired>().is_some() =>
-            {
-                // 48-loaded programs cannot single-attach, so an auto multi
-                // attempt the kernel refuses is rebuilt on singles at
-                // session granularity; the dropped session detaches every
-                // probe it created. Forced multi surfaces the refusal.
-                // Only the kernel's refusal, never the context chain (which
-                // names the provider path).
-                let refusal = error
-                    .downcast_ref::<BackendFallbackRequired>()
-                    .map(ToString::to_string)
-                    .unwrap_or_default();
+            Err(error) => {
+                // 48-loaded programs cannot single-attach, so a refused
+                // attempt is rebuilt on singles at session granularity; the
+                // dropped session detaches every probe it created.
+                let Some(refusal) = refusal_for_singles_retry(selection, backend, &error) else {
+                    return Err(error);
+                };
                 let reason = format!("the uprobe-multi attach failed: {refusal}");
                 Self::start_on_backend(
                     plan,
@@ -375,7 +367,6 @@ impl Session {
                 )
                 .map(|session| (session, Some(reason)))
             }
-            Err(error) => Err(error),
         };
         let (mut session, fallback) = started?;
         session.setup.chosen(selection, fallback);

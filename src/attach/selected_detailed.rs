@@ -800,11 +800,7 @@ fn start_selected(
     } = preliminary;
     let mut session = match start_selected_attempt(plan, objects, parent, original, backend) {
         Ok(session) => session,
-        Err(mut failure)
-            if selection == super::BackendSelection::Auto
-                && backend == super::AttachBackend::Multi
-                && failure.requires_backend_fallback() =>
-        {
+        Err(mut failure) if failure.retries_on_singles(selection, backend) => {
             let mut quiet = std::io::sink();
             let settled = crate::process::child::poll_until(
                 window.deadline(),

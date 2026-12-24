@@ -319,6 +319,22 @@ pub(crate) fn select_session_backend(
     })
 }
 
+/// Whether a session whose attach on `backend` failed with `error` is rebuilt
+/// on per-offset links: an `auto` session whose uprobe-multi attach the kernel
+/// refused. A forced backend surfaces the refusal. Only the kernel's typed
+/// refusal counts, never the context chain (which names the provider path);
+/// it is returned so the caller can name it.
+pub(in crate::attach) fn refusal_for_singles_retry(
+    selection: BackendSelection,
+    backend: AttachBackend,
+    error: &anyhow::Error,
+) -> Option<&BackendFallbackRequired> {
+    if selection != BackendSelection::Auto || backend != AttachBackend::Multi {
+        return None;
+    }
+    error.downcast_ref::<BackendFallbackRequired>()
+}
+
 /// The static endpoint twins (every program `static_probe_side` routes)
 /// load with `expected_attach_type=48` under multi so one program can own
 /// the group's return/entry links, and the template-second continuation loads

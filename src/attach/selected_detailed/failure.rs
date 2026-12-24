@@ -155,10 +155,13 @@ impl SelectedPreparationFailure {
         self.status
     }
 
-    pub(super) fn requires_backend_fallback(&self) -> bool {
-        self.diagnostic
-            .downcast_ref::<super::super::BackendFallbackRequired>()
-            .is_some()
+    /// [`super::super::refusal_for_singles_retry`] for this failure.
+    pub(super) fn retries_on_singles(
+        &self,
+        selection: super::super::BackendSelection,
+        backend: super::super::AttachBackend,
+    ) -> bool {
+        super::super::refusal_for_singles_retry(selection, backend, &self.diagnostic).is_some()
     }
 
     /// Poll without consuming or abandoning the original cleanup worker. A

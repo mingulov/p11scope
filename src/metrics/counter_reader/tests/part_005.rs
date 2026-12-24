@@ -453,7 +453,7 @@ impl NativeGrowthRun {
         }
         self.session.stop_gate().request_stop();
         // Normal stop uses only what remains of the original whole-case
-        // budget. Driver commands/reap retain their separate 5s bounds.
+        // budget. Driver commands and reap have their own per-step bound.
         let case_deadline = self.case_deadline;
         let mut progress = Vec::new();
         self.session
@@ -519,7 +519,7 @@ fn native_growth_population_with_backend(
 
 /// Whole-case budget for a growth cell. Singles teardown closes every
 /// link serially, so its budget adds a per-link close allowance to the
-/// case budget. Multi adds the limit of the one long step its 8,192 cell has.
+/// case budget.
 fn growth_case_budget(
     backend: crate::attach::AttachBackend,
     final_count: usize,
@@ -530,9 +530,6 @@ fn growth_case_budget(
             let links = u32::try_from(2 * final_count + 3).expect("growth link count fits u32");
             GROWTH_CASE_BUDGET + GROWTH_SINGLES_CLOSE_PER_LINK * links
         }
-        crate::attach::AttachBackend::Multi if final_count >= GROWTH_ENDPOINTS => {
-            GROWTH_CASE_BUDGET + GROWTH_BULK_STEP_BUDGET
-        }
         crate::attach::AttachBackend::Multi => GROWTH_CASE_BUDGET,
     }
 }
@@ -541,25 +538,19 @@ fn growth_case_budget(
 fn growth_case_budget_derives_singles_deadline_from_links() {
     use crate::attach::AttachBackend;
     use std::time::Duration;
-    // Singles: the 60 s case budget plus 100 ms per link (two per
-    // endpoint plus the bank, keepalive and lifecycle links).
+    // Singles: the case budget plus 100 ms per link (two per endpoint
+    // plus the bank, keepalive and lifecycle links).
     assert_eq!(
         growth_case_budget(AttachBackend::Singles, 513),
-        Duration::from_secs(60) + Duration::from_millis(100) * 1029
+        GROWTH_CASE_BUDGET + Duration::from_millis(100) * 1029
     );
     assert_eq!(
         growth_case_budget(AttachBackend::Singles, 8192),
-        Duration::from_secs(60) + Duration::from_millis(100) * 16387
+        GROWTH_CASE_BUDGET + Duration::from_millis(100) * 16387
     );
-    // Multi: the flat 60 s, plus 300 s where one step makes 8,192 calls.
-    assert_eq!(
-        growth_case_budget(AttachBackend::Multi, 513),
-        Duration::from_secs(60)
-    );
-    assert_eq!(
-        growth_case_budget(AttachBackend::Multi, 8192),
-        Duration::from_secs(360)
-    );
+    // Multi closes all links at once: the case budget alone.
+    assert_eq!(growth_case_budget(AttachBackend::Multi, 513), GROWTH_CASE_BUDGET);
+    assert_eq!(growth_case_budget(AttachBackend::Multi, 8192), GROWTH_CASE_BUDGET);
 }
 
 fn native_growth_population_with_backend_and_mode(
@@ -593,7 +584,7 @@ fn native_growth_population_with_backend_and_mode(
         assert_eq!(run.bank_ids().len(), 2);
     }
     run.fixture
-        .calls_command(&format!("RUN 0 {final_count}"), final_count);
+        .command(&format!("RUN 0 {final_count}"));
     run.fixture.expect(&format!("RAN 0 {final_count}"));
     for index in 0..final_count {
         run.expected.call(index, GROWTH_RVS[index % 3]);
@@ -636,11 +627,11 @@ fn counter_growth_helper_deadlines_refuse_incomplete_cleanup() {
         .unwrap();
     let mut fixture = GrowthDriver::from_child(child);
     // A whole-operation deadline expires even with a buffered ledger row;
-    // another line must not acquire a fresh five-second allowance.
+    // another line must not renew the operation's allowance.
     fixture.buffered.extend(b"ROW 0 0 0 0 0 0 0 0\n");
     fixture.operation_deadline = Instant::now();
     assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| fixture.line())).is_err());
-    fixture.operation_deadline = Instant::now() + GROWTH_OPERATION_BUDGET;
+    fixture.operation_deadline = Instant::now() + FIXTURE_STEP_BUDGET;
     fixture.expect("ROW 0 0 0 0 0 0 0 0");
     assert!(
         growth_reap_until(&mut fixture.child, Instant::now())
@@ -650,7 +641,7 @@ fn counter_growth_helper_deadlines_refuse_incomplete_cleanup() {
     );
     fixture.child.kill().unwrap();
     assert!(
-        growth_reap_until(&mut fixture.child, Instant::now() + GROWTH_OPERATION_BUDGET)
+        growth_reap_until(&mut fixture.child, Instant::now() + FIXTURE_STEP_BUDGET)
             .unwrap()
             .is_some()
     );

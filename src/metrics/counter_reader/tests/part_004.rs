@@ -19,7 +19,7 @@ impl GrowthDriver {
             child,
             output,
             buffered: std::collections::VecDeque::new(),
-            operation_deadline: std::time::Instant::now() + GROWTH_OPERATION_BUDGET,
+            operation_deadline: std::time::Instant::now() + FIXTURE_STEP_BUDGET,
         };
         fixture.expect("READY 1 8192");
         fixture
@@ -29,7 +29,7 @@ impl GrowthDriver {
         let pid = self.child.id();
         let status = growth_reap_until(
             &mut self.child,
-            std::time::Instant::now() + GROWTH_OPERATION_BUDGET,
+            std::time::Instant::now() + FIXTURE_STEP_BUDGET,
         )
         .unwrap_or_else(|error| {
             panic!("owned fixture PID {pid} exit read failed; cleanup unproved: {error}")
@@ -107,16 +107,8 @@ impl GrowthDriver {
     fn command(&mut self, command: &str) {
         use std::io::Write;
         assert!(command.is_ascii() && command.len() < 79 && !command.contains('\n'));
-        self.operation_deadline = std::time::Instant::now() + GROWTH_OPERATION_BUDGET;
+        self.operation_deadline = std::time::Instant::now() + FIXTURE_STEP_BUDGET;
         writeln!(self.child.stdin.as_mut().unwrap(), "{command}").unwrap();
-    }
-
-    /// A command that makes `calls` calls through the placed probes.
-    fn calls_command(&mut self, command: &str, calls: usize) {
-        self.command(command);
-        if calls >= GROWTH_ENDPOINTS {
-            self.operation_deadline = std::time::Instant::now() + GROWTH_BULK_STEP_BUDGET;
-        }
     }
 
     fn ledger(&mut self) -> GrowthLedger {

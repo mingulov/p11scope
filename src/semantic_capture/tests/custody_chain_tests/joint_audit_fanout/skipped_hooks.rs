@@ -1,5 +1,9 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+
+use super::*;
+
+mod repeated_skips;
 
 /// Two processes sign without a pause while the kernel skips hook runs.
 /// Everything above the substituted reads is the product: the tick, the
@@ -376,7 +380,10 @@ fn skips_in_every_check_do_not_stop_the_reader() {
     let all = scene.all_of(5);
     assert_eq!((first.joined, first.shed), (all.joined, 0));
     let rows = scene.rows();
-    assert!(rows.iter().any(|row| row.contains("history_loss")), "{rows:#?}");
+    assert!(
+        rows.iter().any(|row| row.contains("history_loss")),
+        "{rows:#?}"
+    );
     scene.assert_recovered();
 }
 
@@ -397,7 +404,15 @@ fn signatures_after_a_skip_do_not_go_to_the_key_known_before() {
             scene.skip(2);
         });
         let shed = if recorded { 4 } else { 0 };
-        assert_eq!(fate, Fate { shed, ..scene.all_of(3) }, "{:#?}", scene.rows());
+        assert_eq!(
+            fate,
+            Fate {
+                shed,
+                ..scene.all_of(3)
+            },
+            "{:#?}",
+            scene.rows()
+        );
         // Calls checked before the skip belong to the key known then.
         let before_skip = scene.keys();
         assert!(before_skip.keys().eq(known.keys()));
@@ -410,7 +425,10 @@ fn signatures_after_a_skip_do_not_go_to_the_key_known_before() {
         }
         assert_eq!(after.len(), 2 * known.len(), "{recorded}: {after:?}");
         let rows = scene.rows();
-        assert!(rows.iter().any(|row| row.contains("history_loss")), "{rows:#?}");
+        assert!(
+            rows.iter().any(|row| row.contains("history_loss")),
+            "{rows:#?}"
+        );
     }
 }
 
@@ -447,7 +465,11 @@ fn the_final_read_goes_on_behind_a_skip() {
             "{before} {after}: {fate:?} {:#?}",
             scene.rows()
         );
-        assert_eq!(fate, scene.all_of((before + after) as u64), "{before} {after}");
+        assert_eq!(
+            fate,
+            scene.all_of((before + after) as u64),
+            "{before} {after}"
+        );
     }
 }
 

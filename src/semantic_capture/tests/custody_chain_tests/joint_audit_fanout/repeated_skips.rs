@@ -1,5 +1,7 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+
+use super::*;
 
 /// A program start skips several hooks within milliseconds, so the next skip
 /// meets the reader at any point of its restart after the first one. Key
@@ -14,7 +16,10 @@ impl SigningScene {
             }
             if let Err(refusal) = self.machine.service(1) {
                 let phase = self.machine.machine.diagnostic_snapshot_for_test().0;
-                panic!("{refusal:?} in {phase} after {course:?}: {:#?}", self.rows());
+                panic!(
+                    "{refusal:?} in {phase} after {course:?}: {:#?}",
+                    self.rows()
+                );
             }
         }
     }
@@ -37,7 +42,9 @@ impl SigningScene {
             made += all.joined;
             self.steps(9000, course, |scene| judged(scene) >= made);
             // The keys follow the calls with the next publication.
-            self.steps(200, course, |scene| (scene.fate() - before).signed >= all.signed);
+            self.steps(200, course, |scene| {
+                (scene.fate() - before).signed >= all.signed
+            });
             assert_eq!(judged(self), made, "{course:?}: {:#?}", self.rows());
             if self.fate() - before == all {
                 return batch;
@@ -74,7 +81,10 @@ fn skips_at_distances(skips: usize, calls: bool) {
             failed.push((distance, run.ok()));
         }
     }
-    assert!(failed.is_empty(), "{skips} skips, calls {calls}: {failed:?}");
+    assert!(
+        failed.is_empty(),
+        "{skips} skips, calls {calls}: {failed:?}"
+    );
 }
 
 #[test]
@@ -172,16 +182,23 @@ fn a_skip_in_a_quiet_time_makes_no_empty_rounds_without_a_journal() {
     machine.prime_unlinked();
     let rounds = |machine: &mut MachineScene| {
         let services = (0..2000).map(|_| machine.service(1).unwrap());
-        services.filter(|progress| matches!(progress, Published)).count()
+        services
+            .filter(|progress| matches!(progress, Published))
+            .count()
     };
     assert_eq!(rounds(&mut machine), 0);
     for skip in 1..4 {
         let h0 = machine.scene.real.h0.clone();
         h0.0.borrow_mut().io.script.hooks.unseen = 1;
-        h0.0.borrow_mut().io.script.check_hooks(&machine.scene.drain);
+        h0.0.borrow_mut()
+            .io
+            .script
+            .check_hooks(&machine.scene.drain);
         assert!(rounds(&mut machine) <= 2);
         let before = machine.api_returns_total();
-        machine.scene.push(std::process::id(), 0, "C_CreateObject", 1 + skip);
+        machine
+            .scene
+            .push(std::process::id(), 0, "C_CreateObject", 1 + skip);
         assert_eq!(rounds(&mut machine), 1);
         assert_eq!(machine.api_returns_total(), before + 1);
     }

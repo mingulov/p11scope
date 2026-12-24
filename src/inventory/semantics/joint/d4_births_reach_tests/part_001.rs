@@ -67,6 +67,7 @@ const PINNED: &[&str] = &[
     "src/discovery/caller_registry/instance_input/joint_registration.rs|CallerRegistry::joint_upgrade_block",
     "src/discovery/caller_registry/instance_input/joint_registration.rs|CallerRegistry::joint_reseed_eligible",
     "src/discovery/caller_registry/instance_input/joint_registration.rs|CallerRegistry::joint_doomed_awaiting",
+    "src/discovery/caller_registry/instance_input/instance_retirement.rs|InstanceRecord::may_be_proved_again",
     "src/discovery/caller_registry/instance_input/joint_registration.rs|CallerRegistry::reseed_session_healthy",
     "src/discovery/caller_registry/instance_input/joint_grants.rs|JointRegistrationPlan::peek_healthy_duplicate",
     "src/discovery/caller_registry/instance_input/joint_grants.rs|JointRegistrationPlan::admitted_feed_is_s1only",

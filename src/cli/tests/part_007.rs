@@ -224,7 +224,6 @@
                 &[],
                 &[],
                 &[],
-                &[],
                 &crate::discovery::hooks::HookRegistry::builtin(),
                 false,
                 None,
@@ -268,7 +267,6 @@
         for key_operations in [false, true] {
             let error = crate::inventory::run(
                 ScopeArg::Pid(7),
-                &[],
                 &[],
                 &[],
                 &[],

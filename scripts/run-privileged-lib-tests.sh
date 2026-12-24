@@ -27,6 +27,11 @@
 # otherwise) because the campaign loads BPF. --list mode prints the curated
 # lists without running anything and works unprivileged.
 #
+# Nothing may read the tests' temp folders beside a cell (a log collector, a
+# recursive grep, a file watcher): each open adds to what the file-learning
+# cells count, and on 2026-12-24 such readers made a cell red that is green
+# without them.
+#
 # Per-test environment (from every std::env::var/var_os read in the files
 # that define ignored tests):
 #   P11SCOPE_TASK4_EVIDENCE_DIR + P11SCOPE_TASK4_CASE_INDEX: required by the

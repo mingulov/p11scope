@@ -1150,10 +1150,19 @@ class BrowserCells(unittest.TestCase):
             self.assertGreater(
                 len(folded_browser_idents), 0,
                 "no live browser rows and no folded browser callers")
+            # Only the caller this cell started: other programs on the
+            # machine may use the same provider and sign.
+            bg_callers = {
+                caller.get("id") for caller in report.get("callers") or []
+                if caller.get("pid") == bg.pid
+            }
+            self.assertGreater(
+                len(bg_callers), 0, "background caller missing")
             bg_instances = {
                 instance.get("id")
                 for instance in report.get("instances") or []
                 if instance.get("module") not in browser_modules
+                and instance.get("caller") in bg_callers
             }
             bg_signs = [row for row in rows
                         if row.get("category") == "sign"
@@ -4711,7 +4720,7 @@ class BrowserFoldedLeg(unittest.TestCase):
 
     def _ff_first_bg_report(self, status, reason, rows, live_browser, *,
                               softokn_peer=False, fold_identity=None,
-                              fold_instances=None):
+                              fold_instances=None, foreign_signer=False):
         """Synthetic FF-FIRST-BG inventory report over ``rows``.
 
         ``live_browser`` selects the live leg (a live browser instance
@@ -4771,6 +4780,11 @@ class BrowserFoldedLeg(unittest.TestCase):
         if softokn_peer:
             doc["instances"].append({"id": "p0", "module": "m0",
                                       "caller": "c-bg"})
+        if foreign_signer:
+            doc["callers"].append({"id": "c-other", "pid": 330,
+                                   "start_time": 3000})
+            doc["instances"].append({"id": "o0", "module": "m-bg",
+                                     "caller": "c-other"})
         path = self.work / "ff-first-bg-report.json"
         path.write_text(json.dumps(doc))
         return path
@@ -4808,7 +4822,7 @@ class BrowserFoldedLeg(unittest.TestCase):
                                 env={})
         bg_log = self.work / "bg.log"
         bg_log.write_text("READY\nSTOP n=42\n")
-        bg = SimpleNamespace(stop=lambda: None, log=bg_log)
+        bg = SimpleNamespace(stop=lambda: None, log=bg_log, pid=220)
         plain = SimpleNamespace(url="https://127.0.0.1:1/",
                                 requests_served=1)
         cc = SimpleNamespace(url="https://127.0.0.1:2/",
@@ -4948,6 +4962,23 @@ class BrowserFoldedLeg(unittest.TestCase):
                         "/usr/lib64/firefox/plugin-container"}},
             fold_instances=[{"id": "i-folded-1", "caller": "cf2"}],
             cohort=[[111, 1100]])
+
+    def test_another_programs_signs_do_not_fail_the_cell(self):
+        # Another program on the machine signs with the same provider.
+        rows = self._folded_sign_rows(["i-folded-1", "o0"])
+        folds = [{"id": "i-folded-1", "caller": "cf"}]
+        report = self._ff_first_bg_report(
+            "partial", "live_joint_feed_absent", rows, False,
+            fold_instances=folds, foreign_signer=True)
+        self._run_ff_first_bg_body(report)
+        # The twin: the cell's own background caller signs.
+        rows = self._folded_sign_rows(["i-folded-1", "bg0"])
+        report = self._ff_first_bg_report(
+            "partial", "live_joint_feed_absent", rows, False,
+            fold_instances=folds, foreign_signer=True)
+        with self.assertRaisesRegex(
+                AssertionError, "background caller must not sign"):
+            self._run_ff_first_bg_body(report)
 
     def test_folded_leg_cohort_child_without_cohort_fails(self):
         # Control: the same helper identity with no recorded

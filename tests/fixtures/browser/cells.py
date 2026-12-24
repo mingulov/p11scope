@@ -529,6 +529,7 @@ class SoftCallProcess:
 
     def __init__(self, proc: subprocess.Popen, log: Path) -> None:
         self._proc = proc
+        self.pid = proc.pid
         self.log = log
 
     def stop(self, timeout_seconds: float = 10.0) -> None:

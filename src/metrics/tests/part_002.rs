@@ -586,6 +586,56 @@ fn compose_legacy_read_combines_unread_stats_and_rv_failure() {
     );
 }
 
+/// One library loaded, gone and loaded again (the owned program executed
+/// another one) leaves the plan with two counter cells for one function.
+/// The report lists the function once; unread cells are still counted each.
+#[test]
+fn legacy_read_lists_a_function_armed_twice_once() {
+    let mut plan = exact_plan(vec![slot(0, "C_Sign")]);
+    let again = plan.clone();
+    plan.extend_exact(AttachPlan::from_slots(vec![])).unwrap();
+    plan.extend_exact(again).unwrap();
+    assert_eq!(plan.slots.len(), 2, "the retired cell and the fresh one");
+    assert!(!plan.is_active(0) && plan.is_active(1));
+
+    let cell = |calls: u64| SlotStats {
+        entered: calls,
+        returned: calls,
+        ..SlotStats::ZERO
+    };
+    let entries: Vec<Result<(RvKey, u64), ()>> = [(0, 3), (1, 5)]
+        .into_iter()
+        .map(|(slot, total)| {
+            Ok((
+                RvKey {
+                    slot,
+                    _pad: 0,
+                    rv: 0,
+                },
+                total,
+            ))
+        })
+        .collect();
+    let (reports, gaps) = compose_legacy_read(
+        &plan,
+        |index| Ok(vec![cell(if index == 0 { 3 } else { 5 })]),
+        entries.clone(),
+        |_| Ok(1),
+    );
+    assert_eq!(reports.len(), 1, "one function, one row: {reports:?}");
+    assert_eq!(reports[0].names, ["C_Sign"]);
+    assert_eq!(reports[0].calls, 8);
+    assert_eq!(reports[0].rv_counts.get(&0), Some(&8));
+    assert_eq!(reports[0].internal_calls, 2);
+    assert_eq!(gaps, LegacySlotGaps::default());
+
+    let (reports, gaps) =
+        compose_legacy_read(&plan, |_| Err(()), entries, |_| Err(()));
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].calls, 0, "both cells unread");
+    assert_eq!((gaps.unread_stats, gaps.unread_internal), (2, 2));
+}
+
 #[test]
 fn compose_legacy_controls_marks_each_failed_cell_with_its_bit() {
     // Each failed control read sets exactly its own unknown bit and

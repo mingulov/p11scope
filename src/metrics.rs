@@ -388,7 +388,9 @@ fn compose_legacy_read(
         .collect();
     let (reports, mut gaps) = collect_legacy_reports(plan, get_stats, flat, get_internal);
     gaps.rv_failed = rv_failed;
-    (reports, gaps)
+    // The gaps count unread cells; the report lists functions, as `read`
+    // does: a function whose hook was armed again has two cells and one row.
+    (merge_slot_reports(reports), gaps)
 }
 
 /// Compose kernel control state from typed control reads with gaps: a

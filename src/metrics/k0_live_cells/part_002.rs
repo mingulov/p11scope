@@ -388,6 +388,25 @@ fn require_detail_matches_main_counts(document: &serde_json::Value, log: &str) -
     );
     let debug = parse_k0_debug_counts(log)?;
     let (opened_entered, opened_returned, torn) = parse_k0_window_line(log)?;
+    // The main report has all four calls, whatever became of the detail: a
+    // refused or torn window must not hide a call the product lost.
+    let functions = document["functions"]
+        .as_array()
+        .context("functions array")?;
+    let row = functions
+        .iter()
+        .find(|function| {
+            function["names"]
+                .as_array()
+                .is_some_and(|names| names.iter().any(|name| name == "C_Sign"))
+        })
+        .context("main report carries C_Sign")?;
+    let main_calls = row["calls"].as_u64().context("main C_Sign calls")?;
+    let main_errors = row["errors"].as_u64().context("main C_Sign errors")?;
+    ensure!(
+        main_calls == 4 && main_errors == 0,
+        "the aggregate saw all four ledger calls: {row}"
+    );
     if record.get("refusal").is_some() {
         let reason = record["refusal"].as_str().context("void reason")?;
         let truncated = document["evidence"]["discovery_truncated"]
@@ -441,19 +460,6 @@ fn require_detail_matches_main_counts(document: &serde_json::Value, log: &str) -
         rv_sum == u128::from(returned),
         "detail rv_counts sum equals returned: {rv_sum} vs {returned}"
     );
-    let functions = document["functions"]
-        .as_array()
-        .context("functions array")?;
-    let row = functions
-        .iter()
-        .find(|function| {
-            function["names"]
-                .as_array()
-                .is_some_and(|names| names.iter().any(|name| name == "C_Sign"))
-        })
-        .context("main report carries C_Sign")?;
-    let main_calls = row["calls"].as_u64().context("main C_Sign calls")?;
-    let main_errors = row["errors"].as_u64().context("main C_Sign errors")?;
     let truncated = document["evidence"]["discovery_truncated"]
         .as_u64()
         .context("the report carries its truncation count")?;
@@ -465,10 +471,6 @@ fn require_detail_matches_main_counts(document: &serde_json::Value, log: &str) -
     eprintln!(
         "k0-live-gateless-cell: main={main_calls}/{main_errors} detail={entered}/{returned}/{errors} opened={opened_entered}/{opened_returned} (discovery_truncated={truncated} exit={} routes={:?} comparable={:?}->{:?})",
         debug.after_exit, debug.after_exit_routes, debug.before_comparable, debug.after_comparable,
-    );
-    ensure!(
-        main_calls == 4 && main_errors == 0,
-        "the aggregate saw all four ledger calls: {row}"
     );
     ensure!(
         entered + opened_entered == main_calls

@@ -80,6 +80,7 @@ fn joint_poll_commit_healthy_run_carries_no_semantic_stop_gap() {
         ),
         "a legacy commit publishes at once"
     );
+    driver.seat.unseat();
     driver.seat.install(joint_lane(WindDownIo::completing(), false));
     let fallback = driver.poll_commit(true);
     assert!(

@@ -98,6 +98,9 @@ pub(super) fn run_terminal(
             after_losses,
             ledger,
         );
+        if crate::env_switches::var_os("P11SCOPE_K0_DEBUG").is_some() {
+            emit_capture_diagnostic(&ledger.k0_window_line());
+        }
         // A resolved selection whose detail voided at close says
         // so once, here: the JSON ledger alone left the void
         // silent. Selections refused before any window opened

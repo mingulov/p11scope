@@ -1681,7 +1681,8 @@ Limits that matter in pods:
   that runs on for a few seconds after loading is unaffected. Each
   bracketing read samples the return-value table before the slot
   counters, so a call that completes between the two passes leaves a
-  torn window and the detail is withheld as `broad_plan_topology`;
+  torn window; the close read is taken once more when it comes out
+  torn, and a window still torn is withheld as `broad_plan_topology`;
   against a busy `--pid` target this can withhold most windows. With
   `run`, the window must
   tell the child's own startup exec apart from the window by kernel

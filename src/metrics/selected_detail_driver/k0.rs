@@ -32,6 +32,33 @@ impl K0Window {
     }
 }
 
+/// Whether a reading's rows disagree with themselves. Every counted return adds
+/// one return-value count and the values are read first, so a call that returns
+/// between the two passes leaves them apart (as a full value table does).
+fn k0_read_torn(read: &CounterRead) -> bool {
+    read.view().rows.is_ok_and(|rows| {
+        rows.iter().any(|row| {
+            let row = row.view();
+            let values: u128 = row.rv_counts.values().map(|&count| u128::from(count)).sum();
+            values != u128::from(row.returned)
+        })
+    })
+}
+
+/// Takes the closing reading once more when it comes out torn. The close body
+/// still refuses when the second one is torn too.
+pub(in crate::metrics) fn k0_read_again_when_torn(
+    mut read: impl FnMut() -> Result<CounterRead, ReadStage>,
+) -> Result<CounterRead, ReadStage> {
+    let first = read();
+    if first.as_ref().is_ok_and(k0_read_torn) {
+        // Free the first reading's charge before the second one reserves.
+        drop(first);
+        return read();
+    }
+    first
+}
+
 /// Map a failed K0 read to its ledger word: quarantine and pool
 /// pressure name themselves, a missing binding names the broad, and
 /// every other stage maps to the topology catch-all (the existing
@@ -110,6 +137,15 @@ pub(in crate::metrics) fn open_k0_window_with_losses(
         Ok(read) => read.view().window.map(|window| window.started_ns),
         Err(_) => None,
     };
+    if let Ok(read) = &before
+        && let Ok(rows) = read.view().rows
+    {
+        ledger.note_opening_reading(
+            rows.iter()
+                .map(|row| row.view())
+                .find_map(|row| (row.slot == resolved.slot).then_some((row.entered, row.returned))),
+        );
+    }
     let mut collector = CounterCollector::new(limits, reserve);
     match collector.observe(before) {
         CounterObservation::Initial => {}
@@ -403,6 +439,7 @@ pub(in crate::metrics) fn close_k0_window_with_tail_and_losses(
             .sum::<u128>()
             != u128::from(delta.returned)
     }) {
+        ledger.note_torn_window();
         ledger.mark_selection_refused(Detail(SelectedDetailRefusal::BroadPlanTopology).name());
         return;
     }
@@ -565,13 +602,15 @@ pub(crate) fn close_k0_production(
         tail_records,
         tail_malformed,
     } = close;
-    let after = k0_broad_read(
-        session,
-        plan,
-        pins,
-        window.limits,
-        window.collector.reserver(),
-    );
+    let after = k0_read_again_when_torn(|| {
+        k0_broad_read(
+            session,
+            plan,
+            pins,
+            window.limits,
+            window.collector.reserver(),
+        )
+    });
     close_k0_window_with_tail_and_losses(
         window,
         plan,

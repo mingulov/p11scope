@@ -13,10 +13,10 @@
 //! process exit inside the window (owned `run` without `--hold`, and a
 //! `--pid` target that ends before the duration) and pin what an exit
 //! does to the detail; the gate-less cell runs a short owned child
-//! with no test synchronization and pins that every render sees
-//! every call the main report saw, while a fail-closed
-//! `broad_stopping` void with same-report truncation is also accepted
-//! (same constraint as the exec cell).
+//! with no test synchronization and pins that a render loses no
+//! call the main report saw past the opening reading, while a
+//! fail-closed `broad_stopping` void with same-report truncation (same
+//! constraint as the exec cell) or a torn window is also accepted.
 //!
 //! Gate discipline (no sleeps on the critical path): every phase the
 //! test drives waits on a workload line (`READY`, `WATCH_READY`,

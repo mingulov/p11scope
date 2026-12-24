@@ -1995,7 +1995,8 @@ child that loads and exits at once may still void intermittently (about
 few seconds after its provider loads is unaffected (measured with a
 3-second gap). Each bracketing read samples the return-value table
 before the slot counters, so a call that completes between the two
-passes leaves a torn window and the detail is withheld as
+passes leaves a torn window. The close read is taken once more when it
+comes out torn; a window still torn is withheld as
 `broad_plan_topology`; against a busy `--pid` target this can withhold
 most windows. A call that completes inside the selection-time read
 itself tears the same way: an owned `run` child that calls as soon as

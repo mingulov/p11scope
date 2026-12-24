@@ -62,7 +62,8 @@ pub(crate) use self::k0::{
 #[cfg_attr(not(test), allow(unused_imports))]
 pub(super) use self::k0::{
     close_k0_window, close_k0_window_with_losses, close_k0_window_with_tail,
-    close_k0_window_with_tail_and_losses, open_k0_window, open_k0_window_with_losses,
+    close_k0_window_with_tail_and_losses, k0_read_again_when_torn, open_k0_window,
+    open_k0_window_with_losses,
 };
 #[cfg_attr(not(test), allow(unused_imports))]
 pub(crate) use self::promotion::{DriverCloseError, DriverEvent, PromotionDriver};
@@ -235,6 +236,11 @@ pub(crate) struct SelectionLedger {
     lineage: Option<serde_json::Value>,
     aggregate: Option<serde_json::Value>,
     detail: Option<serde_json::Value>,
+    /// The selected slot's entered and returned counts in the opening reading,
+    /// and whether the window was withheld as torn. For the K0 debug line
+    /// only: neither is part of the report.
+    opened: Option<(u64, u64)>,
+    torn: bool,
 }
 
 impl SelectionLedger {
@@ -245,7 +251,28 @@ impl SelectionLedger {
             lineage: None,
             aggregate: None,
             detail: None,
+            opened: None,
+            torn: false,
         }
+    }
+
+    fn note_opening_reading(&mut self, counts: Option<(u64, u64)>) {
+        self.opened = counts;
+    }
+
+    fn note_torn_window(&mut self) {
+        self.torn = true;
+    }
+
+    /// The non-wire K0 debug line for a closed window: the refusal word
+    /// `broad_plan_topology` has several causes, and a slow observer can open
+    /// the window after the target's first calls.
+    pub(crate) fn k0_window_line(&self) -> String {
+        let (entered, returned) = self.opened.unwrap_or_default();
+        format!(
+            "k0-window: opened={entered}/{returned} torn={}",
+            u8::from(self.torn)
+        )
     }
 
     fn record_selection(&mut self, endpoint: &str, resolved: &ResolvedSelection) {

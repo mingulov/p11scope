@@ -278,6 +278,23 @@ struct K0DebugCounts {
     after_comparable: [u64; 2],
 }
 
+/// The opening reading's counts for the selected function and whether the
+/// window was withheld as torn, from the `k0-window:` line (fail closed).
+fn parse_k0_window_line(log: &str) -> Result<(u64, u64, bool)> {
+    let line = log
+        .lines()
+        .find_map(|line| line.strip_prefix("k0-window: opened="))
+        .context("the observer logged its k0-window line")?;
+    let (opened, torn) = line.split_once(" torn=").context("k0-window parts")?;
+    let (entered, returned) = opened.split_once('/').context("k0-window counts")?;
+    let torn = match torn.trim() {
+        "0" => false,
+        "1" => true,
+        other => bail!("k0-window torn={other:?}"),
+    };
+    Ok((entered.parse()?, returned.parse()?, torn))
+}
+
 /// Parses the observer's `k0-debug` line from its log. Required: the
 /// cell fails closed when the line is missing or malformed.
 fn parse_k0_debug_counts(log: &str) -> Result<K0DebugCounts> {
@@ -349,11 +366,14 @@ fn parse_route_array(text: &str) -> Result<[u64; 3]> {
 
 /// The gate-less short-run shape: the selection names C_Sign, and the
 /// run either renders exactly — the detail's entered/returned counts
-/// equal the main report's C_Sign calls, so no call the aggregate saw
-/// fell outside the window — or fails closed as `broad_stopping` with
-/// the truncation in the same report (loader records that arrive after
-/// the view retires reject as real truncation; same constraint as the
-/// exec cell). The ledger count (four clean signs, already ensured by
+/// and what the opening reading already held add up to the main report's
+/// C_Sign calls, so no call the aggregate saw is lost (the child starts
+/// before that reading, and a slow observer takes it after first calls) —
+/// or fails closed: as `broad_stopping` with the truncation in the same
+/// report (loader records that arrive after the view retires reject as
+/// real truncation; same constraint as the exec cell), or as
+/// `broad_plan_topology` for a torn window, which a child that calls
+/// while the opening reading is taken causes. The ledger count (four clean signs, already ensured by
 /// the driver) and the aggregate count (also four: the uprobes attach
 /// before the child is released) keep the render comparison
 /// non-vacuous. T-2 prints truncation plus comparable/exit-only
@@ -367,6 +387,7 @@ fn require_detail_matches_main_counts(document: &serde_json::Value, log: &str) -
         "selection names C_Sign: {record}"
     );
     let debug = parse_k0_debug_counts(log)?;
+    let (opened_entered, opened_returned, torn) = parse_k0_window_line(log)?;
     if record.get("refusal").is_some() {
         let reason = record["refusal"].as_str().context("void reason")?;
         let truncated = document["evidence"]["discovery_truncated"]
@@ -385,8 +406,9 @@ fn require_detail_matches_main_counts(document: &serde_json::Value, log: &str) -
             debug.after_comparable,
         );
         ensure!(
-            reason == "broad_stopping" && truncated >= 1,
-            "the short run fails closed with evidence: {record}"
+            (reason == "broad_stopping" && truncated >= 1)
+                || (reason == "broad_plan_topology" && torn),
+            "the short run fails closed with evidence: {record} torn={torn}"
         );
         ensure!(selected.get("detail").is_none(), "no detail on a void");
         ensure!(
@@ -441,7 +463,7 @@ fn require_detail_matches_main_counts(document: &serde_json::Value, log: &str) -
         debug.after_truncated,
     );
     eprintln!(
-        "k0-live-gateless-cell: main={main_calls}/{main_errors} detail={entered}/{returned}/{errors} (discovery_truncated={truncated} exit={} routes={:?} comparable={:?}->{:?})",
+        "k0-live-gateless-cell: main={main_calls}/{main_errors} detail={entered}/{returned}/{errors} opened={opened_entered}/{opened_returned} (discovery_truncated={truncated} exit={} routes={:?} comparable={:?}->{:?})",
         debug.after_exit, debug.after_exit_routes, debug.before_comparable, debug.after_comparable,
     );
     ensure!(
@@ -449,8 +471,12 @@ fn require_detail_matches_main_counts(document: &serde_json::Value, log: &str) -
         "the aggregate saw all four ledger calls: {row}"
     );
     ensure!(
-        entered == main_calls && returned == main_calls && errors == 0,
-        "detail equals the main report: detail={entered}/{returned}/{errors} main={main_calls}"
+        entered + opened_entered == main_calls
+            && returned + opened_returned == main_calls
+            && errors == 0,
+        "detail equals the main report past the opening reading: \
+         detail={entered}/{returned}/{errors} opened={opened_entered}/{opened_returned} \
+         main={main_calls}"
     );
     ensure!(
         debug.after_comparable == debug.before_comparable,

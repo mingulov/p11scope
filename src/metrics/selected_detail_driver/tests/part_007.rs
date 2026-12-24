@@ -280,6 +280,7 @@ fn k0_torn_return_value_window_refuses_as_broad_plan_topology() {
         Some("broad_plan_topology"),
         "the torn window refuses"
     );
+    assert_eq!(ledger.k0_window_line(), "k0-window: opened=100/100 torn=1");
     let composed = with_selected_detail(serde_json::json!({"evidence": {}}), &ledger);
     let section = &composed["evidence"]["selected_detail"];
     assert!(section.get("detail").is_none(), "no detail on a refusal");
@@ -361,6 +362,40 @@ fn k0_torn_unselected_row_refuses_as_broad_plan_topology() {
         section.get("aggregate").is_none(),
         "no aggregate on a refusal"
     );
+}
+
+#[test]
+fn k0_closing_read_is_taken_again_only_when_torn() {
+    let pool = test_pool();
+    let scene = stage_single_provider(pool, 4);
+    let generation = NonZeroU64::new(BROAD_GENERATION).unwrap();
+    let read = |values: u64| {
+        scripted_read_with_rvs(
+            &scene.pool,
+            &scene.plan,
+            generation,
+            CounterMode::Counts,
+            &counts_for(&scene.plan, 100, 100),
+            &vec![vec![(0, values)]; scene.plan.slots.len()],
+            window_of(10, 20),
+        )
+    };
+    // The values each take reports per row, beside 100 returns.
+    for (script, takes, kept) in [
+        (&[100, 104][..], 1, 100),
+        (&[104, 100][..], 2, 100),
+        (&[96, 104][..], 2, 104),
+    ] {
+        let mut taken = 0;
+        let out = k0_read_again_when_torn(|| {
+            taken += 1;
+            Ok(read(script[taken - 1]))
+        })
+        .expect("a scripted read");
+        let rows = out.view().rows.expect("scripted rows");
+        let values: u64 = rows[0].view().rv_counts.values().sum();
+        assert_eq!((taken, values), (takes, kept), "{script:?}");
+    }
 }
 
 #[test]

@@ -122,6 +122,19 @@ impl SemanticStopCounts {
             birth_merge_refused,
         }
     }
+
+    /// Take over what the last commits added to the call numbers, so that one
+    /// line holds numbers of one moment. They only grow, and a lane that is
+    /// gone reads zero.
+    pub(in crate::inventory) fn follow_last_commits(
+        &mut self,
+        lane: &crate::inventory_semantics::AttestedSemanticLane,
+    ) {
+        let (collected, joined, shed, _) = lane.semantic_stop_call_counts();
+        self.collected = self.collected.max(collected);
+        self.joined = self.joined.max(joined);
+        self.shed = self.shed.max(shed);
+    }
 }
 
 /// The single owner of the stop-time coverage-cause line: every

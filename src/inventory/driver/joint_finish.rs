@@ -142,7 +142,7 @@ impl ClassicDriver<'_> {
         ) {
             warn.emit(&line);
         }
-        let counts = SemanticStopCounts::read(&mut lane, coordinator);
+        let mut counts = SemanticStopCounts::read(&mut lane, coordinator);
         // The terminal commits below can apply staged calls past an
         // earlier disclosure: snapshot the cumulative diagnostic
         // settlement summary so the hold can re-emit it when the
@@ -191,6 +191,7 @@ impl ClassicDriver<'_> {
             }
         }
         if owed {
+            counts.follow_last_commits(&lane);
             write_semantic_stop_lines(&counts, coordinator, warn);
         }
         // The terminal commits above can latch coverage for the

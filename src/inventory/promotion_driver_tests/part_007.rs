@@ -884,3 +884,26 @@ fn hold_joint_lane_for_exit_types_overload_on_each_trip_arm() {
         );
     }
 }
+
+/// The last commits of a hold can still shed calls. The closing line then has
+/// all its numbers from after them, and never a smaller one than before.
+#[test]
+fn the_closing_line_follows_the_last_commits() {
+    let mut coordinator = coordinator();
+    let mut lane = joint_lane(WindDownIo::completing(), false);
+    let mut scripted = scripted_nonzero_stop_counts();
+    lane.set_scripted_stop_counts_for_test(Some(scripted));
+    lane.note_shed_calls(7);
+    let mut counts = SemanticStopCounts::read(&mut lane, &mut coordinator);
+    let before = (counts.collected, counts.joined, counts.shed);
+    scripted.collected_calls += 4;
+    scripted.joined_calls += 1;
+    lane.set_scripted_stop_counts_for_test(Some(scripted));
+    lane.note_shed_calls(3);
+    counts.follow_last_commits(&lane);
+    let after = (before.0 + 4, before.1 + 1, before.2 + 3);
+    assert_eq!((counts.collected, counts.joined, counts.shed), after);
+    lane.set_scripted_stop_counts_for_test(None);
+    counts.follow_last_commits(&lane);
+    assert_eq!((counts.collected, counts.joined, counts.shed), after);
+}

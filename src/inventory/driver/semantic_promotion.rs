@@ -138,12 +138,11 @@ impl ClassicDriver<'_> {
             .as_ref()
             .is_some_and(|display| display.promotion_state() == PromotionState::Stopping);
         if stopping {
-            self.lifecycle.note_cancel(PromotionEnd::Cancelled);
+            self.selected.cancel(PromotionEnd::Cancelled);
             self.reclaim_pending_install(PromotionEnd::Cancelled);
             self.wind_down_installed_promotion(PromotionEnd::Cancelled);
         }
-        let mut sink = std::io::sink();
-        if let Some(event) = self.lifecycle.poll(&mut sink) {
+        if let Some(event) = self.selected.poll_event() {
             self.apply_lifecycle_event(event);
         }
         self.drive_pending_install();
@@ -180,13 +179,7 @@ impl ClassicDriver<'_> {
                     self.coordinator.note_scope_gap(subject.into(), reason);
                 }
             }
-            LifecycleEvent::Install(pending) => {
-                debug_assert!(
-                    self.pending_install.is_none(),
-                    "the service is single-flight: one handoff at a time"
-                );
-                self.pending_install = Some(pending);
-            }
+            LifecycleEvent::Install(pending) => self.selected.hold_install(pending),
         }
     }
 
@@ -204,18 +197,18 @@ impl ClassicDriver<'_> {
             self.drive_pending_install_calls += 1;
         }
         // After the stop nothing starts; teardown reclaims the handoff.
-        if self.stop_requested || self.pending_install.is_none() {
+        if self.stop.requested() || !self.selected.has_pending_install() {
             return;
         }
         if self.seat.is_taken() {
             return;
         }
-        if self.retiring.is_some() && !self.poll_retiring_domain() {
+        if self.selected.is_retiring() && !self.poll_retiring_domain() {
             return;
         }
         let pending = self
-            .pending_install
-            .take()
+            .selected
+            .take_pending_install()
             .expect("held handoff checked above");
         let pair = pending.pair();
         let (proof, lane, capacity) = pending.into_parts();
@@ -227,15 +220,10 @@ impl ClassicDriver<'_> {
                 self.seat.install(live);
                 // D5: lane B initializes before its first service.
                 self.initialize_joint_lane();
-                if let Some(update) = self.lifecycle.note_installed() {
-                    self.installed_promotion = Some(InstalledPromotion {
-                        capture: update.capture,
-                        request: update.request,
-                        pair,
-                    });
-                    if let Some(display) = self.display.as_mut() {
-                        display.set_promotion_status(update);
-                    }
+                if let Some(update) = self.selected.installed_live(pair)
+                    && let Some(display) = self.display.as_mut()
+                {
+                    display.set_promotion_status(update);
                 }
             }
             Err(failure) => {
@@ -243,9 +231,7 @@ impl ClassicDriver<'_> {
                 let reason = format!("{:?}", failure.reason);
                 let pending =
                     PendingInstall::from_parts(failure.proof, failure.lane, failure.capacity);
-                if self.lifecycle.reclaim_install(pending, None).is_err() {
-                    debug_assert!(false, "install implies an outstanding handoff");
-                }
+                self.selected.return_refused_install(pending);
                 self.coordinator
                     .note_scope_gap("selected promotion install refused".into(), reason);
             }
@@ -260,55 +246,37 @@ impl ClassicDriver<'_> {
     /// delivers once, so the retry reuses it instead of re-polling.
     pub(in crate::inventory) fn poll_retiring_domain(&mut self) -> bool {
         use crate::discovery::engine::inventory_coordinator::semantics::JointRetireRefusal;
-        let winding = self
-            .retiring
-            .as_ref()
-            .and_then(|retiring| retiring.winding.as_ref().map(|winding| winding.joint));
-        match winding {
+        match self.selected.winding().map(WindingLane::joint) {
             Some(true) => return self.poll_joint_winding(),
             Some(false) if !self.poll_legacy_winding() => return false,
             Some(false) | None => {}
         }
-        let Some(retiring) = self.retiring.as_mut() else {
-            return true;
-        };
-        let domain = retiring.domain;
-        let completion = match retiring.completion.take() {
-            Some(retained) => retained,
-            None => {
-                let Some(source) = self.completion_source.as_mut() else {
-                    return false;
-                };
-                let Some(minted) = source.poll_completion(domain) else {
-                    // A failed mint holds the namespace but reports
-                    // its preserved cause once through the gap path;
-                    // a merely pending poll takes nothing.
-                    if let Some(failure) = source.take_first_failure() {
-                        self.coordinator
-                            .note_scope_gap("selected promotion completion failed".into(), failure);
-                    }
-                    return false;
-                };
-                minted
+        let completion = match self.selected.take_completion() {
+            CompletionPoll::Idle => return true,
+            CompletionPoll::Pending => return false,
+            CompletionPoll::Failed(failure) => {
+                self.note_completion_failed(failure);
+                return false;
             }
+            CompletionPoll::Ready { completion, .. } => completion,
         };
         match self.coordinator.retire_joint_domain(completion) {
-            Ok(()) => {
-                self.retiring = None;
-                true
-            }
-            Err((_, JointRetireRefusal::NotLiveDomain)) => {
-                self.retiring = None;
+            Ok(()) | Err((_, JointRetireRefusal::NotLiveDomain)) => {
+                self.selected.retired();
                 true
             }
             Err((completion, JointRetireRefusal::PendingWork)) => {
-                self.retiring
-                    .as_mut()
-                    .expect("retiring checked above")
-                    .completion = Some(completion);
+                self.selected.keep_completion(completion);
                 false
             }
         }
+    }
+
+    /// A completion proof that cannot be made holds the namespace; its
+    /// cause goes into the gaps.
+    pub(in crate::inventory) fn note_completion_failed(&mut self, failure: String) {
+        self.coordinator
+            .note_scope_gap("selected promotion completion failed".into(), failure);
     }
 
     /// Take one queued request: reserve install capacity, resolve the
@@ -326,13 +294,10 @@ impl ClassicDriver<'_> {
         use crate::inventory_promotion::lifecycle::validate_subset_shape;
         // A's promotion wind-down holds B: no preparation or
         // admission until A retires (§8.6). None starts after the stop.
-        if self.stop_requested
-            || !self.lifecycle.is_idle()
-            || self.pending_install.is_some()
-            || self
-                .retiring
-                .as_ref()
-                .is_some_and(|retiring| retiring.winding.is_some())
+        if self.stop.requested()
+            || !self.selected.is_idle()
+            || self.selected.has_pending_install()
+            || self.selected.winding().is_some()
         {
             return;
         }
@@ -402,7 +367,7 @@ impl ClassicDriver<'_> {
         // cannot be created refuses here.
         let unstarted = request.clone();
         if let Err(reason) = self
-            .lifecycle
+            .selected
             .start(request, capacity, source, || bundle.prepare())
         {
             self.refuse_promotion_request(&unstarted, reason);
@@ -440,18 +405,15 @@ impl ClassicDriver<'_> {
         &mut self,
         end: crate::inventory_promotion::PromotionEnd,
     ) {
-        let Some(pending) = self.pending_install.take() else {
-            return;
-        };
-        // The spy sits after the take: it records a handoff actually
-        // taken for reclaim (I4), never a bare attempt.
+        // The spy records a handoff actually taken for reclaim (I4), never
+        // a bare attempt.
+        let taken = self.selected.reclaim_pending_install(end);
         #[cfg(test)]
-        {
+        if taken {
             self.reclaim_calls.push(end);
         }
-        if let Err(pending) = self.lifecycle.reclaim_install(pending, Some(end)) {
-            self.pending_install = Some(pending);
-        }
+        #[cfg(not(test))]
+        let _ = taken;
     }
 
     /// Whether the lane takes the Joint finish path: a live machine

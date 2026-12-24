@@ -29,7 +29,7 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
 
     /// The suspension gate (§6.2): latch only, never terminal I/O.
     fn on_publication_suspended(&mut self) {
-        self.suspended = true;
+        self.stop.suspend();
     }
 
     /// Spend one retained hook on a blocked publication (§6.1): a
@@ -226,7 +226,7 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
             JointFinishDriver::Polling | JointFinishDriver::Published
         ) && self.seat.is_joint()
         {
-            if self.second_signal.is_some_and(|signal| signal()) {
+            if self.stop.second_signal_fired() {
                 self.escalate_joint_finish("second stop during joint finish");
             } else {
                 let outcome = self.step_final_joint_finish_once();
@@ -275,7 +275,7 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
         // Snapshots only: a duration run past its deadline still ends.
         // A stop anywhere above already broke the loop; the control
         // check keeps this predicate from reviving one.
-        if self.deadline.is_some() || self.stop_requested {
+        if self.deadline.is_some() || self.stop.requested() {
             return false;
         }
         let passes = self.coordinator.passes();
@@ -340,14 +340,14 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
         // the driver and the cgroup run control remain active (the
         // coordinator's no-new-start stop contract). A frozen
         // Completed outcome does not prove the run is still active.
-        let seal_run_active = !self.stop_requested
-            && !self.suspended
+        let seal_run_active = !self.stop.requested()
+            && !self.stop.suspended()
             && self
                 .cgroup
                 .as_ref()
                 .is_some_and(|cgroup| cgroup.control.check().is_ok());
         if matches!(self.scope, InventoryRunScope::Cgroup) && seal_run_active {
-            let engine_scope = self.seal_scope.clone();
+            let engine_scope = self.scan_seal.scope().clone();
             self.attempt_deferred_scan_seal(engine_scope);
         }
         Ok(())
@@ -364,7 +364,7 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
         // While suspended the hook services only the display above
         // and one retained step of the Joint finish (§6.3): no
         // promotion, no lane ticks, no new work.
-        if self.suspended {
+        if self.stop.suspended() {
             self.step_retained_joint_finish();
             return;
         }
@@ -504,7 +504,7 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
         &mut self,
         mut capture: Option<&mut dyn crate::inventory_capture::CaptureLane<PidPin>>,
     ) {
-        if self.suspended {
+        if self.stop.suspended() {
             return;
         }
         #[cfg(test)]
@@ -524,12 +524,11 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
     fn on_stop_requested(&mut self) {
         // A second stop escalates a begun-but-unfinished Joint finish
         // to the typed exit instead of re-running the stop path.
-        if self.stop_requested && !matches!(self.seat.finish(), JointFinishDriver::NotBegun) {
+        if self.stop.requested() && !matches!(self.seat.finish(), JointFinishDriver::NotBegun) {
             self.escalate_joint_finish("second stop during joint finish");
             return;
         }
-        let first_stop = !self.stop_requested;
-        self.stop_requested = true;
+        let first_stop = self.stop.request();
         // Terminal gap phase at the stop: disclosures staged from now on
         // (including this function's own stop disclosures below) carry the
         // terminal flag and may use the stop-time headroom, never crowded
@@ -541,7 +540,7 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
             // terminal close uses these, never a later re-read past the
             // detach. First wins; the native lane's `end_capture_coverage`
             // freeze (if any) stands beside this loop-end instant.
-            self.prearm_probe_stop = self.prearm_stop_probe.map(|probe| probe());
+            self.stop.freeze_probe();
             self.coordinator
                 .freeze_prearm_stop(crate::attach::monotonic_ns());
         }
@@ -575,23 +574,20 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
         // DR37: cancel promotion work and reclaim held installs, then
         // poll the service once per hook without installing: teardown
         // never starts new lanes, and later ticks drain the service.
-        self.lifecycle
-            .note_cancel(crate::inventory_promotion::PromotionEnd::RunStopped);
+        self.selected
+            .cancel(crate::inventory_promotion::PromotionEnd::RunStopped);
         self.reclaim_pending_install(crate::inventory_promotion::PromotionEnd::RunStopped);
-        let mut sink = std::io::sink();
-        if let Some(event) = self.lifecycle.poll(&mut sink) {
+        if let Some(event) = self.selected.poll_event() {
             self.apply_lifecycle_event(event);
             self.reclaim_pending_install(crate::inventory_promotion::PromotionEnd::RunStopped);
         }
         // A stop during A's promotion finish keeps that finish and
         // discloses once that later process exits retire nothing (§8.6).
         if first_stop
-            && self.retiring.as_ref().is_some_and(|retiring| {
-                retiring.winding.as_ref().is_some_and(|winding| {
-                    winding.joint
-                        && winding.seat.is_taken()
-                        && !matches!(winding.seat.finish(), JointFinishDriver::Abandoned)
-                })
+            && self.selected.winding().is_some_and(|winding| {
+                winding.joint()
+                    && winding.seat().is_taken()
+                    && !matches!(winding.seat().finish(), JointFinishDriver::Abandoned)
             })
         {
             self.coordinator.note_scope_gap(
@@ -652,15 +648,13 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
         // lane stop without a stop request still freezes here (tests), but
         // never overwrites an entry freeze from the retained drain: first
         // wins, so a Ctrl-C during detach cannot relabel a deadline end.
-        if !self.stop_requested {
-            if self.prearm_probe_stop.is_none() {
-                self.prearm_probe_stop = self.prearm_stop_probe.map(|probe| probe());
-            }
+        if !self.stop.requested() {
+            self.stop.freeze_probe();
             self.coordinator
                 .freeze_prearm_stop(crate::attach::monotonic_ns());
         }
         if self.coordinator.has_prearm() {
-            let stop = self.prearm_probe_stop.unwrap_or(false) || self.coordinator.capture_failed();
+            let stop = self.stop.by_operator() || self.coordinator.capture_failed();
             let cause = if stop {
                 crate::render::PrearmWatchEnd::Stop
             } else {
@@ -672,7 +666,7 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
         // A stop request already disclosed the unjoined winding; a
         // bare lane stop discloses it here instead, still once and
         // still before the final commit.
-        if !self.stop_requested {
+        if !self.stop.requested() {
             self.record_unjoined_winding_gap();
         }
         if let Some(observer) = self
@@ -688,7 +682,7 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
             // The second operator signal escalates a begun finish
             // instead of stepping it: the run is leaving, so the
             // finish is held for exit rather than reaped.
-            if self.second_signal.is_some_and(|signal| signal())
+            if self.stop.second_signal_fired()
                 && !matches!(self.seat.finish(), JointFinishDriver::NotBegun)
             {
                 self.escalate_joint_finish("second stop during joint finish");

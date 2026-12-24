@@ -704,9 +704,9 @@ fn lane_stopped_close_ends_stop_for_operator_stop() {
     let headless = headless_display();
     let stop = || true;
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.prearm_stop_probe = Some(&stop);
+    driver.stop.set_probe(Some(&stop));
     driver.on_stop_requested();
-    assert_eq!(driver.prearm_probe_stop, Some(true));
+    assert_eq!(driver.stop.frozen(), Some(true));
     driver.on_lane_stopped();
     let watch = *driver.coordinator.prearm_rows()[0].watch.as_ref().unwrap();
     assert_eq!(watch.state, crate::render::PrearmWatchState::Ended);
@@ -726,9 +726,9 @@ fn lane_stopped_close_ends_scope_end_for_deadline() {
     let headless = headless_display();
     let stop = || false;
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.prearm_stop_probe = Some(&stop);
+    driver.stop.set_probe(Some(&stop));
     driver.on_stop_requested();
-    assert_eq!(driver.prearm_probe_stop, Some(false));
+    assert_eq!(driver.stop.frozen(), Some(false));
     driver.on_lane_stopped();
     let watch = *driver.coordinator.prearm_rows()[0].watch.as_ref().unwrap();
     assert_eq!(watch.state, crate::render::PrearmWatchState::Ended);
@@ -756,14 +756,14 @@ fn lane_stopped_keeps_first_prearm_probe_result() {
     let deadline = || false;
     let intruded = || true;
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.prearm_stop_probe = Some(&deadline);
-    driver.prearm_probe_stop = Some(false);
+    driver.stop.set_probe(Some(&deadline));
+    driver.stop.pose_frozen(Some(false));
     driver.coordinator.freeze_prearm_stop(Some(5_000));
     // Ctrl-C during detach: the probe now reads stop, but the lane stop
     // keeps the entry freeze.
-    driver.prearm_stop_probe = Some(&intruded);
+    driver.stop.set_probe(Some(&intruded));
     driver.on_lane_stopped();
-    assert_eq!(driver.prearm_probe_stop, Some(false));
+    assert_eq!(driver.stop.frozen(), Some(false));
     let watch = *driver.coordinator.prearm_rows()[0].watch.as_ref().unwrap();
     assert_eq!(
         watch.ended_by,

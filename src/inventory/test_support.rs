@@ -323,7 +323,11 @@ pub(crate) fn classic_semantic_ticks_for_test(
         coordinator,
         inventory_scope: None,
         scope: InventoryRunScope::Pid(std::process::id()),
-        seal_scope: Scope::Pid(std::process::id()),
+        scan_seal: ScanSeal::new(
+            Scope::Pid(std::process::id()),
+            false,
+            ScanSealSettle::default(),
+        ),
         cgroup: None,
         max_scan_pids: None,
         guard: UnavailableImageGuard,
@@ -332,19 +336,9 @@ pub(crate) fn classic_semantic_ticks_for_test(
         identity: None,
         display: None,
         seat: LaneSeat::new(Some(lane)),
-        scan_seal_pending: false,
-        scan_seal_settle: ScanSealSettle::default(),
-        second_signal: None,
-        lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
-        completion_source: None,
-        pending_install: None,
-        installed_promotion: None,
-        retiring: None,
-        stop_requested: false,
-        prearm_stop_probe: None,
-        prearm_probe_stop: None,
-        joint_first_error: None,
-        suspended: false,
+        stop: DriverStop::new(None, None),
+        selected: SelectedLanes::new(),
+        joint_first_error: FirstJointError::default(),
         #[cfg(test)]
         terminal_seq_calls: 0,
         #[cfg(test)]
@@ -390,7 +384,7 @@ pub(crate) fn classic_semantic_pass_for_test(
         coordinator,
         inventory_scope: None,
         scope: scope.into(),
-        seal_scope: scope.clone(),
+        scan_seal: ScanSeal::new(scope.clone(), false, ScanSealSettle::default()),
         cgroup: None,
         max_scan_pids: None,
         guard: UnavailableImageGuard,
@@ -399,19 +393,9 @@ pub(crate) fn classic_semantic_pass_for_test(
         identity: None,
         display: None,
         seat: LaneSeat::new(Some(lane)),
-        scan_seal_pending: false,
-        scan_seal_settle: ScanSealSettle::default(),
-        second_signal: None,
-        lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
-        completion_source: None,
-        pending_install: None,
-        installed_promotion: None,
-        retiring: None,
-        stop_requested: false,
-        prearm_stop_probe: None,
-        prearm_probe_stop: None,
-        joint_first_error: None,
-        suspended: false,
+        stop: DriverStop::new(None, None),
+        selected: SelectedLanes::new(),
+        joint_first_error: FirstJointError::default(),
         #[cfg(test)]
         terminal_seq_calls: 0,
         #[cfg(test)]
@@ -560,7 +544,11 @@ pub(crate) fn classic_semantic_stop_for_test(
         coordinator,
         inventory_scope: None,
         scope: InventoryRunScope::Pid(std::process::id()),
-        seal_scope: Scope::Pid(std::process::id()),
+        scan_seal: ScanSeal::new(
+            Scope::Pid(std::process::id()),
+            false,
+            ScanSealSettle::default(),
+        ),
         cgroup: None,
         max_scan_pids: None,
         guard: UnavailableImageGuard,
@@ -569,19 +557,9 @@ pub(crate) fn classic_semantic_stop_for_test(
         identity: None,
         display: None,
         seat: LaneSeat::new(Some(lane)),
-        scan_seal_pending: false,
-        scan_seal_settle: ScanSealSettle::default(),
-        second_signal: None,
-        lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
-        completion_source: None,
-        pending_install: None,
-        installed_promotion: None,
-        retiring: None,
-        stop_requested: false,
-        prearm_stop_probe: None,
-        prearm_probe_stop: None,
-        joint_first_error: None,
-        suspended: false,
+        stop: DriverStop::new(None, None),
+        selected: SelectedLanes::new(),
+        joint_first_error: FirstJointError::default(),
         #[cfg(test)]
         terminal_seq_calls: 0,
         #[cfg(test)]
@@ -653,7 +631,7 @@ pub(crate) fn classic_promotion_full_loop_for_test(
         coordinator,
         inventory_scope: None,
         scope: scope.into(),
-        seal_scope: scope.clone(),
+        scan_seal: ScanSeal::new(scope.clone(), false, ScanSealSettle::default()),
         cgroup: None,
         max_scan_pids: None,
         guard: UnavailableImageGuard,
@@ -662,19 +640,9 @@ pub(crate) fn classic_promotion_full_loop_for_test(
         identity: None,
         display: Some(display),
         seat: LaneSeat::new(None),
-        scan_seal_pending: false,
-        scan_seal_settle: ScanSealSettle::default(),
-        second_signal: None,
-        lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
-        completion_source: Some(Box::new(crate::attach::NativeCompletionMinter::new())),
-        pending_install: None,
-        installed_promotion: None,
-        retiring: None,
-        stop_requested: false,
-        prearm_stop_probe: None,
-        prearm_probe_stop: None,
-        joint_first_error: None,
-        suspended: false,
+        stop: DriverStop::new(None, None),
+        selected: SelectedLanes::new(),
+        joint_first_error: FirstJointError::default(),
         #[cfg(test)]
         terminal_seq_calls: 0,
         #[cfg(test)]
@@ -694,6 +662,7 @@ pub(crate) fn classic_promotion_full_loop_for_test(
         #[cfg(test)]
         commit_calls: 0,
     };
+    driver.set_completion_source(Box::new(crate::attach::NativeCompletionMinter::new()));
     let started = Instant::now();
     loop {
         driver.on_tick();
@@ -718,7 +687,8 @@ pub(crate) fn classic_promotion_full_loop_for_test(
         }
     }
     let pair = driver
-        .installed_promotion
+        .selected
+        .installed_promotion()
         .as_ref()
         .expect("an Active display has an installed promotion")
         .pair;
@@ -745,18 +715,18 @@ pub(crate) fn classic_promotion_full_loop_for_test(
     let stopping = Instant::now();
     loop {
         driver.on_tick();
-        if driver.installed_promotion.is_none()
-            && driver.retiring.is_none()
-            && driver.lifecycle.is_idle()
+        if driver.selected.installed_promotion().is_none()
+            && driver.selected.retiring_domain().is_none()
+            && driver.selected.is_idle()
         {
             break;
         }
         assert!(
             stopping.elapsed() < retire_within,
             "live promotion stalled before retire: installed={:?} retiring={:?} idle={}; gaps: {:?}",
-            driver.installed_promotion.is_some(),
-            driver.retiring.as_ref().map(|retiring| retiring.domain),
-            driver.lifecycle.is_idle(),
+            driver.selected.installed_promotion().is_some(),
+            driver.selected.retiring_domain(),
+            driver.selected.is_idle(),
             scope_gaps_for_test(&mut driver),
         );
         std::thread::sleep(Duration::from_millis(10));

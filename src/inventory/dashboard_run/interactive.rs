@@ -102,20 +102,10 @@ pub(in crate::inventory) fn run_dashboard(
         attach_backend,
         display: Some(display),
         seat: LaneSeat::new(semantic),
-        seal_scope: engine_scope,
-        scan_seal_pending: false,
-        scan_seal_settle: ScanSealSettle::for_run(),
-        second_signal: Some(second_signal),
-        lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
-        completion_source: None,
-        pending_install: None,
-        installed_promotion: None,
-        retiring: None,
-        stop_requested: false,
-        prearm_stop_probe: None,
-        prearm_probe_stop: None,
-        joint_first_error: None,
-        suspended: false,
+        scan_seal: ScanSeal::new(engine_scope, false, ScanSealSettle::for_run()),
+        stop: DriverStop::new(None, Some(second_signal)),
+        selected: SelectedLanes::new(),
+        joint_first_error: FirstJointError::default(),
         #[cfg(test)]
         terminal_seq_calls: 0,
         #[cfg(test)]
@@ -145,7 +135,7 @@ pub(in crate::inventory) fn run_dashboard(
         started_ns.max(1),
     ));
     let ending = || stop() || quit.get();
-    driver.prearm_stop_probe = Some(&ending);
+    driver.stop.set_probe(Some(&ending));
     let clock = LoopClock {
         deadline: Some(deadline.unwrap_or_else(unbounded_dashboard_deadline)),
         stop: &ending,

@@ -207,7 +207,7 @@ fn joint_second_stop_while_polling_abandons_once_and_discloses() {
     );
     assert!(driver.seat.is_empty(), "the lane is held");
     assert_eq!(
-        driver.joint_first_error.as_deref(),
+        driver.joint_first_error.get(),
         Some("joint finish disposition required"),
         "the first error is kept"
     );
@@ -351,15 +351,8 @@ fn joint_winding_complete_discloses_once() {
         "no disclosure at wind-down start"
     );
     // The seal drains before the completion, as in production.
-    driver
-        .retiring
-        .as_mut()
-        .expect("retiring")
-        .winding
-        .as_mut()
-        .expect("winding")
-        .seat
-        .lane_mut()
+    driver.selected.winding_mut()
+        .expect("winding").seat_mut().lane_mut()
         .expect("lane")
         .set_test_joint_frame(false);
     driver.on_tick();
@@ -598,15 +591,8 @@ fn joint_stop_during_winding_tick_after_stop_discloses_once() {
         "the stop discloses the winding lane once"
     );
     // The seal drains before the completion, as in production.
-    driver
-        .retiring
-        .as_mut()
-        .expect("retiring")
-        .winding
-        .as_mut()
-        .expect("winding")
-        .seat
-        .lane_mut()
+    driver.selected.winding_mut()
+        .expect("winding").seat_mut().lane_mut()
         .expect("lane")
         .set_test_joint_frame(false);
     driver.on_tick();
@@ -657,26 +643,13 @@ fn joint_stop_during_winding_disposition_tick_after_stop_discloses_once() {
         "no disclosure at wind-down start"
     );
     assert_eq!(
-        driver
-            .retiring
-            .as_ref()
-            .expect("retiring")
-            .winding
-            .as_ref()
-            .expect("winding")
-            .seat.finish(),
+        driver.selected.winding()
+            .expect("winding").seat().finish(),
         JointFinishDriver::Polling,
         "the scripted begin leaves the winding finish polling"
     );
-    driver
-        .retiring
-        .as_mut()
-        .expect("retiring")
-        .winding
-        .as_mut()
-        .expect("winding")
-        .seat
-        .lane_mut()
+    driver.selected.winding_mut()
+        .expect("winding").seat_mut().lane_mut()
         .expect("lane")
         .note_joint_finish_failure(SemanticRefusal::ProviderStorage);
     driver.on_stop_requested();
@@ -691,27 +664,14 @@ fn joint_stop_during_winding_disposition_tick_after_stop_discloses_once() {
         "the stray tick discloses nothing more for the stopped winding"
     );
     assert_eq!(
-        driver
-            .retiring
-            .as_ref()
-            .expect("retiring")
-            .winding
-            .as_ref()
-            .expect("winding")
-            .seat.finish(),
+        driver.selected.winding()
+            .expect("winding").seat().finish(),
         JointFinishDriver::Abandoned,
         "the stray tick holds the winding lane for exit"
     );
     assert!(
-        driver
-            .retiring
-            .as_ref()
-            .expect("retiring")
-            .winding
-            .as_ref()
-            .expect("winding")
-            .seat
-            .is_empty(),
+        driver.selected.winding()
+            .expect("winding").seat().is_empty(),
         "the hold takes the winding lane"
     );
     driver
@@ -750,15 +710,8 @@ fn joint_stop_during_winding_after_join_discloses_nothing_more() {
     install_promotion_for_wind_down(&mut driver);
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
     // The seal drains before the completion, as in production.
-    driver
-        .retiring
-        .as_mut()
-        .expect("retiring")
-        .winding
-        .as_mut()
-        .expect("winding")
-        .seat
-        .lane_mut()
+    driver.selected.winding_mut()
+        .expect("winding").seat_mut().lane_mut()
         .expect("lane")
         .set_test_joint_frame(false);
     driver.on_tick();

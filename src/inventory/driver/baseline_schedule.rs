@@ -26,7 +26,7 @@ impl ClassicDriver<'_> {
         &mut self,
         source: Box<dyn crate::inventory_promotion::lifecycle::NativeCompletionSource>,
     ) {
-        self.completion_source = Some(source);
+        self.selected.set_completion_source(source);
     }
 
     /// Schedule one pre-view baseline acquisition (DR37 ordinary

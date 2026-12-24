@@ -43,7 +43,7 @@ fn retained_stuck_joint_publication_holds_for_report_within_bound() {
         "the held commit pends nothing"
     );
     assert!(
-        driver.joint_first_error.is_none(),
+        driver.joint_first_error.get().is_none(),
         "the bound hold keeps no run error"
     );
     assert_eq!(
@@ -293,7 +293,7 @@ fn scan_terminal_disclosure_commit_failure_stages_named_gap() {
     assert!(!coordinator.has_prearm(), "no pre-arm poses the leg");
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scan_seal_pending = true;
+    driver.scan_seal.set_pending(true);
     fail_next_classic_commit_for_test("scripted tail commit failure");
     driver.commit_scan_terminal_disclosures(false);
     assert_eq!(driver.commit_calls, 1, "exactly the disclosure leg commits");
@@ -361,7 +361,7 @@ fn tail_disclosure_guard_healthy_commit_publishes_silently() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scan_seal_pending = true;
+    driver.scan_seal.set_pending(true);
     driver.commit_scan_terminal_disclosures(false);
     assert_eq!(driver.commit_calls, 1, "exactly the disclosure leg commits");
     let failures: Vec<(String, String)> = driver
@@ -538,7 +538,7 @@ fn final_dispatcher_stopped_shape_discloses_reclaim_only() {
     coordinator.pose_reclaim_stall_for_test();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scan_seal_pending = true;
+    driver.scan_seal.set_pending(true);
     driver.commit_terminal_disclosures_for_final(true, false);
     assert_eq!(driver.commit_calls, 1, "only the reclaim leg commits");
     let published = gaps(&mut driver);
@@ -586,7 +586,7 @@ fn final_dispatcher_unstopped_shape_discloses_both() {
     coordinator.pose_reclaim_stall_for_test();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scan_seal_pending = true;
+    driver.scan_seal.set_pending(true);
     driver.commit_terminal_disclosures_for_final(false, false);
     assert_eq!(driver.commit_calls, 2, "one commit per leg group");
     let published = gaps(&mut driver);

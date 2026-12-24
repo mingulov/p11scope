@@ -143,7 +143,7 @@ fn dropped_winding_lane_retains_the_decoder_total_for_the_tail() {
         let mut driver = driver_with_display(&mut coordinator, headless.display);
         let mut lane = joint_lane(WindDownIo::completing(), false);
         lane.set_scripted_decoder_malformed_for_test(Some(5));
-        driver.retiring = Some(RetiringDomain::winding(LaneSeat::new(Some(lane)), true));
+        driver.selected.retire(RetiringDomain::winding(LaneSeat::new(Some(lane)), true));
     }
     assert_eq!(
         coordinator.joint_decoder_diagnosis(),

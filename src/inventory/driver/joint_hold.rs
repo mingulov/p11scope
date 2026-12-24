@@ -145,7 +145,7 @@ impl ClassicDriver<'_> {
     pub(in crate::inventory) fn step_not_begun_joint_finish(
         seat: &mut LaneSeat,
         coordinator: &mut InventoryCoordinator<OsProcessSource>,
-        first_error: &mut Option<String>,
+        first_error: &mut FirstJointError,
         warn: &mut WarnSink<'_>,
     ) -> NotBegunStep {
         let mut budget = crate::inventory_semantics::JointWorkBudget {

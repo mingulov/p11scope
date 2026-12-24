@@ -15,7 +15,7 @@ fn classic_consumer_retains_run_driver_and_coordinator() {
         None,
     );
     // The suspension gate ran inside retention and did nothing else.
-    assert!(driver.suspended, "retention suspends the driver");
+    assert!(driver.stop.suspended(), "retention suspends the driver");
     assert_eq!(
         driver.terminal_seq_calls, 0,
         "the gate runs no terminal I/O"
@@ -58,7 +58,7 @@ fn classic_consumer_retains_run_driver_and_coordinator() {
         JointFinishDriver::Published,
         "the finished lane completes without abandonment"
     );
-    assert!(driver.joint_first_error.is_none());
+    assert!(driver.joint_first_error.get().is_none());
 
     // A synchronous first stop of an unfinished Joint lane also
     // returns its abandoned Finish error through the consumer.
@@ -77,11 +77,9 @@ fn classic_consumer_retains_run_driver_and_coordinator() {
             outcome.retained.is_none(),
             "no pending publication means no retention"
         );
-        assert!(!driver.suspended, "a synchronous run never suspends");
+        assert!(!driver.stop.suspended(), "a synchronous run never suspends");
         assert_eq!(driver.seat.finish(), JointFinishDriver::Abandoned);
-        let first_error = driver
-            .joint_first_error
-            .clone()
+        let first_error = driver.joint_first_error.get().map(str::to_string)
             .expect("the stop hook kept its first error");
         let stop = std::cell::Cell::new(false);
         let stop_now = || stop.get();
@@ -91,7 +89,7 @@ fn classic_consumer_retains_run_driver_and_coordinator() {
         assert_eq!(error.to_string(), first_error);
         assert_eq!(crate::run::failure_exit_code(&error), 1);
         assert!(
-            driver.joint_first_error.is_none(),
+            driver.joint_first_error.get().is_none(),
             "the consumer transferred the original error into the outcome"
         );
         assert!(
@@ -153,7 +151,7 @@ fn dashboard_consumer_retains_run_driver_and_coordinator() {
     assert!(driver.seat.is_empty(), "the joined lane hands off");
     assert!(detach_polls.get() > 0, "the original detach was polled");
     assert_eq!(driver.seat.finish(), JointFinishDriver::Published);
-    assert!(driver.joint_first_error.is_none());
+    assert!(driver.joint_first_error.get().is_none());
 }
 
 #[test]
@@ -178,7 +176,7 @@ fn uncertain_native_stop_exits_with_first_error_without_mint() {
     driver.seat.install(lane);
     driver.seat.set_finish(JointFinishDriver::Polling);
     let (source, mint_polls, _) = CountingSource::scripted(None);
-    driver.completion_source = Some(Box::new(source));
+    driver.set_completion_source(Box::new(source));
     let outcome = super::tests::retain_with_cause(
         &mut driver,
         crate::inventory_capture::ZeroPassCause::OperatorStop,
@@ -211,7 +209,7 @@ fn uncertain_native_stop_exits_with_first_error_without_mint() {
     assert!(driver.seat.is_empty(), "the lane is held");
     assert_eq!(drops.get(), 0, "held means never dropped");
     assert_eq!(
-        driver.joint_first_error.as_deref(),
+        driver.joint_first_error.get(),
         Some("joint finish disposition required"),
         "the first error is kept"
     );
@@ -398,7 +396,7 @@ fn untouched_graph_refusal_exits_finitely_with_its_reason() {
     driver.seat.install(lane);
     driver.seat.set_finish(JointFinishDriver::Polling);
     let (source, mint_polls, _) = CountingSource::scripted(None);
-    driver.completion_source = Some(Box::new(source));
+    driver.set_completion_source(Box::new(source));
     let outcome = super::tests::retain_with_cause(
         &mut driver,
         crate::inventory_capture::ZeroPassCause::OperatorStop,

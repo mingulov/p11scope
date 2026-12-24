@@ -75,9 +75,8 @@ impl ClassicDriver<'_> {
         let unseated_seal = self.disclose_unseated_scan_seal();
         let pending = self.disclose_terminal_scan_seal_pending();
         if self.coordinator.has_prearm() {
-            let stop = self.prearm_probe_stop.unwrap_or(false)
-                || capture_failed
-                || self.coordinator.capture_failed();
+            let stop =
+                self.stop.by_operator() || capture_failed || self.coordinator.capture_failed();
             let cause = if stop {
                 crate::render::PrearmWatchEnd::Stop
             } else {
@@ -142,10 +141,9 @@ impl ClassicDriver<'_> {
             name_latched_coverage_cause(lane, &mut warn);
         }
         let retiring = self
-            .retiring
-            .as_mut()
-            .and_then(|retiring| retiring.winding.as_mut())
-            .and_then(|winding| winding.seat.lane_mut());
+            .selected
+            .winding_mut()
+            .and_then(|winding| winding.seat_mut().lane_mut());
         if let Some(lane) = retiring {
             name_latched_coverage_cause(lane, &mut warn);
         }

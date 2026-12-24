@@ -160,10 +160,9 @@ fn cgroup_runtime_operator_stop_drain_attempts_no_new_seal() {
     let mut driver = ObservedDriver::new(&mut coordinator, control.clone());
     // One more stable peek seats: the settle state is primed, the
     // start itself must never run past the stop.
-    driver.inner.scan_seal_pending = true;
+    driver.inner.scan_seal.set_pending(true);
     let one: BTreeSet<PinnedObjectId> = BTreeSet::from([PinnedObjectId(0)]);
-    driver.inner.scan_seal_settle =
-        super::ScanSealSettle::primed(one.clone(), super::SCAN_SEAL_STABLE_PEEKS - 1);
+    *driver.inner.scan_seal.settle_mut() = super::ScanSealSettle::primed(one.clone(), super::SCAN_SEAL_STABLE_PEEKS - 1);
     let worker_source = Arc::clone(&source);
     driver.wrapper = Some(Box::new(move |job| {
         Box::new(move || {
@@ -786,9 +785,9 @@ fn cgroup_snapshot_resume_rule_answers_posed_states() {
     driver.inner.deadline = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
     assert!(!driver.inner.snapshot_resume_pending());
     driver.inner.deadline = None;
-    driver.inner.stop_requested = true;
+    driver.inner.stop.request();
     assert!(!driver.inner.snapshot_resume_pending());
-    driver.inner.stop_requested = false;
+    driver.inner.stop.pose_requested(false);
     assert!(driver.inner.snapshot_resume_pending());
     driver.inner.cgroup.as_ref().unwrap().control.cancel();
     assert!(!driver.inner.snapshot_resume_pending());

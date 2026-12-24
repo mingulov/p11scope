@@ -81,7 +81,7 @@
             "H: the held install reclaims once with RunStopped"
         );
         assert!(
-            driver.pending_install.is_none(),
+            !driver.selected.has_pending_install(),
             "H: nothing installs after the stop"
         );
         assert!(
@@ -126,7 +126,7 @@
         let polls = Rc::clone(&io.polls);
         driver.seat.install(joint_lane(io, true));
         let (source, mint_polls, _) = CountingSource::scripted(None);
-        driver.completion_source = Some(Box::new(source));
+        driver.set_completion_source(Box::new(source));
         let (_, error) = retain_publication(&mut driver, state, event, false);
         driver.on_stop_requested();
         driver.on_stop_requested();
@@ -705,7 +705,7 @@
             plant_held_install(&mut driver);
             driver.on_tick();
             assert_eq!(driver.seat.is_taken(), !stopped);
-            assert_eq!(driver.pending_install.is_some(), stopped);
+            assert_eq!(driver.selected.has_pending_install(), stopped);
         }
     }
 

@@ -455,25 +455,18 @@ pub(super) fn run_with_terminal_budget(
         attach_backend,
         display: None,
         seat: LaneSeat::new(semantic),
-        seal_scope: engine_scope.clone(),
-        scan_seal_pending: manifests.is_empty() && key_operations && native_available,
-        // Cgroup passes skip nothing, so eight peeks take what they took.
-        scan_seal_settle: if matches!(scope, InventoryRunScope::Cgroup) {
-            ScanSealSettle::default()
-        } else {
-            ScanSealSettle::for_run()
-        },
-        second_signal: Some(request.second_signal),
-        lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
-        completion_source: None,
-        pending_install: None,
-        installed_promotion: None,
-        retiring: None,
-        stop_requested: false,
-        prearm_stop_probe: Some(stop),
-        prearm_probe_stop: None,
-        joint_first_error: None,
-        suspended: false,
+        scan_seal: ScanSeal::new(
+            engine_scope.clone(),
+            manifests.is_empty() && key_operations && native_available,
+            if matches!(scope, InventoryRunScope::Cgroup) {
+                ScanSealSettle::default()
+            } else {
+                ScanSealSettle::for_run()
+            },
+        ),
+        stop: DriverStop::new(Some(stop), Some(request.second_signal)),
+        selected: SelectedLanes::new(),
+        joint_first_error: FirstJointError::default(),
         #[cfg(test)]
         terminal_seq_calls: 0,
         #[cfg(test)]

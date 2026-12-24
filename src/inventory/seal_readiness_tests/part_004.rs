@@ -468,7 +468,7 @@ fn b1_scan_path_stop_discloses_unavailability_without_false_never_seated() {
     coordinator.set_stop_source(Arc::clone(&source));
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scan_seal_pending = true;
+    driver.scan_seal.set_pending(true);
     let scope = InspectScope::Pid(std::process::id());
     let one: BTreeSet<PinnedObjectId> = BTreeSet::from([PinnedObjectId(0)]);
     let peeks = vec![Some(one); super::SCAN_SEAL_STABLE_PEEKS as usize];
@@ -493,7 +493,7 @@ fn b1_scan_path_stop_discloses_unavailability_without_false_never_seated() {
         },
     );
     assert!(driver.seat.is_empty(), "a refused start seats nothing");
-    assert!(driver.scan_seal_pending, "a refused start keeps pending");
+    assert!(driver.scan_seal.pending(), "a refused start keeps pending");
     // Pass commits publish staged gaps during a real run; the twin
     // has no passes, so it publishes before the terminal hook.
     driver.coordinator.registry_mut().publish();

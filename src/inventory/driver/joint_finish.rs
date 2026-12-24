@@ -229,21 +229,6 @@ impl ClassicDriver<'_> {
         (HeldJointError { error, overload }, summary)
     }
 
-    /// Keep one hold's error as the run's first Joint error when none
-    /// is kept yet, recording its typed overload cause beside it on the
-    /// coordinator for the terminal fold. A later hold never replaces
-    /// the first error or its cause.
-    pub(in crate::inventory) fn keep_first_joint_error(
-        first_error: &mut Option<String>,
-        coordinator: &mut InventoryCoordinator<OsProcessSource>,
-        held: HeldJointError,
-    ) {
-        if first_error.is_none() {
-            coordinator.set_joint_first_overload(held.overload);
-            *first_error = Some(held.error);
-        }
-    }
-
     /// Direct-step entrypoint for the live privileged tests, which
     /// drive the step without a driver display: the same step with a
     /// stderr disclosure sink (those drivers carry no display, so
@@ -252,7 +237,7 @@ impl ClassicDriver<'_> {
     pub(in crate::inventory) fn step_begun_joint_finish(
         seat: &mut LaneSeat,
         coordinator: &mut InventoryCoordinator<OsProcessSource>,
-        first_error: &mut Option<String>,
+        first_error: &mut FirstJointError,
     ) -> JointStepOutcome {
         let mut display = None;
         let mut warn = WarnSink {
@@ -272,7 +257,7 @@ impl ClassicDriver<'_> {
     pub(in crate::inventory) fn step_begun_joint_finish_with_warn(
         seat: &mut LaneSeat,
         coordinator: &mut InventoryCoordinator<OsProcessSource>,
-        first_error: &mut Option<String>,
+        first_error: &mut FirstJointError,
         warn: &mut WarnSink<'_>,
         winding_disclosed: Option<&mut bool>,
     ) -> JointStepOutcome {

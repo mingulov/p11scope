@@ -62,8 +62,8 @@ impl ClassicDriver<'_> {
         &mut self,
         error: Option<anyhow::Error>,
     ) -> Option<anyhow::Error> {
-        if self.suspended
-            || (self.stop_requested && matches!(self.seat.finish(), JointFinishDriver::Abandoned))
+        if self.stop.suspended()
+            || (self.stop.requested() && matches!(self.seat.finish(), JointFinishDriver::Abandoned))
         {
             let first = self.joint_first_error.take();
             error.or_else(|| {
@@ -95,7 +95,7 @@ impl ClassicDriver<'_> {
             let started = crate::clock::now();
             self.step_retained_joint_finish();
             if matches!(self.seat.finish(), JointFinishDriver::Published) && self.seat.is_taken() {
-                if self.second_signal.is_some_and(|signal| signal()) {
+                if self.stop.second_signal_fired() {
                     self.escalate_joint_finish("second stop during joint finish");
                     return;
                 }
@@ -197,16 +197,14 @@ impl ClassicDriver<'_> {
         Option<anyhow::Error>,
         Option<ZeroPassStop>,
     ) {
-        self.suspended = true;
+        self.stop.suspend();
         // Freeze the pre-arm stop boundary and probe result on entry: the
         // retained drain never called `on_stop_requested`, so without this
         // the terminal close samples the probe after the detach (native: a
         // Ctrl-C during detach relabels a deadline end) or never samples it
         // at all (scan-only: an operator stop ends `scope_end` with no
         // bound). First wins; an earlier `on_stop_requested` freeze stands.
-        if self.prearm_probe_stop.is_none() {
-            self.prearm_probe_stop = self.prearm_stop_probe.map(|probe| probe());
-        }
+        self.stop.freeze_probe();
         self.coordinator
             .freeze_prearm_stop(crate::attach::monotonic_ns());
         // The retained path skipped the stop hook: before any retained
@@ -407,7 +405,7 @@ impl ClassicDriver<'_> {
         let start = crate::clock::now();
         let mut polls = 0u64;
         while matches!(self.seat.finish(), JointFinishDriver::Polling) && self.seat.is_joint() {
-            if self.second_signal.is_some_and(|signal| signal()) {
+            if self.stop.second_signal_fired() {
                 self.escalate_joint_finish("second stop during joint finish");
                 return;
             }

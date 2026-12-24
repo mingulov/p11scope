@@ -15,50 +15,40 @@ fn drive<L: CaptureLane<PidPin>>(
     };
     let deadline = Some(Instant::now() + Duration::from_secs(120));
     let mut driver = ClassicDriver {
-        coordinator,
-        inventory_scope: Some(inventory_scope),
-        scope: scope.into(),
-        seal_scope: Scope::from(scope),
-        cgroup: None,
-        max_scan_pids: None,
-        guard: UnavailableImageGuard,
-        deadline,
-        attach_backend: crate::attach::BackendSelection::Auto,
-        display: None,
-        seat: LaneSeat::new(None),
-        scan_seal_pending: false,
-        scan_seal_settle: ScanSealSettle::default(),
-        second_signal: None,
-        lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
-        completion_source: None,
-        pending_install: None,
-        installed_promotion: None,
-        retiring: None,
-        identity: None,
-        stop_requested: false,
-        prearm_stop_probe: None,
-        prearm_probe_stop: None,
-        joint_first_error: None,
-        suspended: false,
-        #[cfg(test)]
-        terminal_seq_calls: 0,
-        #[cfg(test)]
-        reclaim_calls: Vec::new(),
-        #[cfg(test)]
-        joint_begin_calls: 0,
-        #[cfg(test)]
-        joint_step_calls: 0,
-        #[cfg(test)]
-        joint_commit_polls: 0,
-        #[cfg(test)]
-        take_promotion_work_calls: 0,
-        #[cfg(test)]
-        drive_pending_install_calls: 0,
-        #[cfg(test)]
-        service_caller_metadata_calls: 0,
-        #[cfg(test)]
-        commit_calls: 0,
-    };
+coordinator,
+inventory_scope: Some(inventory_scope),
+scope: scope.into(),
+scan_seal: ScanSeal::new(Scope::from(scope), false, ScanSealSettle::default()),
+cgroup: None,
+max_scan_pids: None,
+guard: UnavailableImageGuard,
+deadline,
+attach_backend: crate::attach::BackendSelection::Auto,
+display: None,
+seat: LaneSeat::new(None),
+stop: DriverStop::new(None, None),
+selected: SelectedLanes::new(),
+identity: None,
+joint_first_error: FirstJointError::default(),
+#[cfg(test)]
+terminal_seq_calls: 0,
+#[cfg(test)]
+reclaim_calls: Vec::new(),
+#[cfg(test)]
+joint_begin_calls: 0,
+#[cfg(test)]
+joint_step_calls: 0,
+#[cfg(test)]
+joint_commit_polls: 0,
+#[cfg(test)]
+take_promotion_work_calls: 0,
+#[cfg(test)]
+drive_pending_install_calls: 0,
+#[cfg(test)]
+service_caller_metadata_calls: 0,
+#[cfg(test)]
+commit_calls: 0,
+};
     let stop = Cell::new(false);
     let stop_now = || stop.get();
     let clock = LoopClock {
@@ -411,7 +401,7 @@ fn run_stop_offset(
             }
         }
     };
-    let first_error = driver.joint_first_error.clone();
+    let first_error = driver.joint_first_error.get().map(str::to_string);
     let lane_ref = driver.seat.lane().expect("lane");
     let latched = lane_ref.joint_finish_disposition_required();
     let latch_code = lane_ref

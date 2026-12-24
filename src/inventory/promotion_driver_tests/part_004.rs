@@ -47,7 +47,7 @@ fn settle_joint_finish_escalates_on_second_signal() {
     lane.set_scripted_finish_poll_for_test(Some(Ok(JointCommitProgress::Pending)));
     driver.seat.install(lane);
     driver.seat.set_finish(JointFinishDriver::Polling);
-    driver.second_signal = Some(&|| true);
+    driver.stop.set_second_signal(Some(&|| true));
     driver.settle_joint_finish();
     assert_eq!(
         driver.seat.finish(),
@@ -154,7 +154,7 @@ fn scan_stop_settle_escalation_publishes_held_gap() {
     lane.set_scripted_finish_begin_for_test(Some(Ok(())));
     lane.set_scripted_finish_poll_for_test(Some(Ok(JointCommitProgress::Pending)));
     driver.seat.install(lane);
-    driver.second_signal = Some(&|| true);
+    driver.stop.set_second_signal(Some(&|| true));
     let outcome = super::tests::retain_with_cause(
         &mut driver,
         crate::inventory_capture::ZeroPassCause::OperatorStop,
@@ -204,7 +204,7 @@ fn settle_joint_finish_bound_abandons_never_latching_finish() {
     );
     assert!(driver.seat.is_empty(), "the held lane leaves the driver");
     assert_eq!(
-        driver.joint_first_error.as_deref(),
+        driver.joint_first_error.get(),
         Some("joint finish settle bound reached"),
         "the bound keeps its own cause, not a second stop"
     );
@@ -256,7 +256,7 @@ fn settle_joint_finish_latch_mid_settle_abandons() {
     );
     assert!(driver.seat.is_empty(), "the held lane leaves the driver");
     assert_eq!(
-        driver.joint_first_error.as_deref(),
+        driver.joint_first_error.get(),
         Some("joint finish disposition required"),
         "the first error is kept"
     );
@@ -273,7 +273,7 @@ fn normal_first_stop_finish_refusal_returns_nonzero_without_retained_publication
         let headless = headless_display();
         let mut driver = driver_with_display(&mut coordinator, headless.display);
         if prior_winding_error {
-            driver.joint_first_error = Some("earlier promotion winding refusal".into());
+            driver.joint_first_error.pose("earlier promotion winding refusal");
         }
         if refused {
             let mut lane = joint_lane(WindDownIo::completing(), false);
@@ -288,8 +288,8 @@ fn normal_first_stop_finish_refusal_returns_nonzero_without_retained_publication
                     .into(),
             );
         }
-        driver.second_signal = Some(&|| false);
-        assert!(!driver.suspended);
+        driver.stop.set_second_signal(Some(&|| false));
+        assert!(!driver.stop.suspended());
         assert_eq!(driver.seat.finish(), JointFinishDriver::NotBegun);
         let stop_now = || true;
         let clock = super::tests::consume_clock(&stop_now);
@@ -299,7 +299,7 @@ fn normal_first_stop_finish_refusal_returns_nonzero_without_retained_publication
             outcome.retained.is_none(),
             "the actual normal stop finalized"
         );
-        assert!(!driver.suspended, "no posed retained publication");
+        assert!(!driver.stop.suspended(), "no posed retained publication");
         let (stopped, error, zero_pass) =
             driver.consume_outcome(outcome, &clock, &mut |_, _| Ok(()));
         assert!(stopped.is_none(), "no native completion was manufactured");
@@ -327,7 +327,7 @@ fn normal_first_stop_finish_refusal_returns_nonzero_without_retained_publication
         }
         if prior_winding_error {
             assert_eq!(
-                driver.joint_first_error.as_deref(),
+                driver.joint_first_error.get(),
                 Some("earlier promotion winding refusal"),
                 "a normal stop without terminal abandonment leaves the prior refusal alone"
             );
@@ -416,7 +416,7 @@ fn terminal_finish_refusal_completes_first_stop_without_second_signal_or_backsto
                 } else {
                     None
                 };
-                driver.second_signal = Some(&|| false);
+                driver.stop.set_second_signal(Some(&|| false));
                 let stop_now = || normal;
                 let clock = super::tests::consume_clock(&stop_now);
                 let mut publish = |driver: &mut ClassicDriver<'_>, point: Publish<'_>| {
@@ -430,7 +430,7 @@ fn terminal_finish_refusal_completes_first_stop_without_second_signal_or_backsto
                     Ok(())
                 };
                 let mut outcome = if normal {
-                    assert!(!driver.suspended);
+                    assert!(!driver.stop.suspended());
                     assert_eq!(driver.seat.finish(), JointFinishDriver::NotBegun);
                     run_classic_finalizing(&mut driver, None, &clock, None, &mut publish)
                 } else {
@@ -442,7 +442,7 @@ fn terminal_finish_refusal_completes_first_stop_without_second_signal_or_backsto
                 };
                 if normal {
                     assert!(outcome.retained.is_none(), "real normal first stop: {case}");
-                    assert!(!driver.suspended, "no posed retained publication: {case}");
+                    assert!(!driver.stop.suspended(), "no posed retained publication: {case}");
                 }
                 if refused && !normal {
                     let run = outcome

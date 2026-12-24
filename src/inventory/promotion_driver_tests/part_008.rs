@@ -191,14 +191,8 @@ fn joint_stop_winding_without_live_session_names_unknown_counts() {
     install_promotion_for_wind_down(&mut driver);
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
     assert_eq!(
-        driver
-            .retiring
-            .as_ref()
-            .expect("retiring")
-            .winding
-            .as_ref()
-            .expect("winding")
-            .seat.finish(),
+        driver.selected.winding()
+            .expect("winding").seat().finish(),
         JointFinishDriver::Polling,
         "the scripted begin keeps the winding lane"
     );
@@ -235,7 +229,7 @@ fn legacy_stop_during_winding_warns_nothing_new() {
     let domain = install_promotion_for_wind_down(&mut driver);
     quiesce_domain_for_retire(&mut *driver.coordinator, domain);
     let (source, _, _) = CountingSource::scripted(Some(SessionNativeCompletion::scripted(domain)));
-    driver.completion_source = Some(Box::new(source));
+    driver.set_completion_source(Box::new(source));
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
     assert_eq!(
         take_warned_for_test(),
@@ -262,7 +256,7 @@ fn joint_driver_wound_down_error_exits_retained() {
     driver.seat.install(joint_lane(io, true));
     driver.seat.set_finish(JointFinishDriver::Published);
     let (source, mint_polls, _) = CountingSource::scripted(None);
-    driver.completion_source = Some(Box::new(source));
+    driver.set_completion_source(Box::new(source));
     driver.on_tick();
     assert_eq!(
         driver.seat.finish(),
@@ -272,7 +266,7 @@ fn joint_driver_wound_down_error_exits_retained() {
     assert!(driver.seat.is_empty(), "the lane is held");
     assert_eq!(drops.get(), 0, "held means never dropped");
     assert!(
-        driver.joint_first_error.is_some(),
+        driver.joint_first_error.get().is_some(),
         "the first error is kept"
     );
     assert_eq!(mint_polls.load(Ordering::SeqCst), 0, "no mint on abandon");
@@ -311,7 +305,7 @@ fn joint_driver_commit_refusal_converts_within_one_hook() {
     io.drop_spy = Some(Rc::clone(&drops));
     driver.seat.install(joint_lane(io, false));
     driver.seat.set_commit_pending(true);
-    driver.suspended = true;
+    driver.stop.suspend();
     driver.on_tick();
     assert_eq!(driver.joint_begin_calls, 0, "a refused commit never begins");
     assert_eq!(
@@ -322,7 +316,7 @@ fn joint_driver_commit_refusal_converts_within_one_hook() {
     assert!(driver.seat.is_empty(), "the abandoned lane is held");
     assert_eq!(drops.get(), 0, "held means never dropped");
     assert!(
-        driver.joint_first_error.is_none(),
+        driver.joint_first_error.get().is_none(),
         "a converted refusal keeps no run error"
     );
     assert_eq!(
@@ -345,16 +339,11 @@ fn joint_driver_commit_refusal_converts_within_one_hook() {
         driver.seat.install(lane);
         install_promotion_for_wind_down(&mut driver);
         driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
-        let winding = driver
-            .retiring
-            .as_ref()
-            .expect("retiring")
-            .winding
-            .as_ref()
+        let winding = driver.selected.winding()
             .expect("the abandoned finish stays winding");
-        assert!(winding.joint, "A carries a promotion finish");
+        assert!(winding.joint(), "A carries a promotion finish");
         assert_eq!(
-            winding.seat.finish(),
+            winding.seat().finish(),
             JointFinishDriver::Abandoned,
             "the dispositioned wind-down abandons"
         );
@@ -368,7 +357,7 @@ fn joint_driver_commit_refusal_converts_within_one_hook() {
             "B waits behind the abandoned finish"
         );
         assert!(
-            driver.lifecycle.is_idle(),
+            driver.selected.is_idle(),
             "B prepares nothing behind the abandoned finish"
         );
     }
@@ -469,14 +458,8 @@ fn winding_transfer_keeps_promotion_finish_disarmed_and_resets_joint_finish() {
         "the transfer resets the driver finish"
     );
     assert_eq!(
-        driver
-            .retiring
-            .as_ref()
-            .expect("retiring")
-            .winding
-            .as_ref()
-            .expect("winding")
-            .seat.finish(),
+        driver.selected.winding()
+            .expect("winding").seat().finish(),
         JointFinishDriver::Polling,
         "the winding keeps the in-flight state"
     );
@@ -550,7 +533,7 @@ fn joint_final_finish_tick_runs_only_driver() {
         "no hook took promotion work"
     );
     assert!(
-        driver.lifecycle.is_idle(),
+        driver.selected.is_idle(),
         "no hook ran the promotion service"
     );
     assert_eq!(lane_ticks.get(), 0, "no hook ticked the lane");
@@ -575,7 +558,7 @@ fn joint_winding_empty_mint_then_mint_retries_and_retires() {
     let domain = install_promotion_for_wind_down(&mut driver);
     quiesce_domain_for_retire(&mut *driver.coordinator, domain);
     let (source, _, _) = CountingSource::scripted(None);
-    driver.completion_source = Some(Box::new(source));
+    driver.set_completion_source(Box::new(source));
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
     assert!(
         driver.coordinator.promotion_finish(),
@@ -583,15 +566,8 @@ fn joint_winding_empty_mint_then_mint_retries_and_retires() {
     );
     // The seal drains before the first retire poll, as in
     // production (a finished lane retains no frame past the take).
-    driver
-        .retiring
-        .as_mut()
-        .expect("retiring")
-        .winding
-        .as_mut()
-        .expect("winding")
-        .seat
-        .lane_mut()
+    driver.selected.winding_mut()
+        .expect("winding").seat_mut().lane_mut()
         .expect("lane")
         .set_test_joint_frame(false);
     driver.on_tick();
@@ -601,14 +577,8 @@ fn joint_winding_empty_mint_then_mint_retries_and_retires() {
         "an empty mint holds A without abandoning it"
     );
     assert_eq!(
-        driver
-            .retiring
-            .as_ref()
-            .expect("retiring")
-            .winding
-            .as_ref()
-            .expect("winding")
-            .seat.finish(),
+        driver.selected.winding()
+            .expect("winding").seat().finish(),
         JointFinishDriver::Published,
         "the held retry never abandons"
     );
@@ -622,7 +592,7 @@ fn joint_winding_empty_mint_then_mint_retries_and_retires() {
     );
     let (source, mint_polls, _) =
         CountingSource::scripted(Some(SessionNativeCompletion::scripted(domain)));
-    driver.completion_source = Some(Box::new(source));
+    driver.set_completion_source(Box::new(source));
     driver.on_tick();
     assert_eq!(driver.retiring_domain(), None, "the retry mint retires A");
     assert!(
@@ -653,31 +623,19 @@ fn promotion_join_and_retire_retains_the_decoder_total_for_the_tail() {
     let domain = install_promotion_for_wind_down(&mut driver);
     quiesce_domain_for_retire(&mut *driver.coordinator, domain);
     let (source, _, _) = CountingSource::scripted(None);
-    driver.completion_source = Some(Box::new(source));
+    driver.set_completion_source(Box::new(source));
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
     // The seal drains before the first retire poll, as in
     // production (a finished lane retains no frame past the take).
-    driver
-        .retiring
-        .as_mut()
-        .expect("retiring")
-        .winding
-        .as_mut()
-        .expect("winding")
-        .seat
-        .lane_mut()
+    driver.selected.winding_mut()
+        .expect("winding").seat_mut().lane_mut()
         .expect("lane")
         .set_test_joint_frame(false);
     driver.on_tick();
     assert!(
-        driver
-            .retiring
-            .as_ref()
-            .expect("retiring")
-            .winding
-            .as_ref()
+        driver.selected.winding()
             .expect("winding")
-            .joined,
+            .joined(),
         "the first tick joins the promotion lane"
     );
     assert_eq!(
@@ -686,7 +644,7 @@ fn promotion_join_and_retire_retains_the_decoder_total_for_the_tail() {
         "the join retains the posed healthy zero"
     );
     let (source, _, _) = CountingSource::scripted(Some(SessionNativeCompletion::scripted(domain)));
-    driver.completion_source = Some(Box::new(source));
+    driver.set_completion_source(Box::new(source));
     driver.on_tick();
     assert_eq!(driver.retiring_domain(), None, "the retry mint retires A");
     assert_eq!(
@@ -715,21 +673,16 @@ fn promotion_not_ready_join_keeps_the_old_decoder_total() {
     let domain = install_promotion_for_wind_down(&mut driver);
     quiesce_domain_for_retire(&mut *driver.coordinator, domain);
     let (source, polls, _) = CountingSource::scripted(None);
-    driver.completion_source = Some(Box::new(source));
+    driver.set_completion_source(Box::new(source));
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
     // The frame stays set: the first tick reaches the take but
     // the framed lane reports not-ready, so no join arms.
     driver.on_tick();
     {
-        let winding = driver
-            .retiring
-            .as_ref()
-            .expect("retiring")
-            .winding
-            .as_ref()
+        let winding = driver.selected.winding()
             .expect("winding");
-        assert!(!winding.joined, "the not-ready take arms no join");
-        let lane = winding.seat.lane().expect("the lane stays held");
+        assert!(!winding.joined(), "the not-ready take arms no join");
+        let lane = winding.seat().lane().expect("the lane stays held");
         assert!(lane.is_finished(), "the lane stays finished");
         assert!(lane.has_joint_frame(), "the frame still holds the take");
         assert_eq!(
@@ -748,30 +701,18 @@ fn promotion_not_ready_join_keeps_the_old_decoder_total() {
         Some(7),
         "the not-ready join keeps the older snapshot"
     );
-    driver
-        .retiring
-        .as_mut()
-        .expect("retiring")
-        .winding
-        .as_mut()
-        .expect("winding")
-        .seat
-        .lane_mut()
+    driver.selected.winding_mut()
+        .expect("winding").seat_mut().lane_mut()
         .expect("lane")
         .set_test_joint_frame(false);
     driver.on_tick();
     {
-        let winding = driver
-            .retiring
-            .as_ref()
-            .expect("retiring")
-            .winding
-            .as_ref()
+        let winding = driver.selected.winding()
             .expect("winding");
-        assert!(winding.joined, "the retry transfers the session");
+        assert!(winding.joined(), "the retry transfers the session");
         assert_eq!(
             winding
-                .seat
+                .seat()
                 .lane()
                 .expect("the joined shell stays")
                 .joint_decoder_malformed(),
@@ -808,29 +749,17 @@ fn dropped_joined_winding_lane_keeps_the_decoder_total_for_the_tail() {
         let domain = install_promotion_for_wind_down(&mut driver);
         quiesce_domain_for_retire(&mut *driver.coordinator, domain);
         let (source, _, _) = CountingSource::scripted(None);
-        driver.completion_source = Some(Box::new(source));
+        driver.set_completion_source(Box::new(source));
         driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
-        driver
-            .retiring
-            .as_mut()
-            .expect("retiring")
-            .winding
-            .as_mut()
-            .expect("winding")
-            .seat
-            .lane_mut()
+        driver.selected.winding_mut()
+            .expect("winding").seat_mut().lane_mut()
             .expect("lane")
             .set_test_joint_frame(false);
         driver.on_tick();
         assert!(
-            driver
-                .retiring
-                .as_ref()
-                .expect("retiring")
-                .winding
-                .as_ref()
+            driver.selected.winding()
                 .expect("winding")
-                .joined,
+                .joined(),
             "the tick joins but the empty mint holds retirement"
         );
         assert_eq!(

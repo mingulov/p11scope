@@ -63,50 +63,40 @@ pub(crate) fn driver_with_display<'a>(
     display: Display,
 ) -> ClassicDriver<'a> {
     ClassicDriver {
-        coordinator,
-        inventory_scope: None,
-        scope: InventoryRunScope::Pid(std::process::id()),
-        seal_scope: Scope::Pid(std::process::id()),
-        cgroup: None,
-        max_scan_pids: None,
-        guard: UnavailableImageGuard,
-        deadline: None,
-        attach_backend: crate::attach::BackendSelection::Auto,
-        identity: None,
-        display: Some(display),
-        seat: LaneSeat::new(None),
-        scan_seal_pending: false,
-        scan_seal_settle: ScanSealSettle::default(),
-        second_signal: None,
-        lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
-        completion_source: None,
-        pending_install: None,
-        installed_promotion: None,
-        retiring: None,
-        stop_requested: false,
-        prearm_stop_probe: None,
-        prearm_probe_stop: None,
-        joint_first_error: None,
-        suspended: false,
-        #[cfg(test)]
-        terminal_seq_calls: 0,
-        #[cfg(test)]
-        reclaim_calls: Vec::new(),
-        #[cfg(test)]
-        joint_begin_calls: 0,
-        #[cfg(test)]
-        joint_step_calls: 0,
-        #[cfg(test)]
-        joint_commit_polls: 0,
-        #[cfg(test)]
-        take_promotion_work_calls: 0,
-        #[cfg(test)]
-        drive_pending_install_calls: 0,
-        #[cfg(test)]
-        service_caller_metadata_calls: 0,
-        #[cfg(test)]
-        commit_calls: 0,
-    }
+coordinator,
+inventory_scope: None,
+scope: InventoryRunScope::Pid(std::process::id()),
+scan_seal: ScanSeal::new(Scope::Pid(std::process::id()), false, ScanSealSettle::default()),
+cgroup: None,
+max_scan_pids: None,
+guard: UnavailableImageGuard,
+deadline: None,
+attach_backend: crate::attach::BackendSelection::Auto,
+identity: None,
+display: Some(display),
+seat: LaneSeat::new(None),
+stop: DriverStop::new(None, None),
+selected: SelectedLanes::new(),
+joint_first_error: FirstJointError::default(),
+#[cfg(test)]
+terminal_seq_calls: 0,
+#[cfg(test)]
+reclaim_calls: Vec::new(),
+#[cfg(test)]
+joint_begin_calls: 0,
+#[cfg(test)]
+joint_step_calls: 0,
+#[cfg(test)]
+joint_commit_polls: 0,
+#[cfg(test)]
+take_promotion_work_calls: 0,
+#[cfg(test)]
+drive_pending_install_calls: 0,
+#[cfg(test)]
+service_caller_metadata_calls: 0,
+#[cfg(test)]
+commit_calls: 0,
+}
 }
 
 pub(crate) fn queue_request(display: &mut Display) {
@@ -540,7 +530,7 @@ fn install_promotion_for_wind_down(
         "cancel parks the control in Stopping"
     );
     let domain = driver.seat.lane().expect("lane").domain();
-    driver.installed_promotion = Some(InstalledPromotion {
+    driver.selected.pose_installed(InstalledPromotion {
         capture: CaptureId::new(11),
         request: taken.id(),
         pair: crate::inventory_promotion::PromotionPair::new(3, 5),
@@ -565,7 +555,7 @@ fn tick_until_idle(driver: &mut ClassicDriver<'_>) {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         driver.on_tick();
-        if driver.lifecycle.is_idle() {
+        if driver.selected.is_idle() {
             return;
         }
         assert!(

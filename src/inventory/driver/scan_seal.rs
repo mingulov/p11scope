@@ -4,6 +4,62 @@
 
 use super::*;
 
+/// The deferred scan-seal lane start (DEMO-4): whether it is still owed,
+/// what it has seen of the providers, and the scope it starts over.
+pub(in crate::inventory) struct ScanSeal {
+    /// With `--key-operations` and no manifest no subset exists before the
+    /// first discovery pass, so the lane start retries after
+    /// engine-changing passes until a scan-derived subset mints (then this
+    /// clears). Never set when a manifest was given.
+    pending: bool,
+    /// The run's attach scope: `Scope::from(scope)` for PID and system
+    /// runs, the run's `Scope::Cgroup` for cgroup runs (which
+    /// `InventoryRunScope` cannot carry), so the lane's BPF membership
+    /// gate matches the run.
+    scope: Scope,
+    /// The settle, per provider (see [`ScanSealSettle`]).
+    settle: ScanSealSettle,
+}
+
+impl ScanSeal {
+    pub(in crate::inventory) fn new(scope: Scope, pending: bool, settle: ScanSealSettle) -> Self {
+        Self {
+            pending,
+            scope,
+            settle,
+        }
+    }
+
+    pub(in crate::inventory) fn scope(&self) -> &Scope {
+        &self.scope
+    }
+
+    #[cfg(test)]
+    pub(in crate::inventory) fn set_scope(&mut self, scope: Scope) {
+        self.scope = scope;
+    }
+
+    #[cfg(test)]
+    pub(in crate::inventory) fn pending(&self) -> bool {
+        self.pending
+    }
+
+    #[cfg(test)]
+    pub(in crate::inventory) fn set_pending(&mut self, pending: bool) {
+        self.pending = pending;
+    }
+
+    #[cfg(test)]
+    pub(in crate::inventory) fn settle(&self) -> &ScanSealSettle {
+        &self.settle
+    }
+
+    #[cfg(test)]
+    pub(in crate::inventory) fn settle_mut(&mut self) -> &mut ScanSealSettle {
+        &mut self.settle
+    }
+}
+
 impl ClassicDriver<'_> {
     /// D5 (§5): bind the seated lane's Joint machine before its first
     /// tick. Each lane reaches this exactly once: the run's lane at
@@ -27,7 +83,7 @@ impl ClassicDriver<'_> {
             self.disclose_post_seat_scan_seal_pending();
             return;
         }
-        if self.seat.is_empty() && self.scan_seal_pending {
+        if self.seat.is_empty() && self.scan_seal.pending {
             // Settle first: a pre-existing provider lets the first
             // mint succeed while the application's provider is still
             // arriving, and seating at once would exclude it forever.
@@ -39,8 +95,8 @@ impl ClassicDriver<'_> {
             // must still forbid the start below. The cgroup run
             // control is live (a shared latch), so the startup
             // rechecks it at every new-start boundary.
-            if self.stop_requested
-                || self.suspended
+            if self.stop.requested()
+                || self.stop.suspended()
                 || self
                     .cgroup
                     .as_ref()
@@ -84,17 +140,17 @@ impl ClassicDriver<'_> {
                 // startup seats and clears the pending flag.
                 if !lane.startup_failed() {
                     let live = lane.is_live();
-                    self.scan_seal_settle.seated = match (live, lane.key_tracking_linked()) {
+                    self.scan_seal.settle.seated = match (live, lane.key_tracking_linked()) {
                         (false, _) => SeatedLane::Inert,
                         (true, false) => SeatedLane::Ordinary,
                         (true, true) => SeatedLane::KeyTracking,
                     };
                     self.seat.install(lane);
-                    self.scan_seal_pending = false;
+                    self.scan_seal.pending = false;
                     self.disclose_scan_seal_settle();
                     if self.scan_seal_pending_applies() {
                         self.disclose_scan_seal_changed_before_start(&missing);
-                        let present = self.scan_seal_settle.last.clone().unwrap_or_default();
+                        let present = self.scan_seal.settle.last.clone().unwrap_or_default();
                         self.disclose_scan_seal_pending(&present);
                     }
                     if live {
@@ -122,7 +178,7 @@ impl ClassicDriver<'_> {
     /// A pass without a new scan holds without counting.
     pub(in crate::inventory) fn settle_scan_seal(&mut self) -> Option<ScanSealAdmission> {
         if let Some(took) = self.coordinator.since_first_scan_began() {
-            self.scan_seal_settle.time_first_scan(took);
+            self.scan_seal.settle.time_first_scan(took);
         }
         // A pass without a new scan holds: it neither counts nor
         // breaks a streak, and never starts over an older scan.
@@ -130,10 +186,11 @@ impl ClassicDriver<'_> {
             return None;
         };
         if let Some(paths) = &peek {
-            self.scan_seal_settle.note_paths(paths);
+            self.scan_seal.settle.note_paths(paths);
         }
         match self
-            .scan_seal_settle
+            .scan_seal
+            .settle
             .observe(peek.map(|paths| paths.into_keys().collect()))
         {
             SettleStep::Start(admission) => Some(admission),
@@ -152,7 +209,7 @@ impl ClassicDriver<'_> {
     /// when it is open. Past [`SCAN_SEAL_REFUSED_LINES_MAX`] distinct
     /// lines, one notice replaces the rest (bounded state).
     pub(in crate::inventory) fn warn_start_refused_once(&mut self, line: String) {
-        let settle = &mut self.scan_seal_settle;
+        let settle = &mut self.scan_seal.settle;
         if settle.refused_lines.contains(&line) {
             return;
         }
@@ -178,8 +235,8 @@ impl ClassicDriver<'_> {
         &mut self,
         present: &BTreeSet<ScanSealProvider>,
     ) -> bool {
-        let pending = self.scan_seal_settle.take_pending(present);
-        let lane = self.scan_seal_settle.seated;
+        let pending = self.scan_seal.settle.take_pending(present);
+        let lane = self.scan_seal.settle.seated;
         for path in &pending {
             self.coordinator
                 .note_scope_gap(lane.pending_subject().into(), lane.pending_reason(path));
@@ -194,8 +251,8 @@ impl ClassicDriver<'_> {
     /// names them in its own wording ("semantic lane pending").
     pub(in crate::inventory) fn scan_seal_pending_applies(&self) -> bool {
         self.seat.is_taken()
-            && self.scan_seal_settle.admitted.is_some()
-            && self.scan_seal_settle.seated != SeatedLane::Inert
+            && self.scan_seal.settle.admitted.is_some()
+            && self.scan_seal.settle.seated != SeatedLane::Inert
     }
 
     /// Name each admitted provider the start mint did not find, so the
@@ -209,13 +266,14 @@ impl ClassicDriver<'_> {
         for key in missing {
             let id = ScanSealProvider::Content(key.clone());
             let path = self
-                .scan_seal_settle
+                .scan_seal
+                .settle
                 .paths
                 .get(&id)
                 .cloned()
                 .unwrap_or_default();
-            self.scan_seal_settle.pending_noted.insert(id);
-            let lane = self.scan_seal_settle.seated;
+            self.scan_seal.settle.pending_noted.insert(id);
+            let lane = self.scan_seal.settle.seated;
             self.coordinator
                 .note_scope_gap(lane.pending_subject().into(), lane.changed_reason(&path));
         }
@@ -232,7 +290,7 @@ impl ClassicDriver<'_> {
             return false;
         };
         let present: BTreeSet<ScanSealProvider> = paths.keys().cloned().collect();
-        self.scan_seal_settle.note_paths(&paths);
+        self.scan_seal.settle.note_paths(&paths);
         self.disclose_scan_seal_pending(&present)
     }
 
@@ -240,9 +298,9 @@ impl ClassicDriver<'_> {
     /// aggregate count of sightings past the named cap.
     pub(in crate::inventory) fn disclose_terminal_scan_seal_pending(&mut self) -> bool {
         let named = self.disclose_post_seat_scan_seal_pending();
-        let unnamed = self.scan_seal_settle.take_pending_unnamed();
+        let unnamed = self.scan_seal.settle.take_pending_unnamed();
         if unnamed > 0 {
-            let lane = self.scan_seal_settle.seated;
+            let lane = self.scan_seal.settle.seated;
             self.coordinator
                 .note_scope_gap(lane.pending_subject().into(), lane.unnamed_reason(unnamed));
         }
@@ -259,7 +317,7 @@ impl ClassicDriver<'_> {
     /// seal seated, was never armed, or already disclosed its own
     /// refusal remedy.
     pub(in crate::inventory) fn disclose_unseated_scan_seal(&mut self) -> bool {
-        if !self.scan_seal_pending || self.seat.is_taken() {
+        if !self.scan_seal.pending || self.seat.is_taken() {
             return false;
         }
         if self
@@ -276,8 +334,8 @@ impl ClassicDriver<'_> {
         // whole run (too few passes, or a set that never held still).
         // Every scope attempts the seal now, so `--cgroup` reads this
         // arm (or the empty-discovery one) like the rest.
-        let reason = if self.scan_seal_settle.peeked() {
-            unseated_scan_seal_reason(passes, self.scan_seal_settle.longest())
+        let reason = if self.scan_seal.settle.peeked() {
+            unseated_scan_seal_reason(passes, self.scan_seal.settle.longest())
         // No peek ever succeeded: every mint was silent, so no table
         // was discovered to seat (or no pass ran at all).
         } else {
@@ -292,21 +350,21 @@ impl ClassicDriver<'_> {
         // Disclosed: no later terminal hook notes it again (the staged
         // gap is invisible to the published-gap check above until the
         // final commit publishes it).
-        self.scan_seal_pending = false;
+        self.scan_seal.pending = false;
         true
     }
 
     /// Name a settle that outlasted a set change: confirming an
     /// unchanged set is not news.
     pub(in crate::inventory) fn disclose_scan_seal_settle(&mut self) {
-        if !self.scan_seal_settle.changed {
+        if !self.scan_seal.settle.changed {
             return;
         }
         self.coordinator.note_scope_gap(
             "scan seal settled".into(),
             format!(
                 "the scan seal waited {} passes for the provider set to settle",
-                self.scan_seal_settle.waited
+                self.scan_seal.settle.waited
             ),
         );
     }

@@ -28,11 +28,11 @@ impl<'a> ObservedDriver<'a> {
         let seal_scope = coordinator.engine_scope_for_test();
         Self {
             inner: ClassicDriver {
-                coordinator,
-                inventory_scope: None,
-                scope: InventoryRunScope::Cgroup,
-                seal_scope,
-                cgroup: Some(CgroupDriverState {
+coordinator,
+inventory_scope: None,
+scope: InventoryRunScope::Cgroup,
+scan_seal: ScanSeal::new(seal_scope, false, super::ScanSealSettle::default()),
+cgroup: Some(CgroupDriverState {
                     observer: None,
                     continuation: Some(CgroupWalkState::default()),
                     limits: CgroupWalkLimits::default(),
@@ -41,45 +41,35 @@ impl<'a> ObservedDriver<'a> {
                     last_outcome: None,
                     resume: SnapshotResumeLedger::default(),
                 }),
-                max_scan_pids: None,
-                guard: UnavailableImageGuard,
-                deadline: None,
-                attach_backend: crate::attach::BackendSelection::Auto,
-                display: None,
-                seat: LaneSeat::new(None),
-                scan_seal_pending: false,
-                scan_seal_settle: super::ScanSealSettle::default(),
-                second_signal: None,
-                lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
-                completion_source: None,
-                pending_install: None,
-                installed_promotion: None,
-                retiring: None,
-                identity: None,
-                stop_requested: false,
-                prearm_stop_probe: None,
-                prearm_probe_stop: None,
-                joint_first_error: None,
-                suspended: false,
-                #[cfg(test)]
-                terminal_seq_calls: 0,
-                #[cfg(test)]
-                reclaim_calls: Vec::new(),
-                #[cfg(test)]
-                joint_begin_calls: 0,
-                #[cfg(test)]
-                joint_step_calls: 0,
-                #[cfg(test)]
-                joint_commit_polls: 0,
-                #[cfg(test)]
-                take_promotion_work_calls: 0,
-                #[cfg(test)]
-                drive_pending_install_calls: 0,
-                #[cfg(test)]
-                service_caller_metadata_calls: 0,
-                #[cfg(test)]
-                commit_calls: 0,
-            },
+max_scan_pids: None,
+guard: UnavailableImageGuard,
+deadline: None,
+attach_backend: crate::attach::BackendSelection::Auto,
+display: None,
+seat: LaneSeat::new(None),
+stop: DriverStop::new(None, None),
+selected: SelectedLanes::new(),
+identity: None,
+joint_first_error: FirstJointError::default(),
+#[cfg(test)]
+terminal_seq_calls: 0,
+#[cfg(test)]
+reclaim_calls: Vec::new(),
+#[cfg(test)]
+joint_begin_calls: 0,
+#[cfg(test)]
+joint_step_calls: 0,
+#[cfg(test)]
+joint_commit_polls: 0,
+#[cfg(test)]
+take_promotion_work_calls: 0,
+#[cfg(test)]
+drive_pending_install_calls: 0,
+#[cfg(test)]
+service_caller_metadata_calls: 0,
+#[cfg(test)]
+commit_calls: 0,
+},
             wrapper: None,
             tick: None,
             collections: Arc::new(AtomicUsize::new(0)),

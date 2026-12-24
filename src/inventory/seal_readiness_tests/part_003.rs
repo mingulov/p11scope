@@ -18,12 +18,12 @@ fn cgroup_finish_pass_attempts_seal_and_seats_over_stable_set() {
     driver.scope = InventoryRunScope::Cgroup;
     driver.cgroup = Some(CgroupDriverState::new(None, None).expect("cgroup driver state builds"));
     let root = tempfile::tempdir().expect("cgroup root");
-    driver.seal_scope = Scope::Cgroup {
+    driver.scan_seal.set_scope(Scope::Cgroup {
         id: 7,
         path: root.path().to_path_buf(),
         dir: std::sync::Arc::new(std::fs::File::open(root.path()).expect("cgroup dir")),
-    };
-    driver.scan_seal_pending = true;
+    });
+    driver.scan_seal.set_pending(true);
     let one: BTreeSet<PinnedObjectId> = BTreeSet::from([PinnedObjectId(0)]);
     let peeks = vec![Some(one); super::SCAN_SEAL_STABLE_PEEKS as usize];
     let attempts = peeks.len();
@@ -51,7 +51,7 @@ fn cgroup_finish_pass_attempts_seal_and_seats_over_stable_set() {
                 );
                 driver.finish_pass(&mut report).expect("finish consumes");
                 assert!(driver.seat.is_empty(), "attempt {n} still settles");
-                assert!(driver.scan_seal_pending, "attempt {n} keeps pending");
+                assert!(driver.scan_seal.pending(), "attempt {n} keeps pending");
             }
             driver.coordinator.pose_cgroup_completion_for_test(
                 crate::inspect_system::inventory_cgroup::ScopedCollectionOutcome::Complete,
@@ -64,7 +64,7 @@ fn cgroup_finish_pass_attempts_seal_and_seats_over_stable_set() {
         driver.seat.lane().is_some_and(|lane| lane.is_live()),
         "the stable cgroup set seats"
     );
-    assert!(!driver.scan_seal_pending, "a seated lane clears the flag");
+    assert!(!driver.scan_seal.pending(), "a seated lane clears the flag");
     assert_eq!(
         take_sealed_for_test(),
         vec![SEAL_LINE_KEY_OPERATIONS.to_string()],
@@ -91,7 +91,7 @@ fn legacy_finish_pass_attempts_no_seal() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scan_seal_pending = true;
+    driver.scan_seal.set_pending(true);
     let mut report = PassReport {
         pass: 0,
         scanned: 0,
@@ -114,7 +114,7 @@ fn legacy_finish_pass_attempts_no_seal() {
     );
     assert!(untouched, "legacy finish_pass mints and starts nothing");
     assert!(driver.seat.is_empty());
-    assert!(driver.scan_seal_pending, "legacy finish keeps pending");
+    assert!(driver.scan_seal.pending(), "legacy finish keeps pending");
 }
 
 /// Stop-boundary twin: a cancelled cgroup completion with a
@@ -140,12 +140,12 @@ fn cgroup_finish_pass_operator_stop_must_not_start_new_seal() {
             .expect("cgroup driver state builds"),
     );
     let root = tempfile::tempdir().expect("cgroup root");
-    driver.seal_scope = Scope::Cgroup {
+    driver.scan_seal.set_scope(Scope::Cgroup {
         id: 7,
         path: root.path().to_path_buf(),
         dir: std::sync::Arc::new(std::fs::File::open(root.path()).expect("cgroup dir")),
-    };
-    driver.scan_seal_pending = true;
+    });
+    driver.scan_seal.set_pending(true);
     let one: BTreeSet<PinnedObjectId> = BTreeSet::from([PinnedObjectId(0)]);
     let peeks = vec![Some(one); super::SCAN_SEAL_STABLE_PEEKS as usize];
     let attempts = peeks.len();
@@ -190,7 +190,7 @@ fn cgroup_finish_pass_operator_stop_must_not_start_new_seal() {
         "a stopped cgroup must not start a new lane"
     );
     assert!(
-        driver.scan_seal_pending,
+        driver.scan_seal.pending(),
         "the unattempted seal stays pending for the terminal disclosure"
     );
     assert!(
@@ -234,17 +234,17 @@ fn cgroup_finish_pass_stopped_completed_must_not_start_new_seal() {
                 Some(CgroupDriverState::new(None, None).expect("cgroup driver state builds"));
         }
         let root = tempfile::tempdir().expect("cgroup root");
-        driver.seal_scope = Scope::Cgroup {
+        driver.scan_seal.set_scope(Scope::Cgroup {
             id: 7,
             path: root.path().to_path_buf(),
             dir: std::sync::Arc::new(std::fs::File::open(root.path()).expect("cgroup dir")),
-        };
-        driver.scan_seal_pending = true;
+        });
+        driver.scan_seal.set_pending(true);
         if variant == "suspended" {
             driver.on_publication_suspended();
         }
         if variant == "stop_requested" {
-            driver.stop_requested = true;
+            driver.stop.request();
         }
         let one: BTreeSet<PinnedObjectId> = BTreeSet::from([PinnedObjectId(0)]);
         let peeks = vec![Some(one); super::SCAN_SEAL_STABLE_PEEKS as usize];
@@ -279,7 +279,7 @@ fn cgroup_finish_pass_stopped_completed_must_not_start_new_seal() {
             "{variant}: a stopped cgroup must not start a new lane"
         );
         assert!(
-            driver.scan_seal_pending,
+            driver.scan_seal.pending(),
             "{variant}: the unattempted seal stays pending for the terminal disclosure"
         );
         assert!(
@@ -321,12 +321,12 @@ fn review_stop_during_settle_must_not_start() {
             .expect("cgroup driver state builds"),
     );
     let root = tempfile::tempdir().expect("cgroup root");
-    driver.seal_scope = Scope::Cgroup {
+    driver.scan_seal.set_scope(Scope::Cgroup {
         id: 7,
         path: root.path().to_path_buf(),
         dir: std::sync::Arc::new(std::fs::File::open(root.path()).expect("cgroup dir")),
-    };
-    driver.scan_seal_pending = true;
+    });
+    driver.scan_seal.set_pending(true);
     let one: BTreeSet<PinnedObjectId> = BTreeSet::from([PinnedObjectId(0)]);
     let peeks = vec![Some(one); super::SCAN_SEAL_STABLE_PEEKS as usize];
     let attempts = peeks.len();
@@ -398,7 +398,7 @@ fn review_stop_during_settle_must_not_start() {
         "a stop during settle seats no lane"
     );
     assert!(
-        driver.scan_seal_pending,
+        driver.scan_seal.pending(),
         "the unattempted seal stays pending for the terminal disclosure"
     );
     assert!(
@@ -450,12 +450,12 @@ fn review_deadline_during_settle_must_not_start() {
         resume: SnapshotResumeLedger::default(),
     });
     let root = tempfile::tempdir().expect("cgroup root");
-    driver.seal_scope = Scope::Cgroup {
+    driver.scan_seal.set_scope(Scope::Cgroup {
         id: 7,
         path: root.path().to_path_buf(),
         dir: std::sync::Arc::new(std::fs::File::open(root.path()).expect("cgroup dir")),
-    };
-    driver.scan_seal_pending = true;
+    });
+    driver.scan_seal.set_pending(true);
     let one: BTreeSet<PinnedObjectId> = BTreeSet::from([PinnedObjectId(0)]);
     let peeks = vec![Some(one); super::SCAN_SEAL_STABLE_PEEKS as usize];
     let attempts = peeks.len();
@@ -518,7 +518,7 @@ fn review_deadline_during_settle_must_not_start() {
         "a deadline during settle seats no lane"
     );
     assert!(
-        driver.scan_seal_pending,
+        driver.scan_seal.pending(),
         "the unattempted seal stays pending for the terminal disclosure"
     );
     assert!(
@@ -555,12 +555,12 @@ fn review_stop_during_journal_start_must_not_retry() {
             .expect("cgroup driver state builds"),
     );
     let root = tempfile::tempdir().expect("cgroup root");
-    driver.seal_scope = Scope::Cgroup {
+    driver.scan_seal.set_scope(Scope::Cgroup {
         id: 7,
         path: root.path().to_path_buf(),
         dir: std::sync::Arc::new(std::fs::File::open(root.path()).expect("cgroup dir")),
-    };
-    driver.scan_seal_pending = true;
+    });
+    driver.scan_seal.set_pending(true);
     let one: BTreeSet<PinnedObjectId> = BTreeSet::from([PinnedObjectId(0)]);
     let peeks = vec![Some(one); super::SCAN_SEAL_STABLE_PEEKS as usize];
     let attempts = peeks.len();
@@ -631,7 +631,7 @@ fn review_stop_during_journal_start_must_not_retry() {
         "a refused journal start seats no lane"
     );
     assert!(
-        driver.scan_seal_pending,
+        driver.scan_seal.pending(),
         "the unseated seal stays pending for the terminal disclosure"
     );
     assert!(
@@ -656,9 +656,9 @@ fn unseated_scan_seal_cgroup_attempts_like_system() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scan_seal_pending = true;
+    driver.scan_seal.set_pending(true);
     driver.scope = InventoryRunScope::Cgroup;
-    driver.scan_seal_settle = super::ScanSealSettle::primed(BTreeSet::from([PinnedObjectId(0)]), 1);
+    *driver.scan_seal.settle_mut() = super::ScanSealSettle::primed(BTreeSet::from([PinnedObjectId(0)]), 1);
     let passes = driver.coordinator.passes();
     assert!(
         driver.disclose_unseated_scan_seal(),
@@ -680,7 +680,7 @@ fn seated_scan_seal_discloses_nothing() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scan_seal_pending = true;
+    driver.scan_seal.set_pending(true);
     let scope = InspectScope::Pid(std::process::id());
     let one: BTreeSet<PinnedObjectId> = BTreeSet::from([PinnedObjectId(0)]);
     let peeks = vec![Some(one); super::SCAN_SEAL_STABLE_PEEKS as usize];
@@ -718,7 +718,7 @@ fn refused_scan_seal_keeps_its_own_gap() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scan_seal_pending = true;
+    driver.scan_seal.set_pending(true);
     driver.coordinator.note_scope_gap(
         "key operations unavailable".into(),
         "subset refused (incomplete_provider); rerun with --manifest <manifest.json>".into(),

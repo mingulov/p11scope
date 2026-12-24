@@ -202,9 +202,9 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
     let mut driver =
         super::promotion_driver_tests::driver_with_display(&mut coordinator, held_display.display);
     driver.seat.install(lane_a);
-    driver.completion_source = Some(Box::new(crate::attach::NativeCompletionMinter::new()));
+    driver.set_completion_source(Box::new(crate::attach::NativeCompletionMinter::new()));
     let module_a = module_of(driver.coordinator, "soft-copy.so")?;
-    driver.installed_promotion = Some(InstalledPromotion {
+    driver.selected.pose_installed(InstalledPromotion {
         capture: CaptureId::new(41),
         request: RequestId::new(7),
         pair: PromotionPair::new(caller_a.0, module_a.0),
@@ -229,14 +229,11 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
     // its domain with the promotion flag armed.
     driver.wind_down_installed_promotion(PromotionEnd::LaneClosed);
     ensure!(
-        driver.installed_promotion.is_none(),
+        driver.selected.installed_promotion().is_none(),
         "the wind-down consumes the install"
     );
     ensure!(
-        driver
-            .retiring
-            .as_ref()
-            .is_some_and(|retiring| retiring.winding.is_some()),
+        driver.selected.winding().is_some(),
         "A's whole lane winds in its retiring domain"
     );
     ensure!(
@@ -248,11 +245,8 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
         "the wind-down discloses its end"
     );
     ensure!(
-        driver
-            .retiring
-            .as_ref()
-            .and_then(|retiring| retiring.winding.as_ref())
-            .is_some_and(|winding| winding.seat.finish() == JointFinishDriver::Polling),
+        driver.selected.winding()
+            .is_some_and(|winding| winding.seat().finish() == JointFinishDriver::Polling),
         "A's promotion finish begins polling"
     );
 
@@ -263,13 +257,10 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
         driver.take_promotion_work_calls == 1,
         "the held take runs once"
     );
-    ensure!(driver.lifecycle.is_idle(), "no preparation starts for B");
-    ensure!(driver.pending_install.is_none(), "no install pends for B");
+    ensure!(driver.selected.is_idle(), "no preparation starts for B");
+    ensure!(!driver.selected.has_pending_install(), "no install pends for B");
     ensure!(
-        driver
-            .retiring
-            .as_ref()
-            .is_some_and(|retiring| retiring.winding.is_some()),
+        driver.selected.winding().is_some(),
         "A still winds"
     );
     ensure!(
@@ -299,7 +290,7 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
         );
         std::thread::sleep(Duration::from_millis(10));
     }
-    ensure!(driver.retiring.is_none(), "A's domain retires");
+    ensure!(driver.selected.retiring_domain().is_none(), "A's domain retires");
     ensure!(
         !driver.coordinator.promotion_finish(),
         "the promotion flag clears on retire"
@@ -344,7 +335,7 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
         "the rebound live-pair view refuses through the bounded path"
     );
     ensure!(
-        driver.lifecycle.is_idle(),
+        driver.selected.is_idle(),
         "no worker starts from a rebound live-pair view"
     );
     eprintln!("JOINT_R16 r16c-take b_taken=ok");

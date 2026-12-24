@@ -367,7 +367,7 @@ fn final_disclosures_name_both_latched_lanes() {
         "the two lanes' lines name different domains"
     );
     driver.seat.install(seated);
-    driver.retiring = Some(RetiringDomain::winding(LaneSeat::new(Some(retiring)), false));
+    driver.selected.retire(RetiringDomain::winding(LaneSeat::new(Some(retiring)), false));
     driver.commit_terminal_disclosures_for_final(true, false);
     assert_eq!(
         take_warned_for_test(),

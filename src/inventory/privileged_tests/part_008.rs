@@ -163,50 +163,40 @@ fn privileged_key_operations_linked_fault_fails_coverage_without_latching() -> R
     // the fallback stop reason names Unavailable.
     let service_calls_before = lane.joint_service_calls_for_test();
     let mut driver = ClassicDriver {
-        coordinator: &mut coordinator,
-        inventory_scope: None,
-        scope: InventoryRunScope::System,
-        seal_scope: Scope::System,
-        cgroup: None,
-        max_scan_pids: None,
-        guard: UnavailableImageGuard,
-        deadline: None,
-        attach_backend: crate::attach::BackendSelection::Auto,
-        identity: None,
-        display: None,
-        seat: LaneSeat::new(Some(lane)),
-        scan_seal_pending: false,
-        scan_seal_settle: super::ScanSealSettle::default(),
-        second_signal: None,
-        lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
-        completion_source: None,
-        pending_install: None,
-        installed_promotion: None,
-        retiring: None,
-        stop_requested: false,
-        prearm_stop_probe: None,
-        prearm_probe_stop: None,
-        joint_first_error: None,
-        suspended: false,
-        #[cfg(test)]
-        terminal_seq_calls: 0,
-        #[cfg(test)]
-        reclaim_calls: Vec::new(),
-        #[cfg(test)]
-        joint_begin_calls: 0,
-        #[cfg(test)]
-        joint_step_calls: 0,
-        #[cfg(test)]
-        joint_commit_polls: 0,
-        #[cfg(test)]
-        take_promotion_work_calls: 0,
-        #[cfg(test)]
-        drive_pending_install_calls: 0,
-        #[cfg(test)]
-        service_caller_metadata_calls: 0,
-        #[cfg(test)]
-        commit_calls: 0,
-    };
+coordinator: &mut coordinator,
+inventory_scope: None,
+scope: InventoryRunScope::System,
+scan_seal: ScanSeal::new(Scope::System, false, super::ScanSealSettle::default()),
+cgroup: None,
+max_scan_pids: None,
+guard: UnavailableImageGuard,
+deadline: None,
+attach_backend: crate::attach::BackendSelection::Auto,
+identity: None,
+display: None,
+seat: LaneSeat::new(Some(lane)),
+stop: DriverStop::new(None, None),
+selected: SelectedLanes::new(),
+joint_first_error: FirstJointError::default(),
+#[cfg(test)]
+terminal_seq_calls: 0,
+#[cfg(test)]
+reclaim_calls: Vec::new(),
+#[cfg(test)]
+joint_begin_calls: 0,
+#[cfg(test)]
+joint_step_calls: 0,
+#[cfg(test)]
+joint_commit_polls: 0,
+#[cfg(test)]
+take_promotion_work_calls: 0,
+#[cfg(test)]
+drive_pending_install_calls: 0,
+#[cfg(test)]
+service_caller_metadata_calls: 0,
+#[cfg(test)]
+commit_calls: 0,
+};
     driver.on_tick();
     let lane = driver.seat.lane().expect("lane stays seated");
     ensure!(

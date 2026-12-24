@@ -168,15 +168,8 @@
 
     /// Flip the winding lane's retained frame (the seal drain).
     fn set_winding_frame(driver: &mut ClassicDriver<'_>, on: bool) {
-        driver
-            .retiring
-            .as_mut()
-            .expect("retiring")
-            .winding
-            .as_mut()
-            .expect("winding")
-            .seat
-            .lane_mut()
+        driver.selected.winding_mut()
+            .expect("winding").seat_mut().lane_mut()
             .expect("lane")
             .set_test_joint_frame(on);
     }
@@ -196,7 +189,7 @@
             .expect("exact pair queues");
         let taken = display.take_promotion_request().expect("mailbox holds it");
         let domain = driver.seat.lane().expect("lane").domain();
-        driver.installed_promotion = Some(InstalledPromotion {
+        driver.selected.pose_installed(InstalledPromotion {
             capture: CaptureId::new(11),
             request: taken.id(),
             pair: crate::inventory_promotion::PromotionPair::new(3, 5),
@@ -277,8 +270,8 @@
             proof.matches_lane(sealed.activation_binding()),
             "the proof authorizes exactly this lane"
         );
-        driver.lifecycle.seed_installing_for_test(request);
-        driver.pending_install = Some(PendingInstall::from_parts(proof, sealed, capacity));
+        driver.selected.service_for_test().seed_installing_for_test(request);
+        driver.selected.hold_install(PendingInstall::from_parts(proof, sealed, capacity));
     }
 
     /// The H aftermath (I4): the stop took the planted handoff, the service
@@ -286,7 +279,7 @@
     /// the terminal end is honestly reported.
     fn assert_reclaim_settled(driver: &mut ClassicDriver<'_>) {
         assert!(
-            driver.lifecycle.is_idle(),
+            driver.selected.is_idle(),
             "H: the disposal settles the service"
         );
         assert!(
@@ -305,8 +298,8 @@
             PromotionState::Queued,
             "B waits (B)"
         );
-        assert!(driver.lifecycle.is_idle(), "B prepares nothing (B)");
-        assert!(driver.pending_install.is_none(), "B parks nothing (B)");
+        assert!(driver.selected.is_idle(), "B prepares nothing (B)");
+        assert!(!driver.selected.has_pending_install(), "B parks nothing (B)");
     }
 
     /// J0–J8 × cancel (R O): the cancel winds A down through the real
@@ -346,18 +339,12 @@
         quiesce_domain_for_retire(&mut *driver.coordinator, domain);
         let (source, _, _) =
             CountingSource::scripted(Some(SessionNativeCompletion::scripted(domain)));
-        driver.completion_source = Some(Box::new(source));
+        driver.set_completion_source(Box::new(source));
         driver.on_tick();
         assert_eq!(driver.joint_begin_calls, 1, "R: the finish begins once");
         assert_eq!(
-            driver
-                .retiring
-                .as_ref()
-                .expect("retiring")
-                .winding
-                .as_ref()
-                .expect("winding")
-                .seat.finish(),
+            driver.selected.winding()
+                .expect("winding").seat().finish(),
             JointFinishDriver::Published,
             "R: the finish publishes"
         );
@@ -430,7 +417,7 @@
         quiesce_domain_for_retire(&mut *driver.coordinator, domain);
         let (source, _, _) =
             CountingSource::scripted(Some(SessionNativeCompletion::scripted(domain)));
-        driver.completion_source = Some(Box::new(source));
+        driver.set_completion_source(Box::new(source));
         driver.on_tick();
         assert_eq!(driver.joint_begin_calls, 1, "R: the finish begins once");
         queue_request(driver.display.as_mut().expect("display"));
@@ -502,7 +489,7 @@
             "H: the held install reclaims once with RunStopped"
         );
         assert!(
-            driver.pending_install.is_none(),
+            !driver.selected.has_pending_install(),
             "H: nothing installs after the stop"
         );
         assert!(
@@ -559,7 +546,7 @@
         io.drop_spy = Some(Rc::clone(&drops));
         driver.seat.install(joint_lane(io, true));
         let (source, mint_polls, _) = CountingSource::scripted(None);
-        driver.completion_source = Some(Box::new(source));
+        driver.set_completion_source(Box::new(source));
         driver.on_stop_requested();
         assert_eq!(
             driver.seat.finish(),
@@ -614,24 +601,19 @@
         let seat = seat_state_lane(&mut driver, state);
         install_promotion_for_wind_down(&mut driver);
         let (source, mint_polls, _) = CountingSource::scripted(None);
-        driver.completion_source = Some(Box::new(source));
+        driver.set_completion_source(Box::new(source));
         driver.on_tick();
-        let winding = driver
-            .retiring
-            .as_ref()
-            .expect("retiring")
-            .winding
-            .as_ref()
+        let winding = driver.selected.winding()
             .expect("the abandoned finish stays winding");
         assert_eq!(
-            winding.seat.finish(),
+            winding.seat().finish(),
             JointFinishDriver::Abandoned,
             "a dispositioned begin abandons"
         );
-        assert!(winding.seat.is_empty(), "O: the lane is held");
+        assert!(winding.seat().is_empty(), "O: the lane is held");
         assert_eq!(seat.drops.get(), 0, "O: held means never dropped");
         assert_eq!(
-            driver.joint_first_error.as_deref(),
+            driver.joint_first_error.get(),
             Some(expected_disp_first_error(state)),
             "E: the first error is kept"
         );
@@ -667,18 +649,13 @@
         let seat = seat_state_lane(&mut driver, state);
         install_promotion_for_wind_down(&mut driver);
         driver.on_tick();
-        let winding = driver
-            .retiring
-            .as_ref()
-            .expect("retiring")
-            .winding
-            .as_ref()
+        let winding = driver.selected.winding()
             .expect("the abandoned finish stays winding");
-        assert_eq!(winding.seat.finish(), JointFinishDriver::Abandoned);
-        assert!(winding.seat.is_empty(), "O: the lane is held");
+        assert_eq!(winding.seat().finish(), JointFinishDriver::Abandoned);
+        assert!(winding.seat().is_empty(), "O: the lane is held");
         assert_eq!(seat.drops.get(), 0, "O: held means never dropped");
         assert_eq!(
-            driver.joint_first_error.as_deref(),
+            driver.joint_first_error.get(),
             Some(expected_disp_first_error(state)),
             "E: the first error is kept"
         );
@@ -708,7 +685,7 @@
         install_promotion_active(&mut driver);
         plant_held_install(&mut driver);
         let (source, mint_polls, _) = CountingSource::scripted(None);
-        driver.completion_source = Some(Box::new(source));
+        driver.set_completion_source(Box::new(source));
         driver.on_stop_requested();
         assert_eq!(
             driver.seat.finish(),
@@ -718,7 +695,7 @@
         assert!(driver.seat.is_empty(), "U: the lane is held");
         assert_eq!(seat.drops.get(), 0, "U: held means never dropped");
         assert_eq!(
-            driver.joint_first_error.as_deref(),
+            driver.joint_first_error.get(),
             Some(expected_disp_first_error(state)),
             "U: the first error is kept"
         );
@@ -736,7 +713,7 @@
             "H: the held install reclaims once with RunStopped"
         );
         assert!(
-            driver.pending_install.is_none(),
+            !driver.selected.has_pending_install(),
             "H: nothing installs after the stop"
         );
         assert_reclaim_settled(&mut driver);
@@ -755,7 +732,7 @@
         let mut driver = driver_with_display(&mut coordinator, display);
         let seat = seat_state_lane(&mut driver, state);
         let (source, mint_polls, _) = CountingSource::scripted(None);
-        driver.completion_source = Some(Box::new(source));
+        driver.set_completion_source(Box::new(source));
         driver.on_stop_requested();
         assert_eq!(driver.seat.finish(), JointFinishDriver::Abandoned);
         assert!(driver.seat.is_empty(), "O: the lane is held");
@@ -769,7 +746,7 @@
         assert_eq!(seat.polls.get(), 0, "T: the detach is never even reaped");
         assert_eq!(mint_polls.load(Ordering::SeqCst), 0, "T: no mint");
         assert_eq!(
-            driver.joint_first_error.as_deref(),
+            driver.joint_first_error.get(),
             Some(expected_disp_first_error(state)),
             "E: the first error is kept"
         );
@@ -788,7 +765,7 @@
         let mut driver = driver_with_display(&mut coordinator, display);
         let seat = seat_state_lane(&mut driver, state);
         let (source, mint_polls, _) = CountingSource::scripted(None);
-        driver.completion_source = Some(Box::new(source));
+        driver.set_completion_source(Box::new(source));
         driver.on_stop_requested();
         assert_eq!(
             driver.seat.finish(),
@@ -798,7 +775,7 @@
         assert!(driver.seat.is_empty(), "U: the lane is held");
         assert_eq!(seat.drops.get(), 0, "U: held means never dropped");
         assert_eq!(
-            driver.joint_first_error.as_deref(),
+            driver.joint_first_error.get(),
             Some(expected_disp_first_error(state)),
             "E: the first error is kept"
         );
@@ -842,7 +819,7 @@
         assert!(driver.seat.is_empty(), "U: the lane is held");
         assert_eq!(seat.drops.get(), 0, "U: held means never dropped");
         assert_eq!(
-            driver.joint_first_error.as_deref(),
+            driver.joint_first_error.get(),
             Some(expected_disp_first_error(state)),
             "E: the first error is kept"
         );
@@ -879,7 +856,7 @@
         );
         assert!(driver.seat.is_empty(), "U: the lane is held");
         assert_eq!(
-            driver.joint_first_error.as_deref(),
+            driver.joint_first_error.get(),
             Some(expected_disp_first_error(state)),
             "E: the first error is kept"
         );

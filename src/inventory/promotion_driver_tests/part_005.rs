@@ -31,16 +31,9 @@ pub(crate) fn run_terminal_path_for_test(
                 let domain = lane.domain();
                 let mut seat = LaneSeat::new(Some(lane));
                 seat.set_finish(JointFinishDriver::Polling);
-                driver.retiring = Some(RetiringDomain {
-                    domain,
-                    completion: None,
-                    winding: Some(WindingLane {
-                        seat,
-                        joint: true,
-                        joined: false,
-                        stop_disclosed: false,
-                    }),
-                });
+                driver
+                    .selected
+                    .retire(RetiringDomain::pose(domain, WindingLane::new(seat, true)));
             }
             TerminalSeatForTest::Orphan => ExitRetention::hold(lane),
         }
@@ -357,7 +350,7 @@ fn winding_settle_completes_a_publishing_finish() {
             3,
             "{path:?}: the settle stepped every scripted poll"
         );
-        assert_eq!(driver.joint_first_error, None, "{path:?}");
+        assert_eq!(driver.joint_first_error.get(), None, "{path:?}");
         driver
             .coordinator
             .commit_batch(false)
@@ -378,11 +371,8 @@ fn winding_settle_completes_a_publishing_finish() {
 
 /// The winding lane's finish polls so far.
 fn winding_polls(driver: &ClassicDriver<'_>) -> usize {
-    driver
-        .retiring
-        .as_ref()
-        .and_then(|retiring| retiring.winding.as_ref())
-        .and_then(|winding| winding.seat.lane())
+    driver.selected.winding()
+        .and_then(|winding| winding.seat().lane())
         .expect("the winding holds its lane")
         .finish_poll_calls_for_test()
 }
@@ -424,7 +414,7 @@ fn retained_drain_bounds_a_finish_that_never_completes() {
         .expect("the seated lane")
         .set_scripted_finish_poll_for_test(Some(Ok(JointCommitProgress::Pending)));
     driver.coordinator.pose_pending_joint_publication_for_test();
-    driver.second_signal = Some(&fail_safe);
+    driver.stop.set_second_signal(Some(&fail_safe));
     let _ = take_terminal_records_for_test();
     pose_terminal_settle_bound_for_test(Some(Duration::from_millis(150)));
     let stop_now = || false;
@@ -480,13 +470,10 @@ fn winding_with_pending_publication(
     driver.seat.install(lane);
     install_promotion_for_wind_down(driver);
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
-    let winding = driver
-        .retiring
-        .as_ref()
-        .and_then(|retiring| retiring.winding.as_ref())
+    let winding = driver.selected.winding()
         .expect("the promotion winds down");
     assert_eq!(
-        winding.seat.finish(),
+        winding.seat().finish(),
         JointFinishDriver::Polling,
         "the finish is begun"
     );
@@ -498,12 +485,9 @@ fn winding_with_pending_publication(
 /// The winding's finish state and whether its lane is still held
 /// by the winding (not by the exit retention).
 fn winding_state(driver: &ClassicDriver<'_>) -> (JointFinishDriver, bool) {
-    let winding = driver
-        .retiring
-        .as_ref()
-        .and_then(|retiring| retiring.winding.as_ref())
+    let winding = driver.selected.winding()
         .expect("the winding stays retiring");
-    (winding.seat.finish(), winding.seat.is_taken())
+    (winding.seat().finish(), winding.seat().is_taken())
 }
 
 /// The stop owns a winding finish stranded mid-publication: the
@@ -536,7 +520,7 @@ fn stop_during_winding_pending_publication_publishes_the_unarmed_row() {
         "the winding lane is held for exit"
     );
     assert_eq!(
-        driver.joint_first_error.as_deref(),
+        driver.joint_first_error.get(),
         Some("joint finish settle bound reached"),
         "the bound keeps its own cause"
     );
@@ -570,7 +554,7 @@ fn stop_during_winding_pending_publication_second_signal_holds_at_once() {
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     winding_with_pending_publication(&mut driver, None, true);
-    driver.second_signal = Some(&|| true);
+    driver.stop.set_second_signal(Some(&|| true));
     driver.on_stop_requested();
     driver.settle_joint_finish();
     assert_eq!(
@@ -578,7 +562,7 @@ fn stop_during_winding_pending_publication_second_signal_holds_at_once() {
         (JointFinishDriver::Abandoned, false)
     );
     assert_eq!(
-        driver.joint_first_error.as_deref(),
+        driver.joint_first_error.get(),
         Some("second stop during joint finish")
     );
     driver
@@ -657,11 +641,8 @@ fn stop_during_winding_without_publication_keeps_the_drop_hold() {
         (JointFinishDriver::Polling, true),
         "the winding stays for the drop hold"
     );
-    let polls = driver
-        .retiring
-        .as_ref()
-        .and_then(|retiring| retiring.winding.as_ref())
-        .and_then(|winding| winding.seat.lane())
+    let polls = driver.selected.winding()
+        .and_then(|winding| winding.seat().lane())
         .expect("winding lane")
         .finish_poll_calls_for_test();
     assert_eq!(polls, 0, "nothing steps a winding with no publication");

@@ -305,7 +305,7 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
                 }
             }
         };
-        let first_error = driver.joint_first_error.clone();
+        let first_error = driver.joint_first_error.get().map(str::to_string);
         ensure!(
             finish == "published",
             "{tag}: SHED: partial, never stop: the shed finish publishes \
@@ -865,7 +865,7 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
             }
         }
     };
-    let first_error = driver.joint_first_error.clone();
+    let first_error = driver.joint_first_error.get().map(str::to_string);
     // Abandon forensics, printed on every run so a red finish stays
     // diagnosable (the lane holds the lane shell for exit, hiding it).
     {

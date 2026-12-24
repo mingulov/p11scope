@@ -74,50 +74,40 @@ fn privileged_joint_driver_live_finish_begin_poll_wound_down_lp64() -> Result<()
         std::thread::sleep(Duration::from_millis(250));
     }
     let mut driver = ClassicDriver {
-        coordinator: &mut coordinator,
-        inventory_scope: Some(InventoryScope::Pid(target.pid())),
-        scope: InventoryRunScope::Pid(target.pid()),
-        seal_scope: Scope::Pid(target.pid()),
-        cgroup: None,
-        max_scan_pids: None,
-        guard: UnavailableImageGuard,
-        deadline: None,
-        attach_backend: crate::attach::BackendSelection::Auto,
-        display: None,
-        seat: LaneSeat::new(Some(lane)),
-        scan_seal_pending: false,
-        scan_seal_settle: super::ScanSealSettle::default(),
-        second_signal: None,
-        lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
-        completion_source: None,
-        pending_install: None,
-        installed_promotion: None,
-        retiring: None,
-        identity: None,
-        stop_requested: false,
-        prearm_stop_probe: None,
-        prearm_probe_stop: None,
-        joint_first_error: None,
-        suspended: false,
-        #[cfg(test)]
-        terminal_seq_calls: 0,
-        #[cfg(test)]
-        reclaim_calls: Vec::new(),
-        #[cfg(test)]
-        joint_begin_calls: 0,
-        #[cfg(test)]
-        joint_step_calls: 0,
-        #[cfg(test)]
-        joint_commit_polls: 0,
-        #[cfg(test)]
-        take_promotion_work_calls: 0,
-        #[cfg(test)]
-        drive_pending_install_calls: 0,
-        #[cfg(test)]
-        service_caller_metadata_calls: 0,
-        #[cfg(test)]
-        commit_calls: 0,
-    };
+coordinator: &mut coordinator,
+inventory_scope: Some(InventoryScope::Pid(target.pid())),
+scope: InventoryRunScope::Pid(target.pid()),
+scan_seal: ScanSeal::new(Scope::Pid(target.pid()), false, super::ScanSealSettle::default()),
+cgroup: None,
+max_scan_pids: None,
+guard: UnavailableImageGuard,
+deadline: None,
+attach_backend: crate::attach::BackendSelection::Auto,
+display: None,
+seat: LaneSeat::new(Some(lane)),
+stop: DriverStop::new(None, None),
+selected: SelectedLanes::new(),
+identity: None,
+joint_first_error: FirstJointError::default(),
+#[cfg(test)]
+terminal_seq_calls: 0,
+#[cfg(test)]
+reclaim_calls: Vec::new(),
+#[cfg(test)]
+joint_begin_calls: 0,
+#[cfg(test)]
+joint_step_calls: 0,
+#[cfg(test)]
+joint_commit_polls: 0,
+#[cfg(test)]
+take_promotion_work_calls: 0,
+#[cfg(test)]
+drive_pending_install_calls: 0,
+#[cfg(test)]
+service_caller_metadata_calls: 0,
+#[cfg(test)]
+commit_calls: 0,
+};
     driver.begin_final_joint_finish();
     ensure!(
         driver.seat.finish() == JointFinishDriver::Polling,

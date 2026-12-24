@@ -25,16 +25,11 @@ fn wind_down_cancel_returns_promptly_and_retains_pending_cleanup() {
     );
     assert_eq!(driver.retiring_domain(), Some(domain));
     {
-        let winding = driver
-            .retiring
-            .as_ref()
-            .expect("retiring")
-            .winding
-            .as_ref()
+        let winding = driver.selected.winding()
             .expect("the pending lane winds down in place");
-        assert!(!winding.joint, "a legacy wind-down carries no finish");
+        assert!(!winding.joint(), "a legacy wind-down carries no finish");
         assert_eq!(
-            winding.seat.lane().expect("lane").domain(),
+            winding.seat().lane().expect("lane").domain(),
             domain,
             "the same lane winds down"
         );
@@ -43,7 +38,7 @@ fn wind_down_cancel_returns_promptly_and_retains_pending_cleanup() {
     queue_request(driver.display.as_mut().expect("display"));
     let (source, mint_polls, _) =
         CountingSource::scripted(Some(SessionNativeCompletion::scripted(domain)));
-    driver.completion_source = Some(Box::new(source));
+    driver.set_completion_source(Box::new(source));
     for _ in 0..3 {
         let start = Instant::now();
         driver.on_tick();
@@ -76,7 +71,7 @@ fn wind_down_cancel_returns_promptly_and_retains_pending_cleanup() {
         "B waits while A winds down"
     );
     assert!(
-        driver.lifecycle.is_idle(),
+        driver.selected.is_idle(),
         "B prepares nothing while A winds down"
     );
     assert!(
@@ -158,7 +153,7 @@ fn wind_down_real_cleanup_stays_pending_without_failure_gap() {
         driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
         let (source, mint_polls, _) =
             CountingSource::scripted(Some(SessionNativeCompletion::scripted(domain)));
-        driver.completion_source = Some(Box::new(source));
+        driver.set_completion_source(Box::new(source));
         for _ in 0..10 {
             let start = Instant::now();
             driver.on_tick();
@@ -208,7 +203,7 @@ fn wind_down_real_cleanup_stays_pending_without_failure_gap() {
     quiesce_domain_for_retire(&mut *driver.coordinator, domain);
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
     let (source, _, _) = CountingSource::scripted(Some(SessionNativeCompletion::scripted(domain)));
-    driver.completion_source = Some(Box::new(source));
+    driver.set_completion_source(Box::new(source));
     driver.on_tick();
     let failures: Vec<(String, String)> = gaps(&mut driver)
         .into_iter()
@@ -259,7 +254,7 @@ fn joint_stop_latches_without_blocking_terminal_sequence() {
     io.drop_spy = Some(Rc::clone(&drops));
     driver.seat.install(joint_lane(io, false));
     let (source, mint_polls, _) = CountingSource::scripted(None);
-    driver.completion_source = Some(Box::new(source));
+    driver.set_completion_source(Box::new(source));
     let start = Instant::now();
     driver.on_stop_requested();
     let elapsed = start.elapsed();
@@ -280,7 +275,7 @@ fn joint_stop_latches_without_blocking_terminal_sequence() {
     assert!(driver.seat.is_empty(), "the abandoned lane is held");
     assert_eq!(drops.get(), 0, "held means never dropped");
     assert_eq!(
-        driver.joint_first_error.as_deref(),
+        driver.joint_first_error.get(),
         Some("joint finish disposition required"),
         "the first error is kept"
     );
@@ -391,7 +386,7 @@ fn joint_lane_stopped_polls_finish_then_wound_down() {
         assert!(driver.seat.is_empty(), "the lane is held");
         assert_eq!(drops.get(), 0, "held means never dropped");
         assert!(
-            driver.joint_first_error.is_some(),
+            driver.joint_first_error.get().is_some(),
             "the first error is kept"
         );
     }
@@ -429,7 +424,7 @@ fn joint_driver_after_published_polls_only_wound_down() {
         "no hook took promotion work"
     );
     assert!(
-        driver.lifecycle.is_idle(),
+        driver.selected.is_idle(),
         "the finite stop never triggered"
     );
     assert_eq!(
@@ -475,7 +470,7 @@ fn joint_driver_disposition_required_triggers_finite_stop() {
         driver.seat.install(lane);
         driver.seat.set_finish(JointFinishDriver::Polling);
         let (source, mint_polls, _) = CountingSource::scripted(None);
-        driver.completion_source = Some(Box::new(source));
+        driver.set_completion_source(Box::new(source));
         driver.on_tick();
         assert_eq!(
             driver.seat.finish(),
@@ -485,7 +480,7 @@ fn joint_driver_disposition_required_triggers_finite_stop() {
         assert!(driver.seat.is_empty(), "the lane is held: {reason:?}");
         assert_eq!(drops.get(), 0, "held means never dropped: {reason:?}");
         assert!(
-            driver.joint_first_error.is_some(),
+            driver.joint_first_error.get().is_some(),
             "the first error is kept: {reason:?}"
         );
         assert_eq!(
@@ -697,7 +692,7 @@ fn retained_final_commit_keeps_polling_original_finish() {
     assert_eq!(driver.joint_commit_polls, 0);
     assert_eq!(driver.commit_calls, 0);
     assert_eq!(drops.get(), 0, "pending Finish retains the original I/O");
-    assert!(driver.joint_first_error.is_none());
+    assert!(driver.joint_first_error.get().is_none());
     assert!(
         gaps(&mut driver)
             .iter()
@@ -772,7 +767,7 @@ fn retained_final_commit_waits_for_published_detach_handoff() {
         driver.commit_calls, 1,
         "the final broad commit follows handoff"
     );
-    assert!(driver.joint_first_error.is_none());
+    assert!(driver.joint_first_error.get().is_none());
 }
 
 #[test]
@@ -814,7 +809,7 @@ fn retained_finished_modes_keep_frame_and_detach_ownership() {
         assert_eq!(drops.get(), 0);
         assert_eq!(driver.joint_commit_polls, 0);
         assert_eq!(driver.commit_calls, 0);
-        assert!(driver.joint_first_error.is_none());
+        assert!(driver.joint_first_error.get().is_none());
 
         if held_frame {
             // This negative has no frame-completion proof. Only the
@@ -870,8 +865,8 @@ fn retained_final_commit_second_signal_preserves_first_error() {
     driver.on_stop_requested();
     let outcome = retained_at_lane_stopped(&mut driver);
     let outcome = poll_one_retained_action(&mut driver, outcome);
-    driver.joint_first_error = Some("the earlier terminal failure".into());
-    driver.second_signal = Some(&|| true);
+    driver.joint_first_error.pose("the earlier terminal failure");
+    driver.stop.set_second_signal(Some(&|| true));
     let outcome = poll_one_retained_action(&mut driver, outcome);
     assert_eq!(
         driver.joint_commit_polls, 0,

@@ -22,12 +22,8 @@ fn joint_stop_counts_once_gate_agrees_across_callers() {
     // Already disclosed: both callers stay silent.
     let mut probe = scripted_lane();
     let counts = SemanticStopCounts::read(&mut probe, &mut coordinator);
-    let mut winding = WindingLane {
-        seat: LaneSeat::new(None),
-        joint: true,
-        joined: false,
-        stop_disclosed: true,
-    };
+    let mut winding = WindingLane::new(LaneSeat::new(None), true);
+    winding.pose_stop_disclosed(true);
     disclose_stop_counts_once(&mut winding, &counts, &mut coordinator, &mut warn);
     let mut held = true;
     let _ = ClassicDriver::hold_joint_lane_for_exit(
@@ -45,7 +41,7 @@ fn joint_stop_counts_once_gate_agrees_across_callers() {
     assert!(held, "a silent hold leaves the armed flag armed");
     // Still owed: both callers disclose exactly once, and the
     // hold arms the flag so the next hold stays silent.
-    winding.stop_disclosed = false;
+    winding.pose_stop_disclosed(false);
     disclose_stop_counts_once(&mut winding, &counts, &mut coordinator, &mut warn);
     assert_eq!(
         take_warned_for_test(),
@@ -108,7 +104,7 @@ fn escalate_hold_discloses_ring_loss_on_stop_line_and_summary() {
     driver.escalate_joint_finish("joint finish settle bound reached");
     assert!(driver.seat.is_empty(), "the lane is held for exit");
     assert_eq!(
-        driver.joint_first_error.as_deref(),
+        driver.joint_first_error.get(),
         Some("joint finish settle bound reached"),
         "a not-latched hold keeps the trigger cause"
     );
@@ -870,14 +866,14 @@ fn hold_joint_lane_for_exit_types_overload_on_each_trip_arm() {
             held.overload, want,
             "finish trip {finish}, audit trip {audit}: typed overload"
         );
-        let mut first = None;
-        ClassicDriver::keep_first_joint_error(&mut first, &mut coordinator, held.clone());
-        assert_eq!(first.as_deref(), Some(held.error.as_str()));
+        let mut first = FirstJointError::default();
+        first.keep(&mut coordinator, held.clone());
+        assert_eq!(first.get(), Some(held.error.as_str()));
         assert_eq!(coordinator.joint_first_overload(), want);
         let later = hold(!finish, !audit, &mut coordinator);
-        ClassicDriver::keep_first_joint_error(&mut first, &mut coordinator, later);
+        first.keep(&mut coordinator, later);
         assert_eq!(
-            (first.as_deref(), coordinator.joint_first_overload()),
+            (first.get(), coordinator.joint_first_overload()),
             (Some(held.error.as_str()), want),
             "a later hold keeps the first error and its cause"
         );

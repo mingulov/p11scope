@@ -33,7 +33,7 @@ fn deferred_scan_seal_refused_start_keeps_pending_then_seats_on_retry() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scan_seal_pending = true;
+    driver.scan_seal.set_pending(true);
     let scope = InspectScope::Pid(std::process::id());
     seal_startup_test::with_start_queue(
         refused_attempt_preparations(),
@@ -48,7 +48,7 @@ fn deferred_scan_seal_refused_start_keeps_pending_then_seats_on_retry() {
         "a startup-failed shell never seats"
     );
     assert!(
-        driver.scan_seal_pending,
+        driver.scan_seal.pending(),
         "a refused start keeps the seal pending for the next pass"
     );
     assert!(take_sealed_for_test().is_empty(), "no seal line yet");
@@ -62,7 +62,7 @@ fn deferred_scan_seal_refused_start_keeps_pending_then_seats_on_retry() {
         driver.seat.lane().is_some_and(|lane| lane.is_live()),
         "the retry seats the sealed live lane"
     );
-    assert!(!driver.scan_seal_pending, "a seated lane clears the flag");
+    assert!(!driver.scan_seal.pending(), "a seated lane clears the flag");
     assert_eq!(
         take_sealed_for_test(),
         vec![SEAL_LINE_KEY_OPERATIONS.to_string()],
@@ -90,7 +90,7 @@ fn deferred_scan_seal_prints_each_refusal_once_through_the_display() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scan_seal_pending = true;
+    driver.scan_seal.set_pending(true);
     let scope = InspectScope::Pid(std::process::id());
     seal_startup_test::with_peek(
         vec![Some(BTreeSet::from([PinnedObjectId(0)]))],
@@ -129,7 +129,7 @@ fn deferred_scan_seal_prints_each_refusal_once_through_the_display() {
             },
         );
         assert!(
-            driver.seat.is_empty() && driver.scan_seal_pending,
+            driver.seat.is_empty() && driver.scan_seal.pending(),
             "still refused"
         );
     }
@@ -139,10 +139,9 @@ fn deferred_scan_seal_prints_each_refusal_once_through_the_display() {
         .collect();
     assert_eq!(refused, ["refused A", "refused B", "refused C"]);
     // Past the cap: one notice, then nothing for further new texts.
-    while driver.scan_seal_settle.refused_lines.len() < super::SCAN_SEAL_REFUSED_LINES_MAX {
-        let n = driver.scan_seal_settle.refused_lines.len();
-        driver
-            .scan_seal_settle
+    while driver.scan_seal.settle().refused_lines.len() < super::SCAN_SEAL_REFUSED_LINES_MAX {
+        let n = driver.scan_seal.settle().refused_lines.len();
+        driver.scan_seal.settle_mut()
             .refused_lines
             .insert(format!("filler {n}"));
     }
@@ -174,7 +173,7 @@ fn deferred_scan_seal_settles_over_newcomer_provider_before_seating() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scan_seal_pending = true;
+    driver.scan_seal.set_pending(true);
     let scope = InspectScope::Pid(std::process::id());
     let one: BTreeSet<PinnedObjectId> = BTreeSet::from([PinnedObjectId(0)]);
     let two: BTreeSet<PinnedObjectId> = BTreeSet::from([PinnedObjectId(0), PinnedObjectId(1)]);
@@ -196,7 +195,7 @@ fn deferred_scan_seal_settles_over_newcomer_provider_before_seating() {
             for n in 1..attempts {
                 driver.attempt_deferred_scan_seal(Scope::from(scope));
                 assert!(driver.seat.is_empty(), "attempt {n} still settles");
-                assert!(driver.scan_seal_pending, "attempt {n} keeps pending");
+                assert!(driver.scan_seal.pending(), "attempt {n} keeps pending");
             }
             driver.attempt_deferred_scan_seal(Scope::from(scope));
         },
@@ -205,7 +204,7 @@ fn deferred_scan_seal_settles_over_newcomer_provider_before_seating() {
         driver.seat.lane().is_some_and(|lane| lane.is_live()),
         "the stayed provider seats over the grown set"
     );
-    assert!(!driver.scan_seal_pending, "a seated lane clears the flag");
+    assert!(!driver.scan_seal.pending(), "a seated lane clears the flag");
     assert_eq!(
         take_sealed_for_test(),
         vec![SEAL_LINE_KEY_OPERATIONS.to_string()],
@@ -227,7 +226,7 @@ fn deferred_scan_seal_settles_over_newcomer_provider_before_seating() {
         "the settle names its wait"
     );
     assert_eq!(
-        driver.scan_seal_settle.admitted,
+        driver.scan_seal.settle().admitted,
         Some(
             [PinnedObjectId(0), PinnedObjectId(1)]
                 .into_iter()
@@ -257,7 +256,7 @@ fn deferred_scan_seal_newcomer_does_not_restart_a_stayed_provider() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scan_seal_pending = true;
+    driver.scan_seal.set_pending(true);
     let scope = InspectScope::Pid(std::process::id());
     let one: BTreeSet<PinnedObjectId> = BTreeSet::from([PinnedObjectId(0)]);
     let two: BTreeSet<PinnedObjectId> = BTreeSet::from([PinnedObjectId(0), PinnedObjectId(1)]);
@@ -273,7 +272,7 @@ fn deferred_scan_seal_newcomer_does_not_restart_a_stayed_provider() {
             for n in 1..attempts {
                 driver.attempt_deferred_scan_seal(Scope::from(scope));
                 assert!(driver.seat.is_empty(), "attempt {n} still settles");
-                assert!(driver.scan_seal_pending, "attempt {n} keeps pending");
+                assert!(driver.scan_seal.pending(), "attempt {n} keeps pending");
             }
             driver.attempt_deferred_scan_seal(Scope::from(scope));
         },
@@ -282,7 +281,7 @@ fn deferred_scan_seal_newcomer_does_not_restart_a_stayed_provider() {
         driver.seat.lane().is_some_and(|lane| lane.is_live()),
         "the stayed provider seats once the newcomer left"
     );
-    assert!(!driver.scan_seal_pending, "a seated lane clears the flag");
+    assert!(!driver.scan_seal.pending(), "a seated lane clears the flag");
     let settled = gaps_for_subject(&mut *driver.coordinator, "scan seal settled");
     assert_eq!(
         settled.len(),
@@ -290,7 +289,7 @@ fn deferred_scan_seal_newcomer_does_not_restart_a_stayed_provider() {
         "the changed set discloses its settle: {settled:?}"
     );
     assert_eq!(
-        driver.scan_seal_settle.admitted,
+        driver.scan_seal.settle().admitted,
         Some(BTreeSet::from([super::ScanSealProvider::Scripted(
             PinnedObjectId(0)
         )])),
@@ -313,7 +312,7 @@ fn deferred_scan_seal_stayed_provider_seats_through_unrelated_churn() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scan_seal_pending = true;
+    driver.scan_seal.set_pending(true);
     let scope = InspectScope::Pid(std::process::id());
     let peeks: Vec<_> = (0..=super::SCAN_SEAL_STABLE_PEEKS)
         .map(|n| Some(BTreeSet::from([PinnedObjectId(0), PinnedObjectId(100 + n)])))
@@ -339,14 +338,14 @@ fn deferred_scan_seal_stayed_provider_seats_through_unrelated_churn() {
         driver.seat.lane().is_some_and(|lane| lane.is_live()),
         "the stayed provider seats through unrelated churn"
     );
-    assert!(!driver.scan_seal_pending, "a seated lane clears the flag");
+    assert!(!driver.scan_seal.pending(), "a seated lane clears the flag");
     assert_eq!(
         take_sealed_for_test(),
         vec![SEAL_LINE_KEY_OPERATIONS.to_string()],
         "the seating notes the seal line once"
     );
     assert_eq!(
-        driver.scan_seal_settle.admitted,
+        driver.scan_seal.settle().admitted,
         Some(BTreeSet::from([super::ScanSealProvider::Scripted(
             PinnedObjectId(0)
         )])),
@@ -378,7 +377,7 @@ fn deferred_scan_seal_hands_admission_to_the_mint_and_names_late_providers() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scan_seal_pending = true;
+    driver.scan_seal.set_pending(true);
     let scope = InspectScope::Pid(std::process::id());
     let mut peeks: Vec<_> = (0..=super::SCAN_SEAL_STABLE_PEEKS)
         .map(|n| Some(BTreeSet::from([PinnedObjectId(0), PinnedObjectId(100 + n)])))
@@ -416,7 +415,7 @@ fn deferred_scan_seal_hands_admission_to_the_mint_and_names_late_providers() {
                 "the post-seat pass names the visitor"
             );
             // Sightings past the named cap surface once, at the end.
-            driver.scan_seal_settle.pending_unnamed = 2;
+            driver.scan_seal.settle_mut().pending_unnamed = 2;
             assert!(driver.disclose_terminal_scan_seal_pending());
             admissions
         },
@@ -523,7 +522,7 @@ fn deferred_scan_seal_real_mint_pins_only_the_stayed_provider() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scan_seal_pending = true;
+    driver.scan_seal.set_pending(true);
     let scope = InspectScope::Pid(std::process::id());
     let mut lane = joint_lane(WindDownIo::completing(), false);
     lane.set_test_joint_linked(true);
@@ -657,7 +656,7 @@ fn deferred_scan_seal_empty_scan_restarts_the_streak() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scan_seal_pending = true;
+    driver.scan_seal.set_pending(true);
     driver.coordinator.note_scan_mint_requested();
     let scope = InspectScope::Pid(std::process::id());
     let mut lane = joint_lane(WindDownIo::completing(), false);
@@ -746,7 +745,7 @@ fn deferred_scan_seal_pass_without_a_new_scan_never_recounts_the_older_scan() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scan_seal_pending = true;
+    driver.scan_seal.set_pending(true);
     driver.coordinator.note_scan_mint_requested();
     let scope = InspectScope::Pid(std::process::id());
     let mut lane = joint_lane(WindDownIo::completing(), false);
@@ -765,7 +764,7 @@ fn deferred_scan_seal_pass_without_a_new_scan_never_recounts_the_older_scan() {
             );
         }
         assert_eq!(
-            driver.scan_seal_settle.longest(),
+            driver.scan_seal.settle().longest(),
             super::SCAN_SEAL_STABLE_PEEKS - 1,
             "passes without a new scan neither count nor break a streak"
         );
@@ -802,7 +801,7 @@ fn post_seat_pass_without_a_new_scan_never_recounts_a_sighting_past_the_cap() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scan_seal_pending = true;
+    driver.scan_seal.set_pending(true);
     driver.coordinator.note_scan_mint_requested();
     let scope = InspectScope::Pid(std::process::id());
     let mut lane = joint_lane(WindDownIo::completing(), false);
@@ -817,7 +816,7 @@ fn post_seat_pass_without_a_new_scan_never_recounts_a_sighting_past_the_cap() {
         assert!(driver.seat.is_taken(), "the admitted provider seats");
         assert!(driver.scan_seal_pending_applies());
         // Fill the named cap with providers already disclosed.
-        driver.scan_seal_settle.pending_noted = (0..super::SCAN_SEAL_PENDING_NAMED_MAX as u32)
+        driver.scan_seal.settle_mut().pending_noted = (0..super::SCAN_SEAL_PENDING_NAMED_MAX as u32)
             .map(|id| super::ScanSealProvider::Scripted(PinnedObjectId(u32::MAX - id)))
             .collect();
         driver
@@ -825,7 +824,7 @@ fn post_seat_pass_without_a_new_scan_never_recounts_a_sighting_past_the_cap() {
             .set_scan_mint_sources_for_test(sources(&[0, 1]));
         driver.attempt_deferred_scan_seal(Scope::from(scope));
         assert_eq!(
-            driver.scan_seal_settle.pending_unnamed, 1,
+            driver.scan_seal.settle().pending_unnamed, 1,
             "a scanned sighting past the cap counts"
         );
         for pass in 0..3 {
@@ -835,7 +834,7 @@ fn post_seat_pass_without_a_new_scan_never_recounts_a_sighting_past_the_cap() {
                 "pass {pass} without a new scan discloses nothing"
             );
             assert_eq!(
-                driver.scan_seal_settle.pending_unnamed, 1,
+                driver.scan_seal.settle().pending_unnamed, 1,
                 "pass {pass} without a new scan never re-counts the older scan"
             );
         }
@@ -844,11 +843,11 @@ fn post_seat_pass_without_a_new_scan_never_recounts_a_sighting_past_the_cap() {
             .set_scan_mint_sources_for_test(sources(&[0, 1]));
         driver.attempt_deferred_scan_seal(Scope::from(scope));
         assert_eq!(
-            driver.scan_seal_settle.pending_unnamed, 2,
+            driver.scan_seal.settle().pending_unnamed, 2,
             "the next scanned sighting counts once"
         );
         assert_eq!(
-            driver.scan_seal_settle.pending_noted.len(),
+            driver.scan_seal.settle().pending_noted.len(),
             super::SCAN_SEAL_PENDING_NAMED_MAX,
             "past the cap nothing more is named"
         );

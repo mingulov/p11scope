@@ -113,15 +113,6 @@ impl CgroupDriverState {
 }
 
 /// The classic loop's pass side over the production coordinator.
-/// The promotion that installed the live slot lane: the capture and
-/// request the end confirmation names, and the exact pair installed.
-#[derive(Debug, Clone, Copy)]
-pub(in crate::inventory) struct InstalledPromotion {
-    pub(in crate::inventory) capture: crate::inventory_promotion::CaptureId,
-    pub(in crate::inventory) request: crate::inventory_promotion::RequestId,
-    pub(in crate::inventory) pair: crate::inventory_promotion::PromotionPair,
-}
-
 /// The Joint finish driver (§8.3): one finish per lane, begun once
 /// at a stop, cancel or post-retirement hook, stepped once per
 /// 10 ms hook within a 1024-action budget. Legacy lanes never leave
@@ -258,67 +249,4 @@ pub(in crate::inventory) enum NotBegunStep {
     Idle,
     Stepped,
     Began,
-}
-
-/// A promotion lane winding down inside its retiring domain (§8.6):
-/// the whole lane stays owned across ticks while its detach reaps
-/// (legacy) or its finish steps (Joint).
-pub(in crate::inventory) struct WindingLane {
-    /// The winding lane with all its state, A's promotion finish
-    /// included; empty after the typed exit held the lane.
-    pub(in crate::inventory) seat: LaneSeat,
-    /// Whether A carries a Joint promotion finish (legacy lanes wind
-    /// through the wound-down phase only).
-    pub(in crate::inventory) joint: bool,
-    /// The first WoundDown handed the session off (the take carried
-    /// it away): later ticks skip the finish step — the session is
-    /// gone, so reaping again would fail closed — and retry the
-    /// completion/retire tail with the retained proof.
-    pub(in crate::inventory) joined: bool,
-    /// This winding's counts are already disclosed (by a stop path or
-    /// a winding exit hold): later stop calls stay silent, and the
-    /// join tail and the exit hold skip their own disclosure when a
-    /// stray tick steps the winding past the stop. The three winding
-    /// legs share the one once-gate.
-    pub(in crate::inventory) stop_disclosed: bool,
-}
-
-/// A wound-down domain whose coordinator namespace still retires. The
-/// completion minter delivers once, so a proof spent on a refused
-/// attempt is retained here for the retry, never re-polled.
-pub(in crate::inventory) struct RetiringDomain {
-    pub(in crate::inventory) domain: crate::attach::capture::NativeDomainId,
-    pub(in crate::inventory) completion:
-        Option<crate::inventory_promotion::lifecycle::SessionNativeCompletion>,
-    /// A lane still winding down (legacy detach or Joint promotion
-    /// finish); `None` once the lane handed its session off.
-    pub(in crate::inventory) winding: Option<WindingLane>,
-}
-
-impl RetiringDomain {
-    /// Lane-less retire tail, kept for the pre-T14 tests that pin it;
-    /// production always winds a lane down first (§8.6).
-    #[cfg(test)]
-    pub(in crate::inventory) fn wound_down(domain: crate::attach::capture::NativeDomainId) -> Self {
-        Self {
-            domain,
-            completion: None,
-            winding: None,
-        }
-    }
-
-    /// Keep A's whole lane for its promotion wind-down (§8.6).
-    pub(in crate::inventory) fn winding(seat: LaneSeat, joint: bool) -> Self {
-        let domain = seat.lane().expect("a taken seat winds down").domain();
-        Self {
-            domain,
-            completion: None,
-            winding: Some(WindingLane {
-                seat,
-                joint,
-                joined: false,
-                stop_disclosed: false,
-            }),
-        }
-    }
 }

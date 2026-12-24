@@ -114,7 +114,7 @@ fn suspended_hooks_service_only_joint_frame_and_finish() {
         let mut driver = driver_with_display(&mut coord, headless.display);
         driver.seat.install(joint_lane(WindDownIo::completing(), false));
         driver.on_publication_suspended();
-        assert!(driver.suspended, "the hook latches suspension");
+        assert!(driver.stop.suspended(), "the hook latches suspension");
         assert_eq!(driver.terminal_seq_calls, 0, "no terminal sequence");
         assert_eq!(driver.joint_begin_calls, 0, "no finish begin");
         assert_eq!(driver.joint_step_calls, 0, "no driver step");
@@ -146,7 +146,7 @@ fn suspended_hooks_service_only_joint_frame_and_finish() {
         lane.set_scripted_finish_poll_for_test(Some(Ok(JointCommitProgress::Pending)));
         driver.seat.install(lane);
         driver.seat.set_finish(JointFinishDriver::Polling);
-        driver.suspended = true;
+        driver.stop.suspend();
         queue_request(driver.display.as_mut().expect("display"));
         let display_ticks = driver.display.as_ref().expect("display").account().ticks;
         for _ in 0..8 {
@@ -172,7 +172,7 @@ fn suspended_hooks_service_only_joint_frame_and_finish() {
             "the queued request waits untouched"
         );
         assert!(
-            driver.lifecycle.is_idle(),
+            driver.selected.is_idle(),
             "no preparation starts while suspended"
         );
         assert!(
@@ -217,7 +217,7 @@ fn suspended_hooks_service_only_joint_frame_and_finish() {
         lane.set_test_joint_frame(false);
         lane.set_test_joint_machine(false);
         driver.seat.install(lane);
-        driver.suspended = true;
+        driver.stop.suspend();
         for _ in 0..8 {
             driver.on_tick();
         }
@@ -229,7 +229,7 @@ fn suspended_hooks_service_only_joint_frame_and_finish() {
             "the legacy lane survives suspension"
         );
         // Positive control: unsuspended, the same lane ticks.
-        driver.suspended = false;
+        driver.stop.pose_suspended(false);
         driver.on_tick();
         assert_eq!(ticks.get(), 1, "the spy observes a real lane tick");
     }
@@ -241,7 +241,7 @@ fn suspended_hooks_service_only_joint_frame_and_finish() {
         let mut driver = driver_with_display(&mut coord, headless.display);
         driver.seat.install(joint_lane(WindDownIo::completing(), false));
         driver.seat.set_commit_pending(true);
-        driver.suspended = true;
+        driver.stop.suspend();
         driver.on_tick();
         assert_eq!(
             driver.joint_commit_polls, 1,
@@ -260,7 +260,7 @@ fn suspended_hooks_service_only_joint_frame_and_finish() {
         let headless = headless_display();
         let mut driver = driver_with_display(&mut coord, headless.display);
         driver.seat.install(joint_lane(WindDownIo::completing(), false));
-        driver.suspended = true;
+        driver.stop.suspend();
         driver.on_tick();
         assert_eq!(
             driver.joint_begin_calls, 1,
@@ -277,7 +277,7 @@ fn suspended_hooks_service_only_joint_frame_and_finish() {
             let mut driver = driver_with_display(&mut coordinator2, headless.display);
             driver.seat.install(joint_lane(WindDownIo::completing(), true));
             driver.seat.set_finish(JointFinishDriver::Polling);
-            driver.suspended = true;
+            driver.stop.suspend();
             for _ in 0..8 {
                 driver.on_tick();
             }
@@ -329,7 +329,7 @@ fn joint_driver_retained_path_begins_finish_from_suspended_tick() {
         let headless = headless_display();
         let mut driver = driver_with_display(&mut coord, headless.display);
         driver.seat.install(joint_lane(WindDownIo::completing(), false));
-        driver.suspended = true;
+        driver.stop.suspend();
         driver.on_tick();
         assert_eq!(
             driver.joint_begin_calls, 1,
@@ -341,14 +341,14 @@ fn joint_driver_retained_path_begins_finish_from_suspended_tick() {
             "the begin refusal abandons"
         );
         assert!(
-            !driver.stop_requested,
+            !driver.stop.requested(),
             "the retained path never calls on_stop_requested"
         );
         assert_eq!(
             driver.terminal_seq_calls, 0,
             "no terminal sequence on the retained path"
         );
-        assert!(driver.suspended, "suspension sticks");
+        assert!(driver.stop.suspended(), "suspension sticks");
     }
     // Twin: a finished lane resumes at the wound-down phase.
     {
@@ -356,7 +356,7 @@ fn joint_driver_retained_path_begins_finish_from_suspended_tick() {
         let headless = headless_display();
         let mut driver = driver_with_display(&mut coord, headless.display);
         driver.seat.install(joint_lane(WindDownIo::completing(), true));
-        driver.suspended = true;
+        driver.stop.suspend();
         driver.on_tick();
         assert_eq!(driver.joint_begin_calls, 1, "the tick begins once");
         assert_eq!(
@@ -365,7 +365,7 @@ fn joint_driver_retained_path_begins_finish_from_suspended_tick() {
             "a finished lane resumes at the wound-down phase"
         );
         assert!(
-            !driver.stop_requested,
+            !driver.stop.requested(),
             "the retained path never calls on_stop_requested"
         );
         assert!(
@@ -400,7 +400,7 @@ fn dispose_retained_publication_steps_joint_driver_once_per_call() {
             None,
         );
         let (mut run, _) = retained_run_of(outcome);
-        assert!(driver.suspended, "retention suspends the driver");
+        assert!(driver.stop.suspended(), "retention suspends the driver");
         assert_eq!(
             driver.seat.finish(),
             JointFinishDriver::NotBegun,
@@ -527,7 +527,7 @@ fn dispose_retained_publication_steps_joint_driver_once_per_call() {
         );
         assert!(driver.seat.is_taken(), "the lane is kept");
         assert!(
-            driver.joint_first_error.is_none(),
+            driver.joint_first_error.get().is_none(),
             "no error on the wound-down path"
         );
         // Our gate handle drops; the detach stays pending, never joined.
@@ -576,7 +576,7 @@ fn dispose_retained_publication_abandons_on_i2_trigger() {
     assert!(driver.seat.is_empty(), "the lane is held");
     assert_eq!(drops.get(), 0, "held means never dropped");
     assert_eq!(
-        driver.joint_first_error.as_deref(),
+        driver.joint_first_error.get(),
         Some("joint finish disposition required"),
         "the first error is kept"
     );
@@ -657,7 +657,7 @@ fn dispose_retained_publication_abandon_names_latched_storage_refusal() {
     assert!(driver.seat.is_empty(), "the lane is held");
     assert_eq!(drops.get(), 0, "held means never dropped");
     assert_eq!(
-        driver.joint_first_error.as_deref(),
+        driver.joint_first_error.get(),
         Some("provider_storage_refused"),
         "the first error names the latched refusal"
     );
@@ -715,7 +715,7 @@ fn not_begun_fail_held_gap_names_latched_storage_refusal() {
     );
     assert!(driver.seat.is_empty(), "the lane is held");
     assert_eq!(
-        driver.joint_first_error.as_deref(),
+        driver.joint_first_error.get(),
         Some("provider_storage_refused"),
         "the first error names the latched refusal"
     );
@@ -772,7 +772,7 @@ fn not_begun_fail_held_gap_names_graph_refusal_first() {
     );
     assert!(driver.seat.is_empty(), "the lane is held");
     assert_eq!(
-        driver.joint_first_error.as_deref(),
+        driver.joint_first_error.get(),
         Some("terminal graph refused before native mutation"),
         "the first error names the graph refusal"
     );

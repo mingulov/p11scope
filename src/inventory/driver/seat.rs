@@ -181,7 +181,7 @@ impl LaneSeat {
         &mut self,
         end: LaneEnd<'_>,
         coordinator: &mut InventoryCoordinator<OsProcessSource>,
-        first_error: &mut Option<String>,
+        first_error: &mut FirstJointError,
         warn: &mut WarnSink<'_>,
         disclosed: Option<&mut bool>,
     ) -> Option<String> {
@@ -231,7 +231,7 @@ impl LaneSeat {
             LaneEnd::Stuck => self.mark_summary_partial(),
             LaneEnd::FinishFailed(_) | LaneEnd::Escalated(_) => {
                 self.finish = JointFinishDriver::Abandoned;
-                ClassicDriver::keep_first_joint_error(first_error, coordinator, error);
+                first_error.keep(coordinator, error);
                 if matches!(end, LaneEnd::Escalated(_)) && unnamed {
                     coordinator.note_scope_gap(
                         "joint finish held for exit".to_string(),

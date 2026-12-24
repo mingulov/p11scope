@@ -177,8 +177,8 @@ fn take_refuses_unloaded_provider_and_records_gap() {
         "terminal refusal records a gap: {:?}",
         gaps(&mut driver)
     );
-    assert!(driver.lifecycle.is_idle());
-    assert!(driver.pending_install.is_none());
+    assert!(driver.selected.is_idle());
+    assert!(!driver.selected.has_pending_install());
 }
 
 #[test]
@@ -215,8 +215,8 @@ fn take_refuses_without_manifest_permission_and_records_gap() {
         "terminal refusal records a gap: {:?}",
         gaps(&mut driver)
     );
-    assert!(driver.lifecycle.is_idle());
-    assert!(driver.pending_install.is_none());
+    assert!(driver.selected.is_idle());
+    assert!(!driver.selected.has_pending_install());
 }
 
 #[test]
@@ -235,8 +235,8 @@ fn take_refuses_when_parent_scope_is_cgroup() {
         PromotionState::Refused(PromotionRefusal::ScopeUnsupported),
         "an unqualified parent scope refuses"
     );
-    assert!(driver.lifecycle.is_idle());
-    assert!(driver.pending_install.is_none());
+    assert!(driver.selected.is_idle());
+    assert!(!driver.selected.has_pending_install());
 }
 
 #[test]
@@ -254,8 +254,8 @@ fn take_refuses_when_run_deadline_passed() {
         PromotionState::Refused(PromotionRefusal::ScopeEnded),
         "an expired run refuses new preparation"
     );
-    assert!(driver.lifecycle.is_idle());
-    assert!(driver.pending_install.is_none());
+    assert!(driver.selected.is_idle());
+    assert!(!driver.selected.has_pending_install());
 }
 
 #[test]
@@ -275,8 +275,7 @@ fn service_status_applies_to_display_and_gaps() {
         .coordinator
         .reserve_promotion_install()
         .expect("capacity reserves");
-    driver
-        .lifecycle
+    driver.selected
         .start(request, capacity, Box::new(StubActivationSource), || {
             PreparationOutcome::Failed(SelectedPreparationFailure::scripted_settled())
         })
@@ -313,8 +312,7 @@ fn stopping_cancels_service_work_and_confirms_cancelled() {
         .reserve_promotion_install()
         .expect("capacity reserves");
     let (release, gate) = std::sync::mpsc::channel::<()>();
-    driver
-        .lifecycle
+    driver.selected
         .start(
             request,
             capacity,
@@ -363,11 +361,11 @@ fn eager_retire_polls_completion_source() {
         .coordinator
         .stage_semantic_batch(SemanticBatch::scripted(domain, Vec::new(), 1));
     driver.coordinator.finalize_semantic_batches(None);
-    driver.retiring = Some(RetiringDomain::wound_down(domain));
+    driver.selected.retire(RetiringDomain::wound_down(domain));
     // Without a minter the namespace holds, never forced.
     driver.on_tick();
     assert_eq!(driver.retiring_domain(), Some(domain));
-    driver.completion_source = Some(Box::new(StubCompletionSource(Some(
+    driver.set_completion_source(Box::new(StubCompletionSource(Some(
         SessionNativeCompletion::scripted(domain),
     ))));
     driver.on_tick();
@@ -399,8 +397,8 @@ fn refused_retire_preserves_completion_across_attempts() {
     driver
         .coordinator
         .stage_semantic_batch(SemanticBatch::scripted(domain, Vec::new(), 1));
-    driver.retiring = Some(RetiringDomain::wound_down(domain));
-    driver.completion_source = Some(Box::new(StubCompletionSource(Some(
+    driver.selected.retire(RetiringDomain::wound_down(domain));
+    driver.set_completion_source(Box::new(StubCompletionSource(Some(
         SessionNativeCompletion::scripted(domain),
     ))));
     driver.on_tick();
@@ -434,8 +432,8 @@ fn failed_completion_mint_reports_once_and_holds_retirement() {
         .coordinator
         .stage_semantic_batch(SemanticBatch::scripted(domain, Vec::new(), 1));
     driver.coordinator.finalize_semantic_batches(None);
-    driver.retiring = Some(RetiringDomain::wound_down(domain));
-    driver.completion_source = Some(Box::new(FailingCompletionSource {
+    driver.selected.retire(RetiringDomain::wound_down(domain));
+    driver.set_completion_source(Box::new(FailingCompletionSource {
         failure: Some("detach never joined".to_owned()),
     }));
     driver.on_tick();
@@ -488,19 +486,12 @@ fn failed_completion_mint_of_a_joint_wind_down_reports_once() {
         .seat
         .install(joint_lane(WindDownIo::completing(), true));
     let domain = install_promotion_for_wind_down(&mut driver);
-    driver.completion_source = Some(Box::new(FailingCompletionSource {
+    driver.set_completion_source(Box::new(FailingCompletionSource {
         failure: Some("detach never joined".to_owned()),
     }));
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
-    driver
-        .retiring
-        .as_mut()
-        .expect("retiring")
-        .winding
-        .as_mut()
-        .expect("winding")
-        .seat
-        .lane_mut()
+    driver.selected.winding_mut()
+        .expect("winding").seat_mut().lane_mut()
         .expect("lane")
         .set_test_joint_frame(false);
     for _ in 0..3 {
@@ -542,7 +533,7 @@ fn failed_finish_publication_keeps_lane_until_published() {
         "the validating lane stays until terminal publication completes"
     );
     assert!(
-        driver.installed_promotion.is_some(),
+        driver.selected.installed_promotion().is_some(),
         "no end is confirmed before publication"
     );
     assert!(
@@ -564,7 +555,7 @@ fn failed_finish_publication_keeps_lane_until_published() {
         .age_staged_for_test(Instant::now() - Duration::from_secs(5));
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
     assert!(driver.seat.is_empty(), "publication releases the lane");
-    assert!(driver.installed_promotion.is_none());
+    assert!(driver.selected.installed_promotion().is_none());
     assert_eq!(driver.retiring_domain(), Some(domain));
     assert_eq!(
         driver.display.as_ref().expect("display").promotion_state(),
@@ -639,7 +630,7 @@ fn failed_nonempty_finish_with_uncertainty_still_winds_down() {
         driver.seat.is_empty(),
         "terminal loss disposes: the lane releases despite the refused cut"
     );
-    assert!(driver.installed_promotion.is_none());
+    assert!(driver.selected.installed_promotion().is_none());
     assert_eq!(driver.retiring_domain(), Some(domain));
     assert_eq!(
         driver.display.as_ref().expect("display").promotion_state(),
@@ -663,7 +654,7 @@ fn failed_nonempty_finish_with_uncertainty_still_winds_down() {
     );
     // The retire disposes the refused shadow without restoring
     // positives: the proof retires, and the domain still refuses.
-    driver.completion_source = Some(Box::new(StubCompletionSource(Some(
+    driver.set_completion_source(Box::new(StubCompletionSource(Some(
         SessionNativeCompletion::scripted(domain),
     ))));
     driver.on_tick();
@@ -862,7 +853,7 @@ fn refused_finish_terminates_open_operations_before_shadow_disposal() {
     );
     // The retire then disposes the refused shadow without
     // restoring positives — over claims already unknown.
-    driver.completion_source = Some(Box::new(StubCompletionSource(Some(
+    driver.set_completion_source(Box::new(StubCompletionSource(Some(
         SessionNativeCompletion::scripted(domain),
     ))));
     driver.on_tick();
@@ -902,7 +893,7 @@ fn reclaim_without_handoff_records_no_take() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    assert!(driver.pending_install.is_none(), "no handoff held");
+    assert!(!driver.selected.has_pending_install(), "no handoff held");
     driver.on_stop_requested();
     assert_eq!(
         driver.reclaim_calls,

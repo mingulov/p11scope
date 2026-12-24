@@ -15,21 +15,14 @@ fn joint_winding_retire_refused_then_ok_retries_without_reaping() {
     quiesce_domain_for_retire(&mut *driver.coordinator, domain);
     let (source, mint_polls, _) =
         CountingSource::scripted(Some(SessionNativeCompletion::scripted(domain)));
-    driver.completion_source = Some(Box::new(source));
+    driver.set_completion_source(Box::new(source));
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
     assert!(
         driver.coordinator.promotion_finish(),
         "A's promotion finish runs"
     );
-    driver
-        .retiring
-        .as_mut()
-        .expect("retiring")
-        .winding
-        .as_mut()
-        .expect("winding")
-        .seat
-        .lane_mut()
+    driver.selected.winding_mut()
+        .expect("winding").seat_mut().lane_mut()
         .expect("lane")
         .set_test_joint_frame(false);
     driver
@@ -93,17 +86,10 @@ fn foreign_completion_for_another_domain_reports_without_debug_id() {
     quiesce_domain_for_retire(&mut *driver.coordinator, domain);
     let foreign = NativeDomainId::try_mint().expect("domain mints");
     let (source, _, _) = CountingSource::scripted(Some(SessionNativeCompletion::scripted(foreign)));
-    driver.completion_source = Some(Box::new(source));
+    driver.set_completion_source(Box::new(source));
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
-    driver
-        .retiring
-        .as_mut()
-        .expect("retiring")
-        .winding
-        .as_mut()
-        .expect("winding")
-        .seat
-        .lane_mut()
+    driver.selected.winding_mut()
+        .expect("winding").seat_mut().lane_mut()
         .expect("lane")
         .set_test_joint_frame(false);
     driver.on_tick();
@@ -148,17 +134,10 @@ fn own_domain_completion_without_live_finalizer_stays_silent() {
     driver.seat.install(joint_lane(WindDownIo::completing(), true));
     let domain = install_promotion_for_wind_down(&mut driver);
     let (source, _, _) = CountingSource::scripted(Some(SessionNativeCompletion::scripted(domain)));
-    driver.completion_source = Some(Box::new(source));
+    driver.set_completion_source(Box::new(source));
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
-    driver
-        .retiring
-        .as_mut()
-        .expect("retiring")
-        .winding
-        .as_mut()
-        .expect("winding")
-        .seat
-        .lane_mut()
+    driver.selected.winding_mut()
+        .expect("winding").seat_mut().lane_mut()
         .expect("lane")
         .set_test_joint_frame(false);
     driver.on_tick();
@@ -195,7 +174,7 @@ fn promotion_wind_down_scopes_promotion_finish_to_a() {
         );
         let (source, _, _) =
             CountingSource::scripted(Some(SessionNativeCompletion::scripted(domain)));
-        driver.completion_source = Some(Box::new(source));
+        driver.set_completion_source(Box::new(source));
         driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
         assert!(
             driver.coordinator.promotion_finish(),
@@ -213,15 +192,8 @@ fn promotion_wind_down_scopes_promotion_finish_to_a() {
             "the flag stays set until A retires"
         );
         // The frame drains; A retires and clears the flag.
-        driver
-            .retiring
-            .as_mut()
-            .expect("retiring")
-            .winding
-            .as_mut()
-            .expect("winding")
-            .seat
-            .lane_mut()
+        driver.selected.winding_mut()
+            .expect("winding").seat_mut().lane_mut()
             .expect("lane")
             .set_test_joint_frame(false);
         driver.on_tick();
@@ -264,7 +236,7 @@ fn stop_during_promotion_finish_discloses_once() {
     let domain = install_promotion_for_wind_down(&mut driver);
     quiesce_domain_for_retire(&mut *driver.coordinator, domain);
     let (source, _, _) = CountingSource::scripted(Some(SessionNativeCompletion::scripted(domain)));
-    driver.completion_source = Some(Box::new(source));
+    driver.set_completion_source(Box::new(source));
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
     assert!(
         driver.coordinator.promotion_finish(),
@@ -273,16 +245,11 @@ fn stop_during_promotion_finish_discloses_once() {
     // A stop during the finish keeps it and discloses once.
     driver.on_stop_requested();
     {
-        let winding = driver
-            .retiring
-            .as_ref()
-            .expect("retiring")
-            .winding
-            .as_ref()
+        let winding = driver.selected.winding()
             .expect("A's finish is kept");
-        assert!(winding.joint, "A keeps its promotion finish");
-        assert_eq!(winding.seat.finish(), JointFinishDriver::Published);
-        assert!(winding.seat.is_taken(), "A's lane is kept");
+        assert!(winding.joint(), "A keeps its promotion finish");
+        assert_eq!(winding.seat().finish(), JointFinishDriver::Published);
+        assert!(winding.seat().is_taken(), "A's lane is kept");
     }
     let stops: Vec<(String, String)> = gaps(&mut driver)
         .into_iter()
@@ -302,15 +269,8 @@ fn stop_during_promotion_finish_discloses_once() {
     // retires, and no second gap appears.
     driver.on_tick();
     assert!(polls.get() >= 1, "the kept finish still polls");
-    driver
-        .retiring
-        .as_mut()
-        .expect("retiring")
-        .winding
-        .as_mut()
-        .expect("winding")
-        .seat
-        .lane_mut()
+    driver.selected.winding_mut()
+        .expect("winding").seat_mut().lane_mut()
         .expect("lane")
         .set_test_joint_frame(false);
     release_gate(&gate);
@@ -350,7 +310,7 @@ fn stop_during_legacy_winding_holds_lane_and_records_one_gap() {
         quiesce_domain_for_retire(&mut *driver.coordinator, domain);
         let (source, _, _) =
             CountingSource::scripted(Some(SessionNativeCompletion::scripted(domain)));
-        driver.completion_source = Some(Box::new(source));
+        driver.set_completion_source(Box::new(source));
         driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
         driver.on_tick();
         assert_eq!(
@@ -396,7 +356,7 @@ fn stop_during_joint_winding_holds_lane_and_records_one_gap() {
         quiesce_domain_for_retire(&mut *driver.coordinator, domain);
         let (source, _, _) =
             CountingSource::scripted(Some(SessionNativeCompletion::scripted(domain)));
-        driver.completion_source = Some(Box::new(source));
+        driver.set_completion_source(Box::new(source));
         driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
         driver.on_tick();
         assert_eq!(
@@ -445,15 +405,8 @@ fn legacy_h3_staged_lane_winds_down_and_retires_on_cancel() {
         !driver.coordinator.joint_domain_has_pending_work(domain),
         "h3 does not hold the shared wind-down gate"
     );
-    let lane = driver
-        .retiring
-        .as_ref()
-        .expect("retiring")
-        .winding
-        .as_ref()
-        .expect("winding")
-        .seat
-        .lane()
+    let lane = driver.selected.winding()
+        .expect("winding").seat().lane()
         .expect("lane");
     assert!(!lane.has_joint_frame(), "a legacy lane stays frameless");
     let (completion, refusal) = driver
@@ -463,7 +416,7 @@ fn legacy_h3_staged_lane_winds_down_and_retires_on_cancel() {
     assert_eq!(refusal, JointRetireRefusal::PendingWork);
     assert_eq!(completion.domain(), domain);
     let (source, _, _) = CountingSource::scripted(Some(SessionNativeCompletion::scripted(domain)));
-    driver.completion_source = Some(Box::new(source));
+    driver.set_completion_source(Box::new(source));
     driver.on_tick();
     assert_eq!(
         driver.retiring_domain(),
@@ -624,7 +577,7 @@ fn second_signal_at_lane_stop_escalates_the_begun_finish() {
     lane.set_scripted_finish_poll_for_test(Some(Ok(JointCommitProgress::Pending)));
     driver.seat.install(lane);
     driver.seat.set_finish(JointFinishDriver::Polling);
-    driver.second_signal = Some(&|| true);
+    driver.stop.set_second_signal(Some(&|| true));
     driver.on_lane_stopped();
     assert_eq!(
         driver.seat.finish(),
@@ -633,7 +586,7 @@ fn second_signal_at_lane_stop_escalates_the_begun_finish() {
     );
     assert!(driver.seat.is_empty(), "the escalation holds its lane");
     assert_eq!(
-        driver.joint_first_error.as_deref(),
+        driver.joint_first_error.get(),
         Some("second stop during joint finish"),
         "the escalation keeps its cause"
     );
@@ -659,7 +612,7 @@ fn lane_stop_without_second_signal_steps_the_begun_finish() {
     lane.set_scripted_finish_poll_for_test(Some(Ok(JointCommitProgress::Pending)));
     driver.seat.install(lane);
     driver.seat.set_finish(JointFinishDriver::Polling);
-    driver.second_signal = Some(&|| false);
+    driver.stop.set_second_signal(Some(&|| false));
     driver.on_lane_stopped();
     assert_eq!(
         driver.seat.finish(),
@@ -668,7 +621,7 @@ fn lane_stop_without_second_signal_steps_the_begun_finish() {
     );
     assert!(driver.seat.is_taken(), "the polling lane is kept");
     assert!(
-        driver.joint_first_error.is_none(),
+        driver.joint_first_error.get().is_none(),
         "no error without escalation"
     );
 }
@@ -696,7 +649,7 @@ fn completed_framed_lane_waits_for_the_seal() {
         driver.seat.is_taken(),
         "the not-ready take keeps the lane"
     );
-    assert!(driver.joint_first_error.is_none(), "no error while waiting");
+    assert!(driver.joint_first_error.get().is_none(), "no error while waiting");
     assert_eq!(drops.get(), 0, "kept means never dropped");
     // The seal drains; the retry completes it.
     driver
@@ -725,7 +678,7 @@ fn joint_first_error_keeps_first_across_holds() {
     driver.seat.install(lane);
     driver.on_stop_requested();
     assert_eq!(
-        driver.joint_first_error.as_deref(),
+        driver.joint_first_error.get(),
         Some("joint finish disposition required"),
         "the first hold keeps the default reason"
     );
@@ -744,7 +697,7 @@ fn joint_first_error_keeps_first_across_holds() {
         "the second hold abandons again"
     );
     assert_eq!(
-        driver.joint_first_error.as_deref(),
+        driver.joint_first_error.get(),
         Some("joint finish disposition required"),
         "the first error wins across holds"
     );
@@ -762,7 +715,7 @@ fn joint_published_wound_down_failure_keeps_preset_first_error() {
     io.fail_poll = true;
     driver.seat.install(joint_lane(io, true));
     driver.seat.set_finish(JointFinishDriver::Published);
-    driver.joint_first_error = Some("the earlier disposition".to_string());
+    driver.joint_first_error.pose("the earlier disposition");
     driver.on_tick();
     assert_eq!(
         driver.seat.finish(),
@@ -771,7 +724,7 @@ fn joint_published_wound_down_failure_keeps_preset_first_error() {
     );
     assert!(driver.seat.is_empty(), "the lane is held");
     assert_eq!(
-        driver.joint_first_error.as_deref(),
+        driver.joint_first_error.get(),
         Some("the earlier disposition"),
         "the pre-set first error survives the wound-down failure"
     );
@@ -800,7 +753,7 @@ fn consume_gated_published_lane_escalates_on_second_signal() {
     lane.set_test_joint_frame(false);
     driver.seat.install(lane);
     driver.seat.set_finish(JointFinishDriver::Published);
-    driver.second_signal = Some(&|| true);
+    driver.stop.set_second_signal(Some(&|| true));
     let stop = std::cell::Cell::new(false);
     let stop_now = || stop.get();
     let clock = super::tests::consume_clock(&stop_now);
@@ -824,7 +777,7 @@ fn consume_gated_published_lane_escalates_on_second_signal() {
     assert!(driver.seat.is_empty(), "the escalation holds its lane");
     assert_eq!(polls.get(), 1, "one poll, then the escalation");
     assert_eq!(
-        driver.joint_first_error.as_deref(),
+        driver.joint_first_error.get(),
         Some("second stop during joint finish"),
         "the escalation keeps its cause"
     );
@@ -887,7 +840,7 @@ fn consume_published_lane_past_run_deadline_completes_without_gap() {
         "no hold abandons the joined finish"
     );
     assert!(
-        driver.joint_first_error.is_none(),
+        driver.joint_first_error.get().is_none(),
         "no error on a clean join past the deadline"
     );
     assert!(

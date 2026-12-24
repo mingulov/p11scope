@@ -323,7 +323,7 @@ pub(in crate::inventory) fn disclose_stop_counts_once(
     coordinator: &mut InventoryCoordinator<OsProcessSource>,
     warn: &mut WarnSink<'_>,
 ) {
-    if !stop_counts_owed(winding.stop_disclosed) {
+    if !stop_counts_owed(winding.stop_disclosed()) {
         return;
     }
     disclose_semantic_stop(counts, coordinator, warn);

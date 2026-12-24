@@ -346,7 +346,7 @@ fn retained_tick_conversion_reports_partial_summary() {
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     driver.seat.install(joint_lane(WindDownIo::completing(), false));
-    driver.suspended = true;
+    driver.stop.suspend();
     driver.seat.set_commit_pending(true);
     driver.on_tick();
     assert!(
@@ -502,7 +502,7 @@ fn retained_tick_commit_refusal_converts_like_poll() {
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     driver.seat.install(joint_lane(WindDownIo::completing(), false));
-    driver.suspended = true;
+    driver.stop.suspend();
     driver.seat.set_commit_pending(true);
     // The Tick cursor polls the pending commit first and refuses.
     driver.on_tick();
@@ -520,7 +520,7 @@ fn retained_tick_commit_refusal_converts_like_poll() {
         "the held commit pends nothing"
     );
     assert!(
-        driver.joint_first_error.is_none(),
+        driver.joint_first_error.get().is_none(),
         "a converted commit refusal keeps no run error"
     );
     // The Poll cursor then commits the legacy way past the held
@@ -560,7 +560,7 @@ fn retained_poll_commit_refusal_converts_before_tick() {
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     driver.seat.install(joint_lane(WindDownIo::completing(), false));
-    driver.suspended = true;
+    driver.stop.suspend();
     driver.seat.set_commit_pending(true);
     // The Poll cursor polls the pending commit first and refuses.
     let polled = driver.poll_commit(false);
@@ -582,7 +582,7 @@ fn retained_poll_commit_refusal_converts_before_tick() {
     // The suspended tick past the hold is a no-op.
     driver.on_tick();
     assert!(
-        driver.joint_first_error.is_none(),
+        driver.joint_first_error.get().is_none(),
         "a converted commit refusal keeps no run error"
     );
     let stops: Vec<(String, String)> = gaps(&mut driver)
@@ -646,18 +646,15 @@ fn joint_unavailable_fold_degrades_with_observed_s1() {
     coordinator.set_joint_first_overload(true);
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.suspended = true;
-    driver.joint_first_error = Some(
-        crate::inventory_semantics::SemanticRefusal::Unavailable
-            .code()
-            .to_string(),
-    );
+    driver.stop.suspend();
+    driver.joint_first_error.pose(crate::inventory_semantics::SemanticRefusal::Unavailable
+            .code());
     assert!(
         driver.fold_retained_joint_error(None).is_none(),
         "an Unavailable finish with observed S1 folds no run error"
     );
     assert!(
-        driver.joint_first_error.is_none(),
+        driver.joint_first_error.get().is_none(),
         "the degraded error is consumed, never revived later"
     );
 }
@@ -674,12 +671,9 @@ fn joint_unavailable_fold_refuses_without_observed_s1() {
     );
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.suspended = true;
-    driver.joint_first_error = Some(
-        crate::inventory_semantics::SemanticRefusal::Unavailable
-            .code()
-            .to_string(),
-    );
+    driver.stop.suspend();
+    driver.joint_first_error.pose(crate::inventory_semantics::SemanticRefusal::Unavailable
+            .code());
     let error = driver.fold_retained_joint_error(None);
     assert_eq!(
         error.as_ref().map(|error| error.to_string()).as_deref(),
@@ -687,7 +681,7 @@ fn joint_unavailable_fold_refuses_without_observed_s1() {
         "an Unavailable finish with no S1 data still ends the run"
     );
     assert!(
-        driver.joint_first_error.is_none(),
+        driver.joint_first_error.get().is_none(),
         "the folded error is consumed"
     );
 }
@@ -702,12 +696,9 @@ fn joint_internal_unavailable_fold_still_fails_with_observed_s1() {
     assert!(!coordinator.joint_first_overload());
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.suspended = true;
-    driver.joint_first_error = Some(
-        crate::inventory_semantics::SemanticRefusal::Unavailable
-            .code()
-            .to_string(),
-    );
+    driver.stop.suspend();
+    driver.joint_first_error.pose(crate::inventory_semantics::SemanticRefusal::Unavailable
+            .code());
     let error = driver.fold_retained_joint_error(None);
     assert_eq!(
         error.as_ref().map(|error| error.to_string()).as_deref(),
@@ -724,8 +715,8 @@ fn joint_other_fold_still_fails_with_observed_s1() {
     stage_observed_s1_edge(&mut coordinator);
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.suspended = true;
-    driver.joint_first_error = Some("joint finish disposition required".to_string());
+    driver.stop.suspend();
+    driver.joint_first_error.pose("joint finish disposition required");
     let error = driver.fold_retained_joint_error(None);
     assert_eq!(
         error.as_ref().map(|error| error.to_string()).as_deref(),
@@ -745,13 +736,10 @@ fn joint_unavailable_fold_degrades_on_stop_requested_abandoned() {
     coordinator.set_joint_first_overload(true);
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.stop_requested = true;
+    driver.stop.request();
     driver.seat.set_finish(JointFinishDriver::Abandoned);
-    driver.joint_first_error = Some(
-        crate::inventory_semantics::SemanticRefusal::Unavailable
-            .code()
-            .to_string(),
-    );
+    driver.joint_first_error.pose(crate::inventory_semantics::SemanticRefusal::Unavailable
+            .code());
     assert!(
         driver.fold_retained_joint_error(None).is_none(),
         "the stop-requested arm degrades with observed S1 too"
@@ -765,13 +753,10 @@ fn joint_unavailable_fold_refuses_on_stop_requested_abandoned_without_s1() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.stop_requested = true;
+    driver.stop.request();
     driver.seat.set_finish(JointFinishDriver::Abandoned);
-    driver.joint_first_error = Some(
-        crate::inventory_semantics::SemanticRefusal::Unavailable
-            .code()
-            .to_string(),
-    );
+    driver.joint_first_error.pose(crate::inventory_semantics::SemanticRefusal::Unavailable
+            .code());
     let error = driver.fold_retained_joint_error(None);
     assert_eq!(
         error.as_ref().map(|error| error.to_string()).as_deref(),
@@ -793,7 +778,7 @@ fn retained_deadline_with_pending_publication_names_the_retained_run() {
     driver.seat.set_commit_pending(true);
     let outcome = retain_with_cause(&mut driver, ZeroPassCause::Deadline, None);
     assert!(outcome.retained.is_some(), "the deadline retains the run");
-    assert!(driver.suspended, "the run suspends beside the driver");
+    assert!(driver.stop.suspended(), "the run suspends beside the driver");
     super::take_warned_for_test();
     let stop_now = || false;
     let clock = consume_clock(&stop_now);
@@ -827,7 +812,7 @@ fn retained_operator_stop_freezes_prearm_probe_and_stop() {
     let headless = headless_display();
     let stop = || true;
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.prearm_stop_probe = Some(&stop);
+    driver.stop.set_probe(Some(&stop));
     driver.seat.install(joint_lane(WindDownIo::completing(), false));
     driver.seat.set_commit_pending(true);
     let outcome = retain_with_cause(&mut driver, ZeroPassCause::OperatorStop, None);
@@ -836,10 +821,10 @@ fn retained_operator_stop_freezes_prearm_probe_and_stop() {
     let clock = consume_clock(&stop_now);
     let (stopped, error, _zero_pass) = driver.consume_outcome(outcome, &clock, &mut |_, _| Ok(()));
     assert!(error.is_none(), "the retained run finalizes");
-    assert_eq!(driver.prearm_probe_stop, Some(true));
+    assert_eq!(driver.stop.frozen(), Some(true));
     assert!(stopped.is_none(), "a scan lane stops nothing");
     assert!(driver.coordinator.has_prearm());
-    let stop = driver.prearm_probe_stop.unwrap_or(false) || driver.coordinator.capture_failed();
+    let stop = driver.stop.frozen().unwrap_or(false) || driver.coordinator.capture_failed();
     let cause = if stop {
         crate::render::PrearmWatchEnd::Stop
     } else {

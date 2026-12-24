@@ -29,7 +29,7 @@ fn consume_released_published_lane_completes_without_gap() {
     );
     assert_eq!(polls.get(), 1, "one poll joins the detach");
     assert!(
-        driver.joint_first_error.is_none(),
+        driver.joint_first_error.get().is_none(),
         "no error on a clean join"
     );
     assert!(
@@ -66,7 +66,7 @@ fn repeated_stop_request_escalates_polling_finish() {
     );
     assert!(driver.seat.is_empty(), "the escalation holds its lane");
     assert_eq!(
-        driver.joint_first_error.as_deref(),
+        driver.joint_first_error.get(),
         Some("second stop during joint finish"),
         "the escalation keeps its cause"
     );
@@ -101,7 +101,7 @@ fn joint_abandon_commit_failure_is_kept_as_a_gap() {
         "the abandon proceeds past the commit failure"
     );
     assert_eq!(
-        driver.joint_first_error.as_deref(),
+        driver.joint_first_error.get(),
         Some("joint finish disposition required"),
         "the abandon reason stays the first error"
     );
@@ -141,8 +141,7 @@ fn stop_drains_service_without_installing() {
         .coordinator
         .reserve_promotion_install()
         .expect("capacity reserves");
-    driver
-        .lifecycle
+    driver.selected
         .start(request, capacity, Box::new(StubActivationSource), || {
             PreparationOutcome::Failed(SelectedPreparationFailure::scripted_settled())
         })
@@ -150,8 +149,8 @@ fn stop_drains_service_without_installing() {
     driver.on_stop_requested();
     // The stop polls once; later hooks drain the service.
     tick_until_idle(&mut driver);
-    assert!(driver.lifecycle.is_idle());
-    assert!(driver.pending_install.is_none());
+    assert!(driver.selected.is_idle());
+    assert!(!driver.selected.has_pending_install());
     assert!(driver.seat.is_empty(), "teardown never installs");
     assert_eq!(
         driver.display.as_ref().expect("display").promotion_state(),
@@ -163,52 +162,42 @@ fn stop_drains_service_without_installing() {
 fn quiet_tick_without_display_is_noop() {
     let mut coordinator = coordinator();
     let mut driver = ClassicDriver {
-        coordinator: &mut coordinator,
-        inventory_scope: None,
-        scope: InventoryRunScope::Pid(std::process::id()),
-        seal_scope: Scope::Pid(std::process::id()),
-        cgroup: None,
-        max_scan_pids: None,
-        guard: UnavailableImageGuard,
-        deadline: None,
-        attach_backend: crate::attach::BackendSelection::Auto,
-        identity: None,
-        display: None,
-        seat: LaneSeat::new(None),
-        scan_seal_pending: false,
-        scan_seal_settle: ScanSealSettle::default(),
-        second_signal: None,
-        lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
-        completion_source: None,
-        pending_install: None,
-        installed_promotion: None,
-        retiring: None,
-        stop_requested: false,
-        prearm_stop_probe: None,
-        prearm_probe_stop: None,
-        joint_first_error: None,
-        suspended: false,
-        #[cfg(test)]
-        terminal_seq_calls: 0,
-        #[cfg(test)]
-        reclaim_calls: Vec::new(),
-        #[cfg(test)]
-        joint_begin_calls: 0,
-        #[cfg(test)]
-        joint_step_calls: 0,
-        #[cfg(test)]
-        joint_commit_polls: 0,
-        #[cfg(test)]
-        take_promotion_work_calls: 0,
-        #[cfg(test)]
-        drive_pending_install_calls: 0,
-        #[cfg(test)]
-        service_caller_metadata_calls: 0,
-        #[cfg(test)]
-        commit_calls: 0,
-    };
+coordinator: &mut coordinator,
+inventory_scope: None,
+scope: InventoryRunScope::Pid(std::process::id()),
+scan_seal: ScanSeal::new(Scope::Pid(std::process::id()), false, ScanSealSettle::default()),
+cgroup: None,
+max_scan_pids: None,
+guard: UnavailableImageGuard,
+deadline: None,
+attach_backend: crate::attach::BackendSelection::Auto,
+identity: None,
+display: None,
+seat: LaneSeat::new(None),
+stop: DriverStop::new(None, None),
+selected: SelectedLanes::new(),
+joint_first_error: FirstJointError::default(),
+#[cfg(test)]
+terminal_seq_calls: 0,
+#[cfg(test)]
+reclaim_calls: Vec::new(),
+#[cfg(test)]
+joint_begin_calls: 0,
+#[cfg(test)]
+joint_step_calls: 0,
+#[cfg(test)]
+joint_commit_polls: 0,
+#[cfg(test)]
+take_promotion_work_calls: 0,
+#[cfg(test)]
+drive_pending_install_calls: 0,
+#[cfg(test)]
+service_caller_metadata_calls: 0,
+#[cfg(test)]
+commit_calls: 0,
+};
     driver.on_tick();
-    assert!(driver.lifecycle.is_idle());
+    assert!(driver.selected.is_idle());
     assert!(gaps(&mut driver).is_empty(), "quiet tick records nothing");
 }
 

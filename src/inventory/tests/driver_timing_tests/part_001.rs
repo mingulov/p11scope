@@ -348,50 +348,40 @@
         scene.stub.receipt_free = true;
         scene.lane.install_test_io(Box::new(scene.stub));
         let mut driver = ClassicDriver {
-            coordinator: &mut scene.coordinator,
-            inventory_scope: None,
-            scope: InventoryRunScope::Pid(std::process::id()),
-            seal_scope: Scope::Pid(std::process::id()),
-            cgroup: None,
-            max_scan_pids: None,
-            guard: UnavailableImageGuard,
-            deadline: None,
-            attach_backend: crate::attach::BackendSelection::Auto,
-            identity: None,
-            display: None,
-            seat: LaneSeat::new(Some(scene.lane)),
-            scan_seal_pending: false,
-            scan_seal_settle: ScanSealSettle::default(),
-            second_signal: None,
-            lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
-            completion_source: None,
-            pending_install: None,
-            installed_promotion: None,
-            retiring: None,
-            stop_requested: false,
-            prearm_stop_probe: None,
-            prearm_probe_stop: None,
-            joint_first_error: None,
-            suspended: false,
-            #[cfg(test)]
-            terminal_seq_calls: 0,
-            #[cfg(test)]
-            reclaim_calls: Vec::new(),
-            #[cfg(test)]
-            joint_begin_calls: 0,
-            #[cfg(test)]
-            joint_step_calls: 0,
-            #[cfg(test)]
-            joint_commit_polls: 0,
-            #[cfg(test)]
-            take_promotion_work_calls: 0,
-            #[cfg(test)]
-            drive_pending_install_calls: 0,
-            #[cfg(test)]
-            service_caller_metadata_calls: 0,
-            #[cfg(test)]
-            commit_calls: 0,
-        };
+coordinator: &mut scene.coordinator,
+inventory_scope: None,
+scope: InventoryRunScope::Pid(std::process::id()),
+scan_seal: ScanSeal::new(Scope::Pid(std::process::id()), false, ScanSealSettle::default()),
+cgroup: None,
+max_scan_pids: None,
+guard: UnavailableImageGuard,
+deadline: None,
+attach_backend: crate::attach::BackendSelection::Auto,
+identity: None,
+display: None,
+seat: LaneSeat::new(Some(scene.lane)),
+stop: DriverStop::new(None, None),
+selected: SelectedLanes::new(),
+joint_first_error: FirstJointError::default(),
+#[cfg(test)]
+terminal_seq_calls: 0,
+#[cfg(test)]
+reclaim_calls: Vec::new(),
+#[cfg(test)]
+joint_begin_calls: 0,
+#[cfg(test)]
+joint_step_calls: 0,
+#[cfg(test)]
+joint_commit_polls: 0,
+#[cfg(test)]
+take_promotion_work_calls: 0,
+#[cfg(test)]
+drive_pending_install_calls: 0,
+#[cfg(test)]
+service_caller_metadata_calls: 0,
+#[cfg(test)]
+commit_calls: 0,
+};
         // The first tick stages; a fresh staged batch stays staged
         // across further ticks instead of committing early.
         driver.on_tick();
@@ -444,50 +434,40 @@
         scene.stub.saturated = true;
         scene.lane.install_test_io(Box::new(scene.stub));
         let mut driver = ClassicDriver {
-            coordinator: &mut scene.coordinator,
-            inventory_scope: None,
-            scope: InventoryRunScope::Pid(std::process::id()),
-            seal_scope: Scope::Pid(std::process::id()),
-            cgroup: None,
-            max_scan_pids: None,
-            guard: UnavailableImageGuard,
-            deadline: None,
-            attach_backend: crate::attach::BackendSelection::Auto,
-            identity: None,
-            display: None,
-            seat: LaneSeat::new(Some(scene.lane)),
-            scan_seal_pending: false,
-            scan_seal_settle: ScanSealSettle::default(),
-            second_signal: None,
-            lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
-            completion_source: None,
-            pending_install: None,
-            installed_promotion: None,
-            retiring: None,
-            stop_requested: false,
-            prearm_stop_probe: None,
-            prearm_probe_stop: None,
-            joint_first_error: None,
-            suspended: false,
-            #[cfg(test)]
-            terminal_seq_calls: 0,
-            #[cfg(test)]
-            reclaim_calls: Vec::new(),
-            #[cfg(test)]
-            joint_begin_calls: 0,
-            #[cfg(test)]
-            joint_step_calls: 0,
-            #[cfg(test)]
-            joint_commit_polls: 0,
-            #[cfg(test)]
-            take_promotion_work_calls: 0,
-            #[cfg(test)]
-            drive_pending_install_calls: 0,
-            #[cfg(test)]
-            service_caller_metadata_calls: 0,
-            #[cfg(test)]
-            commit_calls: 0,
-        };
+coordinator: &mut scene.coordinator,
+inventory_scope: None,
+scope: InventoryRunScope::Pid(std::process::id()),
+scan_seal: ScanSeal::new(Scope::Pid(std::process::id()), false, ScanSealSettle::default()),
+cgroup: None,
+max_scan_pids: None,
+guard: UnavailableImageGuard,
+deadline: None,
+attach_backend: crate::attach::BackendSelection::Auto,
+identity: None,
+display: None,
+seat: LaneSeat::new(Some(scene.lane)),
+stop: DriverStop::new(None, None),
+selected: SelectedLanes::new(),
+joint_first_error: FirstJointError::default(),
+#[cfg(test)]
+terminal_seq_calls: 0,
+#[cfg(test)]
+reclaim_calls: Vec::new(),
+#[cfg(test)]
+joint_begin_calls: 0,
+#[cfg(test)]
+joint_step_calls: 0,
+#[cfg(test)]
+joint_commit_polls: 0,
+#[cfg(test)]
+take_promotion_work_calls: 0,
+#[cfg(test)]
+drive_pending_install_calls: 0,
+#[cfg(test)]
+service_caller_metadata_calls: 0,
+#[cfg(test)]
+commit_calls: 0,
+};
         // A saturated collection quantum means the EVENTS ring likely
         // still holds more: the tick commits promptly so the next
         // service drains again, instead of waiting for the next pass
@@ -516,50 +496,40 @@
         scene.stub.ring_loss = std::collections::VecDeque::from([0, 7, 7, 12]);
         scene.lane.install_test_io(Box::new(scene.stub));
         let mut driver = ClassicDriver {
-            coordinator: &mut scene.coordinator,
-            inventory_scope: None,
-            scope: InventoryRunScope::Pid(std::process::id()),
-            seal_scope: Scope::Pid(std::process::id()),
-            cgroup: None,
-            max_scan_pids: None,
-            guard: UnavailableImageGuard,
-            deadline: None,
-            attach_backend: crate::attach::BackendSelection::Auto,
-            identity: None,
-            display: None,
-            seat: LaneSeat::new(Some(scene.lane)),
-            scan_seal_pending: false,
-            scan_seal_settle: ScanSealSettle::default(),
-            second_signal: None,
-            lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
-            completion_source: None,
-            pending_install: None,
-            installed_promotion: None,
-            retiring: None,
-            stop_requested: false,
-            prearm_stop_probe: None,
-            prearm_probe_stop: None,
-            joint_first_error: None,
-            suspended: false,
-            #[cfg(test)]
-            terminal_seq_calls: 0,
-            #[cfg(test)]
-            reclaim_calls: Vec::new(),
-            #[cfg(test)]
-            joint_begin_calls: 0,
-            #[cfg(test)]
-            joint_step_calls: 0,
-            #[cfg(test)]
-            joint_commit_polls: 0,
-            #[cfg(test)]
-            take_promotion_work_calls: 0,
-            #[cfg(test)]
-            drive_pending_install_calls: 0,
-            #[cfg(test)]
-            service_caller_metadata_calls: 0,
-            #[cfg(test)]
-            commit_calls: 0,
-        };
+coordinator: &mut scene.coordinator,
+inventory_scope: None,
+scope: InventoryRunScope::Pid(std::process::id()),
+scan_seal: ScanSeal::new(Scope::Pid(std::process::id()), false, ScanSealSettle::default()),
+cgroup: None,
+max_scan_pids: None,
+guard: UnavailableImageGuard,
+deadline: None,
+attach_backend: crate::attach::BackendSelection::Auto,
+identity: None,
+display: None,
+seat: LaneSeat::new(Some(scene.lane)),
+stop: DriverStop::new(None, None),
+selected: SelectedLanes::new(),
+joint_first_error: FirstJointError::default(),
+#[cfg(test)]
+terminal_seq_calls: 0,
+#[cfg(test)]
+reclaim_calls: Vec::new(),
+#[cfg(test)]
+joint_begin_calls: 0,
+#[cfg(test)]
+joint_step_calls: 0,
+#[cfg(test)]
+joint_commit_polls: 0,
+#[cfg(test)]
+take_promotion_work_calls: 0,
+#[cfg(test)]
+drive_pending_install_calls: 0,
+#[cfg(test)]
+service_caller_metadata_calls: 0,
+#[cfg(test)]
+commit_calls: 0,
+};
         let ring_gaps = |driver: &ClassicDriver<'_>| {
             driver
                 .coordinator
@@ -651,50 +621,40 @@
         scene.stub.ring_loss = std::collections::VecDeque::from([5]);
         scene.lane.install_test_io(Box::new(scene.stub));
         let mut driver = ClassicDriver {
-            coordinator: &mut scene.coordinator,
-            inventory_scope: None,
-            scope: InventoryRunScope::Pid(std::process::id()),
-            seal_scope: Scope::Pid(std::process::id()),
-            cgroup: None,
-            max_scan_pids: None,
-            guard: UnavailableImageGuard,
-            deadline: None,
-            attach_backend: crate::attach::BackendSelection::Auto,
-            identity: None,
-            display: None,
-            seat: LaneSeat::new(Some(scene.lane)),
-            scan_seal_pending: false,
-            scan_seal_settle: ScanSealSettle::default(),
-            second_signal: None,
-            lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
-            completion_source: None,
-            pending_install: None,
-            installed_promotion: None,
-            retiring: None,
-            stop_requested: false,
-            prearm_stop_probe: None,
-            prearm_probe_stop: None,
-            joint_first_error: None,
-            suspended: false,
-            #[cfg(test)]
-            terminal_seq_calls: 0,
-            #[cfg(test)]
-            reclaim_calls: Vec::new(),
-            #[cfg(test)]
-            joint_begin_calls: 0,
-            #[cfg(test)]
-            joint_step_calls: 0,
-            #[cfg(test)]
-            joint_commit_polls: 0,
-            #[cfg(test)]
-            take_promotion_work_calls: 0,
-            #[cfg(test)]
-            drive_pending_install_calls: 0,
-            #[cfg(test)]
-            service_caller_metadata_calls: 0,
-            #[cfg(test)]
-            commit_calls: 0,
-        };
+coordinator: &mut scene.coordinator,
+inventory_scope: None,
+scope: InventoryRunScope::Pid(std::process::id()),
+scan_seal: ScanSeal::new(Scope::Pid(std::process::id()), false, ScanSealSettle::default()),
+cgroup: None,
+max_scan_pids: None,
+guard: UnavailableImageGuard,
+deadline: None,
+attach_backend: crate::attach::BackendSelection::Auto,
+identity: None,
+display: None,
+seat: LaneSeat::new(Some(scene.lane)),
+stop: DriverStop::new(None, None),
+selected: SelectedLanes::new(),
+joint_first_error: FirstJointError::default(),
+#[cfg(test)]
+terminal_seq_calls: 0,
+#[cfg(test)]
+reclaim_calls: Vec::new(),
+#[cfg(test)]
+joint_begin_calls: 0,
+#[cfg(test)]
+joint_step_calls: 0,
+#[cfg(test)]
+joint_commit_polls: 0,
+#[cfg(test)]
+take_promotion_work_calls: 0,
+#[cfg(test)]
+drive_pending_install_calls: 0,
+#[cfg(test)]
+service_caller_metadata_calls: 0,
+#[cfg(test)]
+commit_calls: 0,
+};
         let gaps_by_subject = |driver: &ClassicDriver<'_>, subject: &str| {
             driver
                 .coordinator

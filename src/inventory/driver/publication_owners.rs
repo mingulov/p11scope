@@ -24,7 +24,7 @@ impl ClassicDriver<'_> {
         end: crate::inventory_promotion::PromotionEnd,
     ) {
         use crate::inventory_promotion::{PromotionOutcome, PromotionStatusUpdate};
-        let Some(installed) = self.installed_promotion else {
+        let Some(installed) = self.selected.installed_promotion() else {
             return;
         };
         if let Some(lane) = self.seat.lane_mut() {
@@ -84,7 +84,7 @@ impl ClassicDriver<'_> {
             // Nothing is confirmed and nothing retires yet.
             return;
         }
-        self.installed_promotion = None;
+        self.selected.end_installed_promotion();
         let Some(seat) = self.seat.leave() else {
             let update = PromotionStatusUpdate::new(
                 installed.capture,
@@ -119,36 +119,35 @@ impl ClassicDriver<'_> {
                 {
                     self.joint_begin_calls += 1;
                 }
-                let winding = retiring.winding.as_mut().expect("winding");
-                let lane = winding.seat.lane_mut().expect("winding lane");
+                let (seat, disclosed) = retiring.winding_mut().expect("winding").stepping_parts();
+                let lane = seat.lane_mut().expect("winding lane");
                 let mut warn = WarnSink {
                     display: &mut self.display,
                 };
                 match Self::begin_lane_finish(lane, &mut *self.coordinator) {
                     JointFinishDriver::Abandoned => {
-                        winding.seat.hold_for_exit(
+                        seat.hold_for_exit(
                             LaneEnd::FinishFailed("joint finish disposition required"),
                             &mut *self.coordinator,
                             &mut self.joint_first_error,
                             &mut warn,
-                            Some(&mut winding.stop_disclosed),
+                            Some(disclosed),
                         );
                     }
-                    begun => winding.seat.set_finish(begun),
+                    begun => seat.set_finish(begun),
                 }
             }
-            self.retiring = Some(retiring);
+            self.selected.retire(retiring);
         } else {
             // Legacy lanes wind down at the wound-down phase; ticks
             // reap the detach and retire through the shared tail.
             let mut retiring = RetiringDomain::winding(seat, false);
             retiring
-                .winding
-                .as_mut()
+                .winding_mut()
                 .expect("winding")
-                .seat
+                .seat_mut()
                 .set_finish(JointFinishDriver::Published);
-            self.retiring = Some(retiring);
+            self.selected.retire(retiring);
         }
         let update = PromotionStatusUpdate::new(
             installed.capture,
@@ -175,7 +174,7 @@ impl ClassicDriver<'_> {
     pub(in crate::inventory) fn retiring_domain(
         &self,
     ) -> Option<crate::attach::capture::NativeDomainId> {
-        self.retiring.as_ref().map(|retiring| retiring.domain)
+        self.selected.retiring_domain()
     }
 
     /// Whether a retiring winding's begun Joint finish still owns an
@@ -183,16 +182,12 @@ impl ClassicDriver<'_> {
     /// present, its finish Polling, with a publication pending. Only
     /// that finish can complete (or abandon) the publication.
     pub(super) fn winding_finish_owns_publication(&self) -> bool {
-        self.retiring
-            .as_ref()
-            .and_then(|retiring| retiring.winding.as_ref())
-            .is_some_and(|winding| {
-                winding.joint
-                    && !winding.joined
-                    && winding.seat.is_taken()
-                    && matches!(winding.seat.finish(), JointFinishDriver::Polling)
-            })
-            && self.coordinator.publication_pending()
+        self.selected.winding().is_some_and(|winding| {
+            winding.joint()
+                && !winding.joined()
+                && winding.seat().is_taken()
+                && matches!(winding.seat().finish(), JointFinishDriver::Polling)
+        }) && self.coordinator.publication_pending()
     }
 
     /// Who owns the standing Joint publication, if one stands: the
@@ -205,12 +200,9 @@ impl ClassicDriver<'_> {
         if self.seat.is_joint() {
             return PublicationOwner::Seated;
         }
-        if self
-            .retiring
-            .as_ref()
-            .and_then(|retiring| retiring.winding.as_ref())
-            .is_some_and(|winding| winding.joint && !winding.joined && winding.seat.is_taken())
-        {
+        if self.selected.winding().is_some_and(|winding| {
+            winding.joint() && !winding.joined() && winding.seat().is_taken()
+        }) {
             return PublicationOwner::Winding;
         }
         PublicationOwner::Orphan
@@ -370,10 +362,9 @@ impl ClassicDriver<'_> {
     /// finish was held, else finished.
     pub(super) fn winding_resolution(&self) -> TerminalResolution {
         let held = self
-            .retiring
-            .as_ref()
-            .and_then(|retiring| retiring.winding.as_ref())
-            .is_some_and(|winding| matches!(winding.seat.finish(), JointFinishDriver::Abandoned));
+            .selected
+            .winding()
+            .is_some_and(|winding| matches!(winding.seat().finish(), JointFinishDriver::Abandoned));
         if held || self.coordinator.publication_pending() {
             TerminalResolution::Abandoned
         } else {
@@ -393,10 +384,9 @@ impl ClassicDriver<'_> {
         let lane = match owner {
             PublicationOwner::Seated => self.seat.lane_mut(),
             PublicationOwner::Winding => self
-                .retiring
-                .as_mut()
-                .and_then(|retiring| retiring.winding.as_mut())
-                .and_then(|winding| winding.seat.lane_mut()),
+                .selected
+                .winding_mut()
+                .and_then(|winding| winding.seat_mut().lane_mut()),
             PublicationOwner::Nothing | PublicationOwner::Orphan => None,
         };
         match lane {
@@ -423,7 +413,7 @@ impl ClassicDriver<'_> {
         let start = crate::clock::now();
         let mut polls = 0u64;
         while self.winding_finish_owns_publication() {
-            if self.second_signal.is_some_and(|signal| signal()) {
+            if self.stop.second_signal_fired() {
                 self.hold_winding_finish_for_exit("second stop during joint finish");
                 return;
             }
@@ -444,17 +434,17 @@ impl ClassicDriver<'_> {
                 let mut warn = WarnSink {
                     display: &mut self.display,
                 };
-                let winding = self
-                    .retiring
-                    .as_mut()
-                    .and_then(|retiring| retiring.winding.as_mut())
-                    .expect("the winding checked above");
+                let (seat, disclosed) = self
+                    .selected
+                    .winding_mut()
+                    .expect("the winding checked above")
+                    .stepping_parts();
                 Self::step_begun_joint_finish_with_warn(
-                    &mut winding.seat,
+                    seat,
                     &mut *self.coordinator,
                     &mut self.joint_first_error,
                     &mut warn,
-                    Some(&mut winding.stop_disclosed),
+                    Some(disclosed),
                 )
             };
             polls += 1;
@@ -474,35 +464,20 @@ impl ClassicDriver<'_> {
     /// first error keeps. The same "held for exit" gap as a seated
     /// escalation names a cause no machine latch named.
     pub(super) fn hold_winding_finish_for_exit(&mut self, cause: &str) {
-        let Some(winding) = self
-            .retiring
-            .as_mut()
-            .and_then(|retiring| retiring.winding.as_mut())
-        else {
+        let Some(winding) = self.selected.winding_mut() else {
             return;
         };
         let mut warn = WarnSink {
             display: &mut self.display,
         };
-        winding.seat.hold_for_exit(
+        let (seat, disclosed) = winding.stepping_parts();
+        seat.hold_for_exit(
             LaneEnd::Escalated(cause),
             &mut *self.coordinator,
             &mut self.joint_first_error,
             &mut warn,
-            Some(&mut winding.stop_disclosed),
+            Some(disclosed),
         );
-    }
-
-    /// Arm the retiring winding's stop-disclosed flag: the winding was
-    /// checked above at every caller.
-    pub(in crate::inventory) fn arm_winding_stop_disclosed(retiring: &mut Option<RetiringDomain>) {
-        retiring
-            .as_mut()
-            .expect("winding checked above")
-            .winding
-            .as_mut()
-            .expect("winding checked above")
-            .stop_disclosed = true;
     }
 
     /// Disclose a promotion lane that never joined its wind-down: no
@@ -517,25 +492,15 @@ impl ClassicDriver<'_> {
     /// the join tail, the stop path and the exit hold all disclose
     /// through the one gate.
     pub(in crate::inventory) fn record_unjoined_winding_gap(&mut self) {
-        let joint = self.retiring.as_ref().and_then(|retiring| {
-            retiring
-                .winding
-                .as_ref()
-                .filter(|winding| winding.seat.is_taken())
-                .map(|winding| winding.joint)
-        });
-        let Some(joint) = joint else {
+        let Some((joint, disclosed)) = self
+            .selected
+            .winding()
+            .filter(|winding| winding.seat().is_taken())
+            .map(|winding| (winding.joint(), winding.stop_disclosed()))
+        else {
             return;
         };
-        if !stop_counts_owed(
-            self.retiring
-                .as_ref()
-                .expect("winding checked above")
-                .winding
-                .as_ref()
-                .expect("winding checked above")
-                .stop_disclosed,
-        ) {
+        if !stop_counts_owed(disclosed) {
             return;
         }
         self.coordinator.note_scope_gap(
@@ -551,38 +516,32 @@ impl ClassicDriver<'_> {
         // through the shared helper before the final commit, while
         // unreadable counts name a gap instead of printing invented
         // zeros.
-        let undisclosed = self.retiring.as_ref().and_then(|retiring| {
-            retiring.winding.as_ref().filter(|winding| {
-                winding.joint
-                    && winding.seat.is_taken()
-                    && !winding.joined
-                    && !matches!(winding.seat.finish(), JointFinishDriver::Abandoned)
-            })
+        let undisclosed = self.selected.winding().filter(|winding| {
+            winding.joint()
+                && winding.seat().is_taken()
+                && !winding.joined()
+                && !matches!(winding.seat().finish(), JointFinishDriver::Abandoned)
         });
         let Some(undisclosed) = undisclosed else {
-            Self::arm_winding_stop_disclosed(&mut self.retiring);
+            self.arm_winding_stop_disclosed();
             return;
         };
-        if !undisclosed.seat.lane().is_some_and(|lane| lane.is_live()) {
+        if !undisclosed.seat().lane().is_some_and(|lane| lane.is_live()) {
             self.coordinator.note_scope_gap(
                 "winding lane key-operation counts unknown".to_string(),
                 "stop held the winding lane with its counts unreadable; \
                  its key-operation counts after the promotion began are unknown"
                     .to_string(),
             );
-            Self::arm_winding_stop_disclosed(&mut self.retiring);
+            self.arm_winding_stop_disclosed();
             return;
         }
         let counts = {
-            let retiring = self
-                .retiring
-                .as_mut()
-                .expect("undisclosed winding checked above");
-            let lane = retiring
-                .winding
-                .as_mut()
+            let lane = self
+                .selected
+                .winding_mut()
                 .expect("undisclosed winding checked above")
-                .seat
+                .seat_mut()
                 .lane_mut()
                 .expect("undisclosed winding checked above");
             SemanticStopCounts::read(lane, &mut *self.coordinator)
@@ -592,14 +551,19 @@ impl ClassicDriver<'_> {
         };
         {
             let winding = self
-                .retiring
-                .as_mut()
-                .expect("undisclosed winding checked above")
-                .winding
-                .as_mut()
+                .selected
+                .winding_mut()
                 .expect("undisclosed winding checked above");
             disclose_stop_counts_once(winding, &counts, &mut *self.coordinator, &mut warn);
         }
-        Self::arm_winding_stop_disclosed(&mut self.retiring);
+        self.arm_winding_stop_disclosed();
+    }
+
+    /// The stop path's once-gate: the winding was checked at every caller.
+    fn arm_winding_stop_disclosed(&mut self) {
+        self.selected
+            .winding_mut()
+            .expect("winding checked above")
+            .arm_stop_disclosed();
     }
 }

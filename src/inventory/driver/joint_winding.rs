@@ -16,9 +16,8 @@ impl ClassicDriver<'_> {
             Failed(String),
         }
         let outcome = {
-            let retiring = self.retiring.as_mut().expect("a winding lane retires");
-            let winding = retiring.winding.as_mut().expect("a winding lane retires");
-            let Some(lane) = winding.seat.lane_mut() else {
+            let winding = self.selected.winding_mut().expect("a winding lane retires");
+            let Some(lane) = winding.seat_mut().lane_mut() else {
                 return false;
             };
             match lane.poll_wound_down(
@@ -41,12 +40,11 @@ impl ClassicDriver<'_> {
         match outcome {
             Outcome::Pending => false,
             Outcome::Joined => {
-                let retiring = self.retiring.as_mut().expect("a winding lane retires");
-                let mut lane = retiring
-                    .winding
-                    .as_mut()
-                    .expect("winding")
-                    .seat
+                let mut lane = self
+                    .selected
+                    .winding_mut()
+                    .expect("a winding lane retires")
+                    .seat_mut()
                     .unseat()
                     .expect("winding lane");
                 // The consume below destroys the lane: name whatever
@@ -58,12 +56,9 @@ impl ClassicDriver<'_> {
                 match lane.into_wound_down_session(&|| true, &mut std::io::sink()) {
                     Ok(session) => {
                         if let Some(session) = session {
-                            let domain = retiring.domain;
-                            if let Some(source) = self.completion_source.as_mut() {
-                                source.note_wound_down(domain, session);
-                            }
+                            self.selected.note_wound_down(session);
                         }
-                        retiring.winding = None;
+                        self.selected.winding_handed_off();
                         true
                     }
                     Err(error) => {
@@ -74,7 +69,7 @@ impl ClassicDriver<'_> {
                             "selected lane native cleanup failed".to_string(),
                             format!("{error:#}"),
                         );
-                        retiring.winding = None;
+                        self.selected.winding_handed_off();
                         true
                     }
                 }
@@ -82,12 +77,11 @@ impl ClassicDriver<'_> {
             Outcome::Failed(cause) => {
                 self.coordinator
                     .note_scope_gap("selected lane native cleanup failed".to_string(), cause);
-                let retiring = self.retiring.as_mut().expect("a winding lane retires");
-                let mut lane = retiring
-                    .winding
-                    .as_mut()
-                    .expect("winding")
-                    .seat
+                let mut lane = self
+                    .selected
+                    .winding_mut()
+                    .expect("a winding lane retires")
+                    .seat_mut()
                     .unseat()
                     .expect("winding lane");
                 // The exit hold below takes the lane out of reach:
@@ -98,7 +92,7 @@ impl ClassicDriver<'_> {
                 };
                 name_latched_coverage_cause(&mut lane, &mut warn);
                 ExitRetention::hold(lane);
-                retiring.winding = None;
+                self.selected.winding_handed_off();
                 true
             }
         }
@@ -119,26 +113,26 @@ impl ClassicDriver<'_> {
         // directly posed one stays through the begun step below. Item
         // 7's commit polls run on the retained final lane.
         let joined = self
-            .retiring
-            .as_ref()
+            .selected
+            .winding()
             .expect("a winding lane retires")
-            .winding
-            .as_ref()
-            .expect("a winding lane retires")
-            .joined;
+            .joined();
         if !joined {
             let mut warn = WarnSink {
                 display: &mut self.display,
             };
             let outcome = {
-                let retiring = self.retiring.as_mut().expect("a winding lane retires");
-                let winding = retiring.winding.as_mut().expect("a winding lane retires");
+                let (seat, disclosed) = self
+                    .selected
+                    .winding_mut()
+                    .expect("a winding lane retires")
+                    .stepping_parts();
                 Self::step_begun_joint_finish_with_warn(
-                    &mut winding.seat,
+                    seat,
                     &mut *self.coordinator,
                     &mut self.joint_first_error,
                     &mut warn,
-                    Some(&mut winding.stop_disclosed),
+                    Some(disclosed),
                 )
             };
             if !matches!(outcome, JointStepOutcome::WoundDown) {
@@ -147,12 +141,11 @@ impl ClassicDriver<'_> {
             // Read the lifetime counts before the take hands the live
             // Session away: after it the lane reads zeros.
             let counts = {
-                let retiring = self.retiring.as_mut().expect("a winding lane retires");
-                let lane = retiring
-                    .winding
-                    .as_mut()
-                    .expect("winding")
-                    .seat
+                let lane = self
+                    .selected
+                    .winding_mut()
+                    .expect("a winding lane retires")
+                    .seat_mut()
                     .lane_mut()
                     .expect("winding lane");
                 SemanticStopCounts::read(lane, &mut *self.coordinator)
@@ -163,23 +156,20 @@ impl ClassicDriver<'_> {
             // disclosure, so the tails keep proving the total after
             // the domain retires.
             let decoder = {
-                let retiring = self.retiring.as_mut().expect("a winding lane retires");
-                let lane = retiring
-                    .winding
-                    .as_ref()
-                    .expect("winding")
-                    .seat
+                self.selected
+                    .winding()
+                    .expect("a winding lane retires")
+                    .seat()
                     .lane()
-                    .expect("winding lane");
-                lane.joint_decoder_malformed()
+                    .expect("winding lane")
+                    .joint_decoder_malformed()
             };
             let session = {
-                let retiring = self.retiring.as_mut().expect("a winding lane retires");
-                let lane = retiring
-                    .winding
-                    .as_mut()
-                    .expect("winding")
-                    .seat
+                let lane = self
+                    .selected
+                    .winding_mut()
+                    .expect("a winding lane retires")
+                    .seat_mut()
                     .lane_mut()
                     .expect("winding lane");
                 match lane.take_joined_session() {
@@ -196,10 +186,13 @@ impl ClassicDriver<'_> {
             // discloses the lane's stop counts once, unless a stop
             // path already disclosed them.
             {
-                let retiring = self.retiring.as_mut().expect("a winding lane retires");
-                let winding = retiring.winding.as_mut().expect("winding");
-                if winding.seat.lane().is_some_and(|lane| !lane.is_finished()) {
-                    winding.joined = true;
+                let winding = self.selected.winding_mut().expect("a winding lane retires");
+                if winding
+                    .seat()
+                    .lane()
+                    .is_some_and(|lane| !lane.is_finished())
+                {
+                    winding.note_joined();
                     self.coordinator.note_joint_decoder_malformed(decoder);
                     // The join reads the shared once-gate but never arms
                     // it: a later stop still owes its held-for-exit gap.
@@ -210,49 +203,28 @@ impl ClassicDriver<'_> {
                     // No commit can latch past this join (retirement
                     // never validates): name whatever latched before
                     // it, even when the counts gate stayed silent.
-                    if let Some(lane) = winding.seat.lane_mut() {
+                    if let Some(lane) = winding.seat_mut().lane_mut() {
                         name_latched_coverage_cause(lane, &mut warn);
                     }
                 }
             }
             if let Some(session) = session {
-                let retiring = self.retiring.as_mut().expect("a winding lane retires");
-                let domain = retiring.domain;
-                if let Some(source) = self.completion_source.as_mut() {
-                    source.note_wound_down(domain, session);
-                }
+                self.selected.note_wound_down(session);
             }
         }
-        let (completion, fresh) = {
-            let retiring = self.retiring.as_mut().expect("a winding lane retires");
-            match retiring.completion.take() {
-                Some(retained) => (retained, false),
-                None => {
-                    let domain = retiring.domain;
-                    let Some(source) = self.completion_source.as_mut() else {
-                        return false;
-                    };
-                    let Some(completion) = source.poll_completion(domain) else {
-                        // Like the legacy wind-down: a failed mint holds
-                        // the namespace and reports its cause once.
-                        if let Some(failure) = source.take_first_failure() {
-                            self.coordinator.note_scope_gap(
-                                "selected promotion completion failed".into(),
-                                failure,
-                            );
-                        }
-                        return false;
-                    };
-                    (completion, true)
-                }
+        let (completion, fresh) = match self.selected.take_completion() {
+            CompletionPoll::Ready { completion, fresh } => (completion, fresh),
+            CompletionPoll::Failed(failure) => {
+                self.note_completion_failed(failure);
+                return false;
             }
+            CompletionPoll::Idle | CompletionPoll::Pending => return false,
         };
-        let retiring = self.retiring.as_mut().expect("a winding lane retires");
-        let lane = retiring
-            .winding
-            .as_ref()
-            .expect("winding")
-            .seat
+        let lane = self
+            .selected
+            .winding()
+            .expect("a winding lane retires")
+            .seat()
             .lane()
             .expect("winding lane");
         match self
@@ -261,7 +233,7 @@ impl ClassicDriver<'_> {
         {
             Ok(()) => {
                 self.coordinator.set_promotion_finish(false);
-                self.retiring = None;
+                self.selected.retired();
                 true
             }
             Err((completion, refusal)) => {
@@ -272,9 +244,9 @@ impl ClassicDriver<'_> {
                 // equality-only (no Display; numeric access is
                 // journal-only), so no id is printed.
                 let foreign = self
-                    .retiring
-                    .as_ref()
-                    .is_some_and(|retiring| retiring.domain != completion.domain());
+                    .selected
+                    .retiring_domain()
+                    .is_some_and(|domain| domain != completion.domain());
                 let not_live = matches!(
                     refusal,
                     crate::discovery::engine::inventory_coordinator::semantics::JointRetireRefusal::NotLiveDomain
@@ -292,11 +264,10 @@ impl ClassicDriver<'_> {
                 // holding would block the successor silently.
                 if !foreign && not_live {
                     self.coordinator.set_promotion_finish(false);
-                    self.retiring = None;
+                    self.selected.retired();
                     return true;
                 }
-                let retiring = self.retiring.as_mut().expect("a winding lane retires");
-                retiring.completion = Some(completion);
+                self.selected.keep_completion(completion);
                 false
             }
         }

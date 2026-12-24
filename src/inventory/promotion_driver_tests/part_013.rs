@@ -28,14 +28,11 @@ fn cancel_during_a_pending_commit_leaves_nothing_for_the_next_lane() {
     let domain = install_promotion_for_wind_down(&mut driver);
     quiesce_domain_for_retire(&mut *driver.coordinator, domain);
     let (source, _, _) = CountingSource::scripted(Some(SessionNativeCompletion::scripted(domain)));
-    driver.completion_source = Some(Box::new(source));
+    driver.set_completion_source(Box::new(source));
     driver.on_tick();
     assert!(driver.seat.is_empty(), "the cancel took the lane out");
-    driver
-        .retiring
-        .as_mut()
-        .and_then(|retiring| retiring.winding.as_mut())
-        .and_then(|winding| winding.seat.lane_mut())
+    driver.selected.winding_mut()
+        .and_then(|winding| winding.seat_mut().lane_mut())
         .expect("the first lane winds down")
         .set_test_joint_frame(false);
     driver.on_tick();

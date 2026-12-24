@@ -180,22 +180,15 @@ fn winding_stop_then_hold_names_between_disclosure_latch() {
     let lane = joint_lane(io, false);
     let domain = lane.domain();
     let expected = expected_terminal_commit_latch_line(domain);
-    driver.retiring = Some(RetiringDomain::winding(LaneSeat::new(Some(lane)), true));
+    driver.selected.retire(RetiringDomain::winding(LaneSeat::new(Some(lane)), true));
     driver.record_unjoined_winding_gap();
     assert!(
         !latched.get(),
         "the winding stop discloses while still unlatched"
     );
     stage_unvalidated_current_receipt(&mut *driver.coordinator, domain);
-    let winding_lane = driver
-        .retiring
-        .as_mut()
-        .expect("winding")
-        .winding
-        .as_mut()
-        .expect("winding lane")
-        .seat
-        .lane_mut();
+    let winding_lane = driver.selected.winding_mut()
+        .expect("winding lane").seat_mut().lane_mut();
     driver
         .coordinator
         .commit_batch_with_semantics(false, winding_lane)
@@ -204,24 +197,12 @@ fn winding_stop_then_hold_names_between_disclosure_latch() {
         latched.get(),
         "the between-disclosure commit latched the lane"
     );
-    let lane = driver
-        .retiring
-        .as_mut()
-        .expect("winding")
-        .winding
-        .as_mut()
-        .expect("winding lane")
-        .seat
-        .unseat()
+    let lane = driver.selected.winding_mut()
+        .expect("winding lane").seat_mut().unseat()
         .expect("winding lane");
-    let disclosed = driver
-        .retiring
-        .as_mut()
-        .expect("winding")
-        .winding
-        .as_mut()
+    let disclosed = driver.selected.winding_mut()
         .expect("winding lane")
-        .stop_disclosed;
+        .stop_disclosed();
     assert!(disclosed, "the winding stop armed the counts gate");
     let mut warn = WarnSink {
         display: &mut driver.display,
@@ -273,26 +254,14 @@ fn join_tail_names_prelatched_cause_for_already_disclosed_winding() {
         ),
         "the twin latches through real validation"
     );
-    driver.retiring = Some(RetiringDomain::winding(LaneSeat::new(Some(lane)), true));
-    let winding = driver
-        .retiring
-        .as_mut()
-        .expect("winding")
-        .winding
-        .as_mut()
+    driver.selected.retire(RetiringDomain::winding(LaneSeat::new(Some(lane)), true));
+    let winding = driver.selected.winding_mut()
         .expect("winding lane");
-    winding.seat.set_finish(JointFinishDriver::Published);
-    winding.stop_disclosed = true;
+    winding.seat_mut().set_finish(JointFinishDriver::Published);
+    winding.pose_stop_disclosed(true);
     let mut sink = Vec::new();
-    let wound_down = driver
-        .retiring
-        .as_mut()
-        .expect("winding")
-        .winding
-        .as_mut()
-        .expect("winding lane")
-        .seat
-        .lane_mut()
+    let wound_down = driver.selected.winding_mut()
+        .expect("winding lane").seat_mut().lane_mut()
         .expect("winding lane")
         .poll_wound_down(&mut *driver.coordinator, &mut sink);
     assert_eq!(
@@ -418,7 +387,7 @@ fn final_disclosures_name_prelatched_retiring_lane() {
         ),
         "the twin latches through real validation"
     );
-    driver.retiring = Some(RetiringDomain::winding(LaneSeat::new(Some(lane)), false));
+    driver.selected.retire(RetiringDomain::winding(LaneSeat::new(Some(lane)), false));
     driver.commit_terminal_disclosures_for_final(true, false);
     assert_eq!(
         take_warned_for_test(),
@@ -595,25 +564,12 @@ fn join_tail_names_prelatched_cause_with_counts() {
         ),
         "the twin latches through real validation"
     );
-    driver.retiring = Some(RetiringDomain::winding(LaneSeat::new(Some(lane)), true));
-    driver
-        .retiring
-        .as_mut()
-        .expect("winding")
-        .winding
-        .as_mut()
-        .expect("winding lane")
-        .seat.set_finish(JointFinishDriver::Published);
+    driver.selected.retire(RetiringDomain::winding(LaneSeat::new(Some(lane)), true));
+    driver.selected.winding_mut()
+        .expect("winding lane").seat_mut().set_finish(JointFinishDriver::Published);
     let mut sink = Vec::new();
-    let wound_down = driver
-        .retiring
-        .as_mut()
-        .expect("winding")
-        .winding
-        .as_mut()
-        .expect("winding lane")
-        .seat
-        .lane_mut()
+    let wound_down = driver.selected.winding_mut()
+        .expect("winding lane").seat_mut().lane_mut()
         .expect("winding lane")
         .poll_wound_down(&mut *driver.coordinator, &mut sink);
     assert_eq!(
@@ -649,7 +605,7 @@ fn final_disclosures_stay_silent_without_latch() {
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     driver.seat.install(wind_down_lane(WindDownIo::completing()));
-    driver.retiring = Some(RetiringDomain::winding(
+    driver.selected.retire(RetiringDomain::winding(
         LaneSeat::new(Some(wind_down_lane(WindDownIo::completing()))),
         false,
     ));
@@ -767,7 +723,7 @@ fn legacy_reap_names_latched_cause_on_join() {
         ),
         "the twin latches through real validation"
     );
-    driver.retiring = Some(RetiringDomain::winding(LaneSeat::new(Some(lane)), false));
+    driver.selected.retire(RetiringDomain::winding(LaneSeat::new(Some(lane)), false));
     assert!(
         driver.poll_legacy_winding(),
         "the healthy winding reaps through the join"
@@ -801,7 +757,7 @@ fn legacy_reap_names_latched_cause_on_failure() {
         ),
         "the twin latches through real validation"
     );
-    driver.retiring = Some(RetiringDomain::winding(LaneSeat::new(Some(lane)), false));
+    driver.selected.retire(RetiringDomain::winding(LaneSeat::new(Some(lane)), false));
     assert!(
         driver.poll_legacy_winding(),
         "the failing winding reaps through the hold"
@@ -824,7 +780,7 @@ fn legacy_reap_stays_silent_without_latch() {
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     let mut lane = wind_down_lane(WindDownIo::completing());
     lane.finish_semantic_stop();
-    driver.retiring = Some(RetiringDomain::winding(LaneSeat::new(Some(lane)), false));
+    driver.selected.retire(RetiringDomain::winding(LaneSeat::new(Some(lane)), false));
     assert!(
         driver.poll_legacy_winding(),
         "the healthy winding reaps through the join"

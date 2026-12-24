@@ -315,12 +315,13 @@ Every provider counts its own calls. A proxy or a wrapper (the p11-kit proxy,
 a remote client module, OpenSC `pkcs11-spy`) is a provider like any other: it
 keeps all its calls, and a total is the sum over all providers. When more than
 one provider has calls, a sentence beside the total says that a call which is
-passed on from one provider to another counts at each of them, so the total is
-not the number of calls the programs made. For a program that calls p11-kit,
+passed on from one provider to another counts at each of them, so the total can
+be more than the calls the programs made. For a program that calls p11-kit,
 which calls SoftHSM, each passed-on call is counted at both. `inventory` does
-the same with entries (`Entries at all providers: N.`), and key operations are
-counted at each provider too. The mechanism, session and login sections also
-observe every provider.
+the same with entries (`Entries at all providers: N.`); its entries also hold
+the calls a provider makes inside itself. Key operations are counted at each
+provider too. The mechanism, session and login counts and the per-cgroup rows
+are sums over every provider as well.
 
 p11scope does not record who made a call. A later version will show it. In
 JSON, `layer_totals.logical` is every call at every provider (the sum of
@@ -373,7 +374,8 @@ semantics, use the separate
 
 Terminal text is short by default: the main results (providers, callers,
 functions and mechanisms, key-operation rows), one coverage status line
-(`coverage: complete`, or `coverage: partial` with plain-word reasons —
+(`coverage: complete`, with `--pid` `coverage: complete since the probes
+attached`, or `coverage: partial` with plain-word reasons —
 including `coverage: partial - counts complete since probes attached; ...`
 when only names are unconfirmed), and a
 `run with -v for details` hint. `-v` / `--verbose` shows the full detail —
@@ -1355,7 +1357,8 @@ this line appears only when the run did not pause (explicit `--pause
 never`). With `-v`, each plain reason is paired with its
 machine cause name, and the `Evidence:` line repeats the same verdict
 reasons after the probe and slot counts. A `COMPLETE` verdict reads
-`coverage: complete`. `--manifest` still matters only for providers with
+`coverage: complete` (with `--pid`, `coverage: complete since the probes
+attached`: the process may have called earlier). `--manifest` still matters only for providers with
 non-standard tables, whose layout the scan cannot verify on its own.
 
 When calls fail, the profile text says why: an `ERROR REASONS:` section

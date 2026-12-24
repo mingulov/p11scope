@@ -167,8 +167,17 @@ pub(in crate::render) fn cgroups_out_with_live_root(
 /// unattributable. Empty when the state holds no cgroup rows.
 /// Renders from the same rows the JSON report carries, so text and
 /// JSON cannot drift.
-pub(crate) fn cgroup_verbose_section(state: &crate::semantics::State, ev: &Evidence) -> String {
-    cgroup_verbose_section_with_live_root(state, ev, std::path::Path::new("/sys/fs/cgroup"))
+pub(crate) fn cgroup_verbose_section(
+    state: &crate::semantics::State,
+    ev: &Evidence,
+    passed_on: Option<&str>,
+) -> String {
+    cgroup_verbose_section_with_live_root(
+        state,
+        ev,
+        passed_on,
+        std::path::Path::new("/sys/fs/cgroup"),
+    )
 }
 
 /// [`cgroup_verbose_section`] against an explicit live root: the test
@@ -178,6 +187,7 @@ pub(crate) fn cgroup_verbose_section(state: &crate::semantics::State, ev: &Evide
 pub(in crate::render) fn cgroup_verbose_section_with_live_root(
     state: &crate::semantics::State,
     ev: &Evidence,
+    passed_on: Option<&str>,
     live_root: &std::path::Path,
 ) -> String {
     let rows = cgroups_out_with_live_root(state, live_root);
@@ -202,6 +212,9 @@ pub(in crate::render) fn cgroup_verbose_section_with_live_root(
         }
         out.push_str(&line);
         out.push('\n');
+    }
+    if let Some(sentence) = passed_on {
+        out.push_str(&format!("  {sentence}\n"));
     }
     if missed > 0 || ev.semantic_capture_failures > 0 || ev.kernel_control.identity_unavailable > 0
     {

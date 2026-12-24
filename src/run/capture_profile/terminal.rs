@@ -258,7 +258,11 @@ pub(super) fn run_terminal(
     // the JSON report carries. Final frame only: periodic frames
     // never pay for label resolution.
     if crate::cli::text_verbosity() == crate::cli::TextVerbosity::Verbose {
-        frame.push_str(&render::cgroup_verbose_section(consumers.state, &ev));
+        frame.push_str(&render::cgroup_verbose_section(
+            consumers.state,
+            &ev,
+            crate::provider_sum::passed_on_sentence(snapshot.reports(), &ev),
+        ));
     }
     // A cleanly closed --select-endpoint window names itself in the
     // report, before the hint: refused and voided selections already

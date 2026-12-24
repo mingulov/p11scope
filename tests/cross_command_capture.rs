@@ -92,6 +92,7 @@ fn evidence() -> Evidence {
         object_capture: render::ObjectCaptureEvidence::for_build(false),
         exit_rescans: Default::default(),
         pid_descendant_gaps: 0,
+        attached_to_pid: false,
         pid_descendant_gaps_admitted: 0,
         member_stop_attached: 0,
         member_stop_unattached: 0,

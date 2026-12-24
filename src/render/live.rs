@@ -933,15 +933,16 @@ pub fn live_scoped_with_internal(
             ));
         }
     }
-    // Capture-wide sessions/logins beside the mechanism section, in
-    // concise and verbose (quiet returned above with the header,
-    // totals and coverage only). Absent without sessions or logins.
-    if let Some(line) = session_login_line(
-        sessions,
-        logins,
-        verbosity == crate::cli::TextVerbosity::Verbose,
-    ) {
-        s.push_str(&line);
+    // Capture-wide sessions/logins beside the mechanism section (quiet
+    // returned above). Absent without sessions or logins.
+    let verbose = verbosity == crate::cli::TextVerbosity::Verbose;
+    let session_line = session_login_line(sessions, logins, verbose);
+    let counted_across = !mechanisms.is_empty() || session_line.is_some();
+    s.extend(session_line.map(|line| line + "\n"));
+    // The mechanism, session and login counts are sums over providers too.
+    let passed_on = crate::provider_sum::passed_on_sentence(reports, ev);
+    if let Some(sentence) = passed_on.filter(|_| counted_across) {
+        s.push_str(sentence);
         s.push('\n');
     }
     if verbosity == crate::cli::TextVerbosity::Verbose {

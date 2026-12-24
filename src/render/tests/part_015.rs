@@ -646,7 +646,7 @@ fn cgroup_verbose_section_lists_labeled_rows_per_pod() {
     let mut ev = init_event(0, 0x0D, p11scope_ebpf_common::shape::NONE, 0, 0, 0);
     ev.cgroup_id = cgroup;
     state.observe(&ev);
-    let text = cgroup_verbose_section_with_live_root(&state, &evidence(), root.path());
+    let text = cgroup_verbose_section_with_live_root(&state, &evidence(), None, root.path());
     assert!(
         text.contains(&format!("pod {uid} / container {id}")),
         "{text}"
@@ -670,7 +670,7 @@ fn cgroup_verbose_section_marks_unknown_paths_and_unadmitted() {
     let mut ev = evidence();
     ev.semantic_capture_failures = 862455;
     let root = tempfile::tempdir().unwrap();
-    let text = cgroup_verbose_section_with_live_root(&state, &ev, root.path());
+    let text = cgroup_verbose_section_with_live_root(&state, &ev, None, root.path());
     assert!(text.contains("cgroup 555121"), "{text}");
     assert!(text.contains("unadmitted"), "{text}");
     assert!(text.contains("862455"), "{text}");
@@ -680,7 +680,7 @@ fn cgroup_verbose_section_marks_unknown_paths_and_unadmitted() {
 fn cgroup_verbose_section_empty_without_rows() {
     // Twin: no cgroup rows, no section — quiet stays quiet.
     let state = crate::semantics::State::with_policy(&init_plan(), CapturePolicy::Allowlisted);
-    assert_eq!(cgroup_verbose_section(&state, &evidence()), "");
+    assert_eq!(cgroup_verbose_section(&state, &evidence(), None), "");
 }
 
 // ---- Slice 1b-2 public evidence contract (design §5.5–§5.7, §9) -------

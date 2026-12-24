@@ -124,6 +124,7 @@ fn an_unpinned_entry_skip_is_bounded_in_every_capture_output() {
         object_capture: render::ObjectCaptureEvidence::for_build(false),
         exit_rescans: Default::default(),
         pid_descendant_gaps: 0,
+        attached_to_pid: false,
         pid_descendant_gaps_admitted: 0,
         member_stop_attached: 0,
         member_stop_unattached: 0,

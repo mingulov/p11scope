@@ -65,36 +65,50 @@ pub(in crate::render) fn display_module_gaps(skipped: &[SkippedOut]) -> Vec<(Str
 /// instead of repeating the long planner reason per file; the header
 /// counts covered rows, so a fold reads "showing 3 of 3", never a
 /// hidden remainder. Empty when nothing was refused.
-pub(in crate::render) fn concise_module_gap_lines(ev: &Evidence) -> String {
+pub(in crate::render) fn concise_module_gap_lines(ev: &Evidence, reports: &[SlotReport]) -> String {
     let total = ev.discovery.modules_skipped.len();
     if total == 0 {
         return String::new();
     }
     let display = display_module_gaps(&ev.discovery.modules_skipped);
-    // Foldable members by exact reason, in display order. A fold
-    // renders where its first member sits, so severity order survives.
-    let mut folds: std::collections::BTreeMap<&str, Vec<usize>> = std::collections::BTreeMap::new();
+    // Foldable members by exact reason, and by whether calls were counted
+    // at the file, in display order. A fold renders where its first member
+    // sits, so severity order survives.
+    let late: Vec<bool> = display
+        .iter()
+        .map(|(_, row)| hooked_late(ev, reports, row))
+        .collect();
+    let mut folds: std::collections::BTreeMap<(&str, bool), Vec<usize>> =
+        std::collections::BTreeMap::new();
     for (index, (_, row)) in display.iter().enumerate() {
         if crate::plan::is_closure_array_refusal(&row.reason) {
-            folds.entry(row.reason.as_str()).or_default().push(index);
+            folds
+                .entry((row.reason.as_str(), late[index]))
+                .or_default()
+                .push(index);
         }
     }
-    let mut rendered: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+    let mut rendered: std::collections::BTreeSet<(&str, bool)> = std::collections::BTreeSet::new();
     // Rendered lines with the row count each covers (1, or the fold size).
     let mut lines: Vec<(String, usize)> = Vec::new();
-    for (name, row) in display.iter() {
+    for (index, (name, row)) in display.iter().enumerate() {
         if !crate::plan::is_closure_array_refusal(&row.reason) {
             lines.push((
-                format!("  {}: {}\n", escape_controls(name), gap_line_body(row)),
+                format!(
+                    "  {}: {}\n",
+                    escape_controls(name),
+                    gap_line_body(row, late[index])
+                ),
                 1,
             ));
             continue;
         }
-        if !rendered.insert(row.reason.as_str()) {
+        let key = (row.reason.as_str(), late[index]);
+        if !rendered.insert(key) {
             continue;
         }
         let members: Vec<(&str, &SkippedOut)> = folds
-            .get(row.reason.as_str())
+            .get(&key)
             .map(|indices| {
                 indices
                     .iter()
@@ -102,7 +116,10 @@ pub(in crate::render) fn concise_module_gap_lines(ev: &Evidence) -> String {
                     .collect()
             })
             .unwrap_or_default();
-        lines.push((folded_closure_line(&members), members.len().max(1)));
+        lines.push((
+            folded_closure_line(&members, late[index]),
+            members.len().max(1),
+        ));
     }
     let shown = lines.len().min(CONCISE_MODULE_GAPS_SHOWN);
     let covered: usize = lines.iter().take(shown).map(|(_, count)| count).sum();
@@ -116,12 +133,39 @@ pub(in crate::render) fn concise_module_gap_lines(ev: &Evidence) -> String {
     out
 }
 
+/// What stands for a refused file at which calls were counted all the same:
+/// the refusal was an earlier pass, and the hooks went in afterwards.
+const HOOKS_SET_LATE: &str = "hooks were set late; earlier calls are missing";
+
+/// Whether a whole refusal of a proxy closure array stands beside counted
+/// calls at that file. Every file seen under the refused path must have
+/// counted calls: a refusal does not say which of two same-path files it is.
+fn hooked_late(ev: &Evidence, reports: &[SlotReport], skipped: &SkippedOut) -> bool {
+    if !crate::plan::is_closure_array_refusal(&skipped.reason)
+        || crate::plan::is_partial_coverage(&skipped.reason)
+    {
+        return false;
+    }
+    let modules = &ev.discovery.modules;
+    let mut at_path = modules.iter().filter(|m| m.path == skipped.name).peekable();
+    at_path.peek().is_some()
+        && at_path.all(|module| {
+            reports.iter().any(|row| {
+                (row.calls > 0 || row.in_flight > 0)
+                    && crate::provider_sum::row_provider(row, modules) == Some(module.id)
+            })
+        })
+}
+
 /// One folded concise line for identical proxy-closure refusals: the
 /// count, the shared library family, the status, and what is not counted —
 /// never the long planner reason (that stays in `-v`). A lone member names
 /// its file; members disagreeing on a family fall back to "provider files"
 /// instead of naming a wrong one.
-pub(in crate::render) fn folded_closure_line(members: &[(&str, &SkippedOut)]) -> String {
+pub(in crate::render) fn folded_closure_line(
+    members: &[(&str, &SkippedOut)],
+    late: bool,
+) -> String {
     let partial = members
         .first()
         .is_some_and(|(_, row)| crate::plan::is_partial_coverage(&row.reason));
@@ -135,18 +179,28 @@ pub(in crate::render) fn folded_closure_line(members: &[(&str, &SkippedOut)]) ->
         (false, 1) => "no hooks on this file; calls made to it are not counted",
         (false, _) => "no hooks on these files; calls made to them are not counted",
     };
+    let says = if late {
+        HOOKS_SET_LATE.to_string()
+    } else {
+        format!("{status} ({what})")
+    };
     if members.len() == 1 {
         let name = members[0].0;
-        return format!("  {}: {status} ({what})\n", escape_controls(name));
+        return format!("  {}: {says}\n", escape_controls(name));
     }
     let raws: Vec<&str> = members.iter().map(|(_, row)| row.name.as_str()).collect();
     match shared_library_stem(&raws) {
         Some(stem) => format!(
-            "  {} {} files {status} ({what})\n",
+            "  {} {} files{}{says}\n",
             members.len(),
-            escape_controls(&stem)
+            escape_controls(&stem),
+            if late { ": " } else { " " }
         ),
-        None => format!("  {} provider files {status} ({what})\n", members.len()),
+        None => format!(
+            "  {} provider files{}{says}\n",
+            members.len(),
+            if late { ": " } else { " " }
+        ),
     }
 }
 
@@ -171,7 +225,7 @@ pub(in crate::render) fn shared_library_stem(names: &[&str]) -> Option<String> {
 /// partially covered module with its reason in plain words, what is still
 /// counted, and the hint. Empty when nothing was refused. Paths and reasons
 /// come from target-namespace labels, so every one is control-escaped.
-pub(in crate::render) fn module_gap_lines(ev: &Evidence) -> String {
+pub(in crate::render) fn module_gap_lines(ev: &Evidence, reports: &[SlotReport]) -> String {
     let total = ev.discovery.modules_skipped.len();
     if total == 0 {
         return String::new();
@@ -185,7 +239,7 @@ pub(in crate::render) fn module_gap_lines(ev: &Evidence) -> String {
         out.push_str(&format!(
             "  {}: {}\n",
             escape_controls(&name),
-            gap_line_body(skipped)
+            gap_line_body(skipped, hooked_late(ev, reports, skipped))
         ));
     }
     if total > shown {
@@ -240,7 +294,13 @@ pub(in crate::render) fn excluded_lines(ev: &Evidence) -> String {
 /// follows from it. A proxy closure array says what is not counted; any
 /// other refused provider points at `--module` (unless the reason already
 /// carries that hint, as shared-scope refusals do).
-pub(in crate::render) fn gap_line_body(skipped: &SkippedOut) -> String {
+pub(in crate::render) fn gap_line_body(skipped: &SkippedOut, late: bool) -> String {
+    if late {
+        return format!(
+            "{HOOKS_SET_LATE} (at first: {})",
+            escape_controls(&skipped.reason)
+        );
+    }
     let status = if crate::plan::is_partial_coverage(&skipped.reason) {
         "partially covered"
     } else {

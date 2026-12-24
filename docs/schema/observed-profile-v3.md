@@ -1129,7 +1129,7 @@ profile):
 
 - `logical`: completed calls, returned errors and entries without a return
   over all providers. Each value is the sum of the same field over
-  `functions[]`. With more than one provider this is not the number of calls
+  `functions[]`. With more than one provider this can be more than the calls
   the programs made.
 - `forwarding`: always zero. Kept for readers of earlier documents, in which
   it held the calls of a proxy that `logical` left out.

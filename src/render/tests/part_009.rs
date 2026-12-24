@@ -142,6 +142,85 @@ fn errors_or_an_open_entry_alone_count_as_a_second_provider() {
     }
 }
 
+/// A proxy refused at first and hooked afterwards has counted rows: the
+/// line about its file must not say that calls to it are not counted.
+#[test]
+fn a_refused_file_beside_counted_rows_says_the_hooks_were_set_late() {
+    const REFUSED: &str = "a proxy closure array in a detailed capture attaches only its \
+                           published tables (a proxy closure array is admitted whole)";
+    let mut ev = evidence();
+    ev.discovery.modules = vec![
+        provider(7, "closure_array", "/opt/libforward.so"),
+        provider(8, "corroborated", "/opt/libbackend.so"),
+    ];
+    ev.discovery.modules_skipped = vec![SkippedOut {
+        name: "/opt/libforward.so".into(),
+        reason: REFUSED.into(),
+    }];
+    ev.verdict();
+    let rows = [provider_row(7, 48, 0, 0), provider_row(8, 49, 0, 0)];
+    for (verbosity, late) in [
+        (
+            crate::cli::TextVerbosity::Concise,
+            "  /opt/libforward.so: hooks were set late; earlier calls are missing\n",
+        ),
+        (
+            crate::cli::TextVerbosity::Verbose,
+            "  /opt/libforward.so: hooks were set late; earlier calls are missing (at first: ",
+        ),
+    ] {
+        let text = scope_summary_with_verbosity("system", &rows, &ev, verbosity);
+        assert!(text.contains(late), "{text}");
+        assert!(!text.contains("calls made to it are not counted"), "{text}");
+        // Without a counted row at the file the refusal stands as it is.
+        let text = scope_summary_with_verbosity("system", &rows[1..], &ev, verbosity);
+        assert!(text.contains("calls made to it are not counted"), "{text}");
+        assert!(!text.contains("hooks were set late"), "{text}");
+    }
+}
+
+/// Only `--pid` can have missed earlier calls of a running process.
+#[test]
+fn a_complete_capture_of_one_process_is_complete_since_the_probes_attached() {
+    let mut ev = evidence();
+    ev.verdict();
+    assert_eq!(ev.completeness, "COMPLETE");
+    assert!(scope_summary("system", &[], &ev).contains("coverage: complete\n"));
+    ev.attached_to_pid = true;
+    let text = scope_summary("pid", &[], &ev);
+    assert!(
+        text.contains("coverage: complete since the probes attached\n"),
+        "{text}"
+    );
+}
+
+/// The mechanism and session counts of two providers carry the sentence.
+#[test]
+fn mechanism_and_session_counts_of_two_providers_carry_the_sentence() {
+    let ev = evidence();
+    let rows = [provider_row(7, 49, 0, 0), provider_row(8, 49, 0, 0)];
+    let mechanisms: BTreeMap<u64, crate::semantics::MechStat> =
+        [(1, Default::default())].into_iter().collect();
+    for (rows, several) in [(&rows[..], true), (&rows[..1], false)] {
+        let text = live_scoped(
+            rows,
+            &ev,
+            Duration::ZERO,
+            "/opt/p11.so",
+            "profile",
+            CapturePolicy::Allowlisted,
+            "system",
+            &mechanisms,
+        );
+        let table = &text[text.find("MECHANISM").expect("mechanism table")..];
+        assert_eq!(
+            table.contains(crate::provider_sum::PASSED_ON_CALLS),
+            several,
+            "{text}"
+        );
+    }
+}
+
 /// A row without a sole owner is in the total; it is its file's provider's
 /// for telling one provider from two.
 #[test]

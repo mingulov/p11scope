@@ -877,7 +877,13 @@ pub(crate) fn coverage_line(ev: &Evidence, verbose: bool) -> String {
 
 fn coverage_line_base(ev: &Evidence, verbose: bool) -> String {
     if ev.completeness == "COMPLETE" {
-        return "coverage: complete".to_string();
+        // A running process may have called before the hooks: say from when.
+        let since = if ev.attached_to_pid {
+            " since the probes attached"
+        } else {
+            ""
+        };
+        return format!("coverage: complete{since}");
     }
     if missed_provider_load(ev) {
         let mut line = "coverage: partial - the command loaded its provider before probes \

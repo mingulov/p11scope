@@ -377,6 +377,31 @@ fn scope_summary_names_providers_without_manifests() {
     );
 }
 
+/// A capture that lost something does not call its counts exact.
+#[test]
+fn attribution_line_claims_exact_counts_only_without_an_observation_gap() {
+    let mut nss = discovered_fixture();
+    nss.path = "/opt/firefox/libsoftokn3.so".into();
+    nss.sources = vec!["scan"];
+    let mut ev = evidence();
+    ev.discovery.modules = vec![nss];
+    ev.semantic_unverified_slots = 136;
+    ev.event_loss = 1;
+    ev.verdict();
+    assert!(!ev.gap_classes.observation.causes.is_empty());
+    let text = scope_summary_with_verbosity(
+        "system",
+        &[unverified_report("C_SignInit", 1)],
+        &ev,
+        crate::cli::TextVerbosity::Concise,
+    );
+    assert!(
+        text.contains("has no manifest (/opt/firefox/libsoftokn3.so); names are unconfirmed"),
+        "{text}"
+    );
+    assert!(!text.contains("are exact"), "{text}");
+}
+
 /// Verbose repeats the remedy only when the observed calls could
 /// gain from a manifest: proven non-carrying calls keep the
 /// factual line but drop "rerun with --manifest".

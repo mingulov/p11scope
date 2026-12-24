@@ -544,8 +544,14 @@ pub(super) fn unattributed_provider_line(
     } else {
         ""
     };
+    // The counts are claimed exact only when nothing was lost or unseen.
+    let counts = if ev.gap_classes.observation.causes.is_empty() {
+        "counts since probes attached are exact, "
+    } else {
+        ""
+    };
     format!(
-        "Attribution: {} of {} mapped provider file{} {} no manifest ({}); counts since probes attached are exact, \
+        "Attribution: {} of {} mapped provider file{} {} no manifest ({}); {counts}\
          names are unconfirmed{remedy}.\n",
         unattested.len(),
         modules.len(),
@@ -657,9 +663,9 @@ pub fn scope_summary_with_verbosity_and_internal(
         text.push_str(&unattributed_provider_line(ev, verbose, reports));
     }
     if verbose {
-        text.push_str(&module_gap_lines(ev));
+        text.push_str(&module_gap_lines(ev, reports));
     } else if verbosity == TextVerbosity::Concise {
-        text.push_str(&concise_module_gap_lines(ev));
+        text.push_str(&concise_module_gap_lines(ev, reports));
     }
     text.push_str(&excluded_lines(ev));
     text.push_str(&unmatched_module_lines(ev));

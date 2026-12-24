@@ -848,7 +848,7 @@ fn concise_gaps_name_capacity_refusals_before_proxy_lines() {
         name: "/snap/firefox/9057/usr/lib/firefox/libsoftokn3.so".into(),
         reason: SNAP_CAPACITY.into(),
     });
-    let out = concise_module_gap_lines(&ev);
+    let out = concise_module_gap_lines(&ev, &[]);
     assert!(out.contains("Module gaps (showing 2 of 4):"), "{out}");
     assert!(out.contains("p11-kit-trust.so"), "{out}");
     assert!(

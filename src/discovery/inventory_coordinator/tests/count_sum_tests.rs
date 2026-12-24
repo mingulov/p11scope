@@ -17,6 +17,14 @@ enum Step {
     RowOnly(u64),
     /// A second provider with the same place comes and is mapped too.
     Shared,
+    /// The second provider comes, only it is mapped.
+    OnlyB,
+    /// The endpoint leaves the first provider for the second one.
+    Swap,
+    /// The process ends.
+    Ends,
+    /// A scan sees both providers.
+    Both,
     /// A later count of the same row.
     Count(u64),
     /// The process stays without news until its refused pair is put away.
@@ -74,6 +82,77 @@ fn told(groups: &[&[Step]]) -> (u64, u64) {
                         &native.scene.pins,
                     );
                     native.scene.verdicts.extend(absorbed.verdicts);
+                    let at = native.stamps.tick();
+                    native.scene.project_paths(8, &[&a, &b], at);
+                }
+                Step::OnlyB => {
+                    use crate::discovery::inventory_attach_set::tests as fx;
+                    let b = fx::provider(&native.scene._dir, "b.so", "provider-b");
+                    let a = native.scene.path.clone();
+                    native.scene.pins = fx::pass_pins(&[(&a, "sha-a"), (&b, "sha-b")]);
+                    let policy = crate::plan::AdmissionPolicy::Inventory(
+                        native.scene.coordinator.attach_set.budget(),
+                    );
+                    let absorbed = native.scene.coordinator.attach_set.absorb(
+                        &fx::lower_named(
+                            std::slice::from_ref(&fx::module_with_targets(
+                                &native.scene.pins,
+                                &b,
+                                &[(&a, 0x1000)],
+                            )),
+                            &native.scene.pins,
+                            policy,
+                        ),
+                        &native.scene.pins,
+                    );
+                    native.scene.verdicts.extend(absorbed.verdicts);
+                    let at = native.stamps.tick();
+                    native.scene.project_paths(8, &[&b], at);
+                }
+                Step::Swap => {
+                    use crate::discovery::inventory_attach_set::tests as fx;
+                    let b = fx::provider(&native.scene._dir, "b.so", "provider-b");
+                    let a = native.scene.path.clone();
+                    native.scene.pins = fx::pass_pins(&[(&a, "sha-a"), (&b, "sha-b")]);
+                    let policy = crate::plan::AdmissionPolicy::Inventory(
+                        native.scene.coordinator.attach_set.budget(),
+                    );
+                    let absorbed = native.scene.coordinator.attach_set.absorb(
+                        &fx::lower_named(
+                            std::slice::from_ref(&fx::module_with_targets(
+                                &native.scene.pins,
+                                &b,
+                                &[(&a, 0x1000)],
+                            )),
+                            &native.scene.pins,
+                            policy,
+                        ),
+                        &native.scene.pins,
+                    );
+                    native.scene.verdicts.extend(absorbed.verdicts);
+                    let policy = crate::plan::AdmissionPolicy::Inventory(
+                        native.scene.coordinator.attach_set.budget(),
+                    );
+                    let absorbed = native.scene.coordinator.attach_set.absorb(
+                        &fx::lower_named(
+                            std::slice::from_ref(&fx::module(&native.scene.pins, &a, &[])),
+                            &native.scene.pins,
+                            policy,
+                        ),
+                        &native.scene.pins,
+                    );
+                    native.scene.verdicts.extend(absorbed.verdicts);
+                    let at = native.stamps.tick();
+                    native.scene.project_paths(8, &[&a, &b], at);
+                }
+                Step::Ends => {
+                    native.scene.source.kill(8);
+                    let at = native.stamps.tick();
+                    native.scene.coordinator.prune_departed_native_state(at);
+                }
+                Step::Both => {
+                    let a = native.scene.path.clone();
+                    let b = native.scene._dir.path().join("b.so");
                     let at = native.stamps.tick();
                     native.scene.project_paths(8, &[&a, &b], at);
                 }
@@ -286,4 +365,85 @@ fn calls_placed_and_refused_together_are_told_once() {
             "{groups:?}: {rows} in rows, {gaps} in gaps"
         );
     }
+}
+
+/// Whether the steps can follow each other in a capture: the kernel's row
+/// comes once and before its later counts, each provider change once, and
+/// the last step brings calls.
+fn possible(word: &[char]) -> bool {
+    let count = |step: char| word.iter().filter(|w| **w == step).count();
+    let first = |step: char| word.iter().position(|w| *w == step);
+    let before = |one: char, other: char| match (first(one), first(other)) {
+        (Some(one), Some(other)) => one < other,
+        _ => true,
+    };
+    let changes = ['S', 'B', 'W'];
+    count('R') == 1
+        && count('C') > 0
+        && word.last().is_some_and(|last| matches!(last, 'R' | 'C'))
+        && before('R', 'C')
+        && count('M') <= 1
+        && changes.iter().map(|change| count(*change)).sum::<usize>() <= 1
+        && changes.iter().all(|change| before('M', *change))
+        && count('A') <= 1
+        && (count('A') == 0 || count('B') == 1 && before('B', 'A'))
+        && count('E') <= 1
+        && ['M', 'S', 'B', 'A', 'W']
+            .iter()
+            .all(|scan| count('E') == 0 || first(*scan).is_none_or(|at| Some(at) < first('E')))
+}
+
+/// Every order of up to five steps, with every way to publish between them.
+#[test]
+fn every_short_order_tells_each_call_once() {
+    // R: the kernel's row. C: a later count. M: the provider is mapped.
+    // S: a second provider shares the place. B: only the second is mapped.
+    // A: a scan sees both. W: the place goes to the second. E: the process
+    // ends. A bar in the message is a publication.
+    let steps = ['R', 'C', 'M', 'S', 'B', 'A', 'W', 'E'];
+    let mut ran = 0;
+    for len in 2..=5u32 {
+        for code in 0..steps.len().pow(len) {
+            let word: Vec<char> = (0..len)
+                .map(|at| steps[code / steps.len().pow(at) % steps.len()])
+                .collect();
+            if !possible(&word) {
+                continue;
+            }
+            for cuts in 0..1usize << (len - 1) {
+                let mut groups = vec![Vec::new()];
+                let mut text = String::new();
+                let mut kernel = 0;
+                for (at, step) in word.iter().enumerate() {
+                    if at > 0 && cuts >> (at - 1) & 1 == 1 {
+                        groups.push(Vec::new());
+                        text.push('|');
+                    }
+                    text.push(*step);
+                    if matches!(step, 'R' | 'C') {
+                        kernel = kernel * 2 + 3;
+                    }
+                    groups.last_mut().unwrap().push(match step {
+                        'R' => Step::RowOnly(kernel),
+                        'C' => Step::Count(kernel),
+                        'M' => Step::Mapped,
+                        'S' => Step::Shared,
+                        'B' => Step::OnlyB,
+                        'A' => Step::Both,
+                        'W' => Step::Swap,
+                        _ => Step::Ends,
+                    });
+                }
+                let groups: Vec<&[Step]> = groups.iter().map(Vec::as_slice).collect();
+                let (rows, gaps) = told(&groups);
+                assert_eq!(
+                    rows + gaps,
+                    kernel,
+                    "{text}: {rows} in rows, {gaps} in gaps"
+                );
+                ran += 1;
+            }
+        }
+    }
+    assert_eq!(ran, 1790, "the orders that are possible");
 }

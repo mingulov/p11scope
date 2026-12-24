@@ -284,14 +284,13 @@ fn every_short_end(start: Start, longest: u32) {
             }
         }
     }
-    assert!(ran > 0);
     let first: Vec<_> = wrong.iter().take(60).collect();
     assert!(
         wrong.is_empty(),
         "{} of {ran} orders are wrong (in the row, in gaps, the kernel's count): {first:#?}",
         wrong.len()
     );
-    println!("{ran} orders");
+    assert_eq!(ran, 338, "the orders that are possible");
 }
 
 #[test]

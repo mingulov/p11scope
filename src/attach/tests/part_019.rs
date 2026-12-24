@@ -298,20 +298,29 @@ fn stopped_session_rebuilds_no_group_lp64() -> anyhow::Result<()> {
         session.book.links.iter().filter(covers).count()
     };
     anyhow::ensure!(covering(&session, 0) == 2 && covering(&session, 1) == 2);
-    session.record_global_detach_failure("a hook without a slot stayed".into());
+    session.stop_gate().request_stop();
     anyhow::ensure!(session.mutation_stopped());
     let refused = session.detach_slots(&plan.slots[..1]).unwrap_err();
-    anyhow::ensure!(refused.to_string().contains("keep their hooks"), "{refused:#}");
+    anyhow::ensure!(
+        refused.to_string().contains("keep their hooks"),
+        "{refused:#}"
+    );
+    anyhow::ensure!(session.detach_slots(&plan.slots[..1]).is_err());
     anyhow::ensure!(
         session.book.links.len() == links
             && covering(&session, 0) == 2
             && covering(&session, 1) == 2,
         "no link of the group is gone"
     );
-    let named = session.detach_failures().last().cloned().unwrap_or_default();
-    anyhow::ensure!(named.contains("slots {0} keep their hooks"), "{named}");
-    // The whole group needs nothing back and still goes.
-    session.detach_slots(&plan.slots)?;
-    anyhow::ensure!(covering(&session, 0) == 0 && covering(&session, 1) == 0);
+    let named: Vec<_> = session.attach_failures().to_vec();
+    anyhow::ensure!(
+        matches!(&named[..], [(0, reason)] if reason.starts_with("slot 0 keeps its hooks")),
+        "{named:?}"
+    );
+    // Nothing failed: the end closes every hook and says so.
+    session.detach_producers()?;
+    let failed = session.detach_failures();
+    anyhow::ensure!(failed.is_empty(), "{failed:?}");
+    anyhow::ensure!(session.book.links.is_empty());
     Ok(())
 }

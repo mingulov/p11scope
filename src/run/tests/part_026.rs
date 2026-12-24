@@ -119,7 +119,7 @@ fn discovery_backlog_service_keeps_frame_cadence() {
             .split_once("DiscoveryPass::Backlog =>")
             .unwrap_or_else(|| panic!("{function} must match a backlog pass"))
             .1
-            .split_once(".add_phase(SchedulingPhase::Discovery")
+            .split_once("SchedulingPhase::Discovery,")
             .unwrap_or_else(|| panic!("{function}: backlog arm ends at the shared phase charge"))
             .0;
         assert!(

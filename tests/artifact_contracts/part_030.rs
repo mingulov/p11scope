@@ -632,19 +632,10 @@ fn both_capture_loops_wire_behavioral_helpers_and_terminal_publication() {
     // Ordering inside the helpers is exercised by capture_loop_tests, including
     // compiled mutation controls. This guard binds their real production callers
     // and the mode-specific publication callbacks that those tests do not invoke.
-    // The loop and the function it seals through, read as one text; the
-    // seal keeps its signature, which the profile checks cut at.
-    let profile_text = [
-        split_sources::item_inner("src/run.rs", "fn capture_profile"),
-        split_sources::item_body("src/run.rs", "fn run_terminal"),
-    ]
-    .concat();
-    let profile = profile_text.as_str();
-    // The loop and the function it seals through, read as one text.
-    let trace_text = ["fn capture_trace", "fn seal_trace_terminal"]
-        .map(|item| split_sources::item_inner("src/run.rs", item))
-        .concat();
-    let trace = trace_text.as_str();
+    // Each loop with the steps it calls and the function it seals through,
+    // read as one text.
+    let profile = capture_text::body("fn capture_profile");
+    let trace = capture_text::body("fn capture_trace");
     let fresh = split_sources::item_inner(
         "src/metrics/counter_projection.rs",
         "CaptureCollection::fresh",

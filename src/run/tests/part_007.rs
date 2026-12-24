@@ -185,7 +185,7 @@ fn every_handoff_settlement_prints_the_stored_note_once() {
     for item in ["fn capture_profile", "fn capture_trace"] {
         let body = crate::test_support::capture_text::body(item);
         let mut quiesce_sites = 0;
-        for call in body.split("finish_quiesce_error(").skip(1) {
+        for call in body.split("finish_unquiesced_loop(").skip(1) {
             if call.starts_with("\n") {
                 quiesce_sites += 1;
                 let head: String = call.chars().take(700).collect();

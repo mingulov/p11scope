@@ -5,9 +5,10 @@
 //! rules hold across the files the steps live in.
 
 use super::split_sources::{item_body, item_inner};
+use std::sync::OnceLock;
 
 /// Steps spliced in where they are called.
-const STEPS: [&str; 27] = [
+const STEPS: [&str; 28] = [
     "open_stdout_or_settle",
     "load_mech_shapes_or_settle",
     "report_loader_readiness",
@@ -33,26 +34,28 @@ const STEPS: [&str; 27] = [
     "close_tick",
     "stage_ring_and_wait",
     "drain_terminal_discovery",
+    "terminal_discovery_outcome",
     "terminal_events_bound",
     "close_terminal_events",
 ];
 
 /// The text of `item` in `src/run.rs`. A capture loop comes with its steps;
 /// the profile seal, which both of its terminal paths call, follows the loop.
+/// Each loop is read once: every step is looked up in the sources again.
 pub(crate) fn body(item: &str) -> &'static str {
-    let text = item_body("src/run.rs", item);
-    let sealed = match item {
-        "fn capture_profile" => Some("fn run_terminal"),
-        "fn capture_trace" => None,
-        _ => return text,
-    };
-    let mut out = splice(text);
-    if let Some(seal) = sealed {
-        let end = out.rfind('}').expect("a loop body closes");
-        let seal = splice(item_body("src/run.rs", seal));
-        out.insert_str(end, &format!("{seal}\n"));
+    static PROFILE: OnceLock<String> = OnceLock::new();
+    static TRACE: OnceLock<String> = OnceLock::new();
+    match item {
+        "fn capture_profile" => PROFILE.get_or_init(|| {
+            let mut out = splice(item_body("src/run.rs", item));
+            let end = out.rfind('}').expect("a loop body closes");
+            let seal = splice(item_body("src/run.rs", "fn run_terminal"));
+            out.insert_str(end, &format!("{seal}\n"));
+            out
+        }),
+        "fn capture_trace" => TRACE.get_or_init(|| splice(item_body("src/run.rs", item))),
+        _ => item_body("src/run.rs", item),
     }
-    out.leak()
 }
 
 /// `text` with each step's body after each of its calls.

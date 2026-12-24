@@ -30,4 +30,7 @@ include!("privileged_tests/part_012.rs");
 include!("privileged_tests/part_013.rs");
 include!("privileged_tests/part_016.rs");
 include!("privileged_tests/part_014.rs");
+#[path = "privileged_tests/exec_sibling_drive.rs"]
+mod exec_sibling_drive;
+use exec_sibling_drive::{drain_to_watermark, drive_until_exec_successor};
 include!("privileged_tests/part_015.rs");

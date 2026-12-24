@@ -1,4 +1,3 @@
-
 /// Plumbing twin for the defensive missing-provider disclosure: an
 /// admitted provider absent from the start mint is named at the
 /// seat ("changed before per-key tracking started"), never narrowed
@@ -555,14 +554,14 @@ fn scan_seal_waiting_and_unseated_texts_are_exact() {
             departed: 0,
             time_left: std::time::Duration::from_millis(3_200),
         }),
-        "p11scope: key tracking: providers are stable; watching 4 s more for late ones"
+        "p11scope: key tracking: waiting for stable scans 8/8, 4 s more for late providers \
+         (providers changing: +0 -0)"
     );
     assert_eq!(
         super::unseated_scan_seal_reason(12, 9),
-        "the run ended while key tracking still waited for late providers (12 scans ran; a \
-         provider is watched for 20 s first), next: rerun with a longer --duration or pass \
-         --manifest <manifest.json> for per-key rows; broad inventory continues with S1 \
-         mechanisms and API results"
+        "the run ended while key tracking still waited for late providers (12 scans ran), next: \
+         rerun with a longer --duration or pass --manifest <manifest.json> for per-key rows; \
+         broad inventory continues with S1 mechanisms and API results"
     );
     assert_eq!(
         super::scan_seal_waiting_line(super::SettleProgress {

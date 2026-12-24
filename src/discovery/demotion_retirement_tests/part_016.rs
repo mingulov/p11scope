@@ -317,3 +317,121 @@ fn the_last_calls_are_counted_also_when_read_before_the_end_was_known() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+impl LiveOrder {
+    /// One pass that leaves the process unread: its maps are the prior
+    /// pass's.
+    fn unread_pass(&mut self) {
+        let now = self.native.stamps.tick();
+        let started = self.native.stamps.tick();
+        let finished = self.native.stamps.tick();
+        let held = self.native.stamps.drain(self.native.domain);
+        QUERY_CLOCK.with(|clock| clock.set(self.native.stamps.tick()));
+        let mut catalog = self.catalog(started, finished);
+        catalog.processes[0].status =
+            crate::inspect_system::MemberStatus::NotSelected { loss: None };
+        catalog.processes[0].complete_scan = None;
+        catalog.unchanged.insert(7);
+        self.native.scene.coordinator.apply_catalog(
+            catalog,
+            &mut crate::discovery::engine::inventory::UnavailableImageGuard,
+            &mut self.native.cookies,
+            now + 1_000_000,
+            now,
+        );
+        self.change_hooks();
+        self.native.stage(held);
+        self.drain();
+        self.commit();
+    }
+}
+
+/// A process scanned without a provider, left unread for three passes and
+/// then seen with one: every call it makes is in its row.
+#[test]
+fn the_calls_of_a_provider_loaded_after_unread_passes_are_all_counted() {
+    let mut scene = LiveOrder::new();
+    scene.loaded = false;
+    scene.pass(false, None);
+    for _ in 0..3 {
+        scene.unread_pass();
+    }
+    scene.loaded = true;
+    scene.pass(false, None);
+    scene.pass(true, None);
+    for count in [427_579, 608_121, 815_289] {
+        scene.pass(false, Some(count));
+    }
+    scene.stop(1_027_812);
+    assert_eq!(
+        scene.observed.last(),
+        Some(&(1_027_812, Vec::new())),
+        "the row has every call: {:?}",
+        scene.observed
+    );
+    assert_eq!(calls_named_in_gaps(&scene), 0);
+}
+
+/// A pass that leaves a caller unread because its maps are unchanged is not a
+/// missed one: the last scan's sole owner stands, and the next scan revokes
+/// nothing. A pass that says nothing about the caller still does.
+#[test]
+fn demotion_retirement_unread_passes_keep_current_ownership() {
+    use super::count_eligibility::{CountOwnership, CurrentCandidates, RecoveryWorkBudget};
+    let scene = Scene::shared();
+    let coordinator = &scene.native.scene.coordinator;
+    let object = coordinator
+        .attach_set
+        .endpoints()
+        .next()
+        .unwrap()
+        .object
+        .index();
+    let b = coordinator
+        .registry
+        .modules()
+        .find(|module| module.paths.iter().any(|path| path.ends_with("b.so")))
+        .unwrap()
+        .key
+        .clone();
+    for unread in [true, false] {
+        let mut ownership = CountOwnership::new(coordinator.registry.limits());
+        ownership.register_pair(scene.caller, object);
+        ownership.invalidate_memberships(coordinator.attach_set.count_revision());
+        let sole = |ownership: &mut CountOwnership, scanned: Option<u64>| {
+            if let Some(at) = scanned {
+                ownership.queue_observation(
+                    scene.caller,
+                    vec![b.clone()],
+                    Some(crate::inspect_system::CompleteMemberScan::scripted(
+                        scene.generation.clone(),
+                        at,
+                        at + 1,
+                    )),
+                );
+            }
+            for _ in 0..20 {
+                ownership.advance(
+                    &coordinator.attach_set,
+                    &coordinator.registry,
+                    &mut RecoveryWorkBudget::new(),
+                );
+            }
+            matches!(
+                ownership.candidates(scene.caller, object),
+                CurrentCandidates::Sole { .. }
+            )
+        };
+        ownership.begin_catalog_pass();
+        assert!(sole(&mut ownership, Some(300)), "the scan shows one owner");
+        for _ in 0..3 {
+            ownership.begin_catalog_pass();
+            if unread {
+                ownership.note_unread(scene.caller);
+            }
+            assert_eq!(sole(&mut ownership, None), unread);
+        }
+        ownership.begin_catalog_pass();
+        assert!(sole(&mut ownership, Some(400)), "the next scan");
+    }
+}

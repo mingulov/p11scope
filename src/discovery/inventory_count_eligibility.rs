@@ -528,6 +528,19 @@ impl CountOwnership {
     pub(super) fn begin_catalog_pass(&mut self) {
         self.pass = self.pass.and_then(|pass| pass.checked_add(1));
     }
+    /// The pass left the caller unread because its maps are unchanged: what
+    /// the last scan showed stands, so the pass is not a missed one. A
+    /// caller that already missed a pass stays behind.
+    pub(super) fn note_unread(&mut self, caller: CallerId) {
+        let pass = self.pass;
+        if let Some(slot) = self.callers.get_mut(&caller)
+            && slot
+                .seen_pass
+                .is_some_and(|seen| seen.checked_add(1) == pass)
+        {
+            slot.seen_pass = pass;
+        }
+    }
     fn discard(&mut self, observation: Observation) {
         if !observation.modules.is_empty() {
             let cells = observation.modules.len();

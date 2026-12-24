@@ -17,12 +17,13 @@ use std::time::{Duration, Instant};
 /// genuinely-late providers (past the horizon) still miss and need
 /// a re-seat follow-up.
 pub(crate) const SCAN_SEAL_STABLE_PEEKS: u32 = 8;
-/// The least time a provider is watched before the seal may open over it.
+/// The longest a run keeps watching for providers before the seal may open.
 /// The peeks are also the time a browser needs to load its provider, and a
-/// provider that appears after the opening is left out for good; passes that
-/// get faster must not shorten that wait. It is the time the eight peeks took
-/// when a pass scanned every process.
-pub(crate) const SCAN_SEAL_MIN_TIME: Duration = Duration::from_secs(20);
+/// provider that appears after the opening is left out for good, so passes
+/// that skip unchanged processes must not shorten that wait. A run waits as
+/// long as its peeks took when every pass scanned every process, estimated
+/// from the first pass, and never longer than this.
+pub(crate) const SCAN_SEAL_LONGEST_WATCH: Duration = Duration::from_secs(20);
 
 /// Bounded settle horizon: seat over the current set after this many
 /// waiting passes no matter what, so a perpetually-changing provider
@@ -90,8 +91,10 @@ pub(crate) struct ScanSealSettle {
     /// A distinct refusal line arrived past the cap (noted once).
     pub(in crate::inventory) refused_lines_overflow: bool,
     /// How long a provider is watched before the seal may open over it
-    /// ([`SCAN_SEAL_MIN_TIME`] in a run; zero where a test counts peeks).
+    /// (set by the first pass of a run; zero where only peeks count).
     pub(in crate::inventory) floor: Duration,
+    /// When the run began, until its first pass has been timed.
+    pub(in crate::inventory) created: Option<Instant>,
     /// Since when each provider of the last peek has been present.
     pub(in crate::inventory) since: std::collections::BTreeMap<ScanSealProvider, Instant>,
     /// The first successful peek: the watch of a set with no provider.
@@ -195,15 +198,17 @@ pub(crate) struct SettleProgress {
     pub(crate) arrived: usize,
     /// Providers that left since the previous peek.
     pub(crate) departed: usize,
-    /// How much of [`SCAN_SEAL_MIN_TIME`] is still to run.
+    /// How much of the watch time is still to run.
     pub(crate) time_left: Duration,
 }
 
 impl ScanSealSettle {
-    /// The settle of a run: peeks and time.
+    /// The settle of a run whose later passes skip unchanged processes:
+    /// peeks and time.
     pub(crate) fn for_run() -> Self {
         Self {
-            floor: SCAN_SEAL_MIN_TIME,
+            floor: SCAN_SEAL_LONGEST_WATCH,
+            created: Some(crate::clock::now()),
             ..Self::default()
         }
     }
@@ -220,6 +225,13 @@ impl ScanSealSettle {
         peek: Option<BTreeSet<ScanSealProvider>>,
         now: Instant,
     ) -> SettleStep {
+        // The first pass scans every process, as each pass did before. The
+        // peeks after it take about this long each, pause included, so a
+        // short run keeps the rows it has without the skip.
+        if let Some(created) = self.created.take() {
+            let pass = now.saturating_duration_since(created) + POLL_INTERVAL;
+            self.floor = self.floor.min(pass * (SCAN_SEAL_STABLE_PEEKS - 1));
+        }
         let Some(set) = peek else {
             self.streaks.clear();
             self.since.clear();
@@ -409,55 +421,76 @@ mod tests {
             .collect()
     }
 
-    /// Peeks every `every` from the start, showing `providers` at each
-    /// time, until the seal opens: how long it took and whom it admits.
+    /// A run whose first peek comes `first` after the start and every
+    /// later one `every` after the one before, showing `providers` at each
+    /// time, until the seal opens: how long after the first peek, after
+    /// how many peeks, and whom it admits.
     fn open(
+        first: Duration,
         every: Duration,
         providers: impl Fn(Duration) -> BTreeSet<ScanSealProvider>,
     ) -> (Duration, u32, ScanSealAdmission) {
         let mut settle = ScanSealSettle::for_run();
-        let start = Instant::now();
+        let start = settle.created.expect("a run is timed");
         for pass in 0..SCAN_SEAL_MAX_SETTLE_PASSES {
-            let at = every * pass;
+            let at = first + every * pass;
             if let SettleStep::Start(admission) = settle.observe_at(Some(providers(at)), start + at)
             {
-                return (at, pass + 1, admission);
+                return (at - first, pass + 1, admission);
             }
         }
         panic!("the seal never opened");
     }
 
+    const SECOND: Duration = Duration::from_secs(1);
+    const HALF: Duration = Duration::from_millis(500);
+
     #[test]
-    fn a_provider_arriving_eleven_seconds_in_is_admitted_although_passes_are_fast() {
-        let (at, _, admission) = open(Duration::from_millis(1_500), |at| {
-            if at < Duration::from_secs(11) {
+    fn a_provider_arriving_after_eight_fast_peeks_is_admitted_on_a_loaded_machine() {
+        // A 7 s first pass, then passes that skip: eight peeks are over
+        // 17.5 s after the start, the provider arrives at 20 s.
+        let (at, _, admission) = open(SECOND * 7, HALF * 3, |at| {
+            if at < SECOND * 20 {
                 set(&[1])
             } else {
                 set(&[1, 2])
             }
         });
         assert_eq!(admission, ScanSealAdmission::Stayed(set(&[1, 2])));
-        assert!(at >= SCAN_SEAL_MIN_TIME, "{at:?}");
+        assert!(at >= SCAN_SEAL_LONGEST_WATCH, "{at:?}");
+    }
+
+    #[test]
+    fn the_watch_is_as_long_as_the_peeks_took_without_the_skip() {
+        // Quiet machine, no pass faster than the first: eight peeks, as
+        // before, well under the longest watch.
+        let (at, passes, _) = open(HALF, HALF * 3, |_| set(&[1]));
+        assert_eq!(passes, SCAN_SEAL_STABLE_PEEKS);
+        assert!(at < SCAN_SEAL_LONGEST_WATCH, "{at:?}");
+        // Later passes skip and get faster: the same time is still watched.
+        let (at, passes, _) = open(HALF, Duration::from_millis(1_100), |_| set(&[1]));
+        assert!(passes > SCAN_SEAL_STABLE_PEEKS, "{passes}");
+        assert!(at >= HALF * 21 && at < HALF * 24, "{at:?}");
     }
 
     #[test]
     fn the_seal_needs_both_the_peeks_and_the_time() {
         // Fast passes: the time decides.
         for providers in [set(&[1]), set(&[])] {
-            let (at, _, _) = open(Duration::from_secs(1), |_| providers.clone());
-            assert_eq!(at, SCAN_SEAL_MIN_TIME);
+            let (at, _, _) = open(SECOND * 5, SECOND, |_| providers.clone());
+            assert_eq!(at, SCAN_SEAL_LONGEST_WATCH);
         }
         // Slow passes: the eight peeks decide, as before.
-        let (_, passes, _) = open(Duration::from_secs(5), |_| set(&[1]));
+        let (_, passes, _) = open(SECOND * 5, SECOND * 5, |_| set(&[1]));
         assert_eq!(passes, SCAN_SEAL_STABLE_PEEKS);
         // A provider seen late is watched from when it was seen.
-        let (at, _, _) = open(Duration::from_secs(1), |at| {
-            if at < Duration::from_secs(5) {
+        let (at, _, _) = open(SECOND * 5, SECOND, |at| {
+            if at < SECOND * 10 {
                 set(&[])
             } else {
                 set(&[1])
             }
         });
-        assert_eq!(at, Duration::from_secs(5) + SCAN_SEAL_MIN_TIME);
+        assert_eq!(at, SECOND * 5 + SCAN_SEAL_LONGEST_WATCH);
     }
 }

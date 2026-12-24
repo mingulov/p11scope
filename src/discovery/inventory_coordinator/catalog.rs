@@ -457,11 +457,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 }
                 continue;
             };
-            // Unchanged and unread, with nothing mapped to confirm or end:
-            // the prior pass's verdict about it stands.
+            // Unchanged and unread, with nothing mapped before this pass to
+            // confirm or end: the prior verdict about it stands.
             if super::newcomers::unchanged_unread(catalog, process)
-                && !self.has_mapping_edge(process.pid)
+                && self.nothing_mapped_before(caller, catalog.collection_start_ns)
             {
+                self.pairs.observe_unread(caller);
                 continue;
             }
             if !process.status.attributable() {

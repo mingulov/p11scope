@@ -94,10 +94,8 @@ pub(crate) fn unseated_scan_seal_reason(passes: u64, longest: u32) -> String {
     if longest >= SCAN_SEAL_STABLE_PEEKS {
         return format!(
             "the run ended while key tracking still waited for late providers ({passes} scans \
-             ran; a provider is watched for {} s first), next: rerun with a longer --duration \
-             or pass --manifest <manifest.json> for per-key rows; broad inventory continues \
-             with S1 mechanisms and API results",
-            SCAN_SEAL_MIN_TIME.as_secs()
+             ran), next: rerun with a longer --duration or pass --manifest <manifest.json> for \
+             per-key rows; broad inventory continues with S1 mechanisms and API results"
         );
     }
     format!(
@@ -110,16 +108,19 @@ pub(crate) fn unseated_scan_seal_reason(passes: u64, longest: u32) -> String {
 
 /// The waiting operator line (stderr, one per held pass).
 pub(super) fn scan_seal_waiting_line(progress: SettleProgress) -> String {
-    if progress.longest >= SCAN_SEAL_STABLE_PEEKS && !progress.time_left.is_zero() {
-        return format!(
-            "p11scope: key tracking: providers are stable; watching {} s more for late ones",
+    let late = if progress.longest >= SCAN_SEAL_STABLE_PEEKS && !progress.time_left.is_zero() {
+        format!(
+            ", {} s more for late providers",
             progress.time_left.as_secs().saturating_add(1)
-        );
-    }
+        )
+    } else {
+        String::new()
+    };
     // A stayed provider keeps counting while a younger one settles;
-    // the line shows the window, never past it.
+    // the line shows the window, never past it. The start and the end of
+    // the line are read by the browser and churn tests.
     format!(
-        "p11scope: key tracking: waiting for stable scans {}/{} (providers changing: +{} -{})",
+        "p11scope: key tracking: waiting for stable scans {}/{}{late} (providers changing: +{} -{})",
         progress.longest.min(SCAN_SEAL_STABLE_PEEKS),
         SCAN_SEAL_STABLE_PEEKS,
         progress.arrived,

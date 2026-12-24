@@ -12,8 +12,9 @@ const MAPS_COMPARISON_SHARE: u64 = 8;
 /// pass's. They are read on an allowance of their own, so that large or many
 /// maps never leave the deep scans less than they had. A process the listing
 /// did not read has no entry, so it has no digest and is scanned. The flag
-/// is true when the listing used up its allowance. Of the pass's budget it
-/// takes the deadline and the progress sink and spends nothing.
+/// is true when the listing used up its allowance or ran into the deadline.
+/// Of the pass's budget it takes the deadline and the progress sink and
+/// spends nothing.
 pub(in crate::inspect_system) fn comparison_listing(
     pids: &[u32],
     budget: &mut CaptureWorkBudget,
@@ -30,7 +31,8 @@ pub(in crate::inspect_system) fn comparison_listing(
     let (mut listed, unavailable, _) =
         sweep_process_maps(pids, &mut own).into_selection_with_unavailable();
     listed.retain(|(pid, _)| !unavailable.contains(pid));
-    (listed, own.attempted_io_bytes() >= allowance)
+    let cut = own.attempted_io_bytes() >= allowance || own.check_deadline_now().is_some();
+    (listed, cut)
 }
 
 /// Enumerate the machine, sweep over the cap, deep-scan every selected

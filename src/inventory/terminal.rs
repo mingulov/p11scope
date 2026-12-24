@@ -457,7 +457,12 @@ pub(super) fn run_with_terminal_budget(
         semantic,
         seal_scope: engine_scope.clone(),
         scan_seal_pending: manifests.is_empty() && key_operations && native_available,
-        scan_seal_settle: ScanSealSettle::for_run(),
+        // Cgroup passes skip nothing, so eight peeks take what they took.
+        scan_seal_settle: if matches!(scope, InventoryRunScope::Cgroup) {
+            ScanSealSettle::default()
+        } else {
+            ScanSealSettle::for_run()
+        },
         semantic_staged: false,
         seated_summary: None,
         second_signal: Some(request.second_signal),

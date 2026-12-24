@@ -420,6 +420,17 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         })
     }
 
+    /// Whether nothing shown mapped for `caller` is older than `started_ns`,
+    /// the start of the pass's collection: the pass then has nothing to
+    /// confirm or end. A call made while it collected maps a provider, and
+    /// that is newer than the maps comparison that left the process unread.
+    pub(super) fn nothing_mapped_before(&self, caller: CallerId, started_ns: Option<u64>) -> bool {
+        self.registry
+            .edges_of(caller)
+            .filter(|edge| matches!(edge.mapping, MappingState::Mapped | MappingState::Uncertain))
+            .all(|edge| started_ns.is_some_and(|started| edge.mapping_last_seen_ns >= started))
+    }
+
     /// Record an applied pass's tasks: examined members (deep-scanned
     /// and maps-matched) join next-pass freshness after pruning to the
     /// pass enumeration, while every enumerated member joins cross-pass

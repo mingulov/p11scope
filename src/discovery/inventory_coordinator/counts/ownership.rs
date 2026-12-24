@@ -38,6 +38,11 @@ impl PairCounts {
         self.count_ownership.invalidate_memberships(revision);
     }
 
+    /// The pass left the caller unread because its maps are unchanged.
+    pub(crate) fn observe_unread(&mut self, caller: CallerId) {
+        self.count_ownership.note_unread(caller);
+    }
+
     /// The caller's mappings are unknown in this pass.
     pub(crate) fn observe_unknown_mappings(&mut self, caller: CallerId) {
         self.count_ownership

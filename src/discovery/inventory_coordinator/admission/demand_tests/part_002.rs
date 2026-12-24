@@ -16,13 +16,10 @@ fn lane_over_unmapped_file(
 /// pinned exactly like the engine pins providers. `label` names
 /// the slot's object path. Returns the lane and the required
 /// object id.
-fn lane_over_file(
-    path: &std::path::Path,
-    label: &str,
-) -> (AttestedSemanticLane, PinnedObjectId) {
+fn lane_over_file(path: &std::path::Path, label: &str) -> (AttestedSemanticLane, PinnedObjectId) {
     use p11scope_manifest::identity::{inspect_file, mapping_file_key};
-    use scopekit_heldfile::open_object;
     use p11scope_manifest::manifest::*;
+    use scopekit_heldfile::open_object;
     let file = open_object(path).unwrap();
     let inspected = inspect_file(&file).unwrap();
     let mapping = mapping_file_key(&file).unwrap();
@@ -33,36 +30,35 @@ fn lane_over_file(
         .unwrap()
         .0;
     let offsets = [start, start + 1];
-    let functions =
-        match pkcs11_module::tables_for(pkcs11_module::Surface::LegacyFunctionList {
-            version: cryptoki_sys::CK_VERSION {
-                major: 2,
-                minor: 40,
-            },
-        }) {
-            pkcs11_module::TableSet::Walk(spans) => spans
-                .iter()
-                .flat_map(|span| span.fields())
-                .map(|field| {
-                    let resolution = match field.name {
-                        "C_SignInit" => Resolution::Resolved {
-                            object: 0,
-                            file_offset: offsets[0],
-                        },
-                        "C_Sign" => Resolution::Resolved {
-                            object: 0,
-                            file_offset: offsets[1],
-                        },
-                        _ => Resolution::NullPointer,
-                    };
-                    FunctionRecord {
-                        name: field.name.into(),
-                        resolution,
-                    }
-                })
-                .collect(),
-            _ => panic!("2.40 is a full standard table"),
-        };
+    let functions = match pkcs11_module::tables_for(pkcs11_module::Surface::LegacyFunctionList {
+        version: cryptoki_sys::CK_VERSION {
+            major: 2,
+            minor: 40,
+        },
+    }) {
+        pkcs11_module::TableSet::Walk(spans) => spans
+            .iter()
+            .flat_map(|span| span.fields())
+            .map(|field| {
+                let resolution = match field.name {
+                    "C_SignInit" => Resolution::Resolved {
+                        object: 0,
+                        file_offset: offsets[0],
+                    },
+                    "C_Sign" => Resolution::Resolved {
+                        object: 0,
+                        file_offset: offsets[1],
+                    },
+                    _ => Resolution::NullPointer,
+                };
+                FunctionRecord {
+                    name: field.name.into(),
+                    resolution,
+                }
+            })
+            .collect(),
+        _ => panic!("2.40 is a full standard table"),
+    };
     let spelling = path.to_str().unwrap().to_string();
     let manifest = Manifest {
         schema: SCHEMA.into(),
@@ -208,16 +204,10 @@ fn demand_t1a_mapped_provider_admits_with_edge() {
     let (lane, object) = lane_over_file(&provider, "demand-mapped-test");
     let pid = std::process::id();
     let now = crate::attach::monotonic_ns().expect("a test clock reads");
-    let raw = RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(
-        pid, 11, 1, SLOT, now,
-    )]);
-    let admission = coordinator.admit_demand_sources(
-        &lane,
-        &raw,
-        NOW,
-        &mut detected_now(),
-        &mut allowance(4),
-    );
+    let raw =
+        RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(pid, 11, 1, SLOT, now)]);
+    let admission =
+        coordinator.admit_demand_sources(&lane, &raw, NOW, &mut detected_now(), &mut allowance(4));
     assert!(
         admission.outcomes.is_empty(),
         "{:?} for {}",
@@ -327,16 +317,10 @@ fn demand_t6_pass_state_untouched_by_admission() {
     coordinator.track_exec_newcomer(pid);
     let mut before = coordinator.pass_state_snapshot_for_test();
     assert_eq!(before.pending_exec_newcomers.len(), 2);
-    let raw = RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(
-        pid, 11, 1, SLOT, now,
-    )]);
-    let admission = coordinator.admit_demand_sources(
-        &lane,
-        &raw,
-        NOW,
-        &mut detected_now(),
-        &mut allowance(4),
-    );
+    let raw =
+        RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(pid, 11, 1, SLOT, now)]);
+    let admission =
+        coordinator.admit_demand_sources(&lane, &raw, NOW, &mut detected_now(), &mut allowance(4));
     assert_eq!(admission.attempted.len(), 1);
     before.pending_exec_newcomers.remove(&pid);
     assert_eq!(coordinator.pass_state_snapshot_for_test(), before);
@@ -357,9 +341,8 @@ fn demand_t6b_an_admitted_start_is_no_longer_an_unscanned_newcomer() {
         coordinator.newcomers.started_after_pass(start, None);
         coordinator.track_exec_newcomer(start);
     }
-    let raw = RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(
-        pid, 11, 1, SLOT, now,
-    )]);
+    let raw =
+        RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(pid, 11, 1, SLOT, now)]);
     coordinator.admit_demand_sources(&lane, &raw, NOW, &mut detected_now(), &mut allowance(4));
     assert!(
         coordinator.adapter.live_id(pid).is_some(),
@@ -371,9 +354,77 @@ fn demand_t6b_an_admitted_start_is_no_longer_an_unscanned_newcomer() {
         [4242]
     );
     assert_eq!(
-        state.post_pass_exec_newcomers.into_iter().collect::<Vec<_>>(),
+        state
+            .post_pass_exec_newcomers
+            .into_iter()
+            .collect::<Vec<_>>(),
         [(4242, None)]
     );
+}
+
+/// A complete scan of `pid`, begun at `stamp`, that shows no provider.
+fn t5_catalog(pid: u32, start_time: Option<u64>, stamp: u64) -> crate::inspect_system::Catalog {
+    use crate::inspect_system::{
+        AdmissionSummary, Catalog, CompleteMemberScan, MemberGeneration, MemberStatus,
+        MemberWorkDisposition, ProcessRecord,
+    };
+    let generation = MemberGeneration {
+        start_time,
+        exe: None,
+    };
+    Catalog {
+        collection_start_ns: Some(stamp),
+        arrivals_seen: None,
+        scan_status: "complete",
+        lowering: None,
+        enumerated: 1,
+        selected: 1,
+        scanned: 1,
+        maps_matched: 0,
+        unexamined: 0,
+        unexamined_objects: 0,
+        snapshots_unavailable: 0,
+        attribution_losses: BTreeMap::new(),
+        cap: 256,
+        scan_ms: 0,
+        wall_ms: None,
+        processes: vec![ProcessRecord {
+            application: crate::inspect_identity::InspectApplicationResult::Unknown(
+                crate::inspect_identity::InspectIdentityUnknown::NotExamined,
+            ),
+            complete_scan: Some(CompleteMemberScan::scripted(
+                generation.clone(),
+                stamp,
+                stamp + 1,
+            )),
+            hints_examined: false,
+            pid,
+            status: MemberStatus::Scanned,
+            work_disposition: MemberWorkDisposition::NoBudgetStop,
+            own_work: 0,
+            objects: Vec::new(),
+            generation: Some(generation),
+        }],
+        objects: Vec::new(),
+        relationships: Vec::new(),
+        admission: AdmissionSummary {
+            uncorroborated_candidates: 0,
+            module_ambiguous: 0,
+            admitted: 0,
+            partial: 0,
+            refused: 0,
+            unresolved: 0,
+        },
+        admission_scope: crate::plan::AdmissionScope::Shared,
+        skipped: Vec::new(),
+        notes: Vec::new(),
+        explanation: None,
+        excluded: Vec::new(),
+        exclude_inputs: Vec::new(),
+        stage_timings: crate::timing::StageTimings::new(),
+        sweep_digests: BTreeMap::new(),
+        unchanged: std::collections::BTreeSet::new(),
+    }
 }
 
 /// T5: the catalog funnel carries the collection stamp to the
@@ -384,10 +435,6 @@ fn demand_t6b_an_admitted_start_is_no_longer_an_unscanned_newcomer() {
 /// catalog ends the edge.
 #[test]
 fn demand_t5_catalog_stamp_shields_older_absence() {
-    use crate::inspect_system::{
-        AdmissionSummary, Catalog, CompleteMemberScan, MemberGeneration, MemberStatus,
-        MemberWorkDisposition, ProcessRecord,
-    };
     let mut coordinator = coordinator_for_demand();
     let provider = self_mapped_shared_object();
     let (lane, object) = lane_over_file(&provider, "demand-t5-test");
@@ -397,13 +444,8 @@ fn demand_t5_catalog_stamp_shields_older_absence() {
     let raw = RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(
         pid, 11, 1, SLOT, first_call,
     )]);
-    let admission = coordinator.admit_demand_sources(
-        &lane,
-        &raw,
-        NOW,
-        &mut detected_now(),
-        &mut allowance(4),
-    );
+    let admission =
+        coordinator.admit_demand_sources(&lane, &raw, NOW, &mut detected_now(), &mut allowance(4));
     assert_eq!(admission.attempted.len(), 1);
     let start_time = coordinator
         .adapter()
@@ -416,65 +458,7 @@ fn demand_t5_catalog_stamp_shields_older_absence() {
         .next()
         .expect("the pre-edge lands")
         .module;
-    let catalog = |stamp: u64| -> Catalog {
-        let generation = MemberGeneration {
-            start_time,
-            exe: None,
-        };
-        Catalog {
-            collection_start_ns: Some(stamp),
-            arrivals_seen: None,
-            scan_status: "complete",
-            lowering: None,
-            enumerated: 1,
-            selected: 1,
-            scanned: 1,
-            maps_matched: 0,
-            unexamined: 0,
-            unexamined_objects: 0,
-            snapshots_unavailable: 0,
-            attribution_losses: BTreeMap::new(),
-            cap: 256,
-            scan_ms: 0,
-            wall_ms: None,
-            processes: vec![ProcessRecord {
-                application: crate::inspect_identity::InspectApplicationResult::Unknown(
-                    crate::inspect_identity::InspectIdentityUnknown::NotExamined,
-                ),
-                complete_scan: Some(CompleteMemberScan::scripted(
-                    generation.clone(),
-                    stamp,
-                    stamp + 1,
-                )),
-                hints_examined: false,
-                pid,
-                status: MemberStatus::Scanned,
-                work_disposition: MemberWorkDisposition::NoBudgetStop,
-                own_work: 0,
-                objects: Vec::new(),
-                generation: Some(generation),
-            }],
-            objects: Vec::new(),
-            relationships: Vec::new(),
-            admission: AdmissionSummary {
-                uncorroborated_candidates: 0,
-                module_ambiguous: 0,
-                admitted: 0,
-                partial: 0,
-                refused: 0,
-                unresolved: 0,
-            },
-            admission_scope: crate::plan::AdmissionScope::Shared,
-            skipped: Vec::new(),
-            notes: Vec::new(),
-            explanation: None,
-            excluded: Vec::new(),
-            exclude_inputs: Vec::new(),
-            stage_timings: crate::timing::StageTimings::new(),
-            sweep_digests: BTreeMap::new(),
-            unchanged: std::collections::BTreeSet::new(),
-        }
-    };
+    let catalog = |stamp: u64| t5_catalog(pid, start_time, stamp);
     coordinator.project_catalog(&catalog(first_call - 1), &BTreeMap::new(), first_call + 10);
     coordinator.registry_mut().publish();
     let edge = coordinator
@@ -492,6 +476,50 @@ fn demand_t5_catalog_stamp_shields_older_absence() {
     assert_eq!(edge.mapping, MappingState::Ended);
 }
 
+/// A process left unread because its maps had not changed loads a provider
+/// and calls it while the pass still collects: the call's edge is newer than
+/// the comparison and stays. An older edge is not shielded.
+#[test]
+fn demand_t5_a_call_during_the_pass_keeps_its_edge_on_an_unread_process() {
+    use crate::inspect_system::MemberStatus;
+    let mut coordinator = coordinator_for_demand();
+    let provider = self_mapped_shared_object();
+    let (lane, object) = lane_over_file(&provider, "demand-t5-unread-test");
+    let pid = std::process::id();
+    let first_call = crate::attach::monotonic_ns().expect("a test clock reads");
+    let caller = preedge_caller_for_demand(&mut coordinator, &lane, pid, object, first_call);
+    let start_time = coordinator
+        .adapter()
+        .record(caller)
+        .expect("the caller minted")
+        .start_time;
+    let module = coordinator
+        .registry()
+        .edges_of(caller)
+        .next()
+        .expect("the pre-edge lands")
+        .module;
+    let unread = |stamp: u64| {
+        let mut catalog = t5_catalog(pid, start_time, stamp);
+        catalog.processes[0].status = MemberStatus::NotSelected { loss: None };
+        catalog.processes[0].complete_scan = None;
+        catalog.unchanged.insert(pid);
+        catalog
+    };
+    for (stamp, expected) in [
+        (first_call - 1, MappingState::Mapped),
+        (first_call + 1, MappingState::Uncertain),
+    ] {
+        coordinator.project_catalog(&unread(stamp), &BTreeMap::new(), first_call + 10);
+        coordinator.registry_mut().publish();
+        let edge = coordinator
+            .registry()
+            .edge(caller, module)
+            .expect("the edge survives");
+        assert_eq!(edge.mapping, expected, "collection began at {stamp}");
+    }
+}
+
 /// T1b (unprivileged wiring): a caller the pass already proved
 /// flows admit → restricted picks → verdicts without touching
 /// maps: attempted, the binder picks it with a module (it sees
@@ -507,16 +535,10 @@ fn demand_t1b_preproven_caller_flows_to_bound_verdict() {
     let pid = std::process::id();
     let now = crate::attach::monotonic_ns().expect("a test clock reads");
     let caller = preedge_caller_for_demand(&mut coordinator, &lane, pid, object, now);
-    let raw = RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(
-        pid, 11, 1, SLOT, now,
-    )]);
-    let admission = coordinator.admit_demand_sources(
-        &lane,
-        &raw,
-        NOW,
-        &mut detected_now(),
-        &mut allowance(4),
-    );
+    let raw =
+        RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(pid, 11, 1, SLOT, now)]);
+    let admission =
+        coordinator.admit_demand_sources(&lane, &raw, NOW, &mut detected_now(), &mut allowance(4));
     assert!(admission.outcomes.is_empty());
     assert_eq!(admission.attempted.len(), 1);
     assert_eq!(admission.attempted[0].caller(), caller);
@@ -558,9 +580,8 @@ fn demand_t10_refused_quantum_never_intakes() {
     let (mut lane, _object) = lane_over_file(&provider, "demand-t10-test");
     let pid = std::process::id();
     let now = crate::attach::monotonic_ns().expect("a test clock reads");
-    let mut raw = RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(
-        pid, 11, 1, SLOT, now,
-    )]);
+    let mut raw =
+        RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(pid, 11, 1, SLOT, now)]);
     let producers = crate::attach::SessionDrainProducers::test_pair_unlinked(
         crate::attach::capture::NativeDomainId::try_mint().expect("test domains mint"),
         crate::events::EventsDomain::test_standin(0xd310),
@@ -608,13 +629,7 @@ fn demand_t9_exec_hook_order_decides_moved() {
         let raw = RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(
             pid, 11, 1, SLOT, first_call,
         )]);
-        coordinator.admit_demand_sources(
-            &lane,
-            &raw,
-            NOW,
-            &mut detected_now(),
-            &mut allowance(4),
-        )
+        coordinator.admit_demand_sources(&lane, &raw, NOW, &mut detected_now(), &mut allowance(4))
     };
     // Stale hook: admitted, no outcome.
     let stale = try_with_hook_offset(-1_000);
@@ -652,15 +667,14 @@ fn demand_admission_never_maps_the_provider() {
         pid, 11, 1, SLOT, first_call,
     )]);
     let mapped = self_maps_for_test();
-    let admission = coordinator.admit_demand_sources(
-        &lane,
-        &raw,
-        NOW,
-        &mut detected_now(),
-        &mut allowance(4),
-    );
+    let admission =
+        coordinator.admit_demand_sources(&lane, &raw, NOW, &mut detected_now(), &mut allowance(4));
     assert_eq!(admission.attempted.len() + admission.outcomes.len(), 1);
-    assert_eq!(self_maps_for_test(), mapped, "admission mapped the provider");
+    assert_eq!(
+        self_maps_for_test(),
+        mapped,
+        "admission mapped the provider"
+    );
     if !proven {
         assert!(matches!(
             admission.outcomes[..],
@@ -701,13 +715,8 @@ fn demand_t7_nine_sources_attempt_in_first_seen_order() {
             .filter(|outcome| matches!(outcome, DemandOutcome::Deferred { .. }))
             .count()
     };
-    let first = coordinator.admit_demand_sources(
-        &lane,
-        &full,
-        NOW,
-        &mut detected_now(),
-        &mut allowance(4),
-    );
+    let first =
+        coordinator.admit_demand_sources(&lane, &full, NOW, &mut detected_now(), &mut allowance(4));
     let base = u32::MAX - 8;
     assert_eq!(
         exited_pids(&first.outcomes),

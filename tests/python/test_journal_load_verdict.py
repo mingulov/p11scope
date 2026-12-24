@@ -303,7 +303,7 @@ class GuestStatusTests(unittest.TestCase):
 
 LINKED = """p11scope: native usage lane active (Inventory capture activated)
 p11scope: semantic lane ready; mechanisms and API results are recorded from now on (key operations: recorded)
-p11scope: semantic calls: collected 233, joined 203, shed 30, lost 0, bindings 1, refused 0, hook misses 0, eras 0, instances 1
+p11scope: semantic calls: collected 233, joined 203, shed 30, lost 0, bindings 1, refused 0, hook misses 0, eras 0, instances 1, calls not accepted 0
 key operations: 2 keys on 1 provider; rev 12 populated; 1 session
   key row i1 object 9 sign key (rsa_2048): probably RSA (from mechanism); RSA 2048 (from signature length)
   key row i1 object 10 verify key (rsa_2048): probably RSA (from mechanism); size unknown (no length map for this mechanism)

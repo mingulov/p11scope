@@ -19,7 +19,7 @@ Six fail-closed gates:
   edge entries on the owned provider copy exactly, with counted
   non-lossy coverage and no foreign caller on that copy.
 - loss_accounting: no silent loss. The semantic stop line conserves
-  (collected == joined + shed) with its separate lost term for
+  (collected == joined + shed + not accepted) with its separate lost term for
   kernel EVENTS ring loss; every nonzero shed/refused/unrouted/lost
   count and every budget refusal has a named gap; every gap carries a
   subject and a reason; gaps_suppressed == 0.
@@ -100,7 +100,8 @@ PRE_GO_PIDFD_MARGIN = 512
 PRE_GO_BPF_MARGIN = 256
 STOP_LINE_RE = re.compile(
     r"p11scope: semantic calls: collected (\d+), joined (\d+), "
-    r"shed (\d+), lost (\d+), bindings (\d+), refused (\d+)")
+    r"shed (\d+), lost (\d+), bindings (\d+), refused (\d+), "
+    r"hook misses \d+, eras \d+, instances \d+, calls not accepted (\d+)")
 
 
 class OracleError(ValueError):
@@ -351,11 +352,11 @@ def gate_loss_accounting(evidence):
     matches = STOP_LINE_RE.findall(stderr)
     if not matches:
         return False, "observer stderr has no semantic stop line"
-    collected, joined, shed, lost, bindings, refused = (
+    collected, joined, shed, lost, bindings, refused, not_accepted = (
         int(group) for group in matches[-1])
-    if collected != joined + shed:
+    if collected != joined + shed + not_accepted:
         return False, (f"semantic counts do not conserve: collected={collected} "
-                       f"joined={joined} shed={shed}")
+                       f"joined={joined} shed={shed} not_accepted={not_accepted}")
     if "native capture events loss unknown" in subjects:
         return False, ("events loss unknown: the ring-loss counter could not be "
                        "read, counts cannot be checked")
@@ -371,6 +372,8 @@ def gate_loss_accounting(evidence):
     for missing in (
             needs(shed, ("semantic", "shed"), "shed"),
             needs(refused, ("admission", "refus"), "refused"),
+            needs(not_accepted, ("semantic input refused", "instance semantics refused"),
+                  "not_accepted"),
             needs(unrouted, ("unrout",), "unrouted_returns"),
             needs(lost, ("events lost",), "events_lost"),
             needs(refused_total + refused_endpoints,
@@ -379,6 +382,7 @@ def gate_loss_accounting(evidence):
         if missing:
             return False, missing
     detail = (f"conserved collected={collected} joined={joined} shed={shed} "
+              f"not_accepted={not_accepted} "
               f"lost={lost} bindings={bindings} refused={refused}; "
               f"unrouted={unrouted} "
               f"cuts={cuts} saturated_edges={saturated_edges} "

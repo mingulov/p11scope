@@ -331,9 +331,7 @@
         driver.on_stop_requested();
         assert_eq!(
             take_warned_for_test(),
-            vec![crate::inventory_semantics::semantic_stop_line(
-                0, 0, 3, 7, 1, 0, 0, 0, 0
-            )],
+            vec![crate::inventory_semantics::semantic_stop_line(0, 0, 3, 7, 1, 0, 0, 0, 0, 0)],
             "the stop line carries loss past the last terminal commit"
         );
         assert_eq!(

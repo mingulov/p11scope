@@ -152,6 +152,12 @@ impl CallerRegistry {
         })
     }
 
+    /// How many calls of `domain` the rows count.
+    pub(crate) fn calls_counted(&self, domain: NativeDomainId) -> u64 {
+        let counted = self.instance_state.calls_counted.get(&domain);
+        counted.copied().unwrap_or(0)
+    }
+
     /// Count one call refused before application for an unproven or
     /// unbound instance (R-59). Registration refusals never count:
     /// only the pre-`api_returns` returns of `apply_instance_call`

@@ -678,6 +678,54 @@ fn repeated_exec_transitions_drop_historical_markers() {
     );
 }
 
+/// The line at the end names as joined what the rows count. Calls the report
+/// refuses after the lane handed them over stand beside it.
+#[test]
+fn the_stop_line_counts_what_the_rows_count() {
+    let mut scene = workload_scene();
+    let child = spawn_post_attach_child();
+    let pid = child.id();
+    let caller = admit_mapped(&mut scene, pid);
+    production_bind(&mut scene, caller, pid, image(7));
+    let burst = |scene: &mut RealScene, calls: u64| {
+        for _ in 0..calls {
+            enqueue_live_like(scene, pid, "C_SignInit", 0x251);
+        }
+        let batch = scene.tick();
+        scene.publish(batch);
+    };
+    burst(&mut scene, 3);
+    let adapter = scene.scene.coordinator.adapter_mut();
+    adapter.mark_leader_exit_pending(caller, Some(0));
+    burst(&mut scene, 2);
+
+    settle_aggregates(&mut scene);
+    let (rows, ..) = semantic_row_summary(&scene).unwrap();
+    assert_eq!(rows, Some(3));
+    let gaps = scene.scene.coordinator.registry().settled_gaps_for_test();
+    let refused = gaps
+        .iter()
+        .filter(|gap| gap.subject == "semantic input refused");
+    assert_ne!(refused.count(), 0, "{gaps:?}");
+    let handed_over = crate::inventory_semantics::ScriptedStopCounts {
+        refusal_counts: [0; 12],
+        collected_calls: 5,
+        joined_calls: 5,
+        scan_refusals: 0,
+        overflow_refusals: 0,
+    };
+    scene
+        .lane
+        .set_scripted_stop_counts_for_test(Some(handed_over));
+    let lines = crate::inventory::semantic_stop_lines_for_test(
+        &mut scene.lane,
+        &mut scene.scene.coordinator,
+    );
+    let line = &lines[0];
+    assert!(line.contains("collected 5, joined 3, shed 0,"), "{line}");
+    assert!(line.ends_with("calls not accepted 2"), "{line}");
+}
+
 /// The process changes its program after its caller was found and before the
 /// first scan binds it. No call of another program goes to the old name, also
 /// where both files have one name. A process that is back at its first program,

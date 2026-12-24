@@ -65,6 +65,9 @@ pub(in crate::discovery::caller_registry) struct InstanceState {
     /// returns of `apply_instance_call`. Read only by the
     /// conservation check; no report output carries it.
     pub(super) instance_calls_refused: BTreeMap<CallerId, u64>,
+    /// Calls the rows count, by the domain that saw them: one for every
+    /// step of a row's `api_returns`, also after the row was folded.
+    pub(super) calls_counted: HashMap<NativeDomainId, u64>,
     /// The same refused-call count for folded departed callers: the
     /// fold moves each row here and drops the per-caller entry, so
     /// the conservation sum stays exact without one entry per folded
@@ -139,6 +142,7 @@ impl Default for InstanceState {
             journal_unavailable_disclosed: false,
             joint_backstop_routed: 0,
             instance_calls_refused: BTreeMap::new(),
+            calls_counted: HashMap::new(),
             folded_instance_calls_refused: 0,
             folded_joint: FoldedJointEvidence::default(),
             registration_refused_callers: BTreeSet::new(),

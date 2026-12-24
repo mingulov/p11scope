@@ -44,6 +44,10 @@ versioned separately and are opaque, exact dispatch keys.
   line says counts are complete since probes attached, not simply complete.
 - `--forwarding-module` has no effect any more. It is still accepted, prints
   a note, and will be removed in a later release.
+- The closing line `semantic calls:` gives under `joined` only the calls
+  that the report counts. Calls that were read but not taken into the
+  report were part of that number; they now stand at the end of the line
+  as `calls not accepted`.
 
 ### Fixed
 

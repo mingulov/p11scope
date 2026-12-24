@@ -239,9 +239,7 @@ fn legacy_stop_during_winding_warns_nothing_new() {
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
     assert_eq!(
         take_warned_for_test(),
-        vec![crate::inventory_semantics::semantic_stop_line(
-            0, 0, 0, 0, 0, 0, 0, 0, 0
-        )],
+        vec![crate::inventory_semantics::semantic_stop_line(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)],
         "the wind-down discloses the legacy lane once"
     );
     driver.on_stop_requested();

@@ -101,7 +101,7 @@ def _resources6(rows):
 
 
 def make_green(root, *, horizon=1800, callers=PIDS, mode="live",
-               shed=0, refused=0, unrouted=0, lost=0, gaps=()):
+               shed=0, refused=0, unrouted=0, lost=0, not_accepted=0, gaps=()):
     """Write a fully green fixture evidence directory; legs mutate copies."""
     root = Path(root)
     root.mkdir(parents=True, exist_ok=False)
@@ -127,11 +127,12 @@ def make_green(root, *, horizon=1800, callers=PIDS, mode="live",
             },
         })
     joined = len(callers) * 40
-    collected = joined + shed
+    collected = joined + shed + not_accepted
     (root / "observer.stderr").write_text(
         f"p11scope: pass 0: attached\n"
         f"p11scope: semantic calls: collected {collected}, joined {joined}, "
-        f"shed {shed}, lost {lost}, bindings {len(callers)}, refused {refused}\n",
+        f"shed {shed}, lost {lost}, bindings {len(callers)}, refused {refused}, "
+        f"hook misses 0, eras 0, instances 0, calls not accepted {not_accepted}\n",
         encoding="utf-8")
     step_ms = (horizon + 60) * 1000 // 120
     (root / "resources.tsv").write_text(
@@ -462,13 +463,18 @@ class SoakOracleTest(unittest.TestCase):
         def break_conservation(target):
             (target / "observer.stderr").write_text(
                 "p11scope: semantic calls: collected 100, joined 40, shed 30, "
-                "lost 0, bindings 2, refused 0\n", encoding="utf-8")
+                "lost 0, bindings 2, refused 0, hook misses 0, eras 0, instances 0, "
+                "calls not accepted 0\n", encoding="utf-8")
         self.assert_red_only(
             self.evaluate(mutate_copy(self.green, "leg-unconserved", break_conservation)),
             "loss_accounting")
 
     def test_red_loss_silent_shed(self):
         silent = make_green(self.base / "silent-shed", shed=50)
+        self.assert_red_only(self.evaluate(silent), "loss_accounting")
+
+    def test_red_loss_silent_not_accepted(self):
+        silent = make_green(self.base / "silent-not-accepted", not_accepted=7)
         self.assert_red_only(self.evaluate(silent), "loss_accounting")
 
     def test_red_loss_silent_unrouted(self):

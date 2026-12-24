@@ -688,7 +688,7 @@ fn scripted_nonzero_stop_counts() -> crate::inventory_semantics::ScriptedStopCou
 /// collected/joined/refused, real shed, no bound callers in the
 /// scene.
 fn expected_stop_line() -> String {
-    crate::inventory_semantics::semantic_stop_line(68, 5, 7, 0, 0, 12, 0, 0, 0)
+    crate::inventory_semantics::semantic_stop_line(68, 0, 7, 0, 0, 12, 0, 0, 0, 5)
 }
 
 #[test]
@@ -705,9 +705,9 @@ fn semantic_stop_counts_carry_ring_loss_as_lost() {
     assert_eq!(counts.shed, 7, "shed counts drained calls only");
     assert_eq!(counts.lost, 11, "ring loss reads as lost records");
     assert_eq!(
-        crate::inventory_semantics::semantic_stop_line(68, 5, 7, 11, 0, 12, 3, 2, 1),
-        "p11scope: semantic calls: collected 68, joined 5, shed 7, lost 11, bindings 0, refused 12, \
-             hook misses 3, eras 2, instances 1"
+        crate::inventory_semantics::semantic_stop_line(68, 0, 7, 11, 0, 12, 3, 2, 1, 5),
+        "p11scope: semantic calls: collected 68, joined 0, shed 7, lost 11, bindings 0, refused 12, \
+             hook misses 3, eras 2, instances 1, calls not accepted 5"
     );
 }
 

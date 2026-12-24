@@ -46,6 +46,8 @@ pub(in crate::inventory) fn resolve_joint_decoder_malformed(
 }
 
 pub(in crate::inventory) struct SemanticStopCounts {
+    /// Whose calls the report is asked for when the line is written.
+    pub(in crate::inventory) domain: crate::attach::capture::NativeDomainId,
     pub(in crate::inventory) refusals: [u64; 12],
     pub(in crate::inventory) overflow_refusals: u64,
     pub(in crate::inventory) collected: u64,
@@ -95,6 +97,7 @@ impl SemanticStopCounts {
         let birth_stashed = lane.stashed_birth_shed();
         let birth_merge_refused = lane.merge_refused_births();
         Self {
+            domain: lane.domain(),
             refusals,
             overflow_refusals,
             collected,
@@ -162,14 +165,34 @@ pub(in crate::inventory) fn disclose_semantic_stop(
     coordinator: &mut InventoryCoordinator<OsProcessSource>,
     warn: &mut WarnSink<'_>,
 ) {
+    record_semantic_stop_gaps(counts, coordinator);
+    write_semantic_stop_lines(counts, coordinator, warn);
+}
+
+/// The rows of the stop disclosure. They need a later commit.
+pub(in crate::inventory) fn record_semantic_stop_gaps(
+    counts: &SemanticStopCounts,
+    coordinator: &mut InventoryCoordinator<OsProcessSource>,
+) {
     coordinator.record_scan_refusals_gap_with_overflow(&counts.refusals, counts.overflow_refusals);
     // Scope round: disclose audit voids the last completion never
     // drained (an unfinished publication stands in front of them).
     // Idempotent: completions already drained disclose nothing new.
     coordinator.disclose_audit_void_gaps();
+}
+
+/// The lines of the stop disclosure. `joined` is what the report's rows
+/// count, so they belong behind the last commit that can add calls; what the
+/// lane handed over and the report did not take is named beside it.
+pub(in crate::inventory) fn write_semantic_stop_lines(
+    counts: &SemanticStopCounts,
+    coordinator: &InventoryCoordinator<OsProcessSource>,
+    warn: &mut WarnSink<'_>,
+) {
+    let joined = coordinator.registry().calls_counted(counts.domain);
     warn.emit(&crate::inventory_semantics::semantic_stop_line(
         counts.collected,
-        counts.joined,
+        joined,
         counts.shed,
         counts.lost,
         counts.bindings,
@@ -177,6 +200,7 @@ pub(in crate::inventory) fn disclose_semantic_stop(
         counts.hook_misses,
         counts.eras,
         counts.instances,
+        counts.joined.saturating_sub(joined),
     ));
     // Diagnostic-only settlement latency rides the same disclosure:
     // cumulative since enabling, silent unless the toggle enabled it.
@@ -631,4 +655,20 @@ thread_local! {
 #[cfg(test)]
 pub(in crate::inventory) fn pose_terminal_settle_bound_for_test(bound: Option<Duration>) {
     TERMINAL_SETTLE_BOUND_FOR_TEST.with(|cell| cell.set(bound));
+}
+
+/// The stop disclosure of `lane` as the user reads it.
+#[cfg(test)]
+pub(crate) fn semantic_stop_lines_for_test(
+    lane: &mut crate::inventory_semantics::AttestedSemanticLane,
+    coordinator: &mut InventoryCoordinator<OsProcessSource>,
+) -> Vec<String> {
+    take_warned_for_test();
+    let counts = SemanticStopCounts::read(lane, coordinator);
+    let mut display = None;
+    let mut warn = WarnSink {
+        display: &mut display,
+    };
+    disclose_semantic_stop(&counts, coordinator, &mut warn);
+    take_warned_for_test()
 }

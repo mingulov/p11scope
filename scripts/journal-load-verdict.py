@@ -167,7 +167,8 @@ STOP_LABEL = "p11scope: semantic calls:"
 STOP_RE = re.compile(
     rf"p11scope: semantic calls: collected {COUNT}, joined (?P<joined>{COUNT}), "
     rf"shed {COUNT}, lost {COUNT}, bindings (?P<bindings>{COUNT}), "
-    rf"refused {COUNT}, hook misses {COUNT}, eras {COUNT}, instances {COUNT}")
+    rf"refused {COUNT}, hook misses {COUNT}, eras {COUNT}, instances {COUNT}, "
+    rf"calls not accepted {COUNT}")
 DECODER_LABEL = "p11scope: joint decoder:"
 DECODER_RE = re.compile(
     rf"p11scope: joint decoder: raw_malformed=(?P<total>{COUNT}|unknown) "

@@ -143,21 +143,21 @@ impl ClassicDriver<'_> {
             warn.emit(&line);
         }
         let counts = SemanticStopCounts::read(&mut lane, coordinator);
-        // The terminal commits below can apply staged calls past
-        // this disclosure: snapshot the cumulative diagnostic
+        // The terminal commits below can apply staged calls past an
+        // earlier disclosure: snapshot the cumulative diagnostic
         // settlement summary so the hold can re-emit it when the
         // commits moved it.
         let pre_commit_settlement = coordinator.settlement_latency_summary();
-        match winding_disclosed {
-            // A stop path already disclosed this winding: stay silent.
-            Some(disclosed) if !stop_counts_owed(*disclosed) => {}
-            // A winding hold discloses through the shared once-gate and
-            // arms it; a live lane always discloses, as before.
-            winding => {
-                disclose_semantic_stop(&counts, coordinator, warn);
-                if let Some(disclosed) = winding {
-                    *disclosed = true;
-                }
+        // A winding hold discloses through the shared once-gate and arms
+        // it (silent when a stop path already did); a live lane always
+        // discloses. The rows ride the commits below, the lines follow them.
+        let owed = winding_disclosed
+            .as_ref()
+            .is_none_or(|disclosed| stop_counts_owed(**disclosed));
+        if owed {
+            record_semantic_stop_gaps(&counts, coordinator);
+            if let Some(disclosed) = winding_disclosed {
+                *disclosed = true;
             }
         }
         if !lane.is_finished()
@@ -190,6 +190,9 @@ impl ClassicDriver<'_> {
                 );
             }
         }
+        if owed {
+            write_semantic_stop_lines(&counts, coordinator, warn);
+        }
         // The terminal commits above can latch coverage for the
         // first time: a staged current receipt validates only at
         // finalization, past the counts snapshot. The owner reads the
@@ -204,7 +207,8 @@ impl ClassicDriver<'_> {
         // on clean holds). Outside the stop-counts once-gate by
         // design: the counts still disclose exactly once; only the
         // cumulative diagnostic refreshes.
-        if let Some(summary) = coordinator.settlement_latency_summary()
+        if !owed
+            && let Some(summary) = coordinator.settlement_latency_summary()
             && Some(summary) != pre_commit_settlement
         {
             warn.emit(&crate::inventory_semantics::settlement_latency_line(

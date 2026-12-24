@@ -522,6 +522,8 @@ impl CallerRegistry {
             .expect("retained semantic edge");
         let previous = state.api_returns.unwrap_or(0);
         state.api_returns = Some(previous.saturating_add(1));
+        let counted = &mut self.instance_state.calls_counted;
+        *counted.entry(input.key.domain).or_default() += 1;
         state.saturated |= previous == u64::MAX;
         state.reasons.remove(&InstanceReason::NoCalls);
         if let Some(reason) = historical {

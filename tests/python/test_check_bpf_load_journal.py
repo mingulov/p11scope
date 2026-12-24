@@ -98,7 +98,7 @@ def over_floor_rows():
 
 LINKED_TEXT = """p11scope: native usage lane active (Inventory capture activated, uprobe-multi links, --attach-backend auto)
 p11scope: semantic lane ready; mechanisms and API results are recorded from now on (key operations: recorded only with --key-operations)
-p11scope: semantic calls: collected 233, joined 203, shed 30, lost 0, bindings 1, refused 0, hook misses 0, eras 0, instances 1
+p11scope: semantic calls: collected 233, joined 203, shed 30, lost 0, bindings 1, refused 0, hook misses 0, eras 0, instances 1, calls not accepted 0
 key operations: not available - per-key tracking never started, so no key can be named yet (reason: bootstrap_unavailable)
 """
 
@@ -112,7 +112,7 @@ LINKED_JOINT_TEXT = LINKED_TEXT + """gap [Joint key operations unavailable; reta
 #: size, and no END record decoded as malformed.
 LINKED_KEY_SIZES_TEXT = """p11scope: native usage lane active (Inventory capture activated, uprobe-multi links, --attach-backend auto)
 p11scope: semantic lane ready; mechanisms and API results are recorded from now on (key operations: recorded)
-p11scope: semantic calls: collected 233, joined 203, shed 30, lost 0, bindings 1, refused 0, hook misses 0, eras 0, instances 1
+p11scope: semantic calls: collected 233, joined 203, shed 30, lost 0, bindings 1, refused 0, hook misses 0, eras 0, instances 1, calls not accepted 0
 key operations: 2 keys on 1 provider; rev 12 populated; 1 session
   key row i1 object 9 sign key (rsa_2048): probably RSA (from mechanism); RSA 2048 (from signature length)
 p11scope: joint voids: break_dispose=0 break_ingest=0 void_audit=0 void_resync=0 seal_below_fence=0 keys_total=0 keys_refused=0 keys_tainted=0 keys_pending=0 audit_fault_changed_chain=0 audit_fault_changed_reread=0 audit_h3_loss=0 audit_discarded=0 audit_malformed=0 audit_counter_unprovable=0 audit_fault_unreadable=0 audit_resource_unavailable=0 skip_eras=0 voids_ended_joint_feed=0
@@ -123,7 +123,7 @@ p11scope: joint decoder: raw_malformed=0 raw_malformed_unprovable=0
 #: (only unmapped lengths joined): the size check must fail it.
 LINKED_KEY_SIZES_NO_RSA_TEXT = """p11scope: native usage lane active (Inventory capture activated, uprobe-multi links, --attach-backend auto)
 p11scope: semantic lane ready; mechanisms and API results are recorded from now on (key operations: recorded)
-p11scope: semantic calls: collected 233, joined 203, shed 30, lost 0, bindings 1, refused 0, hook misses 0, eras 0, instances 1
+p11scope: semantic calls: collected 233, joined 203, shed 30, lost 0, bindings 1, refused 0, hook misses 0, eras 0, instances 1, calls not accepted 0
 key operations: 1 key on 1 provider; rev 12 populated; 1 session
   key row i1 object 9 sign key (unknown): probably secret-key (from mechanism); size unknown (no length map for this mechanism)
 p11scope: joint voids: break_dispose=0 break_ingest=0 void_audit=0 void_resync=0 seal_below_fence=0 keys_total=0 keys_refused=0 keys_tainted=0 keys_pending=0 audit_fault_changed_chain=0 audit_fault_changed_reread=0 audit_h3_loss=0 audit_discarded=0 audit_malformed=0 audit_counter_unprovable=0 audit_fault_unreadable=0 audit_resource_unavailable=0 skip_eras=0 voids_ended_joint_feed=0
@@ -261,14 +261,14 @@ LINKED_KEY_SIZES_RSA_METADATA_SPACE_TEXT = LINKED_KEY_SIZES_TEXT.replace(
 
 LINKED_UNLATCHED_TEXT = """p11scope: native usage lane active (Inventory capture activated, uprobe-multi links, --attach-backend auto)
 p11scope: semantic lane ready; mechanisms and API results are recorded from now on (key operations: recorded only with --key-operations)
-p11scope: semantic calls: collected 233, joined 203, shed 30, lost 0, bindings 1, refused 0, hook misses 0, eras 0, instances 1
+p11scope: semantic calls: collected 233, joined 203, shed 30, lost 0, bindings 1, refused 0, hook misses 0, eras 0, instances 1, calls not accepted 0
 key operations: not reported (per-key tracking is off)
 """
 
 #: The current stop line with a sealed lane that joined nothing.
 ZERO_JOINED_TEXT = """p11scope: native usage lane active (Inventory capture activated, uprobe-multi links, --attach-backend auto)
 p11scope: semantic lane ready; mechanisms and API results are recorded from now on (key operations: recorded only with --key-operations)
-p11scope: semantic calls: collected 30, joined 0, shed 30, lost 0, bindings 1, refused 0, hook misses 0, eras 0, instances 1
+p11scope: semantic calls: collected 30, joined 0, shed 30, lost 0, bindings 1, refused 0, hook misses 0, eras 0, instances 1, calls not accepted 0
 key operations: not reported (per-key tracking is off)
 """
 

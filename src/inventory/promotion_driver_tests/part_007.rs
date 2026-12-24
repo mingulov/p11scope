@@ -123,9 +123,7 @@ fn escalate_hold_discloses_ring_loss_on_stop_line_and_summary() {
     assert_eq!(staged.len(), 1, "the hold stages the named gap: {staged:?}");
     assert_eq!(
         take_warned_for_test(),
-        vec![crate::inventory_semantics::semantic_stop_line(
-            68, 5, 7, 9, 0, 12, 0, 0, 0
-        )],
+        vec![crate::inventory_semantics::semantic_stop_line(68, 0, 7, 9, 0, 12, 0, 0, 0, 5)],
         "the stop line carries the hold-polled loss"
     );
     let summary = driver.semantic_summary();
@@ -203,6 +201,7 @@ fn disclose_prints_settlement_line_while_diagnostic_enabled() {
         display: &mut display,
     };
     let counts = SemanticStopCounts {
+        domain: crate::attach::capture::NativeDomainId::mint(),
         refusals: [0; 12],
         overflow_refusals: 0,
         collected: 5,
@@ -230,7 +229,7 @@ fn disclose_prints_settlement_line_while_diagnostic_enabled() {
     assert_eq!(
         take_warned_for_test(),
         vec![
-            crate::inventory_semantics::semantic_stop_line(5, 5, 0, 0, 1, 0, 0, 0, 0),
+            crate::inventory_semantics::semantic_stop_line(5, 0, 0, 0, 1, 0, 0, 0, 0, 5),
             "p11scope: settlement latency: samples=0 p50=- p99=- \
                  max=0ms overflow=0 unknown_ts=0 (1ms buckets, entry-based)"
                 .to_string(),
@@ -281,6 +280,7 @@ fn stop_disclosure_drains_audit_voids_whose_completion_never_ran() {
         display: &mut display,
     };
     let counts = SemanticStopCounts {
+        domain: crate::attach::capture::NativeDomainId::mint(),
         refusals: [0; 12],
         overflow_refusals: 0,
         collected: 0,
@@ -686,9 +686,7 @@ fn latched_abandon_hold_discloses_ring_loss_on_its_stop_line() {
     );
     assert_eq!(
         take_warned_for_test(),
-        vec![crate::inventory_semantics::semantic_stop_line(
-            68, 5, 7, 9, 0, 12, 0, 0, 0
-        )],
+        vec![crate::inventory_semantics::semantic_stop_line(68, 0, 7, 9, 0, 12, 0, 0, 0, 5)],
         "the stop line carries the hold-polled loss"
     );
 }

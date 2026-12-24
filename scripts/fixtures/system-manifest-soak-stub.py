@@ -134,7 +134,8 @@ def main(argv):
     Path(args.output).write_text(json.dumps(report), encoding="utf-8")
     joined = sum(totals.values())
     print(f"p11scope: semantic calls: collected {joined}, joined {joined}, "
-          f"shed 0, lost 0, bindings {len(totals)}, refused 0",
+          f"shed 0, lost 0, bindings {len(totals)}, refused 0, "
+          f"hook misses 0, eras 0, instances 0, calls not accepted 0",
           file=sys.stderr, flush=True)
     return 0
 

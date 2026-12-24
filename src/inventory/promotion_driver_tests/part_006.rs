@@ -287,9 +287,7 @@ fn joint_stop_without_refusals_prints_line_without_gap() {
     assert!(driver.semantic.is_none(), "the wound-down lane completes");
     assert_eq!(
         take_warned_for_test(),
-        vec![crate::inventory_semantics::semantic_stop_line(
-            0, 0, 0, 0, 0, 0, 0, 0, 0
-        )],
+        vec![crate::inventory_semantics::semantic_stop_line(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)],
         "the line still prints with zero counts"
     );
     driver
@@ -317,9 +315,7 @@ fn legacy_stop_without_refusals_prints_line_without_gap() {
     driver.on_lane_stopped();
     assert_eq!(
         take_warned_for_test(),
-        vec![crate::inventory_semantics::semantic_stop_line(
-            0, 0, 0, 0, 0, 0, 0, 0, 0
-        )],
+        vec![crate::inventory_semantics::semantic_stop_line(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)],
         "the line still prints with zero counts"
     );
     driver
@@ -449,7 +445,7 @@ fn distinct_final_stop_counts() -> crate::inventory_semantics::ScriptedStopCount
 /// The stop line the final-lane twin expects: its own scripted
 /// collected/joined/refused, its own real shed, no bound callers.
 fn expected_final_stop_line() -> String {
-    crate::inventory_semantics::semantic_stop_line(11, 3, 4, 0, 0, 5, 0, 0, 0)
+    crate::inventory_semantics::semantic_stop_line(11, 0, 4, 0, 0, 5, 0, 0, 0, 3)
 }
 
 #[test]

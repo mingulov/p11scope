@@ -214,7 +214,19 @@ fn learn_live_stop_under_rewrite_churn_decides_queued_tail() {
                 seen |= candidate.display_path.ends_with("libtail.so");
             }
         }
-        assert!(!lost, "round {round}: the queued tail is decided, not lost");
+        let count = |n: &std::sync::atomic::AtomicU64| n.load(std::sync::atomic::Ordering::Relaxed);
+        assert!(
+            !lost,
+            "round {round}: the queued tail is decided, not lost: tail_deadline {}, send_deadline {}, \
+             join_timeout {}, read_error {}, shed {}, other {}; drain {:?}",
+            count(&learner.state.loss_tail_deadline),
+            count(&learner.state.loss_send_deadline),
+            count(&learner.state.loss_join_timeout),
+            count(&learner.state.loss_read_error),
+            count(&learner.state.loss_shed),
+            count(&learner.state.loss_other),
+            learner.state.final_stats.lock().ok().map(|guard| *guard),
+        );
         assert!(
             seen,
             "round {round}: the provider opened before the stop is learned"

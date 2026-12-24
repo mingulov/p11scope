@@ -377,7 +377,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let mut learned = HashMap::new();
         let mut all: HashMap<(u64, u64), Vec<String>> = HashMap::new();
         for record in adapter.records() {
-            let Some(exe) = record.exe.as_ref() else {
+            let Some(exe) = record.exe.as_ref().and_then(|exe| exe.shown()) else {
                 continue;
             };
             let Some(path) = exe.path.as_ref() else {

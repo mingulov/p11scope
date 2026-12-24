@@ -46,6 +46,13 @@ pub(crate) struct CallerRecord {
     pub retired: bool,
 }
 
+impl CallerRecord {
+    /// The program as a report may show it, see [`ExeIdentity::shown`].
+    pub(crate) fn shown_exe(&self) -> Option<&ExeIdentity> {
+        self.exe.as_ref().and_then(ExeIdentity::shown)
+    }
+}
+
 /// OS process access behind the adapter. Production reads pidfds and
 /// `/proc`; scripted sources pin the exit/reuse/exec sequences in tests.
 pub(crate) trait ProcessSource {
@@ -89,7 +96,7 @@ pub(crate) trait ProcessSource {
     /// unreadable. The default derives it from [`exe_identity`].
     fn ancestor_exe(&self, pid: u32) -> Option<String> {
         self.exe_identity(pid)
-            .and_then(|exe| exe.path)
+            .and_then(|exe| exe.shown()?.path.clone())
             .map(|path| exe_basename(&path))
     }
     /// Raw `/proc/<pid>/cgroup` text, or `None` when unreadable. The
@@ -210,18 +217,55 @@ pub(crate) fn read_exe_maps_identity(pid: u32) -> Option<ExeIdentity> {
 /// the C1b confirmation read, so the two compare like for like.
 pub(crate) fn read_exe_identity(pid: u32) -> Option<ExeIdentity> {
     let path = format!("/proc/{pid}/exe");
-    let metadata = std::fs::metadata(&path).ok()?;
+    let metadata = match exe_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) => return refused_exe(&path, &error),
+    };
     let link = std::fs::read_link(&path)
         .ok()
         .map(|path| path.to_string_lossy().into_owned());
     exe_identity_from_followed_metadata(&metadata, link)
 }
 
-/// [`read_exe_identity`] without the link text, which is no part of the
+/// The file behind `/proc/<pid>/exe`.
+fn exe_metadata(path: &str) -> std::io::Result<std::fs::Metadata> {
+    #[cfg(test)]
+    if let Some(folder) = REFUSED_FOLDER.with_borrow(Clone::clone)
+        && std::fs::read_link(path)?.starts_with(folder)
+    {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
+    std::fs::metadata(path)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Programs in this folder are refused to this thread, as those on a
+    /// user's own FUSE mount are to root.
+    pub(crate) static REFUSED_FOLDER: std::cell::RefCell<Option<std::path::PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Only a refusal of the file itself counts: it lasts as long as the program
+/// runs, and the link of a process the observer may not look at does not read.
+fn refused_exe(path: &str, error: &std::io::Error) -> Option<ExeIdentity> {
+    if error.kind() != std::io::ErrorKind::PermissionDenied {
+        return None;
+    }
+    let link = std::fs::read_link(path).ok()?;
+    Some(ExeIdentity::of_refused_file(
+        link.to_string_lossy().into_owned(),
+    ))
+}
+
+/// [`read_exe_identity`] without the link text where that is no part of the
 /// identity.
 pub(crate) fn read_exe_image(pid: u32) -> Option<ExeIdentity> {
-    let metadata = std::fs::metadata(format!("/proc/{pid}/exe")).ok()?;
-    exe_identity_from_followed_metadata(&metadata, None)
+    let path = format!("/proc/{pid}/exe");
+    match exe_metadata(&path) {
+        Ok(metadata) => exe_identity_from_followed_metadata(&metadata, None),
+        Err(error) => refused_exe(&path, &error),
+    }
 }
 
 /// Build the exe identity from already-followed `/proc/<pid>/exe`

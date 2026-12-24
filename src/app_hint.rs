@@ -806,7 +806,7 @@ fn sample_for_pid_with_proc_hook(
         return None;
     }
     after_pre_read_poll();
-    let exe = exe?;
+    let exe = exe?.shown()?;
     let basename = exe.path.as_deref().and_then(basename_of);
     let interpreter = basename.and_then(classify_interpreter);
     let start_before = crate::process::process_start_time(proc_pid).ok();

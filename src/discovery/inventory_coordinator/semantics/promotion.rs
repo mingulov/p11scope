@@ -27,6 +27,8 @@ trait AdmissionStorage {
     ) -> Result<(), SemanticBindingRefusal>;
     fn take_successor(&mut self, caller: CallerId) -> Option<PublishedSemanticSuccessor>;
     fn insert_refused_successor(&mut self, caller: CallerId, successor: PublishedSemanticSuccessor);
+    /// Put a taken handoff back as it was: the next scan may use it.
+    fn return_successor(&mut self, caller: CallerId, successor: PublishedSemanticSuccessor);
     /// Bump the absence-scan revision after a real change to a retained
     /// binding (new provider, scope flip). Live storage bumps; staged
     /// storage is never scanned, so it ignores the call.
@@ -82,6 +84,9 @@ impl AdmissionStorage for SemanticBindingSet {
         successor: PublishedSemanticSuccessor,
     ) {
         self.refused_successors.insert(caller, successor);
+    }
+    fn return_successor(&mut self, caller: CallerId, successor: PublishedSemanticSuccessor) {
+        self.successors.insert(caller, successor);
     }
     fn bump_revision(&mut self) {
         SemanticBindingSet::bump_revision(self);
@@ -177,6 +182,10 @@ impl AdmissionStorage for SingleCallerStorage {
         self.check(caller);
         assert!(self.refused_successor.is_none());
         self.refused_successor = Some(successor);
+    }
+    fn return_successor(&mut self, caller: CallerId, successor: PublishedSemanticSuccessor) {
+        self.check(caller);
+        self.successor = Some(successor);
     }
     fn bump_revision(&mut self) {
         // Staged storage is never absence-scanned.
@@ -411,6 +420,7 @@ fn consume_in_storage<Source: ProcessSource>(
     // The accepted H0 scan consumes the published handoff even when the
     // provider or final scope proof refuses positive admission below.
     let bridge = storage.take_successor(caller);
+    let mut another_program = false;
     let result = (|| {
         use SemanticBindingRefusal as Refusal;
         if candidate.from_successor != bridge.is_some() {
@@ -456,6 +466,7 @@ fn consume_in_storage<Source: ProcessSource>(
                         .record(caller)
                         .and_then(|record| record.exe.as_ref())
             {
+                another_program = true;
                 return Err(Refusal::ImageUnproven(UnboundReason::ExecAmbiguous));
             }
             if storage.history_count() >= storage.binding_limit() {
@@ -607,8 +618,14 @@ fn consume_in_storage<Source: ProcessSource>(
         && let Some(mut bridge) = bridge
         && storage.history(caller).is_none()
     {
-        bridge.custody.refuse(reason);
-        storage.insert_refused_successor(caller, bridge);
+        if another_program {
+            // This says nothing against the pin. The next scan, or the next
+            // caller of the process, goes on from the same handoff.
+            storage.return_successor(caller, bridge);
+        } else {
+            bridge.custody.refuse(reason);
+            storage.insert_refused_successor(caller, bridge);
+        }
     }
     result
 }

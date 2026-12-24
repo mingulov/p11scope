@@ -94,6 +94,14 @@ impl CurrentPartitionReceipt {
     /// shared file/export Arcs are accounted for by their existing owners.
     pub(crate) fn owned_storage_bytes(&self) -> Option<usize> {
         let capacity = self.ids.capacity();
+        // Held only for a program whose file is refused.
+        let program = self
+            .program
+            .as_ref()
+            .and_then(|exe| exe.path.as_ref())
+            .map_or(0, |path| {
+                path.capacity() + crate::semantics_edge::resources::OWNED_ALLOCATION_PADDING
+            });
         capacity
             .checked_mul(std::mem::size_of::<InstanceId>())?
             .checked_add(if capacity == 0 {
@@ -101,6 +109,7 @@ impl CurrentPartitionReceipt {
             } else {
                 crate::semantics_edge::resources::OWNED_ALLOCATION_PADDING
             })?
+            .checked_add(program)?
             .checked_add(self.watched.retained_copy_allocation_charge()?)
     }
 

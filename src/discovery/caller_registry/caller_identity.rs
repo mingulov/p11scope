@@ -52,6 +52,31 @@ impl ExeIdentity {
     pub(crate) fn same_image(&self, other: &Self) -> bool {
         (self.dev, self.ino, self.mtime_secs, self.mtime_nanos)
             == (other.dev, other.ino, other.mtime_secs, other.mtime_nanos)
+            && (!self.file_refused() || self.path == other.path)
+    }
+
+    /// The image of a program whose file the kernel refuses even to root, as
+    /// on a user's own FUSE mount: every AppImage. Only the link text tells
+    /// two of them apart. It is compared here and shown nowhere, see
+    /// [`Self::shown`].
+    pub(crate) fn of_refused_file(link: String) -> Self {
+        Self {
+            dev: 0,
+            ino: 0,
+            mtime_secs: 0,
+            mtime_nanos: 0,
+            path: Some(Self::display_path(link)),
+        }
+    }
+
+    fn file_refused(&self) -> bool {
+        self.dev == 0 && self.ino == 0
+    }
+
+    /// What a report, a gap, a label or a log may tell: nothing where the
+    /// file was refused.
+    pub(crate) fn shown(&self) -> Option<&Self> {
+        (!self.file_refused()).then_some(self)
     }
 
     /// A `/proc/<pid>/exe` link text without the marker the kernel appends

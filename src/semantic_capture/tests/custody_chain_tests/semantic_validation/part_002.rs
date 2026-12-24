@@ -253,6 +253,9 @@ struct HeldIo {
     /// constant clock across the refresh rotation.
     /// Models a wider window than production, which re-checks the budget after reading ranges.
     refresh_cost: Duration,
+    /// What a scan reads as the program of the process, where a test does
+    /// not want the real one.
+    program_read: Option<Option<crate::discovery::caller_registry::ExeIdentity>>,
 }
 
 impl HeldIo {
@@ -291,6 +294,7 @@ impl HeldIo {
             scan_results: Vec::new(),
             scan_cost: Duration::ZERO,
             refresh_cost: Duration::ZERO,
+            program_read: None,
         }
     }
 
@@ -415,7 +419,10 @@ impl HeldIo {
             .targets
             .iter()
             .find(|(_, (_, current))| current.task_cookie == image.task_cookie);
-        let program = process.and_then(|(pid, _)| crate::discovery::caller_registry::read_exe_image(*pid));
+        let program = self.program_read.clone().unwrap_or_else(|| {
+            let (pid, _) = process?;
+            crate::discovery::caller_registry::read_exe_image(*pid)
+        });
         acquire_test_scan(
             self.script.domain,
             image,

@@ -96,6 +96,12 @@ pub(crate) struct PendingInspectApplication {
     sample: Result<(ExeIdentity, u64), InspectIdentityUnknown>,
 }
 
+fn names_a_program(exe: &ExeIdentity) -> bool {
+    exe.shown()
+        .and_then(|exe| exe.path.as_deref())
+        .is_some_and(|path| !path.is_empty())
+}
+
 fn sample_application(
     reader: &mut impl InspectImageReader,
 ) -> Result<(ExeIdentity, u64), InspectIdentityUnknown> {
@@ -105,11 +111,7 @@ fn sample_application(
     // while validating the original held view before any receipt can be minted.
     reader.validate_generation()?;
     match (exe, start_time) {
-        (Some(exe), Some(start_time))
-            if exe.path.as_deref().is_some_and(|path| !path.is_empty()) =>
-        {
-            Ok((exe, start_time))
-        }
+        (Some(exe), Some(start_time)) if names_a_program(&exe) => Ok((exe, start_time)),
         _ => Err(InspectIdentityUnknown::Unavailable),
     }
 }
@@ -126,12 +128,7 @@ pub(crate) fn begin_application(reader: &mut impl InspectImageReader) -> Pending
 pub(crate) fn application_from_confirmed_member(
     member: &crate::discovery::sweep_attribution::SweptMember,
 ) -> InspectApplicationResult {
-    if !member
-        .exe
-        .path
-        .as_deref()
-        .is_some_and(|path| !path.is_empty())
-    {
+    if !names_a_program(&member.exe) {
         return InspectApplicationResult::Unknown(InspectIdentityUnknown::Unavailable);
     }
     InspectApplicationResult::Observed(ValidatedInspectApplication {

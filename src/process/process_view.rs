@@ -212,7 +212,8 @@ impl ProcessView {
     /// and never once the group is in its final exit.
     pub(crate) fn sample_exe(&self) {
         self.sample_exe_with(|pid| {
-            crate::discovery::caller_registry::read_exe_identity(pid).and_then(|exe| exe.path)
+            crate::discovery::caller_registry::read_exe_identity(pid)
+                .and_then(|exe| exe.shown()?.path.clone())
         });
     }
 

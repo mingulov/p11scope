@@ -732,6 +732,7 @@ fn the_stop_line_counts_what_the_rows_count() {
 /// or that never left it, keeps its calls.
 #[test]
 fn the_first_binding_needs_the_program_the_caller_is_named_after() {
+    use crate::discovery::caller_registry::REFUSED_FOLDER;
     let dir = tempfile::tempdir().unwrap();
     let program = |folder: &str| {
         let path = dir.path().join(folder).join("app");
@@ -741,7 +742,7 @@ fn the_first_binding_needs_the_program_the_caller_is_named_after() {
     };
     let (a, b) = (program("a"), program("b"));
     let wait = "read go";
-    for (course, last, counted) in [
+    let courses = [
         (wait.to_string(), Some(&a), Some(1)),
         (format!("{wait}; exec {b} -c '{wait}'"), Some(&b), None),
         (
@@ -750,11 +751,19 @@ fn the_first_binding_needs_the_program_the_caller_is_named_after() {
             Some(1),
         ),
         (format!("{wait}; exec {b} -c 'exit'"), None, None),
-    ] {
+    ];
+    // Root cannot read a program on a user's own FUSE mount: here none, both,
+    // only the first, only the second.
+    let refused = [None, Some(""), Some("a"), Some("b")];
+    for (refused, (course, last, counted)) in refused
+        .into_iter()
+        .flat_map(|refused| courses.iter().map(move |course| (refused, course)))
+    {
+        REFUSED_FOLDER.set(refused.map(|folder| dir.path().join(folder)));
         let mut scene = workload_scene();
         std::thread::sleep(Duration::from_millis(100));
         let mut child = std::process::Command::new(&a)
-            .args(["-c", &course])
+            .args(["-c", course])
             .stdin(std::process::Stdio::piped())
             .spawn()
             .unwrap();
@@ -778,7 +787,7 @@ fn the_first_binding_needs_the_program_the_caller_is_named_after() {
         let caller = admit_mapped(&mut scene, pid);
         if course != wait {
             std::io::Write::write_all(child.stdin.as_mut().unwrap(), b"go\n").unwrap();
-            settle(last, usize::from(last.is_some()));
+            settle(*last, usize::from(last.is_some()));
         }
 
         let coordinator = &mut scene.scene.coordinator;
@@ -799,6 +808,17 @@ fn the_first_binding_needs_the_program_the_caller_is_named_after() {
         child.wait().unwrap();
         assert_eq!(bound, counted.is_some(), "{course}");
         let rows = semantic_row_summary(&scene).and_then(|row| row.0);
-        assert_eq!(rows, counted, "{course}");
+        assert_eq!(rows, *counted, "{course}");
+
+        let hidden = matches!(refused, Some("" | "a"));
+        let coordinator = &scene.scene.coordinator;
+        let record = coordinator.adapter().record(caller).unwrap();
+        assert_eq!(record.shown_exe().is_none(), hidden, "{refused:?}");
+        let report = crate::inventory::render_json(coordinator, "--system", 0, 1, 1).to_string();
+        assert_eq!(!report.contains(&a), hidden, "{refused:?} {course}");
+        if refused.is_some() {
+            assert!(!report.contains(&b), "{refused:?} {course}");
+        }
     }
+    REFUSED_FOLDER.set(None);
 }

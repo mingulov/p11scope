@@ -820,3 +820,51 @@ fn accepted_but_refused_predecessor_keeps_custody_for_real_handoff() {
     );
     assert_eq!(physical_counts(&scene), before);
 }
+
+/// A scan that reads another program, or none, binds nothing. It leaves no
+/// mark: the same caller binds with its own program, and so do the next ones.
+#[test]
+fn a_refused_program_does_not_refuse_the_process() {
+    let another = crate::discovery::caller_registry::read_exe_image(std::process::id());
+    assert!(another.is_some());
+    for (read, recovers) in [
+        (another.clone(), true),
+        (another, false),
+        (None, true),
+        (None, false),
+    ] {
+        let mut scene = admitted_scene(Selection::Pid);
+        let mut inventory = inventory_original(&mut scene);
+        let change = |scene: &mut AdmissionScene, inventory: &mut _, seen, own| {
+            let seen = ImageIdentity {
+                task_cookie: seen,
+                exec_id: 0,
+            };
+            let caller = retained_handoff(scene, inventory, seen);
+            scene.h0.0.borrow_mut().io.current = Some(ImageIdentity {
+                task_cookie: own,
+                exec_id: 0,
+            });
+            (caller, seen)
+        };
+        let bound_after = |scene: &mut AdmissionScene, inventory: &mut _, caller| {
+            for _ in 0..3 {
+                pass_with_inventory(scene, inventory);
+            }
+            scene.coordinator.semantic_bindings().get(caller).is_some()
+        };
+        let (middle, seen) = change(&mut scene, &mut inventory, 42, 8);
+        scene.h0.0.borrow_mut().io.held.program_read = Some(read);
+        assert!(!bound_after(&mut scene, &mut inventory, middle));
+        scene.h0.0.borrow_mut().io.held.program_read = None;
+        if recovers {
+            assert!(bound_after(&mut scene, &mut inventory, middle));
+        }
+        witness_wave(&mut scene, &mut inventory, seen, now_ns());
+        for (seen, own) in [(43, 9), (44, 10)] {
+            let (next, seen) = change(&mut scene, &mut inventory, seen, own);
+            assert!(bound_after(&mut scene, &mut inventory, next));
+            witness_wave(&mut scene, &mut inventory, seen, now_ns());
+        }
+    }
+}

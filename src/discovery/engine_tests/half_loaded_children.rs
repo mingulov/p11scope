@@ -73,6 +73,40 @@ fn a_finished_list_is_learned_at_once_and_the_open_one_later() {
     assert_eq!(scan(child.pid()), (false, 2));
 }
 
+/// A process that a capture meets while its loader still works is scanned again
+/// and again. Nothing happened to it, so the hooks that follow its loader stay:
+/// a call that returns a table must not fall between two of them. An event
+/// takes them off, once, however often the scan is repeated for it.
+#[test]
+fn repeated_scans_of_an_open_table_leave_the_loader_hooks_alone() {
+    let files = HalfLoadable::new(Symbols::InTheList);
+    let child = files.start();
+    let pid = child.pid();
+    let (dir, mut engine) = watch_engine_with_member(pid);
+    std::fs::write(dir.path().join("cgroup.procs"), format!("{pid}\n")).unwrap();
+    engine.owned_run.owned_run_pid = None;
+    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
+    let mut session = ScriptedSession::default();
+    let mut hooks_of_ticks = |engine: &mut Engine| -> Vec<_> {
+        (0..6)
+            .map(|tick| {
+                apply_ordinary_batch(engine, &mut session, Vec::new()).unwrap();
+                assert!(engine.refresh_queue.contains_key(&pid), "tick {tick}");
+                let view = engine.view_table.views()[0].id();
+                let hooks = engine.loader_registry.ids_for_view(view);
+                assert_eq!(hooks.len(), 1, "tick {tick}");
+                hooks[0]
+            })
+            .collect()
+    };
+    let first = hooks_of_ticks(&mut engine);
+    assert!(first.iter().all(|hook| *hook == first[0]), "{first:?}");
+    assert!(engine.request_refresh_consumed(pid, Some(1)));
+    let second = hooks_of_ticks(&mut engine);
+    assert_ne!(second[0], first[0]);
+    assert!(second.iter().all(|hook| *hook == second[0]), "{second:?}");
+}
+
 /// A provider of which a scan has read no table.
 pub(super) fn module_without_tables(path: &str) -> ScannedModule {
     ScannedModule {

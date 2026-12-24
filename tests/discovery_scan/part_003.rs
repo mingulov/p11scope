@@ -469,8 +469,11 @@ fn separate_process_scans_cannot_renew_the_capture_byte_budget() {
     let elf_bytes = elf_table_bytes(&first).max(elf_table_bytes(&second));
     assert!(elf_bytes < std::fs::metadata(&first).unwrap().len());
     assert_eq!(object_bytes, readable_data_bytes(&second));
+    // This process is its own target: another test's thread can add a mapping
+    // during the scan, which is then read once more. One spare listing covers
+    // that and is far from enough for the second scan.
     let total_bytes = maps_snapshot_bytes()
-        .checked_mul(2)
+        .checked_mul(3)
         .and_then(|bytes| {
             bytes.checked_add(std::fs::read("/proc/self/mountinfo").unwrap().len() as u64)
         })

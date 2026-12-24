@@ -68,22 +68,30 @@ the counts are right, and all calls are shown under one of the two paths.
 Since: v0.8.1 behaves the same. Planned fix: a later release.
 
 <a id="ki-57"></a>
-### KI-57: `profile --system` can show only the getter calls of very short tools
+### KI-57: `profile --system` can show only the getter calls of very short tools (fixed in 0.8.3)
 
-Some providers export only their getter functions (`C_GetFunctionList`,
-`C_GetInterface`) and hand out the other functions in a table. p11scope
-reads that table from a running program. A command-line tool that lives a
-fraction of a second ends before it is read, so `profile --system` counts
-only its getter calls, also in later runs of the tool in the same capture.
-Measured with Haskoki 0.7.0.0 and three runs of `pkcs11-tool`, each about
-0.15 seconds long: 3 calls shown of 36 made. The report says partial and
-names the file.
+Fixed in 0.8.3: p11scope reads the function tables from the provider file
+itself when it learns the file, or before the capture starts when the file is
+named with `--prearm-module`. The first run of a provider that nobody named
+still teaches p11scope the file, so its calls are not counted; the report
+says so. A table that the file alone does not tell, because it
+names functions of another library or is made while the provider runs, is
+still read from a running program. When only very short tools use such a
+provider, the report can show only its getter calls and says partial.
 
-`p11scope run` counted all 36 calls of the same three runs. With a file
-from `p11scope-discover` (`--manifest`), `profile --system` knows the
-functions before the first tool starts.
+Before that, p11scope read such a table only from a running program. Some
+providers export only their getter functions (`C_GetFunctionList`,
+`C_GetInterface`) and hand out the other functions in a table. A command-line
+tool that lives a fraction of a second ended before the table was read, so
+`profile --system` counted only its getter calls, also in later runs of the
+tool in the same capture. Measured with Haskoki 0.7.0.0 and three runs of
+`pkcs11-tool`, each about 0.15 seconds long: 3 calls shown of 36 made. The
+report said partial and named the file.
 
-Since: v0.8.1 behaves the same. Planned fix: 0.8.3.
+`p11scope run`, and `profile --system` with a file from `p11scope-discover`
+(`--manifest`), counted all 36 calls of the same three runs.
+
+Since: v0.8.1 behaved the same. Fixed in: 0.8.3.
 
 ## Known limitations in 0.8.1
 

@@ -809,8 +809,9 @@ the command's scope: it never narrows the memory scan (that is `--module`)
 and carries no function-name/offset claims (that is `--manifest`). One bad
 path fails startup before any capture work. Pre-mapping attach still needs
 proved offsets — an accompanying `--manifest` claim for the same pinned
-file, or the file's own standard PKCS#11 exports proved executable in held
-bytes; unproved functions attach only after ordinary scan corroboration,
+file, the file's own standard PKCS#11 exports proved executable in held
+bytes, or, except under inventory, the function tables that the file holds
+in its own data; unproved functions attach only after ordinary scan corroboration,
 with the gap disclosed. Records seen only through pre-arm stay
 `Uncorroborated` and force `PARTIAL` until scan or manifest corroboration.
 
@@ -958,10 +959,11 @@ and later runs of one-shot tools whose provider no running program
 holds: file opens are watched, opened files are proved from their own
 held bytes, and provider files attach for all later processes. The
 learned provider is listed with its path and the program that first
-loaded it; that first use itself stays a named, missed interval. For a
-provider that exports only its getter functions, later runs of a tool
-that lives a fraction of a second can show only the getter calls
-([KI-57](known-limitations.md#ki-57)). When learning is not available
+loaded it; that first use itself stays a named, missed interval. The
+function tables a provider file holds in its own data are read from the
+file, so also a tool that lives a fraction of a second is counted. A table
+that needs another library or is made while the provider runs is read from
+a running program. When learning is not available
 (no fanotify privilege), that is a named gap, never a failed capture. Set `P11SCOPE_DISABLE_FILE_LEARNING=1` to turn
 learning off (also a named gap); see
 [Environment (`P11SCOPE_*`)](#environment-p11scope_).

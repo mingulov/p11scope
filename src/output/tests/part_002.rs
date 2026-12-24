@@ -400,37 +400,29 @@ fn sudo_pair_from_environment() -> Option<(u32, u32)> {
     Some((uid, gid))
 }
 
-/// Runs the ownership cell again in a child that carries the `SUDO_UID` and
-/// `SUDO_GID` sudo would have set for `nobody`.
-fn rerun_privileged_sudo_cell_as_nobody() {
-    const CHILD: &str = "P11SCOPE_SUDO_CELL_CHILD";
+/// Runs the ownership cell again in an isolated child that carries the
+/// `SUDO_UID` and `SUDO_GID` sudo would have set for `daemon`; `nobody` is
+/// the cell's third party, so it cannot also be the invoker.
+fn rerun_privileged_sudo_cell_as_daemon() {
+    use crate::test_support::isolation;
+    const TEST: &str = "output::tests::privileged_sudo_output_reports_are_owned_by_the_invoker";
+    const KEY: &str = "sudo-invoker";
     assert!(
-        std::env::var_os(CHILD).is_none(),
+        !isolation::in_child(TEST, KEY),
         "the child run carries no valid SUDO_UID/SUDO_GID pair"
     );
     // SAFETY: a single-shot lookup of a static name; the record is read at once.
-    let nobody = unsafe { libc::getpwnam(c"nobody".as_ptr()) };
-    assert!(!nobody.is_null(), "the host has a nobody account");
+    let daemon = unsafe { libc::getpwnam(c"daemon".as_ptr()) };
+    assert!(!daemon.is_null(), "the host has a daemon account");
     // SAFETY: non-null, checked above.
-    let (uid, gid) = unsafe { ((*nobody).pw_uid, (*nobody).pw_gid) };
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "output::tests::privileged_sudo_output_reports_are_owned_by_the_invoker",
-            "--exact",
-            "--ignored",
-            "--nocapture",
-        ])
-        .env("SUDO_UID", uid.to_string())
-        .env("SUDO_GID", gid.to_string())
-        .env(CHILD, "1")
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && stdout.contains("test result: ok. 1 passed"),
-        "the cell under SUDO_UID={uid} SUDO_GID={gid}: {stdout}{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let (uid, gid) = unsafe { ((*daemon).pw_uid, (*daemon).pw_gid) };
+    // Fails unless the child selected this one test and it passed.
+    isolation::run_child_with_timeout(TEST, KEY, std::time::Duration::from_secs(120), |child| {
+        child
+            .arg("--ignored")
+            .env("SUDO_UID", uid.to_string())
+            .env("SUDO_GID", gid.to_string());
+    });
 }
 
 #[test]
@@ -445,7 +437,7 @@ fn privileged_sudo_output_reports_are_owned_by_the_invoker() {
     );
     let Some((uid, gid)) = sudo_pair_from_environment() else {
         // Root without sudo (a guest, a root shell) has no invoker to check.
-        rerun_privileged_sudo_cell_as_nobody();
+        rerun_privileged_sudo_cell_as_daemon();
         return;
     };
 

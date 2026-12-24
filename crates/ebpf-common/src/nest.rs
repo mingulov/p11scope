@@ -13,8 +13,8 @@
 //! internal: the entry suppresses it (no `STATS`, no `START`, no ring
 //! record) and its return leaves silently. A nested call into a
 //! *different* object still counts (the p11-kit proxy -> backend shape
-//! stays split at render by the forwarding-layer logic, never
-//! suppressed here). Sequential calls through any tables always count.
+//! is a call at each of the two providers). Sequential calls through any
+//! tables always count.
 //!
 //! Tail-jump wrappers (kryoptic's exported bootstrap symbols: a tiny
 //! body ending in an unconditional jump, never executing a return)

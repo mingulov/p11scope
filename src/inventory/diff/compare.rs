@@ -104,10 +104,12 @@ fn departed_identity_fact(identity: &input::DepartedIdentity) -> Vec<u8> {
 /// Aggregate counts are module-level facts, so a count change flags
 /// every group holding the module, like the module-level facet.
 fn departed_module_fact(departed: &input::DepartedUse) -> Vec<u8> {
+    let mut entries = departed.entries.clone();
+    facts::counted_alone(&mut entries);
     encoded(&(
         departed.callers,
         departed.edges,
-        &departed.entries,
+        &entries,
         &departed.mapping,
         &departed.semantic_labels,
         &departed.mechanisms,

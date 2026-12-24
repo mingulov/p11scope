@@ -97,6 +97,13 @@ pub(super) fn caller_keys(c: &input::Caller) -> Vec<Vec<u8>> {
         encoded(&full),
     ]
 }
+/// Of the entry totals only `count` is compared. Older captures split it
+/// into two further fields; that is the writer's age, not an observation.
+pub(super) fn counted_alone(entries: &mut input::DepartedEntries) {
+    entries.logical = entries.count;
+    entries.forwarding = 0;
+}
+
 pub(super) fn module_keys(m: &input::Module, ignore_departed_use: bool) -> Vec<Vec<u8>> {
     let mut full = module_evidence(m);
     if let Some(h) = &mut full.admission.history {
@@ -106,6 +113,9 @@ pub(super) fn module_keys(m: &input::Module, ignore_departed_use: bool) -> Vec<V
     }
     if let Some(u) = &mut full.unbound_use {
         u.first_ns = 0;
+    }
+    if let Some(d) = &mut full.departed_use {
+        counted_alone(&mut d.entries);
     }
     if ignore_departed_use {
         // Mixed-version comparison only: the pre-fold side cannot

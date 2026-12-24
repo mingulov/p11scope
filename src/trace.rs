@@ -684,18 +684,10 @@ pub(crate) fn count_evidence_line(
     reports: &[crate::metrics::SlotReport],
     raw_calls: u64,
 ) -> String {
-    let (stats_returned, stats_entered) =
-        reports
-            .iter()
-            .fold((0u64, 0u64), |(stats_returned, stats_entered), report| {
-                (
-                    stats_returned.saturating_add(report.calls),
-                    stats_entered.saturating_add(report.calls.saturating_add(report.in_flight)),
-                )
-            });
+    let sum = crate::provider_sum::ProviderSum::of_rows(reports, &[]);
     let value = CountEvidence {
-        stats_entered,
-        stats_returned,
+        stats_entered: sum.calls.saturating_add(sum.in_flight),
+        stats_returned: sum.calls,
         raw_calls,
     };
     format!(

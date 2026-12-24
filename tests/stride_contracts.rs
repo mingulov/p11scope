@@ -372,7 +372,7 @@ fn global_ctor_count_ok(count: usize) -> bool {
     count == 3
 }
 
-/// Production-wide hook count: exactly the four twins, no more.
+/// Production-wide hook count: exactly the two twins, no more.
 fn global_hook_count_ok(count: usize) -> bool {
     count == 2
 }

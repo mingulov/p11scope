@@ -216,6 +216,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         detected: &mut dyn FnMut() -> Option<u64>,
         allowance: &mut DemandAllowance,
     ) -> DemandAdmission {
+        crate::discovery::unbound_exe::begin_probe_pass();
         self.admission.bindings = self.admission.bindings.saturating_add(1);
         // A pass may have bound a queued image since the last Binding:
         // it needs no attempt and its calls are not lost.

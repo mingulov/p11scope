@@ -578,6 +578,9 @@ discovery::unbound_exe::tests::privileged_shortlived_tool_run_names_its_executab
 # The executable index under a bind mount and a copied-up overlay file (root
 # for a private mount namespace, no BPF).
 discovery::unbound_exe::tests::privileged_index_holds_the_inode_that_runs_under_mounts_and_overlays
+# A hard link broken by overlay copy-up takes no other file's name (root
+# for a private mount namespace, no BPF).
+discovery::unbound_exe::tests::privileged_broken_overlay_hard_link_takes_no_other_name
 # Kernel file-open learning live cells: the fanotify drain reports a
 # provider a child process opens, also across a fresh mount namespace;
 # a stop under open churn decides the queued tail without loss; a

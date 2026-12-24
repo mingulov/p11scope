@@ -340,6 +340,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         identity: &mut dyn NativeIdentity<Source::Pin>,
         now_ns: u64,
     ) -> NativeReceipt {
+        crate::discovery::unbound_exe::begin_probe_pass();
         // Every staged batch syncs the binder's clock comparability first,
         // so absorption and every decision it triggers see the current
         // value.

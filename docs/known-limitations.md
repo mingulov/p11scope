@@ -3580,7 +3580,10 @@ The old bounds are measurements, not a product startup SLA.
   exited before the first scan pass leaves no record and no loss —
   the known gap), `exe_unavailable` when the kernel read failed, or
   `path_unknown` (deleted file, container overlay, or a binary
-  outside the system index). A re-exec keeps its ticket with the
+  outside the system index). On an overlay whose layers lie in several
+  btrfs subvolumes, two programs can have one `(dev, ino)`; if only one
+  of them is found, the other's calls can get its name. A re-exec keeps
+  its ticket with the
   latest EXEC winning the pair. An exec-chain image that was never admitted
   (a thread exec inside one pass) likewise binds nothing: the
   retired caller's edge reads `unknown`/`use_before_admission` and

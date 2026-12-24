@@ -537,31 +537,31 @@ fn exename_oracle(
     ExenameVerdict::Pass
 }
 
+fn mount_at(source: &Path, target: &Path, kind: &str, flags: libc::c_ulong, data: &str) {
+    let text = |path: &Path| std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+    let (source, target) = (text(source), text(target));
+    let (kind, data) = (std::ffi::CString::new(kind).unwrap(), std::ffi::CString::new(data).unwrap());
+    // SAFETY: five valid C strings that outlive the call.
+    let rc = unsafe {
+        libc::mount(
+            source.as_ptr(),
+            target.as_ptr(),
+            kind.as_ptr(),
+            flags,
+            data.as_ptr().cast(),
+        )
+    };
+    assert_eq!(rc, 0, "{}", std::io::Error::last_os_error());
+}
+
 /// The index holds the inode that runs where a directory lists another one:
 /// a file mounted over a name, and a file copied up on an overlay whose
 /// layers sit on different file systems.
 #[test]
 #[ignore = "privileged: mounts in a private mount namespace (root, no BPF)"]
 fn privileged_index_holds_the_inode_that_runs_under_mounts_and_overlays() {
-    use std::ffi::CString;
     use std::os::unix::fs::DirEntryExt as _;
 
-    fn mount(source: &Path, target: &Path, kind: &str, flags: libc::c_ulong, data: &str) {
-        let text = |path: &Path| CString::new(path.to_str().unwrap()).unwrap();
-        let (source, target) = (text(source), text(target));
-        let (kind, data) = (CString::new(kind).unwrap(), CString::new(data).unwrap());
-        // SAFETY: five valid C strings that outlive the call.
-        let rc = unsafe {
-            libc::mount(
-                source.as_ptr(),
-                target.as_ptr(),
-                kind.as_ptr(),
-                flags,
-                data.as_ptr().cast(),
-            )
-        };
-        assert_eq!(rc, 0, "{}", std::io::Error::last_os_error());
-    }
     fn runs(path: &Path) -> (u64, u64) {
         real_maps_identity(path.to_str().unwrap()).unwrap()
     }
@@ -581,11 +581,11 @@ fn privileged_index_holds_the_inode_that_runs_under_mounts_and_overlays() {
         // SAFETY: affects this thread's file-system context only.
         assert_eq!(unsafe { libc::unshare(libc::CLONE_NEWNS) }, 0, "needs root");
         let private = libc::MS_REC | libc::MS_PRIVATE;
-        mount(Path::new("none"), Path::new("/"), "none", private, "");
+        mount_at(Path::new("none"), Path::new("/"), "none", private, "");
         for dir in ["bin", "low", "merged", "upper"] {
             std::fs::create_dir(base.join(dir)).unwrap();
         }
-        mount(Path::new("t"), &base.join("upper"), "tmpfs", 0, "");
+        mount_at(Path::new("t"), &base.join("upper"), "tmpfs", 0, "");
         for dir in ["upper/up", "upper/work"] {
             std::fs::create_dir(base.join(dir)).unwrap();
         }
@@ -607,7 +607,7 @@ fn privileged_index_holds_the_inode_that_runs_under_mounts_and_overlays() {
 
         // A mount made after the first walk, which leaves the directory's
         // own change time alone.
-        mount(&base.join("source"), &bin.join("tool"), "none", libc::MS_BIND, "");
+        mount_at(&base.join("source"), &bin.join("tool"), "none", libc::MS_BIND, "");
         resolver.set_now(1_000_000_000 + 2 * INDEX_REFRESH_WINDOW_NS);
         resolver.refresh_index_if_stale();
         assert_eq!(resolver.index_builds(), 2, "the mount is a change");
@@ -615,7 +615,7 @@ fn privileged_index_holds_the_inode_that_runs_under_mounts_and_overlays() {
             "xino=off,lowerdir={0}/low,upperdir={0}/upper/up,workdir={0}/upper/work",
             base.display()
         );
-        mount(Path::new("o"), &merged, "overlay", 0, &layers);
+        mount_at(Path::new("o"), &merged, "overlay", 0, &layers);
         std::fs::OpenOptions::new()
             .append(true)
             .open(merged.join("tool"))
@@ -640,4 +640,196 @@ fn privileged_index_holds_the_inode_that_runs_under_mounts_and_overlays() {
     })
     .join()
     .unwrap();
+}
+
+/// An overlay without `index=on` breaks a hard link on copy-up: the changed
+/// file shows one inode number to `stat` and keeps the one the kernel records,
+/// which its old sibling still has. Neither may take the other's name.
+#[test]
+#[ignore = "privileged: hard links broken by overlay copy-up (root, private mount namespace)"]
+fn privileged_broken_overlay_hard_link_takes_no_other_name() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    std::thread::spawn(move || {
+        // SAFETY: affects this thread's file-system context only.
+        assert_eq!(unsafe { libc::unshare(libc::CLONE_NEWNS) }, 0, "needs root");
+        let private = libc::MS_REC | libc::MS_PRIVATE;
+        mount_at(Path::new("none"), Path::new("/"), "none", private, "");
+        mount_at(Path::new("t"), &base, "tmpfs", 0, "");
+        for dir in ["low", "upper", "work", "merged"] {
+            std::fs::create_dir(base.join(dir)).unwrap();
+        }
+        let low = base.join("low");
+        std::fs::copy("/bin/true", low.join("lone")).unwrap();
+        for name in ["written", "renamed"] {
+            std::fs::copy("/bin/true", low.join(name)).unwrap();
+            std::fs::hard_link(low.join(name), low.join(format!("{name}-sibling"))).unwrap();
+        }
+        let layers = format!(
+            "index=off,xino=off,lowerdir={0}/low,upperdir={0}/upper,workdir={0}/work",
+            base.display()
+        );
+        let merged = base.join("merged");
+        mount_at(Path::new("o"), &merged, "overlay", 0, &layers);
+
+        // What the kernel's EXEC record holds, and what `stat` shows.
+        let overlay = std::fs::metadata(&merged).unwrap().dev();
+        let overlay = scopekit_identity::dev::MapsDev::from(Device {
+            major: u64::from(libc::major(overlay)),
+            minor: u64::from(libc::minor(overlay)),
+        })
+        .to_kernel()
+        .word();
+        let kernel_ino = |path: &Path| {
+            use std::os::fd::AsRawFd as _;
+            let file = std::fs::File::open(path).unwrap();
+            let info =
+                std::fs::read_to_string(format!("/proc/self/fdinfo/{}", file.as_raw_fd())).unwrap();
+            let line = info.lines().find_map(|line| line.strip_prefix("ino:"));
+            line.expect("fdinfo names the inode")
+                .trim()
+                .parse::<u64>()
+                .unwrap()
+        };
+        let stat_ino = |path: &Path| std::fs::metadata(path).unwrap().ino();
+        let named = |path: &Path| real_maps_identity(path.to_str().unwrap()).unwrap();
+        // Before Linux 6.8 the maps name the layer's file.
+        let mapped = |path: &Path| {
+            use std::os::fd::AsRawFd as _;
+            let file = std::fs::File::open(path).unwrap();
+            // SAFETY: one page of an open file, only looked up in our maps.
+            let addr = unsafe {
+                libc::mmap(
+                    std::ptr::null_mut(),
+                    4096,
+                    libc::PROT_READ,
+                    libc::MAP_PRIVATE,
+                    file.as_raw_fd(),
+                    0,
+                )
+            };
+            assert_ne!(addr, libc::MAP_FAILED);
+            let maps = std::fs::read("/proc/self/maps").unwrap();
+            let pair = maps_identity_at(&maps, addr as u64).unwrap();
+            // SAFETY: the exact pair of the mmap above.
+            unsafe { libc::munmap(addr, 4096) };
+            pair
+        };
+
+        let written = merged.join("written");
+        let renamed = merged.join("renamed.real");
+        // Looked up before the change, so the overlay keeps their inodes.
+        let _ = (stat_ino(&written), stat_ino(&merged.join("renamed")));
+        std::fs::write(&written, std::fs::read("/bin/sleep").unwrap()).unwrap();
+        std::fs::rename(merged.join("renamed"), &renamed).unwrap();
+
+        let lone = merged.join("lone");
+        assert_eq!(named(&lone), (overlay, stat_ino(&lone)), "the sole link");
+        for broken in [&written, &renamed] {
+            assert_ne!(stat_ino(broken), kernel_ino(broken), "the case");
+        }
+        for path in [
+            &written,
+            &renamed,
+            &merged.join("written-sibling"),
+            &merged.join("renamed-sibling"),
+        ] {
+            assert_eq!(named(path), mapped(path), "{}", path.display());
+        }
+
+        // The process itself is the one that ran: its record names it.
+        let mut child = std::process::Command::new(&written)
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let link = real_maps_identity_proc_exe_link(&format!("/proc/{}/exe", child.id()));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(link, Some((overlay, kernel_ino(&written))), "running");
+    })
+    .join()
+    .unwrap();
+}
+
+/// Before 6.8 the maps of an overlay file name the layer's file, while the
+/// kernel records the overlay's inode. The opened file proves that pair only
+/// where `fstat` gives the overlay's own device.
+#[test]
+fn an_overlay_file_is_named_by_the_pair_the_kernel_records_only_when_proven() {
+    let word = |major, minor| {
+        scopekit_identity::dev::MapsDev::from(Device { major, minor })
+            .to_kernel()
+            .word()
+    };
+    let kernel = (word(0, 42), 149_700);
+    let mapped = (word(0, 22), 149_700);
+    let sole = |stat_dev, mount_dev| OverlayFile {
+        stat_dev,
+        mount_dev,
+        stat_ino: 149_700,
+        kernel_ino: Some(149_700),
+        links: 1,
+    };
+    let own = || sole((0, 42), (0, 42));
+    let pair = |file, by_path| exec_pair(mapped, Some(file), by_path);
+
+    assert_eq!(pair(own(), true), kernel);
+    assert_eq!(pair(own(), false), kernel);
+    // Another file of that number: on another overlay, on a plain file
+    // system, and on a second layer of an overlay that cannot tell them apart.
+    assert_ne!(pair(sole((0, 51), (0, 51)), true), kernel);
+    assert_eq!(exec_pair(mapped, None, true), mapped);
+    assert_eq!(pair(sole((0, 44), (0, 42)), false), mapped);
+    // No `ino:` line proves no number.
+    let unread = OverlayFile {
+        kernel_ino: None,
+        ..own()
+    };
+    assert_eq!(pair(unread, false), mapped);
+    // A path with a second name, or a changed hard link, may share its
+    // number with another file; the process's own file is the kernel's.
+    let linked = OverlayFile { links: 2, ..own() };
+    assert_eq!(pair(linked, true), mapped);
+    let broken = || OverlayFile {
+        stat_ino: 149_701,
+        ..own()
+    };
+    assert_eq!(pair(broken(), true), mapped);
+    assert_eq!(pair(broken(), false), kernel);
+    // From 6.8 the maps name the overlay's inode and stand, whatever `stat`
+    // says of the file.
+    for file in [broken(), sole((0, 44), (0, 42))] {
+        assert_eq!(exec_pair(kernel, Some(file), true), kernel);
+    }
+}
+
+/// The table of a traced process is as long as that process makes it, and one
+/// pass reads it once.
+#[test]
+fn a_mount_table_is_read_within_its_bound_and_once_per_pass() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mountinfo");
+    let shown = path.to_str().unwrap();
+    let row = "22 1 0:42 / / rw - overlay overlay rw\n";
+    let read = || {
+        // A loaded host may miss the deadline once.
+        (0..5).find_map(|_| {
+            begin_probe_pass();
+            pass_tables::table(shown)
+        })
+    };
+
+    std::fs::write(&path, row).unwrap();
+    assert_eq!(read().as_deref(), Some(row));
+    std::fs::write(&path, "").unwrap();
+    assert_eq!(pass_tables::table(shown).as_deref(), Some(row), "same pass");
+    begin_probe_pass();
+    assert_eq!(pass_tables::table(shown).as_deref(), Some(""));
+
+    // The row that would prove the name is there, but the table is too long.
+    std::fs::write(&path, row.repeat((9 << 20) / row.len())).unwrap();
+    begin_probe_pass();
+    assert_eq!(pass_tables::table(shown), None);
+    std::fs::write(&path, row).unwrap();
+    assert_eq!(pass_tables::table(shown), None, "not tried again this pass");
 }

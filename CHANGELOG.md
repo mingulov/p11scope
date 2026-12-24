@@ -77,8 +77,9 @@ versioned separately and are opaque, exact dispatch keys.
   until it is done. A table still unfinished then is a named gap.
 - On an overlay with a kernel before 6.8, a short-lived program is named
   instead of `unknown executable`, when the layers of the overlay are
-  on one file system (as with Docker and Podman). With layers on several
-  file systems and no `xino`, the name is not proven and stays unknown.
+  on one file system (the kernel overlay that Docker and Podman use, not
+  `fuse-overlayfs`). With layers on several file systems and no `xino`, or
+  for a hard-linked program, the name is not proven and stays unknown.
 - In NSS FIPS mode each application call counts once: a provider table
   entry that calls another probed entry of the same provider object
   (the FC_* wrapper calling its C_* implementation) no longer counts

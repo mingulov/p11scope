@@ -997,33 +997,3 @@ malformed line without fields
     );
     assert_eq!(maps_identity_at(b"", 0x0040_0000), None);
 }
-
-/// Before 6.8 the maps of an overlay file name the layer's file, while the
-/// kernel records the overlay's inode. The opened file proves that pair only
-/// where `fstat` gives the overlay's own device.
-#[test]
-fn an_overlay_file_is_named_by_the_pair_the_kernel_records_only_when_proven() {
-    let word = |major, minor| {
-        scopekit_identity::dev::MapsDev::from(Device { major, minor })
-            .to_kernel()
-            .word()
-    };
-    let kernel = (word(0, 42), 149_700);
-    let mapped = (word(0, 22), 149_700);
-    let file = |stat_dev, mount_dev| {
-        Some(OverlayFile {
-            stat_dev,
-            mount_dev,
-            ino: 149_700,
-        })
-    };
-
-    assert_eq!(exec_pair(mapped, file((0, 42), (0, 42))), kernel);
-    // Another file of that number: on another overlay, on a plain file
-    // system, and on a second layer of an overlay that cannot tell them apart.
-    assert_ne!(exec_pair(mapped, file((0, 51), (0, 51))), kernel);
-    assert_eq!(exec_pair(mapped, None), mapped);
-    assert_eq!(exec_pair(mapped, file((0, 44), (0, 42))), mapped);
-    // From 6.8 the maps name the overlay's inode, whatever `fstat` says.
-    assert_eq!(exec_pair(kernel, file((0, 44), (0, 42))), kernel);
-}

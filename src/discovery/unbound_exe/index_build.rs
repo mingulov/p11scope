@@ -42,13 +42,19 @@ impl MountTableBudget for MountRead {
     fn note_io_stop(&mut self) {}
 }
 
-/// The calling thread's mounts inside `roots`.
-pub(super) fn read_mounts(roots: &[PathBuf]) -> Mounts {
-    let table = std::fs::File::open("/proc/thread-self/mountinfo").ok()?;
+/// One mount table, within [`MOUNT_READ_TIME`] and [`MOUNT_READ_BYTES`]. A
+/// traced process controls how long its table is.
+pub(super) fn read_table(path: &str) -> Option<String> {
+    let table = std::fs::File::open(path).ok()?;
     let mut budget = MountRead {
         until: crate::clock::now() + MOUNT_READ_TIME,
     };
-    let table = mountinfo::read_mountinfo(table, &mut budget).ok()?;
+    mountinfo::read_mountinfo(table, &mut budget).ok()
+}
+
+/// The calling thread's mounts inside `roots`.
+pub(super) fn read_mounts(roots: &[PathBuf]) -> Mounts {
+    let table = read_table("/proc/thread-self/mountinfo")?;
     let roots: Vec<PathBuf> = roots
         .iter()
         .filter_map(|dir| dir.canonicalize().ok())

@@ -637,4 +637,4 @@ fn split_child_path_visibility_reads_as_super() {
     );
 }
 
-include!("manual_cut_tests.rs");
+include!("tests/part_001.rs");

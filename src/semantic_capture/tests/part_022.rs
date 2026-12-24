@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 
 /// The observer that did not get to run in time has learned nothing about
 /// the process: the same birth can be checked again, and its age alone

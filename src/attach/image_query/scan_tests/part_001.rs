@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 // Maps ranges of a real process and the control counters' decisions.
 
 struct ProcFixture {

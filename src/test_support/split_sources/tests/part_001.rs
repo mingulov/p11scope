@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 // The guard that only the reader cuts production text from test text.
 
 /// True for the reader module itself, the only home a raw production

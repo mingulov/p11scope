@@ -522,36 +522,6 @@ fn aggregate_policy_returns_before_both_events_reserves() {
 // covered by REUSE.toml instead (see license_check_files).
 const LICENSE_RUST_INCLUDE_FILES: &[(&str, &str, &str)] = &[
     // (exempt file, include-site file, exact `include!` snippet).
-    (
-        "src/discovery/engine_tests/table_gap_rescans.rs",
-        "src/discovery/engine_tests.rs",
-        "include!(\"engine_tests/table_gap_rescans.rs\");",
-    ),
-    (
-        "src/discovery/engine_tests/table_gap_backstop.rs",
-        "src/discovery/engine_tests.rs",
-        "include!(\"engine_tests/table_gap_backstop.rs\");",
-    ),
-    (
-        "src/semantic_capture/tests/joint_birth_witness.rs",
-        "src/semantic_capture/tests.rs",
-        "include!(\"tests/joint_birth_witness.rs\");",
-    ),
-    (
-        "src/semantic_capture/tests/joint_birth_deadlines_and_latches.rs",
-        "src/semantic_capture/tests.rs",
-        "include!(\"tests/joint_birth_deadlines_and_latches.rs\");",
-    ),
-    (
-        "src/attach/image_query/maps_and_control_tests.rs",
-        "src/attach/image_query/scan_tests.rs",
-        "include!(\"maps_and_control_tests.rs\");",
-    ),
-    (
-        "src/test_support/split_sources/manual_cut_tests.rs",
-        "src/test_support/split_sources/tests.rs",
-        "include!(\"manual_cut_tests.rs\");",
-    ),
 ];
 
 // Pre-relicense markers. Spelled via concat! so this very file (which the

@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 
 /// An owned-run engine holding one reconciled module shaped by the
 /// flags, for the table-gap backstop twins (here and at the evidence

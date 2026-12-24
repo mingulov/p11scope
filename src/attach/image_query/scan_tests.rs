@@ -525,4 +525,4 @@ fn permanent_failure_wins_enable_between_its_two_cas_operations() {
     assert_eq!(cell.load(Ordering::SeqCst), 2);
 }
 
-include!("maps_and_control_tests.rs");
+include!("scan_tests/part_001.rs");

@@ -259,7 +259,7 @@ pub(crate) const PAUSE_RELEASE_UNPROVEN_REASON: &str = "the release after a fail
 pub(crate) const MEMBER_STOP_SKIP_SUBJECT: &str = "run first-map stop";
 pub(crate) const MEMBER_STOP_UNAVAILABLE_REASON: &str =
     "the run first-map stop was unavailable; descendants ran without first-map protection";
-/// Learned-file gaps file under this subject with nineteen finite reasons
+/// Learned-file gaps file under this subject with twenty finite reasons
 /// (schema v3): the staged-file count rides in
 /// `evidence.learned_staged_files`, the loss in
 /// `evidence.learned_event_loss`, the cap excess in

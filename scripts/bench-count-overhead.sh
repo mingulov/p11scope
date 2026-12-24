@@ -252,7 +252,7 @@ for gap in gaps:
     rides = ((gap.get("caller") is None or gap.get("caller") == sample_caller)
              and (gap.get("module") is None or gap.get("module") == sample_module))
     if rides and (gap.get("subject") == "ambiguous shared endpoint"
-                  or "sharing appeared" in gap.get("reason", "")):
+                  or "endpoint is shared by" in gap.get("reason", "")):
         sys.exit(f"mid-life sharing gap rides the sample edge: {gap.get('subject')!r}")
 record("b", f" base={base} absolute={absolute}")
 print(f"{want} counted", file=sys.stdout)
@@ -541,7 +541,7 @@ EOF
     ST_SHARING_SUBJECT='{"caller":null,"module":"m0","pid":null,"subject":"ambiguous shared endpoint","reason":"a native witness endpoint is shared by 2 admitted modules: which module was used is ambiguous, so no edge and no module-level use is recorded","budget":null,"repeats":1}'
     st_inventory_gaps tail-sharing counted 90 false native "[$ST_TAIL_REJECTED,$ST_TAIL_LEADER,$ST_SHARING_SUBJECT]"
     st_gate fail tail-sharing check_counted "$SELF_TEST_WORK/tail-sharing" 100 2
-    ST_SHARING_REASON='{"caller":null,"module":"m0","pid":null,"subject":"rejected demoted count","reason":"a native witness endpoint is shared by 2 admitted modules (re-resolved with 5 unattributed calls after sharing appeared): which module was used is ambiguous, so no edge and no module-level use is recorded","budget":null,"repeats":1}'
+    ST_SHARING_REASON='{"caller":"c0","module":null,"pid":null,"subject":"rejected demoted count","reason":"5 unattributed calls: their endpoint is shared by 2 admitted modules, and which of them was used is ambiguous, so no row takes them","budget":null,"repeats":1}'
     st_inventory_gaps tail-sharing-reason counted 90 false native "[$ST_TAIL_REJECTED,$ST_TAIL_LEADER,$ST_SHARING_REASON]"
     st_gate fail tail-sharing-reason check_counted "$SELF_TEST_WORK/tail-sharing-reason" 100 2
     ST_SHARING_FOREIGN='{"caller":null,"module":"m1","pid":null,"subject":"ambiguous shared endpoint","reason":"a native witness endpoint is shared by 2 admitted modules: which module was used is ambiguous, so no edge and no module-level use is recorded","budget":null,"repeats":1}'

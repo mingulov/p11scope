@@ -299,6 +299,9 @@ pub(crate) use inventory_diagnostics_tests::{
 };
 
 #[cfg(test)]
+#[path = "inventory_coordinator/tests/count_sum_tests.rs"]
+mod count_sum_tests;
+#[cfg(test)]
 #[path = "inventory_coordinator/tests/first_calls_tests.rs"]
 mod first_calls_tests;
 

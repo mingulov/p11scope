@@ -818,7 +818,7 @@ class AttributionTests(unittest.TestCase):
         # leaves the relayed row passing.
         doc = self._doc()
         doc["gaps"].append({"subject": "caller exited before it could be identified",
-                            "pid": 100, "reason": "pid 100 exited; 1 calls unattributed"})
+                            "pid": 100, "reason": "pid 100 exited; 1 of its calls have no key details"})
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "out.json"
             out.write_text(json.dumps(doc), encoding="utf-8")
@@ -839,7 +839,7 @@ class AttributionTests(unittest.TestCase):
             "subject": "caller exited before it could be identified",
             "caller": None, "module": "m0", "pid": 102,
             "reason": "pid 102 exited before demand admission; "
-                      "35 calls unattributed"})
+                      "35 of its calls have no key details"})
         doc["object_observations"]["unattributed"] = [
             {"count": 35, "reason": "caller_unidentified"}]
         self._unbound(doc, 102, {"no_live_caller": 1})
@@ -865,9 +865,9 @@ class AttributionTests(unittest.TestCase):
             "no row": lambda doc: doc["gaps"].clear(),
             "another subject": gap(subject="calls expired before demand admission"),
             "another pid": gap(pid=103),
-            "another reason": gap(reason="pid 102 exited; 35 calls unattributed"),
+            "another reason": gap(reason="pid 102 exited; 35 of its calls have no key details"),
             "too few calls": gap(
-                reason="pid 102 exited before demand admission; 31 calls unattributed"),
+                reason="pid 102 exited before demand admission; 31 of its calls have no key details"),
             "two rows": lambda doc: doc["gaps"].append(dict(doc["gaps"][0])),
             "a second loss": lambda doc: doc["gaps"].append({
                 "subject": "calls not attributed to a process", "pid": None,
@@ -889,7 +889,7 @@ class AttributionTests(unittest.TestCase):
         exp = {"fixture_pids": {}, "unattributed": 32, "witness_unattributed": [],
                "demand_loss": [(
                    "caller exited before it could be identified", 5,
-                   "pid 5 exited before demand admission; 32 calls unattributed")]}
+                   "pid 5 exited before demand admission; 32 of its calls have no key details")]}
         self.assertEqual(checks.excuse_unseen_drivers(exp, {5: 32}), 0)
 
 if __name__ == "__main__":

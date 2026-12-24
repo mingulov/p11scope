@@ -86,16 +86,11 @@ fn demote_then_reject_discloses_the_unattributed_growth() {
         .collect();
     assert_eq!(
         gaps.len(),
-        2,
-        "the rejected demoted growth stages one disclosure gap per sharer: {:?}",
+        1,
+        "one gap names the growth, however many modules share the file: {:?}",
         native.scene.coordinator.registry.gaps()
     );
-    assert!(
-        gaps.iter()
-            .all(|gap| gap.reason.contains("19 unattributed calls")),
-        "the gap discloses the unattributed growth: {:?}",
-        gaps.iter().map(|gap| &gap.reason).collect::<Vec<_>>()
-    );
+    assert_eq!(gaps[0].units, Some(19));
     let _ = at;
 }
 
@@ -347,11 +342,11 @@ fn demoted_rejection_discloses_despite_an_earlier_witness_gap() {
         .registry
         .gaps()
         .iter()
-        .filter(|gap| gap.reason.contains("19 unattributed calls"))
+        .filter(|gap| gap.units == Some(19))
         .collect();
     assert_eq!(
         gaps.len(),
-        2,
+        1,
         "the demoted rejection discloses despite the earlier witness gap: {:?}",
         native.scene.coordinator.registry.gaps()
     );
@@ -438,11 +433,11 @@ fn repeated_demoted_rejections_each_disclose() {
     native.stage(NativeBatch::Witness(Box::new(batch)));
     native.scene.coordinator.commit_batch(false).unwrap();
     let registry = &native.scene.coordinator.registry;
-    for (growth, want) in [("19 unattributed calls", 2), ("5 unattributed calls", 2)] {
+    for (growth, want) in [(19, 1), (5, 1)] {
         let gaps: Vec<_> = registry
             .gaps()
             .iter()
-            .filter(|gap| gap.reason.contains(growth))
+            .filter(|gap| gap.units == Some(growth))
             .collect();
         assert_eq!(
             gaps.len(),
@@ -455,7 +450,7 @@ fn repeated_demoted_rejections_each_disclose() {
         registry
             .gaps()
             .iter()
-            .filter(|gap| gap.reason.contains("unattributed calls"))
+            .filter(|gap| gap.units.is_some())
             .all(|gap| gap.subject == DEMOTED_COUNT_REJECTED),
         "count disclosures carry their own subject: {:?}",
         registry.gaps()
@@ -713,7 +708,7 @@ fn dropped_pair_revival_rebases_past_the_drop() {
         .collect();
     assert_eq!(
         gaps.len(),
-        2,
+        1,
         "the drop's disclosure stands exactly once: {:?}",
         native.scene.coordinator.registry.gaps()
     );
@@ -813,7 +808,7 @@ fn pruned_dropped_pair_revival_rebases_past_the_pruned_base() {
         .collect();
     assert_eq!(
         gaps.len(),
-        2,
+        1,
         "the drop's disclosure stands exactly once: {:?}",
         native.scene.coordinator.registry.gaps()
     );

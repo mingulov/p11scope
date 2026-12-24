@@ -456,6 +456,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 victims.push(*key);
             }
         }
+        self.name_calls_after_refusal(|key| victims.contains(key));
         let mut drained = 0u64;
         for key in victims {
             self.pruned_pairs.pair_dropped_tombstones.remove(&key);

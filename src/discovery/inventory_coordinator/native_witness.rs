@@ -510,6 +510,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// and its EXEC-loss latch. Pair totals stay: they are the exact
     /// counted aggregate, not per-pair revival state.
     fn finish_native_domain(&mut self, domain: NativeDomainId) {
+        self.name_calls_after_refusal(|key| key.image.domain() == domain);
         self.exec_stash.domain_finished(domain);
         self.pruned_pairs.domain_finished(domain);
         self.folded_pairs.domain_finished(domain);

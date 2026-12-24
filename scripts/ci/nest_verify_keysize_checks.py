@@ -75,7 +75,7 @@ WITNESS_ONLY_REASONS = frozenset(("caller_exited", "no_live_caller"))
 UNSEEN_DRIVER_SUBJECT = "caller exited before it could be identified"
 UNSEEN_DRIVER_REASON = re.compile(
     r"pid ([0-9]+) exited before demand admission; "
-    r"([0-9]+) calls unattributed(; exe .*)?")
+    r"([0-9]+) of its calls have no key details(; exe .*)?")
 
 
 def excuse_unseen_drivers(exp, launched):

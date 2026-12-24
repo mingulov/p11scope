@@ -401,14 +401,11 @@ impl CallerRegistry {
     /// Stage one bound pair's entry count for publication-time
     /// placement (P3): the witness and the count resolve together at
     /// publication, against the mappings the publication commits —
-    /// exactly one edged module takes both. A first-sight rejection
-    /// (no edge, ambiguity) drops the count silently: the witness
-    /// records the placement gaps, and a count never invents an edge.
-    /// A re-resolved (`base` nonzero) rejection has no witness in this
-    /// window, so the publication discloses under its own subject
-    /// instead of dropping silently (F3-02); its placement accumulates
-    /// by segment and windows its coverage from `since_ns` (the read
-    /// that observed `base`). `pending_id` is the coordinator's opaque
+    /// exactly one edged module takes both. A rejection (no edge,
+    /// ambiguity) invents no edge: the publication names the refused
+    /// calls in one gap. A re-resolved (`base` nonzero) placement
+    /// accumulates by segment and windows its coverage from `since_ns`
+    /// (the read that observed `base`). `pending_id` is the coordinator's opaque
     /// handle: the publication reports every pending count's placement
     /// through [`Self::take_pending_count_decisions`].
     #[allow(clippy::too_many_arguments)]

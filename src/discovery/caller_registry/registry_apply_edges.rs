@@ -38,6 +38,26 @@ impl WitnessCounts {
     }
 }
 
+/// The gap that names the calls of a refused count: the one place that
+/// gives such a gap its number.
+fn refused_count_gap(
+    caller: CallerId,
+    module: Option<ModuleId>,
+    subject: &str,
+    calls: u64,
+    reason: String,
+) -> RegistryGap {
+    RegistryGap {
+        caller: Some(caller),
+        module,
+        pid: None,
+        subject: subject.into(),
+        reason,
+        budget: None,
+        units: Some(calls),
+    }
+}
+
 impl CallerRegistry {
     /// Same-file double-load evidence (F7b/F7c): the mapping note's
     /// scan evidence shows this object loaded twice in the caller's
@@ -174,10 +194,8 @@ impl CallerRegistry {
     /// admitted modules count). On placement the count and its `Counted`
     /// coverage apply exactly as if staged placed — a demoted count
     /// accumulates its growth onto the edge (round 4, re-place); a
-    /// first-sight rejection drops silently (the witness records the
-    /// placement gaps, and no gap is owed twice), while a demoted
-    /// rejection discloses under its own subject instead (F3-02). Every
-    /// outcome is reported through [`Self::take_pending_count_decisions`].
+    /// refused count names its calls in one gap. Every outcome is reported
+    /// through [`Self::take_pending_count_decisions`].
     #[allow(clippy::too_many_arguments)]
     pub(super) fn apply_pending_count(
         &mut self,
@@ -231,10 +249,8 @@ impl CallerRegistry {
                 reason: PendingRejection::Ambiguous,
             },
         };
-        if base > 0
-            && let PendingCountOutcome::Rejected { reason } = &outcome
-        {
-            self.disclose_demoted_rejection(caller, modules, count, *reason);
+        if let PendingCountOutcome::Rejected { reason } = &outcome {
+            self.disclose_refused_count(caller, modules, count, base > 0, *reason);
         }
         self.witness
             .pending_count_decisions
@@ -244,93 +260,48 @@ impl CallerRegistry {
             });
     }
 
-    /// One demoted count's rejection disclosure (F3-02): the pair's
-    /// witness resolved cleanly when the pair was sole-owned, so no
-    /// witness in this window records the placement — the count records
-    /// its own disclosure gaps, naming the unattributed growth, so a
-    /// rejected demoted count never finalizes silently. The disclosure
-    /// is gap-only: the rejected count has no witness row, so it must
-    /// never account a witness placement or invent a module-level use
-    /// row (round 4, census). Every arm pushes direct under its own
-    /// subject, memoized nowhere: count disclosures share no memo
-    /// bucket with witness gaps in either direction, and repeat
-    /// rejections each disclose (identical repeats fold into the gap's
-    /// repeat count; distinct ones stand on their own, bounded by the
-    /// gap retention bound like every other gap). Ambiguity takes one
-    /// gap per sharer; a single unedged candidate records a
-    /// caller-scoped gap naming the missing edge; no candidate at all
-    /// reports caller-wide (the endpoint left the attach set entirely).
-    pub(super) fn disclose_demoted_rejection(
+    /// Names the calls of one refused count, once: `count` of them, and why
+    /// no row takes them. `counted_before` says whether this pair already has
+    /// calls in a row. It records no witness and no module-level use, and it
+    /// shares no memo with the witness gaps, so every refusal is told.
+    fn disclose_refused_count(
         &mut self,
         caller: CallerId,
         modules: &[ModuleKey],
         count: u64,
+        counted_before: bool,
         reason: PendingRejection,
     ) {
-        match (reason, modules) {
-            (PendingRejection::Ambiguous, _) => {
-                for key in modules {
-                    let id = self.records.module_id(key);
-                    self.push_gap(RegistryGap {
-                        caller: None,
-                        module: id,
-                        pid: None,
-                        subject: DEMOTED_COUNT_REJECTED.into(),
-                        reason: with_key(
-                            format!(
-                                "a native witness endpoint is shared by {} admitted modules \
-                                 (re-resolved with {count} unattributed calls after sharing appeared): \
-                                 which module was used is ambiguous, so no edge and no module-level use \
-                                 is recorded",
-                                modules.len()
-                            ),
-                            id,
-                            key,
-                        ),
-                        budget: None,
-                        units: None,
-                    });
-                }
-            }
+        let (module, why) = match (reason, modules) {
+            (PendingRejection::Ambiguous, _) => (
+                None,
+                format!(
+                    "their endpoint is shared by {} admitted modules, and which of them was \
+                     used is ambiguous",
+                    modules.len()
+                ),
+            ),
             (PendingRejection::NoEdge, [key]) => {
                 let id = self.records.module_id(key);
-                self.push_gap(RegistryGap {
-                    caller: Some(caller),
-                    module: id,
-                    pid: None,
-                    subject: DEMOTED_COUNT_REJECTED.into(),
-                    reason: with_key(
-                        format!(
-                            "{} has no mapping edge to this module: the re-resolved count ({count} calls) \
-                             names no carrier, so no edge and no module-level use is recorded; a count never \
-                             invents a mapping",
-                            caller.label()
-                        ),
-                        id,
-                        key,
-                    ),
-                    budget: None,
-                    units: None,
-                });
+                let why = "no mapping ties the caller to this module".to_owned();
+                (id, with_key(why, id, key))
             }
-            (PendingRejection::NoEdge, []) => {
-                self.push_gap(RegistryGap {
-                    caller: Some(caller),
-                    module: None,
-                    pid: None,
-                    subject: DEMOTED_COUNT_REJECTED.into(),
-                    reason: format!(
-                        "the pair re-resolved after its endpoint left the attach set ({count} calls): no module \
-                         can carry them, so no edge and no module-level use is recorded; history stands on the \
-                         stale edge"
-                    ),
-                    budget: None,
-                    units: None,
-                });
+            (PendingRejection::NoEdge, _) => {
+                (None, "their endpoint left the attach set".to_owned())
             }
-            // Multi-candidate placements reject ambiguous, never NoEdge.
-            (PendingRejection::NoEdge, _) => {}
-        }
+        };
+        let subject = if counted_before {
+            DEMOTED_COUNT_REJECTED
+        } else {
+            FIRST_COUNT_REJECTED
+        };
+        self.push_gap(refused_count_gap(
+            caller,
+            module,
+            subject,
+            count,
+            format!("{count} unattributed calls: {why}, so no row takes them"),
+        ));
     }
 
     /// A retirement boundary is uncertainty, never a witness or a count.
@@ -346,13 +317,18 @@ impl CallerRegistry {
         if absolute <= base {
             return;
         }
-        self.record_gap(RegistryGap {
-            caller: Some(caller), module: None, pid: None,
-            subject: DEMOTED_COUNT_REJECTED.into(),
-            reason: format!("the current physical owner is not proven for absolute count range ({base}, {absolute}] ({} unattributed calls); historical counts remain and no witness or module-level use is recorded{why}", absolute - base),
-            budget: None,
-            units: None,
-        });
+        let calls = absolute - base;
+        self.record_gap(refused_count_gap(
+            caller,
+            None,
+            DEMOTED_COUNT_REJECTED,
+            calls,
+            format!(
+                "the current physical owner is not proven for absolute count range \
+                 ({base}, {absolute}] ({calls} unattributed calls); historical counts remain and \
+                 no witness or module-level use is recorded{why}"
+            ),
+        ));
     }
 
     /// A revival past a counted fold is uncertainty, never a witness
@@ -367,13 +343,18 @@ impl CallerRegistry {
         if absolute <= base {
             return;
         }
-        self.record_gap(RegistryGap {
-            caller: Some(caller), module: None, pid: None,
-            subject: REVIVED_FOLDED_COUNT.into(),
-            reason: format!("the pair revived past a counted fold for absolute count range ({base}, {absolute}] ({} unattributed calls); the folded base stays in the class aggregate and no pre-revival use is recorded", absolute - base),
-            budget: None,
-            units: None,
-        });
+        let calls = absolute - base;
+        self.record_gap(refused_count_gap(
+            caller,
+            None,
+            REVIVED_FOLDED_COUNT,
+            calls,
+            format!(
+                "the pair revived past a counted fold for absolute count range \
+                 ({base}, {absolute}] ({calls} unattributed calls); the folded base stays in the \
+                 class aggregate and no pre-revival use is recorded"
+            ),
+        ));
     }
 
     /// One row whose endpoint several admitted modules share, with no

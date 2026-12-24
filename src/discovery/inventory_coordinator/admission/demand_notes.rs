@@ -2,7 +2,9 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! split-from: src/discovery/inventory_coordinator/admission.rs
 //!
-//! The named rows for calls the admission owner could not attribute.
+//! The named rows for calls the admission owner could not give key details.
+//! They number detailed call records. Whether the calls are counted is the
+//! kernel count's own matter: the rows and the refused-count gaps say that.
 
 use super::*;
 use crate::discovery::caller_registry::NoteKind;
@@ -56,7 +58,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     ) -> Option<DepartedExe> {
         let exe = self.program_at(entry.pid, entry.first_call_ns, deadline);
         let mut reason = format!(
-            "pid {} exited before demand admission; {} calls unattributed",
+            "pid {} exited before demand admission; {} of its calls have no key details",
             entry.pid, entry.calls,
         );
         name_program(&mut reason, exe.as_ref());
@@ -67,7 +69,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             subject: EXITED_SUBJECT.into(),
             reason,
             budget: None,
-            units: None,
+            units: Some(entry.calls),
         });
         exe
     }
@@ -97,9 +99,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             entry.image.exec_id,
             entry.calls,
             if caller.is_some() {
-                "made by this caller before its exec, without details"
+                "made by this caller before its exec have no key details"
             } else {
-                "unattributed"
+                "have no key details"
             },
         );
         if caller.is_none() {
@@ -113,7 +115,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             subject: MOVED_SUBJECT.into(),
             reason,
             budget: None,
-            units: None,
+            units: Some(entry.calls),
         });
     }
 
@@ -129,14 +131,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             pid: Some(entry.pid),
             subject: MAP_LOSS_SUBJECT.into(),
             reason: format!(
-                "pid {}: {}: {} ({} calls)",
+                "pid {}: {}: {}; {} of its calls have no key details",
                 entry.pid,
                 loss.label(),
                 detail,
                 entry.calls,
             ),
             budget: None,
-            units: None,
+            units: Some(entry.calls),
         });
     }
 
@@ -196,10 +198,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             pid: Some(pid),
             subject: DEMAND_SHED_RESIDUE_SUBJECT.into(),
             reason: format!(
-                "pid {pid}: {shed} calls expired unbound before demand admission; {ending}"
+                "pid {pid}: {shed} calls expired before demand admission and have no key details; {ending}"
             ),
             budget: None,
-            units: None,
+            units: Some(shed),
         });
     }
 
@@ -237,7 +239,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             subject: UNATTRIBUTED_CALLS_SUBJECT.into(),
             reason: format!("{} calls: {}", calls.total(), parts.join("; ")),
             budget: None,
-            units: None,
+            units: Some(calls.total()),
         });
     }
 }

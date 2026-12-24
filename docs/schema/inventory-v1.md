@@ -450,6 +450,14 @@ and never proves an app identity. See the app identity rows of
   unidentified caller image` gap; a `no_mapping_edge` row records
   instead a `native witness without mapping evidence` gap naming the
   caller (once per caller and module).
+  Calls that the kernel counted and that are in no row have a gap naming
+  their caller and their number: `counted calls without a row` when the
+  first count of a caller found no row, `rejected demoted count` for
+  later calls, `revived folded count` for a caller that came back after
+  its rows were folded. Rows and these gaps add up to the kernel's count.
+  `caller exited before it could be identified` and its neighbours count
+  something else: the calls whose key details are missing. Those calls
+  can be counted in a row all the same.
   Witness gaps never carry a `pid`; the sole published tgid of an
   unbound row is its image's historical `pid_host` in `pids` above —
   the incarnation behind it is still what could not be identified.

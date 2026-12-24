@@ -381,7 +381,7 @@ fn privileged_native_lane_pid_provider_retirement_diagnostics_lp64() -> Result<(
                 }
                 3 if shared > 0
                     && (has_gap(&format!(
-                        "{shared} unattributed calls after sharing appeared"
+                        "{shared} unattributed calls: their endpoint is shared by"
                     )) || has_gap(&format!(
                         "absolute count range ({a_calls}, {}]",
                         a_calls + shared

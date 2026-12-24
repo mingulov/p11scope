@@ -80,14 +80,14 @@ fn coordinator() -> InventoryCoordinator<crate::discovery::caller_registry::OsPr
 
 fn unattributed_rows(
     coordinator: &mut InventoryCoordinator<crate::discovery::caller_registry::OsProcessSource>,
-) -> Vec<String> {
+) -> Vec<Option<u64>> {
     coordinator.registry_mut().publish();
     coordinator
         .registry()
         .gaps()
         .iter()
         .filter(|gap| gap.subject == UNATTRIBUTED_CALLS_SUBJECT)
-        .map(|gap| gap.reason.clone())
+        .map(|gap| gap.units)
         .collect()
 }
 
@@ -125,15 +125,7 @@ fn calls_that_left_the_queue_count_only_when_their_image_stays_unbound() {
     );
     coordinator.name_unattributed_calls();
     coordinator.name_unattributed_calls();
-    assert_eq!(
-        unattributed_rows(&mut coordinator),
-        vec![
-            "6 calls: 3 made before a scan identified the program; \
-             2 from programs whose identity could not be proven; \
-             1 made while the admission queue was full"
-                .to_string()
-        ]
-    );
+    assert_eq!(unattributed_rows(&mut coordinator), vec![Some(6)]);
 }
 
 /// A capture that attributed every call says nothing.
@@ -142,5 +134,5 @@ fn no_unattributed_call_no_row() {
     let mut coordinator = coordinator();
     coordinator.name_unattributed_calls();
     assert!(coordinator.skip_demand_at_finish().is_empty());
-    assert_eq!(unattributed_rows(&mut coordinator), Vec::<String>::new());
+    assert_eq!(unattributed_rows(&mut coordinator), Vec::new());
 }

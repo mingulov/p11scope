@@ -59,7 +59,7 @@ fn purge_keeps_recovery_for_servicing_settle() {
         subject: DEMOTED_COUNT_REJECTED.into(),
         reason: "the current physical owner is not proven for absolute count range (10, 16] (6 unattributed calls); historical counts remain and no witness or module-level use is recorded".into(),
         budget: None,
-        units: None,
+        units: Some(6),
     };
     let gaps: Vec<RegistryGap> = native
         .scene

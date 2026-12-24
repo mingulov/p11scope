@@ -427,8 +427,7 @@ fn demand_t3_exited_before_admission() {
         gaps[0].subject,
         "caller exited before it could be identified"
     );
-    assert!(gaps[0].reason.contains(&dead.to_string()));
-    assert!(gaps[0].reason.contains('3'));
+    assert_eq!((gaps[0].pid, gaps[0].units), (Some(dead), Some(3)));
 }
 
 /// Track the harness pid so the adapter proves the test
@@ -489,7 +488,14 @@ fn exited_row(
     coordinator.registry_mut().publish();
     let gaps = coordinator.registry().gaps();
     assert_eq!(gaps.len(), 1);
-    (exe, gaps[0].reason.clone())
+    assert_eq!(gaps[0].units, Some(entry.calls), "the row has its number");
+    (exe, named_program(&gaps[0].reason))
+}
+
+/// The program that a row for lost calls names, or nothing.
+fn named_program(reason: &str) -> String {
+    let (_, program) = reason.split_once("; exe ").unwrap_or_default();
+    program.to_string()
 }
 
 const EXEC: u8 = p11scope_ebpf_common::DISCOVERY_KIND_EXEC;
@@ -514,17 +520,12 @@ fn demand_exited_caller_is_named_by_its_program() {
         ],
         200,
     );
-    let (exe, reason) = exited_row(&mut coordinator, &entry_for(dead, 11, 1, NOW));
+    let (exe, program) = exited_row(&mut coordinator, &entry_for(dead, 11, 1, NOW));
     let named = exe.expect("the program is proven");
     assert_eq!((named.dev, named.ino), (dev, ino));
     let shown = named.path.expect("the path names the file");
     assert_eq!(real_maps_identity(&shown), Some((dev, ino)));
-    assert_eq!(
-        reason,
-        format!(
-            "pid {dead} exited before demand admission; 2 calls unattributed; exe {dev}:{ino} ({shown})"
-        )
-    );
+    assert_eq!(program, format!("{dev}:{ino} ({shown})"));
 }
 
 /// A file no path is proven for keeps its identity, with no path.
@@ -540,7 +541,7 @@ fn demand_exited_caller_without_a_path_keeps_the_file() {
         vec![lifecycle_record(EXEC, dead, 50, (8, 99))],
         200,
     );
-    let (exe, reason) = exited_row(&mut coordinator, &entry_for(dead, 13, 1, NOW));
+    let (exe, program) = exited_row(&mut coordinator, &entry_for(dead, 13, 1, NOW));
     assert_eq!(
         exe,
         Some(DepartedExe {
@@ -549,10 +550,7 @@ fn demand_exited_caller_without_a_path_keeps_the_file() {
             path: None
         })
     );
-    assert_eq!(
-        reason,
-        format!("pid {dead} exited before demand admission; 2 calls unattributed; exe 8:99")
-    );
+    assert_eq!(program, "8:99");
 }
 
 /// Program A calls, runs B by exec, and B ends: the calls are A's.
@@ -614,13 +612,9 @@ fn demand_exited_caller_never_gets_another_programs_name() {
             records,
             through_ns,
         );
-        let (exe, reason) = exited_row(&mut coordinator, &entry_for(dead, 17, 1, NOW));
+        let (exe, program) = exited_row(&mut coordinator, &entry_for(dead, 17, 1, NOW));
         assert_eq!(exe, None, "{case}");
-        assert_eq!(
-            reason,
-            format!("pid {dead} exited before demand admission; 2 calls unattributed"),
-            "{case}"
-        );
+        assert_eq!(program, "", "{case}");
     }
     // A lost record may have been the exec in between.
     let mut coordinator = coordinator_for_demand();
@@ -686,10 +680,7 @@ fn demand_t11_finish_skips_queued() {
     let gaps = coordinator.registry().gaps();
     assert_eq!(gaps.len(), 1);
     assert_eq!(gaps[0].subject, UNATTRIBUTED_CALLS_SUBJECT);
-    assert_eq!(
-        gaps[0].reason,
-        "2 calls: 2 from programs not identified before the capture ended"
-    );
+    assert_eq!(gaps[0].units, Some(2));
     // An empty queue finishes silently: no outcomes, no gap.
     let outcomes = coordinator.skip_demand_at_finish();
     assert!(outcomes.is_empty());

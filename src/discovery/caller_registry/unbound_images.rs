@@ -136,7 +136,17 @@ pub(super) const WITNESS_WITHOUT_MAPPING: &str = "native witness without mapping
 pub(super) const WITNESS_UNKNOWN_MODULE: &str = "native witness for an unknown module";
 pub(crate) const WITNESS_SHARED_ENDPOINT: &str = "ambiguous shared endpoint";
 pub(crate) const DEMOTED_COUNT_REJECTED: &str = "rejected demoted count";
+/// A count refused before any call of its pair was in a row.
+pub(crate) const FIRST_COUNT_REJECTED: &str = "counted calls without a row";
 pub(crate) const REVIVED_FOLDED_COUNT: &str = "revived folded count";
+/// Every gap that names calls of a refused count. With the calls in the rows
+/// they give the kernel's own count.
+#[cfg(test)]
+pub(crate) const REFUSED_COUNT_SUBJECTS: [&str; 3] = [
+    DEMOTED_COUNT_REJECTED,
+    FIRST_COUNT_REJECTED,
+    REVIVED_FOLDED_COUNT,
+];
 pub(crate) const DEMOTED_COUNT_PLACED: &str = "demoted count placed";
 
 /// Where every decided native witness row went, each row exactly once

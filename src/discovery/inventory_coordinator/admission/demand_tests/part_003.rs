@@ -244,7 +244,7 @@ fn bind_demand_image(
 /// reason): exact typed fields, compared by equality.
 fn demand_loss_rows(
     coordinator: &mut InventoryCoordinator<OsProcessSource>,
-) -> Vec<(String, Option<u32>, String)> {
+) -> Vec<(String, Option<u32>, u64)> {
     coordinator.registry_mut().publish();
     coordinator
         .registry()
@@ -254,7 +254,10 @@ fn demand_loss_rows(
             gap.subject != UNATTRIBUTED_CALLS_SUBJECT
                 && LOST_CALL_SUBJECTS.contains(&gap.subject.as_str())
         })
-        .map(|gap| (gap.subject.clone(), gap.pid, gap.reason.clone()))
+        .map(|gap| {
+            let calls = gap.units.expect("the row has its number");
+            (gap.subject.clone(), gap.pid, calls)
+        })
         .collect()
 }
 
@@ -412,7 +415,7 @@ fn demand_twin_unbound_caller_names_every_expired_call_once() {
         vec![(
             "caller exited before it could be identified".to_string(),
             Some(DEAD),
-            format!("pid {DEAD} exited before demand admission; 5 calls unattributed"),
+            5,
         )]
     );
 }
@@ -461,7 +464,7 @@ fn demand_bound_after_expiry_names_the_expired_calls_once() {
         vec![(
             DEMAND_SHED_RESIDUE_SUBJECT.to_string(),
             Some(DEAD),
-            format!("pid {DEAD}: 2 calls expired unbound before demand admission; bound later"),
+            2,
         )]
     );
 }
@@ -513,7 +516,7 @@ fn demand_bound_leftover_never_starves_a_new_caller() {
         vec![(
             "caller exited before it could be identified".to_string(),
             Some(other),
-            format!("pid {other} exited before demand admission; 2 calls unattributed"),
+            2,
         )]
     );
 }
@@ -577,22 +580,16 @@ fn demand_verdict_endings_name_expired_calls_once() {
     assert_eq!(coordinator.admission.queue.len(), 1, "only the retry stays");
     assert_eq!(coordinator.admission.queue[0].shed, 2);
     let rows = demand_loss_rows(&mut coordinator);
-    let expect = |pid: u32, shed: u64, ending: &str| {
-        (
-            DEMAND_SHED_RESIDUE_SUBJECT.to_string(),
-            Some(pid),
-            format!(
-                "pid {pid}: {shed} calls expired unbound before demand admission; {ending}"
-            ),
-        )
+    let expect = |pid: u32, shed: u64| {
+        (DEMAND_SHED_RESIDUE_SUBJECT.to_string(), Some(pid), shed)
     };
     assert_eq!(
         rows,
         vec![
-            expect(60, 1, "bound later"),
-            expect(61, 2, "custody refused"),
-            expect(63, 2, "handed to the pass path"),
-            expect(64, 1, "handed to the pass path"),
+            expect(60, 1),
+            expect(61, 2),
+            expect(63, 2),
+            expect(64, 1),
         ]
     );
 }
@@ -637,9 +634,7 @@ fn demand_attempt_fallback_names_expired_calls_once() {
         vec![(
             DEMAND_SHED_RESIDUE_SUBJECT.to_string(),
             Some(pid),
-            format!(
-                "pid {pid}: 2 calls expired unbound before demand admission; handed to the pass path"
-            ),
+            2,
         )]
     );
 }
@@ -871,7 +866,8 @@ fn moved_row(
         .filter(|gap| gap.subject == LOST_CALL_SUBJECTS[1])
         .collect();
     assert_eq!(rows.len(), 1);
-    (old, rows[0].caller, rows[0].reason.clone())
+    assert_eq!(rows[0].units, Some(entry.calls), "the row has its number");
+    (old, rows[0].caller, named_program(&rows[0].reason))
 }
 
 /// Calls made before an exec belong to the caller that was admitted before
@@ -887,16 +883,9 @@ fn demand_calls_before_an_exec_keep_their_caller() {
         ..MOVED
     };
     for case in [MOVED, older] {
-        let (old, caller, reason) =
+        let (old, caller, program) =
             moved_row(vec![lifecycle_record(EXEC, pid, 3_000, (8, 2))], case);
-        assert_eq!(caller, Some(old));
-        assert_eq!(
-            reason,
-            format!(
-                "pid {pid} now proves another image (staged 11/1); 2 calls made by this caller \
-                 before its exec, without details"
-            )
-        );
+        assert_eq!((caller, program.as_str()), (Some(old), ""));
     }
 }
 
@@ -906,14 +895,14 @@ fn demand_calls_before_an_exec_name_no_unproven_caller() {
     let pid = std::process::id();
     let exec = |at, file| lifecycle_record(EXEC, pid, at, file);
     let last = exec(3_000, (8, 2));
-    let plain = "2 calls unattributed";
-    let first = "2 calls unattributed; exe 8:1";
+    let plain = "";
+    let first = "8:1";
     let older = MovedCase {
         covered_ns: 1_200,
         rechecked: false,
         ..MOVED
     };
-    for (case, records, moved, ending) in [
+    for (case, records, moved, named) in [
         (
             "an exec between the admission and the calls",
             vec![exec(1_500, (8, 1)), last],
@@ -984,8 +973,8 @@ fn demand_calls_before_an_exec_name_no_unproven_caller() {
             plain,
         ),
     ] {
-        let (_, caller, reason) = moved_row(records, moved);
+        let (_, caller, program) = moved_row(records, moved);
         assert_eq!(caller, None, "{case}");
-        assert!(reason.ends_with(ending), "{case}: {reason}");
+        assert_eq!(program, named, "{case}");
     }
 }

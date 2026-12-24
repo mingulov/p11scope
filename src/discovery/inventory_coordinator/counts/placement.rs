@@ -459,6 +459,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                             },
                         );
                         self.pairs.pair_counts.remove(&key);
+                        self.pairs.note_refused_pair(
+                            key,
+                            pending.caller,
+                            pending.observation.count,
+                        );
                     }
                 }
                 PendingCountOutcome::Unadmitted { .. } => {}

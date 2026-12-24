@@ -270,7 +270,7 @@ fn fold_discloses_shared_withheld_prefix_for_bound_and_pending_targets() {
             subject: DEMOTED_COUNT_REJECTED.into(),
             reason: "the current physical owner is not proven for absolute count range (10, 16] (6 unattributed calls); historical counts remain and no witness or module-level use is recorded".into(),
             budget: None,
-            units: None,
+            units: Some(6),
         };
         let gaps: Vec<RegistryGap> = native
             .scene
@@ -385,7 +385,7 @@ fn fold_gaps_held_read_with_shared_prefix_for_bound_and_pending_targets() {
             subject: DEMOTED_COUNT_REJECTED.into(),
             reason: "the current physical owner is not proven for absolute count range (10, 20] (10 unattributed calls); historical counts remain and no witness or module-level use is recorded".into(),
             budget: None,
-            units: None,
+            units: Some(10),
         };
         let gaps: Vec<RegistryGap> = native
             .scene
@@ -474,7 +474,7 @@ fn fold_gaps_held_read_with_shared_withheld_prefix() {
         subject: DEMOTED_COUNT_REJECTED.into(),
         reason: "the current physical owner is not proven for absolute count range (10, 20] (10 unattributed calls); historical counts remain and no witness or module-level use is recorded".into(),
         budget: None,
-        units: None,
+        units: Some(10),
     };
     let gaps: Vec<RegistryGap> = native
         .scene
@@ -561,7 +561,7 @@ fn fold_discloses_stranded_withheld_prefix_on_disjoint_keys() {
             subject: DEMOTED_COUNT_REJECTED.into(),
             reason: "the current physical owner is not proven for absolute count range (10, 16] (6 unattributed calls); historical counts remain and no witness or module-level use is recorded".into(),
             budget: None,
-            units: None,
+            units: Some(6),
         };
         let gaps: Vec<RegistryGap> = native
             .scene
@@ -656,7 +656,7 @@ fn fold_leaves_other_callers_recovery_for_its_own_fold() {
         subject: DEMOTED_COUNT_REJECTED.into(),
         reason: "the current physical owner is not proven for absolute count range (10, 16] (6 unattributed calls); historical counts remain and no witness or module-level use is recorded".into(),
         budget: None,
-        units: None,
+        units: Some(6),
     };
     let gaps: Vec<RegistryGap> = native
         .scene
@@ -716,7 +716,7 @@ fn servicing_settles_dropped_recovery_with_exact_gap() {
         subject: DEMOTED_COUNT_REJECTED.into(),
         reason: "the current physical owner is not proven for absolute count range (10, 16] (6 unattributed calls); historical counts remain and no witness or module-level use is recorded".into(),
         budget: None,
-        units: None,
+        units: Some(6),
     };
     let gaps: Vec<RegistryGap> = native
         .scene
@@ -792,7 +792,7 @@ fn servicing_settles_record_gone_recovery_and_drops_its_target() {
         subject: DEMOTED_COUNT_REJECTED.into(),
         reason: "the current physical owner is not proven for absolute count range (10, 16] (6 unattributed calls); historical counts remain and no witness or module-level use is recorded".into(),
         budget: None,
-        units: None,
+        units: Some(6),
     };
     let gaps: Vec<RegistryGap> = native
         .scene

@@ -3631,16 +3631,16 @@ def _check_demotion_segment(receipt, inventory, ledger, manifest):
                         reason = told
                     expected = (caller["public_id"], None, "rejected demoted count", reason)
                 else:
-                    reason = f"a native witness endpoint is shared by 2 admitted modules (re-resolved with {hi - lo} unattributed calls after sharing appeared): which module was used is ambiguous, so no edge and no module-level use is recorded"
-                    demotion_require(gap.get("module") in {m["public_id"] for m in modules.values()}, "diagnostic_mismatch")
-                    expected = (None, gap["module"], "rejected demoted count", reason)
+                    # One gap for the caller, which starts with the number.
+                    reason = gap.get("reason")
+                    demotion_require(type(reason) is str and reason.startswith(f"{hi - lo} unattributed calls: "), "diagnostic_mismatch")
+                    expected = (caller["public_id"], None, "rejected demoted count", reason)
                 explained_withholds.add((record["seq"], gap.get("module")))
             demotion_require((gap.get("caller"), gap.get("module"), gap.get("subject"), gap.get("reason")) == expected, "diagnostic_mismatch")
         for w in withholds:
             if publications[w["publication_id"]]["seq"] > pub["seq"]:
                 continue
-            needed = {(w["seq"], None)} if w["reason"] == "retirement_prefix" else {(w["seq"], m["public_id"]) for m in modules.values()}
-            if not needed <= explained_withholds:
+            if (w["seq"], None) not in explained_withholds:
                 uncertainties.append("missing_public_disclosure")
         placed_here = {d["allocation_id"] for d in decisions.values() if d["destination"] == "B" and d["publication_id"] == pub["publication_id"]}
         if placed_here and not placed_here.intersection(explained_placements):
@@ -4000,8 +4000,7 @@ def demotion_self_test():
             shared_hold = dict(hold, base_count=5, absolute_count=7, read_id=4, scan_id=None,
                               epoch=None, reason="shared", allocation_id=3, publication_id=2)
             shared_pub = dict(a_pub, publication_id=2, at_ns=110, status="PARTIAL", diagnostics=[
-                {"gap_index": 0, "kind": "shared", "record_seq": 8},
-                {"gap_index": 1, "kind": "shared", "record_seq": 8}])
+                {"gap_index": 0, "kind": "shared", "record_seq": 8}])
             scan.update(pre_ns=120, post_ns=126)
             f_read.update(count=8, pre_ns=130, post_ns=136)
             hold.update(base_count=7, absolute_count=8, publication_id=3)
@@ -4010,9 +4009,8 @@ def demotion_self_test():
             b_decision["publication_id"] = 3
             terminal_pub.update(publication_id=3, count_A=5, diagnostics=[
                 {"gap_index": 0, "kind": "shared", "record_seq": 8},
-                {"gap_index": 1, "kind": "shared", "record_seq": 8},
-                {"gap_index": 2, "kind": "retirement_prefix", "record_seq": 13},
-                {"gap_index": 3, "kind": "demoted_placed", "record_seq": 15}])
+                {"gap_index": 1, "kind": "retirement_prefix", "record_seq": 13},
+                {"gap_index": 2, "kind": "demoted_placed", "record_seq": 15}])
             r["records"] = [a_read, a_stage, a_decision, a_pub, shared_read, shared_stage,
                             shared_decision, shared_hold, shared_pub, scan, f_read, fence, hold,
                             t_read, b_stage, b_decision, terminal_pub]
@@ -4021,10 +4019,10 @@ def demotion_self_test():
             r["terminal"]["publication_id"] = 3
             i["edges"][0]["entries"]["count"] = 5
             i["edges"][1]["entries"]["coverage"]["since_ns"] = 130
-            shared_reason = "a native witness endpoint is shared by 2 admitted modules (re-resolved with 2 unattributed calls after sharing appeared): which module was used is ambiguous, so no edge and no module-level use is recorded"
-            i["gaps"] = [{"caller": None, "module": mid, "pid": None,
+            shared_reason = "2 unattributed calls: their endpoint is shared by 2 admitted modules"
+            i["gaps"] = [{"caller": "c0", "module": None, "pid": None,
                           "subject": "rejected demoted count", "reason": shared_reason,
-                          "budget": None, "repeats": 1} for mid in ("mA", "mB")] + [
+                          "budget": None, "repeats": 1},
                           {"caller": "c0", "module": None, "pid": None, "subject": "rejected demoted count",
                            "reason": "the current physical owner is not proven for absolute count range (7, 8] (1 unattributed calls); historical counts remain and no witness or module-level use is recorded",
                            "budget": None, "repeats": 1}, dict(i["gaps"][1])]

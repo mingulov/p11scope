@@ -89,6 +89,12 @@ versioned separately and are opaque, exact dispatch keys.
   holds for a process that ended before a second complete look at it, as
   happens on a busy machine. They were left out with a gap. When records were lost and it is not proven whose the
   calls are, they are still left out, with their number.
+- Calls that the kernel counted and that no row takes are named with their
+  number, also when the process has no row at all. They were dropped
+  without a word when the provider was never found in the process: the rows
+  and the gaps now add up to the kernel's count. The gap for a process that
+  ended before a scan says how many of its calls have no key details, and
+  no longer calls them unattributed, as they can be counted in a row.
 - On a machine that keeps starting and ending processes, one that ends
   while p11scope adds hooks no longer discards the whole update, which
   could leave every new program without hooks.

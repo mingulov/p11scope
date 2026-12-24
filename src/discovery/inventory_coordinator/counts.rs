@@ -28,6 +28,8 @@ mod pruned_pairs;
 pub(crate) use self::pruned_pairs::PrunedPairs;
 #[path = "counts/recovery.rs"]
 mod recovery;
+#[path = "counts/refused_pairs.rs"]
+mod refused_pairs;
 
 pub(in crate::discovery::engine::inventory_coordinator) use self::folded_pairs::*;
 pub(in crate::discovery::engine::inventory_coordinator) use self::pair::*;
@@ -49,6 +51,10 @@ owned_state! {
         /// `pair_dropped_tombstones` once their base is older than the
         /// grace, keeping the exact base for a late revival.
         pair_targets: HashMap<PairKey, PairTarget>,
+        /// Pairs of known processes whose count was refused, for the calls
+        /// that follow. One entry per such pair until it has a target again,
+        /// its process is gone or the capture ends.
+        refused_pairs: HashMap<PairKey, refused_pairs::RefusedPair>,
         count_ownership: CountOwnership,
     }
 }
@@ -58,6 +64,7 @@ impl PairCounts {
         Self {
             pair_counts: HashMap::new(),
             pair_targets: HashMap::new(),
+            refused_pairs: HashMap::new(),
             count_ownership: CountOwnership::new(registry_limits),
         }
     }
@@ -196,8 +203,20 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 );
             }
             // Copy the already acquired read before declining attribution.
-            // A dropped pair gains no retained count state or placement.
+            // A dropped pair gains no placement.
             if dropped {
+                self.pairs.note_count_after_refusal(
+                    &key,
+                    PairCount {
+                        count: row.entry_count,
+                        first_ns: row.recorded_at_ns,
+                        anchor_ns: batch.rows_anchor_ns,
+                        last_ns: batch.rows_read_ns,
+                        retirement_usable: false,
+                        diagnostic_observation: 0,
+                        diagnostic_transition: 0,
+                    },
+                );
                 continue;
             }
             let held = self
@@ -251,6 +270,18 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 );
             }
             if dropped {
+                self.pairs.note_count_after_refusal(
+                    &key,
+                    PairCount {
+                        count: update.count,
+                        first_ns: batch.rows_read_ns,
+                        anchor_ns: batch.counts_read_ns,
+                        last_ns: batch.rows_read_ns,
+                        retirement_usable: false,
+                        diagnostic_observation: 0,
+                        diagnostic_transition: 0,
+                    },
+                );
                 continue;
             }
             let (held, advanced) = {
@@ -485,6 +516,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     },
                 );
                 self.pairs.pair_counts.remove(&key);
+                self.pairs.note_refused_pair(key, caller, count.count);
                 continue;
             }
             self.bump_placement_generation(key);
@@ -688,6 +720,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         modules: &[ModuleKey],
     ) {
         let key = PairKey::of(row);
+        self.pairs.resume_refused_pair(&key);
         let held_first = self
             .pairs
             .pair_counts

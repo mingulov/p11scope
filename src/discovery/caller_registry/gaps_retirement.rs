@@ -82,9 +82,9 @@ pub(crate) struct RegistryGap {
     pub reason: String,
     /// `Some` exactly when the gap records a budget refusal.
     pub budget: Option<BudgetRefusal>,
-    /// Exact call count this gap names, when it names one. Only the
-    /// stop-loss family sets it (one typed count per row, never
-    /// text-only); every other gap leaves it `None`.
+    /// Exact call count this gap names, when it names one: set by the
+    /// stop-loss family, the refused counts and the calls without key
+    /// details; every other gap leaves it `None`.
     pub units: Option<u64>,
 }
 

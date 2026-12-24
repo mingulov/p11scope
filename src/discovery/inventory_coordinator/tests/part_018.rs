@@ -69,6 +69,7 @@ fn purge_keeps_recovery_for_servicing_settle() {
         .iter()
         .filter(|gap| gap.subject == DEMOTED_COUNT_REJECTED && gap.caller == Some(live))
         .cloned()
+        .map(|gap| RegistryGap { pid: None, ..gap })
         .collect();
     assert_eq!(gaps, vec![expected], "servicing discloses exactly");
     assert!(

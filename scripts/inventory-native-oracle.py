@@ -3609,7 +3609,7 @@ def _check_demotion_segment(receipt, inventory, ledger, manifest):
             seen_diagnostics.add((index, kind, recseq))
             seen_gaps.setdefault(index, set()).add(recseq)
             gap, record = gaps[index], record_by_seq[recseq]
-            demotion_require(type(gap) is dict and gap.get("pid") is None and gap.get("budget") is None and type(gap.get("repeats")) is int and 1 <= gap["repeats"] <= 512, "diagnostic_mismatch")
+            demotion_require(type(gap) is dict and gap.get("pid") in (None, caller["pid"]) and gap.get("budget") is None and type(gap.get("repeats")) is int and 1 <= gap["repeats"] <= 512, "diagnostic_mismatch")
             if kind == "demoted_placed":
                 demotion_require(record["kind"] == "stage" and record["allocation_id"] in decisions, "diagnostic_mismatch")
                 d = decisions[record["allocation_id"]]

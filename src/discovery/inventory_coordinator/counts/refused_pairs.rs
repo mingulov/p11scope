@@ -54,6 +54,25 @@ impl PairCounts {
 }
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
+    /// The caller and the pid of its process, while its record is kept.
+    pub(super) fn with_pid(&self, caller: CallerId) -> (CallerId, Option<u32>) {
+        (caller, self.adapter.record(caller).map(|record| record.pid))
+    }
+
+    /// Names the calls of a counted range `(base, absolute]` that no row
+    /// takes. `why` is the cause where one is known, or empty.
+    pub(in crate::discovery::engine::inventory_coordinator) fn name_uncounted_calls(
+        &mut self,
+        caller: CallerId,
+        base: u64,
+        absolute: u64,
+        why: &str,
+    ) {
+        let who = self.with_pid(caller);
+        self.registry
+            .note_retirement_count_gap(who, base, absolute, why);
+    }
+
     /// Names the later calls of refused pairs that get no row any more.
     pub(in crate::discovery::engine::inventory_coordinator) fn name_calls_after_refusal(
         &mut self,
@@ -72,7 +91,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 continue;
             };
             if let Some(later) = pair.later {
-                self.registry.note_retirement_count_gap(
+                self.name_uncounted_calls(
                     pair.caller,
                     pair.told,
                     later.count,

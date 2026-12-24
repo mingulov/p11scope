@@ -199,9 +199,7 @@ fn dropped_pair_raw_reads_remain_diagnostic_without_becoming_published_counts() 
             // Retain an already rejected range and drop its count target
             // through production bookkeeping. The diagnostic read must not
             // replace the retained history or revive this placement.
-            coordinator
-                .registry
-                .note_retirement_count_gap(scene.caller, 161950, 162003, "");
+            coordinator.name_uncounted_calls(scene.caller, 161950, 162003, "");
             coordinator.drop_pair_count(&row, DiagnosticReason::IdentityChanged);
             coordinator.commit_batch(false).unwrap();
             let NativeBatch::Witness(mut read) =

@@ -118,8 +118,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if observation.count > 0
             && let Some(window_base) = self.folded_pairs.take_revival_base(&key, advanced)
         {
+            let who = self.with_pid(caller);
             self.registry
-                .note_fold_revival_count_gap(caller, window_base, observation.count);
+                .note_fold_revival_count_gap(who, window_base, observation.count);
             if let Some(
                 PairTarget::Pending {
                     base: target_base,
@@ -159,8 +160,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 since_ns,
                 DiagnosticReason::BudgetRefused,
             );
-            self.registry
-                .note_retirement_count_gap(caller, base, observation.count, "");
+            self.name_uncounted_calls(caller, base, observation.count, "");
             if let Some(recovery) = self.recovery.recoveries.get_mut(&key) {
                 recovery.watermark = recovery.watermark.max(observation.count);
             }
@@ -178,8 +178,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 since_ns,
                 DiagnosticReason::BudgetRefused,
             );
-            self.registry
-                .note_retirement_count_gap(caller, base, observation.count, "");
+            self.name_uncounted_calls(caller, base, observation.count, "");
             if let Some(recovery) = self.recovery.recoveries.get_mut(&key) {
                 recovery.watermark = recovery.watermark.max(observation.count);
             }
@@ -292,9 +291,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 diagnostic,
             },
         );
+        let who = self.with_pid(caller);
         self.registry.note_pending_count(
             pending_id,
-            caller,
+            who,
             modules.to_vec(),
             count.count,
             count.first_ns,

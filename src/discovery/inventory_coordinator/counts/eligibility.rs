@@ -371,8 +371,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         DiagnosticReason::SoleOwner,
                         None,
                     );
-                    self.registry
-                        .note_retirement_count_gap(caller, watermark, split_base, "");
+                    self.name_uncounted_calls(caller, watermark, split_base, "");
                     // Re-baseline to ordinary-pending BEFORE staging so
                     // the resumed window stages under an Ordinary origin:
                     // no binding proof is needed for same-carrier,
@@ -569,12 +568,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     DiagnosticReason::AwaitingFence,
                     Some(read),
                 );
-                self.registry.note_retirement_count_gap(
-                    recovery.caller,
-                    recovery.watermark,
-                    read.count,
-                    "",
-                );
+                self.name_uncounted_calls(recovery.caller, recovery.watermark, read.count, "");
                 recovery.watermark = read.count;
                 recovery.withheld_through = recovery.watermark;
                 self.suspend_recovery(key, &mut recovery);

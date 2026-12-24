@@ -39,9 +39,10 @@ impl WitnessCounts {
 }
 
 /// The gap that names the calls of a refused count: the one place that
-/// gives such a gap its number.
+/// gives such a gap its number. It has the pid of its process, because a
+/// process without a row is in no list of callers.
 fn refused_count_gap(
-    caller: CallerId,
+    (caller, pid): (CallerId, Option<u32>),
     module: Option<ModuleId>,
     subject: &str,
     calls: u64,
@@ -50,7 +51,7 @@ fn refused_count_gap(
     RegistryGap {
         caller: Some(caller),
         module,
-        pid: None,
+        pid,
         subject: subject.into(),
         reason,
         budget: None,
@@ -200,7 +201,7 @@ impl CallerRegistry {
     pub(super) fn apply_pending_count(
         &mut self,
         pending_id: u64,
-        caller: CallerId,
+        (caller, pid): (CallerId, Option<u32>),
         modules: &[ModuleKey],
         count: u64,
         first_ns: u64,
@@ -250,7 +251,7 @@ impl CallerRegistry {
             },
         };
         if let PendingCountOutcome::Rejected { reason } = &outcome {
-            self.disclose_refused_count(caller, modules, count, base > 0, *reason);
+            self.disclose_refused_count((caller, pid), modules, count, base > 0, *reason);
         }
         self.witness
             .pending_count_decisions
@@ -266,7 +267,7 @@ impl CallerRegistry {
     /// shares no memo with the witness gaps, so every refusal is told.
     fn disclose_refused_count(
         &mut self,
-        caller: CallerId,
+        who: (CallerId, Option<u32>),
         modules: &[ModuleKey],
         count: u64,
         counted_before: bool,
@@ -296,7 +297,7 @@ impl CallerRegistry {
             FIRST_COUNT_REJECTED
         };
         self.push_gap(refused_count_gap(
-            caller,
+            who,
             module,
             subject,
             count,
@@ -309,7 +310,7 @@ impl CallerRegistry {
     /// `why` names the cause where one is known, or is empty.
     pub(crate) fn note_retirement_count_gap(
         &mut self,
-        caller: CallerId,
+        who: (CallerId, Option<u32>),
         base: u64,
         absolute: u64,
         why: &str,
@@ -319,7 +320,7 @@ impl CallerRegistry {
         }
         let calls = absolute - base;
         self.record_gap(refused_count_gap(
-            caller,
+            who,
             None,
             DEMOTED_COUNT_REJECTED,
             calls,
@@ -336,7 +337,7 @@ impl CallerRegistry {
     /// aggregate, so the current absolute cannot rebase past it.
     pub(crate) fn note_fold_revival_count_gap(
         &mut self,
-        caller: CallerId,
+        who: (CallerId, Option<u32>),
         base: u64,
         absolute: u64,
     ) {
@@ -345,7 +346,7 @@ impl CallerRegistry {
         }
         let calls = absolute - base;
         self.record_gap(refused_count_gap(
-            caller,
+            who,
             None,
             REVIVED_FOLDED_COUNT,
             calls,

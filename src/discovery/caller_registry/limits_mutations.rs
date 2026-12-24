@@ -238,6 +238,8 @@ pub(super) enum Mutation {
         /// The coordinator's opaque handle, echoed in the decision.
         pending_id: u64,
         caller: CallerId,
+        /// Its process, for the gap of a refused count.
+        pid: Option<u32>,
         /// The candidate modules (the witness's): placement resolves at
         /// publication, alongside the witness, against the mappings this
         /// same publication commits.

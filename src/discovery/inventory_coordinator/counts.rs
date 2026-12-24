@@ -503,8 +503,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         recorder.record(record);
                     }
                 }
-                self.registry
-                    .note_retirement_count_gap(caller, new_base, count.count, "");
+                self.name_uncounted_calls(caller, new_base, count.count, "");
                 let (pid, owner_start) = self.record_pid_and_start_or_unknown(caller);
                 self.pairs.pair_targets.insert(
                     key,

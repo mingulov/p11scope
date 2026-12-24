@@ -173,12 +173,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 DiagnosticReason::IdentityChanged,
                 Some(held),
             );
-            self.registry.note_retirement_count_gap(
-                recovery.caller,
-                recovery.watermark,
-                held.count,
-                "",
-            );
+            self.name_uncounted_calls(recovery.caller, recovery.watermark, held.count, "");
             recovery.watermark = recovery.watermark.max(held.count);
         }
         recovery.withheld_through = recovery.watermark.max(flushed);
@@ -280,7 +275,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             release,
             None,
         );
-        self.registry.note_retirement_count_gap(
+        self.name_uncounted_calls(
             recovery.caller,
             recovery.watermark,
             recovery.withheld_through,

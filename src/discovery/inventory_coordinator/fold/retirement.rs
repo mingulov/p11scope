@@ -135,7 +135,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     reason,
                     Some(held),
                 );
-                self.registry.note_retirement_count_gap(
+                self.name_uncounted_calls(
                     recovery.caller,
                     recovery.watermark,
                     held.count,

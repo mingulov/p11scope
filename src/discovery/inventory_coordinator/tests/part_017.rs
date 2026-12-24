@@ -280,6 +280,7 @@ fn fold_discloses_shared_withheld_prefix_for_bound_and_pending_targets() {
             .iter()
             .filter(|gap| gap.subject == DEMOTED_COUNT_REJECTED && gap.caller == Some(id))
             .cloned()
+            .map(|gap| RegistryGap { pid: None, ..gap })
             .collect();
         assert_eq!(gaps, vec![expected], "one exact typed gap for {id:?}");
     }
@@ -395,6 +396,7 @@ fn fold_gaps_held_read_with_shared_prefix_for_bound_and_pending_targets() {
             .iter()
             .filter(|gap| gap.subject == DEMOTED_COUNT_REJECTED && gap.caller == Some(id))
             .cloned()
+            .map(|gap| RegistryGap { pid: None, ..gap })
             .collect();
         assert_eq!(
             gaps,
@@ -484,6 +486,7 @@ fn fold_gaps_held_read_with_shared_withheld_prefix() {
         .iter()
         .filter(|gap| gap.subject == DEMOTED_COUNT_REJECTED && gap.caller == Some(id))
         .cloned()
+        .map(|gap| RegistryGap { pid: None, ..gap })
         .collect();
     assert_eq!(
         gaps,
@@ -571,6 +574,7 @@ fn fold_discloses_stranded_withheld_prefix_on_disjoint_keys() {
             .iter()
             .filter(|gap| gap.subject == DEMOTED_COUNT_REJECTED && gap.caller == Some(id))
             .cloned()
+            .map(|gap| RegistryGap { pid: None, ..gap })
             .collect();
         assert_eq!(gaps, vec![expected], "one exact typed gap for {id:?}");
     }
@@ -666,6 +670,7 @@ fn fold_leaves_other_callers_recovery_for_its_own_fold() {
         .iter()
         .filter(|gap| gap.subject == DEMOTED_COUNT_REJECTED && gap.caller == Some(old))
         .cloned()
+        .map(|gap| RegistryGap { pid: None, ..gap })
         .collect();
     assert_eq!(gaps, vec![expected], "the old fold discloses exactly");
     assert!(
@@ -726,6 +731,7 @@ fn servicing_settles_dropped_recovery_with_exact_gap() {
         .iter()
         .filter(|gap| gap.subject == DEMOTED_COUNT_REJECTED && gap.caller == Some(live))
         .cloned()
+        .map(|gap| RegistryGap { pid: None, ..gap })
         .collect();
     assert_eq!(gaps, vec![expected], "servicing discloses exactly");
     assert!(
@@ -802,6 +808,7 @@ fn servicing_settles_record_gone_recovery_and_drops_its_target() {
         .iter()
         .filter(|gap| gap.subject == DEMOTED_COUNT_REJECTED && gap.caller == Some(gone))
         .cloned()
+        .map(|gap| RegistryGap { pid: None, ..gap })
         .collect();
     assert_eq!(gaps, vec![expected], "servicing discloses exactly");
     assert!(

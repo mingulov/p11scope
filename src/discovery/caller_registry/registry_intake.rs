@@ -412,7 +412,7 @@ impl CallerRegistry {
     pub(crate) fn note_pending_count(
         &mut self,
         pending_id: u64,
-        caller: CallerId,
+        (caller, pid): (CallerId, Option<u32>),
         modules: Vec<ModuleKey>,
         count: u64,
         first_ns: u64,
@@ -423,6 +423,7 @@ impl CallerRegistry {
         self.intake.staged.push(Mutation::NotePendingCount {
             pending_id,
             caller,
+            pid,
             modules,
             count,
             first_ns,

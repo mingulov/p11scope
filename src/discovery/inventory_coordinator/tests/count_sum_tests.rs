@@ -68,8 +68,11 @@ fn told(steps: &[Step]) -> (u64, u64) {
     });
     (
         rows.map(|edge| edge.entry_count).sum(),
-        gaps.map(|gap| gap.units.expect("a refused count has its number"))
-            .sum(),
+        gaps.map(|gap| {
+            assert_eq!(gap.pid, Some(8), "the gap names the process");
+            gap.units.expect("a refused count has its number")
+        })
+        .sum(),
     )
 }
 

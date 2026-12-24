@@ -222,6 +222,7 @@ impl CallerRegistry {
             Mutation::NotePendingCount {
                 pending_id,
                 caller,
+                pid,
                 modules,
                 count,
                 first_ns,
@@ -229,7 +230,14 @@ impl CallerRegistry {
                 since_ns,
                 base,
             } => self.apply_pending_count(
-                pending_id, caller, &modules, count, first_ns, last_ns, since_ns, base,
+                pending_id,
+                (caller, pid),
+                &modules,
+                count,
+                first_ns,
+                last_ns,
+                since_ns,
+                base,
             ),
             Mutation::NoteCountedUse {
                 caller,

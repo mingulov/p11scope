@@ -333,7 +333,7 @@ pub(super) fn pending_counts_resolve_with_their_witness_and_report_decisions() {
     registry.note_mapping(CallerId(0), 51, b.clone(), 110);
     registry.note_pending_count(
         7,
-        CallerId(0),
+        (CallerId(0), None),
         vec![ka.clone(), kb.clone()],
         9,
         120,
@@ -367,7 +367,16 @@ pub(super) fn pending_counts_resolve_with_their_witness_and_report_decisions() {
     assert_eq!(count_of(&registry, &kb), Some(0));
     assert!(registry.take_pending_count_decisions().is_empty());
     // A single edged module places witness and count together.
-    registry.note_pending_count(8, CallerId(0), vec![ka.clone()], 12, 140, 150, 140, 0);
+    registry.note_pending_count(
+        8,
+        (CallerId(0), None),
+        vec![ka.clone()],
+        12,
+        140,
+        150,
+        140,
+        0,
+    );
     registry.note_bound_witness(CallerId(0), vec![ka.clone()], 140);
     registry.publish();
     let decisions = registry.take_pending_count_decisions();
@@ -382,7 +391,16 @@ pub(super) fn pending_counts_resolve_with_their_witness_and_report_decisions() {
     assert_eq!(count_of(&registry, &ka), Some(12));
     // No mapping edge: the witness goes module-level and the count
     // rejects with it.
-    registry.note_pending_count(9, CallerId(3), vec![ka.clone()], 4, 160, 170, 160, 0);
+    registry.note_pending_count(
+        9,
+        (CallerId(3), None),
+        vec![ka.clone()],
+        4,
+        160,
+        170,
+        160,
+        0,
+    );
     registry.note_bound_witness(CallerId(3), vec![ka.clone()], 160);
     registry.publish();
     let decisions = registry.take_pending_count_decisions();

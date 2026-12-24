@@ -2461,6 +2461,12 @@
       "cell": "privileged"
     },
     {
+      "file": "src/attach/tests.rs",
+      "path": "attach::tests::stopped_session_lets_a_whole_group_go_and_replaces_nothing_lp64",
+      "reason": "privileged: real Detailed Session group rebuild",
+      "cell": "privileged"
+    },
+    {
       "file": "src/attach/tests/nest_slot_object_cells.rs",
       "path": "attach::tests::nest_slot_object_cells::retire_clears_the_slot_object_cell_on_a_live_session",
       "reason": "privileged: real Detailed Session nesting-cell lifecycle",

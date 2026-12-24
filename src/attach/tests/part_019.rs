@@ -331,3 +331,50 @@ fn stopped_session_rebuilds_no_group_lp64() -> anyhow::Result<()> {
     anyhow::ensure!(session.book.links.is_empty());
     Ok(())
 }
+
+/// A hook without a slot that would not leave stops every change of the
+/// slots' hooks too, except one: a whole group needs nothing back and goes.
+/// Then nothing takes its place, and each slot is told as unwatched.
+#[ignore = "privileged: real Detailed Session group rebuild"]
+#[test]
+fn stopped_session_lets_a_whole_group_go_and_replaces_nothing_lp64() -> anyhow::Result<()> {
+    let cell = CollectedSessionCell::build()?;
+    let init = cell.provider_init_offset()?;
+    let (pins, mut plan) = cell.pin_and_plan(&[init, init + 1])?;
+    let mut session = super::Session::start(
+        &plan,
+        &super::Scope::Pid(cell.child.id()),
+        &pins,
+        super::CapturePolicy::Allowlisted,
+        None,
+        None,
+        None,
+        super::BackendSelection::Multi,
+    )?;
+    anyhow::ensure!(session.has_slot_link(0) && session.has_slot_link(1));
+    session.record_global_detach_failure("a hook without a slot stayed".into());
+    anyhow::ensure!(session.mutation_stopped());
+    let refused = session.detach_slots(&plan.slots[..1]).unwrap_err();
+    anyhow::ensure!(
+        refused.to_string().contains("keep their hooks"),
+        "{refused:#}"
+    );
+    anyhow::ensure!(session.has_slot_link(0) && session.has_slot_link(1));
+
+    let slots = plan.slots.clone();
+    session.detach_slots(&slots)?;
+    anyhow::ensure!(!session.has_slot_link(0) && !session.has_slot_link(1));
+
+    anyhow::ensure!(session.replace_targets(&mut plan, &slots, &pins).is_err());
+    let named = session.attach_failures();
+    anyhow::ensure!(
+        matches!(named, [(0, first), (1, second)]
+            if first.starts_with("replacement attach: ")
+                && second.starts_with("replacement attach: ")),
+        "{named:?}"
+    );
+    for slot in [0, 1] {
+        anyhow::ensure!(!plan.is_active(slot), "slot {slot} is not watched");
+    }
+    Ok(())
+}

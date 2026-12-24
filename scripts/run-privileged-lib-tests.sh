@@ -438,6 +438,7 @@ attach::tests::revival_probe_clears_a_live_detached_slot_lp64
 attach::tests::revival_probe_never_clears_a_singles_slot_lp64
 attach::tests::revival_probe_skips_a_quarantined_slot_after_a_failed_detach_lp64
 attach::tests::stopped_session_rebuilds_no_group_lp64
+attach::tests::stopped_session_lets_a_whole_group_go_and_replaces_nothing_lp64
 # Nesting-cell lifecycle (v0.8.2): the attach funnel publishes the
 # slot's provider object, a live detach clears the cell to unknown,
 # and a same-index recycle republishes; stale middle or disagreeing

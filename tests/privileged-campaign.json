@@ -132,6 +132,7 @@
     "attach::tests::revival_probe_never_clears_a_singles_slot_lp64",
     "attach::tests::revival_probe_skips_a_quarantined_slot_after_a_failed_detach_lp64",
     "attach::tests::stopped_session_rebuilds_no_group_lp64",
+    "attach::tests::stopped_session_lets_a_whole_group_go_and_replaces_nothing_lp64",
     "attach::tests::nest_slot_object_cells::retire_clears_the_slot_object_cell_on_a_live_session",
     "attach::tests::downgrade_in_place_tight_loop_keeps_exact_counts_lp64",
     "attach::instance_tests::privileged_downgrade_in_place_object_straddle_keeps_exact_rows_lp64",

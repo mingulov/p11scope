@@ -554,12 +554,15 @@ impl Session {
         replace: &[Slot],
         objects: &PinnedObjects,
     ) -> Result<ReplacementOutcome> {
-        self.book.may_come_in(replace, self.mutation_stopped())?;
         if let Some(slot) = replace.iter().find(|slot| self.has_slot_link(slot.index)) {
             bail!(
                 "replacement slot {} still has an old link; detach and synchronize it before reattach",
                 slot.index
             );
+        }
+        if let Err(refused) = self.book.may_come_in(replace, self.mutation_stopped()) {
+            self.name_unreplaced(plan, replace, &refused);
+            return Err(refused);
         }
         // A′ reattach rule: a replaced slot's count-only cell clears
         // before its new link goes live, so a downgraded slot index
@@ -590,11 +593,7 @@ impl Session {
         let (failed, completed) = match self.attach_targets(replace, objects, &BTreeSet::new()) {
             Ok(outcome) => outcome,
             Err(error) => {
-                for slot in replace {
-                    self.attach
-                        .push(slot.index, format!("replacement attach: {error:#}"));
-                    plan.deactivate(slot.index);
-                }
+                self.name_unreplaced(plan, replace, &error);
                 return Err(error);
             }
         };
@@ -619,6 +618,16 @@ impl Session {
             failed_detach,
             rebuild,
         })
+    }
+
+    /// The old hooks of these slots are gone and nothing took their place:
+    /// each is named, and none stays active in the plan.
+    fn name_unreplaced(&mut self, plan: &mut AttachPlan, slots: &[Slot], error: &anyhow::Error) {
+        for slot in slots {
+            self.attach
+                .push(slot.index, format!("replacement attach: {error:#}"));
+            plan.deactivate(slot.index);
+        }
     }
 
     pub(crate) fn has_slot_link(&self, slot: u32) -> bool {

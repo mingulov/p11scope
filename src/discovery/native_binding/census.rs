@@ -253,4 +253,4 @@ pub(crate) const RESIGHT_VISITS_PER_PASS: usize = 1_024;
 /// a per-PID holder scan of `n` holders charges `n` units and one
 /// staging's holder pool holds [`RESIGHT_VISITS_PER_PASS`] credits.
 /// The 64/1,024 constants never move; the pool derives from them.
-pub(crate) const HOLDER_SCAN_UNITS_PER_VISIT: u64 = 64;
+pub(crate) const HOLDER_SCAN_UNITS_PER_VISIT: u64 = scopekit_credit::STRIDE as u64;

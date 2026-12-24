@@ -78,7 +78,7 @@ pub(crate) const MEMBER_STOP_RESCAN_DELAY: std::time::Duration =
 /// settled set's own cap).
 pub(crate) const MEMBER_STOP_STAGED_CAP: usize = 8192;
 /// Stopped members taken per service pass, oldest stop first.
-const MEMBER_STOP_INTAKE_PER_PASS: usize = 64;
+const MEMBER_STOP_INTAKE_PER_PASS: usize = scopekit_credit::STRIDE as usize;
 /// Wall-time budget of one pass's intake (maps reads and ELF proofs).
 const MEMBER_STOP_PASS_BUDGET: std::time::Duration = std::time::Duration::from_millis(100);
 /// Wall-time budget of one member's maps read and proofs.

@@ -192,4 +192,4 @@ pub(crate) struct ScopedWatchdogBreak {
 /// classification, preservation, fence and wipe advance at most this
 /// many entries/keys per slice, charging the machine budget, so one
 /// Idle tick never scans the whole census synchronously.
-pub(crate) const SCOPED_RECOVERY_SLICE: usize = 64;
+pub(crate) const SCOPED_RECOVERY_SLICE: usize = scopekit_credit::STRIDE as usize;

@@ -368,7 +368,7 @@ pub const MAX_MOUNTINFO_BYTES: u64 = 64 * 1024 * 1024;
 /// Production mount-table entry bound.
 pub const MAX_MOUNTINFO_ENTRIES: usize = 1_048_576;
 /// Lines charged per stride inside the mount-table scan.
-pub const MOUNTINFO_STRIDE: usize = 64;
+pub const MOUNTINFO_STRIDE: usize = scopekit_credit::STRIDE as usize;
 /// Bytes charged per stride inside the mount-table scan.
 pub const MOUNTINFO_BYTE_STRIDE: usize = 8 * 1024;
 /// Default chunk size of one mount-table read pass (1 MiB).

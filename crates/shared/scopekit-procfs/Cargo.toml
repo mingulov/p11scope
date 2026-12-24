@@ -15,8 +15,8 @@ name = "scopekit_procfs"
 path = "src/lib.rs"
 
 [features]
-test-hook = ["dep:scopekit-credit", "scopekit-credit/test-hook"]
+test-hook = ["scopekit-credit/test-hook"]
 
 [dependencies]
 libc = "0.2"
-scopekit-credit = { version = "0.0.0", path = "../scopekit-credit", optional = true }
+scopekit-credit = { version = "0.0.0", path = "../scopekit-credit" }

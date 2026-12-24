@@ -57,7 +57,7 @@ pub(crate) enum ChargeOutcome {
 
 /// In-progress whole-file hashes the owner carries across passes:
 /// past this many the stalest entry evicts (its file restarts).
-pub(crate) const HASH_RESUME_CAP: usize = 64;
+pub(crate) const HASH_RESUME_CAP: usize = scopekit_credit::STRIDE as usize;
 
 /// Budget-stop passes after which a never-completing member yields
 /// to never-scanned newcomers (adopted live-proof bound).

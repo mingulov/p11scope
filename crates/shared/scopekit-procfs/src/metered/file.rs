@@ -145,7 +145,7 @@ pub fn find_line<T>(
                 return Some(Err(Unproven::invalid("procfs row exceeds 64 KiB")));
             }
             rows += 1;
-            if rows.is_multiple_of(64) && !admit() {
+            if rows.is_multiple_of(u64::from(scopekit_credit::STRIDE)) && !admit() {
                 return None;
             }
             let Ok(row) = std::str::from_utf8(&pending[start..end]) else {

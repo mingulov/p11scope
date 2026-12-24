@@ -10,7 +10,7 @@ use super::*;
 /// then yields. The poll loop owns the stop deadline; steps resume
 /// from carried progress.
 #[cfg(not(feature = "stub-object-attributes"))]
-pub(super) const INFO_SCRUB_BATCH: usize = 64;
+pub(super) const INFO_SCRUB_BATCH: usize = scopekit_credit::STRIDE as usize;
 
 /// Native map operations per INFO_START scrub poll (spec §17.4,
 /// INV-2): one map-shape validation plus the 64-row table batch —

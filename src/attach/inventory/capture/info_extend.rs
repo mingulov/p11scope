@@ -12,7 +12,7 @@ use super::*;
 /// each visited Multi site spends one credit; the unvisited suffix
 /// requeues for later extends instead of consuming the whole
 /// service window ahead of every attach.
-pub(super) const INFO_RETURN_RETRY_PER_EXTEND: usize = 64;
+pub(super) const INFO_RETURN_RETRY_PER_EXTEND: usize = scopekit_credit::STRIDE as usize;
 
 /// Keymeta Task 7 (spec §17.4, INV-2): the one bounded-work owner
 /// for info-return retries. Every visit — a Singles retry, a Multi

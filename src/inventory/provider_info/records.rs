@@ -9,7 +9,7 @@ pub(crate) const INFO_STRING_NON_UTF8: &str = "non_utf8_bytes";
 /// Departed-INFO rows retired per fold call (spec §17.5, INV-2):
 /// one bounded slice per call, resumable across calls, so a single
 /// caller can never stall a pass no matter how many rows it owns.
-pub(crate) const INFO_FOLD_ROWS_PER_CALL: usize = 64;
+pub(crate) const INFO_FOLD_ROWS_PER_CALL: usize = scopekit_credit::STRIDE as usize;
 /// Mechanism rows kept per (module, caller, slot); extras refuse.
 pub(crate) const INFO_MAX_MECHANISMS_PER_SLOT: usize = 128;
 /// Token rows kept run-wide; new rows past this refuse with the

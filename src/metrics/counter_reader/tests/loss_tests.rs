@@ -540,7 +540,8 @@ fn native_rv_exhaustion_keeps_counting(mode: CounterMode) {
     run.checkpoint_with_kernel(KernelEvidence::default(), false);
     run.step(8191);
     assert_eq!(run.bank_ids().len(), 16);
-    run.fixture.command(&format!("RUN 0 {final_count}"));
+    run.fixture
+        .calls_command(&format!("RUN 0 {final_count}"), final_count);
     run.fixture.expect(&format!("RAN 0 {final_count}"));
     for index in 0..final_count {
         run.expected.call(index, GROWTH_RVS[index % 3]);
@@ -553,7 +554,7 @@ fn native_rv_exhaustion_keeps_counting(mode: CounterMode) {
     let index = final_count - 1;
     let first = 0x2_0000_0000u64;
     run.fixture
-        .command(&format!("HOT_RV {index} {first:016x} 65537"));
+        .calls_command(&format!("HOT_RV {index} {first:016x} 65537"), 65537);
     run.fixture
         .expect(&format!("HOT_RV {index} {first:016x} 65537"));
     for rv in first..first + 65537 {
@@ -577,7 +578,8 @@ fn native_rv_exhaustion_keeps_counting(mode: CounterMode) {
     };
     run.checkpoint_with_kernel(exhausted, true);
     // A later RUN reuses landed keys only: Advanced with exact deltas.
-    run.fixture.command(&format!("RUN 0 {final_count}"));
+    run.fixture
+        .calls_command(&format!("RUN 0 {final_count}"), final_count);
     run.fixture.expect(&format!("RAN 0 {final_count}"));
     for index in 0..final_count {
         run.expected.call(index, GROWTH_RVS[index % 3]);

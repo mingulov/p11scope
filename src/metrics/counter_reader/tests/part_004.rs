@@ -111,6 +111,14 @@ impl GrowthDriver {
         writeln!(self.child.stdin.as_mut().unwrap(), "{command}").unwrap();
     }
 
+    /// A command that makes `calls` calls through the placed probes.
+    fn calls_command(&mut self, command: &str, calls: usize) {
+        self.command(command);
+        if calls >= GROWTH_ENDPOINTS {
+            self.operation_deadline = std::time::Instant::now() + GROWTH_BULK_STEP_BUDGET;
+        }
+    }
+
     fn ledger(&mut self) -> GrowthLedger {
         self.command("LEDGER");
         self.expect("LEDGER_BEGIN 8192");

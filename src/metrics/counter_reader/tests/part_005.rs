@@ -520,7 +520,7 @@ fn native_growth_population_with_backend(
 
 /// Whole-case budget for a growth cell. Singles teardown closes every
 /// link serially, so its budget adds a per-link close allowance to the
-/// case budget; Multi keeps the flat case budget.
+/// case budget. Multi adds the limit of the one long step its 8,192 cell has.
 fn growth_case_budget(
     backend: crate::attach::AttachBackend,
     final_count: usize,
@@ -530,6 +530,9 @@ fn growth_case_budget(
             // Two links per endpoint plus the bank, keepalive and lifecycle links.
             let links = u32::try_from(2 * final_count + 3).expect("growth link count fits u32");
             GROWTH_CASE_BUDGET + GROWTH_SINGLES_CLOSE_PER_LINK * links
+        }
+        crate::attach::AttachBackend::Multi if final_count >= GROWTH_ENDPOINTS => {
+            GROWTH_CASE_BUDGET + GROWTH_BULK_STEP_BUDGET
         }
         crate::attach::AttachBackend::Multi => GROWTH_CASE_BUDGET,
     }
@@ -549,14 +552,14 @@ fn growth_case_budget_derives_singles_deadline_from_links() {
         growth_case_budget(AttachBackend::Singles, 8192),
         Duration::from_secs(60) + Duration::from_millis(100) * 16387
     );
-    // Multi: the flat 60 s case budget, unchanged.
+    // Multi: the flat 60 s, plus 300 s where one step makes 8,192 calls.
     assert_eq!(
         growth_case_budget(AttachBackend::Multi, 513),
         Duration::from_secs(60)
     );
     assert_eq!(
         growth_case_budget(AttachBackend::Multi, 8192),
-        Duration::from_secs(60)
+        Duration::from_secs(360)
     );
 }
 
@@ -590,7 +593,8 @@ fn native_growth_population_with_backend_and_mode(
     } else {
         assert_eq!(run.bank_ids().len(), 2);
     }
-    run.fixture.command(&format!("RUN 0 {final_count}"));
+    run.fixture
+        .calls_command(&format!("RUN 0 {final_count}"), final_count);
     run.fixture.expect(&format!("RAN 0 {final_count}"));
     for index in 0..final_count {
         run.expected.call(index, GROWTH_RVS[index % 3]);

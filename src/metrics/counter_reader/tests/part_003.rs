@@ -698,6 +698,10 @@ impl GrowthLedger {
 // Reuse the existing five-second barrier budget for a WHOLE command or
 // ledger and child exit. Producer close shares the original case budget.
 const GROWTH_OPERATION_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
+// A step of 8,192 calls or more through the placed probes; its limit only guards against a hang. In a nested 7.4
+// guest the same 8,192 calls took 0.34 s in one pass and 9 to 38 s in others, and 65,537 calls 41 to 61 s (else about
+// 3 s): the guest CPU loses that time below the guest.
+const GROWTH_BULK_STEP_BUDGET: std::time::Duration = std::time::Duration::from_secs(300);
 const GROWTH_CASE_BUDGET: std::time::Duration = std::time::Duration::from_secs(60);
 // Singles teardown closes every link serially (about 50 ms each on the
 // 6.6 guest and the 7.0 host): correct and finite, not fast. Its case

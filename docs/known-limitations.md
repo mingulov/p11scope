@@ -136,6 +136,27 @@ the false row.
 
 Since: v0.8.0 behaves the same. Planned fix: not scheduled.
 
+<a id="ki-56"></a>
+### KI-56: Calls of two containers of one image can count twice
+
+Two containers of one image have their own path to the provider library, but
+it is one file for the kernel. When p11scope hooks both paths, the kernel
+reports every call to both hooks. The first call of each thread then counts
+twice, and later calls can appear as calls the provider made to itself.
+Measured: 4 calls reported for 2 made, and 160 for 80 when each call came
+from its own thread. `inventory` with both files named by `--manifest` lists
+each program's calls at both files.
+
+This can happen when the containers load the library after p11scope has
+started, or when the files are named in advance (`--prearm-module`,
+`--manifest`). When both containers run before a `--system` capture starts,
+the counts are right, and all calls are shown under one of the two paths.
+
+Workaround: start p11scope after both containers run and have loaded the
+library, and do not name the files.
+
+Since: v0.8.1 behaves the same. Planned fix: a later release.
+
 ## Known limitations in 0.7.3
 
 These limits remain after the key-tracking fixes listed under 0.7.3

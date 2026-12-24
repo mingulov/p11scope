@@ -4,8 +4,12 @@ impl LiveOrder {
     const TICKS: usize = 3;
 
     fn new() -> Self {
+        Self::with_functions(68)
+    }
+
+    fn with_functions(functions: u64) -> Self {
         use crate::discovery::caller_registry::ProcessSource;
-        let scene = CaptureScene::new(68);
+        let scene = CaptureScene::new(functions);
         scene.source.spawn(7, 500);
         let generation = crate::inspect_system::MemberGeneration {
             start_time: scene.source.start_time(7),
@@ -24,7 +28,7 @@ impl LiveOrder {
             native,
             a,
             pins,
-            offsets: fx::offsets(68),
+            offsets: fx::offsets(functions),
             generation,
             caller: None,
             loaded: true,

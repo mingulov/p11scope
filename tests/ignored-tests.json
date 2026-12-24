@@ -985,7 +985,7 @@
     {
       "file": "src/discovery/engine_tests.rs",
       "path": "discovery::engine::tests::exit_mappings_live_cgroup_split_and_default_twin",
-      "reason": "6.14A exit-mapping lane; privileged: live BPF exit-mapping split over owned short-lived children with a default twin (cgroup scope, host BTF + gcc, ~25 s). Known-fail on 6.6.157: pre-existing planner scan/manifest merge divergence (candidate contains the same exact provider more than once), reproduced at the lane base; green on host/6.12/6.18/Fedora",
+      "reason": "6.14A exit-mapping lane; privileged: live BPF exit-mapping split over owned short-lived children with a default twin (cgroup scope, host BTF + gcc, ~25 s).",
       "cell": "privileged"
     },
     {

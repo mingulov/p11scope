@@ -40,7 +40,7 @@ RECORDS=$HERE/qualify_records.py
 [ -f "$HERE/runner_inputs.py" ] && [ -r "$HERE/runner_inputs.py" ] || { echo "qualify-public-cli.sh: required input missing: $HERE/runner_inputs.py" >&2; exit 64; }
 python3 -I "$HERE/runner_inputs.py" check "$HERE/.." scripts/qualify-public-cli.sh run || exit 64
 if [ "${1:-}" = "--list-cells" ] && [ $# = 1 ]; then
-  printf '%s\n' doctor profile-pid names-pid verdict-pid metrics-pid trace-pid run-short run-cover run-prearm parent-chain mt-exact system mt-metrics mt-errors mt-shared mt-churn mt-trace counter-latency-mt mt-system mt-system-metrics metrics-shortlived-scope inventory-mt-pid inventory-mt-system inventory-provider-info-pid sigint second-sigint fifo-refused inventory-event-stdout profile-cgroup metrics-cgroup trace-cgroup inventory-cgroup counter-counts-pid counter-timestamps-pid counter-latency-pid counter-counts-system counter-timestamps-system counter-latency-system select-endpoint-pid select-endpoint-system profile-pid-ia32 run-ia32 startup-to-capturing
+  printf '%s\n' doctor profile-pid names-pid verdict-pid metrics-pid trace-pid run-short run-cover run-prearm parent-chain mt-exact system mt-metrics mt-errors mt-shared mt-churn mt-trace counter-latency-mt mt-system mt-system-metrics metrics-shortlived-scope inventory-mt-pid inventory-mt-system inventory-provider-info-pid sigint second-sigint fifo-refused inventory-event-stdout profile-cgroup metrics-cgroup trace-cgroup inventory-cgroup counter-counts-pid counter-timestamps-pid counter-latency-pid counter-prearm-overlay counter-counts-system counter-timestamps-system counter-latency-system select-endpoint-pid select-endpoint-system profile-pid-ia32 run-ia32 startup-to-capturing
   exit 0
 fi
 CONTROL=0
@@ -63,8 +63,8 @@ fi
 # shellcheck disable=SC2086
 for _cell in ${P11SCOPE_PUBLIC_CLI_CELLS:-}; do
   case $_cell in
-    profile-pid|metrics-pid|trace-pid|mt-exact|system|mt-metrics|mt-errors|mt-shared|mt-churn|mt-trace|mt-system|mt-system-metrics|mt-system-trace|metrics-shortlived-scope|counter-latency-mt|inventory-mt-pid|inventory-mt-system|inventory-provider-info-pid) ;;
-    *) echo "unsupported subset cell: $_cell (supported: profile-pid metrics-pid trace-pid mt-exact system mt-metrics mt-errors mt-shared mt-churn mt-trace mt-system mt-system-metrics mt-system-trace metrics-shortlived-scope counter-latency-mt inventory-mt-pid inventory-mt-system inventory-provider-info-pid)" >&2; exit 64 ;;
+    profile-pid|metrics-pid|trace-pid|mt-exact|system|mt-metrics|mt-errors|mt-shared|mt-churn|mt-trace|mt-system|mt-system-metrics|mt-system-trace|metrics-shortlived-scope|counter-prearm-overlay|counter-latency-mt|inventory-mt-pid|inventory-mt-system|inventory-provider-info-pid) ;;
+    *) echo "unsupported subset cell: $_cell (supported: profile-pid metrics-pid trace-pid mt-exact system mt-metrics mt-errors mt-shared mt-churn mt-trace mt-system mt-system-metrics mt-system-trace metrics-shortlived-scope counter-prearm-overlay counter-latency-mt inventory-mt-pid inventory-mt-system inventory-provider-info-pid)" >&2; exit 64 ;;
   esac
 done
 unset _cell
@@ -176,7 +176,9 @@ cleanup() {
   local pid cg
   for pid in "${!CHILDREN[@]}"; do terminate "$pid"; done
   for cg in "${CGROUPS[@]:-}"; do rmdir "$cg" 2>/dev/null || true; done
+  if [ -n "${OVERLAY:-}" ]; then umount -R -l -- "$OVERLAY" || true; fi
 }
+OVERLAY=''
 trap cleanup EXIT
 trap 'exit 1' HUP TERM INT
 waitfor() {
@@ -712,6 +714,40 @@ counter_cell() {
     return $?
   fi
   counter_refused "$cell" "$@"
+}
+# A provider named with --prearm-module on an overlay. Before 6.8 the maps
+# of a program there show another device and inode than the opened file, and
+# the counter modes showed no call at all.
+counter_prearm_overlay_cell() {
+  local cell=counter-prearm-overlay out detail pp rc=124 iters=43
+  local top=$OUT/counter-prearm-overlay.d
+  out=$(product_output "$cell.json")
+  local module=$top/merged/provider.so
+  local -a args=(run --mode metrics --counter-mode counts --prearm-module "$module" -o "$out" -- "$GATED" "$module" "$iters" 0 -)
+  if [ "$COUNTER_SUPPORTED" != 1 ]; then counter_refused "$cell" "${args[@]}"; return; fi
+  mkdir -p -- "$top" && mount -t tmpfs -o mode=755 tmpfs "$top" && OVERLAY=$top \
+    && mkdir "$top/lower" "$top/upper" "$top/work" "$top/merged" \
+    && cp -- "$MODULE" "$top/lower/provider.so" && chmod 755 "$top/lower/provider.so" \
+    && mount -t overlay -o "lowerdir=$top/lower,upperdir=$top/upper,workdir=$top/work" overlay "$top/merged" \
+    || { result "$cell" 0 'overlay setup failed' failed; return 1; }
+  SUDO_UID=$RUNUID SUDO_GID=$RUNGID "$P" "${args[@]}" > "$cell.stdout" 2> "$cell.stderr" & pp=$!; register "$pp" || true
+  if finish "$pp" "$EXIT_TICKS"; then rc=$LAST_EXIT; fi
+  [ "$rc" = 0 ] || { result "$cell" 0 "run failed rc=$rc" failed; return 1; }
+  publish_output "$cell.json" || { result "$cell" 0 'output copy failed' failed; return 1; }
+  detail=$(python3 -I - "$out" "$iters" <<'PY'
+import json, sys
+names = ("C_GenerateRandom", "C_DigestInit", "C_Digest",
+         "C_FindObjectsInit", "C_FindObjects", "C_FindObjectsFinal")
+calls = dict.fromkeys(names, 0)
+for row in json.load(open(sys.argv[1])).get("functions", []):
+    for name in row.get("names", []):
+        if name in calls:
+            calls[name] += row.get("calls", 0)
+print(calls)
+sys.exit(any(count != int(sys.argv[2]) for count in calls.values()))
+PY
+  ) || { result "$cell" 0 "want $iters of each, got ${detail:-nothing}" failed; return 1; }
+  result "$cell" 1 "$detail"
 }
 # P11SCOPE_QUALIFY_VERBOSE=1 runs this capture with -v, so system.stderr
 # names why a learned provider file was not examined.
@@ -1257,6 +1293,7 @@ if [ -n "${P11SCOPE_PUBLIC_CLI_CELLS:-}" ]; then
       mt-system-metrics) gated mt-system-metrics system "$MTF" profile --mode metrics --system --module "$MODULE" --duration 25 -o "$OUT/mt-system-metrics.json" ;;
       mt-system-trace) gated mt-system-trace system "$MTF" trace --system --module "$MODULE" --duration 25 -o "$OUT/mt-system-trace.txt" ;;
       metrics-shortlived-scope) metrics_shortlived_scope_cell ;;
+      counter-prearm-overlay) counter_prearm_overlay_cell ;;
       inventory-mt-pid) MT_MIXED_HOLD=1 gated inventory-mt-pid pid "$MTM" inventory --pid @PID@ --capture native --duration 120 --event-log "$OUT/inventory-mt-pid.eventlog.jsonl" -o "$OUT/inventory-mt-pid.json" ;;
       inventory-mt-system) MT_MIXED_HOLD=1 gated inventory-mt-system system "$MTF" inventory --system --module "$MODULE" --capture native --duration 120 --event-log "$OUT/inventory-mt-system.eventlog.jsonl" -o "$OUT/inventory-mt-system.json" ;;
       inventory-provider-info-pid) gated inventory-provider-info-pid pid "$PINFO" inventory --pid @PID@ --capture native --provider-info --duration 120 --event-log "$OUT/inventory-provider-info-pid.eventlog.jsonl" -o "$OUT/inventory-provider-info-pid.json" ;;
@@ -1382,6 +1419,7 @@ cgroup_capture inventory-cgroup inventory
 counter_cell counter-counts-pid pid "$GATED" profile --mode metrics --counter-mode counts --pid @PID@ --duration 12 -o "$OUT/counter-counts-pid.json"
 counter_cell counter-timestamps-pid pid "$GATED" profile --mode metrics --counter-mode timestamps --pid @PID@ --duration 12 -o "$OUT/counter-timestamps-pid.json"
 counter_cell counter-latency-pid pid "$GATED" profile --mode metrics --counter-mode latency --pid @PID@ --duration 12 -o "$OUT/counter-latency-pid.json"
+counter_prearm_overlay_cell
 counter_cell counter-counts-system system "$GATED" profile --mode metrics --counter-mode counts --system --module "$MODULE" --duration 25 -o "$OUT/counter-counts-system.json"
 counter_cell counter-timestamps-system system "$GATED" profile --mode metrics --counter-mode timestamps --system --module "$MODULE" --duration 25 -o "$OUT/counter-timestamps-system.json"
 counter_cell counter-latency-system system "$GATED" profile --mode metrics --counter-mode latency --system --module "$MODULE" --duration 25 -o "$OUT/counter-latency-system.json"
@@ -1447,5 +1485,5 @@ startup_cell() {
   result "$cell" 1 "$detail"
 }
 startup_cell
-summary doctor profile-pid names-pid verdict-pid metrics-pid trace-pid run-short run-cover run-prearm parent-chain mt-exact system mt-metrics mt-errors mt-shared mt-churn mt-trace counter-latency-mt mt-system mt-system-metrics metrics-shortlived-scope inventory-mt-pid inventory-mt-system inventory-provider-info-pid sigint second-sigint fifo-refused inventory-event-stdout profile-cgroup metrics-cgroup trace-cgroup inventory-cgroup counter-counts-pid counter-timestamps-pid counter-latency-pid counter-counts-system counter-timestamps-system counter-latency-system select-endpoint-pid select-endpoint-system profile-pid-ia32 run-ia32 startup-to-capturing
+summary doctor profile-pid names-pid verdict-pid metrics-pid trace-pid run-short run-cover run-prearm parent-chain mt-exact system mt-metrics mt-errors mt-shared mt-churn mt-trace counter-latency-mt mt-system mt-system-metrics metrics-shortlived-scope inventory-mt-pid inventory-mt-system inventory-provider-info-pid sigint second-sigint fifo-refused inventory-event-stdout profile-cgroup metrics-cgroup trace-cgroup inventory-cgroup counter-counts-pid counter-timestamps-pid counter-latency-pid counter-prearm-overlay counter-counts-system counter-timestamps-system counter-latency-system select-endpoint-pid select-endpoint-system profile-pid-ia32 run-ia32 startup-to-capturing
 exit $?

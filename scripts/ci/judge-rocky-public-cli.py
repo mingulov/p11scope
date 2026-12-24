@@ -7,12 +7,12 @@ Usage: python3 -I scripts/ci/judge-rocky-public-cli.py CELLS_DIR
 
 CELLS_DIR holds results.jsonl plus the per-cell typed failure sidecars
 (<cell>.typed-failure.json) that scripts/qualify-public-cli.sh wrote.
-The judge runs the uniform check-cell-results.py gate over all 43 rows
+The judge runs the uniform check-cell-results.py gate over all 44 rows
 with the rocky declaration (the four declared expected failures plus
 the two F1 carved cells, the same smoke pair, intermittent quartet
 and required set the uniform gate uses; no known-failing ledger, which
 cannot express a kernel-scoped row -- the oracle's typed F1 record is
-this leg's known-failing instrument), pins the closed 43-cell set
+this leg's known-failing instrument), pins the closed 44-cell set
 itself (the ledger-less uniform run cannot see extra rows), then accepts `system` and
 `mt-system` only from the oracle's typed rocky-f1 record: each carved
 row must read pass=false with qualification expected-failure and its
@@ -35,7 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.dont_write_bytecode = True
 from result_row import duplicate_cells, parse_json_strict, validate_row  # noqa: E402
 
-# The uniform 43-cell closed set (privileged-tests.yml public-cli
+# The uniform 44-cell closed set (privileged-tests.yml public-cli
 # judge `need` set; tests/python/test_judge_rocky_public_cli.py pins
 # the agreement, so a uniform change fails there until this judge is
 # re-pinned, never silently).
@@ -49,6 +49,7 @@ NEED = frozenset({
     "inventory-provider-info-pid", "fifo-refused", "inventory-event-stdout",
     "profile-cgroup", "metrics-cgroup", "trace-cgroup", "inventory-cgroup",
     "counter-counts-pid", "counter-timestamps-pid", "counter-latency-pid",
+    "counter-prearm-overlay",
     "counter-counts-system", "counter-timestamps-system",
     "counter-latency-system", "select-endpoint-pid", "select-endpoint-system",
     "profile-pid-ia32", "run-ia32", "startup-to-capturing",
@@ -203,7 +204,7 @@ def main(argv):
     by_cell = {}
     for row in rows:
         by_cell.setdefault(row.get("cell"), row)
-    # The closed 43-cell set: the ledger-less uniform run cannot see
+    # The closed 44-cell set: the ledger-less uniform run cannot see
     # extra rows, so the judge pins the set itself.
     for name in sorted(NEED - set(by_cell)):
         problems.append("missing cell " + name)

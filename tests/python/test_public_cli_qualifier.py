@@ -952,9 +952,10 @@ class OptimizationProofTests(unittest.TestCase):
 
     def test_heredocs_found(self):
         # The record judges moved into the loader; four heredocs only
-        # format rows, receipts and the summary, and the fifth judges
-        # the metrics short-lived twin reports (isolated, assert-free).
-        self.assertEqual(len(qualifier_heredocs()), 5)
+        # format rows, receipts and the summary, the fifth judges the
+        # metrics short-lived twin reports, and the sixth counts the calls
+        # of the overlay cell (isolated, assert-free).
+        self.assertEqual(len(qualifier_heredocs()), 6)
 
     def test_no_heredoc_uses_assert_statements(self):
         bodies = [(line, body) for line, body in qualifier_heredocs()]

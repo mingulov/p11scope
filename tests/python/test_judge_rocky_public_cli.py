@@ -325,7 +325,7 @@ class JudgeRockyPublicCliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("ROCKY-F1 system ", result.stdout)
         self.assertIn("ROCKY-F1 mt-system ", result.stdout)
-        self.assertIn("43 rows ok", result.stdout)
+        self.assertIn("44 rows ok", result.stdout)
 
     def test_accepts_an_intermittent_landing(self):
         rows = self.base_rows()

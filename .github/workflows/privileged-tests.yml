@@ -1281,6 +1281,7 @@ jobs:
               --require metrics-cgroup --require inventory-cgroup \
               --require counter-counts-pid --require counter-timestamps-pid \
               --require counter-latency-pid \
+              --require counter-prearm-overlay \
               --intermittent-failure counter-counts-system=task/v072-c16 \
               --intermittent-failure counter-timestamps-system=task/v072-c16 \
               --intermittent-failure counter-latency-system=task/v072-c16 \
@@ -1391,7 +1392,7 @@ jobs:
             python3 -I scripts/ci/judge-rocky-public-cli.py "$out/cells"
           fi
           # Closed-set qualification and proof check uniformly over every
-          # host and guest public CLI run before the full 43-cell gate.
+          # host and guest public CLI run before the full 44-cell gate.
           # Mainline-only declaration (the rocky leg ran the same gate
           # with its declaration inside the rocky judge above).
           if [ "${{ matrix.rocky }}" != true ]; then
@@ -1413,6 +1414,7 @@ jobs:
             --require metrics-cgroup --require inventory-cgroup \
             --require counter-counts-pid --require counter-timestamps-pid \
             --require counter-latency-pid \
+            --require counter-prearm-overlay \
             --intermittent-failure counter-counts-system=task/v072-c16 \
             --intermittent-failure counter-timestamps-system=task/v072-c16 \
             --intermittent-failure counter-latency-system=task/v072-c16 \
@@ -1442,6 +1444,7 @@ jobs:
                   "fifo-refused", "inventory-event-stdout",
                   "profile-cgroup", "metrics-cgroup", "trace-cgroup", "inventory-cgroup",
                   "counter-counts-pid", "counter-timestamps-pid", "counter-latency-pid",
+                  "counter-prearm-overlay",
                   "counter-counts-system", "counter-timestamps-system", "counter-latency-system",
                   "select-endpoint-pid", "select-endpoint-system",
                   "profile-pid-ia32", "run-ia32", "startup-to-capturing"}

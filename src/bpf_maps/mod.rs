@@ -16,9 +16,16 @@ pub(crate) mod counters;
 pub(crate) mod descriptors;
 pub(crate) mod identity_controls;
 pub(crate) mod instance;
+#[allow(dead_code, unused_imports, unused_macros)] // Used from the next step on.
+pub(crate) mod keys;
+#[allow(dead_code)] // Used from the next step on.
+mod loaded;
 pub(crate) mod rings;
 pub(crate) mod scope_bitmap;
 pub(crate) mod scope_filter;
+
+#[allow(unused_imports)]
+pub use loaded::Ebpf as LoadedEbpf;
 
 use anyhow::{Context as _, Result};
 use aya::Ebpf;

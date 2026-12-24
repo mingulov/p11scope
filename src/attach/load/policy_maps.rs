@@ -6,7 +6,7 @@ use super::*;
 use crate::attach::bpf_sys::{BPF_F_RDONLY_PROG, BPF_MAP_FREEZE};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(in crate::attach) struct ExactMapMetadata {
+pub(crate) struct ExactMapMetadata {
     pub(in crate::attach) map_type: MapType,
     pub(in crate::attach) key_size: u32,
     pub(in crate::attach) value_size: u32,
@@ -148,10 +148,7 @@ pub(in crate::attach) fn validate_map_metadata(
     compare_map_metadata(name, read_map_metadata(name, data)?, expected)
 }
 
-pub(in crate::attach) fn read_map_metadata(
-    name: &str,
-    data: &aya::maps::MapData,
-) -> Result<ExactMapMetadata> {
+pub(crate) fn read_map_metadata(name: &str, data: &aya::maps::MapData) -> Result<ExactMapMetadata> {
     let info = data
         .info()
         .with_context(|| format!("reading {name} map info"))?;
@@ -266,7 +263,7 @@ pub(in crate::attach) fn freeze_map(name: &str, map: &Map) -> Result<()> {
 
 /// Issue the freeze only after the owning object's exact map contract was
 /// checked. Inventory and Detailed have distinct THREAD_OWNER value layouts.
-pub(in crate::attach) fn freeze_map_data(name: &str, data: &aya::maps::MapData) -> Result<()> {
+pub(crate) fn freeze_map_data(name: &str, data: &aya::maps::MapData) -> Result<()> {
     let attr = BpfMapFreezeAttr {
         map_fd: data.fd().as_fd().as_raw_fd() as u32,
     };

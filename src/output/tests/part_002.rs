@@ -518,7 +518,16 @@ fn privileged_sudo_output_reports_are_owned_by_the_invoker() {
     // commit checks. (Under fakeroot ownership is faked while DAC is
     // real, so only the ownership assertion above runs there.)
     if std::env::var_os("FAKEROOTKEY").is_none() {
-        let temp_name = CString::new(live_temps[0].as_os_str().as_bytes()).unwrap();
+        // The temporary folders above belong to root or to another account,
+        // so by its full path the invoker could reach no file at all and
+        // every open would fail. The probe opens both names from its own
+        // folder, and a file of its own there proves that it gets that far.
+        let user_dir_fd = std::fs::File::open(&user_dir).unwrap();
+        let temp_name = CString::new(live_temps[0].file_name().unwrap().as_bytes()).unwrap();
+        let own_path = user_dir.join("own.txt");
+        std::fs::write(&own_path, b"").unwrap();
+        let own = CString::new(own_path.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::chown(own.as_ptr(), uid, gid) }, 0);
         // SAFETY: the child only calls async-signal-safe libc, then
         // _exit on every path; all inputs were built before forking.
         // The parent reaps it below.
@@ -535,10 +544,12 @@ fn privileged_sudo_output_reports_are_owned_by_the_invoker() {
                 if libc::setuid(uid) != 0 {
                     libc::_exit(43);
                 }
-                let fd = libc::open(
-                    temp_name.as_ptr(),
-                    libc::O_WRONLY | libc::O_APPEND | libc::O_CLOEXEC,
-                );
+                let folder = std::os::fd::AsRawFd::as_raw_fd(&user_dir_fd);
+                let flags = libc::O_WRONLY | libc::O_APPEND | libc::O_CLOEXEC;
+                if libc::openat(folder, c"own.txt".as_ptr(), flags) < 0 {
+                    libc::_exit(44);
+                }
+                let fd = libc::openat(folder, temp_name.as_ptr(), flags);
                 if fd < 0 {
                     libc::_exit(std::io::Error::last_os_error().raw_os_error().unwrap_or(99));
                 }
@@ -581,8 +592,9 @@ fn privileged_sudo_output_reports_are_owned_by_the_invoker() {
         assert_eq!(
             libc::WEXITSTATUS(status),
             libc::EACCES,
-            "the live report refuses the invoker's write with EACCES"
+            "the live report refuses the invoker's write with EACCES (10: it was written, 41 to 44: the probe itself failed)"
         );
+        std::fs::remove_file(&own_path).unwrap();
     } else {
         let _ = crate::sink::try_stderr_line(
             "fakeroot: skipping the invoker EACCES probe (DAC is real, ownership faked)",

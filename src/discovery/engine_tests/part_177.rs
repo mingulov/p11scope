@@ -82,5 +82,6 @@ fn a_new_program_is_hooked_in_one_tick_whose_work_does_not_grow_with_the_known_o
         }
     }
     assert_eq!(first_ticks[0], first_ticks[1], "the work for a new program");
-    assert!(first_ticks[0].plan_builds <= 2, "{first_ticks:?}");
+    // At least one, or the count no longer sees the plans being built.
+    assert!((1..=2).contains(&first_ticks[0].plan_builds), "{first_ticks:?}");
 }

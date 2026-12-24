@@ -173,18 +173,20 @@ fn event_log_append_rotation_does_not_follow_a_planted_symlink() {
     );
 }
 
-/// B1: retention eviction never follows a symlink victim: it refuses and
-/// leaves both the link and its target untouched.
+/// B1: retention eviction never follows a symlink victim: it leaves both the
+/// link and its target untouched.
 #[test]
-fn event_log_eviction_refuses_a_symlink_victim() {
+fn event_log_eviction_leaves_a_symlink_victim() {
     let dir = private_tempdir();
     let victim = dir.path().join("victim.txt");
     std::fs::write(&victim, b"do not touch").unwrap();
     let link = dir.path().join("events.jsonl.1");
     std::os::unix::fs::symlink(&victim, &link).unwrap();
     let directory = std::fs::File::open(dir.path()).unwrap();
-    let error = remove_retained_file(&directory, &link, (0, 0)).unwrap_err();
-    assert!(error.contains("refusing to remove"), "{error}");
+    assert_eq!(
+        remove_retained_file(&directory, &link, (0, 0)),
+        Ok(Eviction::LeftAnotherFile)
+    );
     assert_eq!(std::fs::read(&victim).unwrap(), b"do not touch");
     assert!(
         std::fs::symlink_metadata(&link)
@@ -342,6 +344,44 @@ fn event_log_eviction_leaves_a_replaced_rotation_and_goes_on() {
         .map(|name| std::fs::read_to_string(dir.path().join(name)).unwrap())
         .collect();
     assert!(text.contains("\"kind\":\"ended\""), "{text}");
+}
+
+/// Someone's symlink or directory at an old rotation name is left there like
+/// any other file of theirs: it does not end the stream.
+#[test]
+fn event_log_eviction_goes_on_past_a_symlink_or_a_directory() {
+    for planted in ["symlink", "directory"] {
+        let dir = private_tempdir();
+        let path = dir.path().join("events.jsonl");
+        let mut writer = EventWriter::create(&path, 1, 2).unwrap();
+        for at in 1..=2 {
+            writer.append("first", serde_json::json!({}), at).unwrap();
+        }
+        let victim = dir.path().join("victim.txt");
+        std::fs::write(&victim, b"do not touch").unwrap();
+        let rotated = dir.path().join("events.jsonl.1");
+        std::fs::remove_file(&rotated).unwrap();
+        if planted == "symlink" {
+            std::os::unix::fs::symlink(&victim, &rotated).unwrap();
+        } else {
+            std::fs::create_dir(&rotated).unwrap();
+        }
+        writer.append("second", serde_json::json!({}), 3).unwrap();
+        let said = std::fs::read_to_string(&path).unwrap()
+            + &std::fs::read_to_string(dir.path().join("events.jsonl.2")).unwrap();
+        assert!(
+            said.contains("the name holds another file; it was left in place"),
+            "{planted}: {said}"
+        );
+        writer.append("later", serde_json::json!({}), 4).unwrap();
+        writer.finish(serde_json::json!({}), 5).unwrap();
+        assert_eq!(std::fs::read(&victim).unwrap(), b"do not touch");
+        let left = std::fs::symlink_metadata(&rotated).unwrap().file_type();
+        assert!(
+            left.is_symlink() || left.is_dir(),
+            "{planted}: the entry is left as it was"
+        );
+    }
 }
 
 /// Where inode numbers change, another number proves nothing and retention

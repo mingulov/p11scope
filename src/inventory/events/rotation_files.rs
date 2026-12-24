@@ -205,11 +205,11 @@ pub(super) fn eviction_handover_accepts(
     owner == current || (current == 0 && (Some(owner) == sudo || Some(owner) == named))
 }
 
-/// Remove one retention victim without following a symlink. The victim
-/// must be a regular file owned by the caller — anything this run
-/// rotated there was — or, after a handover, by the handover target;
-/// otherwise it is refused and left as it was. A missing file is
-/// already evicted.
+/// Remove one retention victim without following a symlink. Only the file
+/// this run rotated there is removed; anything else at the name is left in
+/// place. That file must also be owned by the caller or, after a handover,
+/// by the handover target; otherwise it is refused and left as it was. A
+/// missing file is already evicted.
 pub(super) fn remove_retained_file(
     directory: &File,
     victim: &Path,
@@ -221,17 +221,15 @@ pub(super) fn remove_retained_file(
             victim.display()
         )
     };
-    let refused = |why: &str| {
-        Err(format!(
-            "refusing to evict retained event file {}: {why}; refusing to remove it",
-            victim.display()
-        ))
-    };
     let Some(entry) = crate::output::entry_at(directory, victim).map_err(failed)? else {
         return Ok(Eviction::Done);
     };
-    if entry.mode & libc::S_IFMT != libc::S_IFREG {
-        return refused("not a regular file");
+    // A rotation is a regular file, so anything else is someone else's
+    // whatever the filesystem does with inode numbers.
+    if entry.mode & libc::S_IFMT != libc::S_IFREG
+        || (entry.identity != rotated && keeps_inode_numbers(directory))
+    {
+        return Ok(Eviction::LeftAnotherFile);
     }
     let current = unsafe { libc::geteuid() } as u32;
     // Rotations this run handed over are evicted like the caller's own;
@@ -240,10 +238,11 @@ pub(super) fn remove_retained_file(
     let sudo = crate::output::sudo_invoker().map(|(uid, _)| uid);
     let named = crate::output::output_owner().map(|(uid, _)| uid);
     if !eviction_handover_accepts(entry.owner, current, sudo, named) {
-        return refused(&format!("owned by uid {}", entry.owner));
-    }
-    if entry.identity != rotated && keeps_inode_numbers(directory) {
-        return Ok(Eviction::LeftAnotherFile);
+        return Err(format!(
+            "refusing to evict retained event file {}: owned by uid {}; refusing to remove it",
+            victim.display(),
+            entry.owner
+        ));
     }
     // Check and unlink are two steps; in a held directory with the identity
     // just compared that is enough.

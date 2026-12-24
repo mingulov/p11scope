@@ -283,6 +283,23 @@ impl CallerRegistry {
         });
     }
 
+    /// Stage `calls` more of an unidentified image: its counter was read
+    /// again after its row was told of.
+    pub(crate) fn note_later_unidentified_calls(
+        &mut self,
+        module: ModuleKey,
+        cookie: DomainCookie,
+        calls: u64,
+    ) {
+        self.intake
+            .staged
+            .push(Mutation::NoteLaterUnidentifiedCalls {
+                module,
+                cookie,
+                calls,
+            });
+    }
+
     /// Stage one decided witness row whose endpoint resolved to no admitted
     /// module (the caller records the gap): counted, never shown.
     pub(crate) fn note_unresolved_witness(&mut self) {

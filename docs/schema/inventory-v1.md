@@ -426,7 +426,9 @@ and never proves an app identity. See the app identity rows of
   (every verified spelling, sorted, the shown path included; the
   single spelling when unambiguous, empty when unresolved),
   `pid_host`, `first_call_ns`, and `calls_at_least` (the folded
-  entry-count lower bound over this image's rows on this module).
+  entry-count lower bound over this image's rows on this module; the
+  calls that later readings of their counters brought are added when
+  the pair is settled, at the latest at the end of the counting).
   A path reads exactly on the resolved verdicts; a nonzero
   `{major, minor}`/`ino` triple reads exactly when an EXEC joined
   (all zero when no EXEC joined or the kernel read failed). An

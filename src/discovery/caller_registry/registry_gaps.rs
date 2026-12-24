@@ -392,6 +392,7 @@ impl CallerRegistry {
                     | Mutation::NoteWitness { .. }
                     | Mutation::NoteBoundWitness { .. }
                     | Mutation::NoteUnboundWitness { .. }
+                    | Mutation::NoteLaterUnidentifiedCalls { .. }
                     | Mutation::NoteUnresolvedWitness
                     | Mutation::NoteUseBeforeAdmission { .. }
                     | Mutation::NoteWitnessCensus { .. }

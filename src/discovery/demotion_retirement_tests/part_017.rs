@@ -265,3 +265,46 @@ fn a_living_row_counts_only_through_its_second_proof() {
     scene.commit();
     assert_eq!(calls_in_rows(&scene), rows);
 }
+
+/// The first call of a program is read before the record of its start. Then no
+/// known process has the calls, and the provider says how many a program made
+/// that it cannot identify. The calls read later belong to that number too.
+#[test]
+fn later_calls_of_an_unidentified_program_are_told() {
+    for ended in [false, true] {
+        let mut scene = LiveOrder::new();
+        let coordinator = &mut scene.native.scene.coordinator;
+        coordinator.begin_capture_coverage(CaptureScopeCoverage::System);
+        scene.pass(false, None);
+        scene.native.scene.attach_all(70, ScopeCustody::System);
+        scene.pass(false, None);
+        let adapter = &scene.native.scene.coordinator.adapter;
+        let seen = adapter.record(adapter.live_id(7).unwrap()).unwrap().first_seen_ns;
+        let at = scene.native.stamps.tick();
+        let mut row = scene.native.row(41, 1, 7, at, 0);
+        row.entry_count = 1;
+        scene.read(vec![row], Vec::new());
+        scene.commit();
+        let at = scene.native.stamps.tick();
+        let batch = DiscoveryBatch::scripted(scene.native.domain, vec![exec_of(7, seen + 1)], at);
+        scene.native.stage(NativeBatch::Lifecycle(batch));
+        scene.drain();
+        scene.commit();
+        for _ in 0..12 {
+            scene.pass(false, None);
+        }
+        for count in [12, 23, 34, 43] {
+            scene.pass(false, Some(count));
+        }
+        if ended {
+            scene.stop_after_exit(44, false);
+        } else {
+            scene.stop(44);
+        }
+        let registry = scene.native.scene.coordinator.registry();
+        let unidentified = registry.unidentified_pids();
+        let unidentified: u64 = unidentified.iter().map(|pid| pid.calls_at_least).sum();
+        let told = (calls_in_rows(&scene), calls_named_in_gaps(&scene), unidentified);
+        assert_eq!(told, (0, 0, 44), "ended {ended}");
+    }
+}

@@ -195,6 +195,12 @@ pub(super) enum Mutation {
         /// `no_mapping_edge` path whose caller is known).
         image: Option<UnboundImage>,
     },
+    /// Further calls of an image that a `NoteUnboundWitness` told of.
+    NoteLaterUnidentifiedCalls {
+        module: ModuleKey,
+        cookie: DomainCookie,
+        calls: u64,
+    },
     NoteUnresolvedWitness,
     NoteUseBeforeAdmission {
         caller: CallerId,

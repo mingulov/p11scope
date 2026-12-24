@@ -187,6 +187,11 @@ impl CallerRegistry {
                 [] => self.witness.note_unresolved(),
                 shared => self.apply_shared_endpoint(shared, reason.text()),
             },
+            Mutation::NoteLaterUnidentifiedCalls {
+                module,
+                cookie,
+                calls,
+            } => self.apply_later_unidentified_calls(&module, cookie, calls),
             Mutation::NoteUnresolvedWitness => self.witness.note_unresolved(),
             Mutation::NoteUseBeforeAdmission {
                 caller,

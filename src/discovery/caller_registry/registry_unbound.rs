@@ -453,6 +453,38 @@ impl CallerRegistry {
 }
 
 impl CallerRegistry {
+    /// More calls of an image that the module has already: no new row and no
+    /// new image. An image past the bound of the module has no number of its
+    /// own, so only the module's sum grows then.
+    pub(super) fn apply_later_unidentified_calls(
+        &mut self,
+        key: &ModuleKey,
+        cookie: DomainCookie,
+        calls: u64,
+    ) {
+        let module = self.records.module_id(key);
+        let Some(unbound) = module
+            .and_then(|id| self.records.module_mut(id))
+            .and_then(|module| module.unbound_use.as_mut())
+        else {
+            return;
+        };
+        unbound.entries = unbound.entries.saturating_add(calls);
+        let Some(known) = unbound.images.get_mut(&cookie) else {
+            return;
+        };
+        known.calls_at_least = known.calls_at_least.saturating_add(calls);
+        let image = UnboundImage {
+            cookie,
+            pid_host: known.pid_host,
+            first_call_ns: known.first_call_ns,
+            calls,
+            exe: known.exe.clone(),
+        };
+        let limit = self.unidentified.limits().global;
+        self.insert_run_wide_unbound_image(limit, true, image);
+    }
+
     /// Insert `image` into the run-wide slice-1 image set: a
     /// retained image refreshes in place (earliest call kept, calls
     /// accumulated, first executable kept); a folded image inside

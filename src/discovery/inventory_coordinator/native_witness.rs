@@ -623,6 +623,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 // lower bound: the pair never publishes, but its held
                 // entries are a positive module-level fact.
                 let folded = self.drop_pair_count(&row, diagnostic_binding_reason(reason));
+                if let [module] = modules.as_slice() {
+                    self.note_unidentified_pair(&row, module.clone(), folded);
+                }
                 let keys: Vec<Option<ModuleKey>> = modules.iter().cloned().map(Some).collect();
                 self.note_preadmission(row.host_tgid, &keys, reason, row.recorded_at_ns);
                 let cookie = row.cookie();

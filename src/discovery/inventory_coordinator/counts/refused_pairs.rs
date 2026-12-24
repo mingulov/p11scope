@@ -7,15 +7,23 @@ use super::*;
 /// A pair whose count was refused and named in a gap. The process may go on
 /// calling, so what the kernel counts later is kept here: a new row for the
 /// pair takes it, or a gap names it when there will be none.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(in crate::discovery::engine::inventory_coordinator) struct RefusedPair {
-    caller: CallerId,
-    /// Its process, also when the caller's row is folded.
-    pid: Option<u32>,
+    owner: RefusedOwner,
     /// The count up to here is in rows and gaps already.
     told: u64,
     /// The last count read, when it is higher.
     later: Option<PairCount>,
+}
+
+/// Who has the later calls of a refused pair.
+#[derive(Debug, Clone)]
+enum RefusedOwner {
+    /// Its process is there also when the caller's row is folded.
+    Caller { id: CallerId, pid: Option<u32> },
+    /// No known process. The provider has them, as "at least" so many calls
+    /// of a program that is not identified.
+    Unidentified { module: ModuleKey },
 }
 
 impl PairCounts {
@@ -29,8 +37,7 @@ impl PairCounts {
         self.refused_pairs.insert(
             key,
             RefusedPair {
-                caller,
-                pid,
+                owner: RefusedOwner::Caller { id: caller, pid },
                 told,
                 later: None,
             },
@@ -43,7 +50,7 @@ impl PairCounts {
         let Some(pair) = self
             .refused_pairs
             .get_mut(key)
-            .filter(|pair| pair.caller == caller)
+            .filter(|pair| matches!(pair.owner, RefusedOwner::Caller { id, .. } if id == caller))
         else {
             return;
         };
@@ -55,8 +62,7 @@ impl PairCounts {
         }
     }
 
-    /// A later count of a pair without a target. Pairs that no known process
-    /// owns are not here: their provider has the count as a lower bound.
+    /// A later count of a pair without a target.
     pub(super) fn note_count_after_refusal(&mut self, key: &PairKey, read: PairCount) {
         if let Some(pair) = self.refused_pairs.get_mut(key)
             && read.count > pair.told
@@ -86,6 +92,24 @@ impl PairCounts {
 }
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
+    /// No known process has the pair of this row. Its provider has the `told`
+    /// calls.
+    pub(in crate::discovery::engine::inventory_coordinator) fn note_unidentified_pair(
+        &mut self,
+        row: &WitnessRow,
+        module: ModuleKey,
+        told: u64,
+    ) {
+        self.pairs
+            .refused_pairs
+            .entry(PairKey::of(row))
+            .or_insert(RefusedPair {
+                owner: RefusedOwner::Unidentified { module },
+                told,
+                later: None,
+            });
+    }
+
     /// The caller and the pid of its process, while its record is kept.
     pub(super) fn with_pid(&self, caller: CallerId) -> (CallerId, Option<u32>) {
         (caller, self.adapter.record(caller).map(|record| record.pid))
@@ -105,7 +129,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .note_retirement_count_gap(who, base, absolute, why);
     }
 
-    /// Names the later calls of refused pairs that get no row any more.
+    /// Names the later calls of refused pairs that get no row any more, or
+    /// adds them to what the provider has of an unidentified program.
     pub(in crate::discovery::engine::inventory_coordinator) fn name_calls_after_refusal(
         &mut self,
         ended: impl Fn(&PairKey) -> bool,
@@ -123,12 +148,17 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 continue;
             };
             if let Some(later) = pair.later {
-                self.registry.note_retirement_count_gap(
-                    (pair.caller, pair.pid),
-                    pair.told,
-                    later.count,
-                    "; the earlier calls were settled before and no row takes the rest",
-                );
+                match pair.owner {
+                    RefusedOwner::Caller { id, pid } => self.registry.note_retirement_count_gap(
+                        (id, pid),
+                        pair.told,
+                        later.count,
+                        "; the earlier calls were settled before and no row takes the rest",
+                    ),
+                    RefusedOwner::Unidentified { module } => self
+                        .registry
+                        .note_later_unidentified_calls(module, key.image, later.count - pair.told),
+                }
                 named = true;
             }
         }

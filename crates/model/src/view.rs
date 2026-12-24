@@ -4,7 +4,7 @@
 //!
 //! The engine's view table holds one [`ViewIdAllocator`] and mints every
 //! number through it. The other ways to make one are the named ones on
-//! [`ProcessViewId`], for views that are in no table.
+//! [`ProcessViewId`], for views whose number the table did not mint.
 
 use std::collections::BTreeSet;
 
@@ -16,7 +16,9 @@ use anyhow::{Result, anyhow, bail};
 pub struct ProcessViewId(u32);
 
 impl ProcessViewId {
-    /// A view opened on its own, outside any capture's table.
+    /// A view opened on its own, before or without a capture's table. It is
+    /// the table's first number: a capture that takes such a view over keeps
+    /// the number and mints after it.
     pub const ALONE: Self = Self(0);
 
     /// Numbers no allocation reaches, for rows that no open view stands

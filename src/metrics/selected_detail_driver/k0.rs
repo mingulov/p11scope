@@ -347,15 +347,9 @@ pub(in crate::metrics) fn close_k0_window_with_tail_and_losses(
     // outside the window (the owned child's own startup exec); a tie,
     // an exec inside the read and any later exec void. A zero
     // timestamp never is outside (fail closed).
-    if after_witness.latest_exec != before.latest_exec {
-        let outside = match (after_witness.latest_exec, selection_stamp) {
-            (Some(exec), Some(stamp)) => exec.hook_ts_ns != 0 && exec.hook_ts_ns < stamp,
-            _ => false,
-        };
-        if !outside {
-            ledger.mark_selection_refused(Promotion(PromotionRefusal::CallerChanged).name());
-            return;
-        }
+    if after_witness.exec_since(&before, selection_stamp) {
+        ledger.mark_selection_refused(Promotion(PromotionRefusal::CallerChanged).name());
+        return;
     }
     if let Some(refusal) = scan_k0_tail(
         resolved.original.pid(),

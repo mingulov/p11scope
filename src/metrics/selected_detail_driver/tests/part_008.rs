@@ -78,3 +78,84 @@ fn open_k0_production_names_the_clock_cause_on_refusal() {
         "the cause comes from the clock reason"
     );
 }
+
+/// The refusal of a window over a healthy selection, opened and closed with
+/// these witness facts and these capture facts.
+fn k0_window_refusal(
+    witness: [LifecycleFacts; 2],
+    capture: [crate::render::CaptureFacts; 2],
+) -> Option<&'static str> {
+    let scene = stage_single_provider(test_pool(), 4);
+    let mut ledger = SelectionLedger::new();
+    let resolved = k0_stage(&scene, "C_Toggle0002", &mut ledger).unwrap();
+    let read = |calls, window| {
+        scripted_read_consistent(
+            &scene.pool,
+            &scene.plan,
+            NonZeroU64::new(BROAD_GENERATION).unwrap(),
+            CounterMode::Counts,
+            &counts_for(&scene.plan, calls, calls),
+            window,
+        )
+    };
+    let window = open_k0_window_with_losses(
+        resolved,
+        limits_consistent(&scene.plan),
+        scene.pool.reserver(),
+        Ok(read(100, window_of(10, 20))),
+        Ok(Some(witness[0])),
+        k0_comparable_losses(&capture[0]),
+        &mut ledger,
+    )
+    .unwrap();
+    close_k0_window_with_losses(
+        window,
+        &scene.plan,
+        Ok(read(110, window_of(20, 30))),
+        Ok(Some(witness[1])),
+        true,
+        k0_comparable_losses(&capture[1]),
+        &mut ledger,
+    );
+    assert_eq!(
+        ledger.detail.is_some(),
+        ledger.selection.as_ref().unwrap().refusal.is_none()
+    );
+    ledger.selection.as_ref().unwrap().refusal
+}
+
+#[test]
+fn k0_exit_after_the_startup_exec_is_not_another_program() {
+    // The window of a `run` child opens after its own startup exec was
+    // recorded. The records that follow decide.
+    let facts = |later: &[DiscoveryRecord]| {
+        k0_facts_after(7, |tap| {
+            tap.observe_record(&k0_exec_record(7, 200));
+            later.iter().for_each(|record| tap.observe_record(record));
+        })
+    };
+    for (what, later, refusal) in [
+        ("an exit", vec![k0_exit_record(7, 300)], None),
+        (
+            "an exec",
+            vec![k0_exec_record(7, 300)],
+            Some("promotion_caller_changed"),
+        ),
+        (
+            "an exec and then an exit",
+            vec![k0_exec_record(7, 300), k0_exit_record(7, 400)],
+            Some("promotion_caller_changed"),
+        ),
+        (
+            "an exit without a time stamp",
+            vec![k0_exit_record(7, 0)],
+            Some("promotion_caller_changed"),
+        ),
+    ] {
+        assert_eq!(
+            k0_window_refusal([facts(&[]), facts(&later)], Default::default()),
+            refusal,
+            "{what}"
+        );
+    }
+}

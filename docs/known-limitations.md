@@ -1982,7 +1982,8 @@ the two reads, the slot retires, the close boundary cannot be proven
 clean, or discovery ring loss, read failures, or truncation grow
 inside the window, the detail is withheld with a named reason while
 aggregate counts continue. A leader exit that is the last lifecycle
-record ends the window cleanly and the detail renders the calls made
+record ends the window cleanly, also for a `run` child whose own start
+was recorded before the window opened, and the detail renders the calls made
 before the exit. Loader scans left unfinished by the exit itself, and
 loader rejects the exiting process explains, are counted apart as
 exit-only and do not void the detail; other truncation still counts,

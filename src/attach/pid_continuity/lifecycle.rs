@@ -29,6 +29,9 @@ pub(crate) struct EmptyRead {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct LifecycleFacts {
     pub(crate) latest_exec: Option<ExecObservation>,
+    /// The last exec record. Unlike `latest_exec` it stays after an exit or a
+    /// fault: neither puts another program into the process.
+    pub(crate) last_exec: Option<ExecObservation>,
     pub(crate) greatest_break_ns: Option<u64>,
     pub(crate) observation_serial: u64,
     pub(crate) fault_serial: u64,
@@ -36,6 +39,18 @@ pub(crate) struct LifecycleFacts {
 }
 
 impl LifecycleFacts {
+    /// Whether the process ran another program after `before` was taken. An
+    /// exec stamped strictly before `since` is outside; one without a time
+    /// stamp never is. An exit is not another program. A fault may hide an
+    /// exec: the caller compares `fault_serial` too.
+    pub(crate) fn exec_since(&self, before: &Self, since: Option<u64>) -> bool {
+        self.last_exec != before.last_exec
+            && !matches!(
+                (self.last_exec, since),
+                (Some(exec), Some(since)) if exec.hook_ts_ns != 0 && exec.hook_ts_ns < since
+            )
+    }
+
     /// Whether an exec was recorded. An exit takes the latest exec away but
     /// comes after it. `None`: a fault may have hidden it.
     pub(crate) fn exec_recorded(&self) -> Option<bool> {
@@ -205,6 +220,13 @@ impl PidLifecycleTap {
             None
         };
         let timestamp = record.hook_ts_ns;
+        let exec = class.map(|class| ExecObservation {
+            pid: self.0.pid.get(),
+            class,
+            hook_ts_ns: timestamp,
+            observation_serial: serial,
+        });
+        state.facts.last_exec = exec.or(state.facts.last_exec);
         // Even an out-of-order breaking record cannot be hidden by a later EXEC.
         if class != Some(ExecClass::SameTaskCandidate) && timestamp != 0 {
             state.facts.greatest_break_ns = Some(
@@ -226,12 +248,7 @@ impl PidLifecycleTap {
         if !state.read_valid {
             return;
         }
-        state.facts.latest_exec = class.map(|class| ExecObservation {
-            pid: self.0.pid.get(),
-            class,
-            hook_ts_ns: timestamp,
-            observation_serial: serial,
-        });
+        state.facts.latest_exec = exec;
     }
 
     pub(crate) fn observe_malformed(&self) {

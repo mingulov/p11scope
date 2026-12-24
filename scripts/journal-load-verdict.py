@@ -330,7 +330,8 @@ class ObserverText:
             return "bootstrap_unavailable"
         if b"key operations: rev " in text:
             return "populated"
-        if b"not reported by this version" in text or b"journal_unavailable" in text:
+        if (b"not reported by this version" in text or b"journal_unavailable" in text
+                or b"key operations: not recorded" in text):
             return "journal_unavailable"
         return "unknown"
 

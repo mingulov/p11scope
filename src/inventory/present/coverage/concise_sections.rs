@@ -321,6 +321,91 @@ pub(in crate::inventory_present) fn concise_module_status(
     "activity unknown".to_string()
 }
 
+/// Provider lines for ended programs shown in verbose text; the rest is
+/// one sum.
+const ENDED_LINES_SHOWN: usize = 5;
+
+/// Verbose lines for the programs that ended, in the form of the running
+/// ones, most entries first. The fold keeps one count per provider file,
+/// so programs folded together share a line with their sum, never a
+/// guessed split.
+pub(in crate::inventory_present) fn render_verbose_departed(
+    out: &mut String,
+    presentation: &Presentation,
+) {
+    use std::collections::BTreeSet;
+    use std::fmt::Write as _;
+    let mut ended: Vec<_> = presentation
+        .modules
+        .iter()
+        .filter_map(|module| Some((module.id, module.departed_use.as_ref()?)))
+        .filter(|(_, departed)| departed.entries > 0)
+        .collect();
+    ended.sort_by_key(|(module, departed)| {
+        (
+            std::cmp::Reverse(departed.entries),
+            module_display_name(presentation, *module),
+        )
+    });
+    for (module, departed) in ended.iter().take(ENDED_LINES_SHOWN) {
+        let names: BTreeSet<String> = departed
+            .identities
+            .values()
+            .map(|identity| {
+                retained_path_label(
+                    identity.exe.as_ref().and_then(|exe| exe.path.as_deref()),
+                    "Unknown executable",
+                )
+            })
+            .collect();
+        let mut shown: Vec<String> = names.iter().take(5).cloned().collect();
+        if names.len() > 5 {
+            shown.push("...".to_string());
+        }
+        if shown.is_empty() {
+            shown.push("Unknown executable".to_string());
+        }
+        let one = departed.callers == 1;
+        let mut label = format!("At least {} entries observed", departed.entries);
+        if !one {
+            label.push_str(" in total");
+        }
+        if departed.entries_saturated > 0 {
+            label.push_str(" (counter saturated)");
+        }
+        if departed.coverage_lossy > 0 {
+            label.push_str(" (capture incomplete)");
+        }
+        let _ = writeln!(
+            out,
+            "application{} {} (ended{}) -> module {} [{}]: {label}",
+            if one { "" } else { "s" },
+            shown.join(", "),
+            if one {
+                String::new()
+            } else {
+                format!(", {} folded", departed.callers)
+            },
+            module_display_name(presentation, *module),
+            module.label(),
+        );
+    }
+    let rest = ended.len().saturating_sub(ENDED_LINES_SHOWN);
+    if rest > 0 {
+        let entries = ended
+            .iter()
+            .skip(ENDED_LINES_SHOWN)
+            .fold(0u64, |sum, (_, departed)| {
+                sum.saturating_add(departed.entries)
+            });
+        let _ = writeln!(
+            out,
+            "ended programs at {rest} more provider file{}: at least {entries} entries",
+            if rest == 1 { "" } else { "s" },
+        );
+    }
+}
+
 /// One concise line per module with folded departed callers: the
 /// module name, the exact folded counts, up to three folded caller
 /// paths, and any past-the-bound tails. Concise and quiet only;
@@ -371,7 +456,7 @@ pub(in crate::inventory_present) fn render_concise_departed(
         }
         let _ = writeln!(
             out,
-            "{}: {} departed caller{} folded with {} entr{} in {} edge{}{paths}{tail}",
+            "{}: {} departed caller{} folded with at least {} entr{} in {} edge{}{paths}{tail}",
             module_display_name(presentation, module.id),
             departed.callers,
             if departed.callers == 1 { "" } else { "s" },

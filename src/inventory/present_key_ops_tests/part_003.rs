@@ -46,7 +46,7 @@ fn joint_refused_image_gap_names_untracked_prefix_not_an_image_change() {
 
 /// Item 14: when --key-operations was requested but per-key tracking did
 /// not start, the line names the request and the cause; without the
-/// request gap it stays "not reported (per-key tracking is off)".
+/// request at all it says it was not recorded and names the option.
 #[test]
 fn key_ops_line_requested_but_not_started_names_cause() {
     let mut presentation =
@@ -82,7 +82,7 @@ fn key_ops_line_requested_but_not_started_names_cause() {
     let plain = key_ops_presentation(ObjectObservations::unavailable(7, "journal_unavailable"));
     assert_eq!(
         key_ops_line(&render_snapshot(&plain)),
-        "key operations: not reported (per-key tracking is off)",
+        "key operations: not recorded; add --key-operations",
     );
 }
 

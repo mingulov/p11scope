@@ -338,7 +338,7 @@ fn unverified_semantic_authority_alone_forces_partial() {
     );
     assert!(
         output.contains(
-            "coverage: partial - counts complete; function names follow the standard PKCS#11 table"
+            "coverage: partial - counts complete since probes attached; function names follow the standard PKCS#11 table"
         ),
         "{output}"
     );

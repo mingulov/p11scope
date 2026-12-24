@@ -52,7 +52,7 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
     if budgets.callers_retired_with_calls > 0 {
         let _ = writeln!(
             out,
-            "{} departed callers folded with {} calls",
+            "{} departed callers folded with at least {} calls",
             budgets.callers_retired_with_calls, budgets.edges_folded_entries,
         );
     }
@@ -262,6 +262,8 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
                         out,
                         "key operations: requested, but per-key tracking needs --manifest"
                     );
+                } else if !presentation.key_operations_requested {
+                    let _ = writeln!(out, "key operations: not recorded; add --key-operations");
                 } else if verbose {
                     let _ = writeln!(
                         out,
@@ -613,6 +615,7 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
         for edge in &presentation.edges {
             render_verbose_edge(&mut out, presentation, edge);
         }
+        render_verbose_departed(&mut out, presentation);
     } else {
         render_concise_edges(&mut out, presentation);
         render_concise_departed(&mut out, presentation);

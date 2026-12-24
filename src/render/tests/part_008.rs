@@ -367,7 +367,7 @@ fn scope_summary_names_providers_without_manifests() {
     assert!(
         text.contains(
             "Attribution: 1 of 2 mapped provider files has no manifest (/opt/firefox/libsoftokn3.so); \
-             counts are exact, names are unconfirmed"
+             counts since probes attached are exact, names are unconfirmed"
         ),
         "{text}"
     );
@@ -398,7 +398,7 @@ fn scope_summary_without_manifest_relevant_calls_omits_the_remedy() {
     assert!(
         text.contains(
             "Attribution: 1 of 1 mapped provider file has no manifest (/opt/firefox/libsoftokn3.so); \
-             counts are exact, names are unconfirmed"
+             counts since probes attached are exact, names are unconfirmed"
         ),
         "{text}"
     );
@@ -452,7 +452,7 @@ fn scope_summary_names_providers_without_manifests_plural() {
     assert!(
         text.contains(
             "Attribution: 2 of 3 mapped provider files have no manifest (/opt/a.so, /opt/b.so); \
-             counts are exact, names are unconfirmed"
+             counts since probes attached are exact, names are unconfirmed"
         ),
         "{text}"
     );

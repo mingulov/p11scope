@@ -852,9 +852,14 @@ impl DiscoveryEvidence {
     }
 }
 
+/// Nothing lost since the hooks were placed. Calls made before that (a
+/// table fetch of a program that was already running, say) are not seen,
+/// so the words never claim more.
+const COUNTS_COMPLETE: &str = "counts complete since probes attached";
+
 /// The one coverage line shared by the profile summary and the trace
-/// tail: `coverage: complete`; `coverage: partial — counts complete; …`
-/// when names are the only gap (the text states the same PARTIAL verdict
+/// tail: `coverage: complete`; `coverage: partial — counts complete since
+/// probes attached; …` when names are the only gap (the text states the same PARTIAL verdict
 /// as JSON, with counts complete in plain words); the owned-run
 /// missed-load remedy, with an active identity-refusal fragment
 /// appended at default verbosity; or `coverage: partial — <reasons>`.
@@ -896,10 +901,10 @@ fn coverage_line_base(ev: &Evidence, verbose: bool) -> String {
     {
         let fragments = cause_fragments(ev, &classes.attribution.causes, verbose);
         if fragments.is_empty() {
-            return "coverage: partial - counts complete".to_string();
+            return format!("coverage: partial - {COUNTS_COMPLETE}");
         }
         return format!(
-            "coverage: partial - counts complete; {}",
+            "coverage: partial - {COUNTS_COMPLETE}; {}",
             escape_controls(&fragments.join("; "))
         );
     }

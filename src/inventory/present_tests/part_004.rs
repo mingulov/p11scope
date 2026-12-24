@@ -762,3 +762,80 @@ fn folded_entries_are_in_the_total() {
     });
     assert_entry_total(&presentation, 543, true);
 }
+
+/// A program that ended is named beside the running ones, "at least" like
+/// them; programs folded together share one line with their sum.
+#[test]
+fn ended_programs_read_like_running_ones() {
+    use crate::discovery::caller_registry::{
+        CallerLifecycle, DepartedIdentity, DepartedUse, ImageAuthority,
+    };
+    let harness = varied_harness();
+    let mut presentation = presentation_with_entries(&harness, &[0, 0]);
+    let identity = |caller: u32, path: &str| {
+        let caller = CallerId(caller);
+        let identity = DepartedIdentity {
+            caller,
+            pid: 1,
+            start_time: None,
+            incarnation: 0,
+            exe: Some(ExeIdentity {
+                dev: 1,
+                ino: 1,
+                mtime_secs: 0,
+                mtime_nanos: 0,
+                path: Some(path.into()),
+            }),
+            authority: ImageAuthority::ScanPinned,
+            lifecycle: CallerLifecycle::Exited,
+            lifecycle_reason: None,
+            first_seen_ns: 1,
+            last_seen_ns: 2,
+            exec_observed: true,
+            metadata_status: None,
+        };
+        (caller, identity)
+    };
+    presentation.modules[0].departed_use = Some(DepartedUse {
+        callers: 1,
+        entries: 87,
+        identities: [identity(90, "/usr/bin/python3.14")].into_iter().collect(),
+        ..Default::default()
+    });
+    presentation.modules[1].departed_use = Some(DepartedUse {
+        callers: 2,
+        entries: 9,
+        identities: [identity(91, "/usr/bin/a"), identity(92, "/usr/bin/b")]
+            .into_iter()
+            .collect(),
+        ..Default::default()
+    });
+    let module = |index: usize| {
+        let id = presentation.modules[index].id;
+        format!(
+            "-> module {} [{}]:",
+            module_display_name(&presentation, id),
+            id.label()
+        )
+    };
+    let verbose =
+        render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Verbose);
+    for line in [
+        format!(
+            "application python3.14 (ended) {} At least 87 entries observed",
+            module(0)
+        ),
+        format!(
+            "applications a, b (ended, 2 folded) {} At least 9 entries observed in total",
+            module(1)
+        ),
+    ] {
+        assert!(verbose.lines().any(|out| out == line), "{line}: {verbose}");
+    }
+    let concise =
+        render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Concise);
+    assert!(
+        concise.contains("1 departed caller folded with at least 87 entries"),
+        "{concise}"
+    );
+}

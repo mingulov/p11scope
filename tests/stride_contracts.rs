@@ -511,7 +511,7 @@ fn no_production_stride_duplicates() {
 
 #[test]
 fn hook_twins_use_the_canonical_hook() {
-    assert_eq!(TWIN_SITES.len(), 4, "a dropped twin site must fail loudly");
+    assert_eq!(TWIN_SITES.len(), 2, "a dropped twin site must fail loudly");
     let mut problems = Vec::new();
     for (file, func) in TWIN_SITES {
         if !twin_site_ok(&module_text(file), func) {

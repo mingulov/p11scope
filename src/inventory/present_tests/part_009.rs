@@ -807,13 +807,12 @@ fn concise_gap_summary_shows_per_key_off_once() {
     });
     let concise = render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Concise);
     assert!(
-        concise.contains("key operations: not reported (per-key tracking is off)"),
+        concise.contains("key operations: not recorded; add --key-operations"),
         "the key-operations line states it:\n{concise}"
     );
-    assert_eq!(
-        concise.matches("per-key tracking is off").count(),
-        1,
-        "concise states it exactly once:\n{concise}"
+    assert!(
+        !concise.contains("per-key tracking is off"),
+        "concise does not repeat it as a gap:\n{concise}"
     );
     assert!(
         concise.contains("per-key tracking ended early"),

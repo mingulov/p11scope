@@ -354,7 +354,7 @@ fn concise_snapshot_names_folded_callers_with_calls() {
     );
     assert!(
         out.lines()
-            .any(|line| line == "5 departed callers folded with 144 calls"),
+            .any(|line| line == "5 departed callers folded with at least 144 calls"),
         "{out}"
     );
 }

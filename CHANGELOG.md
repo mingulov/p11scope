@@ -38,6 +38,10 @@ versioned separately and are opaque, exact dispatch keys.
   "Possible forwarding" hint are gone. In JSON `layer_totals.logical` is all
   calls, `forwarding` is zero and `made_by_recorded` is false. Who made each
   call will be shown in a later version.
+- `inventory -v` lists the programs that ended next to the running ones,
+  and says "at least" for their calls. Without `--key-operations` it says
+  that key operations were not recorded and names the option. The coverage
+  line says counts are complete since probes attached, not simply complete.
 - `--forwarding-module` has no effect any more. It is still accepted, prints
   a note, and will be removed in a later release.
 

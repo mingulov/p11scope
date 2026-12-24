@@ -2060,9 +2060,8 @@ is also one instance.
 v0.6.0 reports key operations when opted in with `inventory
 --key-operations` and rows populate: the `key operations:` line then
 counts completions per operation category, and the JSON report carries
-the rows under `object_observations`. Without the opt-in, or on a build
-without the journal object, the line reads `not reported (per-key
-tracking is off)`. With `--key-operations` but a refused subset, the
+the rows under `object_observations`. Without the opt-in the line reads
+`not recorded; add --key-operations`. With `--key-operations` but a refused subset, the
 line names the rerun or check remedy; when the journal start itself is
 refused, it names the request and the cause (`requested, but per-key
 tracking did not start (<cause>)`). A linked capture whose tracking
@@ -2659,7 +2658,7 @@ is also one instance.
 
 Per-key tracking is opt-in: without `inventory --key-operations`
 (needs `--capture auto` or `native`) the `key operations:` line reads
-`not reported (per-key tracking is off)`; mechanisms and API results
+`not recorded; add --key-operations`; mechanisms and API results
 are reported as before. Rows need p11scope to see the process start,
 or the provider load, after capture begins, may lag their calls, and
 tracking may not start at all; plain counts are unaffected and a named

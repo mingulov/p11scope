@@ -85,7 +85,7 @@ sudo p11scope inventory --system --duration 15s
 ```
 inventory system (2 passes, 428 callers, 6 provider files, 28 edges)
 coverage: partial - 4 gaps
-key operations: not reported (per-key tracking is off)
+key operations: not recorded; add --key-operations
 /snap/snapd-desktop-integration/391/gnome-platform/usr/lib/x86_64-linux-gnu/libp11-kit.so.0.4.5: mapped by 1 application (snapd-desktop-integration (from user-session-helper)); no use in the covered interval; mapped at least 6.04s before the watch started, earlier calls are not counted
 /usr/lib/x86_64-linux-gnu/libp11-kit.so.0.4.8 [dev 0:35 ino 38051]: mapped by 22 applications (NetworkManager (from NetworkManager.service), chronyd (from chronyd), chronyd (from dash), ...); no use in the covered interval; 22 of 22 mappings predate the watch, earlier calls are not counted
 /usr/lib/x86_64-linux-gnu/libp11-kit.so.0.4.8 [dev 7:6 ino 4521]: mapped by 2 applications (cups-proxyd (from dash), cupsd (from dash)); no use in the covered interval; 2 of 2 mappings predate the watch, earlier calls are not counted
@@ -111,7 +111,7 @@ sudo p11scope inventory --pid 2721165 --duration 15s
 ```
 inventory pid:2721165 (15 passes, 1 caller, 1 provider file, 1 edge)
 coverage: partial - 1 gap
-key operations: not reported (per-key tracking is off)
+key operations: not recorded; add --key-operations
 /usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so: mapped by 1 application (wload-loop); 30 entries observed
 limits: 1 caller, 1 provider file, 1 edge (0 refused); 68 functions watched of 32768 (0 refused). Full budget detail: -v or --json.
 gaps: 1

@@ -545,7 +545,7 @@ pub(super) fn unattributed_provider_line(
         ""
     };
     format!(
-        "Attribution: {} of {} mapped provider file{} {} no manifest ({}); counts are exact, \
+        "Attribution: {} of {} mapped provider file{} {} no manifest ({}); counts since probes attached are exact, \
          names are unconfirmed{remedy}.\n",
         unattested.len(),
         modules.len(),

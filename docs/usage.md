@@ -374,8 +374,8 @@ semantics, use the separate
 Terminal text is short by default: the main results (providers, callers,
 functions and mechanisms, key-operation rows), one coverage status line
 (`coverage: complete`, or `coverage: partial` with plain-word reasons —
-including `coverage: partial - counts complete; ...` when only names are
-unconfirmed), and a
+including `coverage: partial - counts complete since probes attached; ...`
+when only names are unconfirmed), and a
 `run with -v for details` hint. `-v` / `--verbose` shows the full detail —
 every gap and limitation with reasons, evidence, per-slot or per-table data,
 timing — plus the informational stderr notes. `--quiet` prints only the
@@ -1338,7 +1338,7 @@ Evidence: 136/136 probes attached · 68 slots · 0 aliased · 0 skipped · 0 in-
 
 A current capture's coverage line names why it is `PARTIAL`, grouped by the
 same classes `evidence.gap_classes` publishes, in plain words: for example
-`coverage: partial - counts complete; function names follow the standard PKCS#11 table
+`coverage: partial - counts complete since probes attached; function names follow the standard PKCS#11 table
 but their layout was not verified from scan (add --manifest to confirm positions for mechanism decoding)`
 for a clean scan-only capture of a provider with a non-standard table
 (`verdict_detail: "attribution_only"`: counts are exact, only the names are
@@ -1953,8 +1953,8 @@ Limits that matter in pods:
   short-lived caller, for example), the section is partial instead:
   the text shows the retained rows beside a one-line coverage note
   naming why live tracking is unavailable, like the JSON section.
-  Without the opt-in, or on a build without per-key tracking support, the line
-  reads `key operations: not reported (per-key tracking is off)`. With the
+  Without the opt-in the line reads
+  `key operations: not recorded; add --key-operations`. With the
   opt-in but a refused semantic subset (unverifiable scan tables, see
   above), it names the rerun instead: `key operations: the function
   table of <path> cannot be verified without --manifest; rerun with

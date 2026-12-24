@@ -693,14 +693,19 @@ fn key_ops_verbose_names_partly_read_templates() {
 }
 
 #[test]
-fn key_ops_line_journal_unavailable_names_tracking_off() {
+fn key_ops_line_not_requested_says_how_to_record() {
     let presentation =
         key_ops_presentation(ObjectObservations::unavailable(7, "journal_unavailable"));
     let snapshot = render_snapshot(&presentation);
     assert_eq!(
         key_ops_line(&snapshot),
-        "key operations: not reported (per-key tracking is off)",
-        "journal_unavailable names tracking off:\n{snapshot}"
+        "key operations: not recorded; add --key-operations",
+        "an option that was not given is named:\n{snapshot}"
+    );
+    let document = crate::inventory::render_json_from_presentation(&presentation);
+    assert_eq!(
+        document["object_observations"]["reason"],
+        "journal_unavailable"
     );
 }
 

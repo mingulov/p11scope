@@ -205,7 +205,7 @@ fn attribution_only_coverage_names_unconfirmed_standard_names() {
     );
     assert!(
         out.contains(
-            "coverage: partial - counts complete; function names follow the standard PKCS#11 table \
+            "coverage: partial - counts complete since probes attached; function names follow the standard PKCS#11 table \
              but their layout was not verified from scan (add --manifest to confirm positions for mechanism decoding)"
         ),
         "{out}"
@@ -218,7 +218,8 @@ fn attribution_only_coverage_names_unconfirmed_standard_names() {
         &ev,
         crate::cli::TextVerbosity::Verbose,
     );
-    assert!(out.contains("coverage: partial - counts complete"), "{out}");
+    assert!(out.contains("coverage: partial - counts complete since probes attached"),
+        "{out}");
     assert!(out.contains("semantic_unverified_slots"), "{out}");
     assert!(out.contains("68"), "{out}");
     // Beside a concrete gap the group keeps its label, reworded.
@@ -257,8 +258,8 @@ fn attribution_only_coverage_states_partial_with_counts_complete() {
             "{verbosity:?} states partial like JSON: {out}"
         );
         assert!(
-            out.contains("counts complete"),
-            "{verbosity:?} keeps counts complete: {out}"
+            out.contains("coverage: partial - counts complete since probes attached"),
+            "{verbosity:?} never claims calls before the probes: {out}"
         );
         assert!(
             !out.contains("coverage: counts complete"),

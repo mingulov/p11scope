@@ -132,7 +132,8 @@ fn event_log_rotation_refuses_a_planted_symlink_target() {
     std::fs::write(&victim, b"do not touch").unwrap();
     let rotated = dir.path().join("events.jsonl.1");
     std::os::unix::fs::symlink(&victim, &rotated).unwrap();
-    let error = rename_live_to_rotated(&live, &rotated).unwrap_err();
+    let directory = std::fs::File::open(dir.path()).unwrap();
+    let error = rename_live_to_rotated(&directory, &live, &rotated).unwrap_err();
     assert!(error.contains("refusing to replace"), "{error}");
     assert_eq!(std::fs::read(&victim).unwrap(), b"do not touch");
     assert!(

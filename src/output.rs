@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 mod atomic_file;
 mod handover;
+mod held_names;
 mod private_stream;
 mod recovered_dir;
 mod recovery_save;
@@ -25,6 +26,7 @@ use handover::{
     openat_profile, openat_stream, probe_handover, renameat, renameat_noreplace, unlinkat,
     unnamed_link_source,
 };
+pub(crate) use held_names::{name_exists_at, rename_at, rename_at_no_replace};
 use private_stream::StreamOrigin;
 pub use private_stream::{PrivateStream, create_private_stream};
 #[cfg(test)]

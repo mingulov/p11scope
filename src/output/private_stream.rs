@@ -51,6 +51,12 @@ impl PrivateStream {
         &self.final_path
     }
 
+    /// The directory the stream was opened in, to rename within it later
+    /// whatever has happened to its path since.
+    pub(crate) fn held_directory(&self) -> std::io::Result<std::fs::File> {
+        self.directory.try_clone()
+    }
+
     /// The capture has started: make the file private (0600) and empty, and
     /// hand it to the writer.
     pub fn begin(mut self) -> Result<std::fs::File, String> {

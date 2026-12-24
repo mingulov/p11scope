@@ -104,6 +104,8 @@ struct RetainedFile {
 pub(crate) struct EventWriter {
     path: PathBuf,
     sink: EventSink,
+    /// The directory the live file was opened in (a file sink).
+    directory: Option<File>,
     current_bytes: u64,
     events_in_file: u64,
     max_bytes: u64,

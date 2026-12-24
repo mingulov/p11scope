@@ -13,6 +13,7 @@ impl EventWriter {
         Self {
             path: PathBuf::from("anonymous-producer-control"),
             sink: EventSink::File(file),
+            directory: None,
             current_bytes: 0,
             events_in_file: 0,
             max_bytes: u64::MAX,
@@ -56,10 +57,11 @@ impl EventWriter {
         }
         let max_files = max_files.max(1);
         let rotation_seq = next_rotation_seq(path);
-        let file = open_event_live_file(path)?;
+        let (file, directory) = open_event_live_file(path)?;
         Ok(Self {
             path: path.to_path_buf(),
             sink: EventSink::File(file),
+            directory: Some(directory),
             current_bytes: 0,
             events_in_file: 0,
             max_bytes,
@@ -101,6 +103,7 @@ impl EventWriter {
             .map_err(|error| format!("opening inventory event stream on stdout failed: {error}"))?;
         Ok(Self {
             path: PathBuf::from("-"),
+            directory: None,
             sink: EventSink::Stdout(StdoutEventSink::new(inner, budget)),
             current_bytes: 0,
             events_in_file: 0,
@@ -428,7 +431,10 @@ impl EventWriter {
         let seq = self.rotation_seq;
         self.rotation_seq = self.rotation_seq.saturating_add(1);
         let rotated_name = rotated_path(&self.path, seq);
-        rename_live_to_rotated(&self.path, &rotated_name)?;
+        let Some(directory) = &self.directory else {
+            return Err("internal error: rotation without a held directory".into());
+        };
+        rename_live_to_rotated(directory, &self.path, &rotated_name)?;
         self.retained.push_back(RetainedFile {
             seq,
             events: self.events_in_file,
@@ -439,12 +445,14 @@ impl EventWriter {
         self.live_covered_events = 0;
         self.live_covered_bytes = 0;
         self.rotations = self.rotations.saturating_add(1);
-        *file = open_event_live_file(&self.path).map_err(|error| {
+        let (reopened, directory) = open_event_live_file(&self.path).map_err(|error| {
             format!(
                 "opening rotated event stream {} failed: {error}",
                 self.path.display()
             )
         })?;
+        *file = reopened;
+        self.directory = Some(directory);
         self.current_bytes = 0;
         self.events_in_file = 0;
         // The rotation marker is the new file's first line: the

@@ -52,11 +52,16 @@ pub(super) fn next_rotation_seq(live: &Path) -> u64 {
 
 /// Open (or truncate) the live event file with the `-o` hardening. See
 /// [`EventWriter::create`] for the policy and its one documented
-/// difference (immediate truncate).
-pub(super) fn open_event_live_file(path: &Path) -> Result<File, String> {
+/// difference (immediate truncate). The second file is the directory it was
+/// opened in, which rotation renames within.
+pub(super) fn open_event_live_file(path: &Path) -> Result<(File, File), String> {
     let stream =
         crate::output::create_private_stream(path).map_err(|error| open_failed(path, error))?;
-    stream.begin().map_err(|error| open_failed(path, error))
+    let directory = stream
+        .held_directory()
+        .map_err(|error| open_failed(path, error.to_string()))?;
+    let file = stream.begin().map_err(|error| open_failed(path, error))?;
+    Ok((file, directory))
 }
 
 /// The refusal for a failed event-stream open. When the name holds a
@@ -100,29 +105,37 @@ pub(super) fn existing_target_kind(path: &Path) -> Option<&'static str> {
 }
 
 /// Rename the live file to its rotated name without following or
-/// clobbering a planted entry. The sequence is fresh
-/// ([`next_rotation_seq`] skips prior files), so anything at the target
-/// is a race or an attack: refuse it. The rename itself uses
-/// `RENAME_NOREPLACE` so a name that appears between the check and the
-/// rename is not replaced either.
-pub(super) fn rename_live_to_rotated(live: &Path, rotated: &Path) -> Result<(), String> {
-    match std::fs::symlink_metadata(rotated) {
-        Ok(_) => {
-            return Err(format!(
-                "rotating event stream {} to {} failed: target exists; refusing to replace it",
-                live.display(),
-                rotated.display()
-            ));
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => {
-            return Err(format!(
-                "checking rotation target {} failed: {error}",
-                rotated.display()
-            ));
-        }
-    }
-    match rename_noreplace(live, rotated) {
+/// clobbering a planted entry, inside the directory the live file was
+/// opened in. The sequence is fresh ([`next_rotation_seq`] skips prior
+/// files), so anything at the target is a race or an attack: refuse it. The
+/// rename itself uses `RENAME_NOREPLACE` so a name that appears between the
+/// check and the rename is not replaced either.
+pub(super) fn rename_live_to_rotated(
+    directory: &File,
+    live: &Path,
+    rotated: &Path,
+) -> Result<(), String> {
+    let refuse_existing = || match crate::output::name_exists_at(directory, rotated) {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(format!(
+            "rotating event stream {} to {} failed: target exists; refusing to replace it",
+            live.display(),
+            rotated.display()
+        )),
+        Err(error) => Err(format!(
+            "checking rotation target {} failed: {error}",
+            rotated.display()
+        )),
+    };
+    let failed = |error: std::io::Error| {
+        format!(
+            "rotating event stream {} to {} failed: {error}",
+            live.display(),
+            rotated.display()
+        )
+    };
+    refuse_existing()?;
+    match crate::output::rename_at_no_replace(directory, live, rotated) {
         Ok(()) => Ok(()),
         Err(error) if error.raw_os_error() == Some(libc::EEXIST) => Err(format!(
             "rotating event stream {} to {} failed: target appeared during rotation; refusing to replace it",
@@ -133,61 +146,10 @@ pub(super) fn rename_live_to_rotated(live: &Path, rotated: &Path) -> Result<(), 
             // Filesystem without RENAME_NOREPLACE: re-check, then plain
             // rename. The remaining check-then-rename window needs write
             // access to a parent the live-file open already trusted.
-            match std::fs::symlink_metadata(rotated) {
-                Ok(_) => Err(format!(
-                    "rotating event stream {} to {} failed: target exists; refusing to replace it",
-                    live.display(),
-                    rotated.display()
-                )),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    std::fs::rename(live, rotated).map_err(|error| {
-                        format!(
-                            "rotating event stream {} to {} failed: {error}",
-                            live.display(),
-                            rotated.display()
-                        )
-                    })
-                }
-                Err(error) => Err(format!(
-                    "checking rotation target {} failed: {error}",
-                    rotated.display()
-                )),
-            }
+            refuse_existing()?;
+            crate::output::rename_at(directory, live, rotated).map_err(failed)
         }
-        Err(error) => Err(format!(
-            "rotating event stream {} to {} failed: {error}",
-            live.display(),
-            rotated.display()
-        )),
-    }
-}
-
-/// `renameat2(..., RENAME_NOREPLACE)` on paths, so a libc without the
-/// wrapper still links. EEXIST when the new name exists; EINVAL when the
-/// filesystem does not support the flag.
-pub(super) fn rename_noreplace(old: &Path, new: &Path) -> std::io::Result<()> {
-    use std::os::unix::ffi::OsStrExt as _;
-    let old = std::ffi::CString::new(old.as_os_str().as_bytes()).map_err(|_| {
-        std::io::Error::new(std::io::ErrorKind::InvalidInput, "path contains a NUL byte")
-    })?;
-    let new = std::ffi::CString::new(new.as_os_str().as_bytes()).map_err(|_| {
-        std::io::Error::new(std::io::ErrorKind::InvalidInput, "path contains a NUL byte")
-    })?;
-    // SAFETY: both names are NUL-terminated C strings that outlive the call.
-    let result = unsafe {
-        libc::syscall(
-            libc::SYS_renameat2,
-            libc::AT_FDCWD,
-            old.as_ptr(),
-            libc::AT_FDCWD,
-            new.as_ptr(),
-            libc::RENAME_NOREPLACE,
-        )
-    };
-    if result == -1 {
-        Err(std::io::Error::last_os_error())
-    } else {
-        Ok(())
+        Err(error) => Err(failed(error)),
     }
 }
 

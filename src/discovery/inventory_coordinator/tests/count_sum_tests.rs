@@ -15,6 +15,8 @@ enum Step {
     Row(u64),
     /// The same, read like a later count: nothing is published with it.
     RowOnly(u64),
+    /// A second provider with the same place comes and is mapped too.
+    Shared,
     /// A later count of the same row.
     Count(u64),
     /// The process stays without news until its refused pair is put away.
@@ -50,6 +52,30 @@ fn told(groups: &[&[Step]]) -> (u64, u64) {
                     row.entry_count = count;
                     native.read(vec![row]);
                     native.drain();
+                }
+                Step::Shared => {
+                    use crate::discovery::inventory_attach_set::tests as fx;
+                    let b = fx::provider(&native.scene._dir, "b.so", "provider-b");
+                    let a = native.scene.path.clone();
+                    native.scene.pins = fx::pass_pins(&[(&a, "sha-a"), (&b, "sha-b")]);
+                    let policy = crate::plan::AdmissionPolicy::Inventory(
+                        native.scene.coordinator.attach_set.budget(),
+                    );
+                    let absorbed = native.scene.coordinator.attach_set.absorb(
+                        &fx::lower_named(
+                            std::slice::from_ref(&fx::module_with_targets(
+                                &native.scene.pins,
+                                &b,
+                                &[(&a, 0x1000)],
+                            )),
+                            &native.scene.pins,
+                            policy,
+                        ),
+                        &native.scene.pins,
+                    );
+                    native.scene.verdicts.extend(absorbed.verdicts);
+                    let at = native.stamps.tick();
+                    native.scene.project_paths(8, &[&a, &b], at);
                 }
                 Step::Count(count) => {
                     native.counts_read(Vec::new(), vec![(42, 1, 0, count)]);
@@ -154,6 +180,103 @@ fn calls_refused_together_are_named_once() {
         ),
         // Two equal gaps are one with a repeat.
         (&[&[Row(5)], &[Row(10)], &[Row(15)]], 15),
+    ];
+    for (groups, kernel) in cases {
+        let (rows, gaps) = told(groups);
+        assert_eq!(
+            rows + gaps,
+            kernel,
+            "{groups:?}: {rows} in rows, {gaps} in gaps"
+        );
+    }
+}
+
+/// The scan may find the provider, or a second provider with the same place,
+/// between two readings that wait for one publication: one of them goes into a
+/// row and the other is refused.
+#[test]
+fn calls_placed_and_refused_together_are_told_once() {
+    use Step::*;
+    let cases: [(&[&[Step]], u64); 13] = [
+        (&[&[RowOnly(3), Count(10), Mapped, Count(25)]], 25),
+        (
+            &[&[RowOnly(3), Count(10), Mapped, Count(25)], &[Count(40)]],
+            40,
+        ),
+        (
+            &[
+                &[RowOnly(3), Count(10), Mapped, Count(25)],
+                &[RowOnly(30), Count(40)],
+            ],
+            40,
+        ),
+        (
+            &[
+                &[RowOnly(3), Count(10), Count(12), Mapped, Count(25)],
+                &[Count(40)],
+            ],
+            40,
+        ),
+        (
+            &[
+                &[Row(3)],
+                &[RowOnly(3), Count(10), Mapped, Count(25)],
+                &[Count(40)],
+            ],
+            40,
+        ),
+        (&[&[RowOnly(3), Count(10), Mapped], &[Count(40)]], 40),
+        (
+            &[&[Mapped], &[RowOnly(3), Count(10), Shared, Count(25)]],
+            25,
+        ),
+        (
+            &[
+                &[Mapped],
+                &[RowOnly(3), Count(10), Shared, Count(25)],
+                &[Count(40)],
+            ],
+            40,
+        ),
+        (
+            &[
+                &[Mapped],
+                &[RowOnly(3), Count(10), Shared, RowOnly(12), Count(25)],
+            ],
+            25,
+        ),
+        (
+            &[
+                &[Mapped],
+                &[RowOnly(3), Count(10), Count(12), Shared, Count(25)],
+                &[Count(40)],
+            ],
+            40,
+        ),
+        (
+            &[
+                &[Mapped],
+                &[RowOnly(3), Count(10)],
+                &[Count(12), Shared, Count(25)],
+                &[Count(40)],
+            ],
+            40,
+        ),
+        (
+            &[
+                &[RowOnly(3), Count(10), Mapped, Count(12), Shared, Count(25)],
+                &[Count(40)],
+            ],
+            40,
+        ),
+        (
+            &[
+                &[Mapped, Shared],
+                &[RowOnly(3), Count(10), Count(25)],
+                &[Count(40)],
+            ],
+            40,
+        ),
     ];
     for (groups, kernel) in cases {
         let (rows, gaps) = told(groups);

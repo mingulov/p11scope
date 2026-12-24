@@ -488,6 +488,8 @@ struct ScriptedLane {
     /// After this many reads, the next `.1` discovery quanta stop at their
     /// record bound (the ring still holds records).
     undrained_after_reads: Option<(usize, usize)>,
+    /// Before this many reads no discovery quantum empties the ring.
+    undrained_until_reads: usize,
     /// The start of the last complete lifecycle drain (the facade's
     /// `lifecycle_proven_ns`).
     drained_ns: u64,
@@ -611,6 +613,7 @@ impl ScriptedLane {
             gappy_refresh_reads: HashSet::new(),
             read_delay: Duration::ZERO,
             undrained_after_reads: None,
+            undrained_until_reads: 0,
             drained_ns: 0,
             serviced: None,
             service_stamps: Rc::default(),

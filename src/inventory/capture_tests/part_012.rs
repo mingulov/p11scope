@@ -455,3 +455,71 @@ fn startup_drain_extends_nothing_after_the_duration_deadline_passes() {
         "the backlog stays queued past the deadline"
     );
 }
+
+/// On a busy host the ring may not run empty for more than a pass. Then a tick
+/// between two passes decides whose row it is, before a scan has seen the
+/// provider in that process: two readings of the same calls wait for the next
+/// publication, and the mapping comes between them. Rows and gaps still add up
+/// to the kernel's count.
+#[test]
+fn a_row_decided_by_a_tick_before_its_mapping_is_told_once() {
+    use crate::discovery::caller_registry::REFUSED_COUNT_SUBJECTS;
+    let log = Log::default();
+    let mut scene = Scene::new(&log);
+    scene.source.spawn(8, 800);
+    scene.joiner = Some((8, 800, 1));
+    scene.joiner_maps_from = 3;
+    let mut lane = ScriptedLane::new(&log);
+    lane.cookies.insert((8, 800), 43);
+    lane.undrained_until_reads = 2;
+    lane.reads.push_back(vec![RowSpec {
+        endpoint: 0,
+        tgid: 8,
+        ticket: 43,
+    }]);
+    lane.refreshes.extend([3, 10, 25, 40].map(|count| {
+        vec![CountSpec {
+            endpoint: 0,
+            ticket: 43,
+            exec: 1,
+            count,
+        }]
+    }));
+    let mut lane = NativeLane::start(lane, &mut scene, windows(), None)
+        .map_err(|(_, reason)| reason)
+        .unwrap();
+    let mut decided_by_the_tick = 0;
+    for pass in 1..=4 {
+        scene.scans += 1;
+        let catalog = CollectedPass::Legacy(Ok(Box::new(scene.catalog())));
+        let report = scene.apply(catalog, lane.identity(), now_ns()).unwrap();
+        lane.after_pass(&mut scene);
+        scene.commit(report.engine_changed).unwrap();
+        let before = scene.decided;
+        lane.tick(&mut scene);
+        if pass == 2 {
+            decided_by_the_tick = scene.decided - before;
+        }
+    }
+    assert!(decided_by_the_tick > 0, "the tick decided the row");
+    // The end of a capture names the later calls of a refused pair.
+    scene.coordinator.disclose_settled_aggregates_for_final();
+    scene.commit(false).unwrap();
+    let caller = scene.caller(8);
+    let registry = scene.coordinator.registry();
+    let rows: u64 = registry
+        .edges()
+        .filter(|edge| edge.caller == caller)
+        .map(|edge| edge.entry_count)
+        .sum();
+    let gaps: u64 = registry
+        .gaps()
+        .iter()
+        .zip(registry.gap_repeats())
+        .filter(|(gap, _)| {
+            gap.caller == Some(caller) && REFUSED_COUNT_SUBJECTS.contains(&gap.subject.as_str())
+        })
+        .map(|(gap, repeats)| gap.units.expect("a refused count has its number") * repeats)
+        .sum();
+    assert_eq!(rows + gaps, 40, "{rows} in rows, {gaps} in gaps");
+}

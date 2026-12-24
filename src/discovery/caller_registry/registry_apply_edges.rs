@@ -12,9 +12,11 @@ owned_state! {
         /// Pending-count placements the last publication decided, in apply
         /// order (P3): drained by the coordinator after each publish.
         pending_count_decisions: Vec<PendingCountDecision>,
-        /// Waiting counts whose calls a later waiting count has too: when
-        /// both are refused, only the later one names them.
-        contained_counts: std::collections::HashSet<u64>,
+        /// Waiting counts whose calls a later waiting count has too, with that
+        /// later one: when both are refused, only the later one names them.
+        contained_counts: std::collections::HashMap<u64, u64>,
+        /// Calls of a waiting count that an earlier one already put in a row.
+        placed_before: std::collections::HashMap<u64, u64>,
     }
 }
 
@@ -23,7 +25,8 @@ impl WitnessCounts {
         Self {
             witness_placement: WitnessPlacement::default(),
             pending_count_decisions: Vec::new(),
-            contained_counts: std::collections::HashSet::new(),
+            contained_counts: std::collections::HashMap::new(),
+            placed_before: std::collections::HashMap::new(),
         }
     }
 
@@ -37,8 +40,8 @@ impl WitnessCounts {
     }
 
     /// A later waiting count has all calls of this one.
-    pub(crate) fn note_contained(&mut self, pending_id: u64) {
-        self.contained_counts.insert(pending_id);
+    pub(crate) fn note_contained(&mut self, pending_id: u64, later: u64) {
+        self.contained_counts.insert(pending_id, later);
     }
 
     /// The last publication's count placements, in apply order.
@@ -259,11 +262,24 @@ impl CallerRegistry {
                 reason: PendingRejection::Ambiguous,
             },
         };
-        let contained = self.witness.contained_counts.remove(&pending_id);
-        if let PendingCountOutcome::Rejected { reason } = &outcome
-            && !contained
+        let mut in_row = self.witness.placed_before.remove(&pending_id).unwrap_or(0);
+        if matches!(outcome, PendingCountOutcome::Placed { .. }) {
+            in_row = in_row.max(count);
+        }
+        if let Some(later) = self.witness.contained_counts.remove(&pending_id) {
+            if in_row > 0 {
+                self.witness.placed_before.insert(later, in_row);
+            }
+        } else if let PendingCountOutcome::Rejected { reason } = &outcome
+            && count > in_row
         {
-            self.disclose_refused_count((caller, pid), modules, count, base > 0, *reason);
+            self.disclose_refused_count(
+                (caller, pid),
+                modules,
+                count - in_row,
+                base + in_row > 0,
+                *reason,
+            );
         }
         self.witness
             .pending_count_decisions

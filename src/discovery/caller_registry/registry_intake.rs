@@ -435,8 +435,8 @@ impl CallerRegistry {
 
     /// The waiting count `pending_id` was read again: a later waiting count
     /// starts at the same calls and has all of its calls too.
-    pub(crate) fn note_contained_count(&mut self, pending_id: u64) {
-        self.witness.note_contained(pending_id);
+    pub(crate) fn note_contained_count(&mut self, pending_id: u64, later: u64) {
+        self.witness.note_contained(pending_id, later);
     }
 
     /// Drains the last publication's pending-count placements, in apply

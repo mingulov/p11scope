@@ -162,6 +162,9 @@ impl CaptureLane<Pin> for ScriptedLane {
             *left -= 1;
             batch.record_bound_reached = true;
         }
+        if self.read_stamps.len() < self.undrained_until_reads {
+            batch.record_bound_reached = true;
+        }
         if batch.drained() {
             self.drained_ns = batch.started_ns;
         }
@@ -369,6 +372,9 @@ struct Scene {
     /// A second caller (pid, start) that maps the provider from this scan
     /// (1-based) on.
     joiner: Option<(u32, u64, usize)>,
+    /// The scans before this one (1-based) do not see the provider in the
+    /// joiner; only the first one looks at it.
+    joiner_maps_from: usize,
     /// The joiner's observation carries decoded provider tables (the
     /// stop-discard fixture): the dropped catalog then holds a provider
     /// newcomer.
@@ -418,6 +424,8 @@ struct Scene {
     poll_acquisitions: Vec<Option<NativeDomainId>>,
     /// Acquisition domains the loop forwarded to ticks, in order.
     tick_acquisitions: Vec<Option<NativeDomainId>>,
+    /// Rows whose process the staged batches decided.
+    decided: usize,
 }
 
 impl Scene {
@@ -444,6 +452,7 @@ impl Scene {
             display_ticks: false,
             native_service_ticks: false,
             joiner: None,
+            joiner_maps_from: 0,
             joiner_tables: false,
             joiner_maps_matched: false,
             joiner_interfaces: false,
@@ -461,6 +470,7 @@ impl Scene {
             staged_info_evidence: Vec::new(),
             poll_acquisitions: Vec::new(),
             tick_acquisitions: Vec::new(),
+            decided: 0,
         }
     }
 
@@ -510,6 +520,7 @@ impl Scene {
             crate::plan::AdmissionPolicy::Inventory(self.coordinator.attach_set().budget());
         let plan = fx::lower_named(std::slice::from_ref(&module), &pins, policy);
         let path = self.path.to_str().unwrap().to_string();
+        let unmapped = self.scans < self.joiner_maps_from;
         let mut members = vec![(PID, START)];
         if let Some((pid, start, from)) = self.joiner
             && self.scans >= from
@@ -539,6 +550,7 @@ impl Scene {
             mappings: Vec::new(),
             observations: members
                 .iter()
+                .filter(|(pid, _)| !(unmapped && self.joiner.is_some_and(|joiner| joiner.0 == *pid)))
                 .map(|(pid, _)| {
                     let is_joiner = self.joiner.is_some_and(|joiner| joiner.0 == *pid);
                     let is_straggler = self.straggler.is_some_and(|straggler| straggler.0 == *pid);
@@ -610,7 +622,10 @@ impl Scene {
                         } else if is_straggler && let Some(forced) = self.straggler_status.as_ref()
                         {
                             forced.clone()
-                        } else if (is_straggler && self.scans < 2) || is_leaver {
+                        } else if (is_straggler && self.scans < 2)
+                            || is_leaver
+                            || (is_joiner && unmapped && self.scans > 1)
+                        {
                             crate::inspect_system::MemberStatus::NotSelected { loss: None }
                         } else {
                             crate::inspect_system::MemberStatus::Scanned
@@ -618,7 +633,11 @@ impl Scene {
                         work_disposition:
                             crate::inspect_system::MemberWorkDisposition::NoBudgetStop,
                         own_work: 0,
-                        objects: vec![0],
+                        objects: if is_joiner && unmapped {
+                            Vec::new()
+                        } else {
+                            vec![0]
+                        },
                         generation: Some(crate::inspect_system::MemberGeneration {
                             start_time: Some(*start),
                             exe: Some(ExeIdentity {
@@ -761,7 +780,9 @@ impl LaneHost<Pin> for Scene {
             self.staged_info_records.push(info.records.len());
             self.staged_info_evidence.push(info.evidence_delta);
         }
-        self.coordinator.stage_native(batch, identity, now_ns)
+        let receipt = self.coordinator.stage_native(batch, identity, now_ns);
+        self.decided += receipt.decided;
+        receipt
     }
 
     fn end_capture_coverage(&mut self, at_ns: u64) {

@@ -16,6 +16,9 @@ owned_state! {
         next_pending_id: u64,
         /// For each pair its last waiting count, and the count it starts after.
         last_pending: HashMap<PairKey, (u64, u64)>,
+        /// Waiting counts whose calls a later waiting count has too: the
+        /// refusal of such a count does not touch the pair.
+        contained: HashSet<u64>,
     }
 }
 
@@ -26,6 +29,7 @@ impl CountPlacement {
             placement_generations: HashMap::new(),
             next_pending_id: 0,
             last_pending: HashMap::new(),
+            contained: HashSet::new(),
         }
     }
 
@@ -287,7 +291,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             self.placement.last_pending.insert(key, (pending_id, base))
             && earlier_base == base
         {
-            self.registry.note_contained_count(earlier);
+            self.registry.note_contained_count(earlier, pending_id);
+            self.placement.contained.insert(earlier);
         }
         self.placement.pending_ids.insert(
             pending_id,
@@ -339,6 +344,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 .is_some_and(|(last, _)| *last == decision.pending_id)
             {
                 self.placement.last_pending.remove(&key);
+            }
+            // The last waiting count of the same calls decides.
+            if self.placement.contained.remove(&decision.pending_id)
+                && matches!(decision.outcome, PendingCountOutcome::Rejected { .. })
+            {
+                self.diagnostic_pending_result(decision.pending_id, &pending, None);
+                continue;
             }
             // Also when this decision is stale below: its gap is written.
             if matches!(decision.outcome, PendingCountOutcome::Rejected { .. }) {

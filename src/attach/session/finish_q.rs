@@ -231,7 +231,7 @@ impl Session {
                 gate: &self.stop_gate,
                 producers: &producers,
                 discovery: &self.discovery_domain,
-                detach: &self.producer_detach,
+                detach: self.detach.job(),
             };
             validate_collected_finish_q_owner(&owner, expected, grant)?;
             if !owner.gate.quiescent() {
@@ -253,7 +253,7 @@ impl Session {
                 gate: &self.stop_gate,
                 producers: &producers,
                 discovery: &self.discovery_domain,
-                detach: &self.producer_detach,
+                detach: self.detach.job(),
             },
             expected,
             grant,
@@ -270,7 +270,7 @@ impl Session {
     /// of completed drain, clean prefix, process death or detach permission.
     #[allow(dead_code)] // Pending-at-Q forwarding remains inactive in the ordinary driver.
     pub(crate) fn matches_collected_finish_q(&self, q: &CollectedFinishQ) -> bool {
-        matches!(self.producer_detach, OwnedProducerDetach::NotStarted)
+        !self.detach.job().started()
             && self.stop_gate.quiescent()
             && self
                 .drain_producers()

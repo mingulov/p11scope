@@ -278,8 +278,8 @@ fn collected_cell_endpoint_links(session: &super::Session, slot: u32) -> usize {
 
 fn collected_cell_released(session: &super::Session) -> usize {
     session
-        .cleanup_worker
-        .as_ref()
+        .detach
+        .worker()
         .expect("the prestarted worker stays until terminal detach")
         .progress()
         .released

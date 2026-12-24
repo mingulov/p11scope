@@ -59,7 +59,7 @@ impl Session {
                     .try_into()?;
             }
         }
-        let Some(worker) = self.cleanup_worker.as_ref() else {
+        let Some(worker) = self.detach.worker() else {
             return Ok(None);
         };
         let counter_keepalive = self
@@ -84,7 +84,7 @@ impl Session {
     }
 
     pub(crate) fn poll_global_retirement(&mut self, ticket: &RetirementTicket) -> RetirementPoll {
-        let Some(worker) = &self.cleanup_worker else {
+        let Some(worker) = self.detach.worker() else {
             return RetirementPoll::Refused;
         };
         self.book.poll_global_retirement(ticket, worker)
@@ -95,9 +95,7 @@ impl Session {
     /// join or a poll).
     #[cfg(test)]
     pub(crate) fn cleanup_worker_running_for_test(&self) -> bool {
-        self.cleanup_worker
-            .as_ref()
-            .is_some_and(|worker| worker.running())
+        self.detach.worker().is_some_and(|worker| worker.running())
     }
 
     /// Bounded collected retirement on this original stopped Session. STOP
@@ -134,15 +132,15 @@ impl Session {
             .get()
             .context("collected retirement needs retained DISCOVERY")?;
         let worker = self
-            .cleanup_worker
-            .as_ref()
+            .detach
+            .worker()
             .context("collected retirement needs its prestarted worker")?;
         self.book.prepare_collected(
             CollectedFinishQOwner {
                 gate: &self.stop_gate,
                 producers: &producers,
                 discovery: &self.discovery_domain,
-                detach: &self.producer_detach,
+                detach: self.detach.job(),
             },
             q,
             self.setup.uprobe_scope(),
@@ -180,8 +178,8 @@ impl Session {
             .get()
             .context("collected retirement needs retained DISCOVERY")?;
         let worker = self
-            .cleanup_worker
-            .as_ref()
+            .detach
+            .worker()
             .context("collected retirement needs its prestarted worker")?;
         let keepalive = self
             .counter_banks
@@ -193,7 +191,7 @@ impl Session {
                 gate: &self.stop_gate,
                 producers: &producers,
                 discovery: &self.discovery_domain,
-                detach: &self.producer_detach,
+                detach: self.detach.job(),
             },
             q,
             self.setup.uprobe_scope(),
@@ -234,15 +232,15 @@ impl Session {
             .get()
             .context("collected retirement needs retained DISCOVERY")?;
         let worker = self
-            .cleanup_worker
-            .as_ref()
+            .detach
+            .worker()
             .context("collected retirement needs its prestarted worker")?;
         self.book.poll_collected(
             CollectedFinishQOwner {
                 gate: &self.stop_gate,
                 producers: &producers,
                 discovery: &self.discovery_domain,
-                detach: &self.producer_detach,
+                detach: self.detach.job(),
             },
             q,
             ticket,
@@ -267,8 +265,8 @@ impl Session {
             return Ok(RetirementProgress::yielded());
         }
         let worker = self
-            .cleanup_worker
-            .as_ref()
+            .detach
+            .worker()
             .context("collected cancellation needs its original worker")?;
         self.book.cancel_collected(input, ticket, worker, work)
     }

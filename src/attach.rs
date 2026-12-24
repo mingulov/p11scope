@@ -145,20 +145,20 @@ mod attach_failures;
 mod attach_times;
 mod count_only;
 mod deferred_slots;
-mod detach_record;
 mod discovery_cursor;
 mod events_cursor;
 mod pid_owner;
+mod teardown;
 use attach_failures::AttachFailures;
 use attach_times::AttachTimes;
 use count_only::CountOnly;
 use deferred_slots::DeferredSlots;
-use detach_record::DetachRecord;
 use discovery_cursor::DiscoveryCursor;
 use events_cursor::EventsCursor;
 use link_book::{LinkBook, MayComeIn, MayHandOver, MayLeave};
 use pid_owner::PidOwner;
 use setup_facts::SetupFacts;
+use teardown::Teardown;
 mod clock;
 mod link_book;
 mod links;
@@ -515,7 +515,6 @@ pub struct Session {
     discovery: DiscoveryCursor,
     root_seed: Option<RootSeed>,
     attach: AttachFailures,
-    detach: DetachRecord,
     attached_at: AttachTimes,
     dynamic_attach_evidence: DynamicAttachEvidence,
     setup: SetupFacts,
@@ -528,18 +527,7 @@ pub struct Session {
     /// Task 3 Stage A continuity witness: hook links, watched files and the
     /// refusal reason when instance routing is unavailable.
     instance: InstanceTracking,
-    /// Background link cleanup, pre-started during preparation so the
-    /// worker thread exists before any submit. `None` once a detach has
-    /// driven it to completion; a fresh worker is created if links ever
-    /// need closing afterwards.
-    cleanup_worker: Option<CleanupWorker>,
-    /// Terminal transfer and settlement belong to this exact Session. An
-    /// interrupted/failed drive can never infer success from empty links.
-    producer_detach: OwnedProducerDetach,
-    /// Sticky native-completion mint refusal: set once a mint attempt
-    /// fails after its terminal poll consumed records, after which the
-    /// Session can never mint (see [`NativeCompletionMint`]).
-    native_completion_mint: NativeCompletionMint,
+    detach: Teardown,
     /// H7 slice D: receipt-bound object rows for 608-byte decode, frozen
     /// by `Session::start_attested` only. `None` everywhere else keeps
     /// those lanes 368-byte-only.

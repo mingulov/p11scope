@@ -502,7 +502,6 @@ impl Session {
                 discovery: DiscoveryCursor::new(),
                 root_seed,
                 attach: AttachFailures::default(),
-                detach: DetachRecord::default(),
                 attached_at: AttachTimes::default(),
                 dynamic_attach_evidence: DynamicAttachEvidence::default(),
                 setup: SetupFacts::new(
@@ -524,9 +523,7 @@ impl Session {
                 pid_lifecycle,
                 book: LinkBook::new(),
                 instance: InstanceTracking::default(),
-                cleanup_worker: Some(CleanupWorker::pre_start()),
-                producer_detach: OwnedProducerDetach::NotStarted,
-                native_completion_mint: NativeCompletionMint::default(),
+                detach: Teardown::new(CleanupWorker::pre_start()),
                 object_decode: None,
                 #[cfg(feature = "h6-reexec-diagnostic")]
                 reexec_diagnostic: None,

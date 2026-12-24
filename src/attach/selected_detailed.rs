@@ -874,8 +874,8 @@ fn start_selected_attempt(
     native.parent = Some(parent.clone());
     let attached = (|| -> Result<()> {
         session
-            .cleanup_worker
-            .as_ref()
+            .detach
+            .worker()
             .context("selected cleanup worker absent")?
             .live_admission()
             .map_err(anyhow::Error::msg)?;

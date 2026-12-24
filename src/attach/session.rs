@@ -147,9 +147,7 @@ impl Session {
 
     pub(crate) fn mutation_stopped(&self) -> bool {
         self.stop_gate.stop_requested()
-            || self.producer_detach.started()
-            || self.detach.producers_detached()
-            || is_quarantine_stopped(self.detach.quarantine())
+            || self.detach.stops_mutation()
             || self.pid_owner.terminal()
             || self
                 .pid_lifecycle
@@ -317,7 +315,7 @@ impl Session {
             self.setup.backend(),
             self.setup.dynamic_multi(),
             owned,
-            self.cleanup_worker.as_ref(),
+            self.detach.worker(),
             &mut self.return_probe_admission,
         )
     }

@@ -34,7 +34,7 @@ impl Drop for Session {
             .as_ref()
             .map(|banks| Arc::clone(&banks.keepalive));
         let ebpf = &mut self.ebpf;
-        let hand_over = self.book.abandon(self.cleanup_worker.as_ref(), |original| {
+        let hand_over = self.book.abandon(self.detach.worker(), |original| {
             take_collected_owned_link(ebpf, original)
                 .map(|owned| vec![counter_banks::retain_link(owned, keepalive.as_ref())])
         });
@@ -61,7 +61,7 @@ impl Drop for Session {
                 }));
             }
         }
-        if let Some(worker) = self.cleanup_worker.take() {
+        if let Some(worker) = self.detach.take_worker() {
             worker.submit(owned, leases, DetachOrder);
             drop(worker);
         } else if !owned.is_empty() {
@@ -79,14 +79,9 @@ impl Session {
     /// Prior live submissions stay in the same worker and cumulative receipt.
     pub(crate) fn begin_owned_producer_detach(&mut self) -> Result<()> {
         let hand_over = self.book.may_hand_over()?;
-        match self.producer_detach {
-            OwnedProducerDetach::Pending { .. } | OwnedProducerDetach::Complete => return Ok(()),
-            OwnedProducerDetach::Unproved => bail!("producer detach ownership remains unproven"),
-            OwnedProducerDetach::NotStarted => {}
+        if !self.detach.begin()? {
+            return Ok(());
         }
-        // Mark terminal before any fallible transfer, so missing/partial
-        // ownership never reopens attachment or mints an empty success later.
-        self.producer_detach = OwnedProducerDetach::Unproved;
         if let Some(selected) = &self.native_selection {
             self.stop_gate.request_stop();
             self.image_coverage.fail();
@@ -101,7 +96,10 @@ impl Session {
         // No owner proof may survive retirement of the continuity hooks.
         self.image_coverage.fail();
         let started = crate::clock::now();
-        let worker = self.take_cleanup_worker()?;
+        let worker = self
+            .detach
+            .take_worker()
+            .context("the prestarted cleanup worker has already been consumed")?;
         let had_work = !self.book.links().is_empty()
             || self.instance.hook_link_count() != 0
             || worker.has_submissions();
@@ -113,12 +111,7 @@ impl Session {
         for failure in failures {
             self.record_global_detach_failure(failure);
         }
-        self.producer_detach = OwnedProducerDetach::Pending {
-            worker,
-            started,
-            had_work,
-            progress: cleanup_worker::DetachPollPrinter::new(),
-        };
+        self.detach.submitted(worker, started, had_work);
         Ok(())
     }
 
@@ -182,9 +175,7 @@ impl Session {
         out: &mut dyn std::io::Write,
     ) -> Result<()> {
         let failures = self.detach.failures().len();
-        let outcome = self
-            .detach
-            .drive(&mut self.producer_detach, second_signal, out);
+        let outcome = self.detach.drive(second_signal, out);
         self.quarantine_worker_failures(failures);
         outcome
     }
@@ -197,7 +188,7 @@ impl Session {
         out: &mut dyn std::io::Write,
     ) -> Result<ProducerDetachProgress> {
         let failures = self.detach.failures().len();
-        let outcome = self.detach.poll(&mut self.producer_detach, out);
+        let outcome = self.detach.poll(out);
         self.quarantine_worker_failures(failures);
         outcome
     }
@@ -239,8 +230,8 @@ impl Session {
     /// prefix a retry can never see again, so the refused Session can
     /// never mint afterwards. No partial completion exists.
     pub(crate) fn mint_native_completion(&mut self) -> Result<SessionNativeCompletion> {
-        self.native_completion_mint.admit()?;
-        let detach_complete = matches!(self.producer_detach, OwnedProducerDetach::Complete);
+        self.detach.admit_mint()?;
+        let detach_complete = matches!(self.detach.job(), OwnedProducerDetach::Complete);
         let quiescent = self.stop_gate.quiescent();
         // Fail fast before the terminal poll consumes anything: a refused
         // mint must leave the backlog whole, or a retry could mint over
@@ -273,9 +264,9 @@ impl Session {
         // the by-name diagnostic survives, never preempted by a scrub
         // that must not run on doomed evidence.
         SessionNativeCompletion::refuse_drain_verdict(verdict.backlog, verdict.head_pending)
-            .inspect_err(|_| self.native_completion_mint.record_destructive_failure())?;
+            .inspect_err(|_| self.detach.spoil_mint())?;
         let scrubbed_objects = object_stop::scrub_after_quiescence(&mut self.ebpf, &self.stop_gate)
-            .inspect_err(|_| self.native_completion_mint.record_destructive_failure())
+            .inspect_err(|_| self.detach.spoil_mint())
             .context("scrubbing object START for native completion")?;
         let completion = SessionNativeCompletion::from_joined_evidence(
             detach_complete,
@@ -292,13 +283,7 @@ impl Session {
         // The end adjudication re-checks the join gates with the post-poll
         // Q read: a refusal here still follows a consuming poll, so it
         // poisons the mint like any destructive failure.
-        completion.inspect_err(|_| self.native_completion_mint.record_destructive_failure())
-    }
-
-    pub(super) fn take_cleanup_worker(&mut self) -> Result<CleanupWorker> {
-        self.cleanup_worker
-            .take()
-            .context("the prestarted cleanup worker has already been consumed")
+        completion.inspect_err(|_| self.detach.spoil_mint())
     }
 
     /// Retired slots whose probes are provably gone: the Multi backend,

@@ -7,8 +7,16 @@
 use super::*;
 
 owned_state! {
-    #[derive(Default)]
-    pub(super) struct DetachRecord {
+    pub(super) struct Teardown {
+        /// Background link cleanup, started before any link exists. `None`
+        /// once the detach at the end took it.
+        worker: Option<CleanupWorker>,
+        /// The detach at the end. An interrupted or failed one can never
+        /// infer success from an empty list of links.
+        job: OwnedProducerDetach,
+        /// Refuses for good after an attempt that consumed records (see
+        /// [`NativeCompletionMint`]).
+        mint: NativeCompletionMint,
         detach_failures: Vec<String>,
         /// Attach units whose detach failed (ruling JK-22a): only these refuse
         /// future attachment, through [`attachment_admission_for`]. Unrelated
@@ -28,7 +36,79 @@ owned_state! {
     }
 }
 
-impl DetachRecord {
+impl Teardown {
+    pub(super) fn new(worker: CleanupWorker) -> Self {
+        Self {
+            worker: Some(worker),
+            job: OwnedProducerDetach::NotStarted,
+            mint: NativeCompletionMint::default(),
+            detach_failures: Vec::new(),
+            detach_quarantine: BTreeSet::new(),
+            quarantine_reasons: BTreeMap::new(),
+            producers_detached: false,
+            detach_wall_ms: 0,
+        }
+    }
+
+    pub(super) fn worker(&self) -> Option<&CleanupWorker> {
+        self.worker.as_ref()
+    }
+
+    /// The end of the session takes the worker, once.
+    pub(super) fn take_worker(&mut self) -> Option<CleanupWorker> {
+        self.worker.take()
+    }
+
+    pub(super) fn job(&self) -> &OwnedProducerDetach {
+        &self.job
+    }
+
+    /// Nothing comes in any more: the detach at the end has begun, or one
+    /// that names no slot failed.
+    pub(super) fn stops_mutation(&self) -> bool {
+        self.job.started()
+            || self.producers_detached
+            || is_quarantine_stopped(&self.detach_quarantine)
+    }
+
+    /// `false` when the detach at the end was begun before. It counts as
+    /// unproven until [`Self::submitted`], so a transfer that fails in between
+    /// neither opens the session again nor passes for an empty success.
+    pub(super) fn begin(&mut self) -> Result<bool> {
+        match self.job {
+            OwnedProducerDetach::Pending { .. } | OwnedProducerDetach::Complete => Ok(false),
+            OwnedProducerDetach::Unproved => bail!("producer detach ownership remains unproven"),
+            OwnedProducerDetach::NotStarted => {
+                self.job = OwnedProducerDetach::Unproved;
+                Ok(true)
+            }
+        }
+    }
+
+    /// The worker has every link and works on them.
+    pub(super) fn submitted(
+        &mut self,
+        worker: CleanupWorker,
+        started: std::time::Instant,
+        had_work: bool,
+    ) {
+        self.job = OwnedProducerDetach::Pending {
+            worker,
+            started,
+            had_work,
+            progress: cleanup_worker::DetachPollPrinter::new(),
+        };
+    }
+
+    pub(super) fn admit_mint(&self) -> Result<()> {
+        self.mint.admit()
+    }
+
+    /// A mint failed after it had consumed records.
+    pub(super) fn spoil_mint(&mut self) {
+        self.mint.record_destructive_failure();
+    }
+
     pub(super) fn failures(&self) -> &[String] {
         &self.detach_failures
     }
@@ -75,11 +155,10 @@ impl DetachRecord {
     /// Drive the owned detach job into this record.
     pub(super) fn drive(
         &mut self,
-        job: &mut OwnedProducerDetach,
         second_signal: impl Fn() -> bool,
         out: &mut dyn std::io::Write,
     ) -> Result<()> {
-        job.drive(
+        self.job.drive(
             &mut self.detach_failures,
             &mut self.producers_detached,
             &mut self.detach_wall_ms,
@@ -89,12 +168,8 @@ impl DetachRecord {
     }
 
     /// Reap the owned detach job into this record without consuming it.
-    pub(super) fn poll(
-        &mut self,
-        job: &mut OwnedProducerDetach,
-        out: &mut dyn std::io::Write,
-    ) -> Result<ProducerDetachProgress> {
-        job.poll(
+    pub(super) fn poll(&mut self, out: &mut dyn std::io::Write) -> Result<ProducerDetachProgress> {
+        self.job.poll(
             &mut self.detach_failures,
             &mut self.producers_detached,
             &mut self.detach_wall_ms,

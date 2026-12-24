@@ -306,11 +306,21 @@ fn list<'a>(value: &'a serde_json::Value, key: &str) -> &'a [serde_json::Value] 
         .unwrap_or_else(|| panic!("the report has no list {key}"))
 }
 
-fn module(report: &serde_json::Value, inode: u64) -> &serde_json::Value {
-    list(report, "modules")
+/// The library rows of one file; a file whose bytes changed has one for each
+/// content.
+fn modules(report: &serde_json::Value, inode: u64) -> Vec<&serde_json::Value> {
+    let found: Vec<_> = list(report, "modules")
         .iter()
-        .find(|module| module["identity"]["inode"] == inode)
-        .unwrap_or_else(|| panic!("no module with inode {inode}"))
+        .filter(|module| module["identity"]["inode"] == inode)
+        .collect();
+    assert!(!found.is_empty(), "no module with inode {inode}");
+    found
+}
+
+fn module(report: &serde_json::Value, inode: u64) -> &serde_json::Value {
+    let found = modules(report, inode);
+    assert_eq!(found.len(), 1, "one library row for inode {inode}");
+    found[0]
 }
 
 fn process_of(report: &serde_json::Value, caller: &serde_json::Value) -> u32 {
@@ -324,7 +334,16 @@ fn process_of(report: &serde_json::Value, caller: &serde_json::Value) -> u32 {
 /// Edges, the departed callers folded into the library, and its use with no
 /// caller. A folded row does not say which of its processes called.
 pub(super) fn rows(report: &serde_json::Value, inode: u64) -> Rows {
-    let module = module(report, inode);
+    rows_of(report, module(report, inode))
+}
+
+/// [`rows`] for each content the file had.
+pub(super) fn rows_by_content(report: &serde_json::Value, inode: u64) -> Vec<Rows> {
+    let found = modules(report, inode);
+    found.iter().map(|module| rows_of(report, module)).collect()
+}
+
+fn rows_of(report: &serde_json::Value, module: &serde_json::Value) -> Rows {
     let mut named = std::collections::BTreeMap::new();
     for edge in list(report, "edges") {
         if edge["module"] != module["id"] {
@@ -356,6 +375,17 @@ pub(super) fn rows(report: &serde_json::Value, inode: u64) -> Rows {
             number(&unbound["entries"]["count"], "unbound_use count")
         },
     }
+}
+
+/// Every gap as (subject, reason), for what a cell asks of the texts.
+pub(super) fn gaps(report: &serde_json::Value) -> Vec<(&str, &str)> {
+    list(report, "gaps")
+        .iter()
+        .map(|gap| {
+            let text = |key: &str| gap[key].as_str().unwrap_or_default();
+            (text("subject"), text("reason"))
+        })
+        .collect()
 }
 
 /// Calls the report refuses to put in a row and names in a gap. The number

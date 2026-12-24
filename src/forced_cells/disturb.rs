@@ -33,29 +33,76 @@ pub(super) fn compile(source: &str, into: &Path, name: &str, arguments: &[&str])
     output
 }
 
-/// A change to a file's metadata, none of which touches its bytes.
-#[derive(Debug, Clone, Copy)]
+/// What happens to a library file that a running program has mapped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Change {
-    /// A second name for the same file.
+    /// A second name for the same file, taken away again later.
     HardLink,
     Chmod,
     Touch,
-    /// The only name goes, as when a package update replaces the file; who
-    /// has it mapped keeps it.
-    RemoveName,
+    /// The same bytes in a new file under the old name, as a reinstalled
+    /// package leaves it.
+    ReplaceSame,
+    /// Another build in a new file under the old name: a package update.
+    ReplaceOther,
+    /// Other bytes in the same file, of the same size.
+    Rewrite,
+}
+
+impl Change {
+    /// Whether programs started afterwards get another file.
+    pub(super) fn makes_a_new_file(self) -> bool {
+        matches!(self, Self::ReplaceSame | Self::ReplaceOther)
+    }
+}
+
+/// Another build of a library that behaves the same: the compiler's note in
+/// it differs, which nothing loads.
+fn other_build(bytes: &mut [u8]) {
+    let note = b"GCC: (";
+    let at = bytes
+        .windows(note.len())
+        .position(|window| window == note)
+        .expect("the library carries its compiler's note");
+    bytes[at] = b'X';
 }
 
 pub(super) fn change(path: &Path, change: Change) {
+    let second = path.with_extension("second");
+    let replace = |edit: fn(&mut [u8])| {
+        let mut bytes = std::fs::read(path)?;
+        edit(&mut bytes);
+        std::fs::write(&second, bytes)?;
+        std::fs::set_permissions(&second, std::fs::metadata(path)?.permissions())?;
+        std::fs::rename(&second, path)
+    };
     match change {
-        Change::HardLink => std::fs::hard_link(path, path.with_extension("second")),
+        Change::HardLink => std::fs::hard_link(path, &second),
         Change::Chmod => std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)),
         Change::Touch => std::fs::File::options()
             .append(true)
             .open(path)
             .and_then(|file| file.set_modified(std::time::SystemTime::now())),
-        Change::RemoveName => std::fs::remove_file(path),
+        Change::ReplaceSame => replace(|_| {}),
+        Change::ReplaceOther => replace(other_build),
+        Change::Rewrite => std::fs::read(path).and_then(|mut bytes| {
+            use std::os::unix::fs::FileExt as _;
+            let old = bytes.clone();
+            other_build(&mut bytes);
+            let at = (0..old.len()).find(|&at| old[at] != bytes[at]);
+            let at = at.expect("one byte differs");
+            let file = std::fs::File::options().write(true).open(path)?;
+            file.write_all_at(&bytes[at..=at], at as u64)
+        }),
     }
     .unwrap_or_else(|error| panic!("{change:?} of {}: {error}", path.display()));
+}
+
+/// The second half of a change that has one.
+pub(super) fn change_back(path: &Path, change: Change) {
+    if change == Change::HardLink {
+        std::fs::remove_file(path.with_extension("second")).expect("remove the second name");
+    }
 }
 
 /// Short programs started over and over on two CPUs, some of them by

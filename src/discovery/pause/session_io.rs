@@ -138,8 +138,8 @@ impl PauseIo for SessionPauseIo<'_> {
         self.session.hooks_quiet()
     }
 
-    fn wait_hooks_out(&mut self) -> bool {
-        attach::member_stop::rcu_grace_period()
+    fn wait_hooks_out(&mut self, cell: &mut HeldCell) -> bool {
+        cell.wait_hooks_out()
     }
 
     fn stop_landed(&mut self, pid: u32) -> Result<bool, String> {

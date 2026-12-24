@@ -114,6 +114,12 @@ trait PauseMap {
     fn get(&self, key: &PauseKey) -> Result<u64, MapError>;
     fn insert_armed(&mut self, key: &PauseKey) -> Result<(), MapError>;
     fn remove(&mut self, key: &PauseKey) -> Result<(), MapError>;
+
+    /// Waits until every hook that could have read the key has finished.
+    /// False when that is not proven.
+    fn wait_hooks_out(&mut self) -> bool {
+        crate::attach::member_stop::rcu_grace_period()
+    }
 }
 
 impl PauseMap for HashMap<MapData, PauseKey, u64> {
@@ -142,6 +148,10 @@ pub(crate) struct PauseCell {
     key: Option<PauseKey>,
     /// A key was written, or may have been, and is not known to be gone.
     issued: bool,
+    /// A hook may have used a key of this cell and not have finished yet: its
+    /// stop can still come. Only a wait after the removal, or the proof that
+    /// no hook runs, settles it.
+    wait_owed: bool,
     #[cfg(test)]
     map_id: Option<u32>,
 }
@@ -158,6 +168,7 @@ impl Default for PauseCell {
                 generation_token: 1,
             }),
             issued: false,
+            wait_owed: false,
             map_id: None,
         }
     }
@@ -190,6 +201,7 @@ impl HeldCell {
         Self(Some(PauseCell {
             map: Some(Box::new(WonAtRemoval(Box::new(at_removal)))),
             issued: true,
+            wait_owed: true,
             ..PauseCell::default()
         }))
     }
@@ -235,6 +247,7 @@ impl PauseCell {
             map,
             key,
             issued: false,
+            wait_owed: false,
             #[cfg(test)]
             map_id,
         })
@@ -273,6 +286,7 @@ impl PauseCell {
         map.insert_armed(&key)
             .map_err(|error| describe("writing PAUSE_PIDS authorization", &error))?;
         self.issued = true;
+        self.wait_owed = true;
         let (map, key) = self.bound()?;
         #[cfg(test)]
         race::hold_until_won(race::Point::Rearm, || map.get(&key));
@@ -308,7 +322,24 @@ impl PauseCell {
                 .map_err(|error| describe("removing PAUSE_PIDS authorization", &error))?;
         }
         self.issued = false;
+        if quiet.is_some() {
+            self.wait_owed = false;
+        }
         Ok(Disarmed::of(state, quiet.as_ref()))
+    }
+
+    /// Waits for every hook that could have read the key. While the key is
+    /// still written the next hook can win it, so only a wait after the
+    /// removal settles anything.
+    fn wait_hooks_out(&mut self) -> bool {
+        let out = match self.map.as_deref_mut() {
+            Some(map) => map.wait_hooks_out(),
+            None => crate::attach::member_stop::rcu_grace_period(),
+        };
+        if out && !self.issued {
+            self.wait_owed = false;
+        }
+        out
     }
 }
 
@@ -347,18 +378,25 @@ impl HeldCell {
             None => Ok(Disarmed::of(Authorization::Absent, quiet.as_ref())),
         }
     }
+
+    pub(super) fn wait_hooks_out(&mut self) -> bool {
+        match &mut self.0 {
+            Some(cell) => cell.wait_hooks_out(),
+            None => crate::attach::member_stop::rcu_grace_period(),
+        }
+    }
 }
 
 impl Drop for PauseCell {
     /// The last way out, for an end that did not clean up: an error that
     /// skipped the cleanup, a cleanup that failed, or a panic. A hook that
     /// used the key just before asks for its stop before it finishes, so the
-    /// wait lets that stop land before the child is resumed.
+    /// wait lets that stop land before the child is resumed. It is also due
+    /// when the key is gone but the wait after its removal failed.
     fn drop(&mut self) {
-        if !self.issued {
-            return;
-        }
-        if let Ok((map, key)) = self.bound() {
+        if self.issued
+            && let Ok((map, key)) = self.bound()
+        {
             let removed = map.remove(&key);
             if let Err(error) = removed
                 && !matches!(error, MapError::KeyNotFound)
@@ -369,12 +407,23 @@ impl Drop for PauseCell {
                 ));
             }
         }
-        if !crate::attach::member_stop::rcu_grace_period() {
-            let _ = crate::sink::try_stderr_line(
-                "p11scope: could not wait for a hook that may still use the dropped pause key",
-            );
+        self.issued = false;
+        if self.wait_owed && !self.wait_hooks_out() {
+            let _ = crate::sink::try_stderr_line(&may_stay_stopped(self.owned_tgid()));
         }
     }
+}
+
+/// Tells the user which process to resume when nobody else will.
+fn may_stay_stopped(pid: Option<u32>) -> String {
+    let Some(pid) = pid else {
+        return "p11scope: could not wait for a hook that may still stop the started process"
+            .into();
+    };
+    format!(
+        "p11scope: could not wait for a hook that may still stop process {pid}; \
+         if it stays stopped, run: kill -CONT {pid}"
+    )
 }
 
 const NO_GENERATION: &str = "this session has no owned pause generation";

@@ -313,7 +313,7 @@
             self.hooks_quiet.then(HooksQuiet::for_test)
         }
 
-        fn wait_hooks_out(&mut self) -> bool {
+        fn wait_hooks_out(&mut self, _: &mut HeldCell) -> bool {
             if self.hooks_unproven {
                 return false;
             }

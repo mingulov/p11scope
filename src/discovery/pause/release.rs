@@ -68,8 +68,8 @@ impl PauseCoordinator {
     /// may send it from an interrupt it raises on the same CPU, which normally
     /// runs at once. So once every hook that could have read the key is done,
     /// its stop shows on the child.
-    fn no_stop_was_sent(&self, io: &mut impl PauseIo) -> Result<(), StopDoubt> {
-        if !io.wait_hooks_out() {
+    fn no_stop_was_sent(&mut self, io: &mut impl PauseIo) -> Result<(), StopDoubt> {
+        if !io.wait_hooks_out(&mut self.cell) {
             return Err(StopDoubt::HooksRunning);
         }
         match io.stop_landed(self.pid) {
@@ -183,8 +183,9 @@ impl PauseCoordinator {
             self.release_failures = 0;
             return Ok(());
         }
-        let stop_may_follow =
-            self.stop_may_follow() && io.hooks_quiet().is_none() && !io.wait_hooks_out();
+        let stop_may_follow = self.stop_may_follow()
+            && io.hooks_quiet().is_none()
+            && !io.wait_hooks_out(&mut self.cell);
         if let Err(error) = io.resume(&AUTHORITY)
             && !matches!(io.original_exited(), Ok(true))
         {

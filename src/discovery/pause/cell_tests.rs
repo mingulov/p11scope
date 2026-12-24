@@ -13,6 +13,7 @@ enum Op {
     Insert,
     Get,
     Remove,
+    Wait,
 }
 
 /// One scripted cell. `exchange_before` performs the kernel's exchange
@@ -22,6 +23,8 @@ struct Script {
     value: Option<u64>,
     exchange_before: VecDeque<(usize, u64)>,
     fail: Option<(usize, bool)>,
+    /// How many of the next waits end without a proof.
+    unproven_waits: usize,
     ops: Vec<Op>,
 }
 
@@ -65,6 +68,14 @@ impl PauseMap for ScriptedMap {
         self.step(Op::Remove)?.value = None;
         Ok(())
     }
+
+    fn wait_hooks_out(&mut self) -> bool {
+        let mut script = self.0.lock().unwrap();
+        script.ops.push(Op::Wait);
+        let unproven = script.unproven_waits > 0;
+        script.unproven_waits = script.unproven_waits.saturating_sub(1);
+        !unproven
+    }
 }
 
 fn cell(script: Script) -> (PauseCell, ScriptedMap) {
@@ -77,6 +88,7 @@ fn cell(script: Script) -> (PauseCell, ScriptedMap) {
             generation_token: TOKEN,
         }),
         issued: false,
+        wait_owed: false,
         map_id: None,
     };
     (cell, map)
@@ -213,6 +225,7 @@ fn a_cell_without_a_child_refuses() {
         map: None,
         key: None,
         issued: false,
+        wait_owed: false,
         map_id: None,
     };
     assert!(cell.arm(&AUTHORITY, TOKEN).is_err());
@@ -270,7 +283,56 @@ fn a_cell_without_a_key_touches_nothing_when_dropped() {
     let (mut cleaned, map) = cell(Script::default());
     let _ = cleaned.arm(&AUTHORITY, TOKEN).unwrap();
     let _ = cleaned.disarm(&AUTHORITY, None).unwrap();
+    assert!(cleaned.wait_hooks_out());
     let before = end(&map).1;
     drop(cleaned);
     assert_eq!(end(&map).1, before);
+}
+
+/// The removal is not the end: a hook that used the key may still be on its
+/// way to its stop. The wait stays owed until it succeeds after the removal,
+/// or no hook can run, and the drop makes up for it.
+#[test]
+fn a_dropped_cell_waits_for_a_hook_when_nobody_has() {
+    let waits_at_drop = |unproven_waits, waits_before, waits_after, quiet| {
+        let (mut cell, map) = cell(Script {
+            unproven_waits,
+            ..Script::default()
+        });
+        let _ = cell.arm(&AUTHORITY, TOKEN).unwrap();
+        for _ in 0..waits_before {
+            let _ = cell.wait_hooks_out();
+        }
+        let _ = cell.disarm(&AUTHORITY, quiet).unwrap();
+        for _ in 0..waits_after {
+            let _ = cell.wait_hooks_out();
+        }
+        let before = end(&map).1.len();
+        drop(cell);
+        end(&map).1[before..].to_vec()
+    };
+    let owed = [Op::Wait];
+    assert_eq!(waits_at_drop(0, 0, 0, None), owed, "nobody waited");
+    assert_eq!(waits_at_drop(1, 0, 1, None), owed, "the wait failed");
+    assert_eq!(
+        waits_at_drop(0, 1, 0, None),
+        owed,
+        "a wait before the removal"
+    );
+    assert_eq!(
+        waits_at_drop(1, 0, 2, None),
+        [],
+        "the repeated wait succeeded"
+    );
+    assert_eq!(waits_at_drop(0, 0, 1, None), []);
+    assert_eq!(waits_at_drop(0, 0, 0, Some(HooksQuiet::for_test())), []);
+}
+
+#[test]
+fn a_wait_that_failed_at_the_end_names_the_process_to_resume() {
+    let text = may_stay_stopped(Some(41));
+    assert!(
+        text.contains("process 41") && text.ends_with("kill -CONT 41"),
+        "{text}"
+    );
 }

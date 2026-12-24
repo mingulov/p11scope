@@ -302,7 +302,7 @@ impl crate::discovery::pause::PauseIo for HeldPauseIo<'_> {
         self.held.hooks_stopped.then(crate::attach::HooksQuiet::for_test)
     }
 
-    fn wait_hooks_out(&mut self) -> bool {
+    fn wait_hooks_out(&mut self, _: &mut crate::discovery::pause::HeldCell) -> bool {
         true
     }
 

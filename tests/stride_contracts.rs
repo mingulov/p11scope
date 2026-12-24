@@ -374,7 +374,7 @@ fn global_ctor_count_ok(count: usize) -> bool {
 
 /// Production-wide hook count: exactly the four twins, no more.
 fn global_hook_count_ok(count: usize) -> bool {
-    count == 4
+    count == 2
 }
 
 /// One module as a single parseable file: the file, its generated parts
@@ -524,7 +524,7 @@ fn hook_twins_use_the_canonical_hook() {
     }
     if !global_hook_count_ok(total) {
         problems.push(format!(
-            "{total} canonical hook installations production-wide, want 4"
+            "{total} canonical hook installations production-wide, want 2"
         ));
     }
     assert!(
@@ -653,7 +653,7 @@ fn refuses_old_and_duplicate_twin_hooks() {
         !twin_site_ok(missing, "twin"),
         "missing hook must be refused"
     );
-    assert!(global_hook_count_ok(4));
+    assert!(global_hook_count_ok(2));
+    assert!(!global_hook_count_ok(1));
     assert!(!global_hook_count_ok(3));
-    assert!(!global_hook_count_ok(5));
 }

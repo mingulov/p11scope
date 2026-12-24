@@ -234,6 +234,18 @@
       "kind": "macro-def",
       "detail": "redacted_debug",
       "reason": "generates a redacting Debug impl via concat!/stringify! only (reviewed: no include/mod expansion)"
+    },
+    {
+      "site": "src/discovery/engine_tests.rs",
+      "kind": "include",
+      "detail": "engine_tests/table_gap_rescans.rs",
+      "reason": "test file cut by subject; included so the test paths stay"
+    },
+    {
+      "site": "src/discovery/engine_tests.rs",
+      "kind": "include",
+      "detail": "engine_tests/table_gap_backstop.rs",
+      "reason": "test file cut by subject; included so the test paths stay"
     }
   ]
 }

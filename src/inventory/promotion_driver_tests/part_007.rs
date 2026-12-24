@@ -895,15 +895,18 @@ fn the_closing_line_follows_the_last_commits() {
     lane.set_scripted_stop_counts_for_test(Some(scripted));
     lane.note_shed_calls(7);
     let mut counts = SemanticStopCounts::read(&mut lane, &mut coordinator);
-    let before = (counts.collected, counts.joined, counts.shed);
+    let before = (counts.collected, counts.joined, counts.shed, counts.lost);
     scripted.collected_calls += 4;
     scripted.joined_calls += 1;
     lane.set_scripted_stop_counts_for_test(Some(scripted));
     lane.note_shed_calls(3);
+    lane.note_events_ring_loss(2);
     counts.follow_last_commits(&lane);
-    let after = (before.0 + 4, before.1 + 1, before.2 + 3);
-    assert_eq!((counts.collected, counts.joined, counts.shed), after);
+    let after = (before.0 + 4, before.1 + 1, before.2 + 3, before.3 + 2);
+    let shown =
+        |counts: &SemanticStopCounts| (counts.collected, counts.joined, counts.shed, counts.lost);
+    assert_eq!(shown(&counts), after);
     lane.set_scripted_stop_counts_for_test(None);
     counts.follow_last_commits(&lane);
-    assert_eq!((counts.collected, counts.joined, counts.shed), after);
+    assert_eq!(shown(&counts), after);
 }

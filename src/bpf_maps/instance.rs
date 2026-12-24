@@ -3,6 +3,8 @@
 //! Instance tracking cells. The programs write them; userspace reads them
 //! and raises the generation cells.
 
+pub(crate) mod coverage;
+
 pub(crate) mod generation {
     use std::os::fd::{AsFd, AsRawFd};
 
@@ -40,7 +42,7 @@ pub(crate) mod generation {
 
     /// Maps the page of cells writable, for the coverage owner, which
     /// unmaps it.
-    pub(crate) fn map_cells(
+    pub(super) fn map_cells(
         ebpf: &Ebpf,
     ) -> Result<std::ptr::NonNull<std::sync::atomic::AtomicU64>> {
         let map = policy_map_data(NAME, ebpf.map(NAME).context("INSTANCE_GEN")?)?;

@@ -16,6 +16,9 @@ pub(crate) use self::live_query::*;
 pub(crate) use self::scan_proofs::*;
 #[cfg(test)]
 use self::session_queries::*;
+pub(in crate::attach) use crate::bpf_maps::instance::coverage::CoverageControl;
+#[cfg(test)]
+use crate::bpf_maps::instance::coverage::fail_coverage_with;
 
 mod absence_maps;
 mod coverage_control;

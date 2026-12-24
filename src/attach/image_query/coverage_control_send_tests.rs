@@ -50,15 +50,19 @@ fn shared_mapping() -> (CoverageControl, Observer, std::fs::File) {
         assert_eq!((page as usize) % std::mem::align_of::<AtomicU64>(), 0);
         std::ptr::NonNull::new(page.cast::<AtomicU64>()).unwrap()
     };
-    (CoverageControl { address: map() }, Observer(map()), file)
+    (
+        CoverageControl::over_page_for_test(map()),
+        Observer(map()),
+        file,
+    )
 }
 
 #[test]
 fn coverage_control_send_moves_real_mapping_without_relocation() {
     let owner = CoverageControl::test_owner(false);
-    let address = owner.address.as_ptr() as usize;
+    let address = owner.address_for_test();
     let owner = std::thread::spawn(move || {
-        assert_eq!(owner.address.as_ptr() as usize, address);
+        assert_eq!(owner.address_for_test(), address);
         assert!(!owner.enabled());
         owner.enable().unwrap();
         assert!(owner.enabled());
@@ -66,7 +70,7 @@ fn coverage_control_send_moves_real_mapping_without_relocation() {
     })
     .join()
     .unwrap();
-    assert_eq!(owner.address.as_ptr() as usize, address);
+    assert_eq!(owner.address_for_test(), address);
     assert!(
         owner.enabled(),
         "the same real atomic mapping returned to its driver"
@@ -104,7 +108,7 @@ fn coverage_control_send_keeps_external_failure_sticky() {
 #[test]
 fn coverage_control_send_drop_fails_then_unmaps_only_owned_alias() {
     let (owner, observer, file) = shared_mapping();
-    let original_address = owner.address.as_ptr() as usize;
+    let original_address = owner.address_for_test();
     let inode = file.metadata().unwrap().ino().to_string();
     owner.enable().unwrap();
     std::thread::spawn(move || drop(owner)).join().unwrap();

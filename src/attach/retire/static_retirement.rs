@@ -27,7 +27,7 @@ impl Session {
     /// uncertain: while blocking, detached-link ownership sits with the
     /// worker and no other detach path may run.
     pub(crate) fn global_retirement_blocking(&self) -> bool {
-        self.native_retirement.blocking()
+        self.book.retirement_under_way()
     }
 
     /// Opt-in ownership handoff for the ordinary whole-candidate consumer.
@@ -36,13 +36,12 @@ impl Session {
         &mut self,
         slots: &[Slot],
     ) -> Result<Option<RetirementTicket>> {
-        let stopped = self.mutation_stopped();
-        if !matches!(self.setup.uprobe_scope(), UProbeScope::AllProcesses) || stopped {
+        if !matches!(self.setup.uprobe_scope(), UProbeScope::AllProcesses)
+            || self.mutation_stopped()
+        {
             return Ok(None);
         }
-        if self.native_retirement.blocking() {
-            bail!("an earlier global native retirement is pending or uncertain");
-        }
+        let leave = self.book.may_retire()?;
         let requested: BTreeSet<_> = slots.iter().map(|slot| slot.index).collect();
         if plan_group_rebuild(self.book.links(), &requested).is_some() {
             return Ok(None);
@@ -69,9 +68,8 @@ impl Session {
             .map(|banks| Arc::clone(&banks.keepalive));
         let ebpf = &mut self.ebpf;
         self.book.begin_global_retirement(
-            &mut self.native_retirement,
+            &leave,
             self.setup.uprobe_scope(),
-            stopped,
             slots,
             worker,
             |link| {
@@ -89,7 +87,7 @@ impl Session {
         let Some(worker) = &self.cleanup_worker else {
             return RetirementPoll::Refused;
         };
-        self.native_retirement.poll(ticket, worker)
+        self.book.poll_global_retirement(ticket, worker)
     }
 
     /// Whether the session's cleanup worker thread is still running
@@ -117,10 +115,7 @@ impl Session {
         }
         // The current item alone is resolved. There is no registry-wide
         // program lookup hidden inside one preparation credit.
-        if let Some(program) = self
-            .native_retirement
-            .program_to_validate(self.book.links())
-        {
+        if let Some(program) = self.book.program_to_validate() {
             let _: &mut UProbe = self
                 .ebpf
                 .program_mut(program)
@@ -142,7 +137,7 @@ impl Session {
             .cleanup_worker
             .as_ref()
             .context("collected retirement needs its prestarted worker")?;
-        self.native_retirement.prepare_collected_with(
+        self.book.prepare_collected(
             CollectedFinishQOwner {
                 gate: &self.stop_gate,
                 producers: &producers,
@@ -153,9 +148,6 @@ impl Session {
             self.setup.uprobe_scope(),
             input,
             reserver,
-            self.book.links(),
-            self.book.retained(),
-            self.book.pairs(),
             worker,
             || {
                 events
@@ -196,8 +188,7 @@ impl Session {
             .as_ref()
             .map(|banks| Arc::clone(&banks.keepalive));
         let ebpf = &mut self.ebpf;
-        self.book.begin_collected_retirement(
-            &mut self.native_retirement,
+        self.book.begin_collected(
             CollectedFinishQOwner {
                 gate: &self.stop_gate,
                 producers: &producers,
@@ -218,7 +209,6 @@ impl Session {
                     .map_err(|reason| anyhow!("collected EVENTS cut refused: {reason:?}"))
             },
             || Ok(events::discovery_drain_positions(discovery)),
-            self.deferred.slots(),
             work,
         )
     }
@@ -247,7 +237,7 @@ impl Session {
             .cleanup_worker
             .as_ref()
             .context("collected retirement needs its prestarted worker")?;
-        self.native_retirement.poll_collected_with(
+        self.book.poll_collected(
             CollectedFinishQOwner {
                 gate: &self.stop_gate,
                 producers: &producers,
@@ -280,8 +270,7 @@ impl Session {
             .cleanup_worker
             .as_ref()
             .context("collected cancellation needs its original worker")?;
-        self.native_retirement
-            .cancel_collected_with(input, ticket, worker, work)
+        self.book.cancel_collected(input, ticket, worker, work)
     }
 
     /// Partition one collected removal into whole groups (which proceed
@@ -302,16 +291,7 @@ impl Session {
             self.stop_gate.stop_requested() && self.stop_gate.quiescent(),
             native_retirement::DEFER_ENTRY_REFUSAL
         );
-        self.native_retirement.defer_collected_with(
-            q as *const CollectedFinishQ as usize,
-            input,
-            self.book.links(),
-            self.book.retained(),
-            self.book.pairs(),
-            self.deferred.slots_mut(),
-            reserve,
-            work,
-        )
+        self.book.defer_collected(q, input, reserve, work)
     }
 
     /// Whether this Session retires collected removals physically at Q.

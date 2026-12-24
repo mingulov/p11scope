@@ -35,14 +35,7 @@ impl Session {
         ended: Option<(&crate::process::ProcessView, &EndedPidRetirement)>,
         failed_cleanup: bool,
     ) -> Result<DetachOutcome> {
-        anyhow::ensure!(
-            !self.native_retirement.collected_blocking(),
-            "selective detach refused while original native retirement owns the registry"
-        );
-        anyhow::ensure!(
-            self.deferred.is_empty(),
-            "selective detach refused while a collected group deferral owns removals"
-        );
+        let leave = self.book.may_leave()?;
         let requested: BTreeSet<_> = slots.iter().map(|slot| slot.index).collect();
         if let Some(banks) = &self.counter_banks {
             banks
@@ -62,7 +55,8 @@ impl Session {
         };
         let Some(affected) = plan_group_rebuild(self.book.links(), &requested) else {
             self.book.invalidate(&requested);
-            let detached = self.detach_links_with_ended(
+            let detached = self.detach_links(
+                &leave,
                 |link| match link {
                     // A group link drops only with all its members.
                     RegisteredLink::MultiUProbe { slots, .. } => {
@@ -105,19 +99,17 @@ impl Session {
         // stopped session takes nothing in, so there nothing may leave: every
         // hook stays, those that should have gone too, and the record names
         // them, because they may still count.
-        if self.mutation_stopped() {
-            let kept: Vec<_> = requested
-                .iter()
-                .copied()
-                .map(DetachQuarantine::Slot)
-                .collect();
-            let reason = format!(
-                "slots {requested:?} keep their hooks and may still count: \
-                 their attach group cannot be rebuilt while Session is stopping or detached"
-            );
-            self.record_detach_failure(kept, reason.clone());
-            bail!(reason);
-        }
+        let may = match self.book.may_rebuild(self.mutation_stopped()) {
+            Ok(may) => may,
+            Err(refused) => {
+                let kept = requested.iter().copied().map(DetachQuarantine::Slot);
+                let reason = format!(
+                    "slots {requested:?} keep their hooks and may still count: {refused:#}"
+                );
+                self.record_detach_failure(kept.collect(), reason.clone());
+                bail!(reason);
+            }
+        };
         let mut survivors = Vec::new();
         let mut missing = Vec::new();
         for member in affected.difference(requested) {
@@ -202,7 +194,8 @@ impl Session {
             prog_fds.insert(program, multi_prog_fd(&mut self.ebpf, program)?);
         }
         self.book.invalidate(affected);
-        let detached = self.detach_links_with_ended(
+        let detached = self.detach_links(
+            &may.out,
             |link| match link {
                 RegisteredLink::MultiUProbe { slots, .. } => {
                     slots.iter().any(|slot| affected.contains(slot))
@@ -248,7 +241,7 @@ impl Session {
             // Closing the owned fds detaches the rolled-back links.
             drop,
         );
-        self.book.publish_kept(bundles, &survivors);
+        self.book.publish_kept(&may.back, bundles, &survivors);
         let AttachOutcome {
             successful,
             failures: mut rebuild_failures,

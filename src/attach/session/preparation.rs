@@ -518,8 +518,6 @@ impl Session {
                 ),
                 pause_cell,
                 count_only: CountOnly::new(count_only_armed),
-                native_retirement: native_retirement::NativeRetirement::default(),
-                deferred: DeferredSlots::default(),
                 pid_owner: PidOwner::new(
                     prepared_owner_limit.expect("identity preparation retained exact owner limit"),
                 ),

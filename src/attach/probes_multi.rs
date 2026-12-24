@@ -53,6 +53,7 @@ impl Session {
     /// `start` can rebuild the session on singles.
     pub(super) fn attach_targets_multi(
         &mut self,
+        come_in: &MayComeIn,
         targets: &[Slot],
         attach_targets: &BTreeMap<u32, (PathBuf, ElfAbi)>,
         roots: StaticRoots,
@@ -86,7 +87,7 @@ impl Session {
             // the floor advanced. Its retained extent charge is already in
             // CounterKeepalive and survives even a confirmed clean rollback.
             self.book
-                .reserve_counter_multi(targets.len())
+                .reserve_counter_multi(come_in, targets.len())
                 .map_err(|_| anyhow!("private counter registry capacity refused"))?;
             let slots_by_cookie: BTreeMap<_, _> = groups
                 .iter()
@@ -106,9 +107,13 @@ impl Session {
                     pid_continuity::NativeAttempt::run(
                         pid_continuity::comparable_monotonic_ns,
                         || {
-                            book.retain_counter_multi_leaf(program, slice, &slots_by_cookie, || {
-                                attach_group(prog_fd, pid, path, &offsets, &cookies, is_return)
-                            })
+                            book.retain_counter_multi_leaf(
+                                come_in,
+                                program,
+                                slice,
+                                &slots_by_cookie,
+                                || attach_group(prog_fd, pid, path, &offsets, &cookies, is_return),
+                            )
                         },
                     )
                 },
@@ -138,7 +143,7 @@ impl Session {
                         || attach_group(prog_fd, pid, path, &offsets, &cookies, is_return),
                     );
                     let result = selected_detailed::multi::retain_success(attempt.result, |fd| {
-                        book.register(|registration| RegisteredLink::MultiUProbe {
+                        book.register(come_in, |registration| RegisteredLink::MultiUProbe {
                             program,
                             slots: slice
                                 .iter()
@@ -172,7 +177,7 @@ impl Session {
                 })
             },
         )?;
-        self.book.publish_kept(bundles, &[]);
+        self.book.publish_kept(come_in, bundles, &[]);
         Ok(outcome)
     }
 }

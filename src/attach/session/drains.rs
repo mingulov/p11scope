@@ -293,14 +293,7 @@ impl Session {
         mut service_discovery: impl FnMut(&mut events::OwnedDiscoveryDrain),
         now: impl FnMut() -> std::time::Instant,
     ) -> Result<crate::run::StopState> {
-        anyhow::ensure!(
-            !self.native_retirement.collected_blocking(),
-            "quiescence cannot invalidate an active collected retirement registry"
-        );
-        anyhow::ensure!(
-            self.deferred.is_empty(),
-            "quiescence cannot invalidate while a collected group deferral owns removals"
-        );
+        self.book.may_leave()?;
         self.book.invalidate_session(self.pid_lifecycle.as_ref());
         if service_events.is_some() {
             self.ensure_events_consumer()?;
@@ -364,14 +357,7 @@ impl Session {
         stop: usize,
         quantum: usize,
     ) -> Result<(Vec<p11scope_ebpf_common::DiscoveryRecord>, u64, bool, bool)> {
-        anyhow::ensure!(
-            !self.native_retirement.collected_blocking(),
-            "legacy discovery drain cannot invalidate an active collected retirement registry"
-        );
-        anyhow::ensure!(
-            self.deferred.is_empty(),
-            "legacy discovery drain cannot invalidate while a collected group deferral owns removals"
-        );
+        self.book.may_leave()?;
         self.book.invalidate_session(self.pid_lifecycle.as_ref());
         self.ensure_discovery_consumer()?;
         self.discovery.collect_to_position(stop, quantum)

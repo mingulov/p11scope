@@ -826,7 +826,7 @@ fn return_admission_guards_cover_real_link_mutations_and_preserve_entry_only_pat
         for (signature, mutation) in [
             (
                 "    pub(crate) fn attach_targets(",
-                "self.native_retirement.collected_blocking()",
+                "self.book.collecting()",
             ),
             (
                 "    pub(crate) fn attach_dynamic_export(",

@@ -419,7 +419,7 @@ impl Session {
         &mut self,
         context: LoaderContextId,
     ) -> (Vec<DynamicExportIdentity>, bool) {
-        if self.native_retirement.collected_blocking() {
+        if self.book.collecting() {
             // No snapshot/copy or false acknowledgement of a refused detach.
             return (Vec::new(), true);
         }
@@ -448,7 +448,10 @@ impl Session {
                 | RegisteredLink::DiagnosticUProbe { .. } => (context, None),
             });
         let failures = self.detach.failures().len();
-        let _ = self.detach_links(|link| link.context() == Some(context));
+        if let Ok(leave) = self.book.may_leave() {
+            let of_context = |link: &RegisteredLink| link.context() == Some(context);
+            let _ = self.detach_links(&leave, of_context, None, &BTreeSet::new());
+        }
         (snapshot, self.detach.failures().len() != failures)
     }
 

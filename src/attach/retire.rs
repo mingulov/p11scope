@@ -34,14 +34,10 @@ impl Drop for Session {
             .as_ref()
             .map(|banks| Arc::clone(&banks.keepalive));
         let ebpf = &mut self.ebpf;
-        self.native_retirement.abandon_collected_with(
-            self.book.links(),
-            self.cleanup_worker.as_ref(),
-            |original| {
-                take_collected_owned_link(ebpf, original)
-                    .map(|owned| vec![counter_banks::retain_link(owned, keepalive.as_ref())])
-            },
-        );
+        let hand_over = self.book.abandon(self.cleanup_worker.as_ref(), |original| {
+            take_collected_owned_link(ebpf, original)
+                .map(|owned| vec![counter_banks::retain_link(owned, keepalive.as_ref())])
+        });
         // Never block on a worker-owned link: leftovers move to the
         // worker and close in the background (at process exit the kernel
         // finishes). Evidence is best-effort; there is no caller to fail.
@@ -54,7 +50,7 @@ impl Drop for Session {
             .counter_banks
             .as_ref()
             .map(|banks| Arc::clone(&banks.keepalive));
-        for link in self.book.take_all() {
+        for link in self.book.take_all(&hand_over) {
             let producer = link.producer();
             if let Ok(links) = take_owned_links(&mut self.ebpf, link) {
                 owned.extend(links.into_iter().map(|link| {
@@ -82,10 +78,7 @@ impl Session {
     /// waiting for native close. Maps, readers and targets remain in Session.
     /// Prior live submissions stay in the same worker and cumulative receipt.
     pub(crate) fn begin_owned_producer_detach(&mut self) -> Result<()> {
-        anyhow::ensure!(
-            !self.native_retirement.collected_blocking(),
-            "terminal handoff waits for the original native retirement disposition"
-        );
+        let hand_over = self.book.may_hand_over()?;
         match self.producer_detach {
             OwnedProducerDetach::Pending { .. } | OwnedProducerDetach::Complete => return Ok(()),
             OwnedProducerDetach::Unproved => bail!("producer detach ownership remains unproven"),
@@ -115,7 +108,7 @@ impl Session {
         let leases = self.book.leases();
         worker.begin_terminal();
         let failures = submit_terminal_ownership(&worker, leases, |family| {
-            self.take_terminal_ownership(family)
+            self.take_terminal_ownership(&hand_over, family)
         });
         for failure in failures {
             self.record_global_detach_failure(failure);
@@ -131,6 +124,7 @@ impl Session {
 
     pub(super) fn take_terminal_ownership(
         &mut self,
+        hand_over: &MayHandOver,
         family: TerminalProducerFamily,
     ) -> Vec<Result<(OwnedLink, ProducerProgram)>> {
         let keepalive = self
@@ -140,7 +134,7 @@ impl Session {
         match family {
             TerminalProducerFamily::Registered => {
                 let mut outcomes = Vec::new();
-                for link in self.book.take_all() {
+                for link in self.book.take_all(hand_over) {
                     let producer = link.producer();
                     let slots: Vec<u32> = link.slots().to_vec();
                     match take_owned_links(&mut self.ebpf, link) {
@@ -149,7 +143,7 @@ impl Session {
                             // the link: failed or empty takes prove nothing
                             // for the deferred mint gate.
                             if !links.is_empty() {
-                                self.deferred.submitted(slots);
+                                self.book.submitted(slots);
                             }
                             outcomes.extend(links.into_iter().map(|link| {
                                 Ok((
@@ -253,7 +247,7 @@ impl Session {
         // the split the refusal ate. (The selected gate below already
         // refuses fail-fast the same way.)
         SessionNativeCompletion::join_gates(detach_complete, quiescent)?;
-        if !self.deferred.proven() {
+        if !self.book.deferred_proven() {
             bail!(
                 "native completion unproved: deferred group slots were not all terminally submitted"
             );
@@ -314,9 +308,7 @@ impl Session {
     /// clears: it retires logically and closes links only at the
     /// terminal detach.
     pub(crate) fn revival_detached(&self, retired: &BTreeSet<usize>) -> BTreeSet<u32> {
-        let blocked = self.setup.backend() != AttachBackend::Multi
-            || self.native_retirement.blocking()
-            || !self.deferred.is_empty();
+        let blocked = self.setup.backend() != AttachBackend::Multi || self.book.waits_for_close();
         revival_detached_from(
             self.book.links(),
             self.book.retained(),
@@ -341,11 +333,7 @@ impl Session {
             DetachQuarantine::Dynamic { object, .. } => objects.contains(object),
         });
         let covered = |link: &RegisteredLink| link.slots().iter().any(|slot| slots.contains(slot));
-        if failed
-            || self.native_retirement.takes_off(slots)
-            || !self.deferred.slots().is_disjoint(slots)
-            || self.book.links().iter().any(covered)
-        {
+        if failed || self.book.takes_off(slots) || self.book.links().iter().any(covered) {
             return OldHooks::Function;
         }
         let follows_loader = |link: &RegisteredLink| match link {

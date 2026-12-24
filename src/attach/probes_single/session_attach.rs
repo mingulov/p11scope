@@ -50,7 +50,7 @@ impl Session {
         // births, stamped on every return path.
         let _attach_window =
             (!targets.is_empty()).then(crate::discovery::pause::hook_attach_window);
-        if self.native_retirement.collected_blocking() && targets.is_empty() {
+        if self.book.collecting() && targets.is_empty() {
             return Ok((Vec::new(), Vec::new()));
         }
         if self
@@ -67,17 +67,7 @@ impl Session {
         if let Some(slot) = targets.iter().find(|slot| self.has_slot_link(slot.index)) {
             bail!("slot {} already has an owned probe link", slot.index);
         }
-        if !targets.is_empty() && self.mutation_stopped() {
-            bail!("static attachment refused while Session is stopping or detached");
-        }
-        if !targets.is_empty() && self.native_retirement.blocking() {
-            bail!(
-                "static attachment refused while old global native ownership is pending or uncertain"
-            );
-        }
-        if !targets.is_empty() && !self.deferred.is_empty() {
-            bail!("static attachment refused while a collected group deferral owns removals");
-        }
+        let come_in = self.book.may_come_in(targets, self.mutation_stopped())?;
         // A′ attach rule: a set count-only switch refuses a semantic
         // attach at that index; count-only (descriptor 0) stays
         // admitted, so a planner that never re-raises count-only slots
@@ -243,6 +233,7 @@ impl Session {
             .map(|banks| banks.geometry_mode());
         let outcome = if self.setup.backend() == AttachBackend::Multi {
             self.attach_targets_multi(
+                &come_in,
                 targets,
                 &attach_targets,
                 roots,
@@ -305,7 +296,7 @@ impl Session {
                     }
                     let result = match attempt.result {
                         Ok(id) => {
-                            book.register(|registration| RegisteredLink::UProbe {
+                            book.register(&come_in, |registration| RegisteredLink::UProbe {
                                 program,
                                 slot: slot.index,
                                 id,

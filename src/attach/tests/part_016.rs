@@ -838,9 +838,9 @@ fn collected_partial_group_real_session_guards_refuse_until_terminal_lp64() -> a
     };
     anyhow::ensure!(!split.1.registrations().is_empty());
     anyhow::ensure!(
-        session.deferred.deferred_group_slots == std::collections::BTreeSet::from([0]),
+        session.book.deferred.deferred_group_slots == std::collections::BTreeSet::from([0]),
         "slot 0 is deferred: {:?}",
-        session.deferred.deferred_group_slots
+        session.book.deferred.deferred_group_slots
     );
     anyhow::ensure!(session.has_slot_link(0) && session.has_slot_link(1));
     // Selective mutation refuses while the slot is deferred.
@@ -863,9 +863,9 @@ fn collected_partial_group_real_session_guards_refuse_until_terminal_lp64() -> a
     session.detach_producers_driven(|| false, &mut Vec::new())?;
     anyhow::ensure!(session.detach.producers_detached);
     anyhow::ensure!(
-        session.deferred.submitted_terminal_slots.contains(&0),
+        session.book.deferred.submitted_terminal_slots.contains(&0),
         "the deferred slot was terminally submitted: {:?}",
-        session.deferred.submitted_terminal_slots
+        session.book.deferred.submitted_terminal_slots
     );
     anyhow::ensure!(!session.has_slot_link(0) && !session.has_slot_link(1));
     session.mint_native_completion()?;

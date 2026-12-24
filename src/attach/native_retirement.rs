@@ -98,6 +98,41 @@ struct Pending {
     refused: bool,
 }
 
+#[cfg(test)]
+impl NativeRetirement {
+    /// A global retirement no worker has finished yet.
+    pub(super) fn pending_for_test() -> Self {
+        let pending = Pending {
+            ticket: RetirementTicket::detached_for_test(),
+            _points: BTreeMap::new(),
+            refused: false,
+        };
+        let mut native = Self::default();
+        native.pending = Some(pending);
+        native
+    }
+
+    /// A collected retirement in the middle of its preparation.
+    pub(super) fn collecting_for_test(worker: &CleanupWorker) -> Self {
+        let preflight = CollectedPreflight {
+            input: NonZeroU64::MIN,
+            q: 0,
+            scope: UProbeScope::AllProcesses,
+            fence: RegistryFence::new(&[], &BTreeMap::new(), &PairBook::default()),
+            worker: worker.identity(),
+            phase: PreflightPhase::InputBase,
+            sizing: SlotSizing::default(),
+            bytes: 0,
+            backing: 0,
+            high: 0,
+            ranks: [0; 10],
+        };
+        let mut native = Self::default();
+        native.preflight = Some(preflight);
+        native
+    }
+}
+
 impl NativeRetirement {
     pub(super) fn blocking(&self) -> bool {
         self.pending.is_some() || self.preflight.is_some() || self.collected.is_some()

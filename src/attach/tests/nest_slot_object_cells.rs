@@ -162,7 +162,7 @@ fn detach_slots_with_ended_clears_requested_cells_post_success() {
         text.matches("clear_slot_objects(").count() == 2
             && text.matches("if outcome.is_ok() {").count() == 2
             && match (
-                text.find("detach_links_with_ended("),
+                text.find("self.detach_links("),
                 text.find("rebuild_affected_groups("),
             ) {
                 (Some(detach), Some(rebuild)) => {

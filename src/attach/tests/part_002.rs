@@ -21,7 +21,7 @@ fn hook_attach_stamps_cover_every_provider_attach_and_skip_the_loader_and_diagno
     const PROVIDER_ATTACHES: [(&str, &str); 3] = [
         (
             "    pub(crate) fn attach_targets(",
-            "self.native_retirement.collected_blocking()",
+            "self.book.collecting()",
         ),
         (
             "    pub(crate) fn attach_dynamic_export(",

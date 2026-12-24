@@ -554,9 +554,7 @@ impl Session {
         replace: &[Slot],
         objects: &PinnedObjects,
     ) -> Result<ReplacementOutcome> {
-        if !replace.is_empty() && self.native_retirement.blocking() {
-            bail!("replacement refused while old global native ownership is pending or uncertain");
-        }
+        self.book.may_come_in(replace, self.mutation_stopped())?;
         if let Some(slot) = replace.iter().find(|slot| self.has_slot_link(slot.index)) {
             bail!(
                 "replacement slot {} still has an old link; detach and synchronize it before reattach",
@@ -629,25 +627,11 @@ impl Session {
 
     pub(super) fn detach_links(
         &mut self,
-        mut select: impl FnMut(&RegisteredLink) -> bool,
-    ) -> Result<()> {
-        self.detach_links_with_ended(&mut select, None, &BTreeSet::new())
-    }
-
-    pub(super) fn detach_links_with_ended(
-        &mut self,
+        leave: &MayLeave,
         mut select: impl FnMut(&RegisteredLink) -> bool,
         ended: Option<(&crate::process::ProcessView, &EndedPidRetirement, &[Slot])>,
         excluded: &BTreeSet<u32>,
     ) -> Result<()> {
-        anyhow::ensure!(
-            !self.native_retirement.collected_blocking(),
-            "native registry mutation refused during original retirement preparation"
-        );
-        anyhow::ensure!(
-            self.deferred.is_empty(),
-            "native registry mutation refused while a collected group deferral owns removals"
-        );
         // Resolve singles' fallible program lookup before extracting any
         // ownership. A refused lookup keeps all native handles untouched and
         // therefore opens no physical detach episode.
@@ -679,6 +663,7 @@ impl Session {
         // Program/group preflight has succeeded: these exact owned links are
         // about to enter the first actual detach attempt.
         let selected = self.book.take_out(
+            leave,
             self.setup.uprobe_scope(),
             self.mutation_stopped(),
             choices,

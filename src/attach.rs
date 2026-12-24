@@ -156,7 +156,7 @@ use deferred_slots::DeferredSlots;
 use detach_record::DetachRecord;
 use discovery_cursor::DiscoveryCursor;
 use events_cursor::EventsCursor;
-use link_book::LinkBook;
+use link_book::{LinkBook, MayComeIn, MayHandOver, MayLeave};
 use pid_owner::PidOwner;
 use setup_facts::SetupFacts;
 mod clock;
@@ -522,8 +522,6 @@ pub struct Session {
     /// `None` once the pause coordinator took it (see [`PauseCell`]).
     pause_cell: Option<PauseCell>,
     count_only: CountOnly,
-    native_retirement: native_retirement::NativeRetirement,
-    deferred: DeferredSlots,
     pid_owner: PidOwner,
     pid_lifecycle: Option<PidLifecycleTap>,
     book: LinkBook,

@@ -500,10 +500,14 @@ pub(crate) fn classify_bpf_loop_probe(
 /// ```compile_fail
 /// use p11scope::attach::OwnedPauseGeneration;
 /// ```
+///
+/// Dropped in this order after `Drop` has stopped the hooks and handed the
+/// links over: the mappings of `stop_gate` and `proofs` (which fails image
+/// coverage) go before the maps and programs of `ebpf`; the facts about links
+/// follow in `book`; `detach` ends a worker nobody took; `counter_banks` is
+/// last, because everything before it is paid from its reservation.
 pub struct Session {
     return_probe_admission: Option<crate::uretprobe_hazard::ReturnProbeAdmission>,
-    /// Mmap of the STOP_GATE cell. Declared first so the mapping unmaps
-    /// before the map FDs owned by `ebpf` close.
     stop_gate: StopGate,
     native_selection: Option<selected_detailed::NativeSelection>,
     proofs: Proofs,
@@ -526,8 +530,7 @@ pub struct Session {
     detach: Teardown,
     #[cfg(feature = "h6-reexec-diagnostic")]
     reexec_diagnostic: Option<reexec_diagnostic::Diagnostic>,
-    /// Last: synchronous Aya links/maps/pins drop before the reservation.
-    /// Every asynchronous transferred link also carries the same keepalive.
+    /// Every link handed to the worker also carries this keepalive.
     counter_banks: Option<counter_banks::CounterBanks>,
 }
 

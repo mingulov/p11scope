@@ -369,7 +369,11 @@ impl Drop for PauseCell {
                 ));
             }
         }
-        let _ = crate::attach::member_stop::rcu_grace_period();
+        if !crate::attach::member_stop::rcu_grace_period() {
+            let _ = crate::sink::try_stderr_line(
+                "p11scope: could not wait for a hook that may still use the dropped pause key",
+            );
+        }
     }
 }
 

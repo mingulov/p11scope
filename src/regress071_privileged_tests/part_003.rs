@@ -300,11 +300,16 @@ fn finish_r071c_count(
         .unwrap_or(0);
     let (live_sum, live_states) = inventory_live_edge_sum(doc, module_id);
     let counted = departed + live_sum;
+    let ((told, told_children), unexpected) = match r071c_told(doc, driver_log) {
+        Ok(told) => (told, None),
+        Err(gap) => ((0, 0), Some(gap)),
+    };
     println!(
         "{tag} owned {module_id}: departed_entries={departed} departed_callers={departed_callers} live_sum={live_sum} live_states={live_states:?}"
     );
     println!("{tag} {}", inventory_gaps_summary(doc));
     println!("{tag} driver_expected={expected} counted={counted}");
+    println!("{tag} rows={counted} told={told} told_children={told_children}");
     let bucket_line = r071c_bucket_line(
         children,
         expected,
@@ -314,7 +319,7 @@ fn finish_r071c_count(
         owned,
     );
     println!("{tag} {bucket_line}");
-    if counted != expected {
+    if counted + told != expected || unexpected.is_some() {
         // Failure evidence first (best effort): the privileged runner
         // uploads the evidence dir with the shard artifact, so the
         // compared slices survive the run.
@@ -337,6 +342,9 @@ fn finish_r071c_count(
                 "{tag} evidence: {R071C_EVIDENCE_DIR_ENV} is unset, slices stay in the workload dir"
             ),
         }
+        if let Some(gap) = unexpected {
+            anyhow::bail!("{tag}: UNEXPECTED GAP on a stream child: {gap}; {bucket_line}");
+        }
         let bucket = r071c_bucket(expected, counted, r071c_unbound_entries(owned));
         if bucket == "unbound_use" || bucket == "unbound_use_partial" {
             anyhow::bail!(
@@ -345,7 +353,7 @@ fn finish_r071c_count(
             );
         }
         anyhow::bail!(
-            "{tag}: UNNAMED LOSS: driver {expected} entries, counted {counted} (departed {departed} + live {live_sum}); {bucket_line}; {}",
+            "{tag}: UNNAMED LOSS: driver {expected} entries, counted {counted} (departed {departed} + live {live_sum}), told in gaps {told}; {bucket_line}; {}",
             inventory_gaps_summary(doc)
         );
     }
@@ -365,18 +373,95 @@ const C_K0: u64 = 10;
 const C_POOL: usize = 64;
 const C_END_MARGIN_S: u64 = 35;
 
+/// The calls a report tells for the driver's children instead of counting them in a row, and
+/// how many children that covers. Only one kind of gap may take calls from a child here: the
+/// count refused for a child that was refused after its exec. Any other gap that takes calls
+/// from a child is returned as the error, with its reason.
+fn r071c_told(doc: &serde_json::Value, driver_log: &Path) -> Result<(u64, u64), String> {
+    const REFUSED_AFTER_EXEC: &str = "exec successor minted without a held predecessor";
+    const REFUSED_COUNT: &str = "rejected demoted count";
+    let children: BTreeSet<u64> = std::fs::read_to_string(driver_log)
+        .unwrap_or_default()
+        .split_whitespace()
+        .filter_map(|word| word.strip_prefix("pid=")?.parse().ok())
+        .collect();
+    let gaps: Vec<(u64, &str, &str)> = doc["gaps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|gap| {
+            let pid = gap["pid"].as_u64().filter(|pid| children.contains(pid))?;
+            Some((pid, gap["subject"].as_str()?, gap["reason"].as_str()?))
+        })
+        .collect();
+    let refused: BTreeSet<u64> = gaps
+        .iter()
+        .filter(|(_, subject, _)| *subject == REFUSED_AFTER_EXEC)
+        .map(|(pid, _, _)| *pid)
+        .collect();
+    let mut calls = 0;
+    let mut told = BTreeSet::new();
+    for (pid, subject, reason) in gaps {
+        // The product writes "(N unattributed calls)", "N unattributed calls: " or "N calls: ".
+        let named: Option<u64> = match reason.split_once(" unattributed calls") {
+            Some((head, _)) => head
+                .rsplit(|c: char| !c.is_ascii_digit())
+                .next()
+                .and_then(|digits| digits.parse().ok()),
+            None => reason
+                .split_once(" calls: ")
+                .and_then(|(head, _)| head.parse().ok()),
+        };
+        match named {
+            Some(named) if subject == REFUSED_COUNT && refused.contains(&pid) => {
+                calls += named;
+                told.insert(pid);
+            }
+            None if subject != REFUSED_COUNT => {}
+            _ => return Err(format!("pid {pid}: {subject}: {reason}")),
+        }
+    }
+    Ok((calls, told.len() as u64))
+}
+
+/// Wait until the observer's event stream shows the provider watched in the process `pid`:
+/// from then on the probes are on the provider.
+fn wait_for_watched(obs: &mut Observer, events: &Path, pid: u32, tag: &str) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let watched = std::fs::read_to_string(events)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .any(|record| {
+                record["kind"] == "edge_observed"
+                    && record["event"]["identity_context"]["caller"]["pid"] == pid
+                    && record["event"]["entries"]["coverage"]["state"] == "watched_no_use"
+            });
+        if watched {
+            return Ok(());
+        }
+        ensure!(
+            obs.child.try_wait()?.is_none() && Instant::now() < deadline,
+            "{tag}: the provider was never watched in pid {pid}: {}",
+            obs.evidence("not watched")
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// Cell (c): `inventory --system` over a 1/s stream of short-lived
 /// callers (each: map, 20 s admission wait, 4+4K entries, exit). The
 /// v0.7.1 regression stops counting entries ~1 min in. The verdict sums
 /// the owned module's departed entries (when the fold exists) plus its
-/// live edge entries (where exited callers stay as rows, as on v0.7.0)
-/// and requires the driver total exactly. Prints R071C lines. Root BPF
-/// lane, serial.
+/// live edge entries (where exited callers stay as rows, as on v0.7.0),
+/// adds the calls told for children refused after their exec, and requires
+/// the driver total exactly. Prints R071C lines. Root BPF lane, serial.
 #[test]
 #[ignore = "privileged: inventory --system counts a 1/s short-lived stream exactly"]
 fn privileged_inventory_system_shortlived_stream_exact_lp64() -> Result<()> {
     let observer = observer_binary()?;
-    let workload = R071Workload::build(&["r071_inv_child"], "r071c")?;
+    let workload = R071Workload::build(&["r071_inv_child", "r071_anchor"], "r071c")?;
     let outcome = cell_c_inner(&workload, &observer);
     keep_on_failure(workload, outcome, "R071C")
 }
@@ -433,8 +518,9 @@ fn cell_c_inner(workload: &R071Workload, observer: &Path) -> Result<()> {
         );
         println!("{TAG} apparatus ok");
     }
+    let events = workload.path("r071c-events.jsonl");
     let obs_start = Instant::now();
-    let mut obs = Observer::spawn(
+    let mut obs = Observer::spawn_with(
         workload,
         observer,
         "inventory",
@@ -442,9 +528,23 @@ fn cell_c_inner(workload: &R071Workload, observer: &Path) -> Result<()> {
         C_DURATION_S,
         "r071c-report.json",
         TAG,
+        &["--event-log", events.to_str().context("event log path")?],
     )?;
     obs.wait_for("p11scope: pass 0:", Duration::from_secs(180), TAG)?;
-    std::thread::sleep(Duration::from_secs(10));
+    // The holder maps the provider, calls nothing and stays to the end: the stream starts only when
+    // the probes are on the provider, so no child's first call can precede them.
+    // It starts after pass 0, so the provider still arrives with a newcomer.
+    let mut holder = LoggedChild::spawn(
+        "holder",
+        workload.bin("r071_anchor")?,
+        &[provider],
+        &[],
+        &workload.path("holder.out"),
+        &workload.conf,
+    )?;
+    holder.wait_for_prefix("ANCHOR ", Duration::from_secs(30))?;
+    wait_for_watched(&mut obs, &events, holder.pid(), TAG)?;
+    println!("{TAG} provider watched in holder pid={}", holder.pid());
     let stream_start = Instant::now();
     let stream_end = obs_start + Duration::from_secs(C_DURATION_S.saturating_sub(C_END_MARGIN_S));
     let driver_log = workload.path("r071c-driver.log");
@@ -578,6 +678,7 @@ fn cell_c_inner(workload: &R071Workload, observer: &Path) -> Result<()> {
         "{TAG}: FIXTURE: {} children still pending at observer stop",
         inflight.len()
     );
+    holder.ensure_alive("before the stream ended")?;
     println!("{TAG} stream done children={children} expected_entries={expected_total}");
     ensure!(children > 0, "{TAG}: FIXTURE: the stream ran zero children");
     obs.wait_exit(Duration::from_secs(C_DURATION_S + 120), TAG)?;

@@ -330,6 +330,30 @@ impl Observer {
         report_name: &str,
         tag: &str,
     ) -> Result<Self> {
+        Self::spawn_with(
+            workload,
+            observer,
+            command,
+            modules,
+            duration_s,
+            report_name,
+            tag,
+            &[],
+        )
+    }
+
+    /// [`Observer::spawn`] with further arguments after the usual ones.
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_with(
+        workload: &R071Workload,
+        observer: &Path,
+        command: &str,
+        modules: &[&Path],
+        duration_s: u64,
+        report_name: &str,
+        tag: &str,
+        more: &[&str],
+    ) -> Result<Self> {
         let report = workload.path(report_name);
         let log = workload.path(&format!("{tag}-observer.log"));
         let file = std::fs::File::create(&log)?;
@@ -342,6 +366,7 @@ impl Observer {
         args.push(format!("{duration_s}s"));
         args.push("-o".to_string());
         args.push(report.display().to_string());
+        args.extend(more.iter().map(|argument| argument.to_string()));
         let child = Command::new(observer)
             .args(&args)
             .env("SOFTHSM2_CONF", &workload.conf)

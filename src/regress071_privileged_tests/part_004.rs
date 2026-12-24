@@ -794,6 +794,64 @@ fn shortlived_stream_finish_passes_exact_without_writing() {
 }
 
 #[test]
+fn shortlived_stream_finish_takes_only_a_refused_childs_calls_as_told() {
+    let _env = R071C_ENV_LOCK.lock().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let (driver_log, observer_log) = planted_shortlived_finish_logs(tmp.path());
+    let _restore = RestoreEvidenceDirEnv::cleared();
+    let exec = "exec successor minted without a held predecessor";
+    let count = "rejected demoted count";
+    let range = "count range (1, 44] (43 unattributed calls); no witness is recorded";
+    // 7506 stand in rows.
+    let finish = |gaps: &[(u64, &str, &str)], made: u64| {
+        let mut doc = planted_shortlived_finish_doc();
+        doc["gaps"] = gaps
+            .iter()
+            .map(|(pid, subject, reason)| {
+                serde_json::json!({"pid": pid, "subject": subject, "reason": reason})
+            })
+            .collect();
+        let (owned, module_id) = inventory_owned_module(&doc, "owned", 11).unwrap();
+        finish_r071c_count(
+            "R071T",
+            &doc,
+            owned,
+            &module_id,
+            &driver_log,
+            &observer_log,
+            162,
+            made,
+        )
+        .map_err(|error| error.to_string())
+    };
+    let refused = [(1234, exec, "refused after its exec"), (1234, count, range)];
+    finish(&refused, 7549).unwrap();
+    // One made call that is in no row and in no gap is a loss.
+    finish(&refused, 7550).unwrap_err();
+    finish(&[], 7507).unwrap_err();
+    // The same words for a process that is not a child of the stream tell nothing.
+    let other = [(999, exec, "refused after its exec"), (999, count, range)];
+    finish(&other, 7549).unwrap_err();
+    // A count refused without the exec refusal, and any other gap that takes calls from a
+    // child, stay red with their reason even where the sum would fit.
+    for gaps in [
+        &[(1234, count, range)][..],
+        &[
+            (1234, exec, "refused after its exec"),
+            (1234, "first count rejected", "43 unattributed calls: no row takes them"),
+        ][..],
+        &[(1234, "settled rows", "43 calls: the row was refused")][..],
+    ] {
+        let error = finish(gaps, 7549).unwrap_err();
+        assert!(error.contains("UNEXPECTED GAP"), "{error}");
+        let error = finish(gaps, 7506).unwrap_err();
+        assert!(error.contains("UNEXPECTED GAP"), "{error}");
+    }
+    // A gap on a child that takes no calls changes nothing.
+    finish(&[(1234, "caller admission failed", "no live process")], 7506).unwrap();
+}
+
+#[test]
 fn shortlived_stream_finish_fails_without_writing_when_unset() {
     let _env = R071C_ENV_LOCK.lock().unwrap();
     let doc = planted_shortlived_finish_doc();

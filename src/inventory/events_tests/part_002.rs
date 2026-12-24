@@ -391,6 +391,8 @@ fn event_log_eviction_trusts_inode_numbers_only_where_they_stay() {
     assert!(renumbers(libc::MSDOS_SUPER_MAGIC as u64));
     assert!(renumbers(0x2011_BAB0));
     assert!(renumbers(libc::FUSE_SUPER_MAGIC as u64));
+    assert!(renumbers(0xFF53_4D42));
+    assert!(renumbers(0xFE53_4D42));
     assert!(!renumbers(libc::EXT4_SUPER_MAGIC as u64));
     assert!(!renumbers(libc::TMPFS_MAGIC as u64));
 }

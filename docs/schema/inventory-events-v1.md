@@ -415,7 +415,8 @@ never sum successive cumulative records for an edge.
   accounted (direct + covered) always equal emitted. If the name holds
   another file than the one rotated there, that file is not deleted and
   `reason` says `the name holds another file; it was left in place` (on
-  FAT, exFAT and FUSE, whose inode numbers change, this is not checked).
+  FAT, exFAT, FUSE and SMB, whose inode numbers change, a regular file
+  at the name is taken for the rotated one).
 - `ended`: `{ended_ns, passes, budgets, gaps_suppressed, stream:
   {rotations, evicted_events, evicted_bytes}, edge_events,
   edges_unretained, instance_events, instances_unretained,

@@ -262,8 +262,8 @@ pub(super) enum Eviction {
     LeftAnotherFile,
 }
 
-/// FAT, exFAT and FUSE give a file another inode number once the kernel has
-/// forgotten it, so there a changed number is no sign of another file, and
+/// FAT, exFAT, FUSE and SMB (when the client numbers files itself) give a file
+/// another inode number once the kernel has forgotten it, so there a changed number is no sign of another file, and
 /// leaving such files would let the rotations grow without end.
 fn keeps_inode_numbers(directory: &File) -> bool {
     !crate::scope::filesystem_magic(directory).is_ok_and(renumbers)
@@ -271,10 +271,14 @@ fn keeps_inode_numbers(directory: &File) -> bool {
 
 pub(super) fn renumbers(filesystem: u64) -> bool {
     const EXFAT_SUPER_MAGIC: u64 = 0x2011_BAB0;
+    const CIFS_SUPER_MAGIC: u64 = 0xFF53_4D42;
+    const SMB2_SUPER_MAGIC: u64 = 0xFE53_4D42;
     [
         libc::MSDOS_SUPER_MAGIC as u64,
         EXFAT_SUPER_MAGIC,
         libc::FUSE_SUPER_MAGIC as u64,
+        CIFS_SUPER_MAGIC,
+        SMB2_SUPER_MAGIC,
     ]
     .contains(&filesystem)
 }

@@ -70,8 +70,9 @@ pub(crate) fn coverage_label_for_edge_at(edge: &EdgeView, now_ns: u64) -> String
     )
 }
 
-/// Entries over every provider: the live edges and the folded ones. Every
-/// provider keeps all its entries, whatever the kind of file.
+/// Entries over every provider: the live edges, the folded ones and the use
+/// no caller could claim. Every provider keeps all its entries, whatever the
+/// kind of file.
 pub(crate) fn entry_sum(presentation: &Presentation) -> crate::provider_sum::ProviderSum<ModuleId> {
     let mut sum = crate::provider_sum::ProviderSum::default();
     for edge in &presentation.edges {
@@ -80,6 +81,9 @@ pub(crate) fn entry_sum(presentation: &Presentation) -> crate::provider_sum::Pro
     for module in &presentation.modules {
         if let Some(departed) = module.departed_use.as_ref() {
             sum.add(Some(module.id), departed.entries, 0, 0);
+        }
+        if let Some(unbound) = module.unbound_use.as_ref() {
+            sum.add(Some(module.id), unbound.entries, 0, 0);
         }
     }
     sum

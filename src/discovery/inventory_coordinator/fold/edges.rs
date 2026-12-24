@@ -151,6 +151,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         record: &crate::discovery::caller_registry::CallerRecord,
         module: ModuleId,
         status: Option<crate::caller_metadata::presentation::MetadataStatus>,
+        made_calls: bool,
     ) {
         #[cfg(test)]
         {
@@ -178,6 +179,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 last_seen_ns: record.last_seen_ns,
                 exec_observed: record.exec_observed,
                 metadata_status: status,
+                made_calls,
             },
         );
     }

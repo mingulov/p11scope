@@ -208,6 +208,11 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
                 let _ = writeln!(out, "{line}");
             }
         }
+        if entries > 0
+            && let Some(sentence) = entry_sum(presentation).entries_sentence()
+        {
+            let _ = writeln!(out, "{sentence}");
+        }
         // Slice 1, issue 9: caller images that never got an identity
         // are missing from M above; name the strain beside it.
         if presentation.identity_unavailable_refused > 0 {
@@ -602,7 +607,7 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
     }
     {
         let sum = entry_sum(presentation);
-        if let Some(sentence) = sum.calls_sentence() {
+        if let Some(sentence) = sum.entries_sentence() {
             let _ = writeln!(out, "Entries at all providers: {}. {sentence}", sum.calls);
         }
     }

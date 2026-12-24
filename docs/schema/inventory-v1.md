@@ -1816,9 +1816,10 @@ conservatively instead of riding to the run end.
 
 Top-level `layer_totals` (always present) holds the entry totals.
 `logical_entries` is every entry at every provider: the sum of
-`edges[].entries.count` and of `modules[].departed_use.entries.count`. An
-entry that one provider passes on to another is an entry at each, so with more
-than one provider this is not the number of calls the programs made.
+`edges[].entries.count`, of `modules[].departed_use.entries.count` and of
+`modules[].unbound_use.entries`. An entry that one provider passes on to
+another is an entry at each, and a call a provider makes inside itself is an
+entry too, so this can be more than the calls the programs made.
 `forwarding_entries` is always 0, kept for readers of earlier documents, and
 `made_by_recorded` is `false`: who made a call is not recorded.
 `departed_use.entries.logical` equals its `count`, and `.forwarding` is 0.

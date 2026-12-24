@@ -609,7 +609,7 @@ fn f7_snapshot_baseline_preserves_interleaved_children() {
             "inventory f7 (1 pass, 2 callers, 2 provider files, 2 edges)\n",
             "coverage: partial - 1 gap\n",
             "key operations: not available - per-key tracking never started, so no key can be named yet (reason: bootstrap_unavailable)\n",
-            "Entries at all providers: 89. A call that is passed on from one provider to another counts at each of them, so this is not the number of calls the programs made.\n",
+            "Entries at all providers: 89. A call that is passed on from one provider to another counts at each of them, and a call that a provider makes inside itself counts too, so this can be more than the calls the programs made.\n",
             "application f7-app0 [c0 pid 70000 incarnation 0] -> module /scale/m0.so [m0]: At least 34 entries observed\n",
             "application f7-app1 [c1 pid 70001 incarnation 0] -> module /scale/m1.so [m1]: At least 55 entries observed\n",
             "Details: retained paths, identities, states and coverage follow.\n",
@@ -697,11 +697,11 @@ fn assert_entry_total(presentation: &Presentation, total: u64, several: bool) {
     let summary = render_snapshot_summary(presentation);
     let line = format!(
         "Entries at all providers: {total}. {}",
-        crate::provider_sum::PASSED_ON_CALLS
+        crate::provider_sum::PASSED_ON_ENTRIES
     );
     assert_eq!(summary.contains(&line), several, "{line}: {summary}");
     assert_eq!(
-        summary.contains(crate::provider_sum::PASSED_ON_CALLS),
+        summary.contains(crate::provider_sum::PASSED_ON_ENTRIES),
         several,
         "{summary}"
     );
@@ -763,6 +763,35 @@ fn folded_entries_are_in_the_total() {
     assert_entry_total(&presentation, 543, true);
 }
 
+/// Entries no caller could claim are in the total, make their provider one
+/// of the providers, and the line that names them says what a sum holds.
+#[test]
+fn unbound_entries_are_in_the_total() {
+    let harness = varied_harness();
+    let mut presentation = presentation_with_entries(&harness, &[22]);
+    presentation.modules[1].unbound_use = Some(crate::discovery::caller_registry::UnboundUse {
+        first_ns: 1,
+        rows: 1,
+        reasons: [("unidentified", 1)].into_iter().collect(),
+        entries: 166,
+        images: Default::default(),
+        images_saturated: false,
+        pids_dropped: 0,
+    });
+    assert_entry_total(&presentation, 188, true);
+    let summary = render_snapshot_summary(&presentation);
+    let mut lines = summary.lines();
+    assert!(
+        lines.any(|line| line.starts_with("unattributed use: at least 166 calls")),
+        "{summary}"
+    );
+    assert_eq!(
+        lines.next(),
+        Some(crate::provider_sum::PASSED_ON_ENTRIES),
+        "{summary}"
+    );
+}
+
 /// A program that ended is named beside the running ones, "at least" like
 /// them; programs folded together share one line with their sum.
 #[test]
@@ -793,21 +822,28 @@ fn ended_programs_read_like_running_ones() {
             last_seen_ns: 2,
             exec_observed: true,
             metadata_status: None,
+            made_calls: true,
         };
         (caller, identity)
     };
+    // A program that ended without a call is not named beside the calls.
+    let (idle_id, mut idle) = identity(93, "/usr/bin/idle");
+    idle.made_calls = false;
     presentation.modules[0].departed_use = Some(DepartedUse {
-        callers: 1,
+        callers: 2,
         entries: 87,
-        identities: [identity(90, "/usr/bin/python3.14")].into_iter().collect(),
+        identities: [identity(90, "/usr/bin/python3.14"), (idle_id, idle)]
+            .into_iter()
+            .collect(),
         ..Default::default()
     });
     presentation.modules[1].departed_use = Some(DepartedUse {
-        callers: 2,
+        callers: 5,
         entries: 9,
         identities: [identity(91, "/usr/bin/a"), identity(92, "/usr/bin/b")]
             .into_iter()
             .collect(),
+        identities_dropped: 3,
         ..Default::default()
     });
     let module = |index: usize| {
@@ -826,7 +862,8 @@ fn ended_programs_read_like_running_ones() {
             module(0)
         ),
         format!(
-            "applications a, b (ended, 2 folded) {} At least 9 entries observed in total",
+            "applications a, b (ended, 2 folded; 3 more ended programs not named) {} \
+             At least 9 entries observed in total",
             module(1)
         ),
     ] {
@@ -835,7 +872,7 @@ fn ended_programs_read_like_running_ones() {
     let concise =
         render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Concise);
     assert!(
-        concise.contains("1 departed caller folded with at least 87 entries"),
+        concise.contains("2 departed callers folded with at least 87 entries"),
         "{concise}"
     );
 }

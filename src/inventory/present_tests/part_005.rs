@@ -403,6 +403,7 @@ fn concise_snapshot_names_folded_modules_and_gates_the_absence_line() {
                 last_seen_ns: 190,
                 exec_observed: true,
                 metadata_status: None,
+                made_calls: true,
             },
         );
     }

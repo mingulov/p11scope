@@ -191,6 +191,7 @@ fn departed_nulls(
                     last_seen_ns: 12,
                     exec_observed: false,
                     metadata_status: None,
+                    made_calls: true,
                 },
             ),
             (
@@ -214,6 +215,7 @@ fn departed_nulls(
                     last_seen_ns: 12,
                     exec_observed: false,
                     metadata_status: None,
+                    made_calls: true,
                 },
             ),
         ]

@@ -286,6 +286,9 @@ pub(crate) struct DepartedIdentity {
     pub last_seen_ns: u64,
     pub exec_observed: bool,
     pub metadata_status: Option<crate::caller_metadata::presentation::MetadataStatus>,
+    /// Whether this caller had entries at the module when it was folded;
+    /// the text names only such programs beside the folded entries.
+    pub made_calls: bool,
 }
 
 /// One folded mechanism row: the same meaning as the edge row (calls

@@ -351,15 +351,19 @@ pub(in crate::inventory) fn budgets_json(
 }
 
 /// Every report the tests make is checked: the entry total is the sum of
-/// the live edges and the folded ones.
+/// the live edges, the folded ones and the unbound use.
 fn debug_check_entry_total(document: &serde_json::Value) {
     if cfg!(debug_assertions) {
         let rows = |key: &str| document[key].as_array().into_iter().flatten();
         let live = rows("edges").map(|edge| &edge["entries"]["count"]);
         let folded = rows("modules").map(|module| &module["departed_use"]["entries"]["count"]);
-        let sum = live.chain(folded).fold(0u64, |total, count| {
-            total.saturating_add(count.as_u64().unwrap_or(0))
-        });
+        let unbound = rows("modules").map(|module| &module["unbound_use"]["entries"]);
+        let sum = live
+            .chain(folded)
+            .chain(unbound)
+            .fold(0u64, |total, count| {
+                total.saturating_add(count.as_u64().unwrap_or(0))
+            });
         debug_assert_eq!(
             document["layer_totals"]["logical_entries"].as_u64(),
             Some(sum),

@@ -664,7 +664,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     subset_edge = subset_edge || modules.contains(module);
                 }
                 if seen_modules.insert(*module) {
-                    self.insert_folded_module_identity(id, record, *module, status);
+                    self.insert_folded_module_identity(id, record, *module, status, folded > 0);
                 }
             }
         }
@@ -684,7 +684,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     subset_instanced = subset_instanced || modules.contains(&module);
                 }
                 if seen_modules.insert(module) {
-                    self.insert_folded_module_identity(id, record, module, status);
+                    // No edge to this module, so no entries of its own.
+                    self.insert_folded_module_identity(id, record, module, status, false);
                 }
             }
         }

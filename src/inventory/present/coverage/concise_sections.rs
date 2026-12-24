@@ -348,9 +348,9 @@ pub(in crate::inventory_present) fn render_verbose_departed(
         )
     });
     for (module, departed) in ended.iter().take(ENDED_LINES_SHOWN) {
-        let names: BTreeSet<String> = departed
-            .identities
-            .values()
+        // Only programs that had entries here are named beside the sum.
+        let called = || departed.identities.values().filter(|id| id.made_calls);
+        let names: BTreeSet<String> = called()
             .map(|identity| {
                 retained_path_label(
                     identity.exe.as_ref().and_then(|exe| exe.path.as_deref()),
@@ -365,7 +365,21 @@ pub(in crate::inventory_present) fn render_verbose_departed(
         if shown.is_empty() {
             shown.push("Unknown executable".to_string());
         }
-        let one = departed.callers == 1;
+        let dropped = departed.identities_dropped;
+        // With no name kept for the entries, the count is all folded callers.
+        let programs = match called().count() as u64 {
+            0 => departed.callers,
+            named => named,
+        };
+        let one = programs == 1 && dropped == 0;
+        let folded = match (one, dropped) {
+            (true, _) => String::new(),
+            (false, 0) => format!(", {programs} folded"),
+            (false, _) => format!(
+                ", {programs} folded; {dropped} more ended program{} not named",
+                if dropped == 1 { "" } else { "s" }
+            ),
+        };
         let mut label = format!("At least {} entries observed", departed.entries);
         if !one {
             label.push_str(" in total");
@@ -378,14 +392,9 @@ pub(in crate::inventory_present) fn render_verbose_departed(
         }
         let _ = writeln!(
             out,
-            "application{} {} (ended{}) -> module {} [{}]: {label}",
+            "application{} {} (ended{folded}) -> module {} [{}]: {label}",
             if one { "" } else { "s" },
             shown.join(", "),
-            if one {
-                String::new()
-            } else {
-                format!(", {} folded", departed.callers)
-            },
             module_display_name(presentation, *module),
             module.label(),
         );

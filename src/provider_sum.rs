@@ -15,7 +15,13 @@ use crate::render::DiscoveredModule;
 
 /// Stands with a total of calls or entries over more than one provider.
 pub(crate) const PASSED_ON_CALLS: &str = "A call that is passed on from one provider to another \
-     counts at each of them, so this is not the number of calls the programs made.";
+     counts at each of them, so this can be more than the calls the programs made.";
+
+/// Stands with a total of inventory entries over more than one provider.
+/// Inventory entries also hold the calls a provider makes inside itself.
+pub(crate) const PASSED_ON_ENTRIES: &str = "A call that is passed on from one provider to another \
+     counts at each of them, and a call that a provider makes inside itself counts too, so this \
+     can be more than the calls the programs made.";
 
 /// Stands with key operations counted at more than one provider.
 pub(crate) const PASSED_ON_OPERATIONS: &str = "Counted at each provider; an operation passed on \
@@ -66,6 +72,11 @@ impl<K: Ord> ProviderSum<K> {
         self.several_providers().then_some(PASSED_ON_CALLS)
     }
 
+    /// The sentence beside a total of inventory entries.
+    pub(crate) fn entries_sentence(&self) -> Option<&'static str> {
+        self.several_providers().then_some(PASSED_ON_ENTRIES)
+    }
+
     /// The sentence beside key operations; `None` with one provider.
     pub(crate) fn operations_sentence(&self) -> Option<&'static str> {
         self.several_providers().then_some(PASSED_ON_OPERATIONS)
@@ -78,17 +89,36 @@ impl ProviderSum {
     pub(crate) fn of_rows(reports: &[SlotReport], modules: &[DiscoveredModule]) -> Self {
         let mut sum = Self::default();
         for row in reports {
-            let provider = row.module.or_else(|| {
-                let target = row.target_object.as_ref()?;
-                modules
-                    .iter()
-                    .find(|module| module.dev == target.dev && module.ino == target.ino)
-                    .map(|module| module.id)
-            });
-            sum.add(provider, row.calls, row.errors, row.in_flight);
+            sum.add(
+                row_provider(row, modules),
+                row.calls,
+                row.errors,
+                row.in_flight,
+            );
         }
         sum
     }
+}
+
+/// The sentence that stands beside a count summed over providers, when more
+/// than one provider had calls.
+pub(crate) fn passed_on_sentence(
+    reports: &[SlotReport],
+    ev: &crate::render::Evidence,
+) -> Option<&'static str> {
+    ProviderSum::of_rows(reports, &ev.discovery.modules).calls_sentence()
+}
+
+/// The provider a report row counts at: its sole owner, else the file that
+/// holds the counted function.
+pub(crate) fn row_provider(row: &SlotReport, modules: &[DiscoveredModule]) -> Option<ModuleId> {
+    row.module.or_else(|| {
+        let target = row.target_object.as_ref()?;
+        modules
+            .iter()
+            .find(|module| module.dev == target.dev && module.ino == target.ino)
+            .map(|module| module.id)
+    })
 }
 
 #[cfg(test)]

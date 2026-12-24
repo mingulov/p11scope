@@ -21,6 +21,9 @@ include!("key_operation_tests/part_010.rs");
 include!("key_operation_tests/part_011.rs");
 include!("key_operation_tests/part_012.rs");
 include!("key_operation_tests/part_013.rs");
+#[path = "key_operation_tests/vocabulary_maps.rs"]
+mod vocabulary_maps;
+use vocabulary_maps::assert_vocabulary_maps_are_exhaustive;
 include!("key_operation_tests/part_014.rs");
 include!("key_operation_tests/part_015.rs");
 include!("key_operation_tests/part_016.rs");

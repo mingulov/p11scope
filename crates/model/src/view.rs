@@ -107,6 +107,9 @@ enum ReuseRefused {
 
 impl ViewIdAllocator {
     /// Empty allocator, like the ID state of a fresh `Engine::empty`.
+    // No `Default`: clippy.toml refuses `new` outside the view table, and a
+    // `default` would be a second way to the same thing.
+    #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
         Self {
             next: 0,
@@ -307,12 +310,6 @@ impl ViewIdAllocator {
     #[cfg(feature = "test-hook")]
     pub fn insert_named(&mut self, id: u32) {
         self.named.insert(id);
-    }
-}
-
-impl Default for ViewIdAllocator {
-    fn default() -> Self {
-        Self::new()
     }
 }
 

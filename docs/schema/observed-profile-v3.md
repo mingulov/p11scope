@@ -1460,7 +1460,7 @@ Run-tree scope gaps file under their own subject. Each record is
 
 Learned-file gaps file under their own subject. Each record is
 `{name: "learned provider file", reason}` with `reason` exactly one of
-the twenty reasons below:
+the twenty-one reasons below:
 
 - `a provider file was learned after its first use; its earlier calls
   were not observed`: the fanotify drain staged a provider file after
@@ -1499,6 +1499,10 @@ the twenty reasons below:
   functions of the tables in the file are hooked, but no process that uses
   the file could be scanned before the capture ended. A provider can also
   make a table while it runs, which its file does not show.
+- `a learned provider file holds far fewer bytes than its size, so the
+  search for its function tables ended early; calls through them may be
+  missing`: a file with holes can claim any length. The search goes on for
+  64 MiB and four times the bytes that the file occupies on its disk.
 - `file learning was unavailable; short-lived first loads of new
   provider files were not learned`: fanotify could not start, the
   drain thread could not spawn, or no filesystem could be marked —

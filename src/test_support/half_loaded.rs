@@ -192,6 +192,31 @@ impl HalfLoadable {
         files
     }
 
+    /// The data goes on for `length` bytes, of which the file holds almost
+    /// none.
+    pub(crate) fn with_a_hole(length: u64) -> Self {
+        let files = Self::built(Symbols::None, &[]);
+        let mut bytes = std::fs::read(&files.provider).unwrap();
+        let word = |bytes: &[u8], at: usize| {
+            u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) as usize
+        };
+        let count = usize::from(bytes[56]);
+        let last = (word(&bytes, 32)..)
+            .step_by(56)
+            .take(count)
+            .filter(|at| bytes[*at] == 1)
+            .last()
+            .unwrap();
+        for at in [last + 32, last + 40] {
+            bytes[at..at + 8].copy_from_slice(&length.to_le_bytes());
+        }
+        let end = word(&bytes, last + 8) as u64 + length;
+        std::fs::write(&files.provider, bytes).unwrap();
+        let file = std::fs::File::options().write(true).open(&files.provider);
+        file.unwrap().set_len(end).unwrap();
+        files
+    }
+
     /// A second list has only functions of another library.
     pub(crate) fn with_a_foreign_list() -> Self {
         Self::built(Symbols::None, &["-DFOREIGN"])

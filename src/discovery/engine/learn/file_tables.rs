@@ -16,7 +16,7 @@ const TIME_PER_TICK: std::time::Duration = std::time::Duration::from_millis(20);
 pub(in crate::discovery::engine) struct WaitingFile {
     key: ObjectKey,
     path: String,
-    /// Only the first file in the queue has one.
+    /// Begun already. It rests while other files have their turn.
     search: Option<FileTableSearch>,
     /// Its exported functions were hooked in an earlier tick.
     late: bool,
@@ -29,6 +29,12 @@ impl WaitingFile {
 }
 
 impl LearnState {
+    /// How many files have a search that is not at its end.
+    #[cfg(test)]
+    pub(in crate::discovery::engine) fn files_searched(&self) -> usize {
+        self.file_searches.len()
+    }
+
     /// The tables that were read from the file `key` itself.
     pub(super) fn tables_read_from_file(
         &self,
@@ -63,7 +69,8 @@ impl Engine {
         });
     }
 
-    /// Goes on with one file. What is not done waits for the next tick.
+    /// Goes on with one file. One that is not done gets behind the others, so
+    /// that a large file holds up none of them.
     pub(in crate::discovery::engine) fn go_on_with_file_tables(&mut self) {
         self.go_on_with_file_tables_for(TIME_PER_TICK);
     }
@@ -77,7 +84,12 @@ impl Engine {
         }
         let mut first = self.learn.file_searches.remove(0);
         if !self.go_on_with_file(&mut first, time) {
-            self.learn.file_searches.insert(0, first);
+            if !self.learn.file_searches.is_empty()
+                && let Some(search) = &mut first.search
+            {
+                search.rest();
+            }
+            self.learn.file_searches.push(first);
         }
         for waiting in &mut self.learn.file_searches {
             waiting.late = true;
@@ -104,6 +116,7 @@ impl Engine {
             waiting.search = Some(search);
             return false;
         }
+        let gave_up = search.gave_up();
         let pins = self.inputs.prearm_input().map(|input| &input.pins);
         let same = pins.is_some_and(|pins| {
             let changed = pins.changed_among([id]);
@@ -111,6 +124,12 @@ impl Engine {
         });
         let full =
             self.learn.run_learned_modules.len() >= crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP;
+        if gave_up {
+            self.mark_partial(
+                crate::render::LEARNED_SKIP_SUBJECT,
+                crate::render::LEARNED_TABLE_SEARCH_ENDED_REASON,
+            );
+        }
         let Some(module) = search.finish().filter(|_| same && !full) else {
             return true;
         };

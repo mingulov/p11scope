@@ -147,6 +147,32 @@ fn a_file_that_asks_for_too_much_work_is_not_searched() {
     assert!(search(&files.provider).is_none());
 }
 
+/// A file that claims a terabyte and holds a few pages: the search ends, and
+/// what stands in the file is found. One of real bytes is read to its end.
+#[test]
+fn the_search_grows_with_the_bytes_that_a_file_holds() {
+    let files = HalfLoadable::with_a_hole(1 << 40);
+    let (mut holes, file) = search(&files.provider).unwrap();
+    let steps = (0..1000).take_while(|_| !holes.step(&file, STEP)).count();
+    assert!((64..70).contains(&steps), "{steps}");
+    assert!(holes.gave_up());
+    assert_eq!(holes.finish().unwrap().tables.len(), 1);
+    let (mut held, file) = search(&HalfLoadable::new(Symbols::None).provider).unwrap();
+    while !held.step(&file, STEP) {}
+    assert!(!held.gave_up());
+}
+
+/// A search that rested finds the same.
+#[test]
+fn a_search_goes_on_after_a_rest() {
+    let files = HalfLoadable::with_the_list_last(Symbols::None);
+    let (mut search, file) = search(&files.provider).unwrap();
+    while !search.step(&file, 1024) {
+        search.rest();
+    }
+    assert_eq!(search.finish(), read(&files.provider));
+}
+
 /// A file of any size is read to its end in small steps, and a table that lies
 /// across the border of two steps is found once.
 #[test]

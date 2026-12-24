@@ -259,7 +259,7 @@ pub(crate) const PAUSE_RELEASE_UNPROVEN_REASON: &str = "the release after a fail
 pub(crate) const MEMBER_STOP_SKIP_SUBJECT: &str = "run first-map stop";
 pub(crate) const MEMBER_STOP_UNAVAILABLE_REASON: &str =
     "the run first-map stop was unavailable; descendants ran without first-map protection";
-/// Learned-file gaps file under this subject with twenty finite reasons
+/// Learned-file gaps file under this subject with twenty-one finite reasons
 /// (schema v3): the staged-file count rides in
 /// `evidence.learned_staged_files`, the loss in
 /// `evidence.learned_event_loss`, the cap excess in
@@ -280,6 +280,9 @@ pub(crate) const LEARNED_TABLE_LATE_REASON: &str = "the function table of a lear
 /// A provider can hand out a table that it makes while it runs. The file does
 /// not tell, so its own tables are not the last word.
 pub(crate) const LEARNED_TABLE_FILE_ONLY_REASON: &str = "the function tables of a learned provider file are known from the file only; calls through a table made at run time may be missing";
+/// A file full of holes can claim any length. The search ends at a limit that
+/// grows with the bytes that the file holds.
+pub(crate) const LEARNED_TABLE_SEARCH_ENDED_REASON: &str = "a learned provider file holds far fewer bytes than its size, so the search for its function tables ended early; calls through them may be missing";
 pub(crate) const LEARNED_UNAVAILABLE_REASON: &str =
     "file learning was unavailable; short-lived first loads of new provider files were not learned";
 pub(crate) const LEARNED_REPLACED_DELETED_REASON: &str =

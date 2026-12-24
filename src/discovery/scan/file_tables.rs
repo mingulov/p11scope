@@ -20,6 +20,12 @@ use scopekit_elf::{
 /// Data searched in one step.
 const STEP: usize = 1024 * 1024;
 const PAGE: u64 = 4096;
+/// What is searched of any file. Above that it depends on the bytes the file
+/// really holds: one full of holes can claim any length. A file system that
+/// packs its files names fewer bytes than there are, so several times as much
+/// is searched.
+const SEARCHED_OF_ANY_FILE: u64 = 64 * 1024 * 1024;
+const SEARCHED_FOR_A_BYTE: u64 = 4;
 /// Where the file is taken to be mapped. Its link-time numbers must not fall
 /// there, or a word that the loader never fills in could pass for an address.
 const PLACES: [(ElfAbi, u64); 4] = [
@@ -112,14 +118,34 @@ pub(crate) struct FileTableSearch {
     maps: Vec<MapEntry>,
     backed_ends: Vec<u64>,
     /// The writable data: an index into `maps` and the words that the loader
-    /// fills in. It writes nowhere else.
-    data: Vec<(usize, LoaderFilledSpan)>,
+    /// fills in. It writes nowhere else. `None` while the search rests.
+    data: Option<Vec<(usize, LoaderFilledSpan)>>,
     facts: ElfExportFacts,
     module: ScannedModule,
     /// The tables are known and the interfaces that name them are looked for.
     for_interfaces: bool,
     /// The place of the next step: an index into `data` and a distance.
     next: (usize, usize),
+    /// How many more bytes are searched.
+    left: u64,
+}
+
+/// The writable data of `maps`, with the words that the loader fills in.
+fn filled_data(file: &File, maps: &[MapEntry]) -> Option<Vec<(usize, LoaderFilledSpan)>> {
+    let written = |entry: &MapEntry| entry.permissions[1..3] == *b"w-";
+    let spans: Vec<_> = (maps.iter().filter(|entry| written(entry)))
+        .map(|entry| (entry.start, entry.end - entry.start))
+        .collect();
+    let mappings: Vec<_> = (maps.iter())
+        .map(|entry| FileMapping {
+            start: entry.start,
+            end: entry.end,
+            offset: entry.file_offset,
+        })
+        .collect();
+    let filled = read_file_filled(file, &mappings, &spans).ok()?;
+    let data = (0..maps.len()).filter(|index| written(&maps[*index]));
+    Some(data.zip(filled).collect())
 }
 
 impl FileTableSearch {
@@ -141,22 +167,8 @@ impl FileTableSearch {
             mappings_of(&segments.loads, segments.abi, key)?
                 .into_iter()
                 .unzip();
-        let written = |entry: &MapEntry| entry.permissions[1..3] == *b"w-";
-        let spans: Vec<_> = (maps.iter().filter(|entry| written(entry)))
-            .map(|entry| (entry.start, entry.end - entry.start))
-            .collect();
-        let mappings: Vec<_> = (maps.iter())
-            .map(|entry| FileMapping {
-                start: entry.start,
-                end: entry.end,
-                offset: entry.file_offset,
-            })
-            .collect();
-        let filled = read_file_filled(file, &mappings, &spans).ok()?;
-        let data = (0..maps.len())
-            .filter(|index| written(&maps[*index]))
-            .zip(filled)
-            .collect();
+        let data = filled_data(file, &maps)?;
+        let held = std::os::unix::fs::MetadataExt::blocks(&file.metadata().ok()?) * 512;
         let mut wanted = hooks.names();
         wanted.extend(standard_function_names());
         wanted.sort_unstable();
@@ -188,11 +200,12 @@ impl FileTableSearch {
         Some(Self {
             maps,
             backed_ends,
-            data,
+            data: Some(data),
             facts,
             module,
             for_interfaces: false,
             next: (0, 0),
+            left: SEARCHED_OF_ANY_FILE.saturating_add(held.saturating_mul(SEARCHED_FOR_A_BYTE)),
         })
     }
 
@@ -209,6 +222,16 @@ impl FileTableSearch {
         }
     }
 
+    /// Other files come first now. What takes much memory is read again later.
+    pub(crate) fn rest(&mut self) {
+        self.data = None;
+    }
+
+    /// Whether the search ended before the end of the file.
+    pub(crate) fn gave_up(&self) -> bool {
+        self.left == 0
+    }
+
     /// Searches the next `size` bytes. Says whether the search is at its end.
     fn step(&mut self, file: &File, size: usize) -> bool {
         // More than that is no provider. What was found is not used then.
@@ -217,7 +240,17 @@ impl FileTableSearch {
         {
             return true;
         }
-        let Some((map, span)) = self.data.get(self.next.0) else {
+        if self.left == 0 {
+            return true;
+        }
+        if self.data.is_none() {
+            self.data = filled_data(file, &self.maps);
+        }
+        let Some(data) = &self.data else {
+            // It could be read before, so it is no longer what it was.
+            return true;
+        };
+        let Some((map, span)) = data.get(self.next.0) else {
             if self.for_interfaces || self.module.tables.is_empty() {
                 return true;
             }
@@ -232,6 +265,7 @@ impl FileTableSearch {
         let length = (entry.end - entry.start) as usize;
         let from = self.next.1;
         let to = length.min(from + size);
+        self.left = self.left.saturating_sub((to - from) as u64);
         let memory = FileMemory {
             file,
             maps: &self.maps,
@@ -254,7 +288,7 @@ impl FileTableSearch {
         let span = span.part(from / width..to / width);
         let work = LoaderWork::complete_with(span, &mut shot, layout);
         let Ok(index) = index_maps_or_refuse(&self.maps, &mut budget) else {
-            self.next = (self.data.len(), 0);
+            self.next = (data.len(), 0);
             return false;
         };
         // What starts near the end of a step is looked at in the next one,

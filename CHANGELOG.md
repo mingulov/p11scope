@@ -14,7 +14,6 @@ versioned separately and are opaque, exact dispatch keys.
   directory where an earlier run had left rotated files, lost the event log
   at the first rotation: the run numbered its rotations from 1 again, found
   the name taken and wrote no more events. It now continues the numbers.
-- `profile --system` counts all calls of tools that live a fraction of a
 - `profile --system` counts the calls of tools that live a fraction of a
   second, from their second run on, also when the provider exports only its
   getter functions. p11scope now reads the function tables that stand in the

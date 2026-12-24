@@ -188,6 +188,47 @@ fn files_that_take_several_ticks_are_read_in_turn() {
     assert_eq!(rows(&engine), [true, true, true]);
 }
 
+/// A large file with holes does not hold up the provider behind it.
+#[test]
+fn a_large_file_with_holes_does_not_hold_up_another() {
+    let (holes, usual) = (
+        HalfLoadable::with_a_hole(1 << 27),
+        HalfLoadable::new(Symbols::None),
+    );
+    let mut engine = system_engine();
+    report(&mut engine, &[&holes, &usual]);
+    // The large one is hashed first, which takes some services.
+    for _ in 0..200 {
+        if engine.learn.files_searched() == 2 {
+            break;
+        }
+        engine.service_learned_files_inner(8);
+    }
+    assert_eq!(
+        engine.learn.files_searched(),
+        2,
+        "{:?}",
+        engine.publish.counters.object_skips
+    );
+    let mut session = ScriptedSession::default();
+    // Alone it takes three: its data, once more for interfaces, the end.
+    let mut turns = 0;
+    while hooks(&engine, &usual).len() < 68 {
+        engine.go_on_with_file_tables_for(std::time::Duration::ZERO);
+        engine.apply_learned_staging(&mut session);
+        turns += 1;
+        assert!(turns <= 2 * 5, "it waits for the other file");
+    }
+    let ended = crate::render::LEARNED_TABLE_SEARCH_ENDED_REASON;
+    assert!(!has_row(&engine, ended));
+    for _ in 0..100 {
+        engine.go_on_with_file_tables_for(std::time::Duration::ZERO);
+    }
+    engine.apply_learned_staging(&mut session);
+    assert_eq!(hooks(&engine, &holes).len(), 68);
+    assert!(has_row(&engine, ended));
+}
+
 #[test]
 fn a_learned_table_with_a_foreign_function_is_still_owed() {
     let files = HalfLoadable::with_a_foreign_function();

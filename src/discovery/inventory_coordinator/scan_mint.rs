@@ -16,6 +16,8 @@ owned_state! {
         /// inventory run must not retain pins for providers its broad
         /// admission never took (e.g. an uninitialized table's object).
         scan_mint_requested: bool,
+        /// When the collection of the run's first absorbed scan began.
+        first_scan_began_ns: Option<u64>,
         /// DEMO-4: the latest catalog lowering's reconciled scan
         /// modules and aggregate pins, stashed at absorb time for
         /// no-manifest scan-seal attempts (cloned by
@@ -42,6 +44,7 @@ impl ScanMint {
         Self {
             semantic_inputs: semantics::SemanticInputs::new(Vec::new()),
             scan_mint_requested: false,
+            first_scan_began_ns: None,
             scan_mint_sources: None,
             scan_mint_fresh: false,
             scan_mint_admission: None,
@@ -155,6 +158,19 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// its deferred scan seal, before the first pass.
     pub(crate) fn note_scan_mint_requested(&mut self) {
         self.scan_mint.scan_mint_requested = true;
+    }
+
+    /// Remember when the run's first scan began.
+    pub(super) fn note_scan_began(&mut self, began_ns: Option<u64>) {
+        self.scan_mint.first_scan_began_ns = self.scan_mint.first_scan_began_ns.or(began_ns);
+    }
+
+    /// How long ago the run's first scan began. Asked at the first peek,
+    /// this is what that scan took.
+    pub(crate) fn since_first_scan_began(&self) -> Option<std::time::Duration> {
+        let began = self.scan_mint.first_scan_began_ns?;
+        let now = crate::attach::monotonic_ns()?;
+        Some(std::time::Duration::from_nanos(now.saturating_sub(began)))
     }
 
     /// Whether absorb stashes scan-mint sources for this run (every

@@ -121,6 +121,9 @@ impl ClassicDriver<'_> {
     /// across the failure still discloses the settle the seal outlasted.
     /// A pass without a new scan holds without counting.
     pub(in crate::inventory) fn settle_scan_seal(&mut self) -> Option<ScanSealAdmission> {
+        if let Some(took) = self.coordinator.since_first_scan_began() {
+            self.scan_seal_settle.time_first_scan(took);
+        }
         // A pass without a new scan holds: it neither counts nor
         // breaks a streak, and never starts over an older scan.
         let ScanSealPeek::Scan(peek) = scan_seal_peek_sets(self.coordinator) else {

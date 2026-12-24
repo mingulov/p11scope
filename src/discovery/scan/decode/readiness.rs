@@ -144,22 +144,29 @@ impl LoaderWork {
         tables.len() < before && !self.too_much
     }
 
-    /// Whether `snapshot` holds what looks like the start of a function table,
-    /// a version and its first functions, whose addresses only the loader
-    /// knows. Such words are often zero, so no table is decoded there.
+    /// Whether `snapshot` holds what looks like a function table whose first
+    /// functions only the loader knows: a version, and then nothing but such
+    /// words, empty ones and addresses of code. Such words are often zero, so
+    /// no table is decoded there.
     pub(in crate::discovery::scan) fn holds_open_table(
         &self,
         snapshot: &DataSnapshot,
         layout: LinuxLayout,
+        is_code: impl Fn(u64) -> bool,
     ) -> bool {
+        const FEWEST_FUNCTIONS: usize = 67;
         let Some(span) = self.spans.get(&snapshot.index) else {
             return self.refused;
         };
         let words = words_of(snapshot, layout);
-        words.iter().enumerate().any(|(at, word)| {
-            word >> 16 == 0
-                && matches!(word & 0xff, 2 | 3)
-                && (at + 1..at + 5).all(|slot| span.unfinished(slot..slot + 1, &words))
+        let open = |slot: usize| span.unfinished(slot..slot + 1, &words);
+        let mut tables = words.windows(FEWEST_FUNCTIONS + 1).enumerate();
+        tables.any(|(at, table)| {
+            table[0] >> 16 == 0
+                && matches!(table[0] & 0xff, 2 | 3)
+                && (at + 1..at + 5).all(open)
+                && (table.iter().enumerate().skip(5))
+                    .all(|(slot, word)| *word == 0 || is_code(*word) || open(at + slot))
         })
     }
 

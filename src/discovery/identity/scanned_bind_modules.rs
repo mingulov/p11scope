@@ -430,8 +430,10 @@ pub(super) fn bind_scanned_modules_inner(
         // A run-persistent learned module's refused entries name the
         // finite learned-tables row in the lost stream (the table
         // keeps the per-entry detail); every other module files the
-        // per-entry row in both.
-        let learned_view = module.view == crate::discovery::engine::Engine::RUN_LEARNED_VIEW_ID;
+        // per-entry row in both. So does one read from its file: its
+        // other entries stay hooked.
+        let learned_view = module.view == crate::discovery::engine::Engine::RUN_LEARNED_VIEW_ID
+            && !module.is_read_from_file();
         let mut entry_objects = Vec::with_capacity(scanned.tables.len());
         let mut forward_verified = Vec::with_capacity(scanned.tables.len());
         // Entries of one module name few distinct (object, path) pairs, and

@@ -18,7 +18,8 @@ versioned separately and are opaque, exact dispatch keys.
   second, from their second run on, also when the provider exports only its
   getter functions. p11scope now reads the function tables from the provider
   file itself. With `--prearm-module` the first run is counted too. Before,
-  only the getter calls were shown. See
+  only the getter calls were shown. Functions known only this way can be
+  shown without a name; `--manifest` names them. See
   [KI-57](docs/known-limitations.md#ki-57).
 
 ## [0.8.2] - 2026-12-25

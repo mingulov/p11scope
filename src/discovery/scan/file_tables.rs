@@ -313,7 +313,13 @@ impl FileTableSearch {
             let _ = budget.take_table_anchors_out();
             self.open |= !stopped.is_empty() || !budget.take_table_swept().1;
             self.open |= work.drop_open(&mut tables, shot, layout);
-            self.open |= work.refused_for_good() || work.holds_open_table(shot, layout);
+            self.open |= work.refused_for_good();
+            self.open |= work.holds_open_table(shot, layout, |word| {
+                let mut maps = self.maps.iter();
+                maps.any(|entry| {
+                    entry.permissions[2] == b'x' && (entry.start..entry.end).contains(&word)
+                })
+            });
             let last = entry.start + (to - overlap) as u64;
             for table in tables {
                 let inside = |known: &ScannedTable| {
@@ -338,6 +344,21 @@ impl FileTableSearch {
         read
     }
 
+    /// Whether what was found is what the exported getters hand out. A
+    /// provider can also make a table while it runs, and its file then holds
+    /// none of it.
+    fn answers_the_getters(&self) -> bool {
+        const GETTER: &str = "C_GetFunctionList";
+        let mut exports = self.facts.exports.iter();
+        let getter = exports.find(|(name, _)| name == GETTER);
+        let listed = getter.is_none_or(|(_, offset)| {
+            let mut entries = self.module.tables.iter().flat_map(|table| &table.entries);
+            entries.any(|entry| entry.name == GETTER && entry.file_offset == *offset)
+        });
+        let mut interfaces = self.module.interfaces.iter();
+        listed && (!self.facts.getter_present || interfaces.any(|it| it.table.is_some()))
+    }
+
     /// The result of a search that is at its end.
     pub(crate) fn finish(mut self) -> FileTables {
         let named: BTreeSet<_> = (self.module.interfaces.iter())
@@ -352,15 +373,16 @@ impl FileTableSearch {
                 whole: false,
             };
         }
+        let whole = !self.open && self.answers_the_getters();
         // The addresses are of a process that does not exist. The place in
         // the file is what identifies a table.
         for table in &mut self.module.tables {
             table.address = 0;
         }
-        self.module.tables_scan_finished = !self.open;
+        self.module.tables_scan_finished = whole;
         FileTables {
             module: Some(self.module),
-            whole: !self.open,
+            whole,
         }
     }
 }

@@ -77,7 +77,13 @@ still teaches p11scope the file, so its calls are not counted; the report
 says so. A table that the file alone does not tell, because it
 names functions of another library or is made while the provider runs, is
 still read from a running program. When only very short tools use such a
-provider, the report can show only its getter calls and says partial.
+provider, calls to functions known only from that table are missing and the
+report says partial.
+
+Haskoki 0.7.0.0 makes the tables of its interfaces while it runs. Its calls are
+counted through the older table in its file, but that table alone does not
+prove which function is which, so most of them are shown as `function #N
+(unnamed)`. Add `--manifest` to get the names.
 
 Before that, p11scope read such a table only from a running program. Some
 providers export only their getter functions (`C_GetFunctionList`,

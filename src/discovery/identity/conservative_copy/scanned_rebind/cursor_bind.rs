@@ -456,6 +456,7 @@ impl ScannedRebindCursor {
                     // `bind_scanned_modules`.
                     let learned = self.module.as_ref().is_some_and(|module| {
                         module.view == crate::discovery::engine::Engine::RUN_LEARNED_VIEW_ID
+                            && !module.is_read_from_file()
                     });
                     let done = if learned {
                         self.skip_copy

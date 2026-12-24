@@ -64,6 +64,7 @@ fn the_file_tells_the_same_table_as_a_process_that_loaded_it() {
         HalfLoadable::new(Symbols::None),
         HalfLoadable::with_a_shared_page(Symbols::None),
         HalfLoadable::with_the_list_last(Symbols::None),
+        HalfLoadable::with_a_record_like_a_list(),
     ] {
         let living = scanned(&files);
         let FileTables { module, whole } = read(&files.provider);
@@ -85,12 +86,14 @@ fn a_table_with_a_symbol_is_left_to_a_living_process() {
     assert!(module.is_none() && !whole);
 }
 
-/// The finished table is used at once, the other one is still owed.
+/// The finished table is used at once. The other one, or the ones that the
+/// provider makes for its interfaces, are still owed.
 #[test]
 fn a_table_beside_an_open_one_is_read() {
     for files in [
         HalfLoadable::new(Symbols::InASecondList),
         HalfLoadable::with_a_foreign_list(),
+        HalfLoadable::with_interfaces_made_later(),
     ] {
         let FileTables { module, whole } = read(&files.provider);
         let module = module.unwrap();

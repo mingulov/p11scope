@@ -36,6 +36,13 @@ extern unsigned long foreign(void);
 #define X(n) (void *)foreign,
 struct list elsewhere = { 0x2802, { TEN(X, 1) TEN(X, 2) TEN(X, 3) TEN(X, 4) TEN(X, 5) TEN(X, 6) X(1) X(2) X(3) X(4) X(5) X(6) X(7) X(8) } };
 #endif
+#ifdef RECORD
+extern unsigned long foreign(void);
+void *record[80] = { (void *)3, (void *)foreign, (void *)foreign, (void *)foreign, (void *)foreign, 0, (void *)&table };
+#endif
+#ifdef INTERFACES
+unsigned long C_GetInterface(void) { return 1; }
+#endif
 KIND struct list table __attribute__((visibility("hidden"))) = LIST((void *)C_GetFunctionList);
 #ifdef MANY_MORE
 #define HUNDRED TEN(P, 1) TEN(P, 2) TEN(P, 3) TEN(P, 4) TEN(P, 5) TEN(P, 6) TEN(P, 1) TEN(P, 2) TEN(P, 3) TEN(P, 4)
@@ -180,6 +187,18 @@ impl HalfLoadable {
     /// A second list has only functions of another library.
     pub(crate) fn with_a_foreign_list() -> Self {
         Self::built(Symbols::None, &["-DFOREIGN"])
+    }
+
+    /// Data that starts like a list of another library's functions and goes on
+    /// as something else.
+    pub(crate) fn with_a_record_like_a_list() -> Self {
+        Self::built(Symbols::None, &["-DRECORD"])
+    }
+
+    /// The provider also exports `C_GetInterface`, but its file holds no
+    /// interface: those are made while it runs.
+    pub(crate) fn with_interfaces_made_later() -> Self {
+        Self::built(Symbols::None, &["-DINTERFACES"])
     }
 
     /// The list is constant: it starts the writable segment, in a file page

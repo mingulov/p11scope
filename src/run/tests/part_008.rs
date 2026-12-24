@@ -818,14 +818,24 @@ fn terminal_discovery_fatal_after_gap_names_and_counts_once() {
 /// the start runs out meanwhile. The program runs, so it is left alone.
 #[test]
 fn a_missing_exec_record_does_not_kill_the_program_at_the_start_deadline() {
-    let mut child = spawn("/bin/sleep", &["60"]);
-    let deadline = Instant::now() + Duration::from_millis(500);
-    child
-        .release_until_recorded(deadline, || None, || Some(false))
-        .unwrap();
-    assert!(Instant::now() > deadline, "the start deadline passed in the wait");
-    assert!(child.exec_confirmed && child.released && child.still_running());
-    child.terminate_and_reap().unwrap();
+    // A busy machine can use up a short limit before the program has even
+    // started. That start says nothing about the record: try a longer one.
+    let mut limits = [500, 2_000, 8_000, 30_000].map(Duration::from_millis).into_iter();
+    loop {
+        let limit = limits.next().expect("the program starts within 30 s");
+        let mut child = spawn("/bin/sleep", &["60"]);
+        let deadline = Instant::now() + limit;
+        let released = child.release_until_recorded(deadline, || None, || Some(false));
+        if matches!(released, Err(ExecHandoffError::Deadline)) && !child.exec_confirmed {
+            child.terminate_and_reap().unwrap();
+            continue;
+        }
+        released.unwrap();
+        assert!(Instant::now() > deadline, "the start deadline passed in the wait");
+        assert!(child.exec_confirmed && child.released && child.still_running());
+        child.terminate_and_reap().unwrap();
+        break;
+    }
 }
 
 /// An operator stop while only the record is missing is the ordinary stop of

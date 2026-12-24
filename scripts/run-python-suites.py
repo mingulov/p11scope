@@ -107,6 +107,7 @@ RUN = [
     ("test_bpf_kernels_omission.py", []),
     ("test_bpf_marker_callee.py", []),
     ("test_call_write_effects.py", []),
+    ("test_record_truth.py", []),
     ("test_check_bpf_load_journal.py", []),
     ("test_journal_load_verdict.py", []),
     ("test_privileged_tests_workflow.py", []),

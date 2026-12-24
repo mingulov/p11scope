@@ -3,6 +3,8 @@
 //! Length-stash losses: the two kernel counter baselines, the disclosed
 //! totals and whether they may undercount.
 
+use crate::attach::capture::loss_rise;
+
 owned_state! {
     #[derive(Default)]
     pub(super) struct LengthLoss {
@@ -49,30 +51,22 @@ impl LengthLoss {
 
     /// Fold one read of both counters: per-counter deltas on a rise.
     pub(super) fn note_totals(&mut self, insert: u64, mismatch: u64) -> (Option<u64>, Option<u64>) {
-        let insert_delta = insert.saturating_sub(self.length_stash_seen.0);
-        let mismatch_delta = mismatch.saturating_sub(self.length_stash_seen.1);
-        self.length_stash_seen = (insert, mismatch);
         (
-            (insert_delta > 0).then_some(insert_delta),
-            (mismatch_delta > 0).then_some(mismatch_delta),
+            loss_rise(&mut self.length_stash_seen.0, insert),
+            loss_rise(&mut self.length_stash_seen.1, mismatch),
         )
     }
 
     /// Fold one insert-counter read. A rise also waits for its mismatch
     /// half in [`Self::take_pending_insert`].
     pub(super) fn note_insert_total(&mut self, insert: u64) -> Option<u64> {
-        let delta = insert.saturating_sub(self.length_stash_seen.0);
-        self.length_stash_seen.0 = insert;
-        if delta > 0 {
-            let pending = self
-                .pending_stash_insert_delta
-                .unwrap_or(0)
-                .saturating_add(delta);
-            self.pending_stash_insert_delta = Some(pending);
-            Some(delta)
-        } else {
-            None
-        }
+        let rise = loss_rise(&mut self.length_stash_seen.0, insert)?;
+        let pending = self
+            .pending_stash_insert_delta
+            .unwrap_or(0)
+            .saturating_add(rise);
+        self.pending_stash_insert_delta = Some(pending);
+        Some(rise)
     }
 
     /// Take the undisclosed insert-failure rise once.
@@ -82,8 +76,20 @@ impl LengthLoss {
 
     /// Fold one mismatch-counter read: `Some(delta)` on a rise.
     pub(super) fn note_mismatch_total(&mut self, mismatch: u64) -> Option<u64> {
-        let delta = mismatch.saturating_sub(self.length_stash_seen.1);
-        self.length_stash_seen.1 = mismatch;
-        (delta > 0).then_some(delta)
+        loss_rise(&mut self.length_stash_seen.1, mismatch)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lower_reading_does_not_tell_a_loss_twice() {
+        let mut loss = LengthLoss::default();
+        let told = [10, 0, 10].map(|total| loss.note_totals(total, total));
+        assert_eq!(told, [(Some(10), Some(10)), (None, None), (None, None)]);
+        assert_eq!(loss.note_insert_total(0), None);
+        assert_eq!(loss.note_mismatch_total(12), Some(2));
     }
 }

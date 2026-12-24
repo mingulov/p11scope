@@ -3,6 +3,8 @@
 //! EVENTS ring loss: the kernel counter baseline, the disclosed total and
 //! whether it may undercount.
 
+use crate::attach::capture::loss_rise;
+
 owned_state! {
     #[derive(Default)]
     pub(super) struct RingLoss {
@@ -42,11 +44,20 @@ impl RingLoss {
         false
     }
 
-    /// Fold one cumulative counter read: `Some(delta)` on a rise. The
-    /// kernel counter only grows, so the last read is the next baseline.
+    /// Fold one cumulative counter read: `Some(delta)` on a rise.
     pub(super) fn note_total(&mut self, total: u64) -> Option<u64> {
-        let delta = total.saturating_sub(self.events_ring_loss_seen);
-        self.events_ring_loss_seen = total;
-        (delta > 0).then_some(delta)
+        loss_rise(&mut self.events_ring_loss_seen, total)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lower_reading_does_not_tell_a_loss_twice() {
+        let mut loss = RingLoss::default();
+        let told = [10, 0, 10].map(|total| loss.note_total(total));
+        assert_eq!(told, [Some(10), None, None]);
     }
 }

@@ -136,14 +136,24 @@ pub(super) type InfoReturnGate = dyn Fn(
         crate::uretprobe_hazard::Action,
     > + Send;
 
+/// How much a cumulative kernel loss counter rose above `seen`, the highest
+/// value read so far, which follows. One counter only grows, so a lower
+/// reading is a bad read, not a new start: it changes nothing.
+pub(crate) fn loss_rise(seen: &mut u64, total: u64) -> Option<u64> {
+    let rise = total.checked_sub(*seen).filter(|rise| *rise > 0)?;
+    *seen = total;
+    Some(rise)
+}
+
 /// The one lifecycle-ring loss rule every consumer applies (the capture
 /// book, the native binder, the lane's tally): a health read's DISCOVERY
 /// ring-loss counter above what the consumer already saw is new loss.
 /// Returns the new count, or `None` when nothing new was lost (or the
 /// counters were not read).
 pub(crate) fn ring_loss_rose(seen: u64, counters: Option<[u64; 5]>) -> Option<u64> {
-    let ring_loss = counters?[0];
-    (ring_loss > seen).then_some(ring_loss)
+    let mut highest = seen;
+    loss_rise(&mut highest, counters?[0])?;
+    Some(highest)
 }
 
 /// The capture book's demotion for [`ring_loss_rose`]: the new count and

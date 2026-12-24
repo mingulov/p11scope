@@ -899,6 +899,11 @@ fn reload_race(scan_between: bool) -> Result<()> {
         "no reload went unseen, so its report was not tested"
     );
     ensure!(
+        !scan_between || ids.len() as u64 > reloads / 2,
+        "scans told only {} loads apart over {reloads} reloads",
+        ids.len()
+    );
+    ensure!(
         harness.events == ledger,
         "observed {} calls, ledger {ledger}",
         harness.events

@@ -15,7 +15,7 @@ use std::time::Instant;
 const STEP_ENTRIES: usize = 64;
 /// The mount table is read whole or not at all: this long, this much.
 const MOUNT_READ_TIME: Duration = Duration::from_millis(20);
-const MOUNT_READ_BYTES: u64 = 8 << 20;
+pub(super) const MOUNT_READ_BYTES: u64 = 8 << 20;
 
 /// The mounts inside the indexed roots; `None` when the table could not be
 /// read within its bounds.
@@ -44,8 +44,7 @@ impl MountTableBudget for MountRead {
 
 /// One mount table, within [`MOUNT_READ_TIME`] and [`MOUNT_READ_BYTES`]. A
 /// traced process controls how long its table is.
-pub(super) fn read_table(path: &str) -> Option<String> {
-    let table = std::fs::File::open(path).ok()?;
+pub(super) fn read_table(table: std::fs::File) -> Option<String> {
     let mut budget = MountRead {
         until: crate::clock::now() + MOUNT_READ_TIME,
     };
@@ -54,7 +53,7 @@ pub(super) fn read_table(path: &str) -> Option<String> {
 
 /// The calling thread's mounts inside `roots`.
 pub(super) fn read_mounts(roots: &[PathBuf]) -> Mounts {
-    let table = read_table("/proc/thread-self/mountinfo")?;
+    let table = read_table(std::fs::File::open("/proc/thread-self/mountinfo").ok()?)?;
     let roots: Vec<PathBuf> = roots
         .iter()
         .filter_map(|dir| dir.canonicalize().ok())

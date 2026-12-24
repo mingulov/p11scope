@@ -2,12 +2,13 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! The mount tables the overlay proof reads: each once per pass.
 
-use super::index_build::read_table;
+use super::index_build::{MOUNT_READ_BYTES, read_table};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-/// The table bytes one pass holds. Past it no further table is read.
+/// The table bytes one pass holds or spends on failed reads. Past it no
+/// further table is read.
 const PASS_BYTES: usize = 32 << 20;
 
 #[derive(Default)]
@@ -36,8 +37,15 @@ pub(super) fn table(path: &str) -> Option<Rc<str>> {
         if tables.held >= PASS_BYTES {
             return None;
         }
-        let table = read_table(path).map(Rc::<str>::from);
-        tables.held += table.as_ref().map_or(0, |table| table.len());
+        // A process that has ended has no table to open and costs nothing.
+        let opened = std::fs::File::open(path).ok();
+        let failed = if opened.is_some() {
+            MOUNT_READ_BYTES as usize
+        } else {
+            0
+        };
+        let table = opened.and_then(read_table).map(Rc::<str>::from);
+        tables.held += table.as_ref().map_or(failed, |table| table.len());
         tables.by_path.insert(path.to_string(), table.clone());
         table
     })

@@ -720,7 +720,7 @@ fn privileged_broken_overlay_hard_link_takes_no_other_name() {
         let renamed = merged.join("renamed.real");
         // Looked up before the change, so the overlay keeps their inodes.
         let _ = (stat_ino(&written), stat_ino(&merged.join("renamed")));
-        std::fs::write(&written, std::fs::read("/bin/sleep").unwrap()).unwrap();
+        std::fs::write(&written, std::fs::read("/bin/sh").unwrap()).unwrap();
         std::fs::rename(merged.join("renamed"), &renamed).unwrap();
 
         let lone = merged.join("lone");
@@ -738,8 +738,11 @@ fn privileged_broken_overlay_hard_link_takes_no_other_name() {
         }
 
         // The process itself is the one that ran: its record names it.
+        // A shell waiting on its input: `sleep` may be one program of many
+        // names, which would not run under this one.
         let mut child = std::process::Command::new(&written)
-            .arg("30")
+            .args(["-c", "read line"])
+            .stdin(std::process::Stdio::piped())
             .spawn()
             .unwrap();
         let link = real_maps_identity_proc_exe_link(&format!("/proc/{}/exe", child.id()));
@@ -823,8 +826,7 @@ fn a_mount_table_is_read_within_its_bound_and_once_per_pass() {
     assert_eq!(read().as_deref(), Some(row));
     std::fs::write(&path, "").unwrap();
     assert_eq!(pass_tables::table(shown).as_deref(), Some(row), "same pass");
-    begin_probe_pass();
-    assert_eq!(pass_tables::table(shown).as_deref(), Some(""));
+    assert_eq!(read().as_deref(), Some(""));
 
     // The row that would prove the name is there, but the table is too long.
     std::fs::write(&path, row.repeat((9 << 20) / row.len())).unwrap();
@@ -832,4 +834,16 @@ fn a_mount_table_is_read_within_its_bound_and_once_per_pass() {
     assert_eq!(pass_tables::table(shown), None);
     std::fs::write(&path, row).unwrap();
     assert_eq!(pass_tables::table(shown), None, "not tried again this pass");
+
+    // Reads that fail spend the pass's bytes too.
+    std::fs::write(&path, row.repeat((9 << 20) / row.len())).unwrap();
+    let small = dir.path().join("small");
+    std::fs::write(&small, row).unwrap();
+    begin_probe_pass();
+    for n in 0..4 {
+        let long = dir.path().join(format!("long{n}"));
+        std::fs::hard_link(&path, &long).unwrap();
+        assert_eq!(pass_tables::table(long.to_str().unwrap()), None);
+    }
+    assert_eq!(pass_tables::table(small.to_str().unwrap()), None, "spent");
 }

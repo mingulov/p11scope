@@ -60,8 +60,25 @@ mod overload;
 pub(crate) use overload::*;
 #[path = "machine/absence_scan.rs"]
 mod absence_scan;
+// Returning the actual owned phase on every error prevents a failed callback
+// from dropping Raw/H8/report/frame custody or replaying its earlier phase.
+macro_rules! retain_on_refusal {
+    ($phase:expr, $result:expr) => {
+        match $result {
+            Ok(value) => value,
+            Err(_) => return ($phase, Err(SemanticRefusal::Unavailable)),
+        }
+    };
+}
+
 #[path = "machine/advance.rs"]
 mod advance;
+#[path = "machine/audited_advance.rs"]
+mod audited_advance;
+#[path = "machine/collecting_advance.rs"]
+mod collecting_advance;
+#[path = "machine/idle_advance.rs"]
+mod idle_advance;
 use absence_scan::AbsenceScan;
 #[cfg(test)]
 #[path = "machine/posed_faults.rs"]

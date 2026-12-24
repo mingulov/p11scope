@@ -3,6 +3,7 @@
 //! split-from: src/discovery/inventory_coordinator.rs
 
 use super::*;
+use crate::inspect_system::MemberStatus;
 
 owned_state! {
     /// Processes that started after the last scan pass looked.
@@ -122,6 +123,15 @@ impl Newcomers {
     pub(crate) fn pass_completed(&mut self) {
         self.completed_scan_pass = true;
     }
+}
+
+/// A member the pass left unread because its maps are the prior pass's.
+pub(super) fn unchanged_unread(
+    catalog: &crate::inspect_system::Catalog,
+    process: &crate::inspect_system::ProcessRecord,
+) -> bool {
+    catalog.unchanged.contains(&process.pid)
+        && matches!(process.status, MemberStatus::NotSelected { loss: None })
 }
 
 /// The members a pass examined: every listed one but those that had
@@ -362,6 +372,54 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .saturating_add(counted);
     }
 
+    /// What the next pass owes no scan, by pid, with whether it holds a
+    /// provider or a mapping edge. A process enters by a scan that
+    /// finished with no gap of its own and no provider left without a
+    /// table; it stays while the passes leave it as unchanged. New,
+    /// failed, cut-short, demoted and unread processes are absent.
+    fn settled_members(&self, catalog: &crate::inspect_system::Catalog) -> BTreeMap<u32, bool> {
+        let gapped: BTreeSet<u32> = catalog.skipped.iter().filter_map(|gap| gap.pid).collect();
+        let untabled: BTreeSet<u32> = catalog
+            .objects
+            .iter()
+            .flat_map(|object| &object.observations)
+            .filter(|seen| seen.tables.is_empty() && !seen.exports.is_empty())
+            .map(|seen| seen.pid)
+            .collect();
+        let cut_short = Self::truncated_member_pids(catalog);
+        let mut settled = BTreeMap::new();
+        for process in &catalog.processes {
+            let pid = process.pid;
+            let holds = if catalog.unchanged.contains(&pid)
+                && matches!(
+                    process.status,
+                    MemberStatus::MapsMatched | MemberStatus::NotSelected { loss: None }
+                ) {
+                self.scan_pass.settled(pid)
+            } else {
+                let finished = Self::member_outcome(process, &cut_short, u64::MAX)
+                    == crate::discovery::scan_pass::MemberOutcome::Decoded
+                    && !gapped.contains(&pid)
+                    && !untabled.contains(&pid);
+                finished.then_some(!process.objects.is_empty())
+            };
+            if let Some(holds) = holds {
+                settled.insert(pid, holds || self.has_mapping_edge(pid));
+            }
+        }
+        settled
+    }
+
+    /// Whether `pid`'s live caller has an edge a later pass must still
+    /// confirm or end.
+    pub(super) fn has_mapping_edge(&self, pid: u32) -> bool {
+        self.adapter.live_id(pid).is_some_and(|caller| {
+            self.registry
+                .edges_of(caller)
+                .any(|edge| matches!(edge.mapping, MappingState::Mapped | MappingState::Uncertain))
+        })
+    }
+
     /// Record an applied pass's tasks: examined members (deep-scanned
     /// and maps-matched) join next-pass freshness after pruning to the
     /// pass enumeration, while every enumerated member joins cross-pass
@@ -400,8 +458,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             }
         }
         groups.retain(|_, members| !members.is_empty());
+        let settled = self.settled_members(catalog);
         self.scan_pass
-            .leave_priors(catalog.sweep_digests.clone(), groups);
+            .leave_priors(catalog.sweep_digests.clone(), groups, settled);
         let current: BTreeMap<u32, Option<u64>> = catalog
             .processes
             .iter()
@@ -444,6 +503,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     .and_then(|member| member.start_time),
             );
             self.newcomers.ever_enumerated.insert(task);
+            // Nothing was attempted because nothing changed: what the
+            // cursor knows about this member stays.
+            if unchanged_unread(catalog, process) {
+                continue;
+            }
             outcomes.push((
                 task,
                 Self::member_outcome(process, &cut_short, hog_threshold),

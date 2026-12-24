@@ -98,6 +98,7 @@ fn priors(entries: &[(u32, Option<u64>, u64)]) -> ScanPriors {
             .map(|(pid, generation, digest)| (*pid, (*generation, *digest)))
             .collect(),
         mapper_groups: BTreeMap::new(),
+        holders: BTreeSet::new(),
     }
 }
 
@@ -111,6 +112,7 @@ fn grouped_priors(entries: &[(u32, Option<u64>, u64)], groups: &[(usize, &[u32])
             .iter()
             .map(|(id, pids)| (*id, pids.iter().copied().collect()))
             .collect(),
+        holders: BTreeSet::new(),
     }
 }
 
@@ -798,6 +800,7 @@ fn consecutive_collections_skip_proven_unchanged_members() {
             })
             .collect::<BTreeMap<_, _>>(),
         mapper_groups: BTreeMap::new(),
+        holders: BTreeSet::new(),
     };
     let second = run(&priors, &tiers);
     let live = |pid: u32| crate::process::process_start_time(pid).ok();
@@ -825,4 +828,74 @@ fn consecutive_collections_skip_proven_unchanged_members() {
         second.selected, expected,
         "selection is rarity order minus proven-unchanged members"
     );
+}
+
+/// Under the cap a pass after the first one leaves unchanged processes
+/// unread, by the same maps comparison as over the cap, and scans every
+/// process that something is owed to.
+#[test]
+fn a_second_pass_under_the_cap_skips_only_unchanged_processes_owed_nothing() {
+    use super::{CaptureWorkBudget, HookRegistry, StageTimings, collect_members_identity};
+
+    // A process of our own that stays as it is between the passes.
+    let mut child = std::process::Command::new("sleep")
+        .arg("120")
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let run =
+        |priors: &ScanPriors, tiers: &crate::discovery::scan_pass::MemberTiers, one_shot: bool| {
+            let mut timings = StageTimings::new();
+            let mut table = crate::discovery::handle_table::HandleTable::new(1000);
+            collect_members_identity(
+                &[],
+                &HookRegistry::builtin(),
+                Some(usize::MAX),
+                &mut timings,
+                false,
+                CaptureWorkBudget::default(),
+                false,
+                tiers,
+                priors,
+                &mut table,
+                one_shot,
+            )
+            .0
+        };
+    let none = crate::discovery::scan_pass::MemberTiers::default();
+    let first = run(&ScanPriors::empty(), &none, false);
+    assert!(!first.cap_hit);
+    assert!(first.sweep_for_test().is_empty(), "nothing to attribute");
+    let digest = first.digests_for_test()[&pid];
+    let start = crate::process::process_start_time(pid).unwrap();
+    let tiers = crate::discovery::scan_pass::MemberTiers {
+        examined: [pid].into_iter().collect(),
+        ..Default::default()
+    };
+    let second = |prior: Option<(u64, u64)>, holds: bool| {
+        let mut priors = ScanPriors::empty();
+        if let Some((start, digest)) = prior {
+            priors.digests.insert(pid, (Some(start), digest));
+        }
+        if holds {
+            priors.holders.insert(pid);
+        }
+        let collection = run(&priors, &tiers, false);
+        let unread = collection.unchanged_for_test().contains(&pid);
+        assert_eq!(unread, !collection.selected.contains(&pid));
+        unread
+    };
+    assert!(second(Some((start, digest)), false), "unchanged");
+    assert!(!second(Some((start, digest ^ 1)), false), "changed maps");
+    assert!(!second(Some((start + 1, digest)), false), "new start time");
+    assert!(!second(None, false), "owed a scan: not in the priors");
+    assert!(!second(Some((start, digest)), true), "holds a provider");
+    let once = run(&ScanPriors::empty(), &none, true);
+    assert!(
+        once.digests_for_test().is_empty(),
+        "one-shot compares nothing"
+    );
+    child.kill().unwrap();
+    child.wait().unwrap();
 }

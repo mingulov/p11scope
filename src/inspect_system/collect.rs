@@ -383,12 +383,15 @@ pub(super) struct Collection {
     /// into the confirmation reads.
     pub(super) budget: CaptureWorkBudget,
     /// Per-swept-pid maps-snapshot digest: the next pass's skip priors.
-    /// Empty under the cap (no sweep ran).
+    /// Empty for a one-shot run under the cap (nothing to compare).
     pub(super) digests: BTreeMap<u32, u64>,
     /// Per-swept-pid generation start-time, read beside the digest:
     /// every swept pid pairs a prior, not only read members. Pids
     /// whose start-time was unreadable are absent and never skip.
     pub(super) generations: BTreeMap<u32, u64>,
+    /// Members this pass did not scan because their maps are the prior
+    /// pass's: that pass's verdict about them stands.
+    pub(super) unchanged: BTreeSet<u32>,
 }
 
 impl Collection {
@@ -423,8 +426,13 @@ impl Collection {
 /// reuse, and unreadable generations never skip; the rolling
 /// backstop withholds one cohort per pass (never the whole map).
 pub(crate) struct ScanPriors {
+    /// Only processes whose prior scan finished: a new one, a failed or
+    /// cut-short scan, or a provider with no table yet has no entry.
     pub(crate) digests: BTreeMap<u32, (Option<u64>, u64)>,
     pub(crate) mapper_groups: BTreeMap<usize, BTreeSet<u32>>,
+    /// Processes among `digests` that map a provider or have a mapping
+    /// edge: without a maps confirmation (under the cap) they are scanned.
+    pub(crate) holders: BTreeSet<u32>,
 }
 
 impl ScanPriors {
@@ -432,6 +440,7 @@ impl ScanPriors {
         Self {
             digests: BTreeMap::new(),
             mapper_groups: BTreeMap::new(),
+            holders: BTreeSet::new(),
         }
     }
 }
@@ -771,6 +780,7 @@ pub(crate) fn collect_pid_with_count_manifests(
         budget,
         digests: BTreeMap::new(),
         generations: BTreeMap::new(),
+        unchanged: BTreeSet::new(),
     };
     let mut bound = bind_collection(&mut collection);
     prepare_count_manifests(

@@ -267,6 +267,8 @@ pub(crate) struct Catalog {
     /// Per-swept-pid (generation start-time, maps digest): the next pass's
     /// deep-scan skip priors. Internal capture memory, never rendered.
     pub sweep_digests: BTreeMap<u32, (Option<u64>, u64)>,
+    /// [`Collection::unchanged`]: not scanned because nothing changed.
+    pub unchanged: BTreeSet<u32>,
     /// Monotonic launch instant of this collection, stamped by the
     /// collection funnel at its entry. The demand-admission shield
     /// compares it against a caller's first-observed instant: a call
@@ -673,7 +675,16 @@ pub(super) fn assemble(
                     .get(pid)
                     .map(|(loss, detail)| format!("{}: {detail}", loss.label()))
             });
-            (MemberStatus::NotSelected { loss }, Vec::new(), None)
+            // An unchanged member keeps the generation its digest was
+            // read beside, so it stays the same task across passes.
+            let generation = collection
+                .unchanged
+                .contains(pid)
+                .then(|| MemberGeneration {
+                    start_time: collection.generations.get(pid).copied(),
+                    exe: None,
+                });
+            (MemberStatus::NotSelected { loss }, Vec::new(), generation)
         };
         processes.push(ProcessRecord {
             application: if let Some(member) = members_by_pid.get(pid) {
@@ -955,6 +966,7 @@ pub(super) fn assemble(
         exclude_inputs,
         stage_timings: StageTimings::new(),
         sweep_digests,
+        unchanged: collection.unchanged,
         // The funnels stamp the launch instant post-hoc (they own the
         // entry clock); assemble leaves it unmeasured.
         collection_start_ns: None,

@@ -787,6 +787,7 @@ fn catalog_with(objects: Vec<CatalogObject>) -> Catalog {
         explanation: None,
         stage_timings: StageTimings::new(),
         sweep_digests: BTreeMap::new(),
+        unchanged: Default::default(),
     }
 }
 

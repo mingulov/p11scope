@@ -113,9 +113,9 @@ pub(in crate::inspect_system) fn collect_members_identity(
     let cap = max_scan_pids.unwrap_or(MAX_SCAN_PIDS);
     let mut noise = DiscoveryNoiseAggregator::default();
 
-    // Phase 1+2, exactly like capture discovery: the sweep and the
-    // rarity selection run only over the cap; under it selection orders
-    // by the pass cursor tiers. Recorded tiers order never-scanned
+    // Phase 1+2, exactly like capture discovery: the rarity selection
+    // runs only over the cap; under it selection orders by the pass
+    // cursor tiers. Recorded tiers order never-scanned
     // groups first so multi-pass scans cannot starve a newcomer; single
     // passes pass empty tiers. Past the cap
     // the sweep is kept: C1b attributes the unselected pids from it
@@ -123,6 +123,9 @@ pub(in crate::inspect_system) fn collect_members_identity(
     // then, from its counts.
     let mut sweep = Vec::new();
     let mut sweep_unavailable = BTreeSet::new();
+    // Under the cap a multi-pass run reads the same maps, only to compare
+    // them with the next pass's: nothing is attributed from them.
+    let mut compared = Vec::new();
     let cap_hit = census_over_cap(&pids, Path::new("/proc"), cap);
     let mut selected: Vec<u32> = if cap_hit {
         progress!(
@@ -152,23 +155,35 @@ pub(in crate::inspect_system) fn collect_members_identity(
         sweep_unavailable = unavailable;
         selected
     } else {
-        progress!(
-            "p11scope: sweep skipped ({} processes fit the {cap} cap)",
-            pids.len()
-        );
+        if one_shot {
+            progress!(
+                "p11scope: sweep skipped ({} processes fit the {cap} cap)",
+                pids.len()
+            );
+        } else {
+            let sweep_start = monotonic_ns();
+            // A listing the budget cut short leaves processes without a
+            // digest, so they are scanned: no loss to report.
+            compared = sweep_process_maps(&pids, &mut budget)
+                .into_selection_with_unavailable()
+                .0;
+            timings.span(StageKind::Scan, "sweep", sweep_start, monotonic_ns());
+        }
         budget.charge(tiers.identity_checks);
         tiers.order_under_cap(&pids)
     };
 
-    // Cross-pass deep-scan skip: selected members whose maps digest and
-    // live generation both match the prior pass, and whose pid the pass
-    // cursor already saw decoded, leave the deep-scan selection and flow
-    // through the confirm path as unselected members (their mappings are
-    // byte-identical to decoded ones). Members never scanned stay
-    // selected and re-decode. Under the cap no sweep ran, so nothing
-    // skips. Selection order is untouched: the filter only drops
-    // proven-unchanged members from its output.
-    let digests: BTreeMap<u32, u64> = sweep
+    // Cross-pass deep-scan skip, one rule under and over the cap: a
+    // selected member whose maps digest and live generation both match
+    // the prior pass, and whose prior scan finished (the priors hold only
+    // those), leaves the deep-scan selection. Over the cap it flows
+    // through the confirm path as an unselected member. Under the cap
+    // there is no confirm path, so a member holding a provider stays
+    // selected: its mappings are proven only by scanning it. An empty
+    // listing (kernel thread, unreadable maps) compares equal to any
+    // other empty one and never skips. Selection order is untouched.
+    let maps = if cap_hit { &sweep } else { &compared };
+    let digests: BTreeMap<u32, u64> = maps
         .iter()
         .map(|(pid, entries)| (*pid, digest_maps_snapshot(entries)))
         .collect();
@@ -176,7 +191,7 @@ pub(in crate::inspect_system) fn collect_members_identity(
     // cover members no deep scan or maps match reached, not only read
     // members. One stat read per pid; unreadable pids pair with `None`
     // and never skip.
-    let generations: BTreeMap<u32, u64> = sweep
+    let generations: BTreeMap<u32, u64> = maps
         .iter()
         .filter_map(|(pid, _)| {
             crate::process::process_start_time(*pid)
@@ -185,26 +200,31 @@ pub(in crate::inspect_system) fn collect_members_identity(
         })
         .collect();
     let mut selected_set: BTreeSet<_> = selected.iter().copied().collect();
-    if !priors.digests.is_empty() && !sweep.is_empty() {
-        let candidates: Vec<(u32, Vec<MapEntry>)> = sweep
+    let mut unchanged = BTreeSet::new();
+    if !priors.digests.is_empty() && !maps.is_empty() {
+        let candidates: Vec<(u32, Vec<MapEntry>)> = maps
             .iter()
-            .filter(|(pid, _)| selected_set.contains(pid))
-            .map(|(pid, entries)| (*pid, entries.clone()))
+            .filter(|(pid, entries)| {
+                selected_set.contains(pid)
+                    && !entries.is_empty()
+                    && (cap_hit || !priors.holders.contains(pid))
+            })
+            .cloned()
             .collect();
         let scanned = tiers.scanned_equivalent();
-        let skip = unchanged_skip_set(
+        unchanged = unchanged_skip_set(
             &candidates,
             priors,
             |pid| crate::process::process_start_time(pid).ok(),
             &scanned,
         );
-        if !skip.is_empty() {
+        if !unchanged.is_empty() {
             progress!(
                 "p11scope: skipping {} unchanged members (maps identical since the prior pass)...",
-                skip.len()
+                unchanged.len()
             );
-            selected.retain(|pid| !skip.contains(pid));
-            selected_set.retain(|pid| !skip.contains(pid));
+            selected.retain(|pid| !unchanged.contains(pid));
+            selected_set.retain(|pid| !unchanged.contains(pid));
         }
     }
 
@@ -307,6 +327,7 @@ pub(in crate::inspect_system) fn collect_members_identity(
             budget,
             digests,
             generations,
+            unchanged,
         },
         custody,
     )

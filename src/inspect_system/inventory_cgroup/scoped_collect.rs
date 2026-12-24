@@ -235,6 +235,7 @@ pub(crate) fn collect_with(
         budget,
         digests: std::collections::BTreeMap::new(),
         generations: std::collections::BTreeMap::new(),
+        unchanged: Default::default(),
     };
     let mut bound = if work.charge(
         collection

@@ -218,6 +218,7 @@ fn empty_explanation_prefers_the_confinement_fix_to_sudo() {
             budget: crate::discovery::scan::CaptureWorkBudget::default(),
             digests: std::collections::BTreeMap::new(),
             generations: std::collections::BTreeMap::new(),
+            unchanged: Default::default(),
         }
     }
     let confined = vec![super::PidGap::scope(super::Skipped {
@@ -318,6 +319,7 @@ fn empty_collection() -> super::Collection {
         ),
         digests: std::collections::BTreeMap::new(),
         generations: std::collections::BTreeMap::new(),
+        unchanged: Default::default(),
     }
 }
 

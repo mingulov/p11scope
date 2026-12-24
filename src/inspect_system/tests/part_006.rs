@@ -14,6 +14,7 @@
             budget: CaptureWorkBudget::default(),
             digests: BTreeMap::new(),
             generations: BTreeMap::new(),
+            unchanged: Default::default(),
         };
         let catalog = catalog_of(collection, HashMap::new(), false);
         assert!(catalog.objects.is_empty(), "no provider was mapped");

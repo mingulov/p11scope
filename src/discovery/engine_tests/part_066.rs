@@ -587,6 +587,7 @@ fn never_scanned_selection_rep_survives_the_skip_set() {
             .into_iter()
             .collect(),
         mapper_groups: [(0, [6].into_iter().collect())].into_iter().collect(),
+        holders: Default::default(),
     };
     let live = |pid: u32| {
         if pid == 6 { Some(60) } else { Some(2640) }

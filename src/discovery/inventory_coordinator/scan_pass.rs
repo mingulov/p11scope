@@ -32,6 +32,9 @@ owned_state! {
         /// singletons, failing toward never-skip. Replaced wholesale with
         /// the digests; discarded passes record nothing.
         mapper_groups_prior: BTreeMap<usize, BTreeSet<u32>>,
+        /// Processes the next pass owes no scan while their maps stay as
+        /// they are, each with whether it holds a provider.
+        settled_prior: BTreeMap<u32, bool>,
         passes: u64,
     }
 }
@@ -44,6 +47,7 @@ impl ScanPass {
             pass_reclaim: crate::inventory::PassReclaim::new(),
             maps_prior: BTreeMap::new(),
             mapper_groups_prior: BTreeMap::new(),
+            settled_prior: BTreeMap::new(),
             passes: 0,
         }
     }
@@ -64,15 +68,23 @@ impl ScanPass {
         &mut self.pass_reclaim
     }
 
-    /// What the next scan may skip: digests per process, and the
-    /// processes that mapped each watched object.
+    /// What the next scan may skip: digests per process, the processes
+    /// that mapped each watched object, and those owed nothing.
     pub(crate) fn leave_priors(
         &mut self,
         digests: BTreeMap<u32, (Option<u64>, u64)>,
         mappers: BTreeMap<usize, BTreeSet<u32>>,
+        settled: BTreeMap<u32, bool>,
     ) {
         self.maps_prior = digests;
         self.mapper_groups_prior = mappers;
+        self.settled_prior = settled;
+    }
+
+    /// Whether `pid` was owed nothing after the last applied pass, and if
+    /// so whether it held a provider.
+    pub(super) fn settled(&self, pid: u32) -> Option<bool> {
+        self.settled_prior.get(&pid).copied()
     }
 }
 
@@ -565,7 +577,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 process.status,
                 crate::inspect_system::MemberStatus::NotSelected { .. }
                     | crate::inspect_system::MemberStatus::Unreadable { .. }
-            ) {
+            ) || super::newcomers::unchanged_unread(catalog, process)
+            {
                 continue;
             }
             unscanned.insert(process.pid);
@@ -919,8 +932,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     }
 
     /// The deep-scan skip priors for the next collection: the last
-    /// applied pass's per-pid digests minus the rolling-backstop
-    /// cohort (`pid % N == passes % N`, re-proved this pass), plus
+    /// applied pass's per-pid digests of the processes owed nothing,
+    /// minus the rolling-backstop cohort (`pid % N == passes % N`, re-proved this pass), plus
     /// the watch-feeding mapper groups (representatives ride every
     /// pass, so peers always confirm). Before the first pass both
     /// maps are empty and everything scans.
@@ -931,11 +944,18 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .maps_prior
             .iter()
             .filter(|(pid, _)| u64::from(**pid) % SKIP_BACKSTOP_EVERY != cohort)
+            .filter(|(pid, _)| self.scan_pass.settled(**pid).is_some())
             .map(|(pid, prior)| (*pid, *prior))
+            .collect();
+        let holders = digests
+            .keys()
+            .filter(|pid| self.scan_pass.settled(**pid) == Some(true))
+            .copied()
             .collect();
         crate::inspect_system::ScanPriors {
             digests,
             mapper_groups: self.scan_pass.mapper_groups_prior.clone(),
+            holders,
         }
     }
 }

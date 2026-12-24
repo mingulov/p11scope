@@ -669,6 +669,7 @@ impl Scene {
             exclude_inputs: Vec::new(),
             stage_timings: crate::timing::StageTimings::new(),
             sweep_digests: std::collections::BTreeMap::new(),
+            unchanged: Default::default(),
         }
     }
 

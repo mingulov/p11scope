@@ -142,6 +142,10 @@ impl Collection {
         &self.digests
     }
 
+    pub(crate) fn unchanged_for_test(&self) -> &BTreeSet<u32> {
+        &self.unchanged
+    }
+
     pub(crate) fn sweep_for_test(&self) -> &Vec<(u32, Vec<MapEntry>)> {
         &self.sweep
     }

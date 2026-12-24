@@ -210,6 +210,7 @@
             budget: CaptureWorkBudget::default(),
             digests: BTreeMap::new(),
             generations: BTreeMap::new(),
+            unchanged: Default::default(),
         }
     }
 

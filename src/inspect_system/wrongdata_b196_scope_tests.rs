@@ -40,6 +40,7 @@ fn empty_catalog() -> Catalog {
         exclude_inputs: Vec::new(),
         stage_timings: StageTimings::new(),
         sweep_digests: BTreeMap::new(),
+        unchanged: std::collections::BTreeSet::new(),
     }
 }
 

@@ -33,8 +33,31 @@ fn catalog_with_digests(
         11,
         generation(Some(110)),
     );
+    // A collection digests only processes it listed: every digest here
+    // belongs to a process whose scan finished with nothing found.
+    catalog.processes = digests
+        .iter()
+        .map(|(pid, (start, _))| scanned_clean(*pid, *start))
+        .collect();
     catalog.sweep_digests = digests;
     catalog
+}
+
+/// A process whose own scan finished and found nothing.
+fn scanned_clean(pid: u32, start_time: Option<u64>) -> crate::inspect_system::ProcessRecord {
+    crate::inspect_system::ProcessRecord {
+        pid,
+        status: crate::inspect_system::MemberStatus::Scanned,
+        work_disposition: crate::inspect_system::MemberWorkDisposition::NoBudgetStop,
+        own_work: 0,
+        objects: Vec::new(),
+        generation: generation(start_time),
+        complete_scan: None,
+        application: crate::inspect_identity::InspectApplicationResult::Unknown(
+            crate::inspect_identity::InspectIdentityUnknown::NotExamined,
+        ),
+        hints_examined: true,
+    }
 }
 
 #[test]
@@ -602,4 +625,145 @@ fn dangling_mapper_in_a_mixed_catalog_files_as_its_own_singleton() {
         .collect(),
         "the dangling mapper must re-decode alone (singleton key objects.len() + pid)"
     );
+}
+
+/// One listed process per entry, each scanned cleanly unless the test
+/// then says otherwise.
+fn listed(pids: &[u32]) -> crate::inspect_system::Catalog {
+    catalog_with_digests(
+        pids.iter()
+            .map(|pid| (*pid, (Some(u64::from(*pid) * 10), 7)))
+            .collect(),
+    )
+}
+
+fn record(
+    catalog: &mut crate::inspect_system::Catalog,
+    pid: u32,
+) -> &mut crate::inspect_system::ProcessRecord {
+    catalog
+        .processes
+        .iter_mut()
+        .find(|process| process.pid == pid)
+        .unwrap()
+}
+
+/// Priors over every pass cohort: who may be skipped at all.
+fn owed_nothing(
+    coordinator: &mut InventoryCoordinator<OsProcessSource>,
+) -> (BTreeSet<u32>, BTreeSet<u32>) {
+    let mut skippable = BTreeSet::new();
+    let mut holders = BTreeSet::new();
+    for pass in 0..super::SKIP_BACKSTOP_EVERY {
+        coordinator.scan_pass.passes = pass;
+        let priors = coordinator.priors_for_collection();
+        skippable.extend(priors.digests.keys().copied());
+        holders.extend(priors.holders);
+    }
+    (skippable, holders)
+}
+
+/// What is owed a scan stays out of the priors: a scan with a gap of its
+/// own, a refused or unread process, one only matched by maps and never
+/// scanned, and a provider with exports and no table yet.
+#[test]
+fn only_processes_owed_nothing_enter_the_skip_priors() {
+    use crate::inspect_system::{MemberStatus, PidGap};
+    let mut coordinator = skip_coordinator();
+    let mut catalog = listed(&[11, 12, 13, 14, 15, 16, 17]);
+    catalog.skipped.push(PidGap {
+        pid: Some(12),
+        subject: "/proc/12/maps".into(),
+        reason: "the capture budget stopped the scan".into(),
+        generic: false,
+    });
+    record(&mut catalog, 13).status = MemberStatus::Unreadable {
+        reason: "denied".into(),
+    };
+    record(&mut catalog, 14).status = MemberStatus::MapsMatched;
+    record(&mut catalog, 15).status = MemberStatus::NotSelected { loss: None };
+    // Provider holders: 16 with a table still to come, 17 complete.
+    let mut object = provider_object();
+    object.observations = vec![seen(16, false), seen(17, true)];
+    catalog.objects = vec![object];
+    record(&mut catalog, 16).objects = vec![0];
+    record(&mut catalog, 17).objects = vec![0];
+    coordinator.note_applied_scan_tasks(&catalog);
+    let (skippable, holders) = owed_nothing(&mut coordinator);
+    assert_eq!(skippable, BTreeSet::from([11, 17]));
+    assert_eq!(holders, BTreeSet::from([17]));
+}
+
+/// A process left unread because nothing changed stays owed nothing and
+/// keeps its place in the pass cursor; a later pass that does not leave
+/// it as unchanged, and does not scan it, owes it a scan again.
+#[test]
+fn an_unchanged_unread_process_keeps_what_its_scan_earned() {
+    use crate::inspect_system::MemberStatus;
+    let mut coordinator = skip_coordinator();
+    coordinator.note_applied_scan_tasks(&listed(&[11]));
+    let unread = |unchanged: bool| {
+        let mut catalog = listed(&[11]);
+        record(&mut catalog, 11).status = MemberStatus::NotSelected { loss: None };
+        if unchanged {
+            catalog.unchanged.insert(11);
+        }
+        catalog
+    };
+    for _ in 0..3 {
+        coordinator.note_applied_scan_tasks(&unread(true));
+        assert_eq!(owed_nothing(&mut coordinator).0, BTreeSet::from([11]));
+    }
+    coordinator.note_applied_scan_tasks(&unread(false));
+    assert!(owed_nothing(&mut coordinator).0.is_empty());
+}
+
+fn provider_object() -> crate::inspect_system::CatalogObject {
+    use scopekit_procfs::maps::{Device, ObjectKey};
+    crate::inspect_system::CatalogObject {
+        path: "/provider.so".into(),
+        key: ObjectKey {
+            device: Device { major: 8, minor: 1 },
+            inode: 1,
+        },
+        sha256: None,
+        build_id: None,
+        identity_source: None,
+        note: None,
+        pre_copy_up: false,
+        mappings: Vec::new(),
+        observations: Vec::new(),
+        admission: crate::inspect_system::AdmissionRecord::Admitted {
+            class: "exact",
+            endpoints: 3,
+        },
+    }
+}
+
+/// One scan's observation of the provider, with or without its table.
+fn seen(pid: u32, table: bool) -> crate::inspect_system::Observation {
+    crate::inspect_system::Observation {
+        pid,
+        path: "/provider.so".into(),
+        exports: vec!["C_GetFunctionList".into()],
+        tables: if table {
+            vec![crate::discovery::scan::ScannedTable {
+                version: (2, 40),
+                walk: "full",
+                entries: Vec::new(),
+                null_entries: Vec::new(),
+                unpinned: Vec::new(),
+                address: 0x1000,
+                file_offset: None,
+                live_return: false,
+                manifest_supported: false,
+                extension_impossible: false,
+            }]
+        } else {
+            Vec::new()
+        },
+        interfaces: Vec::new(),
+        double_loaded: false,
+        evidence: crate::inspect_system::ObservationEvidence::DeepScan,
+    }
 }

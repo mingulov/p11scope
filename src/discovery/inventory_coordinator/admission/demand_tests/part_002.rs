@@ -472,6 +472,7 @@ fn demand_t5_catalog_stamp_shields_older_absence() {
             exclude_inputs: Vec::new(),
             stage_timings: crate::timing::StageTimings::new(),
             sweep_digests: BTreeMap::new(),
+            unchanged: std::collections::BTreeSet::new(),
         }
     };
     coordinator.project_catalog(&catalog(first_call - 1), &BTreeMap::new(), first_call + 10);

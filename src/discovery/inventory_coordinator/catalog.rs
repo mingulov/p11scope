@@ -209,7 +209,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .filter(|process| process.status.attributable())
             .map(|process| process.pid)
             .collect();
-        let scanned = observed.len();
+        // Unread members whose maps are the prior pass's were observed
+        // too: by that comparison.
+        let scanned = observed.len()
+            + catalog
+                .processes
+                .iter()
+                .filter(|process| super::newcomers::unchanged_unread(&catalog, process))
+                .count();
         let maps_matched = catalog
             .processes
             .iter()
@@ -450,6 +457,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 }
                 continue;
             };
+            // Unchanged and unread, with nothing mapped to confirm or end:
+            // the prior pass's verdict about it stands.
+            if super::newcomers::unchanged_unread(catalog, process)
+                && !self.has_mapping_edge(process.pid)
+            {
+                continue;
+            }
             if !process.status.attributable() {
                 // Live members only: an exited member's caller endpoint
                 // has ended, so a kept `Mapped` edge would be

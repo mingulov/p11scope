@@ -251,7 +251,7 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
         // Every loop below is bounded.
         let mut driver = joint_finish_driver(&mut coordinator, lane);
         driver.begin_final_joint_finish();
-        let begin = match &driver.joint_finish {
+        let begin = match &driver.seat.finish() {
             JointFinishDriver::Polling => "polling",
             JointFinishDriver::Published => "published-at-begin",
             JointFinishDriver::Abandoned => "abandoned-at-begin",
@@ -272,39 +272,33 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
                     break "unpublished".to_string();
                 }
                 {
-                    let (coordinator, semantic, joint_finish, first_error) = (
+                    let (coordinator, seat, first_error) = (
                         &mut *driver.coordinator,
-                        &mut driver.semantic,
-                        &mut driver.joint_finish,
+                        &mut driver.seat,
                         &mut driver.joint_first_error,
                     );
-                    let _step = ClassicDriver::step_begun_joint_finish(
-                        semantic,
-                        joint_finish,
-                        coordinator,
-                        first_error,
-                    );
+                    let _step = ClassicDriver::step_begun_joint_finish(seat, coordinator, first_error);
                 }
                 finish_polls += 1;
                 {
                     let seal = driver.coordinator.joint_seal_bootstrap_diagnosis();
                     let drive = driver
-                        .semantic
-                        .as_ref()
+                        .seat
+                        .lane()
                         .map(|lane| format!("{:?}", lane.joint_drive_state_for_test()));
                     eprintln!(
                         "JOINT_STOP {tag}: SHED finish poll {finish_polls}: state={:?} \
                          drive={:?} takes_total={} shed={}",
-                        driver.joint_finish,
+                        driver.seat.finish(),
                         drive,
                         seal.take_failed_total(),
                         driver
-                            .semantic
-                            .as_ref()
+                            .seat
+                            .lane()
                             .map_or(u64::MAX, |lane| lane.shed_calls_disclosed()),
                     );
                 }
-                match &driver.joint_finish {
+                match &driver.seat.finish() {
                     JointFinishDriver::Published => break "published".to_string(),
                     JointFinishDriver::Abandoned => break "abandoned".to_string(),
                     JointFinishDriver::Polling | JointFinishDriver::NotBegun => {}
@@ -317,7 +311,7 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
             "{tag}: SHED: partial, never stop: the shed finish publishes \
              (got {finish} after {finish_polls} polls; first_error={first_error:?})"
         );
-        let lane_ref = driver.semantic.as_ref().expect("lane");
+        let lane_ref = driver.seat.lane().expect("lane");
         let latched = lane_ref.joint_finish_disposition_required();
         let latch_code = lane_ref
             .joint_disposition_reason()
@@ -334,8 +328,8 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
              finish_trip={finish_trip:?} audit_trip={audit_trip:?}"
         );
         let h0_stop = {
-            let (coordinator, semantic) = (&mut *driver.coordinator, &mut driver.semantic);
-            let lane = semantic.as_mut().expect("lane");
+            let coordinator = &mut *driver.coordinator;
+            let lane = driver.seat.lane_mut().expect("lane");
             match lane.finish_semantic_stop() {
                 Some(batch) => {
                     coordinator.stage_semantic_batch(batch);
@@ -366,8 +360,8 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
             if wound_polls >= 600 {
                 break "unwound".to_string();
             }
-            let (coordinator, semantic) = (&mut *driver.coordinator, &mut driver.semantic);
-            let lane = semantic.as_mut().expect("lane");
+            let coordinator = &mut *driver.coordinator;
+            let lane = driver.seat.lane_mut().expect("lane");
             match lane.poll_wound_down(coordinator, &mut std::io::sink()) {
                 Ok(true) => break "joined".to_string(),
                 Ok(false) => {}
@@ -376,10 +370,10 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
             wound_polls += 1;
             std::thread::sleep(Duration::from_millis(10));
         };
-        let domain = driver.semantic.as_ref().expect("lane").domain();
+        let domain = driver.seat.lane().expect("lane").domain();
         let take = driver
-            .semantic
-            .as_mut()
+            .seat
+            .lane_mut()
             .expect("lane")
             .take_joined_session();
         let taken = matches!(&take, Ok(Some(_)));
@@ -415,8 +409,8 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
         // a silent drop breaks the equation.
         let seal = driver.coordinator.joint_seal_bootstrap_diagnosis();
         let lane_shed = driver
-            .semantic
-            .as_ref()
+            .seat
+            .lane()
             .expect("lane")
             .shed_calls_disclosed();
         eprintln!(
@@ -768,7 +762,7 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
     // FinishStop). Every loop below is bounded.
     let mut driver = joint_finish_driver(&mut coordinator, lane);
     driver.begin_final_joint_finish();
-    let begin = match &driver.joint_finish {
+    let begin = match &driver.seat.finish() {
         JointFinishDriver::Polling => "polling",
         JointFinishDriver::Published => "published-at-begin",
         JointFinishDriver::Abandoned => "abandoned-at-begin",
@@ -793,25 +787,19 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
         let mut held_polls = 0u64;
         loop {
             {
-                let (coordinator, semantic, joint_finish, first_error) = (
+                let (coordinator, seat, first_error) = (
                     &mut *driver.coordinator,
-                    &mut driver.semantic,
-                    &mut driver.joint_finish,
+                    &mut driver.seat,
                     &mut driver.joint_first_error,
                 );
-                let _step = ClassicDriver::step_begun_joint_finish(
-                    semantic,
-                    joint_finish,
-                    coordinator,
-                    first_error,
-                );
+                let _step = ClassicDriver::step_begun_joint_finish(seat, coordinator, first_error);
             }
             held_polls += 1;
             ensure!(
-                matches!(driver.joint_finish, JointFinishDriver::Polling),
+                matches!(driver.seat.finish(), JointFinishDriver::Polling),
                 "{tag}: the held finish stays polling (got {:?} after {held_polls} polls; \
                  first_error={:?})",
-                driver.joint_finish,
+                driver.seat.finish(),
                 driver.joint_first_error,
             );
             let counts = driver.coordinator.joint_seal_bootstrap_diagnosis();
@@ -837,8 +825,8 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
         held_polls
     };
     driver
-        .semantic
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane")
         .live_capture_mut()
         .expect("live capture")
@@ -848,8 +836,8 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
          the pending seal now hits Stopped"
     );
     let mut finish_polls = 0u64;
-    let finish = if !matches!(driver.joint_finish, JointFinishDriver::Polling) {
-        match &driver.joint_finish {
+    let finish = if !matches!(driver.seat.finish(), JointFinishDriver::Polling) {
+        match &driver.seat.finish() {
             JointFinishDriver::Published => "published".to_string(),
             JointFinishDriver::Abandoned => "abandoned".to_string(),
             JointFinishDriver::NotBegun => "not-begun".to_string(),
@@ -862,21 +850,15 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
                 break "unpublished".to_string();
             }
             {
-                let (coordinator, semantic, joint_finish, first_error) = (
+                let (coordinator, seat, first_error) = (
                     &mut *driver.coordinator,
-                    &mut driver.semantic,
-                    &mut driver.joint_finish,
+                    &mut driver.seat,
                     &mut driver.joint_first_error,
                 );
-                let _step = ClassicDriver::step_begun_joint_finish(
-                    semantic,
-                    joint_finish,
-                    coordinator,
-                    first_error,
-                );
+                let _step = ClassicDriver::step_begun_joint_finish(seat, coordinator, first_error);
             }
             finish_polls += 1;
-            match &driver.joint_finish {
+            match &driver.seat.finish() {
                 JointFinishDriver::Published => break "published".to_string(),
                 JointFinishDriver::Abandoned => break "abandoned".to_string(),
                 JointFinishDriver::Polling | JointFinishDriver::NotBegun => {}
@@ -898,15 +880,15 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
             seal.pin_failed,
             seal.other_failed,
             driver
-                .semantic
-                .as_ref()
+                .seat
+                .lane()
                 .map_or(u64::MAX, |lane| lane.shed_calls_disclosed()),
             driver
-                .semantic
-                .as_ref()
+                .seat
+                .lane()
                 .map_or(u64::MAX, |lane| lane.merge_refused_births()),
         );
-        if let Some(lane) = driver.semantic.as_ref() {
+        if let Some(lane) = driver.seat.lane() {
             eprintln!(
                 "JOINT_STOP {tag}: FORENSIC latched={} latch={:?} audit={:?} stuck={:?} \
                  drive={:?} branch feeds={} linked={}",
@@ -965,15 +947,15 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
     // it would mean the stop never sequenced).
     ensure!(
         driver
-            .semantic
-            .as_mut()
+            .seat
+            .lane_mut()
             .expect("lane")
             .live_capture_mut()
             .expect("live capture")
             .capture_stopped_for_test(),
         "{tag}: the finish ran the production stop"
     );
-    let lane_ref = driver.semantic.as_ref().expect("lane");
+    let lane_ref = driver.seat.lane().expect("lane");
     let latched = lane_ref.joint_finish_disposition_required();
     let latch_code = lane_ref
         .joint_disposition_reason()
@@ -990,8 +972,8 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
          finish_trip={finish_trip:?} audit_trip={audit_trip:?}"
     );
     let h0_stop = {
-        let (coordinator, semantic) = (&mut *driver.coordinator, &mut driver.semantic);
-        let lane = semantic.as_mut().expect("lane");
+        let coordinator = &mut *driver.coordinator;
+        let lane = driver.seat.lane_mut().expect("lane");
         match lane.finish_semantic_stop() {
             Some(batch) => {
                 coordinator.stage_semantic_batch(batch);
@@ -1022,8 +1004,8 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
         if wound_polls >= 600 {
             break "unwound".to_string();
         }
-        let (coordinator, semantic) = (&mut *driver.coordinator, &mut driver.semantic);
-        let lane = semantic.as_mut().expect("lane");
+        let coordinator = &mut *driver.coordinator;
+        let lane = driver.seat.lane_mut().expect("lane");
         match lane.poll_wound_down(coordinator, &mut std::io::sink()) {
             Ok(true) => break "joined".to_string(),
             Ok(false) => {}
@@ -1032,10 +1014,10 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
         wound_polls += 1;
         std::thread::sleep(Duration::from_millis(10));
     };
-    let domain = driver.semantic.as_ref().expect("lane").domain();
+    let domain = driver.seat.lane().expect("lane").domain();
     let take = driver
-        .semantic
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane")
         .take_joined_session();
     let taken = matches!(&take, Ok(Some(_)));
@@ -1090,8 +1072,8 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
     let (a_semantic, a_count_only) = ledger_semantic_split(&per_function_a);
     let (b_semantic, b_count_only) = ledger_semantic_split(&per_function_b);
     let lane_shed = driver
-        .semantic
-        .as_ref()
+        .seat
+        .lane()
         .expect("lane")
         .shed_calls_disclosed();
     eprintln!(

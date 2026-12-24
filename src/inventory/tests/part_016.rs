@@ -470,10 +470,10 @@ fn complete_final_joint_lane_settles_a_pending_staged_disposal() {
     );
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.semantic = Some(lane);
+    driver.seat.install(lane);
     driver.complete_final_joint_lane();
     assert!(
-        driver.semantic.is_none(),
+        driver.seat.is_empty(),
         "the handoff releases the lane shell"
     );
     assert!(
@@ -603,10 +603,10 @@ fn complete_final_joint_lane_retains_the_decoder_total_for_the_tail() {
     lane.set_scripted_decoder_malformed_for_test(Some(0));
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.semantic = Some(lane);
+    driver.seat.install(lane);
     driver.complete_final_joint_lane();
     assert!(
-        driver.semantic.is_none(),
+        driver.seat.is_empty(),
         "the handoff releases the lane shell"
     );
     assert_eq!(
@@ -630,11 +630,11 @@ fn complete_final_joint_lane_refused_take_keeps_the_old_decoder_total() {
     lane.set_scripted_decoder_malformed_for_test(Some(1));
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.semantic = Some(lane);
+    driver.seat.install(lane);
     driver.complete_final_joint_lane();
     let held = driver
-        .semantic
-        .as_ref()
+        .seat
+        .lane()
         .expect("the refused lane stays seated");
     assert_eq!(
         held.joint_decoder_malformed(),
@@ -648,8 +648,8 @@ fn complete_final_joint_lane_refused_take_keeps_the_old_decoder_total() {
     );
     {
         let lane = driver
-            .semantic
-            .as_mut()
+            .seat
+            .lane_mut()
             .expect("the refused lane stays seated");
         let wound = lane.poll_wound_down(&mut *driver.coordinator, &mut std::io::sink());
         assert!(
@@ -659,7 +659,7 @@ fn complete_final_joint_lane_refused_take_keeps_the_old_decoder_total() {
     }
     driver.complete_final_joint_lane();
     assert!(
-        driver.semantic.is_none(),
+        driver.seat.is_empty(),
         "the retry hands the session off and releases the lane"
     );
     assert_eq!(
@@ -687,11 +687,11 @@ fn complete_final_joint_lane_not_ready_take_keeps_the_old_decoder_total() {
     lane.set_scripted_decoder_malformed_for_test(Some(2));
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.semantic = Some(lane);
+    driver.seat.install(lane);
     driver.complete_final_joint_lane();
     let held = driver
-        .semantic
-        .as_ref()
+        .seat
+        .lane()
         .expect("the framed lane stays seated");
     assert!(
         held.has_joint_frame(),
@@ -708,13 +708,13 @@ fn complete_final_joint_lane_not_ready_take_keeps_the_old_decoder_total() {
         "the not-ready take keeps the older snapshot"
     );
     driver
-        .semantic
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("the framed lane stays seated")
         .set_test_joint_frame(false);
     driver.complete_final_joint_lane();
     assert!(
-        driver.semantic.is_none(),
+        driver.seat.is_empty(),
         "the retry hands the session off and releases the lane"
     );
     assert_eq!(

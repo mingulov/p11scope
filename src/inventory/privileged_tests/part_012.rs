@@ -201,7 +201,7 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
     let held_display = super::promotion_driver_tests::headless_display();
     let mut driver =
         super::promotion_driver_tests::driver_with_display(&mut coordinator, held_display.display);
-    driver.semantic = Some(lane_a);
+    driver.seat.install(lane_a);
     driver.completion_source = Some(Box::new(crate::attach::NativeCompletionMinter::new()));
     let module_a = module_of(driver.coordinator, "soft-copy.so")?;
     driver.installed_promotion = Some(InstalledPromotion {
@@ -252,7 +252,7 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
             .retiring
             .as_ref()
             .and_then(|retiring| retiring.winding.as_ref())
-            .is_some_and(|winding| winding.finish == JointFinishDriver::Polling),
+            .is_some_and(|winding| winding.seat.finish() == JointFinishDriver::Polling),
         "A's promotion finish begins polling"
     );
 

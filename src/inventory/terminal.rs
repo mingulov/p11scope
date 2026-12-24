@@ -454,7 +454,7 @@ pub(super) fn run_with_terminal_budget(
         deadline,
         attach_backend,
         display: None,
-        semantic,
+        seat: LaneSeat::new(semantic),
         seal_scope: engine_scope.clone(),
         scan_seal_pending: manifests.is_empty() && key_operations && native_available,
         // Cgroup passes skip nothing, so eight peeks take what they took.
@@ -463,23 +463,17 @@ pub(super) fn run_with_terminal_budget(
         } else {
             ScanSealSettle::for_run()
         },
-        semantic_staged: false,
-        seated_summary: None,
         second_signal: Some(request.second_signal),
         lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
         completion_source: None,
         pending_install: None,
         installed_promotion: None,
         retiring: None,
-        joint_finish: JointFinishDriver::NotBegun,
         stop_requested: false,
         prearm_stop_probe: Some(stop),
         prearm_probe_stop: None,
         joint_first_error: None,
         suspended: false,
-        joint_commit_pending: false,
-        joint_tick_refusal: None,
-        joint_commit_retries: 0,
         #[cfg(test)]
         terminal_seq_calls: 0,
         #[cfg(test)]
@@ -559,7 +553,7 @@ pub(super) fn run_with_terminal_budget(
                     let _ = crate::sink::try_stderr_line(&crate::render::escape_controls(&error));
                 }
                 drop(presentation);
-                let subset = driver.semantic.as_ref().map(|lane| lane.subset());
+                let subset = driver.seat.lane().map(|lane| lane.subset());
                 retire_rendered_callers(
                     &mut *driver.coordinator,
                     subset,
@@ -638,7 +632,7 @@ pub(super) fn run_with_terminal_budget(
     // Both owners stay alive through the final commit, the immutable
     // presentation and every sink attempt; the lane releases after
     // output, beside the native capture it never certified.
-    let semantic_lane = driver.semantic.take();
+    let semantic_lane = driver.seat.unseat();
     drop(driver);
     begin_scan_stdout(stdout, stopped.is_some());
     if let Some(stopped) = &stopped {

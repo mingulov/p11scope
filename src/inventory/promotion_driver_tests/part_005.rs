@@ -23,17 +23,19 @@ pub(crate) fn run_terminal_path_for_test(
         let mut driver = driver_with_display(coordinator, headless.display);
         match seat {
             TerminalSeatForTest::Seated => {
-                driver.semantic = Some(lane);
-                driver.joint_finish = JointFinishDriver::Polling;
-                driver.joint_commit_pending = true;
+                driver.seat.install(lane);
+                driver.seat.set_finish(JointFinishDriver::Polling);
+                driver.seat.set_commit_pending(true);
             }
             TerminalSeatForTest::Winding => {
+                let domain = lane.domain();
+                let mut seat = LaneSeat::new(Some(lane));
+                seat.set_finish(JointFinishDriver::Polling);
                 driver.retiring = Some(RetiringDomain {
-                    domain: lane.domain(),
+                    domain,
                     completion: None,
                     winding: Some(WindingLane {
-                        lane: Some(lane),
-                        finish: JointFinishDriver::Polling,
+                        seat,
                         joint: true,
                         joined: false,
                         stop_disclosed: false,
@@ -231,8 +233,8 @@ fn retained_path_resolves_a_winding_publication_before_its_commits() {
     let mut seated = joint_lane(WindDownIo::completing(), false);
     seated.set_scripted_joint_begin_for_test(Some(Ok(())));
     seated.set_scripted_commit_poll_for_test(Some(Ok(JointCommitProgress::Pending)));
-    driver.semantic = Some(seated);
-    driver.joint_commit_pending = true;
+    driver.seat.install(seated);
+    driver.seat.set_commit_pending(true);
     let outcome = super::tests::retain_with_cause(
         &mut driver,
         crate::inventory_capture::ZeroPassCause::OperatorStop,
@@ -241,10 +243,10 @@ fn retained_path_resolves_a_winding_publication_before_its_commits() {
     let (run, error) = super::tests::retained_run_of(outcome);
     // The lane that suspended the loop leaves; a winding whose
     // finish strands its publication stays beside the run.
-    if let Some(lane) = driver.semantic.take() {
+    if let Some(lane) = driver.seat.unseat() {
         ExitRetention::hold(lane);
     }
-    driver.joint_commit_pending = false;
+    driver.seat.set_commit_pending(false);
     winding_with_pending_publication(&mut driver, None, true);
     let _ = take_terminal_records_for_test();
     pose_terminal_settle_bound_for_test(Some(Duration::from_millis(120)));
@@ -380,7 +382,7 @@ fn winding_polls(driver: &ClassicDriver<'_>) -> usize {
         .retiring
         .as_ref()
         .and_then(|retiring| retiring.winding.as_ref())
-        .and_then(|winding| winding.lane.as_ref())
+        .and_then(|winding| winding.seat.lane())
         .expect("the winding holds its lane")
         .finish_poll_calls_for_test()
 }
@@ -404,8 +406,8 @@ fn retained_drain_bounds_a_finish_that_never_completes() {
     let mut seated = joint_lane(WindDownIo::completing(), false);
     seated.set_scripted_joint_begin_for_test(Some(Ok(())));
     seated.set_scripted_commit_poll_for_test(Some(Ok(JointCommitProgress::Pending)));
-    driver.semantic = Some(seated);
-    driver.joint_commit_pending = true;
+    driver.seat.install(seated);
+    driver.seat.set_commit_pending(true);
     let outcome = super::tests::retain_with_cause(
         &mut driver,
         crate::inventory_capture::ZeroPassCause::OperatorStop,
@@ -414,11 +416,11 @@ fn retained_drain_bounds_a_finish_that_never_completes() {
     let (run, error) = super::tests::retained_run_of(outcome);
     // The seated finish is begun and never completes; its
     // publication stands.
-    driver.joint_commit_pending = false;
-    driver.joint_finish = JointFinishDriver::Polling;
+    driver.seat.set_commit_pending(false);
+    driver.seat.set_finish(JointFinishDriver::Polling);
     driver
-        .semantic
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("the seated lane")
         .set_scripted_finish_poll_for_test(Some(Ok(JointCommitProgress::Pending)));
     driver.coordinator.pose_pending_joint_publication_for_test();
@@ -445,8 +447,8 @@ fn retained_drain_bounds_a_finish_that_never_completes() {
         "the bound names its cause"
     );
     assert!(!driver.coordinator.publication_pending(), "nothing pends");
-    assert_eq!(driver.joint_finish, JointFinishDriver::Abandoned);
-    assert!(driver.semantic.is_none(), "the lane is held for exit");
+    assert_eq!(driver.seat.finish(), JointFinishDriver::Abandoned);
+    assert!(driver.seat.is_empty(), "the lane is held for exit");
     for (subject, count) in [
         ("joint finish settle bound reached", 1),
         ("unfinished joint publication abandoned", 1),
@@ -475,7 +477,7 @@ fn winding_with_pending_publication(
         None => lane.set_scripted_finish_poll_for_test(Some(Ok(JointCommitProgress::Pending))),
     }
     lane.pose_retry_unarmed_for_test(5);
-    driver.semantic = Some(lane);
+    driver.seat.install(lane);
     install_promotion_for_wind_down(driver);
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
     let winding = driver
@@ -484,7 +486,7 @@ fn winding_with_pending_publication(
         .and_then(|retiring| retiring.winding.as_ref())
         .expect("the promotion winds down");
     assert_eq!(
-        winding.finish,
+        winding.seat.finish(),
         JointFinishDriver::Polling,
         "the finish is begun"
     );
@@ -501,7 +503,7 @@ fn winding_state(driver: &ClassicDriver<'_>) -> (JointFinishDriver, bool) {
         .as_ref()
         .and_then(|retiring| retiring.winding.as_ref())
         .expect("the winding stays retiring");
-    (winding.finish, winding.lane.is_some())
+    (winding.seat.finish(), winding.seat.is_taken())
 }
 
 /// The stop owns a winding finish stranded mid-publication: the
@@ -659,7 +661,7 @@ fn stop_during_winding_without_publication_keeps_the_drop_hold() {
         .retiring
         .as_ref()
         .and_then(|retiring| retiring.winding.as_ref())
-        .and_then(|winding| winding.lane.as_ref())
+        .and_then(|winding| winding.seat.lane())
         .expect("winding lane")
         .finish_poll_calls_for_test();
     assert_eq!(polls, 0, "nothing steps a winding with no publication");
@@ -721,10 +723,10 @@ fn joint_stop_publish_discloses_before_final_commit() {
             registry_applied: 0,
         },
     ))));
-    driver.semantic = Some(lane);
+    driver.seat.install(lane);
     driver.on_stop_requested();
     assert_eq!(
-        driver.joint_finish,
+        driver.seat.finish(),
         JointFinishDriver::Polling,
         "begin Ok reaches Polling"
     );
@@ -734,7 +736,7 @@ fn joint_stop_publish_discloses_before_final_commit() {
     );
     driver.on_lane_stopped();
     assert_eq!(
-        driver.joint_finish,
+        driver.seat.finish(),
         JointFinishDriver::Published,
         "the poll publishes"
     );
@@ -742,19 +744,19 @@ fn joint_stop_publish_discloses_before_final_commit() {
     // scripted poll only answers progress, so the scaffolding H0
     // stop runs here (its batch drops unstaged, as in joint_lane).
     let _ = driver
-        .semantic
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane")
         .finish_semantic_stop();
     // The seal drains before the completion, as in production: a
     // framed take stays not-ready and the lane never completes.
     driver
-        .semantic
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane")
         .set_test_joint_frame(false);
     driver.on_lane_stopped();
-    assert!(driver.semantic.is_none(), "the wound-down lane completes");
+    assert!(driver.seat.is_empty(), "the wound-down lane completes");
     assert_eq!(
         take_warned_for_test(),
         vec![expected_stop_line()],
@@ -790,7 +792,7 @@ fn legacy_stop_disclosure_is_unchanged() {
     let counts = scripted_nonzero_stop_counts();
     lane.set_scripted_stop_counts_for_test(Some(counts));
     lane.note_shed_calls(7);
-    driver.semantic = Some(lane);
+    driver.seat.install(lane);
     driver.on_stop_requested();
     driver.on_lane_stopped();
     assert_eq!(
@@ -832,7 +834,7 @@ fn legacy_stop_disclosure_names_unsettled_ledger_overflow() {
     counts.overflow_refusals = 3;
     lane.set_scripted_stop_counts_for_test(Some(counts));
     lane.note_shed_calls(7);
-    driver.semantic = Some(lane);
+    driver.seat.install(lane);
     driver.on_stop_requested();
     driver.on_lane_stopped();
     assert_eq!(

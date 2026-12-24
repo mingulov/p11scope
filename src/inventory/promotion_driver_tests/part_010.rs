@@ -10,8 +10,8 @@ fn consume_released_published_lane_completes_without_gap() {
     let polls = Rc::clone(&io.polls);
     let mut lane = joint_lane(io, true);
     lane.set_test_joint_frame(false);
-    driver.semantic = Some(lane);
-    driver.joint_finish = JointFinishDriver::Published;
+    driver.seat.install(lane);
+    driver.seat.set_finish(JointFinishDriver::Published);
     release_gate(&gate);
     let stop = std::cell::Cell::new(false);
     let stop_now = || stop.get();
@@ -24,7 +24,7 @@ fn consume_released_published_lane_completes_without_gap() {
     };
     let (_stopped, _error, _zero) = driver.consume_outcome(outcome, &clock, &mut |_, _| Ok(()));
     assert!(
-        driver.semantic.is_none(),
+        driver.seat.is_empty(),
         "the joined lane releases at the consume"
     );
     assert_eq!(polls.get(), 1, "one poll joins the detach");
@@ -49,22 +49,22 @@ fn repeated_stop_request_escalates_polling_finish() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.semantic = Some(joint_lane(WindDownIo::completing(), false));
-    driver.joint_finish = JointFinishDriver::Polling;
+    driver.seat.install(joint_lane(WindDownIo::completing(), false));
+    driver.seat.set_finish(JointFinishDriver::Polling);
     driver.on_stop_requested();
     assert_eq!(
-        driver.joint_finish,
+        driver.seat.finish(),
         JointFinishDriver::Polling,
         "the first stop keeps a begun finish"
     );
-    assert!(driver.semantic.is_some(), "the first stop keeps the lane");
+    assert!(driver.seat.is_taken(), "the first stop keeps the lane");
     driver.on_stop_requested();
     assert_eq!(
-        driver.joint_finish,
+        driver.seat.finish(),
         JointFinishDriver::Abandoned,
         "the second stop escalates the begun finish"
     );
-    assert!(driver.semantic.is_none(), "the escalation holds its lane");
+    assert!(driver.seat.is_empty(), "the escalation holds its lane");
     assert_eq!(
         driver.joint_first_error.as_deref(),
         Some("second stop during joint finish"),
@@ -92,11 +92,11 @@ fn joint_abandon_commit_failure_is_kept_as_a_gap() {
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     let mut lane = joint_lane(WindDownIo::completing(), false);
     lane.note_joint_finish_failure(SemanticRefusal::Unavailable);
-    driver.semantic = Some(lane);
+    driver.seat.install(lane);
     FAIL_TERMINAL_PUBLICATION.with(|fail| fail.set(true));
     driver.on_stop_requested();
     assert_eq!(
-        driver.joint_finish,
+        driver.seat.finish(),
         JointFinishDriver::Abandoned,
         "the abandon proceeds past the commit failure"
     );
@@ -152,7 +152,7 @@ fn stop_drains_service_without_installing() {
     tick_until_idle(&mut driver);
     assert!(driver.lifecycle.is_idle());
     assert!(driver.pending_install.is_none());
-    assert!(driver.semantic.is_none(), "teardown never installs");
+    assert!(driver.seat.is_empty(), "teardown never installs");
     assert_eq!(
         driver.display.as_ref().expect("display").promotion_state(),
         PromotionState::Ended(PromotionEnd::RunStopped)
@@ -174,26 +174,20 @@ fn quiet_tick_without_display_is_noop() {
         attach_backend: crate::attach::BackendSelection::Auto,
         identity: None,
         display: None,
-        semantic: None,
+        seat: LaneSeat::new(None),
         scan_seal_pending: false,
         scan_seal_settle: ScanSealSettle::default(),
-        semantic_staged: false,
-        seated_summary: None,
         second_signal: None,
         lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
         completion_source: None,
         pending_install: None,
         installed_promotion: None,
         retiring: None,
-        joint_finish: JointFinishDriver::NotBegun,
         stop_requested: false,
         prearm_stop_probe: None,
         prearm_probe_stop: None,
         joint_first_error: None,
         suspended: false,
-        joint_commit_pending: false,
-        joint_tick_refusal: None,
-        joint_commit_retries: 0,
         #[cfg(test)]
         terminal_seq_calls: 0,
         #[cfg(test)]

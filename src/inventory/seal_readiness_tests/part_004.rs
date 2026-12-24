@@ -480,7 +480,7 @@ fn b1_scan_path_stop_discloses_unavailability_without_false_never_seated() {
         || {
             for n in 1..attempts {
                 driver.attempt_deferred_scan_seal(Scope::from(scope));
-                assert!(driver.semantic.is_none(), "attempt {n} still settles");
+                assert!(driver.seat.is_empty(), "attempt {n} still settles");
             }
             // Latch the stop while the journal start returns its
             // refusal: the retries must not run, but the refused
@@ -492,7 +492,7 @@ fn b1_scan_path_stop_discloses_unavailability_without_false_never_seated() {
             driver.attempt_deferred_scan_seal(Scope::from(scope));
         },
     );
-    assert!(driver.semantic.is_none(), "a refused start seats nothing");
+    assert!(driver.seat.is_empty(), "a refused start seats nothing");
     assert!(driver.scan_seal_pending, "a refused start keeps pending");
     // Pass commits publish staged gaps during a real run; the twin
     // has no passes, so it publishes before the terminal hook.

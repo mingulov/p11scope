@@ -264,10 +264,9 @@ pub(in crate::inventory) enum NotBegunStep {
 /// the whole lane stays owned across ticks while its detach reaps
 /// (legacy) or its finish steps (Joint).
 pub(in crate::inventory) struct WindingLane {
-    /// The winding lane; `None` after the typed exit held it.
-    pub(in crate::inventory) lane: Option<crate::inventory_semantics::AttestedSemanticLane>,
-    /// A's promotion finish state.
-    pub(in crate::inventory) finish: JointFinishDriver,
+    /// The winding lane with all its state, A's promotion finish
+    /// included; empty after the typed exit held the lane.
+    pub(in crate::inventory) seat: LaneSeat,
     /// Whether A carries a Joint promotion finish (legacy lanes wind
     /// through the wound-down phase only).
     pub(in crate::inventory) joint: bool,
@@ -309,17 +308,13 @@ impl RetiringDomain {
     }
 
     /// Keep A's whole lane for its promotion wind-down (§8.6).
-    pub(in crate::inventory) fn winding(
-        lane: crate::inventory_semantics::AttestedSemanticLane,
-        joint: bool,
-    ) -> Self {
-        let domain = lane.domain();
+    pub(in crate::inventory) fn winding(seat: LaneSeat, joint: bool) -> Self {
+        let domain = seat.lane().expect("a taken seat winds down").domain();
         Self {
             domain,
             completion: None,
             winding: Some(WindingLane {
-                lane: Some(lane),
-                finish: JointFinishDriver::NotBegun,
+                seat,
                 joint,
                 joined: false,
                 stop_disclosed: false,

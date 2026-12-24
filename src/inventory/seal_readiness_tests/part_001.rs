@@ -44,7 +44,7 @@ fn deferred_scan_seal_refused_start_keeps_pending_then_seats_on_retry() {
         || driver.attempt_deferred_scan_seal(Scope::from(scope)),
     );
     assert!(
-        driver.semantic.is_none(),
+        driver.seat.is_empty(),
         "a startup-failed shell never seats"
     );
     assert!(
@@ -59,7 +59,7 @@ fn deferred_scan_seal_refused_start_keeps_pending_then_seats_on_retry() {
         || driver.attempt_deferred_scan_seal(Scope::from(scope)),
     );
     assert!(
-        driver.semantic.as_ref().is_some_and(|lane| lane.is_live()),
+        driver.seat.lane().is_some_and(|lane| lane.is_live()),
         "the retry seats the sealed live lane"
     );
     assert!(!driver.scan_seal_pending, "a seated lane clears the flag");
@@ -129,7 +129,7 @@ fn deferred_scan_seal_prints_each_refusal_once_through_the_display() {
             },
         );
         assert!(
-            driver.semantic.is_none() && driver.scan_seal_pending,
+            driver.seat.is_empty() && driver.scan_seal_pending,
             "still refused"
         );
     }
@@ -195,14 +195,14 @@ fn deferred_scan_seal_settles_over_newcomer_provider_before_seating() {
         || {
             for n in 1..attempts {
                 driver.attempt_deferred_scan_seal(Scope::from(scope));
-                assert!(driver.semantic.is_none(), "attempt {n} still settles");
+                assert!(driver.seat.is_empty(), "attempt {n} still settles");
                 assert!(driver.scan_seal_pending, "attempt {n} keeps pending");
             }
             driver.attempt_deferred_scan_seal(Scope::from(scope));
         },
     );
     assert!(
-        driver.semantic.as_ref().is_some_and(|lane| lane.is_live()),
+        driver.seat.lane().is_some_and(|lane| lane.is_live()),
         "the stayed provider seats over the grown set"
     );
     assert!(!driver.scan_seal_pending, "a seated lane clears the flag");
@@ -272,14 +272,14 @@ fn deferred_scan_seal_newcomer_does_not_restart_a_stayed_provider() {
         || {
             for n in 1..attempts {
                 driver.attempt_deferred_scan_seal(Scope::from(scope));
-                assert!(driver.semantic.is_none(), "attempt {n} still settles");
+                assert!(driver.seat.is_empty(), "attempt {n} still settles");
                 assert!(driver.scan_seal_pending, "attempt {n} keeps pending");
             }
             driver.attempt_deferred_scan_seal(Scope::from(scope));
         },
     );
     assert!(
-        driver.semantic.as_ref().is_some_and(|lane| lane.is_live()),
+        driver.seat.lane().is_some_and(|lane| lane.is_live()),
         "the stayed provider seats once the newcomer left"
     );
     assert!(!driver.scan_seal_pending, "a seated lane clears the flag");
@@ -330,13 +330,13 @@ fn deferred_scan_seal_stayed_provider_seats_through_unrelated_churn() {
         || {
             for n in 1..attempts {
                 driver.attempt_deferred_scan_seal(Scope::from(scope));
-                assert!(driver.semantic.is_none(), "attempt {n} still settles");
+                assert!(driver.seat.is_empty(), "attempt {n} still settles");
             }
             driver.attempt_deferred_scan_seal(Scope::from(scope));
         },
     );
     assert!(
-        driver.semantic.as_ref().is_some_and(|lane| lane.is_live()),
+        driver.seat.lane().is_some_and(|lane| lane.is_live()),
         "the stayed provider seats through unrelated churn"
     );
     assert!(!driver.scan_seal_pending, "a seated lane clears the flag");
@@ -421,7 +421,7 @@ fn deferred_scan_seal_hands_admission_to_the_mint_and_names_late_providers() {
             admissions
         },
     );
-    assert!(driver.semantic.is_some(), "the stayed provider seats");
+    assert!(driver.seat.is_taken(), "the stayed provider seats");
     let stayed = BTreeSet::from([PinnedContentKey::for_test(0, "scripted")]);
     assert_eq!(
         admissions,
@@ -534,7 +534,7 @@ fn deferred_scan_seal_real_mint_pins_only_the_stayed_provider() {
                     .coordinator
                     .set_scan_mint_sources_for_test(only(&[0]));
                 driver.attempt_deferred_scan_seal(Scope::from(scope));
-                assert!(driver.semantic.is_none(), "pass {pass} settles");
+                assert!(driver.seat.is_empty(), "pass {pass} settles");
             }
             // The stayed provider reaches the window beside a younger
             // copy: the seal waits for it.
@@ -542,13 +542,13 @@ fn deferred_scan_seal_real_mint_pins_only_the_stayed_provider() {
                 .coordinator
                 .set_scan_mint_sources_for_test(only(&[0, 1]));
             driver.attempt_deferred_scan_seal(Scope::from(scope));
-            assert!(driver.semantic.is_none(), "the younger copy is waited for");
+            assert!(driver.seat.is_empty(), "the younger copy is waited for");
             // It left; a later copy arrived and is in this pass's scan.
             driver
                 .coordinator
                 .set_scan_mint_sources_for_test(only(&[0, 2]));
             driver.attempt_deferred_scan_seal(Scope::from(scope));
-            assert!(driver.semantic.is_some(), "the stayed provider seats");
+            assert!(driver.seat.is_taken(), "the stayed provider seats");
             (
                 seal_startup_test::take_prepare_admissions(),
                 seal_startup_test::take_start_pins(),
@@ -666,7 +666,7 @@ fn deferred_scan_seal_empty_scan_restarts_the_streak() {
         for pass in 1..super::SCAN_SEAL_STABLE_PEEKS {
             driver.coordinator.set_scan_mint_sources_for_test(sources());
             driver.attempt_deferred_scan_seal(Scope::from(scope));
-            assert!(driver.semantic.is_none(), "pass {pass} settles");
+            assert!(driver.seat.is_empty(), "pass {pass} settles");
         }
         assert!(!driver.coordinator.scan_mint_scan_is_empty());
         // The provider left: this pass's completed scan found none.
@@ -674,18 +674,18 @@ fn deferred_scan_seal_empty_scan_restarts_the_streak() {
         assert!(driver.coordinator.scan_mint_scan_is_empty());
         driver.attempt_deferred_scan_seal(Scope::from(scope));
         assert!(
-            driver.semantic.is_none(),
+            driver.seat.is_empty(),
             "the empty scan never seats the provider that left"
         );
         // It is back: its streak restarts at one.
         for pass in 1..super::SCAN_SEAL_STABLE_PEEKS {
             driver.coordinator.set_scan_mint_sources_for_test(sources());
             driver.attempt_deferred_scan_seal(Scope::from(scope));
-            assert!(driver.semantic.is_none(), "return pass {pass} settles");
+            assert!(driver.seat.is_empty(), "return pass {pass} settles");
         }
         driver.coordinator.set_scan_mint_sources_for_test(sources());
         driver.attempt_deferred_scan_seal(Scope::from(scope));
-        assert!(driver.semantic.is_some(), "eight fresh scans seat it");
+        assert!(driver.seat.is_taken(), "eight fresh scans seat it");
     });
 }
 
@@ -755,12 +755,12 @@ fn deferred_scan_seal_pass_without_a_new_scan_never_recounts_the_older_scan() {
         for pass in 1..super::SCAN_SEAL_STABLE_PEEKS {
             driver.coordinator.set_scan_mint_sources_for_test(sources());
             driver.attempt_deferred_scan_seal(Scope::from(scope));
-            assert!(driver.semantic.is_none(), "pass {pass} settles");
+            assert!(driver.seat.is_empty(), "pass {pass} settles");
         }
         for pass in 0..super::SCAN_SEAL_STABLE_PEEKS {
             driver.attempt_deferred_scan_seal(Scope::from(scope));
             assert!(
-                driver.semantic.is_none(),
+                driver.seat.is_empty(),
                 "failed-scan pass {pass} never seats on the older scan"
             );
         }
@@ -772,7 +772,7 @@ fn deferred_scan_seal_pass_without_a_new_scan_never_recounts_the_older_scan() {
         driver.coordinator.set_scan_mint_sources_for_test(sources());
         driver.attempt_deferred_scan_seal(Scope::from(scope));
         assert!(
-            driver.semantic.is_some(),
+            driver.seat.is_taken(),
             "the eighth scanned sighting seats"
         );
     });
@@ -814,7 +814,7 @@ fn post_seat_pass_without_a_new_scan_never_recounts_a_sighting_past_the_cap() {
                 .set_scan_mint_sources_for_test(sources(&[0]));
             driver.attempt_deferred_scan_seal(Scope::from(scope));
         }
-        assert!(driver.semantic.is_some(), "the admitted provider seats");
+        assert!(driver.seat.is_taken(), "the admitted provider seats");
         assert!(driver.scan_seal_pending_applies());
         // Fill the named cap with providers already disclosed.
         driver.scan_seal_settle.pending_noted = (0..super::SCAN_SEAL_PENDING_NAMED_MAX as u32)

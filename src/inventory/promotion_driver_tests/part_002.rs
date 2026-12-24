@@ -482,7 +482,7 @@ fn failed_finish_publication_keeps_lane_until_published() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.semantic = Some(wind_down_lane(WindDownIo::completing()));
+    driver.seat.install(wind_down_lane(WindDownIo::completing()));
     let domain = install_promotion_for_wind_down(&mut driver);
     FAIL_TERMINAL_PUBLICATION.with(|fail| fail.set(true));
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
@@ -491,7 +491,7 @@ fn failed_finish_publication_keeps_lane_until_published() {
         "the refusal hit the real terminal commit boundary"
     );
     assert!(
-        driver.semantic.is_some(),
+        driver.seat.is_taken(),
         "the validating lane stays until terminal publication completes"
     );
     assert!(
@@ -499,7 +499,7 @@ fn failed_finish_publication_keeps_lane_until_published() {
         "no end is confirmed before publication"
     );
     assert!(
-        driver.semantic_staged,
+        driver.seat.staged(),
         "the unpublished Finish stays staged"
     );
     assert_eq!(
@@ -511,12 +511,12 @@ fn failed_finish_publication_keeps_lane_until_published() {
     // completes: lane released, domain retiring, end confirmed,
     // and no evidence orphaned without its validator.
     driver
-        .semantic
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane")
         .age_staged_for_test(Instant::now() - Duration::from_secs(5));
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
-    assert!(driver.semantic.is_none(), "publication releases the lane");
+    assert!(driver.seat.is_empty(), "publication releases the lane");
     assert!(driver.installed_promotion.is_none());
     assert_eq!(driver.retiring_domain(), Some(domain));
     assert_eq!(
@@ -544,16 +544,16 @@ fn failed_nonempty_finish_with_uncertainty_still_winds_down() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.semantic = Some(wind_down_lane(WindDownIo::nonempty_completing()));
+    driver.seat.install(wind_down_lane(WindDownIo::nonempty_completing()));
     let domain = install_promotion_for_wind_down(&mut driver);
     FAIL_TERMINAL_PUBLICATION.with(|fail| fail.set(true));
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
     assert!(
-        driver.semantic.is_some() && driver.semantic_staged,
+        driver.seat.is_taken() && driver.seat.staged(),
         "the failed Finish stays staged behind its lane"
     );
     assert!(
-        driver.semantic.as_ref().expect("lane").is_finished(),
+        driver.seat.lane().expect("lane").is_finished(),
         "H0 finished before the retry"
     );
     // Physical uncertainty arrives before the retry: a bound,
@@ -581,15 +581,15 @@ fn failed_nonempty_finish_with_uncertainty_still_winds_down() {
         .expect("uncertain caller binds");
     driver.coordinator.reference_prove_image(domain, image);
     driver.coordinator.reference_mark_tail(caller);
-    driver.semantic.as_mut().expect("lane").fail_cut_once();
+    driver.seat.lane_mut().expect("lane").fail_cut_once();
     driver
-        .semantic
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane")
         .age_staged_for_test(Instant::now() - Duration::from_secs(5));
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
     assert!(
-        driver.semantic.is_none(),
+        driver.seat.is_empty(),
         "terminal loss disposes: the lane releases despite the refused cut"
     );
     assert!(driver.installed_promotion.is_none());
@@ -660,7 +660,7 @@ fn refused_finish_terminates_open_operations_before_shadow_disposal() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.semantic = Some(wind_down_lane(WindDownIo::nonempty_completing()));
+    driver.seat.install(wind_down_lane(WindDownIo::nonempty_completing()));
     let domain = install_promotion_for_wind_down(&mut driver);
     // Admit one instance with an open operation before the
     // terminal sequence: mapping, binding, registration, then a
@@ -752,20 +752,20 @@ fn refused_finish_terminates_open_operations_before_shadow_disposal() {
     FAIL_TERMINAL_PUBLICATION.with(|fail| fail.set(true));
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
     assert!(
-        driver.semantic.is_some() && driver.semantic_staged,
+        driver.seat.is_taken() && driver.seat.staged(),
         "the failed Finish stays staged behind its lane"
     );
     driver.coordinator.reference_prove_image(domain, image);
     driver.coordinator.reference_mark_tail(caller);
-    driver.semantic.as_mut().expect("lane").fail_cut_once();
+    driver.seat.lane_mut().expect("lane").fail_cut_once();
     driver
-        .semantic
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane")
         .age_staged_for_test(Instant::now() - Duration::from_secs(5));
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
     assert!(
-        driver.semantic.is_none(),
+        driver.seat.is_empty(),
         "terminal loss disposes: the lane releases despite the refused cut"
     );
     // The refused Stopped still terminates existing claims: the

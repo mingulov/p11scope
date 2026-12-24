@@ -74,26 +74,20 @@ pub(crate) fn driver_with_display<'a>(
         attach_backend: crate::attach::BackendSelection::Auto,
         identity: None,
         display: Some(display),
-        semantic: None,
+        seat: LaneSeat::new(None),
         scan_seal_pending: false,
         scan_seal_settle: ScanSealSettle::default(),
-        semantic_staged: false,
-        seated_summary: None,
         second_signal: None,
         lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
         completion_source: None,
         pending_install: None,
         installed_promotion: None,
         retiring: None,
-        joint_finish: JointFinishDriver::NotBegun,
         stop_requested: false,
         prearm_stop_probe: None,
         prearm_probe_stop: None,
         joint_first_error: None,
         suspended: false,
-        joint_commit_pending: false,
-        joint_tick_refusal: None,
-        joint_commit_retries: 0,
         #[cfg(test)]
         terminal_seq_calls: 0,
         #[cfg(test)]
@@ -545,7 +539,7 @@ fn install_promotion_for_wind_down(
         PromotionState::Stopping,
         "cancel parks the control in Stopping"
     );
-    let domain = driver.semantic.as_ref().expect("lane").domain();
+    let domain = driver.seat.lane().expect("lane").domain();
     driver.installed_promotion = Some(InstalledPromotion {
         capture: CaptureId::new(11),
         request: taken.id(),

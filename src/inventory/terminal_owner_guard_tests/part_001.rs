@@ -663,6 +663,7 @@ const OWNER_CALLS: &[&str] = &["own_terminal_joint_publications", "settle_joint_
 /// The hold and abandon primitives.
 const PRIMITIVES: &[&str] = &[
     "hold_joint_lane_for_exit",
+    "hold_for_exit",
     "abandon_unfinished_joint_publication",
     "abandon_ownerless_joint_publication",
 ];
@@ -840,6 +841,10 @@ const PRIMITIVE_ROWS: &[(&str, &str)] = &[
     (
         "src/inventory/driver.rs ClassicDriver::hold_joint_lane_for_exit",
         "the exit hold itself: the total abandon, then its commit",
+    ),
+    (
+        "src/inventory/driver.rs LaneSeat::hold_for_exit",
+        "the one way a seated or winding lane reaches the exit hold",
     ),
     (
         "src/inventory/driver.rs ClassicDriver::step_begun_joint_finish_with_warn",

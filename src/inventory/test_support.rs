@@ -331,26 +331,20 @@ pub(crate) fn classic_semantic_ticks_for_test(
         attach_backend: crate::attach::BackendSelection::Auto,
         identity: None,
         display: None,
-        semantic: Some(lane),
+        seat: LaneSeat::new(Some(lane)),
         scan_seal_pending: false,
         scan_seal_settle: ScanSealSettle::default(),
-        semantic_staged: false,
-        seated_summary: None,
         second_signal: None,
         lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
         completion_source: None,
         pending_install: None,
         installed_promotion: None,
         retiring: None,
-        joint_finish: JointFinishDriver::NotBegun,
         stop_requested: false,
         prearm_stop_probe: None,
         prearm_probe_stop: None,
         joint_first_error: None,
         suspended: false,
-        joint_commit_pending: false,
-        joint_tick_refusal: None,
-        joint_commit_retries: 0,
         #[cfg(test)]
         terminal_seq_calls: 0,
         #[cfg(test)]
@@ -374,11 +368,11 @@ pub(crate) fn classic_semantic_ticks_for_test(
         driver.on_tick();
         inspect(
             &*driver.coordinator,
-            driver.semantic.as_ref().unwrap(),
-            driver.semantic_staged,
+            driver.seat.lane().unwrap(),
+            driver.seat.staged(),
         );
     }
-    driver.semantic.take().unwrap()
+    driver.seat.unseat().unwrap()
 }
 
 /// Drive the real apply/commit boundary without the native loop or a worker.
@@ -404,26 +398,20 @@ pub(crate) fn classic_semantic_pass_for_test(
         attach_backend: crate::attach::BackendSelection::Auto,
         identity: None,
         display: None,
-        semantic: Some(lane),
+        seat: LaneSeat::new(Some(lane)),
         scan_seal_pending: false,
         scan_seal_settle: ScanSealSettle::default(),
-        semantic_staged: false,
-        seated_summary: None,
         second_signal: None,
         lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
         completion_source: None,
         pending_install: None,
         installed_promotion: None,
         retiring: None,
-        joint_finish: JointFinishDriver::NotBegun,
         stop_requested: false,
         prearm_stop_probe: None,
         prearm_probe_stop: None,
         joint_first_error: None,
         suspended: false,
-        joint_commit_pending: false,
-        joint_tick_refusal: None,
-        joint_commit_retries: 0,
         #[cfg(test)]
         terminal_seq_calls: 0,
         #[cfg(test)]
@@ -447,7 +435,7 @@ pub(crate) fn classic_semantic_pass_for_test(
     driver.commit(report.engine_changed).unwrap();
     driver.on_tick();
     driver.commit(false).unwrap();
-    driver.semantic.take().unwrap()
+    driver.seat.unseat().unwrap()
 }
 
 #[cfg(test)]
@@ -580,26 +568,20 @@ pub(crate) fn classic_semantic_stop_for_test(
         attach_backend: crate::attach::BackendSelection::Auto,
         identity: None,
         display: None,
-        semantic: Some(lane),
+        seat: LaneSeat::new(Some(lane)),
         scan_seal_pending: false,
         scan_seal_settle: ScanSealSettle::default(),
-        semantic_staged: false,
-        seated_summary: None,
         second_signal: None,
         lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
         completion_source: None,
         pending_install: None,
         installed_promotion: None,
         retiring: None,
-        joint_finish: JointFinishDriver::NotBegun,
         stop_requested: false,
         prearm_stop_probe: None,
         prearm_probe_stop: None,
         joint_first_error: None,
         suspended: false,
-        joint_commit_pending: false,
-        joint_tick_refusal: None,
-        joint_commit_retries: 0,
         #[cfg(test)]
         terminal_seq_calls: 0,
         #[cfg(test)]
@@ -622,7 +604,7 @@ pub(crate) fn classic_semantic_stop_for_test(
     driver.on_stop_requested();
     // Repeated stop hooks cannot submit the same native owners again.
     driver.on_lane_stopped();
-    driver.semantic.take().unwrap()
+    driver.seat.unseat().unwrap()
 }
 
 /// Drive one promotion request through the real driver loop to Active
@@ -679,26 +661,20 @@ pub(crate) fn classic_promotion_full_loop_for_test(
         attach_backend: crate::attach::BackendSelection::Auto,
         identity: None,
         display: Some(display),
-        semantic: None,
+        seat: LaneSeat::new(None),
         scan_seal_pending: false,
         scan_seal_settle: ScanSealSettle::default(),
-        semantic_staged: false,
-        seated_summary: None,
         second_signal: None,
         lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
         completion_source: Some(Box::new(crate::attach::NativeCompletionMinter::new())),
         pending_install: None,
         installed_promotion: None,
         retiring: None,
-        joint_finish: JointFinishDriver::NotBegun,
         stop_requested: false,
         prearm_stop_probe: None,
         prearm_probe_stop: None,
         joint_first_error: None,
         suspended: false,
-        joint_commit_pending: false,
-        joint_tick_refusal: None,
-        joint_commit_retries: 0,
         #[cfg(test)]
         terminal_seq_calls: 0,
         #[cfg(test)]
@@ -750,7 +726,7 @@ pub(crate) fn classic_promotion_full_loop_for_test(
     // can complete in the same tick the cancel lands, so inferring it
     // from the retiring slot afterwards races. Exit below implies the
     // wind-down recorded and retired exactly this domain.
-    let installed_domain = driver.semantic.as_ref().map(|lane| lane.domain());
+    let installed_domain = driver.seat.lane().map(|lane| lane.domain());
     assert_eq!(
         pair.caller(),
         caller.0,

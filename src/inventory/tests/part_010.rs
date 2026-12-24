@@ -112,7 +112,7 @@ fn suspended_hooks_service_only_joint_frame_and_finish() {
         let mut coord = coordinator();
         let headless = headless_display();
         let mut driver = driver_with_display(&mut coord, headless.display);
-        driver.semantic = Some(joint_lane(WindDownIo::completing(), false));
+        driver.seat.install(joint_lane(WindDownIo::completing(), false));
         driver.on_publication_suspended();
         assert!(driver.suspended, "the hook latches suspension");
         assert_eq!(driver.terminal_seq_calls, 0, "no terminal sequence");
@@ -120,11 +120,11 @@ fn suspended_hooks_service_only_joint_frame_and_finish() {
         assert_eq!(driver.joint_step_calls, 0, "no driver step");
         assert_eq!(driver.joint_commit_polls, 0, "no commit poll");
         assert_eq!(driver.commit_calls, 0, "no commit");
-        assert!(driver.semantic.is_some(), "no owner extraction at the gate");
+        assert!(driver.seat.is_taken(), "no owner extraction at the gate");
         assert!(
             !driver
-                .semantic
-                .as_ref()
+                .seat
+                .lane()
                 .expect("lane")
                 .joint_finish_disposition_required(),
             "no latch at the gate"
@@ -144,8 +144,8 @@ fn suspended_hooks_service_only_joint_frame_and_finish() {
         // on without latching while suspended.
         let mut lane = joint_lane(io, false);
         lane.set_scripted_finish_poll_for_test(Some(Ok(JointCommitProgress::Pending)));
-        driver.semantic = Some(lane);
-        driver.joint_finish = JointFinishDriver::Polling;
+        driver.seat.install(lane);
+        driver.seat.set_finish(JointFinishDriver::Polling);
         driver.suspended = true;
         queue_request(driver.display.as_mut().expect("display"));
         let display_ticks = driver.display.as_ref().expect("display").account().ticks;
@@ -192,11 +192,11 @@ fn suspended_hooks_service_only_joint_frame_and_finish() {
         );
         assert_eq!(driver.joint_begin_calls, 0, "polling never re-begins");
         assert_eq!(
-            driver.joint_finish,
+            driver.seat.finish(),
             JointFinishDriver::Polling,
             "an in-flight lane polls without latching"
         );
-        assert!(driver.semantic.is_some(), "the polling lane is kept");
+        assert!(driver.seat.is_taken(), "the polling lane is kept");
         assert_eq!(
             driver.display.as_ref().expect("display").account().ticks,
             display_ticks + 8,
@@ -216,7 +216,7 @@ fn suspended_hooks_service_only_joint_frame_and_finish() {
         let mut lane = joint_lane(io, false);
         lane.set_test_joint_frame(false);
         lane.set_test_joint_machine(false);
-        driver.semantic = Some(lane);
+        driver.seat.install(lane);
         driver.suspended = true;
         for _ in 0..8 {
             driver.on_tick();
@@ -225,7 +225,7 @@ fn suspended_hooks_service_only_joint_frame_and_finish() {
         assert_eq!(driver.joint_begin_calls, 0, "no begin for legacy");
         assert_eq!(driver.joint_step_calls, 0, "no step for legacy");
         assert!(
-            driver.semantic.is_some(),
+            driver.seat.is_taken(),
             "the legacy lane survives suspension"
         );
         // Positive control: unsuspended, the same lane ticks.
@@ -239,8 +239,8 @@ fn suspended_hooks_service_only_joint_frame_and_finish() {
         let mut coord = coordinator();
         let headless = headless_display();
         let mut driver = driver_with_display(&mut coord, headless.display);
-        driver.semantic = Some(joint_lane(WindDownIo::completing(), false));
-        driver.joint_commit_pending = true;
+        driver.seat.install(joint_lane(WindDownIo::completing(), false));
+        driver.seat.set_commit_pending(true);
         driver.suspended = true;
         driver.on_tick();
         assert_eq!(
@@ -259,7 +259,7 @@ fn suspended_hooks_service_only_joint_frame_and_finish() {
         let mut coord = coordinator();
         let headless = headless_display();
         let mut driver = driver_with_display(&mut coord, headless.display);
-        driver.semantic = Some(joint_lane(WindDownIo::completing(), false));
+        driver.seat.install(joint_lane(WindDownIo::completing(), false));
         driver.suspended = true;
         driver.on_tick();
         assert_eq!(
@@ -275,8 +275,8 @@ fn suspended_hooks_service_only_joint_frame_and_finish() {
             let mut coordinator2 = coordinator();
             let headless = headless_display();
             let mut driver = driver_with_display(&mut coordinator2, headless.display);
-            driver.semantic = Some(joint_lane(WindDownIo::completing(), true));
-            driver.joint_finish = JointFinishDriver::Polling;
+            driver.seat.install(joint_lane(WindDownIo::completing(), true));
+            driver.seat.set_finish(JointFinishDriver::Polling);
             driver.suspended = true;
             for _ in 0..8 {
                 driver.on_tick();
@@ -295,7 +295,7 @@ fn suspended_hooks_service_only_joint_frame_and_finish() {
         let mut coord = coordinator();
         let headless = headless_display();
         let mut driver = driver_with_display(&mut coord, headless.display);
-        driver.semantic = Some(joint_lane(WindDownIo::completing(), false));
+        driver.seat.install(joint_lane(WindDownIo::completing(), false));
         queue_request(driver.display.as_mut().expect("display"));
         driver.on_native_service(None);
         driver.on_tick();
@@ -328,7 +328,7 @@ fn joint_driver_retained_path_begins_finish_from_suspended_tick() {
         let mut coord = coordinator();
         let headless = headless_display();
         let mut driver = driver_with_display(&mut coord, headless.display);
-        driver.semantic = Some(joint_lane(WindDownIo::completing(), false));
+        driver.seat.install(joint_lane(WindDownIo::completing(), false));
         driver.suspended = true;
         driver.on_tick();
         assert_eq!(
@@ -336,7 +336,7 @@ fn joint_driver_retained_path_begins_finish_from_suspended_tick() {
             "the suspended tick begins the retained finish once"
         );
         assert_eq!(
-            driver.joint_finish,
+            driver.seat.finish(),
             JointFinishDriver::Abandoned,
             "the begin refusal abandons"
         );
@@ -355,12 +355,12 @@ fn joint_driver_retained_path_begins_finish_from_suspended_tick() {
         let mut coord = coordinator();
         let headless = headless_display();
         let mut driver = driver_with_display(&mut coord, headless.display);
-        driver.semantic = Some(joint_lane(WindDownIo::completing(), true));
+        driver.seat.install(joint_lane(WindDownIo::completing(), true));
         driver.suspended = true;
         driver.on_tick();
         assert_eq!(driver.joint_begin_calls, 1, "the tick begins once");
         assert_eq!(
-            driver.joint_finish,
+            driver.seat.finish(),
             JointFinishDriver::Published,
             "a finished lane resumes at the wound-down phase"
         );
@@ -369,7 +369,7 @@ fn joint_driver_retained_path_begins_finish_from_suspended_tick() {
             "the retained path never calls on_stop_requested"
         );
         assert!(
-            driver.semantic.is_some(),
+            driver.seat.is_taken(),
             "the published lane is kept for the wound-down"
         );
     }
@@ -392,8 +392,8 @@ fn dispose_retained_publication_steps_joint_driver_once_per_call() {
         let mut coord = coordinator();
         let headless = headless_display();
         let mut driver = driver_with_display(&mut coord, headless.display);
-        driver.semantic = Some(joint_lane(WindDownIo::completing(), false));
-        driver.joint_commit_pending = true;
+        driver.seat.install(joint_lane(WindDownIo::completing(), false));
+        driver.seat.set_commit_pending(true);
         let outcome = super::tests::retain_with_cause(
             &mut driver,
             crate::inventory_capture::ZeroPassCause::OperatorStop,
@@ -402,7 +402,7 @@ fn dispose_retained_publication_steps_joint_driver_once_per_call() {
         let (mut run, _) = retained_run_of(outcome);
         assert!(driver.suspended, "retention suspends the driver");
         assert_eq!(
-            driver.joint_finish,
+            driver.seat.finish(),
             JointFinishDriver::NotBegun,
             "retention begins nothing"
         );
@@ -420,11 +420,11 @@ fn dispose_retained_publication_steps_joint_driver_once_per_call() {
             "the held lane leaves nothing pending"
         );
         assert_eq!(
-            driver.joint_finish,
+            driver.seat.finish(),
             JointFinishDriver::Abandoned,
             "the commit refusal abandons"
         );
-        assert!(driver.semantic.is_none(), "the lane is held");
+        assert!(driver.seat.is_empty(), "the lane is held");
     }
 
     // NotBegun with no pending commit: one begin, no commit poll.
@@ -432,15 +432,15 @@ fn dispose_retained_publication_steps_joint_driver_once_per_call() {
         let mut coord = coordinator();
         let headless = headless_display();
         let mut driver = driver_with_display(&mut coord, headless.display);
-        driver.semantic = Some(joint_lane(WindDownIo::completing(), false));
-        driver.joint_finish = JointFinishDriver::Polling;
+        driver.seat.install(joint_lane(WindDownIo::completing(), false));
+        driver.seat.set_finish(JointFinishDriver::Polling);
         let outcome = super::tests::retain_with_cause(
             &mut driver,
             crate::inventory_capture::ZeroPassCause::OperatorStop,
             None,
         );
         let (mut run, _) = retained_run_of(outcome);
-        driver.joint_finish = JointFinishDriver::NotBegun;
+        driver.seat.set_finish(JointFinishDriver::NotBegun);
         let mut budget = budget();
         let disposition: Result<BlockDisposition, anyhow::Error> =
             driver.dispose_retained(RetainedBlock::Publication, &mut run, &mut budget);
@@ -462,8 +462,8 @@ fn dispose_retained_publication_steps_joint_driver_once_per_call() {
         // on without latching.
         let mut lane = joint_lane(WindDownIo::completing(), false);
         lane.set_scripted_finish_poll_for_test(Some(Ok(JointCommitProgress::Pending)));
-        driver.semantic = Some(lane);
-        driver.joint_finish = JointFinishDriver::Polling;
+        driver.seat.install(lane);
+        driver.seat.set_finish(JointFinishDriver::Polling);
         let outcome = super::tests::retain_with_cause(
             &mut driver,
             crate::inventory_capture::ZeroPassCause::OperatorStop,
@@ -485,11 +485,11 @@ fn dispose_retained_publication_steps_joint_driver_once_per_call() {
             );
         }
         assert_eq!(
-            driver.joint_finish,
+            driver.seat.finish(),
             JointFinishDriver::Polling,
             "an in-flight lane polls without latching"
         );
-        assert!(driver.semantic.is_some(), "the polling lane is kept");
+        assert!(driver.seat.is_taken(), "the polling lane is kept");
         assert_eq!(driver.joint_begin_calls, 0, "polling never re-begins");
         assert_eq!(driver.joint_commit_polls, 0, "polling polls no commit");
     }
@@ -502,15 +502,15 @@ fn dispose_retained_publication_steps_joint_driver_once_per_call() {
         let mut driver = driver_with_display(&mut coord, headless.display);
         let (io, gate) = WindDownIo::gated();
         let polls = std::rc::Rc::clone(&io.polls);
-        driver.semantic = Some(joint_lane(io, true));
-        driver.joint_finish = JointFinishDriver::Polling;
+        driver.seat.install(joint_lane(io, true));
+        driver.seat.set_finish(JointFinishDriver::Polling);
         let outcome = super::tests::retain_with_cause(
             &mut driver,
             crate::inventory_capture::ZeroPassCause::OperatorStop,
             None,
         );
         let (mut run, _) = retained_run_of(outcome);
-        driver.joint_finish = JointFinishDriver::Published;
+        driver.seat.set_finish(JointFinishDriver::Published);
         let mut budget = budget();
         let disposition: Result<BlockDisposition, anyhow::Error> =
             driver.dispose_retained(RetainedBlock::Publication, &mut run, &mut budget);
@@ -521,11 +521,11 @@ fn dispose_retained_publication_steps_joint_driver_once_per_call() {
             "a published finish resolves its publication block"
         );
         assert_eq!(
-            driver.joint_finish,
+            driver.seat.finish(),
             JointFinishDriver::Published,
             "the pending detach keeps its phase"
         );
-        assert!(driver.semantic.is_some(), "the lane is kept");
+        assert!(driver.seat.is_taken(), "the lane is kept");
         assert!(
             driver.joint_first_error.is_none(),
             "no error on the wound-down path"
@@ -548,8 +548,8 @@ fn dispose_retained_publication_abandons_on_i2_trigger() {
     let detach_polls = std::rc::Rc::clone(&io.polls);
     let mut lane = joint_lane(io, false);
     lane.note_joint_finish_failure(crate::inventory_semantics::SemanticRefusal::Unavailable);
-    driver.semantic = Some(lane);
-    driver.joint_finish = JointFinishDriver::Polling;
+    driver.seat.install(lane);
+    driver.seat.set_finish(JointFinishDriver::Polling);
     let outcome = super::tests::retain_with_cause(
         &mut driver,
         crate::inventory_capture::ZeroPassCause::OperatorStop,
@@ -569,11 +569,11 @@ fn dispose_retained_publication_abandons_on_i2_trigger() {
         "the abandoned lane leaves nothing pending"
     );
     assert_eq!(
-        driver.joint_finish,
+        driver.seat.finish(),
         JointFinishDriver::Abandoned,
         "the I2 trigger abandons"
     );
-    assert!(driver.semantic.is_none(), "the lane is held");
+    assert!(driver.seat.is_empty(), "the lane is held");
     assert_eq!(drops.get(), 0, "held means never dropped");
     assert_eq!(
         driver.joint_first_error.as_deref(),
@@ -630,8 +630,8 @@ fn dispose_retained_publication_abandon_names_latched_storage_refusal() {
     io.drop_spy = Some(std::rc::Rc::clone(&drops));
     let mut lane = joint_lane(io, false);
     lane.note_joint_finish_failure(crate::inventory_semantics::SemanticRefusal::Unavailable);
-    driver.semantic = Some(lane);
-    driver.joint_finish = JointFinishDriver::Polling;
+    driver.seat.install(lane);
+    driver.seat.set_finish(JointFinishDriver::Polling);
     let outcome = super::tests::retain_with_cause(
         &mut driver,
         crate::inventory_capture::ZeroPassCause::OperatorStop,
@@ -650,11 +650,11 @@ fn dispose_retained_publication_abandon_names_latched_storage_refusal() {
         "the abandoned lane leaves nothing pending"
     );
     assert_eq!(
-        driver.joint_finish,
+        driver.seat.finish(),
         JointFinishDriver::Abandoned,
         "the I2 trigger abandons"
     );
-    assert!(driver.semantic.is_none(), "the lane is held");
+    assert!(driver.seat.is_empty(), "the lane is held");
     assert_eq!(drops.get(), 0, "held means never dropped");
     assert_eq!(
         driver.joint_first_error.as_deref(),
@@ -705,15 +705,15 @@ fn not_begun_fail_held_gap_names_latched_storage_refusal() {
     lane.set_scripted_commit_poll_for_test(Some(Err(
         crate::inventory_semantics::SemanticRefusal::Unavailable,
     )));
-    driver.semantic = Some(lane);
-    driver.joint_commit_pending = true;
+    driver.seat.install(lane);
+    driver.seat.set_commit_pending(true);
     driver.step_retained_joint_finish();
     assert_eq!(
-        driver.joint_finish,
+        driver.seat.finish(),
         JointFinishDriver::Abandoned,
         "the finished-lane refusal abandons"
     );
-    assert!(driver.semantic.is_none(), "the lane is held");
+    assert!(driver.seat.is_empty(), "the lane is held");
     assert_eq!(
         driver.joint_first_error.as_deref(),
         Some("provider_storage_refused"),
@@ -762,15 +762,15 @@ fn not_begun_fail_held_gap_names_graph_refusal_first() {
     lane.set_scripted_commit_poll_for_test(Some(Err(
         crate::inventory_semantics::SemanticRefusal::Unavailable,
     )));
-    driver.semantic = Some(lane);
-    driver.joint_commit_pending = true;
+    driver.seat.install(lane);
+    driver.seat.set_commit_pending(true);
     driver.step_retained_joint_finish();
     assert_eq!(
-        driver.joint_finish,
+        driver.seat.finish(),
         JointFinishDriver::Abandoned,
         "the finished-lane refusal abandons"
     );
-    assert!(driver.semantic.is_none(), "the lane is held");
+    assert!(driver.seat.is_empty(), "the lane is held");
     assert_eq!(
         driver.joint_first_error.as_deref(),
         Some("terminal graph refused before native mutation"),
@@ -807,15 +807,15 @@ fn not_begun_running_conversion_names_phase_and_rearms_in_the_stop() {
     )));
     lane.set_scripted_joint_latched_phase_for_test(Some("BindingKeys"));
     lane.set_scripted_joint_rearms_for_test(3);
-    driver.semantic = Some(lane);
-    driver.joint_commit_pending = true;
+    driver.seat.install(lane);
+    driver.seat.set_commit_pending(true);
     driver.step_retained_joint_finish();
     assert_eq!(
-        driver.joint_finish,
+        driver.seat.finish(),
         JointFinishDriver::Abandoned,
         "the conversion abandons"
     );
-    assert!(driver.semantic.is_none(), "the lane is held");
+    assert!(driver.seat.is_empty(), "the lane is held");
     let stops: Vec<(String, String)> = gaps(&mut driver)
         .into_iter()
         .filter(|gap| gap.0 == "semantic lane stopped")
@@ -854,8 +854,8 @@ fn dispose_retained_non_joint_blocks_resolve_through_table() {
                 lane.set_test_joint_frame(false);
                 lane.set_test_joint_machine(false);
             }
-            driver.semantic = Some(lane);
-            driver.joint_finish = JointFinishDriver::Polling;
+            driver.seat.install(lane);
+            driver.seat.set_finish(JointFinishDriver::Polling);
             let outcome = super::tests::retain_with_cause(
                 &mut driver,
                 crate::inventory_capture::ZeroPassCause::OperatorStop,
@@ -863,7 +863,7 @@ fn dispose_retained_non_joint_blocks_resolve_through_table() {
             );
             let (mut run, _) = retained_run_of(outcome);
             if !joint {
-                driver.joint_finish = JointFinishDriver::NotBegun;
+                driver.seat.set_finish(JointFinishDriver::NotBegun);
             }
             let mut budget = RetainedWorkBudget {
                 remaining_actions: 1024,

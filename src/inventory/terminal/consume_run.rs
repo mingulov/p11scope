@@ -63,7 +63,7 @@ impl ClassicDriver<'_> {
         error: Option<anyhow::Error>,
     ) -> Option<anyhow::Error> {
         if self.suspended
-            || (self.stop_requested && matches!(self.joint_finish, JointFinishDriver::Abandoned))
+            || (self.stop_requested && matches!(self.seat.finish(), JointFinishDriver::Abandoned))
         {
             let first = self.joint_first_error.take();
             error.or_else(|| {
@@ -91,11 +91,10 @@ impl ClassicDriver<'_> {
     /// stop, so a normal timed stop gains no hold past it. Polling
     /// and unbegun lanes stay seated for their hooks.
     pub(in crate::inventory) fn complete_published_joint_lane(&mut self) {
-        while matches!(self.joint_finish, JointFinishDriver::Published) && self.semantic.is_some() {
+        while matches!(self.seat.finish(), JointFinishDriver::Published) && self.seat.is_taken() {
             let started = crate::clock::now();
             self.step_retained_joint_finish();
-            if matches!(self.joint_finish, JointFinishDriver::Published) && self.semantic.is_some()
-            {
+            if matches!(self.seat.finish(), JointFinishDriver::Published) && self.seat.is_taken() {
                 if self.second_signal.is_some_and(|signal| signal()) {
                     self.escalate_joint_finish("second stop during joint finish");
                     return;
@@ -118,17 +117,15 @@ impl ClassicDriver<'_> {
         &mut self,
         stalled: Duration,
     ) {
-        self.snapshot_seated_summary();
-        if let Some(summary) = self.seated_summary.as_mut() {
-            summary.status = crate::inventory_semantics::SemanticCaptureStatus::Partial;
-        }
+        self.seat.snapshot_summary();
+        self.seat.mark_summary_partial();
         // A standing publication, whoever owns it, goes to the one
         // terminal owner (a seated one through the stuck hold below);
         // a seated lane whose commit is stuck before any publication
         // stood is held the same way.
         self.own_terminal_joint_publications(TerminalPath::RetainedStuck);
         self.hold_seated_lane_for_retained_stuck();
-        self.joint_commit_pending = false;
+        self.seat.set_commit_pending(false);
         self.coordinator.note_scope_gap(
             "retained joint publication timed out".to_string(),
             format!(
@@ -150,20 +147,13 @@ impl ClassicDriver<'_> {
         let mut warn = WarnSink {
             display: &mut self.display,
         };
-        if let Some(lane) = self.semantic.take() {
-            let (_, summary) = Self::hold_joint_lane_for_exit(
-                lane,
-                &mut *self.coordinator,
-                "retained joint publication timed out",
-                "joint finish abandoned for exit",
-                &mut warn,
-                None,
-            );
-            self.seated_summary = Some(summary);
-            if let Some(summary) = self.seated_summary.as_mut() {
-                summary.status = crate::inventory_semantics::SemanticCaptureStatus::Partial;
-            }
-        }
+        self.seat.hold_for_exit(
+            LaneEnd::Stuck,
+            &mut *self.coordinator,
+            &mut self.joint_first_error,
+            &mut warn,
+            None,
+        );
     }
 
     /// Drain a retained run beside its driver: every 10 ms poll with
@@ -261,8 +251,8 @@ impl ClassicDriver<'_> {
                     // watchdog ends a stalled one; this total-time bound
                     // (the direct stop's settle bound) ends one that keeps
                     // making progress without completing.
-                    let finish_polling = matches!(self.joint_finish, JointFinishDriver::Polling)
-                        && self.semantic.as_ref().is_some_and(Self::is_joint_lane);
+                    let finish_polling = matches!(self.seat.finish(), JointFinishDriver::Polling)
+                        && self.seat.is_joint();
                     if finish_polling {
                         let now = crate::clock::now();
                         let (since, polls) = finish_since.get_or_insert((now, 0));
@@ -287,8 +277,8 @@ impl ClassicDriver<'_> {
                     // fence holds, including cgroup coordinator-only pending
                     // (a tick-begun preparation with no driver flag); a
                     // polling Joint finish has the settle bound above.
-                    let running_commit_owed = self.semantic.is_some()
-                        && (self.joint_commit_pending
+                    let running_commit_owed = self.seat.is_taken()
+                        && (self.seat.commit_pending()
                             || (self.cgroup.is_some() && self.coordinator.publication_pending()));
                     if running_commit_owed {
                         let now = crate::clock::now();
@@ -416,9 +406,7 @@ impl ClassicDriver<'_> {
     pub(in crate::inventory) fn settle_joint_finish_with_bound(&mut self, bound: Duration) {
         let start = crate::clock::now();
         let mut polls = 0u64;
-        while matches!(self.joint_finish, JointFinishDriver::Polling)
-            && self.semantic.as_ref().is_some_and(Self::is_joint_lane)
-        {
+        while matches!(self.seat.finish(), JointFinishDriver::Polling) && self.seat.is_joint() {
             if self.second_signal.is_some_and(|signal| signal()) {
                 self.escalate_joint_finish("second stop during joint finish");
                 return;
@@ -439,7 +427,7 @@ impl ClassicDriver<'_> {
             let outcome = self.step_final_joint_finish_once();
             polls += 1;
             if !matches!(outcome, JointStepOutcome::Stayed)
-                || !matches!(self.joint_finish, JointFinishDriver::Polling)
+                || !matches!(self.seat.finish(), JointFinishDriver::Polling)
             {
                 return;
             }
@@ -458,18 +446,16 @@ impl ClassicDriver<'_> {
         {
             self.joint_step_calls += 1;
         }
-        self.snapshot_seated_summary();
+        self.seat.snapshot_summary();
         let mut warn = WarnSink {
             display: &mut self.display,
         };
         Self::step_begun_joint_finish_with_warn(
-            &mut self.semantic,
-            &mut self.joint_finish,
+            &mut self.seat,
             &mut *self.coordinator,
             &mut self.joint_first_error,
             &mut warn,
             None,
-            &mut self.seated_summary,
         )
     }
 }

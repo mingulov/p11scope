@@ -359,26 +359,20 @@
             attach_backend: crate::attach::BackendSelection::Auto,
             identity: None,
             display: None,
-            semantic: Some(scene.lane),
+            seat: LaneSeat::new(Some(scene.lane)),
             scan_seal_pending: false,
             scan_seal_settle: ScanSealSettle::default(),
-            semantic_staged: false,
-            seated_summary: None,
             second_signal: None,
             lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
             completion_source: None,
             pending_install: None,
             installed_promotion: None,
             retiring: None,
-            joint_finish: JointFinishDriver::NotBegun,
             stop_requested: false,
             prearm_stop_probe: None,
             prearm_probe_stop: None,
             joint_first_error: None,
             suspended: false,
-            joint_commit_pending: false,
-            joint_tick_refusal: None,
-            joint_commit_retries: 0,
             #[cfg(test)]
             terminal_seq_calls: 0,
             #[cfg(test)]
@@ -401,10 +395,10 @@
         // The first tick stages; a fresh staged batch stays staged
         // across further ticks instead of committing early.
         driver.on_tick();
-        assert!(driver.semantic_staged, "the first tick stages");
+        assert!(driver.seat.staged(), "the first tick stages");
         assert!(driver.coordinator.registry().gaps().is_empty());
         driver.on_tick();
-        assert!(driver.semantic_staged, "a fresh staged batch stays staged");
+        assert!(driver.seat.staged(), "a fresh staged batch stays staged");
         assert_eq!(
             driver.coordinator.registry().gaps().len(),
             0,
@@ -413,13 +407,13 @@
         // Age past the deadline: the next tick commits the stale
         // batch first, then stages fresh.
         driver
-            .semantic
-            .as_mut()
+            .seat
+            .lane_mut()
             .unwrap()
             .age_staged_for_test(Instant::now() - STAGED_SEMANTIC_MAX_AGE - Duration::from_secs(1));
         driver.on_tick();
         assert!(
-            driver.semantic_staged,
+            driver.seat.staged(),
             "a fresh batch stages after the stale commit"
         );
         assert_eq!(
@@ -435,8 +429,8 @@
         );
         assert!(
             driver
-                .semantic
-                .as_ref()
+                .seat
+                .lane()
                 .unwrap()
                 .staged_semantic_age()
                 .is_some_and(|age| age < STAGED_SEMANTIC_MAX_AGE),
@@ -461,26 +455,20 @@
             attach_backend: crate::attach::BackendSelection::Auto,
             identity: None,
             display: None,
-            semantic: Some(scene.lane),
+            seat: LaneSeat::new(Some(scene.lane)),
             scan_seal_pending: false,
             scan_seal_settle: ScanSealSettle::default(),
-            semantic_staged: false,
-            seated_summary: None,
             second_signal: None,
             lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
             completion_source: None,
             pending_install: None,
             installed_promotion: None,
             retiring: None,
-            joint_finish: JointFinishDriver::NotBegun,
             stop_requested: false,
             prearm_stop_probe: None,
             prearm_probe_stop: None,
             joint_first_error: None,
             suspended: false,
-            joint_commit_pending: false,
-            joint_tick_refusal: None,
-            joint_commit_retries: 0,
             #[cfg(test)]
             terminal_seq_calls: 0,
             #[cfg(test)]
@@ -506,7 +494,7 @@
         // or the staleness deadline.
         driver.on_tick();
         assert!(
-            !driver.semantic_staged,
+            !driver.seat.staged(),
             "a saturated batch commits on its own tick"
         );
         assert_eq!(
@@ -515,7 +503,7 @@
         );
         driver.on_tick();
         assert!(
-            !driver.semantic_staged,
+            !driver.seat.staged(),
             "every saturated tick commits promptly"
         );
         assert_eq!(driver.commit_calls, 2, "the drain loop commits every tick");
@@ -539,26 +527,20 @@
             attach_backend: crate::attach::BackendSelection::Auto,
             identity: None,
             display: None,
-            semantic: Some(scene.lane),
+            seat: LaneSeat::new(Some(scene.lane)),
             scan_seal_pending: false,
             scan_seal_settle: ScanSealSettle::default(),
-            semantic_staged: false,
-            seated_summary: None,
             second_signal: None,
             lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
             completion_source: None,
             pending_install: None,
             installed_promotion: None,
             retiring: None,
-            joint_finish: JointFinishDriver::NotBegun,
             stop_requested: false,
             prearm_stop_probe: None,
             prearm_probe_stop: None,
             joint_first_error: None,
             suspended: false,
-            joint_commit_pending: false,
-            joint_tick_refusal: None,
-            joint_commit_retries: 0,
             #[cfg(test)]
             terminal_seq_calls: 0,
             #[cfg(test)]
@@ -590,7 +572,7 @@
                 .collect::<Vec<_>>()
         };
         let lane_counts = |driver: &ClassicDriver<'_>| {
-            let lane = driver.semantic.as_ref().unwrap();
+            let lane = driver.seat.lane().unwrap();
             let summary = lane.semantic_summary();
             (
                 lane.shed_calls_disclosed(),
@@ -601,13 +583,13 @@
         };
         // The first tick stages without committing: nothing disclosed.
         driver.on_tick();
-        assert!(driver.semantic_staged, "the first tick stages");
+        assert!(driver.seat.staged(), "the first tick stages");
         assert!(ring_gaps(&driver).is_empty());
         assert_eq!(lane_counts(&driver), (0, 0, 0, 0));
         // First commit reads a zero counter: still quiet.
         driver
-            .semantic
-            .as_mut()
+            .seat
+            .lane_mut()
             .unwrap()
             .age_staged_for_test(Instant::now() - STAGED_SEMANTIC_MAX_AGE - Duration::from_secs(1));
         driver.on_tick();
@@ -615,8 +597,8 @@
         assert_eq!(lane_counts(&driver), (0, 0, 0, 0));
         // The counter rises to 7: one named gap plus exact counts.
         driver
-            .semantic
-            .as_mut()
+            .seat
+            .lane_mut()
             .unwrap()
             .age_staged_for_test(Instant::now() - STAGED_SEMANTIC_MAX_AGE - Duration::from_secs(1));
         driver.on_tick();
@@ -634,8 +616,8 @@
         assert_eq!(lane_counts(&driver), (0, 7, 0, 7));
         // A flat read discloses nothing new.
         driver
-            .semantic
-            .as_mut()
+            .seat
+            .lane_mut()
             .unwrap()
             .age_staged_for_test(Instant::now() - STAGED_SEMANTIC_MAX_AGE - Duration::from_secs(1));
         driver.on_tick();
@@ -644,8 +626,8 @@
         assert_eq!(lane_counts(&driver), (0, 7, 0, 7));
         // The next rise accumulates onto the same gap row and counts.
         driver
-            .semantic
-            .as_mut()
+            .seat
+            .lane_mut()
             .unwrap()
             .age_staged_for_test(Instant::now() - STAGED_SEMANTIC_MAX_AGE - Duration::from_secs(1));
         driver.on_tick();
@@ -680,26 +662,20 @@
             attach_backend: crate::attach::BackendSelection::Auto,
             identity: None,
             display: None,
-            semantic: Some(scene.lane),
+            seat: LaneSeat::new(Some(scene.lane)),
             scan_seal_pending: false,
             scan_seal_settle: ScanSealSettle::default(),
-            semantic_staged: false,
-            seated_summary: None,
             second_signal: None,
             lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
             completion_source: None,
             pending_install: None,
             installed_promotion: None,
             retiring: None,
-            joint_finish: JointFinishDriver::NotBegun,
             stop_requested: false,
             prearm_stop_probe: None,
             prearm_probe_stop: None,
             joint_first_error: None,
             suspended: false,
-            joint_commit_pending: false,
-            joint_tick_refusal: None,
-            joint_commit_retries: 0,
             #[cfg(test)]
             terminal_seq_calls: 0,
             #[cfg(test)]
@@ -732,13 +708,13 @@
         };
         // The first tick stages without committing: nothing disclosed.
         driver.on_tick();
-        assert!(driver.semantic_staged, "the first tick stages");
+        assert!(driver.seat.staged(), "the first tick stages");
         assert!(gaps_by_subject(&driver, "native capture events loss unknown").is_empty());
         // The first failed read discloses one unknown gap, and no
         // counted loss (the counter never answered).
         driver
-            .semantic
-            .as_mut()
+            .seat
+            .lane_mut()
             .unwrap()
             .age_staged_for_test(Instant::now() - STAGED_SEMANTIC_MAX_AGE - Duration::from_secs(1));
         driver.on_tick();
@@ -754,8 +730,8 @@
         assert!(gaps_by_subject(&driver, "native capture events lost").is_empty());
         // A repeat failure discloses nothing new.
         driver
-            .semantic
-            .as_mut()
+            .seat
+            .lane_mut()
             .unwrap()
             .age_staged_for_test(Instant::now() - STAGED_SEMANTIC_MAX_AGE - Duration::from_secs(1));
         driver.on_tick();
@@ -770,8 +746,8 @@
         );
         // The successful read discloses the usual named loss.
         driver
-            .semantic
-            .as_mut()
+            .seat
+            .lane_mut()
             .unwrap()
             .age_staged_for_test(Instant::now() - STAGED_SEMANTIC_MAX_AGE - Duration::from_secs(1));
         driver.on_tick();
@@ -780,7 +756,7 @@
             1,
             "a later success still discloses its rise"
         );
-        let lane = driver.semantic.as_ref().unwrap();
+        let lane = driver.seat.lane().unwrap();
         let summary = lane.semantic_summary();
         assert_eq!(
             (

@@ -21,9 +21,9 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
     /// path keeps its proceed-and-resume shape past such
     /// coordinator-only pending.
     fn publication_pending(&self) -> bool {
-        self.semantic.is_some()
-            && (self.joint_commit_pending
-                || matches!(self.joint_finish, JointFinishDriver::Polling)
+        self.seat.is_taken()
+            && (self.seat.commit_pending()
+                || matches!(self.seat.finish(), JointFinishDriver::Polling)
                 || (self.cgroup.is_some() && self.coordinator.publication_pending()))
     }
 
@@ -46,7 +46,7 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
         if !matches!(block, RetainedBlock::Publication) {
             return Ok(BlockDisposition::Resolved);
         }
-        if !self.semantic.as_ref().is_some_and(Self::is_joint_lane) {
+        if !self.seat.is_joint() {
             // No seated Joint lane resumes it: a standing publication
             // goes to the one terminal owner before the block resolves.
             self.own_terminal_joint_publications(TerminalPath::RetainedDispose);
@@ -131,7 +131,7 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
                             scope,
                             self.max_scan_pids,
                             shared,
-                            self.semantic.as_ref().is_some_and(|lane| lane.is_live()),
+                            self.seat.lane().is_some_and(|lane| lane.is_live()),
                             progress.clone(),
                         )) as crate::inventory_capture::LegacyCollectJob
                     }
@@ -194,7 +194,7 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
             self.warn(&warning);
         }
         self.attempt_deferred_scan_seal(Scope::from(scope));
-        if let Some(lane) = self.semantic.as_mut() {
+        if let Some(lane) = self.seat.lane_mut() {
             bind_semantic_callers(self.coordinator, lane);
         }
         Ok(report)
@@ -222,9 +222,9 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
         // Finish. Keep that original terminal owner: a running poll rejects
         // the gated Session before Finish can publish or detach can join.
         if matches!(
-            self.joint_finish,
+            self.seat.finish(),
             JointFinishDriver::Polling | JointFinishDriver::Published
-        ) && self.semantic.as_ref().is_some_and(Self::is_joint_lane)
+        ) && self.seat.is_joint()
         {
             if self.second_signal.is_some_and(|signal| signal()) {
                 self.escalate_joint_finish("second stop during joint finish");
@@ -237,13 +237,13 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
             // Published can still own a pending detach even though
             // publication_pending() is false. Only the joined handoff or
             // explicit abandonment admits the ordinary final commit below.
-            if self.semantic.is_some() {
+            if self.seat.is_taken() {
                 return Ok(PassCommitProgress::Pending);
             }
         }
         if self
-            .semantic
-            .as_ref()
+            .seat
+            .lane()
             .is_some_and(|lane| lane.has_joint_machine())
         {
             return self.poll_joint_commit_path(engine_changed, acquisition);
@@ -256,7 +256,7 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
             // Joint publication, so the plain commit refuses. Name the
             // semantic cause — never the internal message. A live
             // lane keeps the raw failure: it is not stopped.
-            if self.semantic.is_none()
+            if self.seat.is_empty()
                 && Self::commit_hit_unfinished_joint_publication(&error, &*self.coordinator)
             {
                 self.warn(
@@ -378,25 +378,23 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
         // the old `!promotion_finish()` conjunct was dead by
         // design; mutant H is inapplicable).
         if matches!(
-            self.joint_finish,
+            self.seat.finish(),
             JointFinishDriver::Polling | JointFinishDriver::Published
         ) {
             #[cfg(test)]
             {
                 self.joint_step_calls += 1;
             }
-            self.snapshot_seated_summary();
+            self.seat.snapshot_summary();
             let mut warn = WarnSink {
                 display: &mut self.display,
             };
             let outcome = Self::step_begun_joint_finish_with_warn(
-                &mut self.semantic,
-                &mut self.joint_finish,
+                &mut self.seat,
                 &mut *self.coordinator,
                 &mut self.joint_first_error,
                 &mut warn,
                 None,
-                &mut self.seated_summary,
             );
             if matches!(outcome, JointStepOutcome::WoundDown) {
                 self.complete_final_joint_lane();
@@ -409,22 +407,22 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
         // `lane.tick` below. The staged flag never suppresses this
         // service: it gates only fresh legacy collection.
         if self
-            .semantic
-            .as_ref()
+            .seat
+            .lane()
             .is_some_and(|lane| lane.has_joint_machine())
         {
             let mut budget = crate::inventory_semantics::JointWorkBudget {
                 remaining_actions: RUNNING_HOOK_ACTIONS,
                 deadline: crate::clock::now() + RUNNING_HOOK_DEADLINE,
             };
-            let (coordinator, semantic) = (&mut *self.coordinator, &mut self.semantic);
-            if let Some(lane) = semantic.as_mut() {
+            let coordinator = &mut *self.coordinator;
+            if let Some((lane, tick_refusal)) = self.seat.lane_and_tick_refusal() {
                 Self::service_linked_joint_hook(
                     lane,
                     coordinator,
                     &mut budget,
                     reborrow_acquisition(&mut acquisition),
-                    &mut self.joint_tick_refusal,
+                    tick_refusal,
                 );
             }
             return;
@@ -432,16 +430,16 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
         // The classic lane's own DISCOVERY reader must flow while a semantic
         // batch waits for publication. This does not collect another EVENTS
         // prefix or change the retained batch; Joint owns its separate path.
-        if let Some(lane) = self.semantic.as_mut() {
+        if let Some(lane) = self.seat.lane_mut() {
             lane.service_live_discovery();
         }
         // Bound the wait for staged evidence even when collection runs
         // long. Failed commits retry at the next staleness deadline
         // instead of gap-spamming.
-        let stale = self.semantic_staged
+        let stale = self.seat.staged()
             && self
-                .semantic
-                .as_ref()
+                .seat
+                .lane()
                 .and_then(|lane| lane.staged_semantic_age())
                 .is_some_and(|age| age >= STAGED_SEMANTIC_MAX_AGE);
         if stale
@@ -450,17 +448,17 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
         {
             self.coordinator
                 .note_scope_gap("semantic staged commit failed".into(), format!("{error:#}"));
-            if let Some(lane) = self.semantic.as_mut() {
+            if let Some(lane) = self.seat.lane_mut() {
                 lane.note_semantic_staged();
             }
         }
         // Regular and collection-time lane ticks share this hook: the
         // loop calls it between passes and while the pass's collection
         // runs. At most one quantum stages ahead of the next commit.
-        if self.semantic_staged {
+        if self.seat.staged() {
             return;
         }
-        let Some(lane) = self.semantic.as_mut() else {
+        let Some(lane) = self.seat.lane_mut() else {
             return;
         };
         if !lane.is_live() || lane.is_finished() {
@@ -499,7 +497,7 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
             }
             Err(_) => false,
         };
-        self.semantic_staged = staged;
+        self.seat.set_staged(staged);
     }
 
     fn on_native_service(
@@ -526,7 +524,7 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
     fn on_stop_requested(&mut self) {
         // A second stop escalates a begun-but-unfinished Joint finish
         // to the typed exit instead of re-running the stop path.
-        if self.stop_requested && !matches!(self.joint_finish, JointFinishDriver::NotBegun) {
+        if self.stop_requested && !matches!(self.seat.finish(), JointFinishDriver::NotBegun) {
             self.escalate_joint_finish("second stop during joint finish");
             return;
         }
@@ -557,14 +555,14 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
         }
         // Gate Detailed immediately, before the (possibly slow) native
         // retirement: one producer's stop never certifies the other.
-        if let Some(lane) = self.semantic.as_mut() {
+        if let Some(lane) = self.seat.lane_mut() {
             lane.request_semantic_stop();
         }
-        if self.semantic.as_ref().is_some_and(Self::is_joint_lane) {
+        if self.seat.is_joint() {
             // Joint lanes skip the blocking terminal sequence: the
             // finish driver owns them from here (§8.3). An in-flight
             // finish is kept, never re-begun.
-            if matches!(self.joint_finish, JointFinishDriver::NotBegun) {
+            if matches!(self.seat.finish(), JointFinishDriver::NotBegun) {
                 self.begin_final_joint_finish();
             }
         } else {
@@ -591,8 +589,8 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
             && self.retiring.as_ref().is_some_and(|retiring| {
                 retiring.winding.as_ref().is_some_and(|winding| {
                     winding.joint
-                        && winding.lane.is_some()
-                        && !matches!(winding.finish, JointFinishDriver::Abandoned)
+                        && winding.seat.is_taken()
+                        && !matches!(winding.seat.finish(), JointFinishDriver::Abandoned)
                 })
             })
         {
@@ -639,7 +637,7 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
         // counts retired subset-instanced callers with zero joined
         // calls. Only when a semantic lane exists (no lane, no
         // admission to miss).
-        if let Some(lane) = self.semantic.as_ref() {
+        if let Some(lane) = self.seat.lane() {
             self.coordinator.note_callers_never_admitted(lane);
             self.coordinator.note_callers_refused_admission(lane);
             self.coordinator.note_admitted_callers_without_joins(lane);
@@ -684,24 +682,24 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
         {
             observer.retired();
         }
-        if self.semantic.as_ref().is_some_and(Self::is_joint_lane) {
+        if self.seat.is_joint() {
             // The Joint finish begins once here when the stop request
             // did not begin it; a begun finish steps once (§8.3).
             // The second operator signal escalates a begun finish
             // instead of stepping it: the run is leaving, so the
             // finish is held for exit rather than reaped.
             if self.second_signal.is_some_and(|signal| signal())
-                && !matches!(self.joint_finish, JointFinishDriver::NotBegun)
+                && !matches!(self.seat.finish(), JointFinishDriver::NotBegun)
             {
                 self.escalate_joint_finish("second stop during joint finish");
                 return;
             }
-            if matches!(self.joint_finish, JointFinishDriver::NotBegun) {
+            if matches!(self.seat.finish(), JointFinishDriver::NotBegun) {
                 self.begin_final_joint_finish();
                 return;
             }
             if matches!(
-                self.joint_finish,
+                self.seat.finish(),
                 JointFinishDriver::Polling | JointFinishDriver::Published
             ) {
                 let outcome = self.step_final_joint_finish_once();

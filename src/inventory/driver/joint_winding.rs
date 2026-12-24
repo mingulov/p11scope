@@ -18,7 +18,7 @@ impl ClassicDriver<'_> {
         let outcome = {
             let retiring = self.retiring.as_mut().expect("a winding lane retires");
             let winding = retiring.winding.as_mut().expect("a winding lane retires");
-            let Some(lane) = winding.lane.as_mut() else {
+            let Some(lane) = winding.seat.lane_mut() else {
                 return false;
             };
             match lane.poll_wound_down(
@@ -46,8 +46,8 @@ impl ClassicDriver<'_> {
                     .winding
                     .as_mut()
                     .expect("winding")
-                    .lane
-                    .take()
+                    .seat
+                    .unseat()
                     .expect("winding lane");
                 // The consume below destroys the lane: name whatever
                 // latched before it, from the shell stop cell.
@@ -87,8 +87,8 @@ impl ClassicDriver<'_> {
                     .winding
                     .as_mut()
                     .expect("winding")
-                    .lane
-                    .take()
+                    .seat
+                    .unseat()
                     .expect("winding lane");
                 // The exit hold below takes the lane out of reach:
                 // name whatever latched before it, from the shell
@@ -130,20 +130,15 @@ impl ClassicDriver<'_> {
             let mut warn = WarnSink {
                 display: &mut self.display,
             };
-            // A retiring lane never serves: its hold summary goes to
-            // a scratch, never the seated snapshot.
-            let mut scratch_summary = None;
             let outcome = {
                 let retiring = self.retiring.as_mut().expect("a winding lane retires");
                 let winding = retiring.winding.as_mut().expect("a winding lane retires");
                 Self::step_begun_joint_finish_with_warn(
-                    &mut winding.lane,
-                    &mut winding.finish,
+                    &mut winding.seat,
                     &mut *self.coordinator,
                     &mut self.joint_first_error,
                     &mut warn,
                     Some(&mut winding.stop_disclosed),
-                    &mut scratch_summary,
                 )
             };
             if !matches!(outcome, JointStepOutcome::WoundDown) {
@@ -157,8 +152,8 @@ impl ClassicDriver<'_> {
                     .winding
                     .as_mut()
                     .expect("winding")
-                    .lane
-                    .as_mut()
+                    .seat
+                    .lane_mut()
                     .expect("winding lane");
                 SemanticStopCounts::read(lane, &mut *self.coordinator)
             };
@@ -173,8 +168,8 @@ impl ClassicDriver<'_> {
                     .winding
                     .as_ref()
                     .expect("winding")
-                    .lane
-                    .as_ref()
+                    .seat
+                    .lane()
                     .expect("winding lane");
                 lane.joint_decoder_malformed()
             };
@@ -184,8 +179,8 @@ impl ClassicDriver<'_> {
                     .winding
                     .as_mut()
                     .expect("winding")
-                    .lane
-                    .as_mut()
+                    .seat
+                    .lane_mut()
                     .expect("winding lane");
                 match lane.take_joined_session() {
                     Ok(session) => session,
@@ -203,11 +198,7 @@ impl ClassicDriver<'_> {
             {
                 let retiring = self.retiring.as_mut().expect("a winding lane retires");
                 let winding = retiring.winding.as_mut().expect("winding");
-                if winding
-                    .lane
-                    .as_ref()
-                    .is_some_and(|lane| !lane.is_finished())
-                {
+                if winding.seat.lane().is_some_and(|lane| !lane.is_finished()) {
                     winding.joined = true;
                     self.coordinator.note_joint_decoder_malformed(decoder);
                     // The join reads the shared once-gate but never arms
@@ -219,7 +210,7 @@ impl ClassicDriver<'_> {
                     // No commit can latch past this join (retirement
                     // never validates): name whatever latched before
                     // it, even when the counts gate stayed silent.
-                    if let Some(lane) = winding.lane.as_mut() {
+                    if let Some(lane) = winding.seat.lane_mut() {
                         name_latched_coverage_cause(lane, &mut warn);
                     }
                 }
@@ -254,8 +245,8 @@ impl ClassicDriver<'_> {
             .winding
             .as_ref()
             .expect("winding")
-            .lane
-            .as_ref()
+            .seat
+            .lane()
             .expect("winding lane");
         match self
             .coordinator
@@ -334,13 +325,13 @@ impl ClassicDriver<'_> {
         }
         let receipt = self.coordinator.commit_batch_with_acquisition(
             engine_changed,
-            self.semantic.as_mut(),
+            self.seat.lane_mut(),
             acquisition,
         );
         receipt.map(|_| {
             // The staged quantum published: the next tick may stage again.
-            self.semantic_staged = false;
-            if let Some(lane) = self.semantic.as_mut() {
+            self.seat.set_staged(false);
+            if let Some(lane) = self.seat.lane_mut() {
                 lane.note_semantic_published();
             }
         })
@@ -352,13 +343,13 @@ impl ClassicDriver<'_> {
         mut acquisition: Option<&mut dyn ImageAcquisition>,
     ) -> Result<PassCommitProgress> {
         use crate::inventory_semantics::JointCommitRefusal;
-        if !self.joint_commit_pending {
+        if !self.seat.commit_pending() {
             let begin = {
-                let lane = self.semantic.as_mut().expect("a joint lane is seated");
+                let lane = self.seat.lane_mut().expect("a joint lane is seated");
                 lane.begin_joint_commit(engine_changed)
             };
             match begin {
-                Ok(()) => self.joint_commit_pending = true,
+                Ok(()) => self.seat.set_commit_pending(true),
                 Err(JointCommitRefusal::NotInitialized) => {
                     return self
                         .commit_with_acquisition(
@@ -368,14 +359,14 @@ impl ClassicDriver<'_> {
                         .map(|()| PassCommitProgress::Published);
                 }
                 Err(JointCommitRefusal::OutstandingRequest) => {
-                    self.joint_commit_pending = true;
+                    self.seat.set_commit_pending(true);
                 }
                 Err(JointCommitRefusal::DispositionRequired) => {
                     let reason = self
-                        .semantic
-                        .as_ref()
+                        .seat
+                        .lane()
                         .and_then(|lane| lane.joint_disposition_reason())
-                        .or(self.joint_tick_refusal)
+                        .or(self.seat.tick_refusal())
                         .map(|refusal| refusal.to_string())
                         .unwrap_or_else(|| "DispositionRequired".to_string());
                     return self.hold_joint_commit_lane_and_publish(
@@ -394,8 +385,8 @@ impl ClassicDriver<'_> {
             remaining_actions: 1024,
             deadline: crate::clock::now() + Duration::from_millis(10),
         };
-        let (coordinator, semantic) = (&mut *self.coordinator, &mut self.semantic);
-        let lane = semantic.as_mut().expect("a joint lane is seated");
+        let coordinator = &mut *self.coordinator;
+        let lane = self.seat.lane_mut().expect("a joint lane is seated");
         let progress = lane.poll_joint_commit_with_acquisition(
             coordinator,
             &mut budget,
@@ -403,7 +394,7 @@ impl ClassicDriver<'_> {
         );
         match progress {
             Ok(JointCommitProgress::Published(_)) => {
-                self.joint_commit_pending = false;
+                self.seat.set_commit_pending(false);
                 Ok(PassCommitProgress::Published)
             }
             Ok(JointCommitProgress::Pending) => Ok(PassCommitProgress::Pending),

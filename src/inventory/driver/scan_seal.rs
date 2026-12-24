@@ -20,14 +20,14 @@ impl ClassicDriver<'_> {
     /// (zero native callers) would never set it and the seal
     /// would never be attempted (fedora diag1, 2026-11-05).
     pub(in crate::inventory) fn attempt_deferred_scan_seal(&mut self, engine_scope: Scope) {
-        if self.semantic.is_some() {
+        if self.seat.is_taken() {
             // Seated: every later pass names the unadmitted providers it
             // sees, so one that arrives and leaves between two terminal
             // snapshots is still disclosed.
             self.disclose_post_seat_scan_seal_pending();
             return;
         }
-        if self.semantic.is_none() && self.scan_seal_pending {
+        if self.seat.is_empty() && self.scan_seal_pending {
             // Settle first: a pre-existing provider lets the first
             // mint succeed while the application's provider is still
             // arriving, and seating at once would exclude it forever.
@@ -89,7 +89,7 @@ impl ClassicDriver<'_> {
                         (true, false) => SeatedLane::Ordinary,
                         (true, true) => SeatedLane::KeyTracking,
                     };
-                    self.semantic = Some(lane);
+                    self.seat.install(lane);
                     self.scan_seal_pending = false;
                     self.disclose_scan_seal_settle();
                     if self.scan_seal_pending_applies() {
@@ -193,7 +193,7 @@ impl ClassicDriver<'_> {
     /// journal start refused) tracks no key for any provider, so it
     /// names them in its own wording ("semantic lane pending").
     pub(in crate::inventory) fn scan_seal_pending_applies(&self) -> bool {
-        self.semantic.is_some()
+        self.seat.is_taken()
             && self.scan_seal_settle.admitted.is_some()
             && self.scan_seal_settle.seated != SeatedLane::Inert
     }
@@ -259,7 +259,7 @@ impl ClassicDriver<'_> {
     /// seal seated, was never armed, or already disclosed its own
     /// refusal remedy.
     pub(in crate::inventory) fn disclose_unseated_scan_seal(&mut self) -> bool {
-        if !self.scan_seal_pending || self.semantic.is_some() {
+        if !self.scan_seal_pending || self.seat.is_taken() {
             return false;
         }
         if self

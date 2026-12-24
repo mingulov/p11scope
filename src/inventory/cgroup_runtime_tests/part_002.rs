@@ -193,7 +193,7 @@ fn cgroup_runtime_operator_stop_drain_attempts_no_new_seal() {
     assert_eq!(control.check(), Err(CollectionStop::OperatorStop));
     assert_kept_completed_pass0(&mut driver);
     assert!(
-        driver.inner.semantic.is_none(),
+        driver.inner.seat.is_empty(),
         "the stop drain seats no lane"
     );
     assert!(

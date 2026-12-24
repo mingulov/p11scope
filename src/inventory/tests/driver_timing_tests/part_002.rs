@@ -21,26 +21,20 @@
             attach_backend: crate::attach::BackendSelection::Auto,
             identity: None,
             display: None,
-            semantic: Some(scene.lane),
+            seat: LaneSeat::new(Some(scene.lane)),
             scan_seal_pending: false,
             scan_seal_settle: ScanSealSettle::default(),
-            semantic_staged: false,
-            seated_summary: None,
             second_signal: None,
             lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
             completion_source: None,
             pending_install: None,
             installed_promotion: None,
             retiring: None,
-            joint_finish: JointFinishDriver::NotBegun,
             stop_requested: false,
             prearm_stop_probe: None,
             prearm_probe_stop: None,
             joint_first_error: None,
             suspended: false,
-            joint_commit_pending: false,
-            joint_tick_refusal: None,
-            joint_commit_retries: 0,
             #[cfg(test)]
             terminal_seq_calls: 0,
             #[cfg(test)]
@@ -72,7 +66,7 @@
                 .collect::<Vec<_>>()
         };
         let stash_counts = |driver: &ClassicDriver<'_>| {
-            let lane = driver.semantic.as_ref().unwrap();
+            let lane = driver.seat.lane().unwrap();
             let summary = lane.semantic_summary();
             (
                 lane.length_stash_loss_disclosed(),
@@ -82,15 +76,15 @@
         };
         // The first tick stages without committing: nothing disclosed.
         driver.on_tick();
-        assert!(driver.semantic_staged, "the first tick stages");
+        assert!(driver.seat.staged(), "the first tick stages");
         assert!(gaps_by_subject(&driver, "key sizes loss unknown").is_empty());
         assert!(gaps_by_subject(&driver, "key sizes lost some lengths").is_empty());
         assert_eq!(stash_counts(&driver), ((0, 0), 0, 0));
         // The failed read discloses one unknown gap, and no
         // counted loss (the counters never answered).
         driver
-            .semantic
-            .as_mut()
+            .seat
+            .lane_mut()
             .unwrap()
             .age_staged_for_test(Instant::now() - STAGED_SEMANTIC_MAX_AGE - Duration::from_secs(1));
         driver.on_tick();
@@ -107,8 +101,8 @@
         assert_eq!(stash_counts(&driver), ((0, 0), 0, 0));
         // The rise to (3,1) discloses one named gap plus exact counts.
         driver
-            .semantic
-            .as_mut()
+            .seat
+            .lane_mut()
             .unwrap()
             .age_staged_for_test(Instant::now() - STAGED_SEMANTIC_MAX_AGE - Duration::from_secs(1));
         driver.on_tick();
@@ -124,8 +118,8 @@
         assert_eq!(stash_counts(&driver), ((3, 1), 3, 1));
         // A flat read discloses nothing new.
         driver
-            .semantic
-            .as_mut()
+            .seat
+            .lane_mut()
             .unwrap()
             .age_staged_for_test(Instant::now() - STAGED_SEMANTIC_MAX_AGE - Duration::from_secs(1));
         driver.on_tick();
@@ -140,8 +134,8 @@
         assert_eq!(stash_counts(&driver), ((3, 1), 3, 1));
         // The next rise accumulates onto the same gap row and counts.
         driver
-            .semantic
-            .as_mut()
+            .seat
+            .lane_mut()
             .unwrap()
             .age_staged_for_test(Instant::now() - STAGED_SEMANTIC_MAX_AGE - Duration::from_secs(1));
         driver.on_tick();
@@ -191,26 +185,20 @@
             attach_backend: crate::attach::BackendSelection::Auto,
             identity: None,
             display: None,
-            semantic: Some(scene.lane),
+            seat: LaneSeat::new(Some(scene.lane)),
             scan_seal_pending: false,
             scan_seal_settle: ScanSealSettle::default(),
-            semantic_staged: true,
-            seated_summary: None,
             second_signal: None,
             lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
             completion_source: None,
             pending_install: None,
             installed_promotion: None,
             retiring: None,
-            joint_finish: JointFinishDriver::NotBegun,
             stop_requested: false,
             prearm_stop_probe: None,
             prearm_probe_stop: None,
             joint_first_error: None,
             suspended: false,
-            joint_commit_pending: false,
-            joint_tick_refusal: None,
-            joint_commit_retries: 0,
             #[cfg(test)]
             terminal_seq_calls: 0,
             #[cfg(test)]
@@ -230,14 +218,14 @@
             #[cfg(test)]
             commit_calls: 0,
         };
-        assert!(driver.semantic_staged, "one quantum stages");
+        driver.seat.set_staged(true);
         assert_eq!(driver.coordinator.registry().instances().count(), 0);
         // The stop request flushes before native retirement would
         // run: the staged quantum publishes, the drain pre-flushes
         // stashed evidence, and H0 finishes.
         driver.on_stop_requested();
         assert!(
-            !driver.semantic_staged,
+            !driver.seat.staged(),
             "the staged quantum publishes at stop request"
         );
         assert_eq!(
@@ -246,7 +234,7 @@
             "staged plus pre-flushed evidence publish before retirement"
         );
         assert!(
-            driver.semantic.as_ref().unwrap().is_finished(),
+            driver.seat.lane().unwrap().is_finished(),
             "H0 stops at stop request"
         );
         // The post-retirement hook is a no-op once finished.
@@ -288,26 +276,20 @@
             attach_backend: crate::attach::BackendSelection::Auto,
             identity: None,
             display: None,
-            semantic: Some(scene.lane),
+            seat: LaneSeat::new(Some(scene.lane)),
             scan_seal_pending: false,
             scan_seal_settle: ScanSealSettle::default(),
-            semantic_staged: false,
-            seated_summary: None,
             second_signal: None,
             lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
             completion_source: None,
             pending_install: None,
             installed_promotion: None,
             retiring: None,
-            joint_finish: JointFinishDriver::NotBegun,
             stop_requested: false,
             prearm_stop_probe: None,
             prearm_probe_stop: None,
             joint_first_error: None,
             suspended: false,
-            joint_commit_pending: false,
-            joint_tick_refusal: None,
-            joint_commit_retries: 0,
             #[cfg(test)]
             terminal_seq_calls: 0,
             #[cfg(test)]
@@ -327,7 +309,7 @@
             #[cfg(test)]
             commit_calls: 0,
         };
-        driver.semantic.as_mut().unwrap().note_shed_calls(3);
+        driver.seat.lane_mut().unwrap().note_shed_calls(3);
         driver.on_stop_requested();
         assert_eq!(
             take_warned_for_test(),

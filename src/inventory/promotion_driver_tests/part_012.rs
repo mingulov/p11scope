@@ -274,14 +274,14 @@ fn retry_names_coverage_latched_by_failing_retry_commit() {
     let mut io = WindDownIo::completing();
     io.validate_audit_latch = Some(terminal_commit_latch_cause());
     let latched = Rc::clone(&io.audit_latched);
-    driver.semantic = Some(wind_down_lane(io));
-    let domain = driver.semantic.as_ref().expect("lane").domain();
+    driver.seat.install(wind_down_lane(io));
+    let domain = driver.seat.lane().expect("lane").domain();
     let expected = expected_terminal_commit_latch_line(domain);
     install_promotion_for_wind_down(&mut driver);
     FAIL_TERMINAL_PUBLICATION.with(|fail| fail.set(true));
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
     assert!(
-        driver.semantic.is_some() && driver.semantic_staged,
+        driver.seat.is_taken() && driver.seat.staged(),
         "the failed Finish stays staged behind its kept lane"
     );
     assert!(
@@ -290,7 +290,7 @@ fn retry_names_coverage_latched_by_failing_retry_commit() {
     );
     // Drain the failed Finish batch #1 left pending (receiptless, so
     // it validates nothing): the retry must finalize the receipt.
-    let kept = driver.semantic.as_mut().expect("kept lane");
+    let kept = driver.seat.lane_mut().expect("kept lane");
     driver
         .coordinator
         .commit_batch_with_semantics(false, Some(kept))
@@ -298,8 +298,8 @@ fn retry_names_coverage_latched_by_failing_retry_commit() {
     assert!(!latched.get(), "the receiptless drain latches nothing");
     stage_unvalidated_current_receipt(&mut *driver.coordinator, domain);
     driver
-        .semantic
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane")
         .age_staged_for_test(Instant::now() - Duration::from_secs(5));
     // The one-shot flag was consumed by the first failure: arm it
@@ -366,8 +366,8 @@ fn final_disclosures_name_both_latched_lanes() {
         seated_line, retiring_line,
         "the two lanes' lines name different domains"
     );
-    driver.semantic = Some(seated);
-    driver.retiring = Some(RetiringDomain::winding(retiring, false));
+    driver.seat.install(seated);
+    driver.retiring = Some(RetiringDomain::winding(LaneSeat::new(Some(retiring)), false));
     driver.commit_terminal_disclosures_for_final(true, false);
     assert_eq!(
         take_warned_for_test(),

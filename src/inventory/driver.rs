@@ -18,8 +18,11 @@ mod joint_winding;
 mod publication_owners;
 #[path = "driver/scan_seal.rs"]
 mod scan_seal;
+#[path = "driver/seat.rs"]
+mod seat;
 #[path = "driver/semantic_promotion.rs"]
 mod semantic_promotion;
+pub(super) use self::seat::{LaneEnd, LaneSeat};
 
 pub(super) struct ClassicDriver<'a> {
     pub(super) coordinator: &'a mut InventoryCoordinator<OsProcessSource>,
@@ -38,10 +41,11 @@ pub(super) struct ClassicDriver<'a> {
     /// The interactive dashboard's display (C5.3): it draws on the loop's
     /// service ticks and takes the pass warnings into its log tail.
     pub(super) display: Option<Display>,
-    /// The optional attested Detailed lane: present when `--manifest`
-    /// attested a subset. Ticks drive H0; commits finalize beside the
-    /// physical evidence; the stop path owns its terminal sequence.
-    pub(super) semantic: Option<crate::inventory_semantics::AttestedSemanticLane>,
+    /// The seat of the optional semantic lane: present when
+    /// `--manifest` attested a subset or a later start seated one.
+    /// Ticks drive H0; commits finalize beside the physical evidence;
+    /// the stop path owns its terminal sequence.
+    pub(super) seat: LaneSeat,
     /// The run's attach scope for the deferred scan-seal lane
     /// start: `Scope::from(scope)` for PID/system runs, the run's
     /// `Scope::Cgroup` for cgroup runs (which `InventoryRunScope`
@@ -56,16 +60,6 @@ pub(super) struct ClassicDriver<'a> {
     pub(super) scan_seal_pending: bool,
     /// Deferred scan seal settle, per provider (see [`ScanSealSettle`]).
     pub(super) scan_seal_settle: ScanSealSettle,
-    /// A lane batch is already staged ahead of the next commit: at most
-    /// one ordinary collection quantum is owned at a time, so later
-    /// ticks in the same pass stay quiet instead of backpressuring.
-    pub(super) semantic_staged: bool,
-    /// The seated lane's summary at its last hold or completion: a
-    /// held or completed final lane leaves no seat, but the run
-    /// still serves what was seated instead of the default. Each
-    /// hold or completion overwrites it with its own lane; a seated
-    /// lane always reads live.
-    pub(super) seated_summary: Option<crate::inventory_semantics::SemanticCaptureSummary>,
     /// DR37 selected-lane lifecycle: the single-flight preparation
     /// worker service, polled every tick. Idle without promotion.
     pub(super) lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService,
@@ -86,9 +80,6 @@ pub(super) struct ClassicDriver<'a> {
     /// retained for the retry) and the namespace retires before any
     /// held install runs.
     pub(super) retiring: Option<RetiringDomain>,
-    /// The Joint finish driver (§8.3): `NotBegun` until a begin site
-    /// begins a Joint lane's finish. Legacy lanes never leave it.
-    pub(super) joint_finish: JointFinishDriver,
     /// A stop was already requested: the second stop escalates a
     /// begun-but-unfinished Joint finish to the typed exit instead of
     /// re-running the stop path.
@@ -118,21 +109,6 @@ pub(super) struct ClassicDriver<'a> {
     /// and no new work is admitted. Set by the suspension gate and
     /// by the consumer on retention; never cleared.
     pub(super) suspended: bool,
-    /// A Joint commit is begun but unpublished (§6.1, §6.3): the
-    /// retained finish step polls it instead of beginning.
-    /// `poll_commit` sets it on begin and clears it on publication;
-    /// tests pose it directly.
-    pub(super) joint_commit_pending: bool,
-    /// The first Joint tick-service refusal, kept instead of dropped:
-    /// the machine owns its latch and retries, but the reason names
-    /// the lane's stop if the lane later holds with no latched reason
-    /// of its own. Kept for the seated lane: later refusals keep the
-    /// first, and `unseat_lane` clears it.
-    pub(super) joint_tick_refusal: Option<crate::inventory_semantics::SemanticRefusal>,
-    /// Storage-retryable commit refusals on the final lane's
-    /// retained step (§8.3 item 7): ProviderStorage retries up to
-    /// 100 hooks, mirroring the winding counter.
-    pub(super) joint_commit_retries: u16,
     /// Tests-only spies: terminal-sequence runs, reclaim takes with
     /// their end (recorded after the take, never for a bare attempt),
     /// finish-begin attempts, driver steps, joint commit polls,
@@ -174,7 +150,7 @@ impl Drop for ClassicDriver<'_> {
         self.own_terminal_joint_publications(TerminalPath::Drop);
         if let Some(retiring) = self.retiring.as_mut()
             && let Some(winding) = retiring.winding.as_mut()
-            && let Some(lane) = winding.lane.take()
+            && let Some(lane) = winding.seat.unseat()
         {
             // Snapshot the winding lane's decoder total before the
             // exit hold takes it out of reach: the tails print after

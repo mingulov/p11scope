@@ -10,14 +10,14 @@
             state,
         } = scene;
         let mut driver = driver_with_display(&mut coordinator, display);
-        driver.semantic = Some(joint_lane(WindDownIo::completing(), true));
+        driver.seat.install(joint_lane(WindDownIo::completing(), true));
         let (run, error) = retain_publication(&mut driver, state, event, true);
         // The pending commit publishes; the sink fails on the stop.
-        driver.joint_commit_pending = false;
+        driver.seat.set_commit_pending(false);
         // The seal drains before the completion, as in production.
         driver
-            .semantic
-            .as_mut()
+            .seat
+            .lane_mut()
             .expect("lane")
             .set_test_joint_frame(false);
         let mut stops = 0;
@@ -69,8 +69,8 @@
         let mut io = WindDownIo::completing();
         let drops = Rc::new(Cell::new(0));
         io.drop_spy = Some(Rc::clone(&drops));
-        driver.semantic = Some(joint_lane(io, true));
-        let domain = driver.semantic.as_ref().expect("lane").domain();
+        driver.seat.install(joint_lane(io, true));
+        let domain = driver.seat.lane().expect("lane").domain();
         let (_, error) = retain_publication(&mut driver, state, event, false);
         install_promotion_active(&mut driver);
         plant_held_install(&mut driver);
@@ -86,8 +86,8 @@
         );
         assert!(
             driver
-                .semantic
-                .as_ref()
+                .seat
+                .lane()
                 .is_some_and(|lane| lane.domain() == domain),
             "H: the live lane stays"
         );
@@ -124,18 +124,18 @@
         let drops = Rc::new(Cell::new(0));
         io.drop_spy = Some(Rc::clone(&drops));
         let polls = Rc::clone(&io.polls);
-        driver.semantic = Some(joint_lane(io, true));
+        driver.seat.install(joint_lane(io, true));
         let (source, mint_polls, _) = CountingSource::scripted(None);
         driver.completion_source = Some(Box::new(source));
         let (_, error) = retain_publication(&mut driver, state, event, false);
         driver.on_stop_requested();
         driver.on_stop_requested();
         assert_eq!(
-            driver.joint_finish,
+            driver.seat.finish(),
             JointFinishDriver::Abandoned,
             "T: the second stop abandons"
         );
-        assert!(driver.semantic.is_none(), "T: the lane is held");
+        assert!(driver.seat.is_empty(), "T: the lane is held");
         assert_eq!(drops.get(), 0, "O: held means never dropped");
         assert_eq!(polls.get(), 0, "T: the typed exit never joins");
         assert_eq!(

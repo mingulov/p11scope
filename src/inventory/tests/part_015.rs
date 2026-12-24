@@ -13,8 +13,8 @@ fn retained_stuck_joint_publication_holds_for_report_within_bound() {
     let mut lane = joint_lane(WindDownIo::completing(), false);
     lane.set_scripted_joint_begin_for_test(Some(Ok(())));
     lane.set_scripted_commit_poll_for_test(Some(Ok(JointCommitProgress::Pending)));
-    driver.semantic = Some(lane);
-    driver.joint_commit_pending = true;
+    driver.seat.install(lane);
+    driver.seat.set_commit_pending(true);
     let outcome = retain_with_cause(&mut driver, ZeroPassCause::Deadline, None);
     assert!(outcome.retained.is_some(), "the deadline retains the run");
     let (run, error) = retained_run_of(outcome);
@@ -37,9 +37,9 @@ fn retained_stuck_joint_publication_holds_for_report_within_bound() {
         "the retained run finalizes"
     );
     assert!(error.is_none(), "the bound hold folds no run error");
-    assert!(driver.semantic.is_none(), "the stuck lane is held for exit");
+    assert!(driver.seat.is_empty(), "the stuck lane is held for exit");
     assert!(
-        !driver.joint_commit_pending,
+        !driver.seat.commit_pending(),
         "the held commit pends nothing"
     );
     assert!(
@@ -71,7 +71,7 @@ fn joint_poll_commit_healthy_run_carries_no_semantic_stop_gap() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.semantic = Some(wind_down_lane(WindDownIo::completing()));
+    driver.seat.install(wind_down_lane(WindDownIo::completing()));
     let legacy = driver.poll_commit(true);
     assert!(
         matches!(
@@ -80,7 +80,7 @@ fn joint_poll_commit_healthy_run_carries_no_semantic_stop_gap() {
         ),
         "a legacy commit publishes at once"
     );
-    driver.semantic = Some(joint_lane(WindDownIo::completing(), false));
+    driver.seat.install(joint_lane(WindDownIo::completing(), false));
     let fallback = driver.poll_commit(true);
     assert!(
         matches!(
@@ -109,7 +109,7 @@ fn joint_poll_commit_conversion_commit_failure_still_fails() {
     lane.set_scripted_joint_begin_for_test(Some(Err(
         crate::inventory_semantics::JointCommitRefusal::DispositionRequired,
     )));
-    driver.semantic = Some(lane);
+    driver.seat.install(lane);
     fail_next_classic_commit_for_test("broad commit exploded");
     let outcome = driver.poll_commit(true);
     let error = outcome.expect_err("a broad commit failure still fails the call");
@@ -118,7 +118,7 @@ fn joint_poll_commit_conversion_commit_failure_still_fails() {
         "the broad failure surfaces, not the converted refusal: {error:#}"
     );
     assert!(
-        driver.semantic.is_none(),
+        driver.seat.is_empty(),
         "the lane is already held past the failure"
     );
     let stops: Vec<(String, String)> = gaps(&mut driver)
@@ -145,7 +145,7 @@ fn joint_poll_commit_wedged_publication_names_semantic_cause() {
     lane.set_scripted_joint_begin_for_test(Some(Err(
         crate::inventory_semantics::JointCommitRefusal::DispositionRequired,
     )));
-    driver.semantic = Some(lane);
+    driver.seat.install(lane);
     driver.on_tick();
     fail_next_classic_commit_for_test(
         "an unfinished Joint publication must resume its original frame",
@@ -162,7 +162,7 @@ fn joint_poll_commit_wedged_publication_names_semantic_cause() {
         "never the internal message: {error:#}"
     );
     assert!(
-        driver.semantic.is_none(),
+        driver.seat.is_empty(),
         "the lane is already held past the failure"
     );
     let warned = super::take_warned_for_test();
@@ -189,7 +189,7 @@ fn joint_poll_commit_held_lane_wedge_names_cause() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    assert!(driver.semantic.is_none(), "the lane is already held");
+    assert!(driver.seat.is_empty(), "the lane is already held");
     fail_next_classic_commit_for_test(
         "an unfinished Joint publication must resume its original frame",
     );
@@ -221,7 +221,7 @@ fn joint_poll_commit_live_legacy_wedge_propagates_raw() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.semantic = Some(wind_down_lane(WindDownIo::completing()));
+    driver.seat.install(wind_down_lane(WindDownIo::completing()));
     fail_next_classic_commit_for_test(
         "an unfinished Joint publication must resume its original frame",
     );

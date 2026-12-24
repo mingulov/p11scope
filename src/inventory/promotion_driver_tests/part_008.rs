@@ -187,7 +187,7 @@ fn joint_stop_winding_without_live_session_names_unknown_counts() {
     assert!(!lane.is_live(), "the shell lane owns no session");
     lane.set_test_joint_machine(true);
     lane.set_scripted_finish_begin_for_test(Some(Ok(())));
-    driver.semantic = Some(lane);
+    driver.seat.install(lane);
     install_promotion_for_wind_down(&mut driver);
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
     assert_eq!(
@@ -198,7 +198,7 @@ fn joint_stop_winding_without_live_session_names_unknown_counts() {
             .winding
             .as_ref()
             .expect("winding")
-            .finish,
+            .seat.finish(),
         JointFinishDriver::Polling,
         "the scripted begin keeps the winding lane"
     );
@@ -231,7 +231,7 @@ fn legacy_stop_during_winding_warns_nothing_new() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.semantic = Some(wind_down_lane(WindDownIo::completing()));
+    driver.seat.install(wind_down_lane(WindDownIo::completing()));
     let domain = install_promotion_for_wind_down(&mut driver);
     quiesce_domain_for_retire(&mut *driver.coordinator, domain);
     let (source, _, _) = CountingSource::scripted(Some(SessionNativeCompletion::scripted(domain)));
@@ -259,17 +259,17 @@ fn joint_driver_wound_down_error_exits_retained() {
     let polls = Rc::clone(&io.polls);
     let drops = Rc::new(Cell::new(0));
     io.drop_spy = Some(Rc::clone(&drops));
-    driver.semantic = Some(joint_lane(io, true));
-    driver.joint_finish = JointFinishDriver::Published;
+    driver.seat.install(joint_lane(io, true));
+    driver.seat.set_finish(JointFinishDriver::Published);
     let (source, mint_polls, _) = CountingSource::scripted(None);
     driver.completion_source = Some(Box::new(source));
     driver.on_tick();
     assert_eq!(
-        driver.joint_finish,
+        driver.seat.finish(),
         JointFinishDriver::Abandoned,
         "an Unproved detach abandons"
     );
-    assert!(driver.semantic.is_none(), "the lane is held");
+    assert!(driver.seat.is_empty(), "the lane is held");
     assert_eq!(drops.get(), 0, "held means never dropped");
     assert!(
         driver.joint_first_error.is_some(),
@@ -309,17 +309,17 @@ fn joint_driver_commit_refusal_converts_within_one_hook() {
     let mut io = WindDownIo::completing();
     let drops = Rc::new(Cell::new(0));
     io.drop_spy = Some(Rc::clone(&drops));
-    driver.semantic = Some(joint_lane(io, false));
-    driver.joint_commit_pending = true;
+    driver.seat.install(joint_lane(io, false));
+    driver.seat.set_commit_pending(true);
     driver.suspended = true;
     driver.on_tick();
     assert_eq!(driver.joint_begin_calls, 0, "a refused commit never begins");
     assert_eq!(
-        driver.joint_finish,
+        driver.seat.finish(),
         JointFinishDriver::Abandoned,
         "a non-retryable commit refusal abandons within one hook"
     );
-    assert!(driver.semantic.is_none(), "the abandoned lane is held");
+    assert!(driver.seat.is_empty(), "the abandoned lane is held");
     assert_eq!(drops.get(), 0, "held means never dropped");
     assert!(
         driver.joint_first_error.is_none(),
@@ -342,7 +342,7 @@ fn joint_driver_commit_refusal_converts_within_one_hook() {
         let mut driver = driver_with_display(&mut coord, headless.display);
         let mut lane = joint_lane(WindDownIo::completing(), false);
         lane.note_joint_finish_failure(SemanticRefusal::Unavailable);
-        driver.semantic = Some(lane);
+        driver.seat.install(lane);
         install_promotion_for_wind_down(&mut driver);
         driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
         let winding = driver
@@ -354,7 +354,7 @@ fn joint_driver_commit_refusal_converts_within_one_hook() {
             .expect("the abandoned finish stays winding");
         assert!(winding.joint, "A carries a promotion finish");
         assert_eq!(
-            winding.finish,
+            winding.seat.finish(),
             JointFinishDriver::Abandoned,
             "the dispositioned wind-down abandons"
         );
@@ -400,18 +400,18 @@ fn joint_polling_on_finished_lane_publishes_without_spinning() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.semantic = Some(joint_lane(WindDownIo::completing(), true));
-    driver.joint_finish = JointFinishDriver::Polling;
+    driver.seat.install(joint_lane(WindDownIo::completing(), true));
+    driver.seat.set_finish(JointFinishDriver::Polling);
     driver.on_tick();
     assert_eq!(
-        driver.joint_finish,
+        driver.seat.finish(),
         JointFinishDriver::Published,
         "a finished lane in Polling publishes at once"
     );
     assert_eq!(
         driver
-            .semantic
-            .as_ref()
+            .seat
+            .lane()
             .expect("lane")
             .finish_poll_calls_for_test(),
         0,
@@ -429,7 +429,7 @@ fn winding_fresh_begin_arms_promotion_finish_with_joint_finish_not_begun() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.semantic = Some(joint_lane(WindDownIo::completing(), true));
+    driver.seat.install(joint_lane(WindDownIo::completing(), true));
     let _ = install_promotion_for_wind_down(&mut driver);
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
     assert!(
@@ -437,12 +437,12 @@ fn winding_fresh_begin_arms_promotion_finish_with_joint_finish_not_begun() {
         "A's promotion finish runs"
     );
     assert_eq!(
-        driver.joint_finish,
+        driver.seat.finish(),
         JointFinishDriver::NotBegun,
         "the begun state lives on the winding, not the driver"
     );
     assert!(
-        driver.semantic.is_none(),
+        driver.seat.is_empty(),
         "the winding carries the lane while the flag is armed"
     );
 }
@@ -455,16 +455,16 @@ fn winding_transfer_keeps_promotion_finish_disarmed_and_resets_joint_finish() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.semantic = Some(joint_lane(WindDownIo::completing(), false));
+    driver.seat.install(joint_lane(WindDownIo::completing(), false));
     let _ = install_promotion_for_wind_down(&mut driver);
-    driver.joint_finish = JointFinishDriver::Polling;
+    driver.seat.set_finish(JointFinishDriver::Polling);
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
     assert!(
         !driver.coordinator.promotion_finish(),
         "a transferred finish is not A's promotion finish"
     );
     assert_eq!(
-        driver.joint_finish,
+        driver.seat.finish(),
         JointFinishDriver::NotBegun,
         "the transfer resets the driver finish"
     );
@@ -476,7 +476,7 @@ fn winding_transfer_keeps_promotion_finish_disarmed_and_resets_joint_finish() {
             .winding
             .as_ref()
             .expect("winding")
-            .finish,
+            .seat.finish(),
         JointFinishDriver::Polling,
         "the winding keeps the in-flight state"
     );
@@ -493,17 +493,17 @@ fn joint_final_finish_tick_runs_only_driver() {
     // without latching while the item-9 gate holds.
     let mut lane = joint_lane(io, false);
     lane.set_scripted_finish_poll_for_test(Some(Ok(JointCommitProgress::Pending)));
-    driver.semantic = Some(lane);
-    driver.joint_finish = JointFinishDriver::Polling;
+    driver.seat.install(lane);
+    driver.seat.set_finish(JointFinishDriver::Polling);
     assert!(
         !driver.coordinator.promotion_finish(),
         "the final finish runs outside any promotion"
     );
     queue_request(driver.display.as_mut().expect("display"));
-    driver.semantic_staged = true;
+    driver.seat.set_staged(true);
     driver
-        .semantic
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane")
         .age_staged_for_test(Instant::now() - Duration::from_secs(5));
     let epoch = driver.coordinator.graph_inputs_epoch_for_test();
@@ -512,7 +512,7 @@ fn joint_final_finish_tick_runs_only_driver() {
         driver.on_tick();
     }
     assert_eq!(
-        driver.joint_finish,
+        driver.seat.finish(),
         JointFinishDriver::Polling,
         "an in-flight lane polls without latching"
     );
@@ -555,7 +555,7 @@ fn joint_final_finish_tick_runs_only_driver() {
     );
     assert_eq!(lane_ticks.get(), 0, "no hook ticked the lane");
     assert!(
-        driver.semantic_staged,
+        driver.seat.staged(),
         "no hook committed the staged quantum"
     );
 }
@@ -571,7 +571,7 @@ fn joint_winding_empty_mint_then_mint_retries_and_retires() {
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     let io = WindDownIo::completing();
     let polls = Rc::clone(&io.polls);
-    driver.semantic = Some(joint_lane(io, true));
+    driver.seat.install(joint_lane(io, true));
     let domain = install_promotion_for_wind_down(&mut driver);
     quiesce_domain_for_retire(&mut *driver.coordinator, domain);
     let (source, _, _) = CountingSource::scripted(None);
@@ -590,8 +590,8 @@ fn joint_winding_empty_mint_then_mint_retries_and_retires() {
         .winding
         .as_mut()
         .expect("winding")
-        .lane
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane")
         .set_test_joint_frame(false);
     driver.on_tick();
@@ -608,7 +608,7 @@ fn joint_winding_empty_mint_then_mint_retries_and_retires() {
             .winding
             .as_ref()
             .expect("winding")
-            .finish,
+            .seat.finish(),
         JointFinishDriver::Published,
         "the held retry never abandons"
     );
@@ -649,7 +649,7 @@ fn promotion_join_and_retire_retains_the_decoder_total_for_the_tail() {
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     let mut lane = joint_lane(WindDownIo::completing(), true);
     lane.set_scripted_decoder_malformed_for_test(Some(0));
-    driver.semantic = Some(lane);
+    driver.seat.install(lane);
     let domain = install_promotion_for_wind_down(&mut driver);
     quiesce_domain_for_retire(&mut *driver.coordinator, domain);
     let (source, _, _) = CountingSource::scripted(None);
@@ -664,8 +664,8 @@ fn promotion_join_and_retire_retains_the_decoder_total_for_the_tail() {
         .winding
         .as_mut()
         .expect("winding")
-        .lane
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane")
         .set_test_joint_frame(false);
     driver.on_tick();
@@ -711,7 +711,7 @@ fn promotion_not_ready_join_keeps_the_old_decoder_total() {
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     let mut lane = joint_lane(WindDownIo::completing(), true);
     lane.set_scripted_decoder_malformed_for_test(Some(5));
-    driver.semantic = Some(lane);
+    driver.seat.install(lane);
     let domain = install_promotion_for_wind_down(&mut driver);
     quiesce_domain_for_retire(&mut *driver.coordinator, domain);
     let (source, polls, _) = CountingSource::scripted(None);
@@ -729,7 +729,7 @@ fn promotion_not_ready_join_keeps_the_old_decoder_total() {
             .as_ref()
             .expect("winding");
         assert!(!winding.joined, "the not-ready take arms no join");
-        let lane = winding.lane.as_ref().expect("the lane stays held");
+        let lane = winding.seat.lane().expect("the lane stays held");
         assert!(lane.is_finished(), "the lane stays finished");
         assert!(lane.has_joint_frame(), "the frame still holds the take");
         assert_eq!(
@@ -755,8 +755,8 @@ fn promotion_not_ready_join_keeps_the_old_decoder_total() {
         .winding
         .as_mut()
         .expect("winding")
-        .lane
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane")
         .set_test_joint_frame(false);
     driver.on_tick();
@@ -771,8 +771,8 @@ fn promotion_not_ready_join_keeps_the_old_decoder_total() {
         assert!(winding.joined, "the retry transfers the session");
         assert_eq!(
             winding
-                .lane
-                .as_ref()
+                .seat
+                .lane()
                 .expect("the joined shell stays")
                 .joint_decoder_malformed(),
             None,
@@ -804,7 +804,7 @@ fn dropped_joined_winding_lane_keeps_the_decoder_total_for_the_tail() {
         let mut driver = driver_with_display(&mut coordinator, headless.display);
         let mut lane = joint_lane(WindDownIo::completing(), true);
         lane.set_scripted_decoder_malformed_for_test(Some(4));
-        driver.semantic = Some(lane);
+        driver.seat.install(lane);
         let domain = install_promotion_for_wind_down(&mut driver);
         quiesce_domain_for_retire(&mut *driver.coordinator, domain);
         let (source, _, _) = CountingSource::scripted(None);
@@ -817,8 +817,8 @@ fn dropped_joined_winding_lane_keeps_the_decoder_total_for_the_tail() {
             .winding
             .as_mut()
             .expect("winding")
-            .lane
-            .as_mut()
+            .seat
+            .lane_mut()
             .expect("lane")
             .set_test_joint_frame(false);
         driver.on_tick();

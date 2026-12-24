@@ -16,25 +16,25 @@ fn joint_stop_disposition_abandon_discloses_once() {
     lane.set_scripted_stop_counts_for_test(Some(counts));
     lane.note_shed_calls(7);
     lane.set_scripted_finish_begin_for_test(Some(Ok(())));
-    driver.semantic = Some(lane);
+    driver.seat.install(lane);
     driver.on_stop_requested();
     assert_eq!(
-        driver.joint_finish,
+        driver.seat.finish(),
         JointFinishDriver::Polling,
         "begin Ok reaches Polling"
     );
     driver
-        .semantic
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane")
         .note_joint_finish_failure(SemanticRefusal::ProviderStorage);
     driver.on_lane_stopped();
     assert_eq!(
-        driver.joint_finish,
+        driver.seat.finish(),
         JointFinishDriver::Abandoned,
         "disposition holds through the finite stop"
     );
-    assert!(driver.semantic.is_none(), "the lane is held");
+    assert!(driver.seat.is_empty(), "the lane is held");
     assert_eq!(
         committed_gaps_by_subject(&mut driver, "joint finish abandoned for exit").len(),
         1,
@@ -98,31 +98,31 @@ fn joint_stop_wound_down_failure_discloses_once() {
             registry_applied: 0,
         },
     ))));
-    driver.semantic = Some(lane);
+    driver.seat.install(lane);
     driver.on_stop_requested();
     assert_eq!(
-        driver.joint_finish,
+        driver.seat.finish(),
         JointFinishDriver::Polling,
         "begin Ok reaches Polling"
     );
     driver.on_lane_stopped();
     assert_eq!(
-        driver.joint_finish,
+        driver.seat.finish(),
         JointFinishDriver::Published,
         "the poll publishes"
     );
     let _ = driver
-        .semantic
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane")
         .finish_semantic_stop();
     driver.on_lane_stopped();
     assert_eq!(
-        driver.joint_finish,
+        driver.seat.finish(),
         JointFinishDriver::Abandoned,
         "the failed detach abandons"
     );
-    assert!(driver.semantic.is_none(), "the lane is held");
+    assert!(driver.seat.is_empty(), "the lane is held");
     // No abandon commit runs here (a finished lane admits no
     // abandon batch), so both gaps stage until the final publish
     // — while the line already printed, before that commit.
@@ -182,17 +182,17 @@ fn joint_second_stop_while_polling_abandons_once_and_discloses() {
     lane.set_scripted_stop_counts_for_test(Some(counts));
     lane.note_shed_calls(7);
     lane.set_scripted_finish_begin_for_test(Some(Ok(())));
-    driver.semantic = Some(lane);
+    driver.seat.install(lane);
     driver.on_stop_requested();
     assert_eq!(
-        driver.joint_finish,
+        driver.seat.finish(),
         JointFinishDriver::Polling,
         "begin Ok reaches Polling"
     );
     // The disposition admits the abandon at the hold.
     driver
-        .semantic
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane")
         .note_joint_finish_failure(SemanticRefusal::ProviderStorage);
     assert!(
@@ -201,11 +201,11 @@ fn joint_second_stop_while_polling_abandons_once_and_discloses() {
     );
     driver.on_stop_requested();
     assert_eq!(
-        driver.joint_finish,
+        driver.seat.finish(),
         JointFinishDriver::Abandoned,
         "the second stop escalates"
     );
-    assert!(driver.semantic.is_none(), "the lane is held");
+    assert!(driver.seat.is_empty(), "the lane is held");
     assert_eq!(
         driver.joint_first_error.as_deref(),
         Some("joint finish disposition required"),
@@ -268,23 +268,23 @@ fn joint_stop_without_refusals_prints_line_without_gap() {
             registry_applied: 0,
         },
     ))));
-    driver.semantic = Some(lane);
+    driver.seat.install(lane);
     driver.on_stop_requested();
     driver.on_lane_stopped();
     let _ = driver
-        .semantic
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane")
         .finish_semantic_stop();
     // The seal drains before the completion, as in production: a
     // framed take stays not-ready and the lane never completes.
     driver
-        .semantic
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane")
         .set_test_joint_frame(false);
     driver.on_lane_stopped();
-    assert!(driver.semantic.is_none(), "the wound-down lane completes");
+    assert!(driver.seat.is_empty(), "the wound-down lane completes");
     assert_eq!(
         take_warned_for_test(),
         vec![crate::inventory_semantics::semantic_stop_line(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)],
@@ -310,7 +310,7 @@ fn legacy_stop_without_refusals_prints_line_without_gap() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.semantic = Some(wind_down_lane(WindDownIo::completing()));
+    driver.seat.install(wind_down_lane(WindDownIo::completing()));
     driver.on_stop_requested();
     driver.on_lane_stopped();
     assert_eq!(
@@ -343,7 +343,7 @@ fn joint_winding_complete_discloses_once() {
     let counts = scripted_nonzero_stop_counts();
     lane.set_scripted_stop_counts_for_test(Some(counts));
     lane.note_shed_calls(7);
-    driver.semantic = Some(lane);
+    driver.seat.install(lane);
     install_promotion_for_wind_down(&mut driver);
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
     assert!(
@@ -358,8 +358,8 @@ fn joint_winding_complete_discloses_once() {
         .winding
         .as_mut()
         .expect("winding")
-        .lane
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane")
         .set_test_joint_frame(false);
     driver.on_tick();
@@ -465,7 +465,7 @@ fn joint_stop_during_winding_discloses_once() {
         let counts = scripted_nonzero_stop_counts();
         lane.set_scripted_stop_counts_for_test(Some(counts));
         lane.note_shed_calls(7);
-        driver.semantic = Some(lane);
+        driver.seat.install(lane);
         install_promotion_for_wind_down(&mut driver);
         driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
         assert!(
@@ -522,7 +522,7 @@ fn joint_stop_during_winding_reversed_order_discloses_once() {
         let counts = scripted_nonzero_stop_counts();
         lane.set_scripted_stop_counts_for_test(Some(counts));
         lane.note_shed_calls(7);
-        driver.semantic = Some(lane);
+        driver.seat.install(lane);
         install_promotion_for_wind_down(&mut driver);
         driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
         assert!(
@@ -584,7 +584,7 @@ fn joint_stop_during_winding_tick_after_stop_discloses_once() {
     let counts = scripted_nonzero_stop_counts();
     lane.set_scripted_stop_counts_for_test(Some(counts));
     lane.note_shed_calls(7);
-    driver.semantic = Some(lane);
+    driver.seat.install(lane);
     install_promotion_for_wind_down(&mut driver);
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
     assert!(
@@ -605,8 +605,8 @@ fn joint_stop_during_winding_tick_after_stop_discloses_once() {
         .winding
         .as_mut()
         .expect("winding")
-        .lane
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane")
         .set_test_joint_frame(false);
     driver.on_tick();
@@ -649,7 +649,7 @@ fn joint_stop_during_winding_disposition_tick_after_stop_discloses_once() {
     lane.set_scripted_stop_counts_for_test(Some(counts));
     lane.note_shed_calls(7);
     lane.set_scripted_finish_begin_for_test(Some(Ok(())));
-    driver.semantic = Some(lane);
+    driver.seat.install(lane);
     install_promotion_for_wind_down(&mut driver);
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
     assert!(
@@ -664,7 +664,7 @@ fn joint_stop_during_winding_disposition_tick_after_stop_discloses_once() {
             .winding
             .as_ref()
             .expect("winding")
-            .finish,
+            .seat.finish(),
         JointFinishDriver::Polling,
         "the scripted begin leaves the winding finish polling"
     );
@@ -675,8 +675,8 @@ fn joint_stop_during_winding_disposition_tick_after_stop_discloses_once() {
         .winding
         .as_mut()
         .expect("winding")
-        .lane
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane")
         .note_joint_finish_failure(SemanticRefusal::ProviderStorage);
     driver.on_stop_requested();
@@ -698,7 +698,7 @@ fn joint_stop_during_winding_disposition_tick_after_stop_discloses_once() {
             .winding
             .as_ref()
             .expect("winding")
-            .finish,
+            .seat.finish(),
         JointFinishDriver::Abandoned,
         "the stray tick holds the winding lane for exit"
     );
@@ -710,8 +710,8 @@ fn joint_stop_during_winding_disposition_tick_after_stop_discloses_once() {
             .winding
             .as_ref()
             .expect("winding")
-            .lane
-            .is_none(),
+            .seat
+            .is_empty(),
         "the hold takes the winding lane"
     );
     driver
@@ -746,7 +746,7 @@ fn joint_stop_during_winding_after_join_discloses_nothing_more() {
     let counts = scripted_nonzero_stop_counts();
     lane.set_scripted_stop_counts_for_test(Some(counts));
     lane.note_shed_calls(7);
-    driver.semantic = Some(lane);
+    driver.seat.install(lane);
     install_promotion_for_wind_down(&mut driver);
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
     // The seal drains before the completion, as in production.
@@ -757,8 +757,8 @@ fn joint_stop_during_winding_after_join_discloses_nothing_more() {
         .winding
         .as_mut()
         .expect("winding")
-        .lane
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane")
         .set_test_joint_frame(false);
     driver.on_tick();
@@ -802,7 +802,7 @@ fn joint_stop_winding_and_final_lane_both_disclose_once() {
     let counts_a = scripted_nonzero_stop_counts();
     lane_a.set_scripted_stop_counts_for_test(Some(counts_a));
     lane_a.note_shed_calls(7);
-    driver.semantic = Some(lane_a);
+    driver.seat.install(lane_a);
     install_promotion_for_wind_down(&mut driver);
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
     let mut lane_b = joint_lane(WindDownIo::completing(), false);
@@ -810,14 +810,14 @@ fn joint_stop_winding_and_final_lane_both_disclose_once() {
     lane_b.set_scripted_stop_counts_for_test(Some(counts_b));
     lane_b.note_shed_calls(4);
     lane_b.set_scripted_finish_begin_for_test(Some(Ok(())));
-    driver.semantic = Some(lane_b);
+    driver.seat.install(lane_b);
     assert!(
         take_warned_for_test().is_empty(),
         "no disclosure before the stop"
     );
     driver.on_stop_requested();
     assert_eq!(
-        driver.joint_finish,
+        driver.seat.finish(),
         JointFinishDriver::Polling,
         "the final lane begins at the stop"
     );
@@ -828,17 +828,17 @@ fn joint_stop_winding_and_final_lane_both_disclose_once() {
     );
     // The disposition admits B's abandon at the exit hold.
     driver
-        .semantic
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("final lane")
         .note_joint_finish_failure(SemanticRefusal::ProviderStorage);
     driver.on_stop_requested();
     assert_eq!(
-        driver.joint_finish,
+        driver.seat.finish(),
         JointFinishDriver::Abandoned,
         "the second stop escalates the final lane"
     );
-    assert!(driver.semantic.is_none(), "the final lane is held");
+    assert!(driver.seat.is_empty(), "the final lane is held");
     assert_eq!(
         take_warned_for_test(),
         vec![expected_final_stop_line()],

@@ -5,19 +5,6 @@
 use super::*;
 
 impl ClassicDriver<'_> {
-    /// Take the seated lane out while the run goes on. What the driver
-    /// keeps about its commits goes with it: a begun commit left behind
-    /// would let the next lane wait for one it never began, and no pass
-    /// would publish again.
-    pub(in crate::inventory) fn unseat_lane(
-        &mut self,
-    ) -> Option<crate::inventory_semantics::AttestedSemanticLane> {
-        self.joint_commit_pending = false;
-        self.joint_commit_retries = 0;
-        self.joint_tick_refusal = None;
-        self.semantic.take()
-    }
-
     /// Convert a semantic-lane Joint commit refusal into a held lane
     /// plus a published pass: hold the lane for exit (its stop counts
     /// disclose once), serve its post-commit summary past the handoff
@@ -50,7 +37,7 @@ impl ClassicDriver<'_> {
         let coordinator = &mut *self.coordinator;
         // The verbose-only audit code, read before the re-arm attempt:
         // a success clears the latch it names.
-        let (audit_code, audit_phase, audit_detail) = match self.semantic.as_ref() {
+        let (audit_code, audit_phase, audit_detail) = match self.seat.lane() {
             Some(lane) => (
                 lane.joint_audit_refusal(),
                 lane.joint_latched_phase(),
@@ -59,13 +46,13 @@ impl ClassicDriver<'_> {
             None => (None, None, None),
         };
         let rearmed = self
-            .semantic
-            .as_mut()
+            .seat
+            .lane_mut()
             .and_then(|lane| lane.rearm_joint_after_running_refusal(coordinator, reason));
         if let Some(published) = rearmed {
             if self
-                .semantic
-                .as_ref()
+                .seat
+                .lane()
                 .is_some_and(|lane| lane.joint_running_rearms() == 1)
             {
                 self.warn(&format!(
@@ -84,41 +71,22 @@ impl ClassicDriver<'_> {
                 );
             }
             if published {
-                self.joint_commit_pending = false;
+                self.seat.set_commit_pending(false);
                 return Ok(PassCommitProgress::Published);
             }
             return self
                 .poll_joint_commit_path(engine_changed, reborrow_acquisition(&mut acquisition));
         }
-        let lane = self.unseat_lane().expect("a joint lane is seated");
         let mut warn = WarnSink {
             display: &mut self.display,
         };
         Self::disclose_joint_audit_refusal(&mut warn, audit_code, audit_phase, audit_detail);
-        let rearms = lane.joint_running_rearms();
-        let latched_at = lane.joint_latched_phase();
-        let refusal = lane.joint_rearm_refusal();
-        let (_, summary) = Self::hold_joint_lane_for_exit(
-            lane,
+        self.seat.hold_for_exit(
+            LaneEnd::CommitStopped(reason),
             &mut *self.coordinator,
-            "joint commit disposition required",
-            "joint finish abandoned for lane stop",
+            &mut self.joint_first_error,
             &mut warn,
             None,
-        );
-        self.seated_summary = Some(summary);
-        if let Some(summary) = self.seated_summary.as_mut() {
-            summary.status = crate::inventory_semantics::SemanticCaptureStatus::Partial;
-        }
-        // Name the earlier re-arms and the refused re-arm's cause
-        // when the lane stops past them (the re-arm bound, or a
-        // later refusal no re-arm admits).
-        let rearmed = Self::joint_lane_stop_suffix(latched_at, rearms, refusal);
-        self.coordinator.note_scope_gap(
-            "semantic lane stopped".to_string(),
-            format!(
-                "{reason}{rearmed}; broad inventory continues; semantic probes stay attached until exit"
-            ),
         );
         match self.commit_with_acquisition(engine_changed, acquisition) {
             Ok(()) => Ok(PassCommitProgress::Published),
@@ -175,13 +143,10 @@ impl ClassicDriver<'_> {
     /// final-lane retained steps share it; callers count polls and
     /// begins.
     pub(in crate::inventory) fn step_not_begun_joint_finish(
-        lane: &mut Option<crate::inventory_semantics::AttestedSemanticLane>,
-        finish: &mut JointFinishDriver,
+        seat: &mut LaneSeat,
         coordinator: &mut InventoryCoordinator<OsProcessSource>,
         first_error: &mut Option<String>,
-        commit_retries: &mut u16,
         warn: &mut WarnSink<'_>,
-        seated_summary: &mut Option<crate::inventory_semantics::SemanticCaptureSummary>,
     ) -> NotBegunStep {
         let mut budget = crate::inventory_semantics::JointWorkBudget {
             remaining_actions: 1024,
@@ -192,45 +157,40 @@ impl ClassicDriver<'_> {
             Stayed,
             Fail(crate::inventory_semantics::SemanticRefusal),
         }
-        let outcome = match lane.as_mut() {
+        let outcome = match seat.lane_mut() {
             None => return NotBegunStep::Idle,
             Some(lane) => match lane.poll_joint_commit(coordinator, &mut budget) {
                 Ok(JointCommitProgress::Published(_)) => Outcome::Begin,
                 Ok(JointCommitProgress::Pending) => Outcome::Stayed,
-                Err(reason) if note_commit_refusal_once(commit_retries, reason) => Outcome::Stayed,
+                Err(reason) if seat.retry_commit(reason) => Outcome::Stayed,
                 Err(reason) => Outcome::Fail(reason),
             },
         };
         match outcome {
             Outcome::Stayed => NotBegunStep::Stepped,
             Outcome::Begin => {
-                let begun = match lane.as_mut() {
+                let begun = match seat.lane_mut() {
                     Some(lane) => Self::begin_lane_finish(lane, coordinator),
                     None => return NotBegunStep::Idle,
                 };
                 match begun {
                     JointFinishDriver::Abandoned => {
-                        let live = lane.take().expect("a begun lane holds");
-                        let (error, summary) = Self::hold_joint_lane_for_exit(
-                            live,
+                        seat.hold_for_exit(
+                            LaneEnd::FinishFailed("joint finish disposition required"),
                             coordinator,
-                            "joint finish disposition required",
-                            "joint finish abandoned for exit",
+                            first_error,
                             warn,
                             None,
                         );
-                        *seated_summary = Some(summary);
-                        Self::keep_first_joint_error(first_error, coordinator, error);
-                        *finish = JointFinishDriver::Abandoned;
                     }
                     begun => {
-                        *finish = begun;
+                        seat.set_finish(begun);
                     }
                 }
                 NotBegunStep::Began
             }
             Outcome::Fail(reason) => {
-                let finished = match lane.as_mut() {
+                let finished = match seat.lane() {
                     Some(inner) => inner.is_finished(),
                     None => return NotBegunStep::Idle,
                 };
@@ -242,69 +202,40 @@ impl ClassicDriver<'_> {
                 // carries the disclosure, so whichever cursor sees
                 // the refusal first, the run ends the same way.
                 if finished {
-                    if let Some(inner) = lane.as_mut() {
+                    if let Some(inner) = seat.lane_mut() {
                         inner.note_joint_finish_failure(reason);
                     }
-                    let live = lane.take().expect("a failed lane holds");
-                    let (error, summary) = Self::hold_joint_lane_for_exit(
-                        live,
+                    // The gap repeats the hold's own error, so the two
+                    // cannot disagree.
+                    if let Some(held) = seat.hold_for_exit(
+                        LaneEnd::FinishFailed("joint finish disposition required"),
                         coordinator,
-                        "joint finish disposition required",
-                        "joint finish abandoned for exit",
+                        first_error,
                         warn,
                         None,
-                    );
-                    *seated_summary = Some(summary);
-                    // The held gap reuses the hold's own reason, so it
-                    // cannot disagree with the first error: the hold
-                    // already resolved graph refusal, machine latch,
-                    // then fallback.
-                    let held = error.error.clone();
-                    Self::keep_first_joint_error(first_error, coordinator, error);
-                    coordinator.note_scope_gap("joint finish held for exit".to_string(), held);
+                    ) {
+                        coordinator.note_scope_gap("joint finish held for exit".to_string(), held);
+                    }
                 } else {
                     // The terminal cursor holds without re-arm: running
                     // recovery belongs to the Poll path, and this step
-                    // only ever sees the final drain. It names the same
-                    // stop suffix, so the phase, any earlier re-arms
-                    // and any recorded refusal stay diagnosable here
-                    // too.
-                    let inner = lane.as_ref().expect("a failed lane holds");
-                    let suffix = Self::joint_lane_stop_suffix(
-                        inner.joint_latched_phase(),
-                        inner.joint_running_rearms(),
-                        inner.joint_rearm_refusal(),
-                    );
+                    // only ever sees the final drain.
+                    let inner = seat.lane().expect("a failed lane holds");
                     Self::disclose_joint_audit_refusal(
                         &mut *warn,
                         inner.joint_audit_refusal(),
                         inner.joint_latched_phase(),
                         inner.joint_audit_refusal_detail(),
                     );
-                    let live = lane.take().expect("a failed lane holds");
-                    let (_, summary) = Self::hold_joint_lane_for_exit(
-                        live,
+                    seat.hold_for_exit(
+                        LaneEnd::CommitStopped(&reason.to_string()),
                         coordinator,
-                        "joint commit disposition required",
-                        "joint finish abandoned for lane stop",
+                        first_error,
                         warn,
                         None,
                     );
-                    // The lane stopped with declared loss: the served
-                    // post-commit summary reads Partial, like the Poll
-                    // path.
-                    *seated_summary = Some(summary);
-                    if let Some(summary) = seated_summary.as_mut() {
-                        summary.status = crate::inventory_semantics::SemanticCaptureStatus::Partial;
-                    }
-                    coordinator.note_scope_gap(
-                        "semantic lane stopped".to_string(),
-                        format!(
-                            "{reason}{suffix}; broad inventory continues; semantic probes stay attached until exit",
-                        ),
-                    );
+                    seat.set_finish(JointFinishDriver::Abandoned);
                 }
-                *finish = JointFinishDriver::Abandoned;
                 NotBegunStep::Stepped
             }
         }
@@ -315,30 +246,27 @@ impl ClassicDriver<'_> {
     /// NotBegun polls a pending commit or begins; a begun finish
     /// steps; an abandoned finish rests.
     pub(in crate::inventory) fn step_retained_joint_finish(&mut self) {
-        if !self.semantic.as_ref().is_some_and(Self::is_joint_lane) {
+        if !self.seat.is_joint() {
             return;
         }
-        if matches!(self.joint_finish, JointFinishDriver::NotBegun) {
-            if self.joint_commit_pending {
+        if matches!(self.seat.finish(), JointFinishDriver::NotBegun) {
+            if self.seat.commit_pending() {
                 // Snapshot before the step: a converting refusal
                 // holds the lane, and the final report serves the
                 // snapshot past the handoff, like the Poll path.
-                self.snapshot_seated_summary();
+                self.seat.snapshot_summary();
                 let mut warn = WarnSink {
                     display: &mut self.display,
                 };
                 let stepped = Self::step_not_begun_joint_finish(
-                    &mut self.semantic,
-                    &mut self.joint_finish,
+                    &mut self.seat,
                     &mut *self.coordinator,
                     &mut self.joint_first_error,
-                    &mut self.joint_commit_retries,
                     &mut warn,
-                    &mut self.seated_summary,
                 );
                 match stepped {
                     NotBegunStep::Began => {
-                        self.joint_commit_pending = false;
+                        self.seat.set_commit_pending(false);
                         #[cfg(test)]
                         {
                             self.joint_commit_polls += 1;
@@ -346,11 +274,6 @@ impl ClassicDriver<'_> {
                         }
                     }
                     NotBegunStep::Stepped => {
-                        // A converting refusal held the lane: the
-                        // commit pends nothing further, like F2.
-                        if self.semantic.is_none() {
-                            self.joint_commit_pending = false;
-                        }
                         #[cfg(test)]
                         {
                             self.joint_commit_polls += 1;
@@ -363,25 +286,23 @@ impl ClassicDriver<'_> {
             }
             return;
         }
-        if matches!(self.joint_finish, JointFinishDriver::Abandoned) {
+        if matches!(self.seat.finish(), JointFinishDriver::Abandoned) {
             return;
         }
         #[cfg(test)]
         {
             self.joint_step_calls += 1;
         }
-        self.snapshot_seated_summary();
+        self.seat.snapshot_summary();
         let mut warn = WarnSink {
             display: &mut self.display,
         };
         let outcome = Self::step_begun_joint_finish_with_warn(
-            &mut self.semantic,
-            &mut self.joint_finish,
+            &mut self.seat,
             &mut *self.coordinator,
             &mut self.joint_first_error,
             &mut warn,
             None,
-            &mut self.seated_summary,
         );
         if matches!(outcome, JointStepOutcome::WoundDown) {
             self.complete_final_joint_lane();

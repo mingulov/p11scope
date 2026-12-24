@@ -23,8 +23,7 @@ fn joint_stop_counts_once_gate_agrees_across_callers() {
     let mut probe = scripted_lane();
     let counts = SemanticStopCounts::read(&mut probe, &mut coordinator);
     let mut winding = WindingLane {
-        lane: None,
-        finish: JointFinishDriver::NotBegun,
+        seat: LaneSeat::new(None),
         joint: true,
         joined: false,
         stop_disclosed: true,
@@ -104,10 +103,10 @@ fn escalate_hold_discloses_ring_loss_on_stop_line_and_summary() {
         !lane.joint_finish_disposition_required(),
         "the twin holds a not-latched lane"
     );
-    driver.semantic = Some(lane);
-    driver.joint_finish = JointFinishDriver::Polling;
+    driver.seat.install(lane);
+    driver.seat.set_finish(JointFinishDriver::Polling);
     driver.escalate_joint_finish("joint finish settle bound reached");
-    assert!(driver.semantic.is_none(), "the lane is held for exit");
+    assert!(driver.seat.is_empty(), "the lane is held for exit");
     assert_eq!(
         driver.joint_first_error.as_deref(),
         Some("joint finish settle bound reached"),
@@ -155,10 +154,10 @@ fn escalate_hold_finishes_an_unlatched_lane_with_a_named_gap() {
         !lane.joint_finish_disposition_required(),
         "the twin holds a not-latched lane"
     );
-    driver.semantic = Some(lane);
-    driver.joint_finish = JointFinishDriver::Polling;
+    driver.seat.install(lane);
+    driver.seat.set_finish(JointFinishDriver::Polling);
     driver.escalate_joint_finish("joint finish settle bound reached");
-    assert!(driver.semantic.is_none(), "the lane is held for exit");
+    assert!(driver.seat.is_empty(), "the lane is held for exit");
     let summary = driver.semantic_summary();
     assert_eq!(
         summary.status,

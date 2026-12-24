@@ -9,7 +9,7 @@ fn seat_fresh_joint_candidate(
     let ticks = Rc::new(Cell::new(0));
     let mut io = WindDownIo::completing();
     io.ticks = Rc::clone(&ticks);
-    driver.semantic = Some(wind_down_lane(io));
+    driver.seat.install(wind_down_lane(io));
     ticks
 }
 
@@ -20,13 +20,13 @@ fn joint_lane_initializes_before_first_tick_pid() {
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     let ticks = seat_fresh_joint_candidate(&mut driver);
     driver
-        .semantic
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane stays seated")
         .set_scripted_joint_init_for_test(Some(Ok(())));
     driver.initialize_joint_lane();
     {
-        let lane = driver.semantic.as_ref().expect("lane stays seated");
+        let lane = driver.seat.lane().expect("lane stays seated");
         assert_eq!(
             lane.joint_init_calls_for_test(),
             1,
@@ -42,8 +42,8 @@ fn joint_lane_initializes_before_first_tick_pid() {
     driver.initialize_joint_lane();
     assert_eq!(
         driver
-            .semantic
-            .as_ref()
+            .seat
+            .lane()
             .expect("lane stays seated")
             .joint_init_calls_for_test(),
         1,
@@ -61,13 +61,13 @@ fn joint_lane_initializes_before_first_tick_cgroup() {
     driver.scope = InventoryRunScope::Cgroup;
     let ticks = seat_fresh_joint_candidate(&mut driver);
     driver
-        .semantic
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane stays seated")
         .set_scripted_joint_init_for_test(Some(Ok(())));
     driver.initialize_joint_lane();
     {
-        let lane = driver.semantic.as_ref().expect("lane stays seated");
+        let lane = driver.seat.lane().expect("lane stays seated");
         assert_eq!(
             lane.joint_init_calls_for_test(),
             1,
@@ -82,8 +82,8 @@ fn joint_lane_initializes_before_first_tick_cgroup() {
     driver.initialize_joint_lane();
     assert_eq!(
         driver
-            .semantic
-            .as_ref()
+            .seat
+            .lane()
             .expect("lane stays seated")
             .joint_init_calls_for_test(),
         1,
@@ -102,13 +102,13 @@ fn joint_lane_initializes_before_first_tick_system() {
     driver.inventory_scope = Some(InventoryScope::System);
     let ticks = seat_fresh_joint_candidate(&mut driver);
     driver
-        .semantic
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane stays seated")
         .set_scripted_joint_init_for_test(Some(Ok(())));
     driver.initialize_joint_lane();
     {
-        let lane = driver.semantic.as_ref().expect("lane stays seated");
+        let lane = driver.seat.lane().expect("lane stays seated");
         assert_eq!(
             lane.joint_init_calls_for_test(),
             1,
@@ -123,8 +123,8 @@ fn joint_lane_initializes_before_first_tick_system() {
     driver.initialize_joint_lane();
     assert_eq!(
         driver
-            .semantic
-            .as_ref()
+            .seat
+            .lane()
             .expect("lane stays seated")
             .joint_init_calls_for_test(),
         1,
@@ -144,7 +144,7 @@ fn joint_lane_after_legacy_tick_stays_legacy_and_disclosed() {
     assert_eq!(ticks.get(), 1, "the first hook ticks the legacy lane");
     driver.initialize_joint_lane();
     {
-        let lane = driver.semantic.as_ref().expect("lane stays seated");
+        let lane = driver.seat.lane().expect("lane stays seated");
         assert_eq!(
             lane.joint_init_calls_for_test(),
             1,
@@ -167,7 +167,7 @@ fn joint_lane_after_legacy_tick_stays_legacy_and_disclosed() {
     );
     // The legacy path continues: the staged gate held the second
     // hook, so clear it (the test's own driver) and tick again.
-    driver.semantic_staged = false;
+    driver.seat.set_staged(false);
     driver.on_tick();
     assert_eq!(ticks.get(), 2, "a refused lane keeps legacy service");
 }
@@ -186,29 +186,29 @@ fn joint_linked_hook_pumps_live_discovery_alongside_machine() {
     let discovery = Rc::new(Cell::new(0));
     let mut io = WindDownIo::completing();
     io.discovery = Rc::clone(&discovery);
-    driver.semantic = Some(wind_down_lane(io));
+    driver.seat.install(wind_down_lane(io));
     driver
-        .semantic
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane stays seated")
         .set_scripted_joint_init_for_test(Some(Ok(())));
     driver.initialize_joint_lane();
     driver
-        .semantic
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane stays seated")
         .set_test_joint_linked(true);
     assert!(
         driver
-            .semantic
-            .as_ref()
+            .seat
+            .lane()
             .expect("lane stays seated")
             .has_joint_machine(),
         "a successful init marks the lane Joint"
     );
     driver.on_tick();
     {
-        let lane = driver.semantic.as_ref().expect("lane stays seated");
+        let lane = driver.seat.lane().expect("lane stays seated");
         assert_eq!(
             lane.joint_service_calls_for_test(),
             1,
@@ -223,7 +223,7 @@ fn joint_linked_hook_pumps_live_discovery_alongside_machine() {
     // No wedge, no latch: the second hook services both again.
     driver.on_tick();
     {
-        let lane = driver.semantic.as_ref().expect("lane stays seated");
+        let lane = driver.seat.lane().expect("lane stays seated");
         assert_eq!(
             lane.joint_service_calls_for_test(),
             2,
@@ -246,15 +246,15 @@ fn joint_unlinked_hook_skips_linked_discovery_pump() {
     let discovery = Rc::new(Cell::new(0));
     let mut io = WindDownIo::completing();
     io.discovery = Rc::clone(&discovery);
-    driver.semantic = Some(wind_down_lane(io));
+    driver.seat.install(wind_down_lane(io));
     driver
-        .semantic
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane stays seated")
         .set_scripted_joint_init_for_test(Some(Ok(())));
     driver.initialize_joint_lane();
     driver.on_tick();
-    let lane = driver.semantic.as_ref().expect("lane stays seated");
+    let lane = driver.seat.lane().expect("lane stays seated");
     assert_eq!(
         lane.joint_service_calls_for_test(),
         1,
@@ -279,14 +279,14 @@ fn linked_flag_without_machine_keeps_classic_discovery_service() {
     let discovery = Rc::new(Cell::new(0));
     let mut io = WindDownIo::completing();
     io.discovery = Rc::clone(&discovery);
-    driver.semantic = Some(wind_down_lane(io));
+    driver.seat.install(wind_down_lane(io));
     driver
-        .semantic
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane stays seated")
         .set_test_joint_linked(true);
     driver.on_tick();
-    let lane = driver.semantic.as_ref().expect("lane stays seated");
+    let lane = driver.seat.lane().expect("lane stays seated");
     assert_eq!(
         lane.joint_service_calls_for_test(),
         0,
@@ -577,35 +577,35 @@ fn linked_hook_after_finish_begins_pumps_nothing() {
     let discovery = Rc::new(Cell::new(0));
     let mut io = WindDownIo::completing();
     io.discovery = Rc::clone(&discovery);
-    driver.semantic = Some(wind_down_lane(io));
+    driver.seat.install(wind_down_lane(io));
     driver
-        .semantic
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane stays seated")
         .set_scripted_joint_init_for_test(Some(Ok(())));
     driver.initialize_joint_lane();
     driver
-        .semantic
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane stays seated")
         .set_test_joint_linked(true);
     driver.on_tick();
     assert_eq!(discovery.get(), 1, "a running hook pumps linked discovery");
     driver
-        .semantic
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane stays seated")
         .set_scripted_finish_begin_for_test(Some(Ok(())));
     driver
-        .semantic
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane stays seated")
         .set_scripted_finish_poll_for_test(Some(Ok(
             crate::discovery::engine::inventory_coordinator::JointCommitProgress::Pending,
         )));
     driver.on_stop_requested();
     assert!(
-        matches!(driver.joint_finish, JointFinishDriver::Polling),
+        matches!(driver.seat.finish(), JointFinishDriver::Polling),
         "the stop begins the joint finish"
     );
     driver.on_tick();
@@ -622,8 +622,8 @@ fn linked_hook_after_finish_begins_pumps_nothing() {
     );
     assert_eq!(
         driver
-            .semantic
-            .as_ref()
+            .seat
+            .lane()
             .expect("lane stays seated")
             .pump_work_seen_for_test()
             .len(),
@@ -645,7 +645,7 @@ fn joint_poll_commit_refused_poll_holds_lane_and_publishes() {
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     let mut lane = joint_lane(WindDownIo::completing(), false);
     lane.set_scripted_joint_begin_for_test(Some(Ok(())));
-    driver.semantic = Some(lane);
+    driver.seat.install(lane);
     // The first call carries the engine change and begins; the
     // poll refuses without a live machine, and the refusal holds
     // the lane instead of failing the call.
@@ -658,11 +658,11 @@ fn joint_poll_commit_refused_poll_holds_lane_and_publishes() {
         "a refused poll publishes the pass past the held lane"
     );
     assert!(
-        driver.semantic.is_none(),
+        driver.seat.is_empty(),
         "the refused lane is held for exit"
     );
     assert!(
-        !driver.joint_commit_pending,
+        !driver.seat.commit_pending(),
         "the held commit pends nothing"
     );
     assert_eq!(driver.joint_commit_polls, 1, "the first call polls once");
@@ -709,7 +709,7 @@ fn joint_poll_commit_rearmed_refusal_keeps_the_lane_seated() {
     let mut lane = joint_lane(WindDownIo::completing(), false);
     lane.set_scripted_joint_begin_for_test(Some(Ok(())));
     lane.set_scripted_joint_rearm_for_test(Some(true));
-    driver.semantic = Some(lane);
+    driver.seat.install(lane);
     let first = driver.poll_commit(true);
     assert!(
         matches!(
@@ -718,8 +718,8 @@ fn joint_poll_commit_rearmed_refusal_keeps_the_lane_seated() {
         ),
         "the re-armed pass publishes"
     );
-    assert!(driver.semantic.is_some(), "the re-armed lane stays seated");
-    assert!(!driver.joint_commit_pending, "the bound demand is done");
+    assert!(driver.seat.is_taken(), "the re-armed lane stays seated");
+    assert!(!driver.seat.commit_pending(), "the bound demand is done");
     assert_eq!(driver.commit_calls, 0, "no legacy commit past a re-arm");
     assert!(
         gaps(&mut driver)
@@ -737,7 +737,7 @@ fn joint_poll_commit_rearmed_refusal_keeps_the_lane_seated() {
         "the held pass still publishes"
     );
     assert!(
-        driver.semantic.is_none(),
+        driver.seat.is_empty(),
         "the later refusal holds the lane"
     );
     let stops: Vec<(String, String)> = gaps(&mut driver)
@@ -759,7 +759,7 @@ fn joint_poll_commit_rearm_without_bound_demand_polls_again() {
     let mut lane = joint_lane(WindDownIo::completing(), false);
     lane.set_scripted_joint_begin_for_test(Some(Ok(())));
     lane.set_scripted_joint_rearm_for_test(Some(false));
-    driver.semantic = Some(lane);
+    driver.seat.install(lane);
     let first = driver.poll_commit(true);
     assert!(
         matches!(
@@ -773,7 +773,7 @@ fn joint_poll_commit_rearm_without_bound_demand_polls_again() {
         "the re-armed demand polls again"
     );
     assert!(
-        driver.semantic.is_none(),
+        driver.seat.is_empty(),
         "the second refusal holds the lane"
     );
     assert_eq!(driver.commit_calls, 1, "the hold commits the pass once");

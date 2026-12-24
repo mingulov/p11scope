@@ -9,21 +9,21 @@ fn finish_stop_take_mint(
 ) -> Result<crate::inventory_promotion::lifecycle::SessionNativeCompletion> {
     use crate::inventory_promotion::lifecycle::NativeCompletionSource as _;
     joint_drive_line(
-        driver.semantic.as_ref().expect("lane"),
+        driver.seat.lane().expect("lane"),
         &*driver.coordinator,
         tag,
         "finish-begin",
     );
     driver.begin_final_joint_finish();
     ensure!(
-        driver.joint_finish == JointFinishDriver::Polling,
+        driver.seat.finish() == JointFinishDriver::Polling,
         "{tag}: the live begin returns Ok and polls, got {:?}",
-        driver.joint_finish
+        driver.seat.finish()
     );
     ensure!(
         !driver
-            .semantic
-            .as_ref()
+            .seat
+            .lane()
             .expect("lane")
             .joint_finish_disposition_required(),
         "{tag}: the Ok begin latches nothing"
@@ -31,16 +31,15 @@ fn finish_stop_take_mint(
     let mut polls = 0u64;
     loop {
         let outcome = {
-            let (coordinator, semantic, finish, first_error) = (
+            let (coordinator, seat, first_error) = (
                 &mut *driver.coordinator,
-                &mut driver.semantic,
-                &mut driver.joint_finish,
+                &mut driver.seat,
                 &mut driver.joint_first_error,
             );
-            ClassicDriver::step_begun_joint_finish(semantic, finish, coordinator, first_error)
+            ClassicDriver::step_begun_joint_finish(seat, coordinator, first_error)
         };
         polls += 1;
-        if driver.joint_finish == JointFinishDriver::Published {
+        if driver.seat.finish() == JointFinishDriver::Published {
             break;
         }
         ensure!(
@@ -53,10 +52,10 @@ fn finish_stop_take_mint(
         );
     }
     eprintln!("JOINT_R16 {tag} published_after={polls}");
-    let domain = driver.semantic.as_ref().expect("lane").domain();
+    let domain = driver.seat.lane().expect("lane").domain();
     {
-        let (coordinator, semantic) = (&mut *driver.coordinator, &mut driver.semantic);
-        let lane = semantic.as_mut().expect("lane");
+        let coordinator = &mut *driver.coordinator;
+        let lane = driver.seat.lane_mut().expect("lane");
         if let Some(finish) = lane.finish_semantic_stop() {
             coordinator.stage_semantic_batch(finish);
             lane.note_semantic_staged();
@@ -67,8 +66,8 @@ fn finish_stop_take_mint(
     }
     let mut wound_polls = 0u64;
     loop {
-        let (coordinator, semantic) = (&mut *driver.coordinator, &mut driver.semantic);
-        let lane = semantic.as_mut().expect("lane");
+        let coordinator = &mut *driver.coordinator;
+        let lane = driver.seat.lane_mut().expect("lane");
         match lane.poll_wound_down(coordinator, &mut std::io::sink()) {
             Ok(true) => break,
             Ok(false) => {}
@@ -82,8 +81,8 @@ fn finish_stop_take_mint(
         std::thread::sleep(Duration::from_millis(10));
     }
     let session = driver
-        .semantic
-        .as_mut()
+        .seat
+        .lane_mut()
         .expect("lane")
         .take_joined_session()
         .map_err(|refusal| {

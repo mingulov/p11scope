@@ -51,7 +51,7 @@ fn deferred_scan_seal_names_an_admitted_provider_changed_before_the_mint() {
         seal_startup_test::take_start_pins()
     });
     assert!(
-        driver.semantic.is_some(),
+        driver.seat.is_taken(),
         "the unchanged admitted provider seats"
     );
     let [start] = start_pins.as_slice() else {
@@ -122,7 +122,7 @@ fn deferred_scan_seal_ordinary_lane_names_left_out_providers_in_its_own_wording(
             assert!(driver.disclose_terminal_scan_seal_pending());
         },
     );
-    assert!(driver.semantic.is_some(), "the ordinary lane seats");
+    assert!(driver.seat.is_taken(), "the ordinary lane seats");
     assert_eq!(
         driver.scan_seal_settle.seated,
         super::SeatedLane::Ordinary,
@@ -257,7 +257,7 @@ fn deferred_scan_seal_churn_without_a_stayed_provider_holds() {
         }
     });
     assert!(
-        driver.semantic.is_none(),
+        driver.seat.is_empty(),
         "no provider stayed, nothing seats"
     );
     assert!(driver.scan_seal_pending, "the seal stays pending");
@@ -616,14 +616,14 @@ fn deferred_scan_seal_caps_perpetual_settle() {
         || {
             for n in 1..attempts {
                 driver.attempt_deferred_scan_seal(Scope::from(scope));
-                assert!(driver.semantic.is_none(), "attempt {n} still settles");
+                assert!(driver.seat.is_empty(), "attempt {n} still settles");
                 assert!(driver.scan_seal_pending, "attempt {n} keeps pending");
             }
             driver.attempt_deferred_scan_seal(Scope::from(scope));
         },
     );
     assert!(
-        driver.semantic.as_ref().is_some_and(|lane| lane.is_live()),
+        driver.seat.lane().is_some_and(|lane| lane.is_live()),
         "the capped set seats"
     );
     assert!(!driver.scan_seal_pending, "a seated lane clears the flag");
@@ -658,14 +658,14 @@ fn deferred_scan_seal_stable_set_seats_without_settle_gap() {
         || {
             for n in 1..attempts {
                 driver.attempt_deferred_scan_seal(Scope::from(scope));
-                assert!(driver.semantic.is_none(), "attempt {n} still settles");
+                assert!(driver.seat.is_empty(), "attempt {n} still settles");
                 assert!(driver.scan_seal_pending, "attempt {n} keeps pending");
             }
             driver.attempt_deferred_scan_seal(Scope::from(scope));
         },
     );
     assert!(
-        driver.semantic.as_ref().is_some_and(|lane| lane.is_live()),
+        driver.seat.lane().is_some_and(|lane| lane.is_live()),
         "the confirmed set seats"
     );
     assert!(!driver.scan_seal_pending, "a seated lane clears the flag");
@@ -709,11 +709,11 @@ fn deferred_scan_seal_failed_peek_falls_through_and_keeps_change_memory() {
         ],
         || {
             driver.attempt_deferred_scan_seal(Scope::from(scope));
-            assert!(driver.semantic.is_none(), "attempt 1 still settles");
+            assert!(driver.seat.is_empty(), "attempt 1 still settles");
             assert!(driver.scan_seal_pending, "attempt 1 keeps pending");
             driver.attempt_deferred_scan_seal(Scope::from(scope));
             assert!(
-                driver.semantic.is_none(),
+                driver.seat.is_empty(),
                 "a refused fall-through never seats"
             );
             assert!(
@@ -726,14 +726,14 @@ fn deferred_scan_seal_failed_peek_falls_through_and_keeps_change_memory() {
             );
             for n in 3..attempts {
                 driver.attempt_deferred_scan_seal(Scope::from(scope));
-                assert!(driver.semantic.is_none(), "attempt {n} still settles");
+                assert!(driver.seat.is_empty(), "attempt {n} still settles");
                 assert!(driver.scan_seal_pending, "attempt {n} keeps pending");
             }
             driver.attempt_deferred_scan_seal(Scope::from(scope));
         },
     );
     assert!(
-        driver.semantic.as_ref().is_some_and(|lane| lane.is_live()),
+        driver.seat.lane().is_some_and(|lane| lane.is_live()),
         "the post-failure set seats"
     );
     assert!(!driver.scan_seal_pending, "a seated lane clears the flag");
@@ -768,7 +768,7 @@ fn deferred_scan_seal_attempts_only_while_pending() {
         },
     );
     assert!(untouched, "no pending flag: no mint and no start");
-    assert!(driver.semantic.is_none());
+    assert!(driver.seat.is_empty());
 
     driver.scan_seal_pending = true;
     seal_startup_test::with(
@@ -776,7 +776,7 @@ fn deferred_scan_seal_attempts_only_while_pending() {
         Some(Ok(joint_lane(WindDownIo::completing(), false))),
         || driver.attempt_deferred_scan_seal(Scope::from(scope)),
     );
-    assert!(driver.semantic.is_some(), "the pending attempt seals");
+    assert!(driver.seat.is_taken(), "the pending attempt seals");
     assert!(!driver.scan_seal_pending);
     assert_eq!(
         take_sealed_for_test(),
@@ -809,7 +809,7 @@ fn unseated_scan_seal_settle_held_discloses_pass_count() {
             driver.attempt_deferred_scan_seal(Scope::from(scope));
         }
     });
-    assert!(driver.semantic.is_none(), "short of stable, nothing seats");
+    assert!(driver.seat.is_empty(), "short of stable, nothing seats");
     assert!(driver.scan_seal_pending, "the seal stays pending");
     let passes = driver.coordinator.passes();
     assert!(
@@ -858,7 +858,7 @@ fn unseated_scan_seal_silent_mints_disclose_empty_discovery() {
             }
         },
     );
-    assert!(driver.semantic.is_none(), "silent mints seat nothing");
+    assert!(driver.seat.is_empty(), "silent mints seat nothing");
     assert!(driver.scan_seal_pending, "the seal stays pending");
     assert!(
         driver.disclose_unseated_scan_seal(),

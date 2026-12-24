@@ -50,7 +50,7 @@ fn cgroup_finish_pass_attempts_seal_and_seats_over_stable_set() {
                     crate::inspect_system::inventory_cgroup::ScopedCollectionOutcome::Complete,
                 );
                 driver.finish_pass(&mut report).expect("finish consumes");
-                assert!(driver.semantic.is_none(), "attempt {n} still settles");
+                assert!(driver.seat.is_empty(), "attempt {n} still settles");
                 assert!(driver.scan_seal_pending, "attempt {n} keeps pending");
             }
             driver.coordinator.pose_cgroup_completion_for_test(
@@ -61,7 +61,7 @@ fn cgroup_finish_pass_attempts_seal_and_seats_over_stable_set() {
         },
     );
     assert!(
-        driver.semantic.as_ref().is_some_and(|lane| lane.is_live()),
+        driver.seat.lane().is_some_and(|lane| lane.is_live()),
         "the stable cgroup set seats"
     );
     assert!(!driver.scan_seal_pending, "a seated lane clears the flag");
@@ -113,7 +113,7 @@ fn legacy_finish_pass_attempts_no_seal() {
         },
     );
     assert!(untouched, "legacy finish_pass mints and starts nothing");
-    assert!(driver.semantic.is_none());
+    assert!(driver.seat.is_empty());
     assert!(driver.scan_seal_pending, "legacy finish keeps pending");
 }
 
@@ -186,7 +186,7 @@ fn cgroup_finish_pass_operator_stop_must_not_start_new_seal() {
         },
     );
     assert!(
-        driver.semantic.is_none(),
+        driver.seat.is_empty(),
         "a stopped cgroup must not start a new lane"
     );
     assert!(
@@ -275,7 +275,7 @@ fn cgroup_finish_pass_stopped_completed_must_not_start_new_seal() {
             },
         );
         assert!(
-            driver.semantic.is_none(),
+            driver.seat.is_empty(),
             "{variant}: a stopped cgroup must not start a new lane"
         );
         assert!(
@@ -394,7 +394,7 @@ fn review_stop_during_settle_must_not_start() {
         "a stop during settle must not start a new seal: {start_scopes:?}"
     );
     assert!(
-        driver.semantic.is_none(),
+        driver.seat.is_empty(),
         "a stop during settle seats no lane"
     );
     assert!(
@@ -514,7 +514,7 @@ fn review_deadline_during_settle_must_not_start() {
         "a deadline during settle must not start a new seal: {start_scopes:?}"
     );
     assert!(
-        driver.semantic.is_none(),
+        driver.seat.is_empty(),
         "a deadline during settle seats no lane"
     );
     assert!(
@@ -627,7 +627,7 @@ fn review_stop_during_journal_start_must_not_retry() {
         "a stop during the journal start must not retry ordinary: {start_scopes:?}"
     );
     assert!(
-        driver.semantic.is_none(),
+        driver.seat.is_empty(),
         "a refused journal start seats no lane"
     );
     assert!(
@@ -695,7 +695,7 @@ fn seated_scan_seal_discloses_nothing() {
         },
     );
     assert!(
-        driver.semantic.as_ref().is_some_and(|lane| lane.is_live()),
+        driver.seat.lane().is_some_and(|lane| lane.is_live()),
         "the confirmed set seats"
     );
     assert!(

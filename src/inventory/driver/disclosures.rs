@@ -138,14 +138,14 @@ impl ClassicDriver<'_> {
         let mut warn = WarnSink {
             display: &mut self.display,
         };
-        if let Some(lane) = self.semantic.as_mut() {
+        if let Some(lane) = self.seat.lane_mut() {
             name_latched_coverage_cause(lane, &mut warn);
         }
         let retiring = self
             .retiring
             .as_mut()
             .and_then(|retiring| retiring.winding.as_mut())
-            .and_then(|winding| winding.lane.as_mut());
+            .and_then(|winding| winding.seat.lane_mut());
         if let Some(lane) = retiring {
             name_latched_coverage_cause(lane, &mut warn);
         }
@@ -157,7 +157,7 @@ impl ClassicDriver<'_> {
     /// pass ran and before the final view, as the counted gap row.
     /// Commits only when something staged.
     pub(super) fn commit_retry_unarmed_disclosure(&mut self) {
-        let Some(lane) = self.semantic.as_mut() else {
+        let Some(lane) = self.seat.lane_mut() else {
             return;
         };
         if self.coordinator.drain_retry_unarmed_at_cap(lane) {
@@ -194,20 +194,6 @@ impl ClassicDriver<'_> {
     pub(in crate::inventory) fn semantic_summary(
         &self,
     ) -> crate::inventory_semantics::SemanticCaptureSummary {
-        self.semantic
-            .as_ref()
-            .map(|lane| lane.semantic_summary())
-            .or(self.seated_summary)
-            .unwrap_or_default()
-    }
-
-    /// Snapshot the seated lane's summary before a hold or
-    /// completion removes it: the run serves the snapshot past the
-    /// handoff instead of the default. Each removal overwrites it
-    /// with its own lane.
-    pub(in crate::inventory) fn snapshot_seated_summary(&mut self) {
-        if let Some(lane) = self.semantic.as_ref() {
-            self.seated_summary = Some(lane.semantic_summary());
-        }
+        self.seat.summary().unwrap_or_default()
     }
 }

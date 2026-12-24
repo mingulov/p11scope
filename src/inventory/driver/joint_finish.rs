@@ -250,8 +250,7 @@ impl ClassicDriver<'_> {
     /// this matches their production route).
     #[cfg(test)]
     pub(in crate::inventory) fn step_begun_joint_finish(
-        lane: &mut Option<crate::inventory_semantics::AttestedSemanticLane>,
-        finish: &mut JointFinishDriver,
+        seat: &mut LaneSeat,
         coordinator: &mut InventoryCoordinator<OsProcessSource>,
         first_error: &mut Option<String>,
     ) -> JointStepOutcome {
@@ -259,16 +258,7 @@ impl ClassicDriver<'_> {
         let mut warn = WarnSink {
             display: &mut display,
         };
-        let mut seated_summary = None;
-        Self::step_begun_joint_finish_with_warn(
-            lane,
-            finish,
-            coordinator,
-            first_error,
-            &mut warn,
-            None,
-            &mut seated_summary,
-        )
+        Self::step_begun_joint_finish_with_warn(seat, coordinator, first_error, &mut warn, None)
     }
 
     /// Step a begun Joint finish once within the 10 ms /
@@ -278,58 +268,48 @@ impl ClassicDriver<'_> {
     /// bound); Published polls only the wound-down (a refusal skips
     /// the abandon per §6.4 and holds); Abandoned does nothing. A
     /// winding step threads its winding's disclosed flag to the exit
-    /// hold; a live-lane step passes `None`. A hold writes its
-    /// post-commit summary through `seated_summary` (winding steps
-    /// pass a scratch, since a retiring lane never serves).
+    /// hold; a live-lane step passes `None`.
     pub(in crate::inventory) fn step_begun_joint_finish_with_warn(
-        lane: &mut Option<crate::inventory_semantics::AttestedSemanticLane>,
-        finish: &mut JointFinishDriver,
+        seat: &mut LaneSeat,
         coordinator: &mut InventoryCoordinator<OsProcessSource>,
         first_error: &mut Option<String>,
         warn: &mut WarnSink<'_>,
         winding_disclosed: Option<&mut bool>,
-        seated_summary: &mut Option<crate::inventory_semantics::SemanticCaptureSummary>,
     ) -> JointStepOutcome {
         let mut budget = crate::inventory_semantics::JointWorkBudget {
             remaining_actions: 1024,
             deadline: crate::clock::now() + Duration::from_millis(10),
         };
-        match *finish {
+        match seat.finish() {
             JointFinishDriver::NotBegun | JointFinishDriver::Abandoned => JointStepOutcome::Stayed,
             JointFinishDriver::Polling => {
-                if lane
-                    .as_ref()
+                if seat
+                    .lane()
                     .is_some_and(|lane| lane.joint_finish_disposition_required())
                 {
-                    if let Some(owned) = lane.take() {
-                        let (error, summary) = Self::hold_joint_lane_for_exit(
-                            owned,
-                            coordinator,
-                            "joint finish disposition required",
-                            "joint finish abandoned for exit",
-                            warn,
-                            winding_disclosed,
-                        );
-                        *seated_summary = Some(summary);
-                        Self::keep_first_joint_error(first_error, coordinator, error);
-                    }
-                    *finish = JointFinishDriver::Abandoned;
+                    seat.hold_for_exit(
+                        LaneEnd::FinishFailed("joint finish disposition required"),
+                        coordinator,
+                        first_error,
+                        warn,
+                        winding_disclosed,
+                    );
                     return JointStepOutcome::Abandoned;
                 }
                 // A finished lane has nothing left to poll: the
                 // finish it began already published, so resume at
                 // the wound-down phase instead of spinning on a
                 // refusal the latch can never bound.
-                if lane.as_ref().is_some_and(|lane| lane.is_finished()) {
-                    *finish = JointFinishDriver::Published;
+                if seat.lane().is_some_and(|lane| lane.is_finished()) {
+                    seat.set_finish(JointFinishDriver::Published);
                     return JointStepOutcome::Stayed;
                 }
-                let Some(lane) = lane.as_mut() else {
+                let Some(lane) = seat.lane_mut() else {
                     return JointStepOutcome::Stayed;
                 };
                 match lane.poll_joint_finish(coordinator, &mut budget) {
                     Ok(crate::discovery::engine::inventory_coordinator::JointCommitProgress::Published(_)) => {
-                        *finish = JointFinishDriver::Published;
+                        seat.set_finish(JointFinishDriver::Published);
                         JointStepOutcome::Stayed
                     }
                     Ok(crate::discovery::engine::inventory_coordinator::JointCommitProgress::Pending)
@@ -337,7 +317,7 @@ impl ClassicDriver<'_> {
                 }
             }
             JointFinishDriver::Published => {
-                let wound = match lane.as_mut() {
+                let wound = match seat.lane_mut() {
                     Some(lane) => lane
                         .poll_wound_down(coordinator, &mut *crate::sink::bounded_stderr_writer()),
                     None => return JointStepOutcome::Stayed,
@@ -349,28 +329,19 @@ impl ClassicDriver<'_> {
                         // The gap carries the detach error text; the
                         // mapped refusal code is only the fallback
                         // when no detach ran, mirroring the legacy path.
-                        let cause = lane
-                            .as_mut()
+                        let cause = seat
+                            .lane_mut()
                             .and_then(|lane| lane.take_wound_down_error_text())
                             .unwrap_or_else(|| format!("wound-down refused: {refusal}"));
                         coordinator
                             .note_scope_gap("joint wound-down failed".to_string(), cause.clone());
-                        if let Some(owned) = lane.take() {
-                            // The first error is kept: a pre-set
-                            // disposition survives this later failure.
-                            // The hold always runs; only the error keeps.
-                            let (error, summary) = Self::hold_joint_lane_for_exit(
-                                owned,
-                                coordinator,
-                                &cause,
-                                "joint finish abandoned for exit",
-                                warn,
-                                winding_disclosed,
-                            );
-                            *seated_summary = Some(summary);
-                            Self::keep_first_joint_error(first_error, coordinator, error);
-                        }
-                        *finish = JointFinishDriver::Abandoned;
+                        seat.hold_for_exit(
+                            LaneEnd::FinishFailed(&cause),
+                            coordinator,
+                            first_error,
+                            warn,
+                            winding_disclosed,
+                        );
                         JointStepOutcome::Abandoned
                     }
                 }
@@ -381,9 +352,8 @@ impl ClassicDriver<'_> {
     /// Begin the live lane's Joint finish once; an abandoned begin
     /// holds the lane immediately.
     pub(in crate::inventory) fn begin_final_joint_finish(&mut self) {
-        self.snapshot_seated_summary();
-        let (coordinator, semantic) = (&mut *self.coordinator, &mut self.semantic);
-        let Some(lane) = semantic.as_mut() else {
+        self.seat.snapshot_summary();
+        let Some(lane) = self.seat.lane_mut() else {
             return;
         };
         #[cfg(test)]
@@ -393,23 +363,18 @@ impl ClassicDriver<'_> {
         let mut warn = WarnSink {
             display: &mut self.display,
         };
-        match Self::begin_lane_finish(lane, coordinator) {
+        match Self::begin_lane_finish(lane, &mut *self.coordinator) {
             JointFinishDriver::Abandoned => {
-                let lane = semantic.take().expect("joint lane");
-                let (error, summary) = Self::hold_joint_lane_for_exit(
-                    lane,
-                    coordinator,
-                    "joint finish disposition required",
-                    "joint finish abandoned for exit",
+                self.seat.hold_for_exit(
+                    LaneEnd::FinishFailed("joint finish disposition required"),
+                    &mut *self.coordinator,
+                    &mut self.joint_first_error,
                     &mut warn,
                     None,
                 );
-                self.seated_summary = Some(summary);
-                Self::keep_first_joint_error(&mut self.joint_first_error, coordinator, error);
-                self.joint_finish = JointFinishDriver::Abandoned;
             }
             begun => {
-                self.joint_finish = begun;
+                self.seat.set_finish(begun);
             }
         }
     }
@@ -422,36 +387,22 @@ impl ClassicDriver<'_> {
     /// passes its own cause, so the held gap never names a signal
     /// that never happened.
     pub(in crate::inventory) fn escalate_joint_finish(&mut self, cause: &str) {
-        if !self.semantic.as_ref().is_some_and(Self::is_joint_lane) {
+        if !self.seat.is_joint() {
             return;
         }
-        if matches!(self.joint_finish, JointFinishDriver::Abandoned) {
+        if matches!(self.seat.finish(), JointFinishDriver::Abandoned) {
             return;
         }
-        self.snapshot_seated_summary();
-        let Some(lane) = self.semantic.take() else {
-            return;
-        };
-        let latched = lane.joint_finish_disposition_required();
-        let finished = lane.is_finished();
         let mut warn = WarnSink {
             display: &mut self.display,
         };
-        let (error, summary) = Self::hold_joint_lane_for_exit(
-            lane,
+        self.seat.hold_for_exit(
+            LaneEnd::Escalated(cause),
             &mut *self.coordinator,
-            cause,
-            "joint finish abandoned for exit",
+            &mut self.joint_first_error,
             &mut warn,
             None,
         );
-        self.seated_summary = Some(summary);
-        Self::keep_first_joint_error(&mut self.joint_first_error, &mut *self.coordinator, error);
-        if finished || !latched {
-            self.coordinator
-                .note_scope_gap("joint finish held for exit".to_string(), cause.to_string());
-        }
-        self.joint_finish = JointFinishDriver::Abandoned;
     }
 
     /// Complete a wound-down final Joint lane: take the joined
@@ -463,8 +414,8 @@ impl ClassicDriver<'_> {
     /// poll re-verifies it. A handoff discloses the lane's stop
     /// counts once, before the release.
     pub(in crate::inventory) fn complete_final_joint_lane(&mut self) {
-        self.snapshot_seated_summary();
-        let Some(lane) = self.semantic.as_mut() else {
+        self.seat.snapshot_summary();
+        let Some(lane) = self.seat.lane_mut() else {
             return;
         };
         // Read the lifetime counts before the take hands the live
@@ -494,10 +445,10 @@ impl ClassicDriver<'_> {
             disclose_semantic_stop(&counts, &mut *self.coordinator, &mut warn);
             // No commit can latch past this handoff (the lane shell
             // releases next): name whatever latched before it.
-            if let Some(lane) = self.semantic.as_mut() {
+            if let Some(lane) = self.seat.lane_mut() {
                 name_latched_coverage_cause(lane, &mut warn);
             }
-            self.semantic = None;
+            self.seat.unseat();
         }
     }
 }

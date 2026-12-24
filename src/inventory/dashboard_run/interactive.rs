@@ -101,27 +101,21 @@ pub(in crate::inventory) fn run_dashboard(
         deadline,
         attach_backend,
         display: Some(display),
-        semantic,
+        seat: LaneSeat::new(semantic),
         seal_scope: engine_scope,
         scan_seal_pending: false,
         scan_seal_settle: ScanSealSettle::for_run(),
-        semantic_staged: false,
-        seated_summary: None,
         second_signal: Some(second_signal),
         lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
         completion_source: None,
         pending_install: None,
         installed_promotion: None,
         retiring: None,
-        joint_finish: JointFinishDriver::NotBegun,
         stop_requested: false,
         prearm_stop_probe: None,
         prearm_probe_stop: None,
         joint_first_error: None,
         suspended: false,
-        joint_commit_pending: false,
-        joint_tick_refusal: None,
-        joint_commit_retries: 0,
         #[cfg(test)]
         terminal_seq_calls: 0,
         #[cfg(test)]
@@ -196,7 +190,7 @@ pub(in crate::inventory) fn run_dashboard(
                     }
                     display.offer(display_view);
                 }
-                let subset = driver.semantic.as_ref().map(|lane| lane.subset());
+                let subset = driver.seat.lane().map(|lane| lane.subset());
                 retire_rendered_callers(
                     &mut *driver.coordinator,
                     subset,
@@ -277,7 +271,7 @@ pub(in crate::inventory) fn run_dashboard(
         .display
         .take()
         .expect("the dashboard driver keeps its display");
-    let semantic_lane = driver.semantic.take();
+    let semantic_lane = driver.seat.unseat();
     drop(driver);
     display.restore();
     let failure = display.take_failure();

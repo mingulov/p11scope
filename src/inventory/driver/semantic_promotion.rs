@@ -6,8 +6,8 @@ use super::*;
 
 impl ClassicDriver<'_> {
     pub(in crate::inventory) fn initialize_joint_lane(&mut self) {
-        let (coordinator, semantic) = (&mut *self.coordinator, &mut self.semantic);
-        let Some(lane) = semantic.as_mut() else {
+        let coordinator = &mut *self.coordinator;
+        let Some(lane) = self.seat.lane_mut() else {
             return;
         };
         if lane.has_joint_machine() {
@@ -27,8 +27,8 @@ impl ClassicDriver<'_> {
     /// post-retirement hook as a no-op safety net.
     pub(in crate::inventory) fn run_semantic_terminal_sequence(&mut self) {
         if !self
-            .semantic
-            .as_ref()
+            .seat
+            .lane()
             .is_some_and(|lane| lane.is_live() && !lane.is_finished())
         {
             return;
@@ -39,7 +39,7 @@ impl ClassicDriver<'_> {
         }
         // Publish any pass-staged quantum first: the terminal drain
         // must never backpressure behind it.
-        if self.semantic_staged
+        if self.seat.staged()
             && let Err(error) = self.commit(false)
         {
             self.coordinator.note_scope_gap(
@@ -59,29 +59,28 @@ impl ClassicDriver<'_> {
         // while H0 still runs instead of buffering through the wait.
         // Buffering would expire drained receipts (2s pending window)
         // inside a long quiescence wait (5s budget) before validation.
-        let (coordinator, semantic) = (&mut self.coordinator, &mut self.semantic);
-        let Some(lane) = semantic.as_mut() else {
+        let coordinator = &mut self.coordinator;
+        let Some(lane) = self.seat.lane_mut() else {
             return;
         };
         lane.run_semantic_drain_committing(coordinator, &pins, crate::clock::now);
         // H0 stops once. Finish publication must succeed before its stamp
         // clears and native retirement begins; failed commits remain gaps.
         if let Some(finish) = self
-            .semantic
-            .as_mut()
+            .seat
+            .lane_mut()
             .and_then(|lane| lane.finish_semantic_stop())
         {
             self.coordinator.stage_semantic_batch(finish);
-            self.semantic_staged = true;
             let lane = self
-                .semantic
-                .as_mut()
+                .seat
+                .lane_mut()
                 .expect("the live Finish lane remains owned");
             lane.note_semantic_staged();
             let publication = commit_semantic_finish(self.coordinator, lane);
+            let published = publication.is_ok();
             match publication {
                 Ok(_) => {
-                    self.semantic_staged = false;
                     lane.note_semantic_published();
                     if let Err(error) = lane.begin_owned_terminal_cleanup() {
                         self.coordinator.note_scope_gap(
@@ -95,12 +94,13 @@ impl ClassicDriver<'_> {
                     format!("{error:#}"),
                 ),
             }
+            self.seat.set_staged(!published);
         }
         // Poll the EVENTS ring-loss counter before reading the stop
         // counts, like the exit hold: loss during the terminal drain
         // discloses on the stop line instead of staying silent past
         // it.
-        if let Some(lane) = self.semantic.as_mut() {
+        if let Some(lane) = self.seat.lane_mut() {
             self.coordinator.poll_and_disclose_events_ring_loss(lane);
             self.coordinator.poll_and_disclose_length_stash_loss(lane);
         }
@@ -108,8 +108,8 @@ impl ClassicDriver<'_> {
         // same aggregate scan-refusal gap plus lifetime call-count
         // line the Joint finish driver emits.
         let counts = self
-            .semantic
-            .as_mut()
+            .seat
+            .lane_mut()
             .map(|lane| SemanticStopCounts::read(lane, &mut *self.coordinator));
         if let Some(counts) = counts {
             let mut warn = WarnSink {
@@ -119,7 +119,7 @@ impl ClassicDriver<'_> {
         }
         // The sequence's own commits above are its last latch point:
         // name whatever they latched, at most once per lane.
-        if let Some(lane) = self.semantic.as_mut() {
+        if let Some(lane) = self.seat.lane_mut() {
             let mut warn = WarnSink {
                 display: &mut self.display,
             };
@@ -206,7 +206,7 @@ impl ClassicDriver<'_> {
         if self.pending_install.is_none() {
             return;
         }
-        if self.semantic.is_some() {
+        if self.seat.is_taken() {
             return;
         }
         if self.retiring.is_some() && !self.poll_retiring_domain() {
@@ -223,7 +223,7 @@ impl ClassicDriver<'_> {
             .install_selected_lane(proof, lane, capacity)
         {
             Ok(live) => {
-                self.semantic = Some(live);
+                self.seat.install(live);
                 // D5: lane B initializes before its first service.
                 self.initialize_joint_lane();
                 if let Some(update) = self.lifecycle.note_installed() {

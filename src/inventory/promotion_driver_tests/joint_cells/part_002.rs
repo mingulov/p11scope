@@ -19,14 +19,14 @@
         }
         let mut lane = joint_lane(WindDownIo::completing(), false);
         lane.set_scripted_finish_begin_for_test(Some(Err(SemanticRefusal::ProviderStorage)));
-        driver.semantic = Some(lane);
+        driver.seat.install(lane);
         driver.on_stop_requested();
         assert_eq!(
-            driver.joint_finish,
+            driver.seat.finish(),
             JointFinishDriver::Abandoned,
             "U: the sink failure abandons"
         );
-        assert!(driver.semantic.is_none(), "U: the lane is held");
+        assert!(driver.seat.is_empty(), "U: the lane is held");
         assert_eq!(
             driver.joint_first_error.as_deref(),
             Some(expected_disp_first_error(state)),
@@ -75,7 +75,7 @@
                 .winding
                 .as_ref()
                 .expect("winding")
-                .finish,
+                .seat.finish(),
             JointFinishDriver::Polling,
             "the scripted begin reaches Polling"
         );
@@ -106,7 +106,7 @@
                 .winding
                 .as_ref()
                 .expect("winding")
-                .finish,
+                .seat.finish(),
             JointFinishDriver::Polling,
             "O-only: never abandoned"
         );
@@ -122,7 +122,7 @@
             let headless2 = super::headless_display();
             let mut driver2 = super::driver_with_display(&mut coordinator2, headless2.display);
             let _ = seat_state_lane(&mut driver2, state);
-            driver2.joint_finish = JointFinishDriver::Polling;
+            driver2.seat.set_finish(JointFinishDriver::Polling);
             install_promotion_for_wind_down(&mut driver2);
             driver2.wind_down_installed_promotion(PromotionEnd::Cancelled);
             assert_eq!(driver2.joint_begin_calls, 0, "the transfer never re-begins");
@@ -134,12 +134,12 @@
                     .winding
                     .as_ref()
                     .expect("winding")
-                    .finish,
+                    .seat.finish(),
                 JointFinishDriver::Polling,
                 "the in-flight state transfers into the winding"
             );
             assert_eq!(
-                driver2.joint_finish,
+                driver2.seat.finish(),
                 JointFinishDriver::NotBegun,
                 "the driver state resets for full ticks"
             );
@@ -173,7 +173,7 @@
                 .winding
                 .as_ref()
                 .expect("winding")
-                .finish,
+                .seat.finish(),
             JointFinishDriver::Polling,
             "the scripted begin reaches Polling"
         );
@@ -194,7 +194,7 @@
                 .winding
                 .as_ref()
                 .expect("winding")
-                .finish,
+                .seat.finish(),
             JointFinishDriver::Polling,
             "O-only: never abandoned"
         );
@@ -202,7 +202,7 @@
         assert_eq!(seat.drops.get(), 0, "O: the lane is kept");
         assert_b_untouched(&mut driver);
         assert!(
-            driver.semantic.is_none(),
+            driver.seat.is_empty(),
             "B installs nothing while A winds down (B)"
         );
     }
@@ -219,7 +219,7 @@
         } = scene;
         let mut driver = driver_with_display(&mut coordinator, display);
         let seat = seat_state_lane(&mut driver, state);
-        driver.joint_finish = JointFinishDriver::Polling;
+        driver.seat.set_finish(JointFinishDriver::Polling);
         install_promotion_active(&mut driver);
         plant_held_install(&mut driver);
         driver.on_stop_requested();
@@ -228,14 +228,14 @@
             "an in-flight finish never re-begins"
         );
         assert_eq!(
-            driver.joint_finish,
+            driver.seat.finish(),
             JointFinishDriver::Polling,
             "O: the in-flight finish stays polling"
         );
         assert!(
             driver
-                .semantic
-                .as_ref()
+                .seat
+                .lane()
                 .is_some_and(|lane| lane.domain() == seat.domain),
             "O: the lane is kept"
         );
@@ -264,7 +264,7 @@
         } = scene;
         let mut driver = driver_with_display(&mut coordinator, display);
         let seat = seat_state_lane(&mut driver, state);
-        driver.joint_finish = JointFinishDriver::Polling;
+        driver.seat.set_finish(JointFinishDriver::Polling);
         let (source, mint_polls, _) = CountingSource::scripted(None);
         driver.completion_source = Some(Box::new(source));
         driver.on_stop_requested();
@@ -273,17 +273,17 @@
             "an in-flight finish never re-begins"
         );
         assert_eq!(
-            driver.joint_finish,
+            driver.seat.finish(),
             JointFinishDriver::Polling,
             "the first stop keeps polling"
         );
         driver.on_stop_requested();
         assert_eq!(
-            driver.joint_finish,
+            driver.seat.finish(),
             JointFinishDriver::Abandoned,
             "the second stop takes the typed exit"
         );
-        assert!(driver.semantic.is_none(), "O: the lane is held");
+        assert!(driver.seat.is_empty(), "O: the lane is held");
         assert_eq!(seat.drops.get(), 0, "O: held means never dropped");
         assert_eq!(seat.polls.get(), 0, "T: the detach is never reaped");
         assert_eq!(mint_polls.load(Ordering::SeqCst), 0, "T: no mint");
@@ -334,11 +334,11 @@
         // The retire poll runs post-publish: finish the lane through the
         // real stop. J9/J11 keep their latch: Published never consults
         // it, which the absent abandon gap pins.
-        let mut lane = driver.semantic.take().expect("lane");
+        let mut lane = driver.seat.unseat().expect("lane");
         if !lane.is_finished() {
             let _ = lane.finish_semantic_stop();
         }
-        driver.retiring = Some(RetiringDomain::winding(lane, true));
+        driver.retiring = Some(RetiringDomain::winding(LaneSeat::new(Some(lane)), true));
         driver
             .retiring
             .as_mut()
@@ -346,7 +346,7 @@
             .winding
             .as_mut()
             .expect("winding")
-            .finish = JointFinishDriver::Published;
+            .seat.set_finish(JointFinishDriver::Published);
         set_winding_frame(&mut driver, false);
         let foreign = NativeDomainId::try_mint().expect("a foreign domain");
         assert_ne!(foreign, seat.domain, "the proof names another domain");
@@ -409,8 +409,8 @@
         let mut driver = driver_with_display(&mut coordinator, display);
         let seat = seat_state_lane(&mut driver, state);
         // The retire event applies post-publish with the frame drained.
-        let lane = driver.semantic.take().expect("lane");
-        driver.retiring = Some(RetiringDomain::winding(lane, true));
+        let lane = driver.seat.unseat().expect("lane");
+        driver.retiring = Some(RetiringDomain::winding(LaneSeat::new(Some(lane)), true));
         {
             let winding = driver
                 .retiring
@@ -419,7 +419,7 @@
                 .winding
                 .as_mut()
                 .expect("winding");
-            winding.finish = JointFinishDriver::Published;
+            winding.seat.set_finish(JointFinishDriver::Published);
         }
         set_winding_frame(&mut driver, false);
         let (source, mint_polls, _) =
@@ -457,7 +457,7 @@
         lane.set_test_joint_frame(false);
         let domain = lane.domain();
         quiesce_domain_for_retire(&mut *driver.coordinator, domain);
-        driver.retiring = Some(RetiringDomain::winding(lane, true));
+        driver.retiring = Some(RetiringDomain::winding(LaneSeat::new(Some(lane)), true));
         driver
             .retiring
             .as_mut()
@@ -465,7 +465,7 @@
             .winding
             .as_mut()
             .expect("winding")
-            .finish = JointFinishDriver::Published;
+            .seat.set_finish(JointFinishDriver::Published);
         let foreign = NativeDomainId::try_mint().expect("a foreign domain");
         let (source, mint_polls, _) =
             CountingSource::scripted(Some(SessionNativeCompletion::scripted(foreign)));
@@ -503,9 +503,9 @@
         via_flag: bool,
     ) -> (RetainedClassicRun<FacadeLane>, Option<anyhow::Error>) {
         if via_flag {
-            driver.joint_commit_pending = true;
+            driver.seat.set_commit_pending(true);
         } else {
-            driver.joint_finish = JointFinishDriver::Polling;
+            driver.seat.set_finish(JointFinishDriver::Polling);
         }
         let cause = if event == JointEvent::Deadline {
             ZeroPassCause::Deadline
@@ -562,7 +562,7 @@
         let drops = Rc::new(Cell::new(0));
         io.drop_spy = Some(Rc::clone(&drops));
         let polls = Rc::clone(&io.polls);
-        driver.semantic = Some(joint_lane(io, state == JointState::J12));
+        driver.seat.install(joint_lane(io, state == JointState::J12));
         let (run, error) = retain_publication(&mut driver, state, event, true);
         let cause = if event == JointEvent::Deadline {
             ZeroPassCause::Deadline
@@ -574,7 +574,7 @@
             Some(cause),
             "the run records the event cause"
         );
-        assert!(driver.semantic.is_some(), "O: the lane is kept");
+        assert!(driver.seat.is_taken(), "O: the lane is kept");
         assert_eq!(drops.get(), 0, "O: kept means never dropped");
         assert_eq!(driver.commit_calls, 0, "P: nothing attempted yet");
         if state == JointState::J13 {
@@ -592,11 +592,11 @@
             let (_, error, _) =
                 driver.consume_outcome(consumable(run, error), &clock, &mut |_, _| Ok(()));
             assert_eq!(
-                driver.joint_finish,
+                driver.seat.finish(),
                 JointFinishDriver::Abandoned,
                 "U: the refused commit takes the finite stop"
             );
-            assert!(driver.semantic.is_none(), "U: the lane is held");
+            assert!(driver.seat.is_empty(), "U: the lane is held");
             assert_eq!(drops.get(), 0, "O: held means never dropped");
             assert_eq!(polls.get(), 0, "U: the abandon never joins");
             let error = error.expect("U: the finite stop exits with an error");
@@ -630,11 +630,11 @@
         }
         assert!(error.is_none(), "J12 retains no error");
         // The pending commit publishes; the wound-down chain runs after.
-        driver.joint_commit_pending = false;
+        driver.seat.set_commit_pending(false);
         // The seal drains before the completion, as in production.
         driver
-            .semantic
-            .as_mut()
+            .seat
+            .lane_mut()
             .expect("lane")
             .set_test_joint_frame(false);
         // A stop clock during the drain: the recorded cause survives it.
@@ -652,7 +652,7 @@
         assert_eq!(driver.joint_begin_calls, 1, "N: the finish begins once");
         assert!(polls.get() >= 1, "N: the detach reaps: {}", polls.get());
         assert!(
-            driver.semantic.is_none(),
+            driver.seat.is_empty(),
             "N: the wound-down lane completes"
         );
         assert_eq!(drops.get(), 1, "O: released after the join");
@@ -685,7 +685,7 @@
         // without latching while the cancel waits.
         let mut lane = joint_lane(io, false);
         lane.set_scripted_finish_poll_for_test(Some(Ok(JointCommitProgress::Pending)));
-        driver.semantic = Some(lane);
+        driver.seat.install(lane);
         let (_, error) = retain_publication(&mut driver, state, event, false);
         install_promotion_for_wind_down(&mut driver);
         for _ in 0..8 {
@@ -699,10 +699,10 @@
             driver.retiring.is_none(),
             "no wind-down starts while suspended"
         );
-        assert!(driver.semantic.is_some(), "O: the lane is kept");
+        assert!(driver.seat.is_taken(), "O: the lane is kept");
         assert_eq!(drops.get(), 0, "O: kept means never dropped");
         assert_eq!(
-            driver.joint_finish,
+            driver.seat.finish(),
             JointFinishDriver::Polling,
             "no latch, no finite stop"
         );
@@ -738,14 +738,14 @@
         // without latching while B waits.
         let mut lane = joint_lane(io, false);
         lane.set_scripted_finish_poll_for_test(Some(Ok(JointCommitProgress::Pending)));
-        driver.semantic = Some(lane);
+        driver.seat.install(lane);
         let (_, error) = retain_publication(&mut driver, state, event, false);
         queue_request(driver.display.as_mut().expect("display"));
         for _ in 0..8 {
             driver.on_tick();
         }
         assert_b_untouched(&mut driver);
-        assert!(driver.semantic.is_some(), "O: the lane is kept");
+        assert!(driver.seat.is_taken(), "O: the lane is kept");
         assert_eq!(drops.get(), 0, "O: kept means never dropped");
         assert_eq!(driver.commit_calls, 0, "P: nothing commits");
         assert!(driver.joint_first_error.is_none(), "no error is invented");
@@ -778,11 +778,11 @@
         let domain = lane.domain();
         quiesce_domain_for_retire(&mut *driver.coordinator, domain);
         lane.set_test_joint_frame(false);
-        driver.semantic = Some(lane);
+        driver.seat.install(lane);
         let (_, _) = retain_publication(&mut driver, state, event, false);
         let foreign = NativeDomainId::try_mint().expect("mintable");
         let offered = SessionNativeCompletion::scripted(foreign);
-        let lane = driver.semantic.as_ref().expect("lane");
+        let lane = driver.seat.lane().expect("lane");
         match driver
         .coordinator
         .retire_joint_domain_with_lane(lane, offered)
@@ -796,7 +796,7 @@
         }
         outcome => panic!("a foreign completion refuses, got {outcome:?}"),
     }
-        assert!(driver.semantic.is_some(), "O: the lane is kept");
+        assert!(driver.seat.is_taken(), "O: the lane is kept");
         assert_eq!(drops.get(), 0, "O: kept means never dropped");
     }
 
@@ -817,14 +817,14 @@
         let mut io = WindDownIo::completing();
         let drops = Rc::new(Cell::new(0));
         io.drop_spy = Some(Rc::clone(&drops));
-        driver.semantic = Some(joint_lane(io, true));
+        driver.seat.install(joint_lane(io, true));
         let (run, error) = retain_publication(&mut driver, state, event, true);
         // The pending commit publishes; the capture error strikes the drain.
-        driver.joint_commit_pending = false;
+        driver.seat.set_commit_pending(false);
         // The seal drains before the completion, as in production.
         driver
-            .semantic
-            .as_mut()
+            .seat
+            .lane_mut()
             .expect("lane")
             .set_test_joint_frame(false);
         super::super::fail_next_classic_commit_for_test("the capture failure");
@@ -882,7 +882,7 @@
         }
         assert_eq!(driver.joint_begin_calls, 1, "O: the finish begins once");
         assert!(
-            driver.semantic.is_none(),
+            driver.seat.is_empty(),
             "O: the wound-down lane completes"
         );
         assert_eq!(drops.get(), 1, "O: released after the join");

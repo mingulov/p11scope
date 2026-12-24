@@ -131,17 +131,19 @@ enum Prep {
 /// prep flow; sleep the offset; drive the production finish to terminal.
 fn run_stop_offset(
     workload: &JointWorkload,
-    soft_manifest: &Path,
-    held_manifest: &Path,
+    [soft_manifest, held_manifest]: [&Path; 2],
     prep: Prep,
     offset_ms: u64,
     index: usize,
+    second_try: bool,
     case: &mut StopCaseRecord,
-) -> Result<StopOutcome> {
+) -> Result<Option<StopOutcome>> {
     use crate::inventory_promotion::lifecycle::NativeCompletionSource as _;
     let tag = format!("wp7-stop{index}");
-    let release = workload.path(&format!("release{index}"));
-    let go = workload.path(&format!("go{index}"));
+    // A second try keeps the case's name and takes files of its own.
+    let run = format!("{index}{}", if second_try { "-again" } else { "" });
+    let release = workload.path(&format!("release{run}"));
+    let go = workload.path(&format!("go{run}"));
     let _ = std::fs::remove_file(&release);
     let release_c = std::ffi::CString::new(release.to_str().context("release path")?)
         .context("release path holds NUL")?;
@@ -162,7 +164,7 @@ fn run_stop_offset(
         vec![soft_manifest.to_path_buf(), held_manifest.to_path_buf()],
     )?;
     let process_a = workload.spawn(
-        &format!("A{index}"),
+        &format!("A{run}"),
         &[
             "a",
             "--cell",
@@ -183,7 +185,7 @@ fn run_stop_offset(
         .context("soft-copy path")?
         .to_string();
     let process_b = workload.spawn(
-        &format!("B{index}"),
+        &format!("B{run}"),
         &[
             "b", "--cell", "B", "--module", &soft_path, "--go", &go_arg, "--iters", "2", "--hold",
         ],
@@ -322,6 +324,26 @@ fn run_stop_offset(
     // no latched seal) gets its own tag and cause.
     let held = caller_of(&coordinator, process_a.pid())?;
     let branch = joint_branch(&coordinator, lane.shed_calls_disclosed(), held, &join);
+    // Decided before the case records anything about this try.
+    if !second_try
+        && let Some(lost) = held_history_lost(
+            &branch,
+            lane.instance_hook_misses_for_test()
+                .map(|per_hook| per_hook.iter().map(|(_, misses)| misses).sum()),
+            coordinator
+                .registry()
+                .gaps()
+                .iter()
+                .map(|gap| (gap.subject.as_str(), gap.reason.as_str())),
+        )
+    {
+        eprintln!(
+            "JOINT_STOP {tag}: no key can start for the held call ({lost}), and neither \
+             process calls again: the cell's precondition is not met; one second try with \
+             fresh processes"
+        );
+        return Ok(None);
+    }
     case.link(&branch, join);
     if no_feed_reason(&branch).is_some() {
         case.note_no_feed(no_feed_probe(&lane, &coordinator, held));
@@ -552,7 +574,7 @@ fn run_stop_offset(
             gap.subject, gap.reason, gap.caller
         );
     }
-    Ok(StopOutcome {
+    Ok(Some(StopOutcome {
         offset_ms,
         begin,
         finish_polls,
@@ -574,7 +596,7 @@ fn run_stop_offset(
         reconcile_detail,
         abandon_gap,
         branch,
-    })
+    }))
 }
 
 /// WP-7 S3, curated as linked Joint stop coverage: stop the Joint finish
@@ -714,15 +736,21 @@ fn run_stop_case(
     index: usize,
     case: &mut StopCaseRecord,
 ) -> Result<()> {
-    let outcome = run_stop_offset(
-        workload,
-        soft_manifest,
-        held_manifest,
-        prep,
-        offset_ms,
-        index,
-        case,
-    )?;
+    let mut attempt = |second_try| {
+        run_stop_offset(
+            workload,
+            [soft_manifest, held_manifest],
+            prep,
+            offset_ms,
+            index,
+            second_try,
+            case,
+        )
+    };
+    let outcome = match attempt(false)? {
+        Some(outcome) => outcome,
+        None => attempt(true)?.context("a second try always decides")?,
+    };
     eprintln!("JOINT_STOP outcome: {outcome}");
     eprintln!(
         "P11SCOPE_CELL_BRANCH=offset{offset_ms}:{}:{}",

@@ -142,6 +142,32 @@ fn stop_join_runs_discovery_passes_on_its_schedule() {
 /// arriving after quantum `k` stops the join at `k` with the schedule's
 /// passes; an unlinked latch never steps.
 #[test]
+fn only_a_lost_held_history_earns_a_second_try() {
+    let subject = crate::inventory_present::JOINT_RETAINED_S1_SUBJECT;
+    let lost = |branch, misses, reason| {
+        held_history_lost(&branch, misses, std::iter::once((subject, reason)))
+    };
+    let thrown = "joint_pregrant_nonadmission_history_loss calls=1";
+    let shed = JointBranch::CallsShed;
+    assert!(lost(shed, Some(0), thrown).is_some());
+    assert!(lost(shed, None, "joint_pregrant_raw_loss_history_loss calls=2").is_some());
+    assert!(lost(shed, Some(1), "joint_birth_no_admission").is_some());
+    // Shed calls with no such record stay a failure, as does every other
+    // branch whatever was lost.
+    assert_eq!(lost(shed, Some(0), "joint_birth_no_admission"), None);
+    assert_eq!(lost(shed, None, "joint_birth_no_admission"), None);
+    for branch in [
+        JointBranch::Linked,
+        JointBranch::S1,
+        JointBranch::FellBack,
+        JointBranch::ReceiptStarved,
+        JointBranch::Unattributed,
+    ] {
+        assert_eq!(lost(branch, Some(3), thrown), None, "{branch:?}");
+    }
+}
+
+#[test]
 fn stop_join_steps_until_a_feed_or_the_bound() {
     fn run(feed_after: Option<u64>, linked: bool) -> (u64, u64) {
         let (mut quanta, mut passes) = (0u64, 0u64);

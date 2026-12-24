@@ -242,6 +242,30 @@ fn joint_branch_from(
     }
 }
 
+/// Why no key can ever start for the held call of this case, when a busy
+/// machine alone can bring that: the kernel skipped a hook (calls waiting
+/// for a scan are shed), or a call still open sat in a collection made
+/// before any admission grant, which the product throws away whole. Keys
+/// start only from a later call, and neither fixture process makes one.
+fn held_history_lost<'a>(
+    branch: &JointBranch,
+    hook_misses: Option<u64>,
+    mut gaps: impl Iterator<Item = (&'a str, &'a str)>,
+) -> Option<&'static str> {
+    if *branch != JointBranch::CallsShed {
+        return None;
+    }
+    if hook_misses.is_some_and(|misses| misses > 0) {
+        return Some("the kernel skipped hooks");
+    }
+    gaps.any(|(subject, reason)| {
+        subject == crate::inventory_present::JOINT_RETAINED_S1_SUBJECT
+            && reason.starts_with("joint_pregrant_")
+            && reason.contains("_history_loss calls=")
+    })
+    .then_some("an open call was thrown away before any admission grant")
+}
+
 /// Quanta the cell keeps servicing after q1, while the call is still
 /// held, before it judges a linked session that has no Joint feed yet.
 /// On a busy host the first quantum fills with ~1024 rows of system

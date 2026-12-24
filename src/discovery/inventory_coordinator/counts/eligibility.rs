@@ -238,6 +238,23 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 self.recovery.recoveries.insert(key, recovery);
                 continue;
             }
+            // After the stop no look follows that could settle whose these calls
+            // are. Name them on this visit: each step visits few rows, and the
+            // counting may end before the next one.
+            if self.stop.is_stopped()
+                && (exit_clean || classification_pending)
+                && held.is_some_and(|held| held.count > recovery.watermark)
+                && !self.generic_predecessor(key, &recovery)
+            {
+                self.cancel_retirement_candidate(
+                    key,
+                    &mut recovery,
+                    held,
+                    DiagnosticReason::SharedOwner,
+                );
+                self.recovery.recoveries.insert(key, recovery);
+                continue;
+            }
             if classification_pending {
                 self.diagnostic_recovery_wait(
                     key,

@@ -190,6 +190,66 @@ fn the_last_calls_stay_refused_when_the_provider_changed_after_a_second_proof() 
     }
 }
 
+/// Many processes ended, and one step is made after the counting ended. Every
+/// last call stands in a row or, when two providers share the file, in a gap.
+#[test]
+fn the_last_calls_of_many_processes_are_all_told_in_one_step() {
+    for (proven_again, shared) in [(false, true), (true, true), (true, false)] {
+        let mut scene = LiveOrder::new();
+        let pids: Vec<u32> = (7..37).collect();
+        for pid in &pids[1..] {
+            scene.native.scene.source.spawn(*pid, 500);
+            scene.native.answer(*pid, 500, u64::from(*pid) + 34);
+        }
+        let coordinator = &mut scene.native.scene.coordinator;
+        coordinator.begin_capture_coverage(CaptureScopeCoverage::System);
+        many_pass(&mut scene, &pids, false, None, 40);
+        scene.native.scene.attach_all(70, ScopeCustody::System);
+        many_pass(&mut scene, &pids, false, None, 40);
+        many_pass(&mut scene, &pids, true, None, 40);
+        many_pass(&mut scene, &pids, false, Some(2_100), 40);
+        let rows = calls_in_rows(&scene);
+        assert_eq!(rows, 2_100 * 30);
+        for pid in &pids {
+            scene.native.scene.source.kill(*pid);
+        }
+        let coordinator = &mut scene.native.scene.coordinator;
+        for recovery in coordinator.recovery.recoveries.values_mut() {
+            recovery.blocked = proven_again;
+            recovery.recovered = proven_again;
+        }
+        if shared {
+            let a = scene.a.clone();
+            let b = fx::provider(&scene.native.scene._dir, "b.so", "provider-b");
+            scene.pins = fx::pass_pins(&[(&a, "sha-a"), (&b, "sha-b")]);
+            scene.providers = Some(vec![a, b]);
+            let now = scene.native.stamps.tick();
+            let mut catalog = scene.catalog(now, now + 1);
+            catalog.processes.clear();
+            scene.native.scene.coordinator.apply_catalog(
+                catalog,
+                &mut crate::discovery::engine::inventory::UnavailableImageGuard,
+                &mut scene.native.cookies,
+                now + 1_000_000,
+                now,
+            );
+            scene.commit();
+        }
+        scene.native.scene.coordinator.stop();
+        scene.read(Vec::new(), many_counts(&pids, 2_400));
+        let coordinator = &mut scene.native.scene.coordinator;
+        while coordinator.place_last_counts(&mut scene.native.cookies) {}
+        scene.commit();
+        let at = scene.native.stamps.tick();
+        scene.native.scene.coordinator.end_capture_coverage(at);
+        scene.drain();
+        scene.commit();
+        let told = (calls_in_rows(&scene) - rows, calls_named_in_gaps(&scene));
+        let right = if shared { (0, 9_000) } else { (9_000, 0) };
+        assert_eq!(told, right, "proven again {proven_again}, shared {shared}");
+    }
+}
+
 /// Why the marks stay on the row of a living process: its later calls count
 /// only through the second proof. When the provider changes once more, they do
 /// not go to the one that was proven before.

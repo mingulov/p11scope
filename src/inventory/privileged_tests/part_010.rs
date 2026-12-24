@@ -461,7 +461,7 @@ fn r16_q1_shed_verdict_waits_unless_every_input_holds() {
 /// loss counters, the first failed quantum's audit (if any tick
 /// delivered one), and the coverage state. Green runs never call it.
 fn r16_q1_dump_stuck(
-    coordinator: &InventoryCoordinator<OsProcessSource>,
+    coordinator: &mut InventoryCoordinator<OsProcessSource>,
     lane: &crate::inventory_semantics::AttestedSemanticLane,
     pid_a: u32,
     pid_b: u32,
@@ -598,7 +598,7 @@ fn r16_q1_coverage_fault_gap_matches_only_the_disclosed_shape() {
 /// that could still mint.
 #[allow(clippy::too_many_arguments)]
 fn r16_q1_refuse_if_proven_stuck(
-    coordinator: &InventoryCoordinator<OsProcessSource>,
+    coordinator: &mut InventoryCoordinator<OsProcessSource>,
     lane: &crate::inventory_semantics::AttestedSemanticLane,
     pid_a: u32,
     pid_b: u32,

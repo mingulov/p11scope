@@ -214,7 +214,7 @@ mod joint_ledger_parse_tests {
         use crate::discovery::caller_registry::{CallerId, RegistryGap};
         let mut coordinator = system_joint_coordinator(&[])?;
         assert!(joint_edges_fingerprint(&coordinator).is_empty());
-        let bare = joint_gaps_fingerprint(&coordinator);
+        let bare = joint_gaps_fingerprint(&mut coordinator);
         assert_eq!(bare, vec!["suppressed=0".to_string()]);
         let caller = CallerId(7);
         for _ in 0..2 {
@@ -229,13 +229,13 @@ mod joint_ledger_parse_tests {
             });
         }
         coordinator.registry_mut().publish();
-        let gapped = joint_gaps_fingerprint(&coordinator);
+        let gapped = joint_gaps_fingerprint(&mut coordinator);
         assert_ne!(gapped, bare);
         // One published row with two repeats, plus the suppressed line.
         assert_eq!(gapped.len(), 2);
         assert!(gapped.iter().any(|row| row.contains("x2")));
         // An unchanged state fingerprints identically.
-        assert_eq!(joint_gaps_fingerprint(&coordinator), gapped);
+        assert_eq!(joint_gaps_fingerprint(&mut coordinator), gapped);
         assert!(joint_edges_fingerprint(&coordinator).is_empty());
         Ok(())
     }

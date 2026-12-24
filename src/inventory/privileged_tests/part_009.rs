@@ -253,6 +253,15 @@ fn count_disclosed_gaps(
         .fold(0u64, |total, repeats| total.saturating_add(repeats))
 }
 
+/// Writes the counts of aggregated sheds into their rows, as a stop does.
+/// After skipped kernel hooks calls are shed at any time, and no retained row
+/// is read before this.
+fn settle_rows(coordinator: &mut InventoryCoordinator<OsProcessSource>) {
+    if coordinator.registry_mut().stage_settled_aggregates() {
+        coordinator.registry_mut().publish();
+    }
+}
+
 /// Entries (not repeats) of caller-less gaps with one subject: the
 /// unrouted-shed disclosure beside the lane shed counter, and the
 /// capacity shed that has no counter.
@@ -566,9 +575,10 @@ mod joint_quiet_gate {
     /// inside the error (read it by downcast); quiet-twins failures
     /// are plain assertion errors.
     pub(super) fn assert(
-        coordinator: &InventoryCoordinator<OsProcessSource>,
+        coordinator: &mut InventoryCoordinator<OsProcessSource>,
         spec: &QuietGateSpec<'_>,
     ) -> Result<QuietGatePassed> {
+        super::settle_rows(coordinator);
         let observed = checked_callerless_gap_exemptions(
             coordinator,
             CALLERLESS_AMBIENT_GAP_SUBJECTS,
@@ -676,6 +686,7 @@ mod joint_quiet_gate {
             }
         }
         coordinator.registry_mut().publish();
+        super::settle_rows(coordinator);
         checked_callerless_gap_exemptions(
             coordinator,
             CALLERLESS_AMBIENT_GAP_SUBJECTS,
@@ -756,7 +767,8 @@ fn joint_edges_fingerprint(coordinator: &InventoryCoordinator<OsProcessSource>) 
 }
 
 /// Sorted fingerprint of every published gap row with its repeat count.
-fn joint_gaps_fingerprint(coordinator: &InventoryCoordinator<OsProcessSource>) -> Vec<String> {
+fn joint_gaps_fingerprint(coordinator: &mut InventoryCoordinator<OsProcessSource>) -> Vec<String> {
+    settle_rows(coordinator);
     let registry = coordinator.registry();
     let mut rows: Vec<String> = registry
         .settled_gaps_for_test()

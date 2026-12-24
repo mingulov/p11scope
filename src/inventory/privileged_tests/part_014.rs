@@ -913,7 +913,7 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
         stopped: Vec::new(),
         shed: shed_edges,
     };
-    let passed = joint_quiet_gate::assert(&coordinator, &spec)?;
+    let passed = joint_quiet_gate::assert(&mut coordinator, &spec)?;
     eprintln!(
         "JOINT_R16 r16b-q3 polls={q3_polls} revision={revision} feeds={} receipts={} \
          unknown_key={unknown_before}->{unknown_after} s_refusals={s_refusals} \

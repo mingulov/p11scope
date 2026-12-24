@@ -70,7 +70,7 @@ mod joint_quiet_gate_tests {
             stopped: Vec::new(),
             shed: Vec::new(),
         };
-        let passed = joint_quiet_gate::assert(&coordinator, &spec)?;
+        let passed = joint_quiet_gate::assert(&mut coordinator, &spec)?;
         assert_eq!(
             passed.exemptions,
             [(
@@ -150,7 +150,7 @@ mod joint_quiet_gate_tests {
             stopped: Vec::new(),
             shed: Vec::new(),
         };
-        let error = joint_quiet_gate::assert(&coordinator, &spec)
+        let error = joint_quiet_gate::assert(&mut coordinator, &spec)
             .expect_err("the pinned row fails the gate");
         assert!(
             error.downcast_ref::<QuietGateRefusal>().is_none(),
@@ -209,7 +209,7 @@ mod joint_quiet_gate_tests {
             stopped: Vec::new(),
             shed: Vec::new(),
         };
-        let passed = joint_quiet_gate::assert(&coordinator, &spec)?;
+        let passed = joint_quiet_gate::assert(&mut coordinator, &spec)?;
         assert_eq!(
             passed.exemptions,
             Vec::<(String, String)>::new(),
@@ -256,7 +256,7 @@ mod joint_quiet_gate_tests {
             stopped: Vec::new(),
             shed: Vec::new(),
         };
-        let error = joint_quiet_gate::assert(&coordinator, &spec)
+        let error = joint_quiet_gate::assert(&mut coordinator, &spec)
             .expect_err("a member refusal in the aggregate fails the q2 check");
         assert_eq!(
             error.downcast_ref::<QuietGateRefusal>(),
@@ -307,7 +307,7 @@ mod joint_quiet_gate_tests {
             stopped: Vec::new(),
             shed: Vec::new(),
         };
-        let error = joint_quiet_gate::assert(&coordinator, &spec)
+        let error = joint_quiet_gate::assert(&mut coordinator, &spec)
             .expect_err("a member refusal among ambient refusals fails the qb check");
         assert_eq!(
             error.downcast_ref::<QuietGateRefusal>(),
@@ -361,7 +361,7 @@ mod joint_quiet_gate_tests {
         coordinator.record_join_refusal_for_test(CallerId(99), AttributionLoss::ExecChanged);
         coordinator.record_join_refusal_for_test(caller, AttributionLoss::ExecChanged);
         coordinator.registry_mut().publish();
-        let passed = joint_quiet_gate::assert(&coordinator, &spec)?;
+        let passed = joint_quiet_gate::assert(&mut coordinator, &spec)?;
         assert_eq!(
             passed.exemptions,
             [(
@@ -422,7 +422,7 @@ mod joint_quiet_gate_tests {
         coordinator.record_join_refusal_for_test(first, AttributionLoss::ExecChanged);
         coordinator.record_join_refusal_for_test(second, AttributionLoss::GenerationChanged);
         coordinator.registry_mut().publish();
-        let error = joint_quiet_gate::assert(&coordinator, &spec)
+        let error = joint_quiet_gate::assert(&mut coordinator, &spec)
             .expect_err("an undeclared member refusal fails the q3 check");
         assert_eq!(
             error.downcast_ref::<QuietGateRefusal>(),
@@ -462,7 +462,7 @@ mod joint_quiet_gate_tests {
         };
         coordinator.record_join_refusal_for_test(caller, AttributionLoss::GenerationChanged);
         coordinator.registry_mut().publish();
-        let error = joint_quiet_gate::assert(&coordinator, &spec)
+        let error = joint_quiet_gate::assert(&mut coordinator, &spec)
             .expect_err("a member refusing with an undeclared loss fails the q3 check");
         assert_eq!(
             error.downcast_ref::<QuietGateRefusal>(),
@@ -527,7 +527,7 @@ mod joint_quiet_gate_tests {
             stopped: Vec::new(),
             shed: Vec::new(),
         };
-        let error = joint_quiet_gate::assert(&coordinator, &spec)
+        let error = joint_quiet_gate::assert(&mut coordinator, &spec)
             .expect_err("a refusal against the retired incarnation fails the gate");
         assert_eq!(
             error.downcast_ref::<QuietGateRefusal>(),
@@ -841,7 +841,7 @@ mod joint_quiet_gate_tests {
             stopped: Vec::new(),
             shed: Vec::new(),
         };
-        let error = joint_quiet_gate::assert(&coordinator, &spec)
+        let error = joint_quiet_gate::assert(&mut coordinator, &spec)
             .expect_err("a row without typed evidence fails fail-closed");
         assert_eq!(
             error.downcast_ref::<QuietGateRefusal>(),
@@ -888,7 +888,7 @@ mod joint_quiet_gate_tests {
             stopped: Vec::new(),
             shed: Vec::new(),
         };
-        let passed = joint_quiet_gate::assert(&coordinator, &spec)?;
+        let passed = joint_quiet_gate::assert(&mut coordinator, &spec)?;
         // An unexempted loss gap lands after the pass: the tail's
         // gate run fails at the quiet stage, and the tail's own
         // plant (unknown caller) is ambient too.

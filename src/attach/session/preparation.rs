@@ -527,7 +527,6 @@ impl Session {
                 object_decode: None,
                 #[cfg(feature = "h6-reexec-diagnostic")]
                 reexec_diagnostic: None,
-                last_counter_stage_check: None,
                 sealed_journal_linked: None,
                 counter_banks: counter
                     .map(|prepared| prepared.banks.with_detail_child_ring_bytes(ring_bytes)),

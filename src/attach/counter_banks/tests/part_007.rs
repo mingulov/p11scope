@@ -260,6 +260,7 @@ fn counter_bank_explicit_backend_is_fixed_before_loading() {
             link_staging: Arc::new(AtomicU64::new(0)),
             terminal: None,
             detail_child_ring_bytes: crate::run::resolve_detail_child_ring_bytes(None),
+            last_check: None,
             backend,
         };
         let foreign = if backend == AttachBackend::Singles {

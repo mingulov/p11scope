@@ -534,10 +534,6 @@ pub struct Session {
     object_decode: Option<ObjectDecodeTable>,
     #[cfg(feature = "h6-reexec-diagnostic")]
     reexec_diagnostic: Option<reexec_diagnostic::Diagnostic>,
-    /// Check name for the last counter staging call when it refused a bare
-    /// `Topology`, `None` otherwise. Lets an Engine counter start say which
-    /// check failed; refusal values are unchanged.
-    last_counter_stage_check: Option<&'static str>,
     /// Linkage of the attachment the attested start sealed: `None` until a
     /// successful native seal retains its derived linkage. The producers
     /// drain derives its linkage from this retained sealed fact, never from

@@ -133,7 +133,13 @@ impl Session {
     /// `Topology`, `None` otherwise. Lets an Engine counter start say which
     /// check failed; refusal values are unchanged.
     pub(crate) fn last_counter_stage_check(&self) -> Option<&'static str> {
-        self.last_counter_stage_check
+        self.counter_banks.as_ref()?.last_check
+    }
+
+    fn note_counter_stage_check(&mut self, check: Option<&'static str>) {
+        if let Some(banks) = &mut self.counter_banks {
+            banks.last_check = check;
+        }
     }
 
     pub(crate) fn stage_counter_banks(
@@ -143,7 +149,7 @@ impl Session {
         reservation: BankReservation,
         reserve: &SemanticResourceReserver,
     ) -> BankPublication {
-        self.last_counter_stage_check = None;
+        self.note_counter_stage_check(None);
         let Some(banks) = &self.counter_banks else {
             return BankPublication::Refused(BankRefusal::Shape(
                 BankShapeCause::StagedWithoutBanks,
@@ -175,7 +181,7 @@ impl Session {
         };
         let (publication, check) =
             directory.stage_with_detailed(&mut native, plan, reservation, reserve);
-        self.last_counter_stage_check = check;
+        self.note_counter_stage_check(check);
         publication
     }
 
@@ -190,7 +196,7 @@ impl Session {
         objects: &PinnedObjects,
         reserve: &SemanticResourceReserver,
     ) -> BankPublication {
-        self.last_counter_stage_check = None;
+        self.note_counter_stage_check(None);
         let Some(banks) = self.counter_banks.as_ref() else {
             return BankPublication::Refused(BankRefusal::Shape(
                 BankShapeCause::StagedWithoutBanks,
@@ -215,7 +221,7 @@ impl Session {
             let high_water = directory.allocated_high_water();
             if high_water != 0 && plan.adopt_counter_consumed(high_water as u32).is_err() {
                 drop(directory);
-                self.last_counter_stage_check = Some(COUNTER_CHECK_ADOPT);
+                self.note_counter_stage_check(Some(COUNTER_CHECK_ADOPT));
                 return BankPublication::Refused(BankRefusal::Topology);
             }
         }
@@ -299,7 +305,7 @@ impl Session {
                 // Only the zero-CPU arm yields Topology; Shape and Budget
                 // refusals already name themselves.
                 if reason == BankRefusal::Topology {
-                    self.last_counter_stage_check = Some(COUNTER_CHECK_SIZING_CPUS);
+                    self.note_counter_stage_check(Some(COUNTER_CHECK_SIZING_CPUS));
                 }
                 return BankPublication::Refused(reason);
             }

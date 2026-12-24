@@ -491,6 +491,7 @@ pub(crate) fn stage_toggle_banks(
         link_staging: Arc::new(AtomicU64::new(0)),
         terminal: None,
         detail_child_ring_bytes: crate::run::resolve_detail_child_ring_bytes(None),
+        last_check: None,
     };
     let mut io = GrowthIo::new(pool);
     io.target_store = Some(objects);

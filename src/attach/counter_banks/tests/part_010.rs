@@ -506,6 +506,7 @@ fn counter_detail_growth_during_window_inserts_only_fresh_extent() {
         link_staging: Arc::new(AtomicU64::new(0)),
         terminal: None,
         detail_child_ring_bytes: crate::run::resolve_detail_child_ring_bytes(None),
+        last_check: None,
     };
     let mut history = toggle_object_plan(object, 513);
     let mut io = GrowthIo::new(&pool);

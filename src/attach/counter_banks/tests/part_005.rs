@@ -40,6 +40,7 @@ fn staging_precharges_before_native_mutation_and_links_return_first() {
         link_staging: Arc::new(AtomicU64::new(0)),
         terminal: None,
         detail_child_ring_bytes: crate::run::resolve_detail_child_ring_bytes(None),
+        last_check: None,
     };
     let targets = plan(2).slots;
     assert!(!banks.permits_link_stage(&targets));
@@ -529,6 +530,7 @@ fn reader_banks(pool: &SemanticResourcePool) -> CounterBanks {
         link_staging: Arc::new(AtomicU64::new(0)),
         terminal: None,
         detail_child_ring_bytes: crate::run::resolve_detail_child_ring_bytes(None),
+        last_check: None,
     }
 }
 
@@ -656,6 +658,7 @@ fn growth_owned_history_with_backend(
             link_staging: Arc::new(AtomicU64::new(0)),
             terminal: None,
             detail_child_ring_bytes: crate::run::resolve_detail_child_ring_bytes(None),
+            last_check: None,
         },
         pool,
         digest,

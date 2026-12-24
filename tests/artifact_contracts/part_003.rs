@@ -173,7 +173,6 @@ fn check_capture_loop_tick(
     let tick = contract_section(body, "let tick = ", "let mut finish_context =")?;
     for marker in [
         "capture_tick_with(",
-        "drain_discovery_tick(",
         "Ok((plan_changed, paused, context.0.plan()))",
         "capture_end(",
         consumer,

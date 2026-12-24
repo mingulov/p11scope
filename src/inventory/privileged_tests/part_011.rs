@@ -431,16 +431,18 @@ fn privileged_joint_first_birth_q2_and_stop_lp64() -> Result<()> {
         );
     }
     settle_rows(&mut coordinator);
-    // Skipped kernel hooks cost the calls that then still waited for a scan:
-    // they are shed, by design, and the exact statements below need every call
-    // routed. After a skip the cell states the bounds and the disclosure only.
+    // Skipped kernel hooks can cost the calls that then still waited for a
+    // scan: they are shed, by design, and the exact statements below need
+    // every call routed. Only when calls were shed after a skip does the cell
+    // state the bounds and the disclosure alone.
     let skipped: u64 = lane
         .instance_hook_misses_for_test()
         .into_iter()
         .flatten()
         .map(|(_, misses)| misses)
         .sum();
-    if skipped > 0 {
+    let shed = lane.shed_calls_disclosed();
+    if skipped > 0 && shed > 0 {
         for (pid, module, by_fn, completions) in [
             (process_a.pid(), "live-joint-held.so", &a_by_fn, 1),
             (process_b.pid(), "soft-copy.so", &b_by_fn, 4),
@@ -461,14 +463,12 @@ fn privileged_joint_first_birth_q2_and_stop_lp64() -> Result<()> {
                 "r16-q2: {module} invents no operation: {started}/{completed}"
             );
         }
-        let shed = lane.shed_calls_disclosed();
         ensure!(
-            shed == 0
-                || coordinator
-                    .registry()
-                    .settled_gaps_for_test()
-                    .iter()
-                    .any(|gap| gap.subject.starts_with("semantic calls unrouted")),
+            coordinator
+                .registry()
+                .settled_gaps_for_test()
+                .iter()
+                .any(|gap| gap.subject.starts_with("semantic calls unrouted")),
             "r16-q2: the {shed} shed calls are named"
         );
         let mut driver = joint_finish_driver(&mut coordinator, lane);

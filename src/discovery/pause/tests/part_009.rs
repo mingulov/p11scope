@@ -413,8 +413,12 @@
         }
     }
 
+    fn wrapper_work_path(cell: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("pause-wrap-{cell}-{}", std::process::id()))
+    }
+
     fn wrapper_work_dir(cell: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("pause-wrap-{cell}-{}", std::process::id()));
+        let dir = wrapper_work_path(cell);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("cell dir");
         dir

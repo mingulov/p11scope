@@ -16,47 +16,132 @@ int main(void) {
 }
 "#;
 
-    /// A child that loads the provider `PROVIDER` after two seconds, calls its
-    /// C_GetInfo a hundred times, 50 ms apart, and exits 0.
+    /// A child that loads the provider `PROVIDER` after two seconds and calls
+    /// its C_GetInfo every 50 ms, a hundred times more after the function
+    /// carries a hook, which it sees in its own code. So a slow machine makes
+    /// it call longer, not run past the hook. It writes one line for each
+    /// call: the function's place in the provider file, and the times just
+    /// before and just after the call.
     const LATE_PROVIDER: &str = r#"
 #include <dlfcn.h>
 #include <stdio.h>
+#include <string.h>
 #include <time.h>
 #include <unistd.h>
-static void say(const char *what) {
+static unsigned long long now(void) {
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
-    fprintf(stderr, "LATE_PROVIDER %s at %ld.%03ld\n", what, (long)now.tv_sec,
-            now.tv_nsec / 1000000);
+    return now.tv_sec * 1000000000ULL + now.tv_nsec;
+}
+static unsigned long file_offset(void *function) {
+    unsigned long at = (unsigned long)function, start, end, offset, found = 0;
+    char line[4352];
+    FILE *maps = fopen("/proc/self/maps", "r");
+    while (maps && fgets(line, sizeof line, maps))
+        if (sscanf(line, "%lx-%lx %*s %lx", &start, &end, &offset) == 3 && start <= at && at < end)
+            found = at - start + offset;
+    if (maps) fclose(maps);
+    return found;
 }
 int main(void) {
-    say("started");
+    FILE *ledger = fopen(LEDGER, "w");
+    if (!ledger) return 2;
     sleep(2);
-    say("loading");
     void *lib = dlopen(PROVIDER, RTLD_NOW);
     if (!lib) return 3;
-    say("loaded");
     unsigned long (*get)(void ***) = dlsym(lib, "C_GetFunctionList");
     void **table;
-    if (!get || get(&table)) return 4;
+    if (!get) return 4;
+    unsigned long at = file_offset(get);
+    unsigned long long before = now();
+    if (get(&table)) return 4;
+    fprintf(ledger, "%lu %llu %llu\n", at, before, now());
     char info[256];
-    for (int i = 0; i < 100; i++) {
-        ((unsigned long (*)(void *))table[3])(info);
+    unsigned char *code = table[3], unhooked[8];
+    at = file_offset(code);
+    memcpy(unhooked, code, sizeof unhooked);
+    int hooked = 0;
+    for (int calls = 0, more = 0; more < 100; calls++) {
+        if (calls == 900) return 5;
+        hooked |= code[0] == 0xcc || memcmp(unhooked, code, sizeof unhooked) != 0;
+        more += hooked;
+        before = now();
+        ((unsigned long (*)(void *))code)(info);
+        fprintf(ledger, "%lu %llu %llu\n", at, before, now());
         usleep(50000);
     }
-    say("made 100 calls");
-    return 0;
+    return fclose(ledger) ? 2 : 0;
 }
 "#;
+
+    /// Judges the report of a [`LATE_PROVIDER`] run by the child's own list of
+    /// calls. A user can expect that every call that began after its function
+    /// was hooked is shown, that no other call is, and that the calls before
+    /// it lie in a time the report names as not observed, so that shown and
+    /// missed calls together are all calls.
+    fn assert_calls_after_the_hook_are_shown(cell: &str, document: &serde_json::Value) {
+        let ledger = std::fs::read_to_string(wrapper_work_path(cell).join("ledger")).unwrap();
+        let made: Vec<[u64; 3]> = ledger
+            .lines()
+            .map(|line| {
+                let fields: Vec<_> = line.split(' ').map(|field| field.parse().unwrap()).collect();
+                fields.try_into().expect("place, before, after")
+            })
+            .collect();
+        let modules = document["evidence"]["discovery"].as_array().expect("modules");
+        let module = modules
+            .iter()
+            .find(|module| module["path"].as_str().is_some_and(|path| path.contains("libsofthsm2")))
+            .expect("the provider's row");
+        let points = module["first_attach_points"].as_array().expect("the hooks' times");
+        let windows = module["unobserved_windows"].as_array().expect("the unobserved times");
+        let named = |at: u64| {
+            windows.iter().any(|window| {
+                window["start_ns"].as_u64().unwrap() <= at && at <= window["end_ns"].as_u64().unwrap()
+            })
+        };
+        let (mut after, mut across, mut missed) = (0, 0, 0);
+        for &[place, before, returned] in &made {
+            let point = points.iter().find(|point| point["file_offset"].as_u64() == Some(place));
+            let attached = point.map(|point| point["attached_ns"].as_u64().unwrap());
+            let began = point.and_then(|point| point["began_ns"].as_u64());
+            if attached.is_some_and(|attached| before > attached) {
+                after += 1;
+            } else if attached.is_some() && began.is_none_or(|began| returned > began) {
+                // The hook came during this call or right before it.
+                across += 1;
+            } else {
+                assert!(named(before), "{cell}: a call at {before} is neither shown nor named: {windows:?}");
+                missed += 1;
+            }
+        }
+        let shown = wrapper_total_calls(document);
+        eprintln!(
+            "{cell}: {} calls made, {shown} shown, {missed} before the hook, {across} while it came",
+            made.len()
+        );
+        assert!(after >= 99, "{cell}: the child called on after the hook: {after}");
+        assert!(
+            (after..=after + across).contains(&shown),
+            "{cell}: {shown} shown of {after} calls after the hook and {across} while it came"
+        );
+    }
 
     fn build_child(dir: &std::path::Path, source: &str) -> std::path::PathBuf {
         let file = dir.join("child.c");
         let program = dir.join("child");
         std::fs::write(&file, source).unwrap();
+        // Under sudo the child runs as the invoking user, who cannot create a
+        // file in this folder.
+        let ledger = dir.join("ledger");
+        std::fs::write(&ledger, "").unwrap();
+        std::fs::set_permissions(&ledger, std::os::unix::fs::PermissionsExt::from_mode(0o666))
+            .unwrap();
         let built = std::process::Command::new("cc")
             .args(["-O1", "-o"])
             .arg(&program)
             .arg(format!("-DPROVIDER=\"{}\"", wrapper_softhsm_lib()))
+            .arg(format!("-DLEDGER=\"{}\"", ledger.display()))
             .arg(&file)
             .arg("-ldl")
             .status()
@@ -325,9 +410,7 @@ int main(void) {
         assert!(!cell::race::loses_key(), "the armed key was deleted");
         assert_eq!(outcome.evidence.pause, "partial");
         assert_eq!(outcome.evidence.pause_partial, 1);
-        let calls = wrapper_total_calls(&document);
-        assert!((1..=101).contains(&calls), "{calls} calls shown of 101");
-        eprintln!("LOST_KEY calls shown: {calls} of 101");
+        assert_calls_after_the_hook_are_shown("lost-key", &document);
     }
 
     /// The first pause cycle runs out before its record is handled. The pause
@@ -342,9 +425,7 @@ int main(void) {
         assert!(!cell::race::is_held(), "the first cycle ran out");
         assert_eq!(outcome.evidence.pause, "partial");
         assert_eq!(outcome.evidence.pause_partial, 1);
-        let calls = wrapper_total_calls(&document);
-        assert!((1..=101).contains(&calls), "{calls} calls shown of 101");
-        eprintln!("LATE_CYCLE calls shown: {calls} of 101");
+        assert_calls_after_the_hook_are_shown("late-cycle", &document);
     }
 
     /// The first cycle runs out, and the child loads its provider after the
@@ -361,7 +442,5 @@ int main(void) {
             "the hook came back late"
         );
         assert_eq!(outcome.evidence.pause, "partial");
-        let calls = wrapper_total_calls(&document);
-        assert!((1..=101).contains(&calls), "{calls} calls shown of 101");
-        eprintln!("LATE_HOOK calls shown: {calls} of 101");
+        assert_calls_after_the_hook_are_shown("late-hook", &document);
     }

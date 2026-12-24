@@ -1,15 +1,56 @@
 /// A program that holds one provider from its start, which gets its loader
 /// hooked, loads a second one when told to, asks that one for its functions
-/// when told again and calls one of them when told a third time.
+/// when told again and calls one of them when told a third time, and both
+/// once more when told. It lists every call it makes: the function's place in
+/// the provider file and the times just before and just after the call.
 const LATE_LOADER_C: &str = r#"
 #include <dlfcn.h>
 #include <stdio.h>
+#include <time.h>
 #include <unistd.h>
 typedef unsigned long (*get_list)(void **);
 typedef unsigned long (*call)(void *);
 static void wait_for(const char *path) { while (access(path, F_OK)) usleep(2000); }
+static unsigned long long now(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return now.tv_sec * 1000000000ULL + now.tv_nsec;
+}
+static unsigned long file_offset(void *function) {
+    unsigned long at = (unsigned long)function, start, end, offset, found = 0;
+    char line[4352];
+    FILE *maps = fopen("/proc/self/maps", "r");
+    while (maps && fgets(line, sizeof line, maps))
+        if (sscanf(line, "%lx-%lx %*s %lx", &start, &end, &offset) == 3 && start <= at && at < end)
+            found = at - start + offset;
+    if (maps) fclose(maps);
+    return found;
+}
+static void made(void *function, unsigned long long before) {
+    unsigned long long after = now();
+    printf("MADE %lu %llu %llu\n", file_offset(function), before, after);
+}
+static void *list;
+static int ask(get_list get) {
+    for (int i = 0; i < 5; i++) {
+        unsigned long long before = now();
+        if (get(&list)) return 1;
+        made((void *)get, before);
+    }
+    return 0;
+}
+/* C_Initialize, the first function behind the table's version. */
+static int use(void) {
+    call function = *(call *)((char *)list + sizeof(void *));
+    for (int i = 0; i < 5; i++) {
+        unsigned long long before = now();
+        if (function(0)) return 1;
+        made((void *)function, before);
+    }
+    return 0;
+}
 int main(int argc, char **argv) {
-    if (argc != 6 || !dlopen(argv[4], RTLD_NOW)) return 2;
+    if (argc != 8 || !dlopen(argv[4], RTLD_NOW)) return 2;
     puts("READY"); fflush(stdout);
     wait_for(argv[2]);
     void *handle = dlopen(argv[1], RTLD_NOW);
@@ -17,14 +58,17 @@ int main(int argc, char **argv) {
     if (!get) return 3;
     puts("LOADED"); fflush(stdout);
     wait_for(argv[3]);
-    void *list = 0;
-    for (int i = 0; i < 5; i++) if (get(&list)) return 4;
+    if (ask(get)) return 4;
     puts("CALLED"); fflush(stdout);
     wait_for(argv[5]);
-    /* C_Initialize, the first function behind the table's version. */
-    call function = *(call *)((char *)list + sizeof(void *));
-    for (int i = 0; i < 5; i++) if (function(0)) return 5;
+    if (use()) return 5;
     puts("USED"); fflush(stdout);
+    wait_for(argv[6]);
+    if (ask(get)) return 4;
+    puts("ASKED-AGAIN"); fflush(stdout);
+    wait_for(argv[7]);
+    if (use()) return 5;
+    puts("USED-AGAIN"); fflush(stdout);
     pause();
     return 0;
 }
@@ -58,6 +102,8 @@ struct LateLoader {
     load: PathBuf,
     call: PathBuf,
     use_table: PathBuf,
+    call_again: PathBuf,
+    use_again: PathBuf,
 }
 
 impl LateLoader {
@@ -68,7 +114,8 @@ impl LateLoader {
         std::fs::write(&source, LATE_LOADER_C).unwrap();
         let program = dir.join("late-loader");
         compile(&program, &["-O1"], &source);
-        let [load, call, use_table] = ["load", "call", "use"].map(|name| dir.join(name));
+        let [load, call, use_table, call_again, use_again] =
+            ["load", "call", "use", "call-again", "use-again"].map(|name| dir.join(name));
         let log = dir.join("late-loader.log");
         let child = LiveChild {
             role: "late",
@@ -78,6 +125,8 @@ impl LateLoader {
                 .arg(&call)
                 .arg(&fixtures.early)
                 .arg(&use_table)
+                .arg(&call_again)
+                .arg(&use_again)
                 .stdin(Stdio::null())
                 .stdout(std::fs::File::create(&log).unwrap())
                 .die_with_parent()
@@ -86,7 +135,14 @@ impl LateLoader {
             log,
         };
         wait_for_line(&child, "READY", what);
-        Self { child, load, call, use_table }
+        Self {
+            child,
+            load,
+            call,
+            use_table,
+            call_again,
+            use_again,
+        }
     }
 
     /// The view of the process, once its loader is hooked.
@@ -115,6 +171,30 @@ impl LateLoader {
     fn use_table(&self, what: &str) {
         std::fs::write(&self.use_table, b"").unwrap();
         wait_for_line(&self.child, "USED", what);
+    }
+
+    fn call_again(&self, what: &str) {
+        std::fs::write(&self.call_again, b"").unwrap();
+        wait_for_line(&self.child, "ASKED-AGAIN", what);
+    }
+
+    fn use_again(&self, what: &str) {
+        std::fs::write(&self.use_again, b"").unwrap();
+        wait_for_line(&self.child, "USED-AGAIN", what);
+    }
+
+    /// The program's own list of its calls: place in the provider file, time
+    /// before and time after.
+    fn made(&self) -> Vec<[u64; 3]> {
+        self.child
+            .log_text()
+            .lines()
+            .filter_map(|line| line.strip_prefix("MADE "))
+            .map(|line| {
+                let fields: Vec<_> = line.split(' ').map(|field| field.parse().unwrap()).collect();
+                fields.try_into().expect("place, before, after")
+            })
+            .collect()
     }
 
     fn end(mut self) {
@@ -171,10 +251,90 @@ fn late_hooks(engine: &Engine, session: &crate::attach::Session) -> (usize, usiz
     (planned.len(), attached)
 }
 
+/// Judges the published report by the program's own list of `made` calls to
+/// `provider`, made in rounds that no hook attach overlaps. A user can expect
+/// that every call made after its function was hooked is counted, that no
+/// other call is, and that every other call began in a time the report names as
+/// not observed. Returns the calls counted and the calls so named.
+fn assert_every_call_is_counted_or_named(
+    what: &str,
+    report: &serde_json::Value,
+    provider: &Path,
+    made: &[[u64; 3]],
+) -> (u64, u64) {
+    use std::os::unix::fs::MetadataExt as _;
+    let ino = std::fs::metadata(provider).unwrap().ino();
+    let module = report["evidence"]["discovery"]
+        .as_array()
+        .expect("modules")
+        .iter()
+        .find(|module| module["ino"].as_u64() == Some(ino))
+        .expect("the provider's row");
+    let windows = module["unobserved_windows"].as_array().map_or(&[][..], |w| w);
+    let points = module["first_attach_points"].as_array().expect("the hooks' times");
+    let named = |at: u64| {
+        windows.iter().any(|window| {
+            window["start_ns"].as_u64().unwrap() <= at && at <= window["end_ns"].as_u64().unwrap()
+        })
+    };
+    let (mut counted_total, mut named_total) = (0, 0);
+    for place in made.iter().map(|call| call[0]).collect::<BTreeSet<_>>() {
+        let point = points
+            .iter()
+            .find(|point| point["file_offset"].as_u64() == Some(place))
+            .unwrap_or_else(|| panic!("{what}: no hook time for the function at {place}"));
+        let began = point["began_ns"].as_u64().expect("began_ns");
+        let attached = point["attached_ns"].as_u64().expect("attached_ns");
+        let mut after = 0;
+        for &[_, before, returned] in made.iter().filter(|call| call[0] == place) {
+            if before > attached {
+                after += 1;
+                continue;
+            }
+            assert!(
+                returned < began,
+                "{what}: a call at {before} overlaps the hook ({began}..{attached})"
+            );
+            assert!(
+                named(before),
+                "{what}: a call at {before} is neither counted nor named: {windows:?}"
+            );
+            named_total += 1;
+        }
+        let counted: u64 = report["functions"]
+            .as_array()
+            .expect("functions")
+            .iter()
+            .filter(|row| {
+                row["module"]["ino"].as_u64() == Some(ino)
+                    && row["target"]["file_offset"].as_u64() == Some(place)
+            })
+            .map(|row| row["calls"].as_u64().expect("call count"))
+            .sum();
+        assert_eq!(
+            counted, after,
+            "{what}: calls counted of those made after the hook at {place}"
+        );
+        counted_total += counted;
+    }
+    (counted_total, named_total)
+}
+
+/// Whether the hook of the second provider's `C_Initialize` is attached.
+fn late_initialize_hooked(engine: &Engine, session: &crate::attach::Session) -> bool {
+    engine.plan().slots.iter().any(|slot| {
+        slot.object_path.ends_with("late.so")
+            && slot.names.iter().any(|name| name == "C_Initialize")
+            && session.has_slot_link(slot.index)
+    })
+}
+
 /// Hooks skipped while additions are closed are attached by a later tick
 /// (KI-54). The kernel's own load record of a real process is applied with
 /// additions closed, as during a pause cleanup. The process loads nothing
-/// after that, so only the owed request can bring the hooks back.
+/// after that, so only the owed request can bring the hooks back. The program
+/// calls while they are held back and again after they came, and the report
+/// must count each call or name its time.
 #[test]
 #[ignore = "privileged: live BPF system capture; run as root with --ignored --test-threads=1 under the privileged lane"]
 fn busy_host_load_during_closed_additions_is_hooked_later() {
@@ -220,6 +380,9 @@ fn busy_host_load_during_closed_additions_is_hooked_later() {
     }
     let owed = engine.attach_debt.closed_skip_debt[&view].clone();
     println!("{WHAT}: owed after {rounds} rounds: {owed:?}");
+    assert_eq!(late_hooks(&engine, &session).1, 0, "{WHAT}: held back");
+    program.call(WHAT);
+    program.use_table(WHAT);
 
     let deadline = Instant::now() + SETTLE_DEADLINE;
     while engine.attach_debt.closed_skip_debt.contains_key(&view) {
@@ -234,9 +397,13 @@ fn busy_host_load_during_closed_additions_is_hooked_later() {
     assert_module_joined(&engine, program.child.pid(), &fixtures.late, WHAT);
     let (planned, attached) = late_hooks(&engine, &session);
     assert_eq!(planned, attached, "{WHAT}: planned hooks are attached");
-    program.call(WHAT);
-    let calls = late_calls(&engine, &mut session, program.child.pid());
-    assert_eq!(calls, 5, "{WHAT}: every call after the hooks came is counted");
+    program.call_again(WHAT);
+    while !(late_initialize_hooked(&engine, &session) && engine.refresh_queue.is_empty()) {
+        assert!(Instant::now() < deadline, "{WHAT}: the table was never hooked");
+        live_tick(&mut engine, &mut session, WHAT);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    program.use_again(WHAT);
     engine.settle_frame_deferrals_at_capture_end();
     assert!(
         !engine
@@ -246,6 +413,23 @@ fn busy_host_load_during_closed_additions_is_hooked_later() {
             .iter()
             .any(|skip| skip.subject == super::UNPAID_SKIP_SUBJECT),
         "{WHAT}: the work was done, so nothing is reported missing"
+    );
+    let made = program.made();
+    assert_eq!(made.len(), 20, "{WHAT}: the program's own list");
+    let report = crate::run::publish_profile_report_for_test(
+        &mut engine,
+        &mut session,
+        &Scope::System,
+        &fixtures.dir.path().join("report.json"),
+    )
+    .unwrap_or_else(|error| panic!("{WHAT}: no report: {error:#}"));
+    let (counted, named) =
+        assert_every_call_is_counted_or_named(WHAT, &report, &fixtures.late, &made);
+    println!("{WHAT}: {counted} counted and {named} named of {} calls", made.len());
+    assert_eq!(
+        (counted, named),
+        (10, 10),
+        "{WHAT}: the calls after the hooks are counted, the earlier ones named"
     );
     program.end();
 }

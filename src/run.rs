@@ -82,6 +82,8 @@ mod account_tick;
 
 use self::capture_common::*;
 use self::capture_profile::*;
+#[cfg(test)]
+pub(crate) use self::capture_profile::publish_profile_report_for_test;
 use self::capture_trace::*;
 pub(crate) use self::child::*;
 pub(crate) use self::child_exec::*;

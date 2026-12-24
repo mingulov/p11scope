@@ -4,9 +4,13 @@
 
 use super::*;
 mod quiesce;
+#[cfg(test)]
+mod report_for_test;
 mod terminal;
 mod terminal_caller;
 use quiesce::quiesce_profile;
+#[cfg(test)]
+pub(crate) use report_for_test::publish_profile_report_for_test;
 use terminal::run_terminal;
 
 #[allow(clippy::too_many_arguments)]

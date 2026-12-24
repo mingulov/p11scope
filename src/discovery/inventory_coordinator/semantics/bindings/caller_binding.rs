@@ -15,13 +15,29 @@ pub(crate) struct SemanticCallerBinding {
     pub(in crate::discovery::engine::inventory_coordinator::semantics) domain: NativeDomainId,
     pub(in crate::discovery::engine::inventory_coordinator::semantics) image: ImageIdentity,
     pub(in crate::discovery::engine::inventory_coordinator::semantics) pin: Arc<PidPin>,
-    pub(in crate::discovery::engine::inventory_coordinator::semantics) scope_current: bool,
-    pub(in crate::discovery::engine::inventory_coordinator::semantics) suspension_cut: bool,
+    /// The caller is still proven inside the observed scope.
+    scope_current: bool,
+    /// The loss of the scope was told once in the semantic tail.
+    scope_cut: bool,
     pub(in crate::discovery::engine::inventory_coordinator::semantics) providers:
         SemanticProviderAssociations,
     #[cfg(test)]
     pub(in crate::discovery::engine::inventory_coordinator::semantics) reference_module:
         Option<ModuleKey>,
+}
+
+/// Raised by every change that the search for absent callers must see. Each
+/// step that makes such a change takes it, so no caller can forget it.
+#[derive(Default)]
+pub(in crate::discovery::engine::inventory_coordinator::semantics) struct AbsenceRevision(u64);
+
+impl AbsenceRevision {
+    pub(in crate::discovery::engine::inventory_coordinator::semantics) fn get(&self) -> u64 {
+        self.0
+    }
+    pub(in crate::discovery::engine::inventory_coordinator::semantics) fn raise(&mut self) {
+        self.0 = self.0.wrapping_add(1);
+    }
 }
 
 /// Exact requested slot allocation: reserve the full replacement while the
@@ -176,6 +192,74 @@ impl SemanticCallerBinding {
         self.scope_current
     }
 
+    /// The loss was told: nothing more is said until the scope is back.
+    pub(in crate::discovery::engine::inventory_coordinator::semantics) fn scope_loss_told(
+        &self,
+    ) -> bool {
+        !self.scope_current && self.scope_cut
+    }
+
+    /// The caller is no longer proven inside the observed scope.
+    pub(in crate::discovery::engine::inventory_coordinator::semantics) fn suspend_scope(
+        &mut self,
+        revision: &mut AbsenceRevision,
+    ) {
+        self.set_scope(false, false, revision);
+    }
+
+    /// The loss of the scope is told now.
+    pub(in crate::discovery::engine::inventory_coordinator::semantics) fn cut_scope(
+        &mut self,
+        revision: &mut AbsenceRevision,
+    ) {
+        self.set_scope(self.scope_current, true, revision);
+    }
+
+    /// Track a later loss anew. This does not restore the scope.
+    pub(in crate::discovery::engine::inventory_coordinator::semantics) fn clear_scope_cut(
+        &mut self,
+        revision: &mut AbsenceRevision,
+    ) {
+        self.set_scope(self.scope_current, false, revision);
+    }
+
+    /// The caller is proven inside the scope. The same proof again changes
+    /// nothing, so an idle search is not started again.
+    pub(in crate::discovery::engine::inventory_coordinator::semantics) fn restore_scope(
+        &mut self,
+        revision: &mut AbsenceRevision,
+    ) {
+        self.set_scope(true, false, revision);
+    }
+
+    fn set_scope(&mut self, current: bool, cut: bool, revision: &mut AbsenceRevision) {
+        if (self.scope_current, self.scope_cut) != (current, cut) {
+            (self.scope_current, self.scope_cut) = (current, cut);
+            revision.raise();
+        }
+    }
+
+    /// A caller that is proven inside the scope now.
+    pub(in crate::discovery::engine::inventory_coordinator::semantics) fn proven(
+        caller: CallerId,
+        domain: NativeDomainId,
+        image: ImageIdentity,
+        pin: Arc<PidPin>,
+        providers: SemanticProviderAssociations,
+    ) -> Self {
+        Self {
+            caller,
+            domain,
+            image,
+            pin,
+            scope_current: true,
+            scope_cut: false,
+            providers,
+            #[cfg(test)]
+            reference_module: None,
+        }
+    }
+
     /// Tests-only binding: conversion tests script modules (including
     /// unidentified ones production proof refuses) that binding proof
     /// never accepts, to pin the conversion refusals above it.
@@ -187,15 +271,10 @@ impl SemanticCallerBinding {
         image: ImageIdentity,
         pin: Arc<PidPin>,
     ) -> Self {
+        let providers = SemanticProviderAssociations::new();
         Self {
-            caller,
-            domain,
-            image,
-            pin,
-            scope_current: true,
-            suspension_cut: false,
-            providers: SemanticProviderAssociations::new(),
             reference_module: Some(module),
+            ..Self::proven(caller, domain, image, pin, providers)
         }
     }
 }

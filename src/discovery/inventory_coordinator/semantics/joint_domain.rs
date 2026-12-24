@@ -218,20 +218,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// A failed fresh membership proof is a persistent suspension, not only
     /// a one-publication loss marker. History retains its original custody.
     pub(crate) fn suspend_semantic_scope_except(&mut self, allowed: &BTreeSet<CallerId>) {
-        let mut changed = false;
-        for binding in &mut self.semantic_bindings.bindings {
-            if (binding.scope_current || !binding.suspension_cut)
-                && !allowed.contains(&binding.caller)
-            {
-                changed |= binding.scope_current || binding.suspension_cut;
-                binding.scope_current = false;
-                binding.suspension_cut = false;
-                self.registry.note_member_unscanned(binding.caller);
-                self.semantic_tail.physically_uncertain(binding.caller);
-            }
-        }
-        if changed {
-            self.semantic_bindings.bump_revision();
-        }
+        self.semantic_bindings
+            .suspend_other_scopes(allowed, |caller| {
+                self.registry.note_member_unscanned(caller);
+                self.semantic_tail.physically_uncertain(caller);
+            });
     }
 }

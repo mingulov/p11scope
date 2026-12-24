@@ -152,16 +152,10 @@ impl InventoryCoordinator<OsProcessSource> {
             .and_then(|(_, pin)| pin.try_clone().ok())
             .map(Arc::new)
             .ok_or(Refusal::ImageUnproven(UnboundReason::CallerExited))?;
-        self.semantic_bindings.insert(SemanticCallerBinding {
-            caller,
-            domain,
-            image,
-            pin,
-            scope_current: true,
-            suspension_cut: false,
-            providers: SemanticProviderAssociations::new(),
-            reference_module: Some(module),
-        })?;
+        self.semantic_bindings
+            .insert(SemanticCallerBinding::scripted(
+                caller, module, domain, image, pin,
+            ))?;
         // Name the bind-while-refused before the lift: the binding
         // landed while refused, and the gap row stays as residue.
         name_refused_image_binding(
@@ -191,16 +185,10 @@ impl InventoryCoordinator<OsProcessSource> {
         match self.checked_binding_pid(caller, &module, domain, image, identity)? {
             None => Ok(()),
             Some(_) => {
-                self.semantic_bindings.insert(SemanticCallerBinding {
-                    caller,
-                    domain,
-                    image,
-                    pin,
-                    scope_current: true,
-                    suspension_cut: false,
-                    providers: SemanticProviderAssociations::new(),
-                    reference_module: Some(module),
-                })?;
+                self.semantic_bindings
+                    .insert(SemanticCallerBinding::scripted(
+                        caller, module, domain, image, pin,
+                    ))?;
                 name_refused_image_binding(
                     &mut self.registry,
                     self.joint_capture.adapter(),

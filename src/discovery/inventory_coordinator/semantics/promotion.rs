@@ -12,7 +12,11 @@ mod capacity;
 /// implementation can substitute a different owner/scope/provider validator.
 trait AdmissionStorage {
     fn binding(&self, caller: CallerId) -> Option<&SemanticCallerBinding>;
-    fn binding_mut(&mut self, caller: CallerId) -> Option<&mut SemanticCallerBinding>;
+    /// A binding for one of its steps, with the revision the step raises.
+    fn binding_and_revision(
+        &mut self,
+        caller: CallerId,
+    ) -> Option<(&mut SemanticCallerBinding, &mut AbsenceRevision)>;
     fn binding_count(&self) -> usize;
     fn binding_limit(&self) -> usize;
     fn provider_count(&self) -> usize;
@@ -29,21 +33,17 @@ trait AdmissionStorage {
     fn insert_refused_successor(&mut self, caller: CallerId, successor: PublishedSemanticSuccessor);
     /// Put a taken handoff back as it was: the next scan may use it.
     fn return_successor(&mut self, caller: CallerId, successor: PublishedSemanticSuccessor);
-    /// Bump the absence-scan revision after a real change to a retained
-    /// binding (new provider, scope flip). Live storage bumps; staged
-    /// storage is never scanned, so it ignores the call.
-    fn bump_revision(&mut self);
 }
 
 impl AdmissionStorage for SemanticBindingSet {
     fn binding(&self, caller: CallerId) -> Option<&SemanticCallerBinding> {
         self.get(caller)
     }
-    fn binding_mut(&mut self, caller: CallerId) -> Option<&mut SemanticCallerBinding> {
-        self.index
-            .get(&caller)
-            .copied()
-            .map(|at| &mut self.bindings[at])
+    fn binding_and_revision(
+        &mut self,
+        caller: CallerId,
+    ) -> Option<(&mut SemanticCallerBinding, &mut AbsenceRevision)> {
+        SemanticBindingSet::binding_and_revision(self, caller)
     }
     fn binding_count(&self) -> usize {
         self.bindings.len()
@@ -88,9 +88,6 @@ impl AdmissionStorage for SemanticBindingSet {
     fn return_successor(&mut self, caller: CallerId, successor: PublishedSemanticSuccessor) {
         self.successors.insert(caller, successor);
     }
-    fn bump_revision(&mut self) {
-        SemanticBindingSet::bump_revision(self);
-    }
 }
 
 /// Fixed storage for one privately consumed caller. It never aliases the live
@@ -102,6 +99,8 @@ struct SingleCallerStorage {
     history: Option<SemanticAdmissionHistory>,
     successor: Option<PublishedSemanticSuccessor>,
     refused_successor: Option<PublishedSemanticSuccessor>,
+    /// No search for absent callers looks at staged storage.
+    revision: AbsenceRevision,
 }
 
 #[cfg_attr(not(test), allow(dead_code))] // Staged promotion storage: exercised via the promotion staging tests; no production driver wires it yet.
@@ -113,6 +112,7 @@ impl SingleCallerStorage {
             history: None,
             successor: None,
             refused_successor: None,
+            revision: AbsenceRevision::default(),
         }
     }
     fn check(&self, caller: CallerId) {
@@ -125,9 +125,12 @@ impl AdmissionStorage for SingleCallerStorage {
         self.check(caller);
         self.binding.as_ref()
     }
-    fn binding_mut(&mut self, caller: CallerId) -> Option<&mut SemanticCallerBinding> {
+    fn binding_and_revision(
+        &mut self,
+        caller: CallerId,
+    ) -> Option<(&mut SemanticCallerBinding, &mut AbsenceRevision)> {
         self.check(caller);
-        self.binding.as_mut()
+        Some((self.binding.as_mut()?, &mut self.revision))
     }
     fn binding_count(&self) -> usize {
         usize::from(self.binding.is_some())
@@ -186,9 +189,6 @@ impl AdmissionStorage for SingleCallerStorage {
     fn return_successor(&mut self, caller: CallerId, successor: PublishedSemanticSuccessor) {
         self.check(caller);
         self.successor = Some(successor);
-    }
-    fn bump_revision(&mut self) {
-        // Staged storage is never absence-scanned.
     }
 }
 
@@ -534,8 +534,7 @@ fn consume_in_storage<Source: ProcessSource>(
         {
             return Err(Refusal::NoLiveCaller);
         }
-        let mut cut_cleared = false;
-        if let Some(existing) = storage.binding_mut(caller) {
+        if let Some(existing) = storage.binding(caller) {
             if existing.domain != receipt.domain() {
                 return Err(Refusal::DomainConflict);
             }
@@ -548,12 +547,10 @@ fn consume_in_storage<Source: ProcessSource>(
                 // Re-arm negative loss tracking under this exact binding's
                 // fresh scope proof. Provider refusal below must keep its
                 // positive scope eligibility suspended.
-                cut_cleared = existing.suspension_cut;
-                existing.suspension_cut = false;
+                if let Some((existing, revision)) = storage.binding_and_revision(caller) {
+                    existing.clear_scope_cut(revision);
+                }
             }
-        }
-        if cut_cleared {
-            storage.bump_revision();
         }
         // Proven current membership ends the previous scope-loss episode
         // independently of provider permission. An expired owner receipt
@@ -575,26 +572,12 @@ fn consume_in_storage<Source: ProcessSource>(
         if !exact_reproof && storage.provider_count() >= storage.provider_limit() {
             return Err(Refusal::Capacity);
         }
-        if storage.binding(caller).is_some() {
-            // A no-op re-proof (same provider, scope already current, cut
-            // already clear) changes no absence input and bumps nothing,
-            // so Idle keeps skipping on refresh. A new provider or a scope
-            // flip bumps once.
-            let new_provider = !exact_reproof;
-            let changed = {
-                let existing = storage
-                    .binding_mut(caller)
-                    .expect("checked binding still present");
-                let scope_changed = !existing.scope_current;
-                let cut_changed = existing.suspension_cut;
-                existing.providers.insert(provider, registry)?;
-                existing.scope_current = true;
-                existing.suspension_cut = false;
-                new_provider || scope_changed || cut_changed
-            };
-            if changed {
-                storage.bump_revision();
+        if let Some((existing, revision)) = storage.binding_and_revision(caller) {
+            existing.providers.insert(provider, registry)?;
+            if !exact_reproof {
+                revision.raise();
             }
+            existing.restore_scope(revision);
             return Ok(());
         }
         if storage.binding_count() >= storage.binding_limit() {
@@ -602,17 +585,13 @@ fn consume_in_storage<Source: ProcessSource>(
         }
         let mut providers = SemanticProviderAssociations::new();
         providers.insert(provider, registry)?;
-        storage.insert_binding(SemanticCallerBinding {
+        storage.insert_binding(SemanticCallerBinding::proven(
             caller,
-            domain: receipt.domain(),
-            image: receipt.image(),
-            pin: receipt.original_pin().clone(),
-            scope_current: true,
-            suspension_cut: false,
+            receipt.domain(),
+            receipt.image(),
+            receipt.original_pin().clone(),
             providers,
-            #[cfg(test)]
-            reference_module: None,
-        })
+        ))
     })();
     if let Err(reason) = result
         && let Some(mut bridge) = bridge

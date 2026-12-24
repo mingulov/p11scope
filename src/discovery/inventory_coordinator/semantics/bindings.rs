@@ -46,7 +46,7 @@ pub(crate) struct SemanticBindingSet {
     /// when one of those inputs actually changes — never on a no-op
     /// re-proof — so an Idle episode can tell a real admission from an
     /// unchanged refresh without rescanning. Never authority.
-    revision: u64,
+    revision: AbsenceRevision,
     pub(super) refresh_cursor: Option<(CallerId, PinnedObjectId)>,
     /// Registry module-find evaluations during selection (test count).
     #[cfg(test)]
@@ -118,7 +118,7 @@ impl SemanticBindingSet {
             cursor: 0,
             limit: MAX_INSTANCES,
             provider_limit: MAX_INSTANCES,
-            revision: 0,
+            revision: AbsenceRevision::default(),
             refresh_cursor: None,
             #[cfg(test)]
             refresh_find_visits: 0,
@@ -135,15 +135,39 @@ impl SemanticBindingSet {
 
     /// The current absence-scan revision for Idle invalidation.
     pub(crate) fn absence_revision(&self) -> u64 {
-        self.revision
+        self.revision.get()
     }
 
-    /// Bump the absence-scan revision after one of its inputs actually
-    /// changed. Callers bump only on real changes (new/removed/reordered
-    /// bindings, new providers, scope flips) — never on no-op re-proofs —
-    /// so Idle rescans on admission but keeps skipping on refresh.
-    pub(crate) fn bump_revision(&mut self) {
-        self.revision = self.revision.wrapping_add(1);
+    /// Suspend every binding whose caller is not in `allowed`, and call
+    /// `left` for each one whose loss was not told yet.
+    pub(in crate::discovery::engine::inventory_coordinator::semantics) fn suspend_other_scopes(
+        &mut self,
+        allowed: &BTreeSet<CallerId>,
+        mut left: impl FnMut(CallerId),
+    ) {
+        for binding in &mut self.bindings {
+            if !binding.scope_loss_told() && !allowed.contains(&binding.caller) {
+                binding.suspend_scope(&mut self.revision);
+                left(binding.caller);
+            }
+        }
+    }
+
+    /// The loss of a suspended caller is told now.
+    pub(in crate::discovery::engine::inventory_coordinator::semantics) fn cut_scope(
+        &mut self,
+        caller: CallerId,
+    ) {
+        self.bindings[self.index[&caller]].cut_scope(&mut self.revision);
+    }
+
+    /// A binding for one of its steps, with the revision the step raises.
+    pub(in crate::discovery::engine::inventory_coordinator::semantics) fn binding_and_revision(
+        &mut self,
+        caller: CallerId,
+    ) -> Option<(&mut SemanticCallerBinding, &mut AbsenceRevision)> {
+        let at = *self.index.get(&caller)?;
+        Some((&mut self.bindings[at], &mut self.revision))
     }
 
     /// Install pre-reserved destination storage for a newly promoted
@@ -233,7 +257,7 @@ impl SemanticBindingSet {
             {
                 self.refresh_cursor = None;
             }
-            self.bump_revision();
+            self.revision.raise();
         }
         // Tombstones drop with their domain even when no live entry
         // names it: a fully folded domain leaves only negatives. The
@@ -558,7 +582,7 @@ impl SemanticBindingSet {
         self.index.insert(binding.caller, self.bindings.len());
         Self::note_binding_image(&mut self.by_image, &binding, self.bindings.len());
         self.bindings.push(binding);
-        self.bump_revision();
+        self.revision.raise();
         Ok(())
     }
 
@@ -699,22 +723,12 @@ impl SemanticBindingSet {
             custody.refuse(SemanticBindingRefusal::NoLiveCaller);
         }
         if let Some(at) = self.index.get(&destination).copied() {
-            let changed = {
-                let binding = &mut self.bindings[at];
-                if binding.domain != custody.domain || !Arc::ptr_eq(&binding.pin, &custody.pin) {
-                    let changed = binding.scope_current || binding.suspension_cut;
-                    binding.scope_current = false;
-                    binding.suspension_cut = false;
-                    custody.refuse(SemanticBindingRefusal::ImageUnproven(
-                        UnboundReason::ExecAmbiguous,
-                    ));
-                    changed
-                } else {
-                    false
-                }
-            };
-            if changed {
-                self.bump_revision();
+            let binding = &self.bindings[at];
+            if binding.domain != custody.domain || !Arc::ptr_eq(&binding.pin, &custody.pin) {
+                self.bindings[at].suspend_scope(&mut self.revision);
+                custody.refuse(SemanticBindingRefusal::ImageUnproven(
+                    UnboundReason::ExecAmbiguous,
+                ));
             }
         }
         if self
@@ -814,7 +828,7 @@ impl SemanticBindingSet {
         // A zero rotation reorders nothing: only a real reorder bumps.
         if !self.cursor.is_multiple_of(len) {
             self.bindings.rotate_left(self.cursor % len);
-            self.bump_revision();
+            self.revision.raise();
         }
         self.cursor = take;
         self.index.clear();

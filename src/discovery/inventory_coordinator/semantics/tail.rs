@@ -190,7 +190,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             let Some(binding) = self.semantic_bindings.get(caller) else {
                 continue;
             };
-            if !binding.scope_current && binding.suspension_cut {
+            if binding.scope_loss_told() {
                 continue;
             }
             let domain = binding.domain();
@@ -222,12 +222,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 image,
                 binding.pin(),
             ));
-            if !binding.scope_current {
-                let at = self.semantic_bindings.index[&caller];
-                // Cut was false here (false+true continued above), so this
-                // false->true flip always changes the absence inputs.
-                self.semantic_bindings.bindings[at].suspension_cut = true;
-                self.semantic_bindings.bump_revision();
+            if !binding.scope_current() {
+                self.semantic_bindings.cut_scope(caller);
             }
             if !domains.contains(&domain) {
                 domains.push(domain);

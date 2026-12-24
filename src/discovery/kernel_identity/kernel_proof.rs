@@ -74,15 +74,19 @@ impl Drop for MemberTargetGuard<'_, '_, '_> {
     }
 }
 
+/// How long one target run may take before its requests fall back.
+pub(super) const TARGET_RUN_LIMIT: std::time::Duration = std::time::Duration::from_millis(500);
+
 pub(super) fn bounded_target_deadline(
     budget: &mut CaptureWorkBudget,
     outer: std::time::Instant,
+    limit: std::time::Duration,
 ) -> Result<std::time::Instant, RunFailure> {
     if budget.check_deadline_now().is_some() {
         return Err(RunFailure::Deadline);
     }
     let now = std::time::Instant::now();
-    let mut deadline = outer.min(now + std::time::Duration::from_millis(500));
+    let mut deadline = outer.min(now + limit);
     if let Some(limit) = budget.effective_deadline_ns() {
         let clock = crate::attach::monotonic_ns().ok_or(RunFailure::Clock)?;
         let left = limit.checked_sub(clock).ok_or(RunFailure::Deadline)?;
@@ -201,7 +205,8 @@ impl SegmentProof for KernelPassProof<'_, '_, '_> {
         ) {
             return self.userspace(batch, RunFailure::BelowThreshold);
         }
-        let deadline = match bounded_target_deadline(budget, self.deadline) {
+        let limit = self.installed.session.target_run_limit();
+        let deadline = match bounded_target_deadline(budget, self.deadline, limit) {
             Ok(deadline) => deadline,
             Err(reason) => return self.userspace(batch, reason),
         };

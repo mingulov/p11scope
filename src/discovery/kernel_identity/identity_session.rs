@@ -46,6 +46,9 @@ pub(super) enum SessionObject {
         target_steps: std::cell::RefCell<std::collections::VecDeque<FixtureTarget>>,
         target_trace: Arc<std::sync::Mutex<FixtureRunTrace>>,
         scope_words: std::cell::RefCell<BTreeMap<u32, u64>>,
+        /// The fixture's own run limit, so that a loaded machine cannot turn
+        /// a scripted run into a deadline fallback.
+        target_run_limit: std::time::Duration,
     },
 }
 
@@ -185,6 +188,18 @@ impl IdentitySession {
                 })
             }
         }
+    }
+
+    /// The time one target run of this session may take.
+    pub(super) fn target_run_limit(&self) -> std::time::Duration {
+        #[cfg(test)]
+        if let SessionObject::Fixture {
+            target_run_limit, ..
+        } = &self.object
+        {
+            return *target_run_limit;
+        }
+        super::kernel_proof::TARGET_RUN_LIMIT
     }
 
     pub(super) fn configure(

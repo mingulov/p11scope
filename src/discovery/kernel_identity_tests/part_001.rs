@@ -56,6 +56,7 @@ fn fixture_session() -> IdentitySession {
             target_steps: RefCell::new(std::collections::VecDeque::new()),
             target_trace: Arc::new(std::sync::Mutex::new(FixtureRunTrace::default())),
             scope_words: RefCell::new(BTreeMap::new()),
+            target_run_limit: std::time::Duration::from_secs(3600),
         },
         scope: crate::attach::identity_iter::ScopeBitmap::default(),
         generation: 0,

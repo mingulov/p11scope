@@ -622,6 +622,10 @@ fn refresh_tick_cancellation_defers_new_work_with_evidence() {
     let args = e06_cgroup_args(scope_dir.path(), vec![provider.clone()], Some(2));
 
     let mut engine = Engine::discover(&args, &scope, None).expect("a capped cgroup still captures");
+    // The expired budget below is what refuses the newcomer. The tick's own
+    // wall-time slice must not: a loaded machine can use it up before the
+    // newcomer is tried, and then there is no refusal to record.
+    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     let child = system_scope_spawn_loaded(&driver, &provider);
     let newcomer = child.pid();
     let mut pids = sleep_pids.clone();

@@ -768,13 +768,21 @@ fn the_first_binding_needs_the_program_the_caller_is_named_after() {
             .spawn()
             .unwrap();
         let pid = child.id();
-        let settle = |wanted: Option<&String>, commands: usize| {
+        // The whole argument list names one step: no other step of a course
+        // has it. The program is read after it: a process that shows these
+        // arguments runs that program already. Read the other way round, the
+        // program before an `exec` can meet the arguments after it.
+        let settle = |program: Option<&String>, script: &str| {
+            let arguments = program.map(|program| format!("{program}\0-c\0{script}\0"));
+            let wanted = (
+                arguments.unwrap_or_default(),
+                program.map(std::path::PathBuf::from),
+            );
             let state = || {
-                let exe = std::fs::read_link(format!("/proc/{pid}/exe")).ok();
                 let line = std::fs::read_to_string(format!("/proc/{pid}/cmdline"));
-                (exe, line.unwrap_or_default().matches(wait).count())
+                let exe = std::fs::read_link(format!("/proc/{pid}/exe")).ok();
+                (line.unwrap_or_default(), exe)
             };
-            let wanted = (wanted.map(std::path::PathBuf::from), commands);
             for _ in 0..2_000 {
                 if state() == wanted {
                     return;
@@ -783,11 +791,11 @@ fn the_first_binding_needs_the_program_the_caller_is_named_after() {
             }
             panic!("{course}: {:?} instead of {wanted:?}", state());
         };
-        settle(Some(&a), course.matches(wait).count());
+        settle(Some(&a), course);
         let caller = admit_mapped(&mut scene, pid);
         if course != wait {
             std::io::Write::write_all(child.stdin.as_mut().unwrap(), b"go\n").unwrap();
-            settle(*last, usize::from(last.is_some()));
+            settle(*last, wait);
         }
 
         let coordinator = &mut scene.scene.coordinator;

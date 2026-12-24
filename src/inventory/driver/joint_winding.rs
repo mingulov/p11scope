@@ -229,14 +229,21 @@ impl ClassicDriver<'_> {
                 Some(retained) => (retained, false),
                 None => {
                     let domain = retiring.domain;
-                    match self
-                        .completion_source
-                        .as_mut()
-                        .and_then(|source| source.poll_completion(domain))
-                    {
-                        Some(completion) => (completion, true),
-                        None => return false,
-                    }
+                    let Some(source) = self.completion_source.as_mut() else {
+                        return false;
+                    };
+                    let Some(completion) = source.poll_completion(domain) else {
+                        // Like the legacy wind-down: a failed mint holds
+                        // the namespace and reports its cause once.
+                        if let Some(failure) = source.take_first_failure() {
+                            self.coordinator.note_scope_gap(
+                                "selected promotion completion failed".into(),
+                                failure,
+                            );
+                        }
+                        return false;
+                    };
+                    (completion, true)
                 }
             }
         };

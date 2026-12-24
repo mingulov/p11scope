@@ -477,6 +477,53 @@ fn failed_completion_mint_reports_once_and_holds_retirement() {
     );
 }
 
+/// A Joint promotion finish waits for the same completion proof as the
+/// legacy wind-down, so a failed mint names its cause there too.
+#[test]
+fn failed_completion_mint_of_a_joint_wind_down_reports_once() {
+    let mut coordinator = coordinator();
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    driver
+        .seat
+        .install(joint_lane(WindDownIo::completing(), true));
+    let domain = install_promotion_for_wind_down(&mut driver);
+    driver.completion_source = Some(Box::new(FailingCompletionSource {
+        failure: Some("detach never joined".to_owned()),
+    }));
+    driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
+    driver
+        .retiring
+        .as_mut()
+        .expect("retiring")
+        .winding
+        .as_mut()
+        .expect("winding")
+        .seat
+        .lane_mut()
+        .expect("lane")
+        .set_test_joint_frame(false);
+    for _ in 0..3 {
+        driver.on_tick();
+    }
+    assert_eq!(
+        driver.retiring_domain(),
+        Some(domain),
+        "a failed mint holds the namespace"
+    );
+    let failures: Vec<String> = gaps(&mut driver)
+        .into_iter()
+        .filter(|(subject, _)| subject == "selected promotion completion failed")
+        .map(|(_, reason)| reason)
+        .collect();
+    assert_eq!(
+        failures,
+        ["detach never joined"],
+        "the mint cause is reported exactly once: {:?}",
+        gaps(&mut driver)
+    );
+}
+
 #[test]
 fn failed_finish_publication_keeps_lane_until_published() {
     let mut coordinator = coordinator();

@@ -14,7 +14,9 @@ use std::time::Instant;
 /// Directory entries handled between two looks at the clock.
 const STEP_ENTRIES: usize = 64;
 /// The mount table is read whole or not at all: this long, this much.
-const MOUNT_READ_TIME: Duration = Duration::from_millis(20);
+/// The test build allows longer, as for the rebuild slice: here it only
+/// guards against a hang, and a stalled read would look like a changed tree.
+const MOUNT_READ_TIME: Duration = Duration::from_millis(if cfg!(test) { 10_000 } else { 20 });
 pub(super) const MOUNT_READ_BYTES: u64 = 8 << 20;
 
 /// The mounts inside the indexed roots; `None` when the table could not be

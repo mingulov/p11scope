@@ -28,13 +28,18 @@ impl LiveOrder {
             generation,
             caller: None,
             loaded: true,
+            providers: None,
             hooks_change: None,
             observed: Vec::new(),
         }
     }
 
     fn catalog(&self, started: u64, finished: u64) -> crate::inspect_system::Catalog {
-        let loaded: &[&std::path::Path] = if self.loaded { &[&self.a] } else { &[] };
+        let paths: Vec<&std::path::Path> = match &self.providers {
+            Some(providers) => providers.iter().map(|path| path.as_path()).collect(),
+            None => vec![&self.a],
+        };
+        let loaded = if self.loaded { &paths[..] } else { &[] };
         let mut catalog = capture_catalog(&self.pins, loaded, 7, Some(self.generation.clone()));
         catalog.processes[0].complete_scan =
             Some(crate::inspect_system::CompleteMemberScan::scripted(
@@ -47,7 +52,17 @@ impl LiveOrder {
             .iter()
             .map(|offset| (self.a.as_path(), *offset))
             .collect();
-        let modules = vec![fx::module_with_targets(&self.pins, &self.a, &targets)];
+        let modules: Vec<_> = paths
+            .iter()
+            .map(|path| fx::module_with_targets(&self.pins, path, &targets))
+            .collect();
+        let mut pinned = vec![(self.a.as_path(), "sha-a")];
+        pinned.extend(
+            paths
+                .iter()
+                .filter(|path| **path != self.a)
+                .map(|path| (*path, "sha-b")),
+        );
         catalog.lowering = Some(crate::inspect_system::CatalogLowering {
             plan: fx::lower_named(
                 &modules,
@@ -56,7 +71,7 @@ impl LiveOrder {
                     self.native.scene.coordinator.attach_set.budget(),
                 ),
             ),
-            pins: fx::pass_pins(&[(&self.a, "sha-a")]),
+            pins: fx::pass_pins(&pinned),
             modules: Vec::new(),
         });
         catalog

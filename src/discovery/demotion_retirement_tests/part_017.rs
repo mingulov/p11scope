@@ -171,37 +171,23 @@ fn the_last_calls_stay_refused_while_the_tie_is_open() {
     }
 }
 
-/// Two providers share the file of the row. The second proof found one of
-/// them, but the file can belong to both again when the process ends.
+/// After the second proof another provider is seen with its functions in the
+/// file of the row, beside the proven one or in its place. The last calls may
+/// be its own then, so they are named in a gap.
 #[test]
-fn the_last_calls_of_a_shared_file_stay_refused_after_a_second_proof() {
-    let mut scene = Scene::shared();
-    scene.observe(false, true, 300);
-    for count in [8, 10] {
-        scene.native.counts_read(Vec::new(), vec![(41, 1, 0, count)]);
-        for _ in 0..20 {
-            QUERY_CLOCK.with(|clock| clock.set(scene.native.stamps.tick()));
-            scene.native.drain();
-            scene.native.read(Vec::new());
+fn the_last_calls_stay_refused_when_the_provider_changed_after_a_second_proof() {
+    for beside in [true, false] {
+        for known in [false, true] {
+            let (mut scene, told) = proven_again();
+            let a = scene.a.clone();
+            let b = fx::provider(&scene.native.scene._dir, "b.so", "provider-b");
+            scene.pins = fx::pass_pins(&[(&a, "sha-a"), (&b, "sha-b")]);
+            scene.providers = Some(if beside { vec![a, b] } else { vec![b] });
+            scene.pass(false, None);
+            let added = calls_added_at_the_end(&mut scene, After::Ends, known, told);
+            assert_eq!(added, (0, 200), "beside {beside}, known {known}");
         }
     }
-    scene.native.scene.coordinator.commit_batch(false).unwrap();
-    assert_eq!(scene.counts(), (5, 2));
-    let recoveries = &scene.native.scene.coordinator.recovery.recoveries;
-    assert!(recoveries.values().all(|recovery| recovery.recovered));
-    scene.native.scene.source.kill(7);
-    QUERY_CLOCK.with(|clock| clock.set(scene.native.stamps.tick()));
-    scene.native.scene.coordinator.observe_empty_pass(
-        &mut UnavailableImageGuard,
-        &mut scene.native.cookies,
-        "cannot inventory pid 7: the process could not be read",
-        2000,
-    );
-    scene.native.scene.coordinator.commit_batch(false).unwrap();
-    QUERY_CLOCK.with(|clock| clock.set(scene.native.stamps.tick()));
-    scene.native.counts_read(Vec::new(), vec![(41, 1, 0, 30)]);
-    scene.native.scene.coordinator.commit_batch(false).unwrap();
-    assert_eq!(scene.counts(), (5, 2));
 }
 
 /// Why the marks stay on the row of a living process: its later calls count

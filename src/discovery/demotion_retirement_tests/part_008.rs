@@ -847,6 +847,8 @@ struct LiveOrder {
     caller: Option<CallerId>,
     /// The process has loaded the provider.
     loaded: bool,
+    /// Providers seen instead of `a`, all with their functions in its file.
+    providers: Option<Vec<std::path::PathBuf>>,
     /// The list of hooks changes all the time, as on a busy machine, so no
     /// look at the process is worked off to the end. Holds the revision the
     /// list had before the first hook.

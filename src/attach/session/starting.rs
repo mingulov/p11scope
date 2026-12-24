@@ -78,8 +78,13 @@ pub(in crate::attach) fn prepare_session_with(
         operation(step)?;
     }
     if journal {
+        // The journal session is the key-tracking lane. It arms no loader or
+        // getter hook, so those programs are not even verified: that takes
+        // seconds on a busy machine, before the first key can be recorded.
         for name in journal::journal_load_programs(key_sizes) {
-            operation(LoadProgram(name))?;
+            if !uses_dynamic_load_flag(name) {
+                operation(LoadProgram(name))?;
+            }
         }
     } else {
         for name in expected_programs(object_has_unsafe) {

@@ -153,6 +153,57 @@ fn counter_program_load_precedes_deferred_freeze_and_activation() {
     }
 }
 
+/// What the key-tracking session loads, and that each program it attaches
+/// afterwards is among them: an unloaded one would fail the start.
+#[test]
+fn the_key_tracking_session_loads_exactly_what_it_attaches() {
+    for key_sizes in [false, true] {
+        let mut loaded = std::collections::BTreeSet::new();
+        prepare_session_with(false, StaticRoots::Detailed, true, key_sizes, |step| {
+            if let SessionPreparation::LoadProgram(name) = step {
+                loaded.insert(name);
+            }
+            Ok(())
+        })
+        .unwrap();
+        // The lifecycle hooks as the session attaches them, and the roots its
+        // endpoints are armed with.
+        let mut attached: Vec<&str> =
+            super::session::attach_lifecycle_with(&mut (), |_, name| Ok(name), |_, _, _| Ok(()))
+                .unwrap();
+        attached.extend(super::journal::PROGRAMS);
+        if key_sizes {
+            attached.extend(super::journal::LENGTH_PROGRAMS);
+        }
+        for name in &attached {
+            assert!(loaded.contains(name), "{name} is attached but not loaded");
+        }
+        let mut expected = std::collections::BTreeSet::from([
+            "p11_entry_journal",
+            "p11_return_journal",
+            "sched_process_exec",
+            "sched_process_exit",
+            "task_newtask",
+        ]);
+        if key_sizes {
+            expected.extend(["p11_entry_journal_length", "p11_return_journal_length"]);
+        }
+        assert_eq!(loaded, expected, "key sizes {key_sizes}");
+    }
+}
+
+/// The loader, getter and interface-worker programs, spelled out.
+const NEVER_ATTACHED_BY_THE_LANE: [&str; 8] = [
+    "dl_debug_state",
+    "function_list_entry",
+    "function_list_return",
+    "interface_list_entry",
+    "interface_list_return",
+    "interface_list_worker",
+    "interface_entry",
+    "interface_return",
+];
+
 fn expected_preparation_journal(key_sizes: bool) -> Vec<SessionPreparation> {
     use SessionPreparation::*;
     let mut steps = vec![
@@ -171,9 +222,11 @@ fn expected_preparation_journal(key_sizes: bool) -> Vec<SessionPreparation> {
         FreezePublished,
         SelectScope,
     ];
+    // The key-tracking lane arms no loader or getter hook.
     steps.extend(
         super::journal::journal_load_programs(key_sizes)
             .into_iter()
+            .filter(|name| !NEVER_ATTACHED_BY_THE_LANE.contains(name))
             .map(LoadProgram),
     );
     steps.extend([
@@ -268,6 +321,7 @@ fn journal_preparation_orders_classes_before_freeze_and_pair_at_load() {
         loads,
         super::journal::journal_expected_programs()
             .into_iter()
+            .filter(|name| !NEVER_ATTACHED_BY_THE_LANE.contains(name))
             .collect::<Vec<_>>()
     );
     let last_load = expected

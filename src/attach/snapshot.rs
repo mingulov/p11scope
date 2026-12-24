@@ -200,6 +200,26 @@ pub(super) fn publish_pair_calls_with<S>(
     freeze(state)
 }
 
+/// For a session that loads no discovery hook: the tail-call arrays are proven
+/// empty and frozen, so nothing can be put into them later.
+pub(super) fn freeze_empty_tail_calls(ebpf: &mut Ebpf) -> Result<()> {
+    let map = ebpf.map(TAIL_CALLS).context("TAIL_CALLS map")?;
+    for slot in [
+        TAIL_CALLS_INTERFACE_WORKER_SLOT,
+        TAIL_CALLS_TEMPLATE_SECOND_SLOT,
+    ] {
+        if let Some(id) = program_array_id(TAIL_POLICY_MAP, map, slot)? {
+            bail!("TAIL_CALLS slot {slot} already holds program {id}");
+        }
+    }
+    freeze_map(TAIL_POLICY_MAP, map)?;
+    if let Some(map) = ebpf.map(PAIR_CALLS) {
+        require_empty_pair_calls(map)?;
+        freeze_map(PAIR_POLICY_MAP, map)?;
+    }
+    Ok(())
+}
+
 pub(super) fn publish_and_freeze_tail_calls(ebpf: &mut Ebpf, enabled: bool) -> Result<()> {
     let (worker_fd, worker_id) = {
         let worker: &UProbe = ebpf

@@ -451,8 +451,13 @@ impl Session {
                         .with_context(|| format!("freezing {name}"))?;
                     }
                     SessionPreparation::PublishTailCalls => {
-                        publish_and_freeze_tail_calls(&mut ebpf, unsafe_enabled)
-                            .context("publishing and freezing tail calls")?;
+                        if journal {
+                            // Their only caller is not loaded either.
+                            freeze_empty_tail_calls(&mut ebpf)
+                        } else {
+                            publish_and_freeze_tail_calls(&mut ebpf, unsafe_enabled)
+                        }
+                        .context("publishing and freezing tail calls")?;
                     }
                     SessionPreparation::PrepareEventsDomain => {
                         let events_domain = events::EventsDomain::from_events(&ebpf)?;

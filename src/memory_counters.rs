@@ -95,6 +95,16 @@ impl<'de> Deserialize<'de> for CounterRow {
     }
 }
 
+impl CounterRow {
+    /// Both in one entry of the line.
+    pub(crate) fn with(self, other: Self) -> Self {
+        Self {
+            len: self.len.saturating_add(other.len),
+            bytes: self.bytes.saturating_add(other.bytes),
+        }
+    }
+}
+
 /// `len * (entry + heap)`, saturating. `entry_bytes` is the owner's
 /// `size_of::<(Key, Value)>()` (or `size_of::<Value>()` for sets);
 /// `heap_bytes_per_entry` is one of the `HEAP_*` factors above.

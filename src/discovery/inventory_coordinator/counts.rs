@@ -105,17 +105,20 @@ impl PairCounts {
             size_of::<(PairKey, refused_pairs::RefusedPair)>(),
             HEAP_MAP_ENTRY,
         );
+        let after_end = counter_row(
+            self.after_end.len(),
+            size_of::<(PairKey, after_end::CallsAfterEnd)>(),
+            HEAP_MAP_ENTRY,
+        );
         [
             counter_row(
                 self.pair_targets.len(),
                 size_of::<(PairKey, PairTarget)>(),
                 HEAP_MAP_ENTRY,
             ),
-            // One entry of the line for both, the held and the refused counts.
-            CounterRow {
-                len: held.len.saturating_add(refused.len),
-                bytes: held.bytes.saturating_add(refused.bytes),
-            },
+            // One entry of the line for the held counts, the refused ones and
+            // those read after the end.
+            held.with(refused).with(after_end),
         ]
     }
 }

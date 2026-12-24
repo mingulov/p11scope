@@ -42,6 +42,20 @@ impl CountPlacement {
     pub(crate) fn retention(&self) -> [crate::memory_counters::CounterRow; 2] {
         use crate::memory_counters::*;
         use std::mem::size_of;
+        let told_beside = counter_row(
+            self.told_beside.len(),
+            size_of::<(PairKey, Vec<(CallerId, u64)>)>(),
+            HEAP_MAP_ENTRY,
+        );
+        // Their callers are bytes of the same entries.
+        let callers = CounterRow {
+            len: 0,
+            bytes: self
+                .told_beside
+                .values()
+                .map(|callers| (callers.capacity() * size_of::<(CallerId, u64)>()) as u64)
+                .sum(),
+        };
         [
             counter_row(
                 self.pending_ids.len(),
@@ -52,7 +66,9 @@ impl CountPlacement {
                 self.placement_generations.len(),
                 size_of::<(PairKey, Option<u64>)>(),
                 0,
-            ),
+            )
+            .with(told_beside)
+            .with(callers),
         ]
     }
 

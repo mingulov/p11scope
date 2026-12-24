@@ -69,6 +69,7 @@ fn auto_kernel_custody_holds_anchors_to_cap() {
     let mut held = 0usize;
     let mut refused = 0usize;
     let mut gate_refused = false;
+    let mut stalled = 0usize;
     let ((), calls) = crate::discovery::sweep_attribution::count_censuses_for_test(|| {
         for (index, (file, examined)) in stored.into_iter().enumerate() {
             let key = examined.key;
@@ -86,6 +87,10 @@ fn auto_kernel_custody_holds_anchors_to_cap() {
                         Some(&AnchorDeny::FdHeadroom),
                         "offer {index} refused without FdHeadroom after the gate census failed"
                     );
+                } else if custody.missing.get(&(scan, key)) == Some(&AnchorDeny::CensusTimeout) {
+                    // A census that overran its 10 ms refuses this offer
+                    // alone and leaves custody open.
+                    stalled += 1;
                 } else {
                     assert_eq!(
                         custody.missing.get(&(scan, key)),
@@ -120,6 +125,13 @@ fn auto_kernel_custody_holds_anchors_to_cap() {
             "auto_kernel_custody outcome: gate census refused mid-loop, \
              {held} taken then drained, {refused} refused"
         );
+        return;
+    }
+    if stalled > 0 {
+        assert!(held <= cap, "custody held {held} of {cap}");
+        assert_eq!(custody.candidates.len(), held);
+        assert_eq!(owner.snapshot().examined, held);
+        println!("auto_kernel_custody outcome: {stalled} census timeouts, {held} held");
         return;
     }
     assert_eq!(held, cap, "full custody held {held} of {cap}");

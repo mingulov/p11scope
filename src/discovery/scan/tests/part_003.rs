@@ -691,6 +691,8 @@ fn inventory_io_stop_in_the_check_keeps_decoded_modules() {
     // Control: the identical shape with a generous window; its IO
     // total sizes the test window to exhaust mid-B-snapshot.
     let mut control = BracketFixture::new(8, true);
+    // The mount table counts as IO; both runs must read the same one.
+    let _mounts = pin_compact_mountinfo(&[&control.path]);
     let mut control_budget =
         CaptureWorkBudget::for_inventory(inventory_limits(1 << 26, 1 << 24, 64, 4096, 64, 64));
     let token = control_budget

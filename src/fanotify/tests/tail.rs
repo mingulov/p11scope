@@ -762,6 +762,16 @@ fn learn_taken_slot_closes_group_while_helper_stuck() {
         at.elapsed() < std::time::Duration::from_secs(1),
         "the take never waits for the stuck helper"
     );
+    // A child that another test starts holds a copy of the reader until its
+    // exec, so wait until the last copy is gone. The helper stays stuck.
+    let mut closed = libc::pollfd {
+        fd: writer.as_raw_fd(),
+        events: 0,
+        revents: 0,
+    };
+    // SAFETY: one live pollfd.
+    let gone = unsafe { libc::poll(&mut closed, 1, 5000) };
+    assert_eq!(gone, 1, "the take closes the reader");
     // SAFETY: libc write to our own pipe whose reader just closed.
     let rc = unsafe { libc::write(writer.as_raw_fd(), [7u8].as_ptr() as *const libc::c_void, 1) };
     assert_eq!(rc, -1, "a closed reader breaks the writer");

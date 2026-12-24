@@ -510,6 +510,9 @@ fn pressure_service_pass_evicts_exploratory_view_to_admit_selected_at_capacity()
 fn pressure_service_pass_without_evictable_view_rules_out_after_refusing_probe() {
     let (mut fixture, mut engine, _armed, _record, mut session) = armed_seed_route(1);
     engine.frame.frame_work_budget_ns = u64::MAX;
+    // The pass under test must not end because a loaded machine used up the
+    // tick's time.
+    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     engine.turnover.max_scan_pids = 2;
     let seed_view = engine.view_table.views[0].id();
     let selected = fixture.spawn_peer();

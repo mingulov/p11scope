@@ -831,6 +831,9 @@ fn unproven_generation_failure_keeps_carried_cursors() {
 /// discards it, and with room the pass resumes it to completion.
 #[test]
 fn refused_replay_read_keeps_the_carried_cursor() {
+    // Reading the mount table costs work; keep the host's edits out of it.
+    let probe = BracketFixture::new(8, true);
+    let _mounts = pin_compact_mountinfo(&[&probe.path]);
     // The units a roomy resume pass spends, so the sweep covers every
     // stop point up to and past completion.
     let needed = {

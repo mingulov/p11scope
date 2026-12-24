@@ -267,7 +267,14 @@ fn processes_whose_maps_are_not_reached_in_time_keep_a_rewritten_file() {
     let (_fixture, mut engine, _session, _scope, _old) = two_processes_with_one_hooked_file();
     let key = engine.publish.modules[0].scanned.key;
     let map_it: BTreeSet<_> = engine.view_table.views.iter().map(ProcessView::id).collect();
-    let others = e06_spawn_sleeps(60);
+    // `spawn` returns once the child has exec'd, which is all a view needs.
+    let others: Vec<_> = (0..60)
+        .map(|_| {
+            let mut sleep = std::process::Command::new("sleep");
+            sleep.arg("600").die_with_parent();
+            SystemScopeChildGuard::new(sleep.spawn().unwrap())
+        })
+        .collect();
     for (number, other) in others.iter().enumerate() {
         let id = ProcessViewId(100 + number as u32);
         engine.view_table.views.push(ProcessView::open(id, other.pid()).unwrap());

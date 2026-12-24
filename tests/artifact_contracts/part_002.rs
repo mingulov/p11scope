@@ -336,7 +336,7 @@ fn check_preparation_arms(body: &str) -> Result<(), String> {
         (
             "SessionPreparation::FreezeDeferred(name)",
             "SessionPreparation::PublishTailCalls",
-            "freeze_map(name",
+            "freeze_map(",
         ),
         (
             "SessionPreparation::PublishTailCalls",

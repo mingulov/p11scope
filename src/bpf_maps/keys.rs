@@ -130,11 +130,13 @@ const fn within(file: &[u8], path: &[u8]) -> bool {
     false
 }
 
-/// The key of a map, in its home only.
+/// The key of a map, in its home only. A named constant, because `cargo check`
+/// and clippy leave a `const` block in a function to the full build.
 macro_rules! map_key {
-    ($name:literal) => {
-        const { $crate::bpf_maps::keys::Key::at_home($name) }
-    };
+    ($name:literal) => {{
+        const KEY: $crate::bpf_maps::keys::Key = $crate::bpf_maps::keys::Key::at_home($name);
+        KEY
+    }};
 }
 pub(crate) use map_key;
 

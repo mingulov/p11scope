@@ -62,9 +62,8 @@ fn k0_owned_run(
     // opens, while the observer may still be attaching the provider's
     // dynamic export hooks for its load: the return hook goes live
     // first, so a call that enters between the two attaches returns
-    // with no entry state and counts a discovery state failure, which
-    // voids the window as caller-changed (traced: return hook live, the
-    // call, then the entry hook). `--pause always` holds the child at
+    // with no entry state and counts a discovery state failure
+    // (traced: return hook live, the call, then the entry hook). `--pause always` holds the child at
     // its provider load until those hooks are live, so its binding is
     // always observed whole. The gate-less probe keeps its own policy
     // (environment, else `never`).
@@ -272,11 +271,11 @@ fn k0_live_run_gateless_exit_matches_main_counts_lp64() -> Result<()> {
 /// plus close-time truncation, exit-only total and per-route exit-only
 /// counts, and comparable losses.
 struct K0DebugCounts {
-    before_comparable: [u64; 4],
+    before_comparable: [u64; 2],
     after_truncated: u64,
     after_exit: u64,
     after_exit_routes: [u64; 3],
-    after_comparable: [u64; 4],
+    after_comparable: [u64; 2],
 }
 
 /// Parses the observer's `k0-debug` line from its log. Required: the
@@ -312,13 +311,13 @@ fn parse_k0_debug_counts(log: &str) -> Result<K0DebugCounts> {
     })
 }
 
-fn parse_loss_array(text: &str) -> Result<[u64; 4]> {
+fn parse_loss_array(text: &str) -> Result<[u64; 2]> {
     let inner = text
         .strip_prefix('[')
         .and_then(|text| text.strip_suffix(']'))
         .context("loss array brackets")?;
     let mut parts = inner.split(',');
-    let mut out = [0u64; 4];
+    let mut out = [0u64; 2];
     for slot in &mut out {
         *slot = parts
             .next()
@@ -584,7 +583,8 @@ fn k0_exec_inner(workload: &K0Workload, module: &str, observer: &Path) -> Result
     // leaves exec-caused truncation behind, which voids as
     // `broad_stopping`. That arm is only accepted with the truncation
     // in the same report, so a lost exec witness cannot hide behind
-    // it: quiet runs still take the caller-changed path.
+    // it: quiet runs still take the caller-changed path. Only that path
+    // shows that the exec itself was seen.
     let reason = record["refusal"]
         .as_str()
         .context("the exec voids the detail")?;

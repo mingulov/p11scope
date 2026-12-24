@@ -85,6 +85,15 @@ fn k0_window_refusal(
     witness: [LifecycleFacts; 2],
     capture: [crate::render::CaptureFacts; 2],
 ) -> Option<&'static str> {
+    k0_window_refusal_with(witness, capture, KernelEvidence::default())
+}
+
+/// The same with this kernel evidence in the close read.
+fn k0_window_refusal_with(
+    witness: [LifecycleFacts; 2],
+    capture: [crate::render::CaptureFacts; 2],
+    kernel: KernelEvidence,
+) -> Option<&'static str> {
     let scene = stage_single_provider(test_pool(), 4);
     let mut ledger = SelectionLedger::new();
     let resolved = k0_stage(&scene, "C_Toggle0002", &mut ledger).unwrap();
@@ -108,10 +117,12 @@ fn k0_window_refusal(
         &mut ledger,
     )
     .unwrap();
+    let mut close_read = read(110, window_of(20, 30));
+    close_read.set_kernel_for_test(kernel);
     close_k0_window_with_losses(
         window,
         &scene.plan,
-        Ok(read(110, window_of(20, 30))),
+        Ok(close_read),
         Ok(Some(witness[1])),
         true,
         k0_comparable_losses(&capture[1]),
@@ -158,4 +169,61 @@ fn k0_exit_after_the_startup_exec_is_not_another_program() {
             "{what}"
         );
     }
+}
+
+#[test]
+fn k0_failed_getter_hooks_do_not_void_the_window() {
+    // A child that calls C_GetFunctionList between the attach of the two
+    // hooks on it counts a state failure. The hooks on getters count it, and
+    // the read failures, and nothing else does.
+    let grown = |ring, state, read| {
+        [
+            Default::default(),
+            crate::render::CaptureFacts {
+                discovery_ring_loss: ring,
+                discovery_state_failures: state,
+                discovery_read_failures: read,
+                ..Default::default()
+            },
+        ]
+    };
+    let witness = || [k0_facts_after(7, |_| {}); 2];
+    for (state, read) in [(1, 0), (0, 1)] {
+        assert_eq!(
+            k0_window_refusal(witness(), grown(0, state, read)),
+            None,
+            "state {state} read {read}"
+        );
+        assert_eq!(
+            k0_window_refusal(witness(), grown(1, state, read)),
+            Some("promotion_caller_changed"),
+            "a lost record beside state {state} read {read}"
+        );
+    }
+}
+
+#[test]
+fn k0_a_stopped_kernel_side_voids_the_window() {
+    // A getter hook whose state could not be removed damages the owner state.
+    // Every hook is off from then on, and only this evidence tells.
+    let refusal = |kernel| {
+        k0_window_refusal_with(
+            [k0_facts_after(7, |_| {}); 2],
+            Default::default(),
+            kernel,
+        )
+    };
+    let mut halted = KernelEvidence::default();
+    halted.control.owner_poison = 2;
+    assert_eq!(refusal(halted), Some("promotion_caller_changed"));
+    assert_eq!(
+        refusal(KernelEvidence::unknown()),
+        Some("promotion_caller_changed")
+    );
+    // Calls that the kernel counted as lost are named by the report.
+    let lossy = KernelEvidence {
+        start_insert_failures: 1,
+        ..Default::default()
+    };
+    assert_eq!(refusal(lossy), None);
 }

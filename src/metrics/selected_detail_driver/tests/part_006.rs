@@ -740,72 +740,66 @@ fn k0_witness_break_and_tail_exec_voids_as_caller_changed() {
 
 #[test]
 fn k0_discovery_loss_growth_voids_as_changed() {
-    // Ring loss, state failures or bounded-read failures growing
-    // inside the window void as caller-changed: a lifecycle record
-    // for the watched process may have gone unread.
-    for (label, before_losses, after_losses) in [
-        ("ring", [0, 0, 0, 0], [1, 0, 0, 0]),
-        ("state", [0, 0, 0, 0], [0, 1, 0, 0]),
-        ("read", [0, 0, 0, 0], [0, 0, 1, 0]),
-    ] {
-        let pool = test_pool();
-        let scene = stage_single_provider(pool, 4);
-        let mut ledger = SelectionLedger::new();
-        let resolved = k0_stage(&scene, "C_Toggle0002", &mut ledger)
-            .expect("live name resolves for the K0 window");
-        let generation = NonZeroU64::new(BROAD_GENERATION).unwrap();
-        let before = scripted_read(
-            &scene.pool,
-            &scene.plan,
-            generation,
-            CounterMode::Counts,
-            &counts_for(&scene.plan, 100, 100),
-            window_of(10, 20),
-        );
-        let window = open_k0_window_with_losses(
-            resolved,
-            limits_for(&scene.plan),
-            scene.pool.reserver(),
-            Ok(before),
-            k0_clean(),
-            before_losses,
-            &mut ledger,
-        )
-        .expect("a healthy selection-time read opens the window");
-        let after = scripted_read(
-            &scene.pool,
-            &scene.plan,
-            generation,
-            CounterMode::Counts,
-            &counts_for(&scene.plan, 110, 110),
-            window_of(20, 30),
-        );
-        close_k0_window_with_losses(
-            window,
-            &scene.plan,
-            Ok(after),
-            k0_clean(),
-            true,
-            after_losses,
-            &mut ledger,
-        );
-        assert_eq!(
-            ledger
-                .selection
-                .as_ref()
-                .expect("selection records")
-                .refusal,
-            Some("promotion_caller_changed"),
-            "{label} growth voids the detail"
-        );
-        let composed = with_selected_detail(serde_json::json!({"evidence": {}}), &ledger);
-        let section = &composed["evidence"]["selected_detail"];
-        assert!(section.get("detail").is_none(), "{label}: no detail");
-        assert!(
-            section.get("aggregate").is_none(),
-            "{label}: no window aggregate"
-        );
-    }
+    // Ring loss growing inside the window voids as caller-changed: a
+    // lifecycle record for the watched process may have gone unread.
+    // Failures of the getter hooks do not: see part_008.
+    let pool = test_pool();
+    let scene = stage_single_provider(pool, 4);
+    let mut ledger = SelectionLedger::new();
+    let resolved = k0_stage(&scene, "C_Toggle0002", &mut ledger)
+        .expect("live name resolves for the K0 window");
+    let generation = NonZeroU64::new(BROAD_GENERATION).unwrap();
+    let before = scripted_read(
+        &scene.pool,
+        &scene.plan,
+        generation,
+        CounterMode::Counts,
+        &counts_for(&scene.plan, 100, 100),
+        window_of(10, 20),
+    );
+    let window = open_k0_window_with_losses(
+        resolved,
+        limits_for(&scene.plan),
+        scene.pool.reserver(),
+        Ok(before),
+        k0_clean(),
+        [0, 0],
+        &mut ledger,
+    )
+    .expect("a healthy selection-time read opens the window");
+    let after = scripted_read(
+        &scene.pool,
+        &scene.plan,
+        generation,
+        CounterMode::Counts,
+        &counts_for(&scene.plan, 110, 110),
+        window_of(20, 30),
+    );
+    close_k0_window_with_losses(
+        window,
+        &scene.plan,
+        Ok(after),
+        k0_clean(),
+        true,
+        [1, 0],
+        &mut ledger,
+    );
+    assert_eq!(
+        ledger
+            .selection
+            .as_ref()
+            .expect("selection records")
+            .refusal,
+        Some("promotion_caller_changed"),
+        "ring loss voids the detail"
+    );
+    let composed = with_selected_detail(serde_json::json!({"evidence": {}}), &ledger);
+    let section = &composed["evidence"]["selected_detail"];
+    assert!(section.get("detail").is_none(), "no detail");
+    assert!(
+        section.get("aggregate").is_none(),
+        "no window aggregate"
+    );
 }
 
 #[test]
@@ -833,7 +827,7 @@ fn k0_discovery_truncation_growth_voids_as_stopping() {
         scene.pool.reserver(),
         Ok(before),
         k0_clean(),
-        [0, 0, 0, 0],
+        [0, 0],
         &mut ledger,
     )
     .expect("a healthy selection-time read opens the window");
@@ -851,7 +845,7 @@ fn k0_discovery_truncation_growth_voids_as_stopping() {
         Ok(after),
         k0_clean(),
         true,
-        [0, 0, 0, 1],
+        [0, 1],
         &mut ledger,
     );
     assert_eq!(

@@ -139,6 +139,11 @@ versioned separately and are opaque, exact dispatch keys.
   limit, and a last publication that failed.
 - With `-v`, a discovery step that was unavailable, or a provider that
   could not be examined, says why.
+- With `--select-endpoint`, a `run` child that ends during the capture keeps
+  the detail of its calls. The end was at times read as the start of another
+  program, and with `--pause never` a call to `C_GetFunctionList` made while
+  its hooks were being attached also withheld the detail
+  (`promotion_caller_changed`).
 
 #### Kernels and filesystems
 

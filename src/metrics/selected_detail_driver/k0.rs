@@ -20,14 +20,14 @@ pub(crate) struct K0Window {
     resolved: ResolvedSelection,
     collector: CounterCollector,
     before: LifecycleFacts,
-    before_losses: [u64; 4],
+    before_losses: [u64; 2],
     selection_stamp: Option<u64>,
     limits: CounterLimits,
 }
 
 impl K0Window {
     /// Selection-time comparable losses, for the K0 debug line (T-2).
-    pub(crate) fn before_losses(&self) -> [u64; 4] {
+    pub(crate) fn before_losses(&self) -> [u64; 2] {
         self.before_losses
     }
 }
@@ -74,7 +74,7 @@ pub(in crate::metrics) fn open_k0_window(
         reserve,
         before,
         before_facts,
-        [0, 0, 0, 0],
+        [0, 0],
         ledger,
     )
 }
@@ -87,7 +87,7 @@ pub(in crate::metrics) fn open_k0_window_with_losses(
     reserve: SemanticResourceReserver,
     before: Result<CounterRead, ReadStage>,
     before_facts: K0Facts,
-    before_losses: [u64; 4],
+    before_losses: [u64; 2],
     ledger: &mut SelectionLedger,
 ) -> Option<K0Window> {
     let before_witness = match before_facts {
@@ -163,7 +163,7 @@ pub(in crate::metrics) fn close_k0_window(
         clean_close,
         &[],
         0,
-        [0, 0, 0, 0],
+        [0, 0],
         ledger,
     );
 }
@@ -177,7 +177,7 @@ pub(in crate::metrics) fn close_k0_window_with_losses(
     after: Result<CounterRead, ReadStage>,
     after_facts: K0Facts,
     clean_close: bool,
-    after_losses: [u64; 4],
+    after_losses: [u64; 2],
     ledger: &mut SelectionLedger,
 ) {
     close_k0_window_with_tail_and_losses(
@@ -267,7 +267,7 @@ pub(in crate::metrics) fn close_k0_window_with_tail(
         clean_close,
         tail_records,
         tail_malformed,
-        [0, 0, 0, 0],
+        [0, 0],
         ledger,
     );
 }
@@ -283,7 +283,7 @@ pub(in crate::metrics) fn close_k0_window_with_tail_and_losses(
     clean_close: bool,
     tail_records: &[DiscoveryRecord],
     tail_malformed: u64,
-    after_losses: [u64; 4],
+    after_losses: [u64; 2],
     ledger: &mut SelectionLedger,
 ) {
     use super::super::selected_detail::{render_aggregate_bracket, render_detail_rows};
@@ -299,12 +299,9 @@ pub(in crate::metrics) fn close_k0_window_with_tail_and_losses(
     // Discovery loss inside the window voids the detail: a missed
     // lifecycle record fails closed like the witness it would have fed.
     // Truncation (including a terminal drain stopped at its allowance)
-    // voids as broad-stopping with the unclean boundary; ring loss or
-    // export failures void as caller-changed with the exec witness.
-    let truncated_grew = after_losses[3] > before_losses[3];
-    let lifecycle_loss_grew = after_losses[0] > before_losses[0]
-        || after_losses[1] > before_losses[1]
-        || after_losses[2] > before_losses[2];
+    // voids as broad-stopping with the unclean boundary; ring loss voids
+    // as caller-changed with the exec witness.
+    let [ring_grew, truncated_grew] = [0, 1].map(|kind| after_losses[kind] > before_losses[kind]);
     if !clean_close || truncated_grew {
         ledger.mark_selection_refused(
             Detail(SelectedDetailRefusal::Gate(
@@ -335,7 +332,7 @@ pub(in crate::metrics) fn close_k0_window_with_tail_and_losses(
             return;
         }
     };
-    if lifecycle_loss_grew {
+    if ring_grew {
         ledger.mark_selection_refused(Promotion(PromotionRefusal::CallerChanged).name());
         return;
     }
@@ -364,6 +361,17 @@ pub(in crate::metrics) fn close_k0_window_with_tail_and_losses(
     // to the original task, so the exit ends the window cleanly and a
     // later PID reuse cannot add counts. Any later exec still voids
     // above; greatest_break growth is ignored.
+    //
+    // A damaged owner state in the kernel stops every hook: neither an
+    // exec nor a call is recorded from then on, and no loss is counted.
+    // Kernel evidence that was not read cannot rule that out.
+    if let Ok(read) = &after {
+        let kernel = read.view().kernel;
+        if kernel.control.halted() || kernel.unknown_cells != 0 {
+            ledger.mark_selection_refused(Promotion(PromotionRefusal::CallerChanged).name());
+            return;
+        }
+    }
     let mut deltas = match collector.observe(after) {
         CounterObservation::Advanced { deltas, .. } => deltas,
         CounterObservation::ReadFailed(stage) => {
@@ -437,17 +445,24 @@ fn k0_broad_read(
     }
 }
 
-/// K0-comparable discovery losses: the live total minus the
-/// exit-ended loader scans and rejects, which prove their process
-/// exited and are not discovery loss. Production snapshots both ends
+/// K0-comparable discovery losses: lost ring records, and the live
+/// truncation total minus the exit-ended loader scans and rejects,
+/// which prove their process exited and are not discovery loss. State
+/// and read failures are not here: only the hooks on the calls that
+/// return function tables count them, and a missed table alone hides
+/// neither an exec nor a call of the selected function. A failure that
+/// also stopped the hooks is seen by the close in the kernel evidence.
+/// The report still carries them. Production snapshots both ends
 /// of the window through this (contract §5 step 1 voids on growth of
 /// real loss only), so a short `run` child that exits before its
 /// provider load is processed leaves exit-only growth that renders
 /// instead of voiding.
-pub(crate) fn k0_comparable_losses(facts: &crate::render::CaptureFacts) -> [u64; 4] {
-    let mut losses = facts.discovery_losses();
-    losses[3] = losses[3].saturating_sub(facts.exit_ended_truncations());
-    losses
+pub(crate) fn k0_comparable_losses(facts: &crate::render::CaptureFacts) -> [u64; 2] {
+    let [ring, _state, _read, truncated] = facts.discovery_losses();
+    [
+        ring,
+        truncated.saturating_sub(facts.exit_ended_truncations()),
+    ]
 }
 
 /// Production K0 open inside `capture_profile`: the selection-time
@@ -463,7 +478,7 @@ pub(crate) fn open_k0_production(
     plan: &AttachPlan,
     pins: &PinnedObjects,
     before_facts: K0Facts,
-    before_losses: [u64; 4],
+    before_losses: [u64; 2],
     owned: bool,
     ledger: &mut SelectionLedger,
 ) -> Option<K0Window> {
@@ -540,7 +555,7 @@ pub(crate) fn close_k0_production(
     session: &Session,
     plan: &AttachPlan,
     pins: &PinnedObjects,
-    after_losses: [u64; 4],
+    after_losses: [u64; 2],
     ledger: &mut SelectionLedger,
 ) {
     let K0Close {

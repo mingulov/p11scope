@@ -1979,7 +1979,7 @@ refuse by name. The name resolves once at start; a provider loaded
 after start needs `--prearm-module <provider.so>` (with `run`, usually
 required). If the watched process replaces itself (exec) between
 the two reads, the slot retires, the close boundary cannot be proven
-clean, or discovery ring loss, read failures, or truncation grow
+clean, or discovery ring loss or truncation grow
 inside the window, the detail is withheld with a named reason while
 aggregate counts continue. A leader exit that is the last lifecycle
 record ends the window cleanly, also for a `run` child whose own start
@@ -2006,8 +2006,11 @@ tear the close read (as above). With `--pause never`, the observer
 attaches a provider's export hooks shortly after the child loads it
 (return hook first, then entry hook). A `C_GetFunctionList` or
 `C_GetInterface` call that runs between those two attaches counts one
-discovery state failure (`discovery_state_failures`), and that withholds the detail as
-`promotion_caller_changed`. The default pause policy holds the child at
+discovery state failure (`discovery_state_failures`). The report carries
+it, and it does not withhold the detail: the counts of the selected
+function do not depend on it. When such a failure leaves the kernel state
+damaged, all hooks stop (`kernel_control.capture_halted`), and the detail
+is withheld. The default pause policy holds the child at
 its provider load until those hooks are live.
 With `run`, a host whose kernel and userspace monotonic clocks cannot
 be compared (a time namespace offset, or a kernel without the time

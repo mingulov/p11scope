@@ -40,17 +40,15 @@ pub(super) fn emit_capture_diagnostic(line: &str) {
 /// split the line on whitespace. Shared by the normal close and the
 /// terminal-failure arm so both print the same shape.
 pub(super) fn format_k0_debug_line(
-    before: &[u64; 4],
+    before: &[u64; 2],
     facts: &render::CaptureFacts,
-    after: &[u64; 4],
+    after: &[u64; 2],
 ) -> String {
     let routes = facts.exit_ended_by_route();
     format!(
-        "k0-debug: before_comparable=[{},{},{},{}] after_truncated={} after_exit={} after_exit_routes=[{},{},{}] after_comparable=[{},{},{},{}]",
+        "k0-debug: before_comparable=[{},{}] after_truncated={} after_exit={} after_exit_routes=[{},{},{}] after_comparable=[{},{}]",
         before[0],
         before[1],
-        before[2],
-        before[3],
         facts.discovery_losses()[3],
         facts.exit_ended_truncations(),
         routes[0],
@@ -58,8 +56,6 @@ pub(super) fn format_k0_debug_line(
         routes[2],
         after[0],
         after[1],
-        after[2],
-        after[3],
     )
 }
 

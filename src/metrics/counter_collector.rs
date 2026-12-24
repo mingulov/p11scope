@@ -314,6 +314,11 @@ impl CounterRead {
         self.gaps = gaps;
     }
 
+    #[cfg(test)]
+    pub(super) fn set_kernel_for_test(&mut self, kernel: KernelEvidence) {
+        self.kernel = kernel;
+    }
+
     /// Mark the RV table of this acquisition as a lower bound: at least one
     /// RV insert failed in the kernel, so per-RV counts undercount while
     /// endpoint counts stay exact. Set from `rv_exhausted`, never cleared.

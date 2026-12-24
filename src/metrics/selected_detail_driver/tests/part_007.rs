@@ -23,7 +23,7 @@ fn k0_discovery_losses_unchanged_renders() {
         scene.pool.reserver(),
         Ok(before),
         k0_clean(),
-        [1, 2, 3, 4],
+        [1, 4],
         &mut ledger,
     )
     .expect("a healthy selection-time read opens the window");
@@ -41,7 +41,7 @@ fn k0_discovery_losses_unchanged_renders() {
         Ok(after),
         k0_clean(),
         true,
-        [1, 2, 3, 4],
+        [1, 4],
         &mut ledger,
     );
     assert_eq!(
@@ -72,8 +72,8 @@ fn k0_facts(truncated: u64, exit_ended: u64) -> crate::render::CaptureFacts {
 fn k0_comparable_losses_subtracts_exit_ended_truncations() {
     // The K0 window compares the live total minus the exit-only
     // loader-scan truncations, which prove their process exited
-    // and are not discovery loss. Other lanes pass through, and
-    // the subtraction saturates.
+    // and are not discovery loss. Failures of the getter hooks (state
+    // and read) are left out, and the subtraction saturates.
     let facts = crate::render::CaptureFacts {
         discovery_ring_loss: 5,
         discovery_state_failures: 6,
@@ -82,7 +82,7 @@ fn k0_comparable_losses_subtracts_exit_ended_truncations() {
         exit_ended_truncations: 2,
         ..Default::default()
     };
-    assert_eq!(k0_comparable_losses(&facts), [5, 6, 7, 1]);
+    assert_eq!(k0_comparable_losses(&facts), [5, 1]);
     let facts = crate::render::CaptureFacts {
         discovery_ring_loss: 5,
         discovery_state_failures: 6,
@@ -91,7 +91,7 @@ fn k0_comparable_losses_subtracts_exit_ended_truncations() {
         exit_ended_truncations: 9,
         ..Default::default()
     };
-    assert_eq!(k0_comparable_losses(&facts), [5, 6, 7, 0]);
+    assert_eq!(k0_comparable_losses(&facts), [5, 0]);
 }
 
 #[test]
@@ -458,7 +458,7 @@ fn k0_truncation_and_retired_voids_as_broad_stopping() {
         scene.pool.reserver(),
         Ok(before),
         k0_clean(),
-        [0, 0, 0, 0],
+        [0, 0],
         &mut ledger,
     )
     .expect("a healthy selection-time read opens the window");
@@ -478,7 +478,7 @@ fn k0_truncation_and_retired_voids_as_broad_stopping() {
         Ok(after),
         k0_clean(),
         true,
-        [0, 0, 0, 1],
+        [0, 1],
         &mut ledger,
     );
     assert_eq!(
@@ -516,7 +516,7 @@ fn k0_ring_loss_and_failed_read_voids_as_caller_changed() {
         scene.pool.reserver(),
         Ok(before),
         k0_clean(),
-        [0, 0, 0, 0],
+        [0, 0],
         &mut ledger,
     )
     .expect("a healthy selection-time read opens the window");
@@ -526,7 +526,7 @@ fn k0_ring_loss_and_failed_read_voids_as_caller_changed() {
         Err(ReadStage::BankQuarantined),
         k0_clean(),
         true,
-        [1, 0, 0, 0],
+        [1, 0],
         &mut ledger,
     );
     assert_eq!(
@@ -575,7 +575,7 @@ fn k0_exec_before_selection_stamp_ignored() {
             scene.pool.reserver(),
             Ok(before),
             k0_clean(),
-            [0, 0, 0, 0],
+            [0, 0],
             &mut ledger,
         )
         .expect("a healthy selection-time read opens the window");
@@ -596,7 +596,7 @@ fn k0_exec_before_selection_stamp_ignored() {
             Ok(after),
             Ok(Some(exec)),
             true,
-            [0, 0, 0, 0],
+            [0, 0],
             &mut ledger,
         );
         let record = ledger.selection.as_ref().expect("selection records");
@@ -648,7 +648,7 @@ fn k0_tail_exec_before_selection_stamp_ignored() {
             scene.pool.reserver(),
             Ok(before),
             k0_clean(),
-            [0, 0, 0, 0],
+            [0, 0],
             &mut ledger,
         )
         .expect("a healthy selection-time read opens the window");
@@ -669,7 +669,7 @@ fn k0_tail_exec_before_selection_stamp_ignored() {
             true,
             &tail,
             0,
-            [0, 0, 0, 0],
+            [0, 0],
             &mut ledger,
         );
         let record = ledger.selection.as_ref().expect("selection records");

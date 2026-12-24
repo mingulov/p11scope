@@ -307,6 +307,8 @@ pub(crate) struct EdgeRecord {
     pub mapping_interruptions: u64,
     pub entry_count: u64,
     pub entry_saturated: bool,
+    /// The call this caller was admitted on, before it is counted.
+    pub(super) called_first_ns: Option<u64>,
     pub entry_first_seen_ns: Option<u64>,
     pub entry_last_seen_ns: Option<u64>,
     pub entry_in_flight: bool,
@@ -334,6 +336,22 @@ pub(crate) struct EdgeRecord {
     /// [`UseCoverage`] derives from it through
     /// [`CallerRegistry::coverage`].
     pub coverage: EdgeCoverage,
+}
+
+impl EdgeRecord {
+    /// The caller's first known call into this module, counted or not. A
+    /// scan that started before it may have looked before the module was
+    /// loaded, so it proves no absence.
+    pub(crate) fn first_call_ns(&self) -> Option<u64> {
+        [
+            self.called_first_ns,
+            self.entry_first_seen_ns,
+            self.coverage.witnessed_first_ns,
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
 }
 
 /// One module instance: static facts plus lifecycle.

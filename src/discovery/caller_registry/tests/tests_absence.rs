@@ -4,6 +4,37 @@
 
 use super::*;
 
+/// Each edge keeps its own first call: the earliest one stands, whichever
+/// way it became known, and another library's call does not touch it.
+#[test]
+pub(super) fn the_earliest_first_call_stands_on_its_own_edge() {
+    let mut registry = registry();
+    let called = module_info("/lib/a.so", 11, AdmissionState::Admitted);
+    let quiet = module_info("/lib/b.so", 12, AdmissionState::Admitted);
+    for info in [&called, &quiet] {
+        registry.note_mapping(CallerId(0), 50, info.clone(), 100);
+    }
+    registry.publish();
+    let id = registry.module_id_for(&called.key).unwrap();
+    let other = registry.module_id_for(&quiet.key).unwrap();
+    let first = |registry: &CallerRegistry, module| {
+        registry
+            .edge(CallerId(0), module)
+            .and_then(EdgeRecord::first_call_ns)
+    };
+    for (noted, stands) in [(150, 150), (200, 150), (120, 120)] {
+        registry.note_first_call(CallerId(0), id, noted);
+        assert_eq!(first(&registry, id), Some(stands));
+    }
+    registry.observe_entries(CallerId(0), &called.key, 1, 110);
+    registry.publish();
+    assert_eq!(first(&registry, id), Some(110));
+    assert_eq!(first(&registry, other), None);
+    // Without a mapping there is no edge, and nothing is kept.
+    registry.note_first_call(CallerId(1), id, 90);
+    assert!(registry.edge(CallerId(1), id).is_none());
+}
+
 #[test]
 pub(super) fn complete_absence_unloads_and_reload_recovers_with_history() {
     let mut registry = registry();

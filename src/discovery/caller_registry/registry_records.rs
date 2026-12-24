@@ -272,6 +272,7 @@ impl RegistryRecords {
                 mapping_interruptions: 0,
                 entry_count: 0,
                 entry_saturated: false,
+                called_first_ns: None,
                 entry_first_seen_ns: None,
                 entry_last_seen_ns: None,
                 entry_in_flight: false,

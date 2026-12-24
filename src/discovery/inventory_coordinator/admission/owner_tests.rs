@@ -17,28 +17,22 @@ fn image(cookie: u64) -> ImageIdentity {
     }
 }
 
-fn first_call_at(ns: u64) -> Admission {
-    let mut owner = Admission::default();
-    owner.note_first_call(CALLER, ns);
-    owner
+fn absent(first_call_ns: Option<u64>, complete: bool, started_ns: u64) -> Option<ProvenAbsent> {
+    Admission::absent(first_call_ns, CALLER, MODULE, complete, started_ns)
 }
 
 /// A scan that started before the caller's first call may have read the
 /// process before it loaded the provider: it proves no absence.
 #[test]
 fn absence_from_a_scan_older_than_the_first_call_proves_nothing() {
-    let owner = first_call_at(150);
-    assert_eq!(owner.absent(CALLER, MODULE, true, 149), None);
-    assert_eq!(owner.absent(CALLER, MODULE, false, 149), None);
+    assert_eq!(absent(Some(150), true, 149), None);
+    assert_eq!(absent(Some(150), false, 149), None);
 }
 
 #[test]
 fn absence_from_a_scan_started_at_or_after_the_first_call_counts() {
-    let owner = first_call_at(150);
     for started in [150, 200] {
-        let absent = owner
-            .absent(CALLER, MODULE, true, started)
-            .expect("the scan may say so");
+        let absent = absent(Some(150), true, started).expect("the scan may say so");
         assert_eq!(
             (absent.caller(), absent.module(), absent.complete()),
             (CALLER, MODULE, true)
@@ -46,22 +40,10 @@ fn absence_from_a_scan_started_at_or_after_the_first_call_counts() {
     }
 }
 
-/// A caller never admitted on a call has nothing to compare with.
+/// A mapping without a known call has nothing to compare with.
 #[test]
 fn absence_without_a_first_call_counts() {
-    let owner = first_call_at(150);
-    assert!(owner.absent(CallerId(5), MODULE, true, 1).is_some());
-}
-
-#[test]
-fn the_earliest_first_call_stands_until_the_caller_is_forgotten() {
-    let mut owner = first_call_at(150);
-    owner.note_first_call(CALLER, 200);
-    assert!(owner.absent(CALLER, MODULE, true, 160).is_some());
-    owner.note_first_call(CALLER, 100);
-    assert_eq!(owner.absent(CALLER, MODULE, true, 99), None);
-    owner.forget_caller(CALLER);
-    assert!(owner.absent(CALLER, MODULE, true, 1).is_some());
+    assert!(absent(None, true, 1).is_some());
 }
 
 fn coordinator() -> InventoryCoordinator<crate::discovery::caller_registry::OsProcessSource> {

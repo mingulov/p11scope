@@ -498,7 +498,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             self.fold.rendered_callers.remove(&id);
             self.fold.last_calls_wait.remove(&id);
             if self.adapter.forget_caller(id) {
-                self.admission.forget_caller(id);
                 self.semantic_bindings.release_folded_caller(id, handoff);
                 self.pairs.forget_folded_caller(id);
                 if let Some(metadata) = self.caller_metadata.as_mut() {

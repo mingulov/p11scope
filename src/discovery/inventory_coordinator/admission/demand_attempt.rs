@@ -149,7 +149,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 }
             }
         }
-        self.admission.note_first_call(caller, entry.first_call_ns);
+        self.note_first_call(lane.subset(), caller, &entry);
         DemandAttempt::Admitted(AttemptedDemand { entry, caller })
     }
 
@@ -440,6 +440,25 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     .module(edge.module)
                     .is_some_and(|module| subset.proves_provider_module(object, &module.key))
         })
+    }
+
+    /// Date the edge of the called library. The edge is there: this step
+    /// proved it, and an edge refused at the registry's limit ended the
+    /// attempt before.
+    fn note_first_call(&mut self, subset: &AttestedSubset, caller: CallerId, entry: &DemandEntry) {
+        let module = self
+            .registry
+            .edges_of(caller)
+            .map(|edge| edge.module)
+            .find(|module| {
+                self.registry
+                    .module(*module)
+                    .is_some_and(|module| subset.proves_provider_module(entry.object, &module.key))
+            });
+        if let Some(module) = module {
+            self.registry
+                .note_first_call(caller, module, entry.first_call_ns);
+        }
     }
 
     /// Whether an exec of this pid landed after the staged call, on the

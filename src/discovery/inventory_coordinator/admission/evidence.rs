@@ -7,27 +7,17 @@
 use super::*;
 
 impl Admission {
-    /// Keep the caller's first observed call; the earliest one stands.
-    pub(super) fn note_first_call(&mut self, caller: CallerId, first_call_ns: u64) {
-        self.first_calls
-            .entry(caller)
-            .and_modify(|kept| *kept = (*kept).min(first_call_ns))
-            .or_insert(first_call_ns);
-    }
-
     /// Whether evidence whose collection started at `started_ns` may say
-    /// that the caller does not map a module.
+    /// that the caller does not map a module whose first known call by this
+    /// caller was at `first_call_ns`.
     pub(super) fn absent(
-        &self,
+        first_call_ns: Option<u64>,
         caller: CallerId,
         module: ModuleId,
         complete: bool,
         started_ns: u64,
     ) -> Option<ProvenAbsent> {
-        let older = self
-            .first_calls
-            .get(&caller)
-            .is_some_and(|first| started_ns < *first);
+        let older = first_call_ns.is_some_and(|first| started_ns < first);
         (!older).then_some(ProvenAbsent {
             caller,
             module,
@@ -92,7 +82,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         now_ns: u64,
         started_ns: u64,
     ) -> bool {
-        let Some(absent) = self.admission.absent(caller, module, complete, started_ns) else {
+        let first_call_ns = self
+            .registry
+            .edge(caller, module)
+            .and_then(EdgeRecord::first_call_ns);
+        let Some(absent) = Admission::absent(first_call_ns, caller, module, complete, started_ns)
+        else {
             return false;
         };
         self.registry.note_absent(absent, now_ns);

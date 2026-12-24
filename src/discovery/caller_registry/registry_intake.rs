@@ -131,6 +131,15 @@ impl CallerRegistry {
         self.apply_mapping(admitted, info, MappingEvidence::MapsMatch, at_ns);
     }
 
+    /// Keep the caller's first call into a module it maps, known before the
+    /// call is counted; the earliest one stands. It lives and ends with the
+    /// edge, so the edge limit bounds it.
+    pub(crate) fn note_first_call(&mut self, caller: CallerId, module: ModuleId, at_ns: u64) {
+        if let Some(edge) = self.records.edge_mut(caller, module) {
+            edge.called_first_ns = Some(edge.called_first_ns.map_or(at_ns, |was| was.min(at_ns)));
+        }
+    }
+
     /// Scripted [`Self::note_admitted`] from a deep scan.
     #[cfg(test)]
     pub(crate) fn note_mapping(

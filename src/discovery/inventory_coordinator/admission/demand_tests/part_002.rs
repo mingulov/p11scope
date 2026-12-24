@@ -537,6 +537,73 @@ fn a_native_scan_older_than_the_first_call_ends_no_mapping() {
     }
 }
 
+/// The first call counts for its own library only. A was called before the
+/// scan started, B only after it: the scan ends A's mapping and says nothing
+/// about B, which may have been loaded after the scan looked.
+#[test]
+fn a_call_into_one_library_does_not_date_the_first_call_into_another() {
+    let mut coordinator = coordinator_for_demand();
+    let older = self_mapped_shared_object();
+    let (_dir, lane_b, object_b) = lane_over_unmapped_file("younger.so");
+    let (lane_a, object_a) = lane_over_file(&older, "demand-older-library");
+    let pid = std::process::id();
+    let start = crate::attach::monotonic_ns().expect("a test clock reads");
+    let mut caller = None;
+    for (lane, object, called_at) in [
+        (&lane_a, object_a, start + 100),
+        (&lane_b, object_b, start + 200),
+    ] {
+        caller = Some(preedge_caller_for_demand(
+            &mut coordinator,
+            lane,
+            pid,
+            object,
+            start,
+        ));
+        let raw = RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(
+            pid, 11, 1, SLOT, called_at,
+        )]);
+        let admission = coordinator.admit_demand_sources(
+            lane,
+            &raw,
+            NOW,
+            &mut detected_now(),
+            &mut allowance(4),
+        );
+        assert_eq!(admission.attempted.len(), 1);
+    }
+    let caller = caller.expect("both calls name one caller");
+    let owner = crate::process::ProcessViewId(9);
+    let commit = InventoryCommit {
+        owner,
+        complete: true,
+        scan_started_ns: start + 150,
+        serviced_epoch: 0,
+        refresh_pending: false,
+        changed: false,
+    };
+    coordinator.project_native_commit(caller, owner, &commit, &BTreeMap::new(), start + 300);
+    coordinator.registry_mut().publish();
+    for (lane, object, mapping, interruptions) in [
+        (&lane_a, object_a, MappingState::Ended, 1),
+        (&lane_b, object_b, MappingState::Mapped, 0),
+    ] {
+        let registry = coordinator.registry();
+        let edge = registry
+            .edges_of(caller)
+            .find(|edge| {
+                registry
+                    .module(edge.module)
+                    .is_some_and(|module| lane.subset().proves_provider_module(object, &module.key))
+            })
+            .expect("the edge row stays");
+        assert_eq!(
+            (edge.mapping, edge.mapping_interruptions),
+            (mapping, interruptions)
+        );
+    }
+}
+
 /// A process left unread because its maps had not changed loads a provider
 /// and calls it while the pass still collects: the call's edge is newer than
 /// the comparison and stays. An older edge is not shielded.

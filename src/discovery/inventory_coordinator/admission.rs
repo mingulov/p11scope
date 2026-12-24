@@ -78,7 +78,7 @@ impl Admitted {
 }
 
 /// A mapping an examined process no longer shows, from evidence that is not
-/// older than the caller's first observed call. The registry ends or doubts
+/// older than the caller's first known call into it. The registry ends or doubts
 /// an edge for absence only with this value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use]
@@ -206,11 +206,6 @@ owned_state! {
         /// This Binding's calls whose source left the queue unbound.
         leaving: Vec<LeavingCalls>,
         unattributed: UnattributedCalls,
-        /// First observed call per caller admitted on it. A scan that
-        /// started before that instant may have read the process before it
-        /// loaded the provider, so it proves no absence. One entry per
-        /// tracked caller at most.
-        first_calls: BTreeMap<CallerId, u64>,
         /// Images refused because their calls came before their binding,
         /// with the pass of the first refusal. A binding within the grace
         /// lifts the refusal.
@@ -246,10 +241,5 @@ impl Admission {
     /// them names them.
     fn take_unattributed(&mut self) -> UnattributedCalls {
         std::mem::take(&mut self.unattributed)
-    }
-
-    /// Drop what is kept for a caller whose record folded away.
-    pub(super) fn forget_caller(&mut self, caller: CallerId) {
-        self.first_calls.remove(&caller);
     }
 }

@@ -3,6 +3,7 @@
 
 use super::*;
 
+#[path = "repeated_skips.rs"]
 mod repeated_skips;
 
 /// Two processes sign without a pause while the kernel skips hook runs.

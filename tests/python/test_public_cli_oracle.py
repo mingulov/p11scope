@@ -3113,6 +3113,36 @@ class RunnerNoiseTests(unittest.TestCase):
         self.assertIn("learned_first_use=1", result["detail"])
         self.assertIn("learned_staged_files=1", result["detail"])
 
+    @staticmethod
+    def learned_rows(names, staged=1):
+        def mutate(d, l, r):
+            d["evidence"]["skipped"] = [
+                {"name": producer_const("LEARNED_SKIP_SUBJECT"),
+                 "reason": producer_const(name)} for name in names]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
+            d["evidence"]["pid_descendant_gaps"] = 62
+            d["evidence"]["learned_staged_files"] = staged
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        return mutate
+
+    def test_learned_table_read_late_passes_beside_first_use(self):
+        # Hosted runner, 2026-12-24: a program of the machine was gone before
+        # the table of its library was read; the owned counts were exact.
+        rows = self.learned_rows(["LEARNED_FIRST_RUN_REASON", "LEARNED_TABLE_LATE_REASON"])
+        for allowed in (False, True):
+            with self.subTest(allowed=allowed):
+                result = self.run_case_mt_system(rows, allow_pid_descendant_gaps=allowed)
+                self.assertIn("learned_first_use=1", result["detail"])
+                self.assertIn("learned_staged_files=1", result["detail"])
+
+    def test_learned_table_read_late_alone_doubled_or_with_two_files_fails(self):
+        first, late = "LEARNED_FIRST_RUN_REASON", "LEARNED_TABLE_LATE_REASON"
+        for names, staged in (([late], 1), ([first, late, late], 1), ([first, late], 2)):
+            with self.subTest(names=names, staged=staged):
+                result = self.run_case_mt_system(self.learned_rows(names, staged), want=1)
+                self.assertIn("lossy or unknown observation gap class", result["detail"])
+
     def test_learned_first_use_prearm_still_fails_in_strict_mode(self):
         # The original run 44950781943 refusal stays loud: one folded
         # prearm skip with zero stagings is a real loss, never the

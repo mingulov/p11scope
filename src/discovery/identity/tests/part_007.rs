@@ -168,6 +168,53 @@
         );
     }
 
+    /// The same for a file that a manifest names. A second object for it
+    /// would fail every later candidate: "candidate contains the same exact
+    /// provider more than once".
+    #[test]
+    fn a_scan_joins_the_manifest_object_only_with_the_proof_of_its_maps_key() {
+        use super::test_fixture::{
+            PATH, SHA, backing_file, manifest_pin, overlay, reback, split_scan_pin,
+        };
+        let (fd_key, maps_key) = (overlay(41), overlay(21));
+        let dir = tempfile::tempdir().unwrap();
+        let file = backing_file(&dir, "provider.so");
+        let other = backing_file(&dir, "same-bytes.so");
+        for (proven, scanned, count) in [
+            (Some(maps_key), &file, 1),
+            (Some(overlay(22)), &file, 2),
+            (None, &file, 2),
+            (Some(maps_key), &other, 2),
+        ] {
+            let mut kept = manifest_pin(fd_key, SHA, 1);
+            reback(&mut kept, &file);
+            let id = kept.id_for_manifest(fd_key, PATH).unwrap();
+            kept.by_id.get_mut(&id).unwrap().probed_maps_key = proven;
+            let before = RetainedInventoryTarget {
+                entry: kept.by_id[&id].clone(),
+                changed: std::cell::Cell::new(false),
+            };
+            let mut scan = split_scan_pin(maps_key, fd_key, SHA, 1);
+            reback(&mut scan, scanned);
+            if !std::sync::Arc::ptr_eq(scanned, &file) {
+                for entry in scan.by_id.values_mut() {
+                    entry.mapping.mount_id += 1;
+                }
+            }
+            assert!(kept.absorb(scan).is_empty());
+            assert_eq!(kept.pinned().count(), count, "{proven:?}");
+            assert_eq!(kept.id_for_manifest(fd_key, PATH), Some(id));
+            let key = if count == 1 { maps_key } else { fd_key };
+            assert_eq!(kept.summary(id).unwrap().key, key);
+            // Hooks that hold the file from before still belong to it.
+            let named = |key: ObjectKey| {
+                before.matches_key((key.device.major, key.device.minor), key.inode)
+            };
+            assert!(named(key));
+            assert_eq!(named(maps_key), proven == Some(maps_key));
+        }
+    }
+
     /// Characterization twin: a different file under the same maps device
     /// keeps today's behavior — two objects, no join. The split merge must
     /// never fire on the device or the digest alone.

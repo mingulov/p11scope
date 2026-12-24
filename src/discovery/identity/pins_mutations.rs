@@ -212,7 +212,7 @@ impl PinnedObjects {
             return Some(id);
         }
         // Pre-6.8 overlay split join, absorb-time twin of the split
-        // pre-arm refile: the kept pre-arm entry's pin-time probe proved
+        // refiles: the kept pre-arm or manifest entry's pin-time probe proved
         // its exact held fd renders at the incoming scan pin's maps key
         // for the same file, so the scan merges into the kept object
         // instead of minting a second one. A late second object re-keys
@@ -225,7 +225,7 @@ impl PinnedObjects {
                 .by_id
                 .iter()
                 .filter_map(|(id, known)| {
-                    (known.raw.prearm
+                    (known.raw.mount_namespace.is_none()
                         && known.probed_maps_key.as_ref() == Some(&key)
                         && ordinary_identity_equal(known, &entry))
                     .then_some(*id)
@@ -250,8 +250,8 @@ impl PinnedObjects {
                 // Re-key the kept entry onto the incoming scan raw
                 // (maps-canonical, as the split refile leaves it):
                 // retargeting and merges read the entry, while the fd raw
-                // stays as the sole pre-arm resolution alias. No synthetic
-                // pre-arm raw is minted: a second pre-arm raw per path
+                // stays as the sole resolution alias of its input. No synthetic
+                // raw is minted: a second pre-arm or manifest raw per path
                 // would make the refile refuse its repair (two aliases)
                 // and would let a later divergent scan nuke the merged
                 // object instead of refusing only the newcomer.

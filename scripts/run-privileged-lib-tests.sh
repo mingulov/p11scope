@@ -493,8 +493,7 @@ discovery::engine::tests::quantum_prefault::gate_seam::prefault_seam_budget_dead
 discovery::engine::tests::quantum_prefault::gate_seam::prefault_seam_budget_deadline_stops_custody_at_the_second_range
 discovery::engine::tests::quantum_prefault::gate_seam::prefault_seam_spent_window_stops_the_pass
 # 6.14A exit-mapping split: live BPF kind-7 split over owned short-lived
-# children with a default kind-6 twin (cgroup scope, ~25 s). Known-fail on
-# 6.6.157 (pre-existing planner merge divergence, reproduced at lane base).
+# children with a default kind-6 twin (cgroup scope, ~25 s).
 discovery::engine::tests::exit_mappings_live_cgroup_split_and_default_twin
 # Flood-admission (v0.7.2 MUST-fix): a short --system profile floods
 # SIGKILL children (256 MiB mappers with a per-minute K signature,

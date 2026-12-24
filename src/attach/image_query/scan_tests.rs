@@ -109,9 +109,17 @@ fn private_image_hash_requires_permanent_flags_and_original_write_only_fd() {
     for (name, value) in [("IMAGE_CONTINUITY", 24), ("IMAGE_TGID_INDEX", 8)] {
         for count in [1, 262_144] {
             let expected = super::super::map_metadata(aya::maps::MapType::Hash, 8, value, count, 1);
-            validate_image_map_contract(name, expected, expected, write_only.as_fd()).unwrap();
+            validate_image_map_contract(name, expected, expected, || {
+                read_fd_access_mode(write_only.as_raw_fd())
+            })
+            .unwrap();
             for fd in [read_only.as_fd(), read_write.as_fd()] {
-                assert!(validate_image_map_contract(name, expected, expected, fd).is_err());
+                assert!(
+                    validate_image_map_contract(name, expected, expected, || read_fd_access_mode(
+                        fd.as_raw_fd()
+                    ))
+                    .is_err()
+                );
             }
             for actual in [
                 super::super::ExactMapMetadata {
@@ -140,8 +148,10 @@ fn private_image_hash_requires_permanent_flags_and_original_write_only_fd() {
                 },
             ] {
                 assert!(
-                    validate_image_map_contract(name, actual, expected, write_only.as_fd())
-                        .is_err()
+                    validate_image_map_contract(name, actual, expected, || {
+                        read_fd_access_mode(write_only.as_raw_fd())
+                    })
+                    .is_err()
                 );
             }
         }

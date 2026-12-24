@@ -142,7 +142,7 @@ fn privileged_task4_detailed_physical_identity_controls() -> Result<()> {
         let map_max = |name| -> Result<u32> {
             let map = session
                 .ebpf
-                .map(name)
+                .map_for_test(name)
                 .with_context(|| format!("{name} map"))?;
             Ok(crate::attach::read_map_metadata(name, detailed_map_data(map)?)?.max_entries)
         };
@@ -155,7 +155,7 @@ fn privileged_task4_detailed_physical_identity_controls() -> Result<()> {
     }
     let events_capacity = crate::attach::read_map_metadata(
         "EVENTS",
-        detailed_map_data(first.ebpf.map("EVENTS").context("EVENTS")?)?,
+        detailed_map_data(first.ebpf.map_for_test("EVENTS").context("EVENTS")?)?,
     )?
     .max_entries;
     eprintln!(
@@ -469,7 +469,7 @@ fn assert_task4_highslot_maps(
         rv,
     } = expected;
     let start_map: HashMap<_, StartKey, CallStart> =
-        HashMap::try_from(session.ebpf.map("START").context("START")?)?;
+        HashMap::try_from(session.ebpf.map_for_test("START").context("START")?)?;
     let rows = start_map
         .iter()
         .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -492,7 +492,7 @@ fn assert_task4_highslot_maps(
         })
         .transpose()?;
     let stats: PerCpuArray<_, SlotStats> =
-        PerCpuArray::try_from(session.ebpf.map("STATS").context("STATS")?)?;
+        PerCpuArray::try_from(session.ebpf.map_for_test("STATS").context("STATS")?)?;
     for id in 0..2_049 {
         let mut actual = SlotStats::ZERO;
         for cpu in stats.get(&id, 0)?.iter() {
@@ -520,14 +520,14 @@ fn assert_task4_highslot_maps(
         }))?;
     }
     let owner: Array<_, ThreadOwnerControl> =
-        Array::try_from(session.ebpf.map("OWNER_CTL").context("OWNER_CTL")?)?;
+        Array::try_from(session.ebpf.map_for_test("OWNER_CTL").context("OWNER_CTL")?)?;
     let actual_owner = crate::attach::owner_control_fields(owner.get(&0, 0)?);
     ensure!(
         actual_owner == [THREAD_OWNER_LIMIT, outstanding, 0, 0, 0, abandoned, 0],
         "{phase}: high-slot owner debt or poison {actual_owner:?}"
     );
     let rv_map: PerCpuHashMap<_, RvKey, u64> =
-        PerCpuHashMap::try_from(session.ebpf.map("RV_COUNTS").context("RV_COUNTS")?)?;
+        PerCpuHashMap::try_from(session.ebpf.map_for_test("RV_COUNTS").context("RV_COUNTS")?)?;
     let rows = rv_map.iter().collect::<std::result::Result<Vec<_>, _>>()?;
     ensure!(
         rows.len() == usize::from(rv.is_some()),

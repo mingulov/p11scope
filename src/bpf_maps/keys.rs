@@ -133,3 +133,47 @@ macro_rules! map_key {
     };
 }
 pub(crate) use map_key;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `map_key!` runs the same call while compiling, where the refusal is
+    /// the compiler's error.
+    #[test]
+    fn a_key_is_refused_outside_the_home_of_its_map() {
+        let refusal = |map: &'static str| {
+            let refused = std::panic::catch_unwind(|| Key::at_home(map)).err();
+            *refused.unwrap().downcast::<String>().unwrap()
+        };
+        assert_eq!(
+            refusal("CONFIG"),
+            "the BPF map CONFIG is reached only from src/bpf_maps/config"
+        );
+    }
+
+    #[test]
+    fn a_home_is_a_file_or_a_directory_wherever_the_build_puts_it() {
+        let home = b"src/attach/snapshot";
+        for file in [
+            "src/attach/snapshot.rs",
+            "src/attach/snapshot/publish.rs",
+            "/build/p11scope/src/attach/snapshot.rs",
+        ] {
+            assert!(within(file.as_bytes(), home), "{file}");
+        }
+        for file in [
+            "src/attach/snapshots.rs",
+            "src/attach.rs",
+            "other_src/attach/snapshot.rs",
+        ] {
+            assert!(!within(file.as_bytes(), home), "{file}");
+        }
+    }
+
+    #[test]
+    fn every_map_has_one_home() {
+        let names: std::collections::BTreeSet<_> = HOMES.iter().map(|home| home.map).collect();
+        assert_eq!(names.len(), HOMES.len());
+    }
+}

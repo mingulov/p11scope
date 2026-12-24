@@ -90,6 +90,7 @@ pub(crate) use crate::attach::selected_detailed::baseline::scripted_observation;
 pub(crate) use crate::attach::selected_detailed::baseline::{
     BindingObservation, CallerImageObservation,
 };
+use crate::bpf_maps::Ebpf;
 use crate::capacity::{CallerBudget, InventoryBudget};
 use crate::discovery::identity::{PinnedObjectId, RetainedInventoryTarget};
 use crate::discovery::inventory_attach_set::{
@@ -97,15 +98,12 @@ use crate::discovery::inventory_attach_set::{
 };
 use crate::process::PidPin;
 use anyhow::{Context as _, Result, bail, ensure};
-use aya::Ebpf;
-use aya::maps::Map;
 use p11scope_ebpf_common::inventory_callers::{CallerObjectKey, CallerObjectUse};
 use p11scope_ebpf_common::{
     DISCOVERY_KIND_EXEC, DiscoveryRecord, ImageIdentity, ImageIdentityControl, ThreadOwnerControl,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
-use std::os::fd::AsFd as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};

@@ -798,12 +798,12 @@ fn task4_session_witness(
     scope_pid: u32,
 ) -> Result<Task4SessionWitness> {
     ensure!(session_generation > 0 && scope_pid > 0);
-    let stats_map_id = detailed_map_data(session.ebpf.map("STATS").context("STATS map")?)?
+    let stats_map_id = detailed_map_data(session.ebpf.map_for_test("STATS").context("STATS map")?)?
         .info()?
         .id();
     ensure!(stats_map_id > 0 && ids.maps.contains(&stats_map_id));
     let pid_filter: HashMap<_, u32, u64> =
-        HashMap::try_from(session.ebpf.map("PID_FILTER").context("PID_FILTER map")?)?;
+        HashMap::try_from(session.ebpf.map_for_test("PID_FILTER").context("PID_FILTER map")?)?;
     let entries = pid_filter
         .iter()
         .collect::<std::result::Result<Vec<_>, _>>()?;

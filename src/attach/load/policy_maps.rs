@@ -4,14 +4,15 @@
 
 use super::*;
 use crate::attach::bpf_sys::{BPF_F_RDONLY_PROG, BPF_MAP_FREEZE};
+use crate::bpf_maps::{Shape, Variant};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ExactMapMetadata {
-    pub(in crate::attach) map_type: MapType,
-    pub(in crate::attach) key_size: u32,
-    pub(in crate::attach) value_size: u32,
-    pub(in crate::attach) max_entries: u32,
-    pub(in crate::attach) flags: u32,
+    pub(crate) map_type: MapType,
+    pub(crate) key_size: u32,
+    pub(crate) value_size: u32,
+    pub(crate) max_entries: u32,
+    pub(crate) flags: u32,
 }
 
 pub(in crate::attach) const fn map_metadata(
@@ -140,6 +141,26 @@ pub(crate) fn policy_map_data<'a>(name: &str, map: &'a Map) -> Result<&'a aya::m
     }
 }
 
+/// A policy map by its look alone, for the steps that have only a name.
+pub(in crate::attach) fn policy_shape<'a>(
+    name: &str,
+    map: impl Into<Shape<'a>>,
+) -> Result<Shape<'a>> {
+    let map = map.into();
+    match map.variant() {
+        Variant::Array | Variant::HashMap | Variant::CgroupArray | Variant::ProgramArray => Ok(map),
+        _ => bail!("refusing unexpected {name} policy map variant {map:?}"),
+    }
+}
+
+pub(in crate::attach) fn validate_shape(
+    name: &str,
+    map: Shape<'_>,
+    expected: ExactMapMetadata,
+) -> Result<()> {
+    compare_map_metadata(name, map.metadata(name)?, expected)
+}
+
 pub(in crate::attach) fn validate_map_metadata(
     name: &str,
     data: &aya::maps::MapData,
@@ -177,8 +198,8 @@ pub(in crate::attach) fn validate_policy_map(
     name: &str,
     expected: ExactMapMetadata,
 ) -> Result<()> {
-    let map = ebpf.map(name).with_context(|| format!("{name} map"))?;
-    validate_map_metadata(name, policy_map_data(name, map)?, expected)
+    let map = ebpf.shape(name).with_context(|| format!("{name} map"))?;
+    validate_shape(name, policy_shape(name, map)?, expected)
 }
 
 pub(in crate::attach) fn validate_policy_maps(ebpf: &Ebpf, object_has_unsafe: bool) -> Result<()> {
@@ -188,7 +209,7 @@ pub(in crate::attach) fn validate_policy_maps(ebpf: &Ebpf, object_has_unsafe: bo
     for (name, expected) in FEATURE_POLICY_MAPS {
         if object_has_unsafe {
             validate_policy_map(ebpf, name, expected)?;
-        } else if ebpf.map(name).is_some() {
+        } else if ebpf.shape(name).is_some() {
             bail!("{name} must be absent from the default eBPF object");
         }
     }
@@ -242,23 +263,23 @@ pub(in crate::attach) fn validate_pid_start_tick_map(
     let map = crate::bpf_maps::scope_filter::starts::map(ebpf);
     pid_start_tick_verdict(map.is_some(), roots, expected)?;
     if let Some(map) = map {
-        validate_map_metadata(
+        validate_shape(
             NAME,
-            policy_map_data(NAME, map)?,
+            policy_shape(NAME, map)?,
             map_metadata(MapType::Hash, 4, 8, 1_024, BPF_F_RDONLY_PROG),
         )?;
     }
     Ok(())
 }
 
-pub(in crate::attach) fn freeze_map(name: &str, map: &Map) -> Result<()> {
-    let data = if is_identity_map(name) {
-        identity_map_data(name, map)
+pub(in crate::attach) fn freeze_map<'a>(name: &str, map: impl Into<Shape<'a>>) -> Result<()> {
+    let map = if is_identity_map(name) {
+        identity_shape(name, map)
     } else {
-        policy_map_data(name, map)
+        policy_shape(name, map)
     }
     .with_context(|| format!("refusing to freeze unexpected {name} map variant"))?;
-    freeze_map_data(name, data)
+    map.freeze(name)
 }
 
 /// Issue the freeze only after the owning object's exact map contract was

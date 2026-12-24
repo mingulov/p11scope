@@ -202,7 +202,7 @@ impl ScopeBitmap {
 
     pub(crate) fn replace(
         &mut self,
-        ebpf: &mut aya::Ebpf,
+        ebpf: &mut crate::bpf_maps::Ebpf,
         tgids: &[u32],
     ) -> Result<(), ProbeError> {
         self.ready = false;
@@ -242,7 +242,10 @@ impl ScopeBitmap {
     /// [`write_permissive_scope_bitmap`]). Sticky: later calls are
     /// no-ops, since the map already permits every representable tgid
     /// and numbering never changes under a running process.
-    pub(crate) fn replace_permissive(&mut self, ebpf: &mut aya::Ebpf) -> Result<(), ProbeError> {
+    pub(crate) fn replace_permissive(
+        &mut self,
+        ebpf: &mut crate::bpf_maps::Ebpf,
+    ) -> Result<(), ProbeError> {
         self.ready = false;
         if !self.permissive {
             write_permissive_scope_bitmap(ebpf)?;

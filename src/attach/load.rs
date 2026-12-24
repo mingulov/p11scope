@@ -9,7 +9,7 @@ pub(super) use policy_map_names::{PAIR_POLICY_MAP, STACK_GUARD_MAP, TAIL_POLICY_
 pub(crate) use self::flavor::*;
 pub(crate) use self::identity_maps::*;
 pub(crate) use self::kernel_probes::*;
-pub(super) use self::map_elements::*;
+pub(crate) use self::map_elements::*;
 pub(crate) use self::policy_maps::*;
 pub(crate) use self::refusals::*;
 
@@ -128,7 +128,7 @@ pub(super) fn load_capture_object_bytes_with_images(
     if let Some(entries) = evidence_start_entries {
         loader.map_max_entries("EVIDENCE_START", entries);
     }
-    loader.load(object)
+    Ebpf::load(&mut loader, object)
 }
 
 pub(super) fn validate_runtime_maps(ebpf: &Ebpf, discovery_bytes: u32) -> Result<()> {

@@ -3,6 +3,7 @@
 //! split-from: src/attach/counter_banks/io.rs
 
 use super::*;
+use crate::bpf_maps::map_key;
 
 pub(in crate::attach::counter_banks) fn observe_route(
     ebpf: &Ebpf,
@@ -11,7 +12,7 @@ pub(in crate::attach::counter_banks) fn observe_route(
     expected: CountsBankRoute,
 ) -> Result<Option<bool>, BankRefusal> {
     let map = ebpf
-        .map("COUNTER_BANK_META")
+        .map(map_key!("COUNTER_BANK_META"))
         .ok_or(BankRefusal::Shape(BankShapeCause::MetaMapMissing))?;
     if geometry.is_legacy() {
         let map: HashMap<_, u32, BankMetadata> = HashMap::try_from(map)
@@ -38,7 +39,7 @@ pub(in crate::attach::counter_banks) fn observe_native_commit(
     transaction: u64,
     expected: CountsBankCommit,
 ) -> CommitObservation {
-    let Some(map) = ebpf.map("COUNTER_BANK_COMMIT") else {
+    let Some(map) = ebpf.map(map_key!("COUNTER_BANK_COMMIT")) else {
         return CommitObservation::Unreadable;
     };
     if geometry.is_legacy() {
@@ -309,7 +310,7 @@ impl BankIo for NativeIo<'_> {
         let map = self
             .session
             .ebpf
-            .map_mut("COUNTER_BANK_META")
+            .map_mut(map_key!("COUNTER_BANK_META"))
             .ok_or(BankRefusal::Shape(BankShapeCause::InsertRouteMetaMissing))?;
         let result = if self.geometry.is_legacy() {
             let mut map: HashMap<_, u32, BankMetadata> = HashMap::try_from(map)
@@ -470,7 +471,7 @@ impl BankIo for NativeIo<'_> {
         let map = self
             .session
             .ebpf
-            .map_mut("COUNTER_BANK_COMMIT")
+            .map_mut(map_key!("COUNTER_BANK_COMMIT"))
             .ok_or(BankRefusal::Shape(BankShapeCause::InsertCommitMissing))?;
         if self.geometry.is_legacy() {
             let mut map: HashMap<_, u64, BankCommit> = HashMap::try_from(map)
@@ -515,7 +516,7 @@ impl BankIo for NativeIo<'_> {
         let map = self
             .session
             .ebpf
-            .map_mut("COUNTER_BANK_META")
+            .map_mut(map_key!("COUNTER_BANK_META"))
             .ok_or(BankRefusal::Shape(BankShapeCause::RemoveRouteMetaMissing))?;
         if self.geometry.is_legacy() {
             let mut map: HashMap<_, u32, BankMetadata> = HashMap::try_from(map)

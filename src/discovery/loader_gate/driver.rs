@@ -108,7 +108,7 @@ impl LoaderAckDriver {
     /// it, and every slot a hook has used once is withheld for good. Until
     /// there is such a program this refuses with `NoRetiringProgram`.
     pub(crate) fn open(
-        ebpf: &mut aya::Ebpf,
+        ebpf: &mut crate::bpf_maps::Ebpf,
         descriptor_ceiling: u64,
     ) -> anyhow::Result<Option<Self>> {
         GateCells::take(ebpf)?
@@ -126,7 +126,7 @@ impl LoaderAckDriver {
     /// The driver of a real gate whose rows no program retires.
     #[cfg(test)]
     pub(crate) fn open_unretired(
-        ebpf: &mut aya::Ebpf,
+        ebpf: &mut crate::bpf_maps::Ebpf,
         descriptor_ceiling: u64,
     ) -> anyhow::Result<Option<Self>> {
         GateCells::take(ebpf)?

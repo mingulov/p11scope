@@ -3,6 +3,7 @@
 //! split-from: src/attach/inventory/activation.rs
 
 use super::*;
+use crate::bpf_maps::map_key;
 
 pub(in crate::attach::inventory) struct InventoryReadWindow {
     pub(super) max_cells: usize,
@@ -166,11 +167,7 @@ pub(super) fn read_inventory_health_flavor(
         &mut health.failures,
     );
     health.usage_evidence = keep(
-        crate::bpf_maps::counters::per_cpu_sums(
-            ebpf.map("USAGE_EVIDENCE"),
-            "USAGE_EVIDENCE",
-            deadline,
-        ),
+        crate::bpf_maps::counters::per_cpu_sums(ebpf, map_key!("USAGE_EVIDENCE"), deadline),
         &mut health.failures,
     );
     health.owner = keep(

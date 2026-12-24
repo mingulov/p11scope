@@ -6,9 +6,9 @@
 //! must be visible as a `malformed` count, never guessed at via a
 //! transmute of the wrong number of bytes.
 
+use crate::bpf_maps::Ebpf;
 use anyhow::{Context as _, Result};
-use aya::Ebpf;
-use aya::maps::{Map, MapData};
+use aya::maps::MapData;
 use p11scope_ebpf_common::object_journal::{
     JournalRecord, ValidatedJournalEnd, decode_journal_record,
 };
@@ -23,8 +23,7 @@ use std::ops::{ControlFlow, Deref};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::{
-    num::NonZeroU64,
-    os::fd::{AsFd, BorrowedFd, OwnedFd},
+    os::fd::{AsFd, BorrowedFd},
     sync::Arc,
 };
 

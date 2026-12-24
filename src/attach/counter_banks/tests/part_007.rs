@@ -24,7 +24,7 @@ fn counter_bank_multi_storage_remains_paid_after_clean_rollback() {
             .iter()
             .flat_map(|link| match link {
                 RegisteredLink::MultiUProbe { fds, .. } => {
-                    fds.iter().map(AsRawFd::as_raw_fd).collect::<Vec<_>>()
+                    fds.iter().map(std::os::fd::AsRawFd::as_raw_fd).collect::<Vec<_>>()
                 }
                 _ => unreachable!(),
             })

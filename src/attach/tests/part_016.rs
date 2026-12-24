@@ -153,7 +153,7 @@ fn downgrade_in_place_tight_loop_keeps_exact_counts_lp64() -> anyhow::Result<()>
         {
             let switch = session
                 .ebpf
-                .map_mut("SLOT_COUNT_ONLY")
+                .map_mut_for_test("SLOT_COUNT_ONLY")
                 .context("switch map")?;
             let mut gate = aya::maps::Array::<_, u32>::try_from(switch)?;
             gate.set(0, 0, 0)?;
@@ -499,7 +499,7 @@ fn rebuild_refuses_semantic_survivor_over_a_set_switch_lp64() -> anyhow::Result<
     {
         let switch = session
             .ebpf
-            .map_mut("SLOT_COUNT_ONLY")
+            .map_mut_for_test("SLOT_COUNT_ONLY")
             .context("switch map")?;
         let mut gate = aya::maps::Array::<_, u32>::try_from(switch)?;
         gate.set(1, 1, 0)?;
@@ -643,7 +643,7 @@ fn refused_downgrade_commit_disputes_identical_slot_revalidation_lp64() -> anyho
     {
         let switch = session
             .ebpf
-            .map_mut("SLOT_COUNT_ONLY")
+            .map_mut_for_test("SLOT_COUNT_ONLY")
             .context("switch map")?;
         let mut gate = aya::maps::Array::<_, u32>::try_from(switch)?;
         gate.set(0, 1, 0)?;

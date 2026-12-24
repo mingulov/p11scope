@@ -6,7 +6,7 @@ fn task4_identity_session_snapshot(
     calls_seen: usize,
 ) -> Result<serde_json::Value> {
     let starts: HashMap<_, StartKey, CallStart> =
-        HashMap::try_from(session.ebpf.map("START").context("identity START")?)?;
+        HashMap::try_from(session.ebpf.map_for_test("START").context("identity START")?)?;
     let start_rows = starts
         .iter()
         .collect::<std::result::Result<Vec<_>, _>>()?
@@ -14,12 +14,12 @@ fn task4_identity_session_snapshot(
     let owner: Array<_, ThreadOwnerControl> = Array::try_from(
         session
             .ebpf
-            .map("OWNER_CTL")
+            .map_for_test("OWNER_CTL")
             .context("identity OWNER_CTL")?,
     )?;
     let control = owner.get(&0, 0)?;
     let stats: PerCpuArray<_, SlotStats> =
-        PerCpuArray::try_from(session.ebpf.map("STATS").context("identity STATS")?)?;
+        PerCpuArray::try_from(session.ebpf.map_for_test("STATS").context("identity STATS")?)?;
     let mut stats_rows = Vec::with_capacity(2);
     for slot in 0..2 {
         let mut total = SlotStats::ZERO;
@@ -37,7 +37,7 @@ fn task4_identity_session_snapshot(
     let rv_map: PerCpuHashMap<_, RvKey, u64> = PerCpuHashMap::try_from(
         session
             .ebpf
-            .map("RV_COUNTS")
+            .map_for_test("RV_COUNTS")
             .context("identity RV_COUNTS")?,
     )?;
     let mut rv_rows = BTreeMap::new();
@@ -72,7 +72,7 @@ fn task4_identity_held_start(
     pid: u32,
 ) -> Result<(ImageIdentity, u64)> {
     let starts: HashMap<_, StartKey, CallStart> =
-        HashMap::try_from(session.ebpf.map("START").context("held identity START")?)?;
+        HashMap::try_from(session.ebpf.map_for_test("START").context("held identity START")?)?;
     let held = starts.iter().collect::<std::result::Result<Vec<_>, _>>()?;
     let pid_tgid = u64::from(pid) << 32 | u64::from(pid);
     ensure!(
@@ -83,7 +83,7 @@ fn task4_identity_held_start(
             && held[0].1.image.task_cookie != 0
     );
     let stats: PerCpuArray<_, SlotStats> =
-        PerCpuArray::try_from(session.ebpf.map("STATS").context("held identity STATS")?)?;
+        PerCpuArray::try_from(session.ebpf.map_for_test("STATS").context("held identity STATS")?)?;
     let mut entered = 0;
     let mut returned = 0;
     for cpu in stats.get(&slot, 0)?.iter() {
@@ -147,7 +147,7 @@ fn task4_identity_terminal_session(
     raw_calls: usize,
 ) -> Result<serde_json::Value> {
     let starts: HashMap<_, StartKey, CallStart> =
-        HashMap::try_from(session.ebpf.map("START").context("terminal START")?)?;
+        HashMap::try_from(session.ebpf.map_for_test("START").context("terminal START")?)?;
     let start_rows = starts
         .iter()
         .collect::<std::result::Result<Vec<_>, _>>()?
@@ -155,7 +155,7 @@ fn task4_identity_terminal_session(
     let owner: Array<_, ThreadOwnerControl> = Array::try_from(
         session
             .ebpf
-            .map("OWNER_CTL")
+            .map_for_test("OWNER_CTL")
             .context("terminal OWNER_CTL")?,
     )?;
     let control = owner.get(&0, 0)?;
@@ -256,7 +256,7 @@ fn detailed_sweep_gate(n: u32, cell: Option<&'static str>) -> Result<()> {
     let map_max = |name| -> Result<u32> {
         let map = session
             .ebpf
-            .map(name)
+            .map_for_test(name)
             .with_context(|| format!("{name} map"))?;
         Ok(crate::attach::read_map_metadata(name, detailed_map_data(map)?)?.max_entries)
     };
@@ -312,7 +312,7 @@ fn detailed_sweep_gate(n: u32, cell: Option<&'static str>) -> Result<()> {
     caller.hold_exact_return_in_body(0, 0)?;
     evidence.caller(&mut caller, "after_go")?;
     let starts: HashMap<_, StartKey, CallStart> =
-        HashMap::try_from(session.ebpf.map("START").context("held first START")?)?;
+        HashMap::try_from(session.ebpf.map_for_test("START").context("held first START")?)?;
     let held = starts.iter().collect::<std::result::Result<Vec<_>, _>>()?;
     ensure!(held.len() == 1, "Detailed held first call lacks sole START");
     let (start_key, start) = held[0];
@@ -328,7 +328,7 @@ fn detailed_sweep_gate(n: u32, cell: Option<&'static str>) -> Result<()> {
     let witness_image = start.image;
     let witness_ts_ns = start.ts_ns;
     let stats: PerCpuArray<_, SlotStats> =
-        PerCpuArray::try_from(session.ebpf.map("STATS").context("held first STATS")?)?;
+        PerCpuArray::try_from(session.ebpf.map_for_test("STATS").context("held first STATS")?)?;
     let mut held_stats = SlotStats::ZERO;
     for cpu in stats.get(&0, 0)?.iter() {
         held_stats.entered += cpu.entered;

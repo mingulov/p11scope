@@ -4,10 +4,11 @@
 //! writes; the iterator reads.
 
 pub(crate) mod words {
-    use aya::Ebpf;
+    use crate::bpf_maps::Ebpf;
+    use crate::bpf_maps::keys::{Key, map_key};
     use aya::maps::{Array, MapData, MapError};
 
-    const NAME: &str = "scope_bitmap";
+    const NAME: Key = map_key!("scope_bitmap");
 
     pub(crate) struct ScopeWords<'a>(Array<&'a mut MapData, u64>);
 

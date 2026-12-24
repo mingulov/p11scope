@@ -27,25 +27,7 @@ pub(crate) struct DiscoveryDrain<S> {
 
 impl OwnedDiscoveryDrain {
     pub(crate) fn for_session(ebpf: &Ebpf, domain: &DiscoveryDomain) -> Result<Self> {
-        let Map::RingBuf(data) =
-            crate::bpf_maps::rings::discovery::map(ebpf).context("DISCOVERY map")?
-        else {
-            anyhow::bail!("DISCOVERY is not a ring buffer");
-        };
-        anyhow::ensure!(
-            u64::from(data.info()?.id()) == domain.id(),
-            "DISCOVERY map does not match retained domain"
-        );
-        let retained = domain
-            .as_fd()
-            .try_clone_to_owned()
-            .context("duplicating retained DISCOVERY descriptor")?;
-        let data = MapData::from_fd(retained).context("reopening retained DISCOVERY map")?;
-        anyhow::ensure!(
-            u64::from(data.info()?.id()) == domain.id(),
-            "DISCOVERY map does not match retained domain"
-        );
-        let ring = aya::maps::RingBuf::try_from(Map::from_map_data(data)?)?;
+        let ring = crate::bpf_maps::rings::discovery::reader(ebpf, &domain.0)?;
         Ok(Self {
             source: ring,
             consumed: 0,

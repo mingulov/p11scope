@@ -595,7 +595,7 @@ fn native_helper_suite_abi_routing_driver_preserves_runtime_ownership_and_failur
 fn abi_routing_example_prepares_unowned_identity_before_either_attach() {
     let attach = split_sources::read_ordered("src/attach.rs");
     let example = read("examples/abi-routing.rs");
-    let wrapper = split_sources::item_inner("src/attach.rs", "fn prepare_qualification_identity");
+    let wrapper = split_sources::item_inner("src/attach.rs", "fn prepare_unowned_identity");
     assert_abi_routing_identity_contract(wrapper, &attach, &example).unwrap();
 
     let swallowed = wrapper.replacen(
@@ -609,7 +609,7 @@ fn abi_routing_example_prepares_unowned_identity_before_either_attach() {
         "qualification identity wrapper must return preparation failures"
     );
 
-    let preparation = "    p11scope::attach::prepare_qualification_identity(&mut ebpf, child_pid)\n        .context(\"preparing qualification identity maps\")?;\n";
+    let preparation = "    ebpf = p11scope::attach::prepare_qualification_identity(ebpf, child_pid)\n        .context(\"preparing qualification identity maps\")?;\n";
     let omitted = example.replacen(preparation, "", 1);
     assert_ne!(example, omitted, "omitted-preparation mutation must apply");
     assert!(

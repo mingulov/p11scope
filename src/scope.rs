@@ -5,8 +5,9 @@
 //! the explicit system scope, never a missing filter.
 
 use crate::attach::{CapturePolicy, Scope};
+use crate::bpf_maps::Ebpf;
+use crate::bpf_maps::map_key;
 use anyhow::{Context as _, Result, bail};
-use aya::Ebpf;
 use aya::maps::CgroupArray;
 use p11scope_ebpf_common::{
     CFG_FLAGS, FLAG_CGROUP_FILTER, FLAG_PAUSE_ENABLED, FLAG_PID_FILTER, FLAG_POLICY_INVENTORY,
@@ -763,7 +764,7 @@ impl ScopePublicationIo for EbpfScopeIo<'_> {
     fn insert_cgroup(&mut self, directory: File) -> Result<()> {
         let mut groups: CgroupArray<_> = CgroupArray::try_from(
             self.0
-                .map_mut("CGROUP_FILTER")
+                .map_mut(map_key!("CGROUP_FILTER"))
                 .context("CGROUP_FILTER map")?,
         )?;
         groups.set(0, directory, 0)?;

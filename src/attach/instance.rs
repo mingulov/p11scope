@@ -24,15 +24,16 @@
 
 use super::{BpfMapElementAttr, StaticRoots, bpf_map_element_syscall};
 use crate::attach::bpf_sys::{BPF_MAP_LOOKUP_ELEM, BPF_MAP_UPDATE_ELEM, BPF_NOEXIST};
+use crate::bpf_maps::Ebpf;
 use crate::discovery::identity::{PinnedObjectId, PinnedObjects, RetainedInventoryTarget};
 use crate::discovery::instances::MappedFileIdentity;
 use crate::plan::Slot;
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
+use aya::Btf;
 use aya::maps::{Array, HashMap, MapData, MapType};
 use aya::programs::fentry::FEntryLinkId;
 use aya::programs::fexit::FExitLinkId;
 use aya::programs::{FEntry, FExit};
-use aya::{Btf, Ebpf};
 use p11scope_ebpf_common::{
     InstanceCalib, InstanceCounters, InstanceFileKey, InstanceRecord, JournalAdmissionControl,
     instance,

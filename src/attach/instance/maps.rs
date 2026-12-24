@@ -3,6 +3,7 @@
 //! split-from: src/attach/instance.rs
 
 use super::*;
+use crate::bpf_maps::map_key;
 
 /// Readers over the session's instance maps.
 pub(crate) struct InstanceMaps<'a> {
@@ -12,7 +13,7 @@ pub(crate) struct InstanceMaps<'a> {
 impl InstanceMaps<'_> {
     pub(crate) fn global(&self, file_slot: u32) -> Result<u64> {
         let map: Array<&MapData, u64> =
-            Array::try_from(self.ebpf.map("G_EPOCH").context("G_EPOCH map")?)?;
+            Array::try_from(self.ebpf.map(map_key!("G_EPOCH")).context("G_EPOCH map")?)?;
         Ok(map.get(&file_slot, 0)?)
     }
 
@@ -35,7 +36,7 @@ impl InstanceMaps<'_> {
     pub(crate) fn counters(&self) -> Result<InstanceCounters> {
         let map: Array<&MapData, InstanceCounters> = Array::try_from(
             self.ebpf
-                .map("INSTANCE_COUNT")
+                .map(map_key!("INSTANCE_COUNT"))
                 .context("INSTANCE_COUNT map")?,
         )?;
         Ok(map.get(&0, 0)?)
@@ -44,7 +45,7 @@ impl InstanceMaps<'_> {
     /// The process record through its pidfd; `None` when it never mutated a
     /// watched file (callers refuse absence; it is not a zero admission).
     pub(crate) fn record(&self, pidfd: BorrowedFd<'_>) -> Result<Option<InstanceRecord>> {
-        task_storage_lookup(self.ebpf, "PROC_EPOCH", pidfd)
+        proc_record(self.ebpf, pidfd)
     }
 
     /// The Detailed-only admission control row (`JOURNAL_MARKER_CTL[0]`):
@@ -59,7 +60,13 @@ impl InstanceMaps<'_> {
 
     /// The image cookie through the same pidfd (TASK_COOKIE on the leader).
     pub(crate) fn cookie(&self, pidfd: BorrowedFd<'_>) -> Result<Option<u64>> {
-        task_storage_lookup(self.ebpf, "TASK_COOKIE", pidfd)
+        match crate::bpf_maps::identity_controls::task_cookie::of(self.ebpf, pidfd)
+            .context("TASK_COOKIE map")?
+        {
+            Ok(cookie) => Ok(Some(cookie)),
+            Err(error) if error.raw_os_error() == Some(libc::ENOENT) => Ok(None),
+            Err(error) => Err(anyhow!(error)).context("looking up TASK_COOKIE by pidfd"),
+        }
     }
 
     /// Raises the fault generation from userspace (hook-program misses):
@@ -248,28 +255,27 @@ pub(crate) fn fetch_add_mmapped_attach(fd: BorrowedFd<'_>) -> Result<u64> {
     minted
 }
 
-pub(super) fn task_storage_lookup<T: Copy + Default>(
-    ebpf: &Ebpf,
-    name: &str,
-    pidfd: BorrowedFd<'_>,
-) -> Result<Option<T>> {
-    let data =
-        match crate::bpf_maps::for_table_read(ebpf, name).with_context(|| format!("{name} map"))? {
-            aya::maps::Map::Unsupported(data) => data,
-            other => bail!("unexpected {name} map variant {other:?}"),
-        };
+fn proc_epoch(ebpf: &Ebpf) -> Result<&MapData> {
+    match ebpf.map(map_key!("PROC_EPOCH")).context("PROC_EPOCH map")? {
+        aya::maps::Map::Unsupported(data) => Ok(data),
+        other => bail!("unexpected PROC_EPOCH map variant {other:?}"),
+    }
+}
+
+fn proc_record(ebpf: &Ebpf, pidfd: BorrowedFd<'_>) -> Result<Option<InstanceRecord>> {
+    let data = proc_epoch(ebpf)?;
     let key = pidfd.as_raw_fd();
-    let mut value = T::default();
+    let mut value = InstanceRecord::default();
     let attr = BpfMapElementAttr {
         map_fd: data.fd().as_fd().as_raw_fd() as u32,
         key: (&key as *const i32) as u64,
-        value: (&mut value as *mut T) as u64,
+        value: (&mut value as *mut InstanceRecord) as u64,
         ..BpfMapElementAttr::default()
     };
     match bpf_map_element_syscall(BPF_MAP_LOOKUP_ELEM, &attr, size_of_val(&attr)) {
         Ok(()) => Ok(Some(value)),
         Err(error) if error.raw_os_error() == Some(libc::ENOENT) => Ok(None),
-        Err(error) => Err(anyhow!(error)).with_context(|| format!("looking up {name} by pidfd")),
+        Err(error) => Err(anyhow!(error)).context("looking up PROC_EPOCH by pidfd"),
     }
 }
 
@@ -277,10 +283,7 @@ pub(super) fn task_storage_lookup<T: Copy + Default>(
 /// pidfd names the task itself, so neither a pid namespace, a reused pid nor
 /// a child process can stand in for it.
 pub(super) fn mark_observer(ebpf: &Ebpf) -> Result<()> {
-    let data = match ebpf.map("PROC_EPOCH").context("PROC_EPOCH map")? {
-        aya::maps::Map::Unsupported(data) => data,
-        other => bail!("unexpected PROC_EPOCH map variant {other:?}"),
-    };
+    let data = proc_epoch(ebpf)?;
     let own = crate::process::PidPin::open(std::process::id()).map_err(anyhow::Error::msg)?;
     let key = own.pidfd().map_err(anyhow::Error::msg)?.as_raw_fd();
     let value = InstanceRecord {

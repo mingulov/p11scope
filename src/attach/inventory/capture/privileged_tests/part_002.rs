@@ -290,7 +290,7 @@ fn usage_bit(capture: &InventoryCapture, endpoint: EndpointId) -> Result<u64> {
         bail!("capture is not active");
     };
     let map: aya::maps::Array<_, u64> =
-        aya::maps::Array::try_from(active.state().ebpf().map("USAGE").context("USAGE")?)?;
+        aya::maps::Array::try_from(active.state().ebpf().map_for_test("USAGE").context("USAGE")?)?;
     Ok(map.get(&endpoint.0, 0)?)
 }
 

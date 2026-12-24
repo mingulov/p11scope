@@ -28,7 +28,7 @@ fn privileged_object_continuity_refusal_preserves_s1_base() -> Result<()> {
         ensure!(harness.session.static_multi_attached());
         ensure!(harness.session.backend_fallback().is_none());
         ensure!(!embedded_object_is_stubbed());
-        let Some(Map::LruHashMap(starts)) = harness.session.ebpf.map("INSTANCE_START") else {
+        let Some(Map::LruHashMap(starts)) = harness.session.ebpf.map_for_test("INSTANCE_START") else {
             bail!("expected native INSTANCE_START LRU map");
         };
         let info = starts.info()?;
@@ -44,7 +44,7 @@ fn privileged_object_continuity_refusal_preserves_s1_base() -> Result<()> {
         }
         // The staged EVENTS drain reports a widened positions capacity
         // (ring plus staging margin), so the ring size comes from the map.
-        let Some(Map::RingBuf(events_ring)) = harness.session.ebpf.map("EVENTS") else {
+        let Some(Map::RingBuf(events_ring)) = harness.session.ebpf.map_for_test("EVENTS") else {
             bail!("expected native EVENTS ring buffer");
         };
         ensure!(
@@ -67,7 +67,7 @@ fn privileged_object_continuity_refusal_preserves_s1_base() -> Result<()> {
         };
         {
             let starts: HashMap<_, StartKey, CallStart> =
-                HashMap::try_from(harness.session.ebpf.map("START").context("START")?)?;
+                HashMap::try_from(harness.session.ebpf.map_for_test("START").context("START")?)?;
             ensure!(
                 starts.get(&key, 0)?.object_required
                     == u64::from(plan.slots[0].descriptor_index) + 1
@@ -78,7 +78,7 @@ fn privileged_object_continuity_refusal_preserves_s1_base() -> Result<()> {
                 harness
                     .session
                     .ebpf
-                    .map_mut("INSTANCE_START")
+                    .map_mut_for_test("INSTANCE_START")
                     .context("INSTANCE_START")?,
             )?;
             let entry = starts.get(&key, 0)?;
@@ -252,7 +252,7 @@ fn privileged_downgrade_in_place_object_straddle_keeps_exact_rows_lp64() -> Resu
     };
     {
         let starts: HashMap<_, StartKey, CallStart> =
-            HashMap::try_from(harness.session.ebpf.map("START").context("START")?)?;
+            HashMap::try_from(harness.session.ebpf.map_for_test("START").context("START")?)?;
         ensure!(
             starts.get(&key, 0)?.object_required == u64::from(plan.slots[0].descriptor_index) + 1,
             "the held call entered with its semantic object marker"
@@ -399,7 +399,7 @@ fn privileged_reattach_mid_object_call_faults_instead_of_straddling_lp64() -> Re
     };
     {
         let starts: HashMap<_, StartKey, CallStart> =
-            HashMap::try_from(harness.session.ebpf.map("START").context("START")?)?;
+            HashMap::try_from(harness.session.ebpf.map_for_test("START").context("START")?)?;
         ensure!(
             starts.get(&key, 0)?.object_required == u64::from(plan.slots[0].descriptor_index) + 1,
             "the held call entered with its semantic object marker"
@@ -553,7 +553,7 @@ fn privileged_downgrade_in_place_journal_skips_begin_lp64() -> Result<()> {
     };
     {
         let starts: HashMap<_, StartKey, CallStart> =
-            HashMap::try_from(harness.session.ebpf.map("START").context("START")?)?;
+            HashMap::try_from(harness.session.ebpf.map_for_test("START").context("START")?)?;
         ensure!(
             starts.get(&key, 0)?.object_required == u64::from(plan.slots[0].descriptor_index) + 1,
             "phase A entered with its semantic object marker"
@@ -615,7 +615,7 @@ fn privileged_downgrade_in_place_journal_skips_begin_lp64() -> Result<()> {
     };
     {
         let starts: HashMap<_, StartKey, CallStart> =
-            HashMap::try_from(harness.session.ebpf.map("START").context("START")?)?;
+            HashMap::try_from(harness.session.ebpf.map_for_test("START").context("START")?)?;
         ensure!(
             starts.get(&key, 0)?.object_required == 0,
             "phase B entered count-only with no object marker"

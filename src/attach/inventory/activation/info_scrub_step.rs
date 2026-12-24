@@ -5,8 +5,9 @@
 
 use std::time::Instant;
 
+use crate::bpf_maps::keys::Key;
+use crate::bpf_maps::{Ebpf, Variant};
 use anyhow::{Context as _, Result};
-use aya::Ebpf;
 
 use super::{
     InfoScrubOutcome, KernelScrubTable, PendingScrubRow, ScrubBudget, scrub_info_start_step,
@@ -50,23 +51,23 @@ pub(super) fn scrub_table_capacity_with<F: FnMut() -> Instant>(
 #[cfg(not(feature = "stub-object-attributes"))]
 pub(super) fn scrub_info_map_step_on<F: FnMut() -> Instant>(
     ebpf: &mut Ebpf,
-    map: &str,
+    key: Key,
     progress: &mut u64,
     pending: &mut Option<PendingScrubRow>,
     budget: &mut ScrubBudget<F>,
 ) -> Result<InfoScrubOutcome> {
-    use super::super::read_map_metadata;
-    use aya::maps::{HashMap, Map};
+    use aya::maps::HashMap;
+    let map = key.name();
     let Some(max_entries) = scrub_table_capacity_with(
         map,
         &mut || {
             let table = ebpf
-                .map_mut(map)
+                .shape(map)
                 .with_context(|| format!("{map} map for info scrub"))?;
-            match &*table {
-                Map::HashMap(data) => read_map_metadata(map, data),
-                _ => anyhow::bail!("unexpected {map} map variant for info scrub"),
+            if table.variant() != Variant::HashMap {
+                anyhow::bail!("unexpected {map} map variant for info scrub");
             }
+            table.metadata(map)
         },
         budget,
     )?
@@ -74,7 +75,7 @@ pub(super) fn scrub_info_map_step_on<F: FnMut() -> Instant>(
         return Ok(InfoScrubOutcome::Pending);
     };
     let table = ebpf
-        .map_mut(map)
+        .map_mut(key)
         .with_context(|| format!("{map} map for info scrub"))?;
     let mut table = KernelScrubTable {
         table: HashMap::try_from(table)?,

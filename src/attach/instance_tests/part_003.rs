@@ -159,7 +159,7 @@ fn native_image_call_diagnostics(session: &Session, target: &Target) -> Result<S
     use p11scope_ebpf_common::{CallStart, EVIDENCE_CELLS, SlotStats, StartKey};
 
     let stats: PerCpuArray<_, SlotStats> =
-        PerCpuArray::try_from(session.ebpf.map("STATS").context("STATS")?)?;
+        PerCpuArray::try_from(session.ebpf.map_for_test("STATS").context("STATS")?)?;
     let (entered, returned, errors) =
         stats
             .get(&0, 0)?
@@ -172,7 +172,7 @@ fn native_image_call_diagnostics(session: &Session, target: &Target) -> Result<S
                 )
             });
     let evidence: PerCpuArray<_, u64> =
-        PerCpuArray::try_from(session.ebpf.map("EVIDENCE").context("EVIDENCE")?)?;
+        PerCpuArray::try_from(session.ebpf.map_for_test("EVIDENCE").context("EVIDENCE")?)?;
     let evidence = (0..EVIDENCE_CELLS)
         .map(|index| {
             Ok(evidence
@@ -183,13 +183,13 @@ fn native_image_call_diagnostics(session: &Session, target: &Target) -> Result<S
         })
         .collect::<Result<Vec<_>>>()?;
     let cookie: Array<_, ImageIdentityControl> =
-        Array::try_from(session.ebpf.map("COOKIE_CTL").context("COOKIE_CTL")?)?;
+        Array::try_from(session.ebpf.map_for_test("COOKIE_CTL").context("COOKIE_CTL")?)?;
     let owner: Array<_, ThreadOwnerControl> =
-        Array::try_from(session.ebpf.map("OWNER_CTL").context("OWNER_CTL")?)?;
+        Array::try_from(session.ebpf.map_for_test("OWNER_CTL").context("OWNER_CTL")?)?;
     let pid_filter: HashMap<_, u32, u64> =
-        HashMap::try_from(session.ebpf.map("PID_FILTER").context("PID_FILTER")?)?;
+        HashMap::try_from(session.ebpf.map_for_test("PID_FILTER").context("PID_FILTER")?)?;
     let start: HashMap<_, StartKey, CallStart> =
-        HashMap::try_from(session.ebpf.map("START").context("START")?)?;
+        HashMap::try_from(session.ebpf.map_for_test("START").context("START")?)?;
     let key = StartKey {
         pid_tgid: (u64::from(target.pid()) << 32) | u64::from(target.pid()),
         slot: 0,
@@ -202,7 +202,7 @@ fn native_image_call_diagnostics(session: &Session, target: &Target) -> Result<S
     };
     let array = |name: &str, index: u32| -> Result<u64> {
         let map: Array<_, u64> =
-            Array::try_from(session.ebpf.map(name).with_context(|| name.to_string())?)?;
+            Array::try_from(session.ebpf.map_for_test(name).with_context(|| name.to_string())?)?;
         Ok(map.get(&index, 0)?)
     };
     let maps = session.instance_maps();
@@ -255,7 +255,7 @@ fn native_image_call(session: &mut Session, target: &mut Target) -> Result<Event
 
 fn native_image_retained_kernel_ids(session: &Session) -> Result<BTreeMap<String, u32>> {
     let mut ids = BTreeMap::new();
-    for (name, map) in session.ebpf.maps() {
+    for (name, map) in session.ebpf.maps_for_test() {
         let data = match map {
             Map::Array(data)
             | Map::CgroupArray(data)

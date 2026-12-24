@@ -5,11 +5,12 @@
 pub(crate) mod pids {
     use std::collections::BTreeMap;
 
+    use crate::bpf_maps::Ebpf;
+    use crate::bpf_maps::keys::{Key, map_key};
     use anyhow::{Context as _, Result};
-    use aya::Ebpf;
     use aya::maps::HashMap;
 
-    const NAME: &str = "PID_FILTER";
+    const NAME: Key = map_key!("PID_FILTER");
 
     /// Admits one process under its generation token.
     pub(crate) fn allow_process(ebpf: &mut Ebpf, pid: u32, token: u64) -> Result<()> {
@@ -38,16 +39,17 @@ pub(crate) mod pids {
 pub(crate) mod starts {
     use std::collections::BTreeMap;
 
+    use crate::bpf_maps::keys::{Key, map_key};
+    use crate::bpf_maps::{Ebpf, ReadMap};
     use anyhow::{Context as _, Result};
-    use aya::Ebpf;
-    use aya::maps::{HashMap, Map};
+    use aya::maps::HashMap;
 
-    const NAME: &str = "PID_START_TICK";
+    const NAME: Key = map_key!("PID_START_TICK");
 
     /// Read only, for load-time validation and freezing. Absent from
     /// objects built without the witness.
-    pub(crate) fn map(ebpf: &Ebpf) -> Option<&Map> {
-        ebpf.map(NAME)
+    pub(crate) fn map(ebpf: &Ebpf) -> Option<ReadMap<'_>> {
+        ebpf.map(NAME).map(ReadMap::from)
     }
 
     /// Publishes a process's start tick; `Ok(false)` without the map.

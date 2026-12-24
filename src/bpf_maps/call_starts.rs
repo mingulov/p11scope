@@ -5,17 +5,18 @@
 //! have stopped.
 
 pub(crate) mod start {
-    use aya::Ebpf;
-    use aya::maps::{HashMap, Map};
+    use crate::bpf_maps::keys::{Key, map_key};
+    use crate::bpf_maps::{Ebpf, ReadMap};
+    use aya::maps::HashMap;
     use p11scope_ebpf_common::{CallStart, StartKey};
 
-    const NAME: &str = "START";
+    const NAME: Key = map_key!("START");
     /// The name, for messages and reports.
-    pub(crate) const LABEL: &str = NAME;
+    pub(crate) const LABEL: &str = NAME.name();
 
     /// Read only, for the map's geometry.
-    pub(crate) fn map(ebpf: &Ebpf) -> Option<&Map> {
-        ebpf.map(NAME)
+    pub(crate) fn map(ebpf: &Ebpf) -> Option<ReadMap<'_>> {
+        ebpf.map(NAME).map(ReadMap::from)
     }
 
     /// Whether any START row names `slot`. Map or iteration failures read
@@ -37,21 +38,22 @@ pub(crate) mod start {
 }
 
 pub(crate) mod object_start {
+    use crate::bpf_maps::keys::{Key, map_key};
+    use crate::bpf_maps::{Ebpf, ReadMap};
     use anyhow::{Context as _, Result};
-    use aya::Ebpf;
-    use aya::maps::{HashMap, Map};
+    use aya::maps::HashMap;
     use p11scope_ebpf_common::StartKey;
     use p11scope_ebpf_common::object_wire::ObjectStart;
 
     use crate::attach::{StopGate, scrub_named_map_after_quiescence};
 
-    const NAME: &str = "OBJECT_START";
+    const NAME: Key = map_key!("OBJECT_START");
     /// The name, for messages and reports.
-    pub(crate) const LABEL: &str = NAME;
+    pub(crate) const LABEL: &str = NAME.name();
 
     /// Read only, for the map's geometry.
-    pub(crate) fn map(ebpf: &Ebpf) -> Option<&Map> {
-        ebpf.map(NAME)
+    pub(crate) fn map(ebpf: &Ebpf) -> Option<ReadMap<'_>> {
+        ebpf.map(NAME).map(ReadMap::from)
     }
 
     /// Whether any OBJECT_START row names `slot`. Values are opaque bytes
@@ -82,6 +84,6 @@ pub(crate) mod object_start {
         let map = ebpf
             .map_mut(NAME)
             .with_context(|| format!("{NAME} map for stop scrub"))?;
-        scrub_named_map_after_quiescence::<432>(map, gate, max_entries, NAME)
+        scrub_named_map_after_quiescence::<432>(map, gate, max_entries, NAME.name())
     }
 }

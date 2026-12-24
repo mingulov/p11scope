@@ -3,6 +3,8 @@
 //! split-from: src/attach.rs
 
 use super::*;
+use crate::bpf_maps::keys::Key;
+use crate::bpf_maps::{ReadMap, map_key};
 
 pub(crate) use self::publish::*;
 pub(crate) use self::staged_discovery::*;
@@ -129,9 +131,15 @@ pub(super) fn semantic_receipt_query_refusal(
     }
 }
 
+const TAIL_CALLS: Key = map_key!("TAIL_CALLS");
+const PAIR_CALLS: Key = map_key!("PAIR_CALLS");
+
 /// STACK_GUARD only exists to be referenced: its one slot must stay empty so
 /// the endpoint programs' opt-out tail call can never jump.
-pub(crate) fn require_empty_stack_guard(map: &Map) -> Result<()> {
+pub(crate) fn require_empty_stack_guard(ebpf: &Ebpf) -> Result<()> {
+    let map = ebpf
+        .map(map_key!("STACK_GUARD"))
+        .with_context(|| format!("{STACK_GUARD_MAP} map"))?;
     match program_array_id(STACK_GUARD_MAP, map, 0)? {
         None => Ok(()),
         Some(id) => bail!("{STACK_GUARD_MAP} must stay empty but slot 0 holds program {id}"),
@@ -205,16 +213,16 @@ pub(super) fn publish_and_freeze_tail_calls(ebpf: &mut Ebpf, enabled: bool) -> R
         worker_id,
         |ebpf, slot| {
             let mut tails: ProgramArray<_> =
-                ProgramArray::try_from(ebpf.map_mut(TAIL_POLICY_MAP).context("TAIL_CALLS map")?)?;
+                ProgramArray::try_from(ebpf.map_mut(TAIL_CALLS).context("TAIL_CALLS map")?)?;
             tails.set(slot, &worker_fd, 0)?;
             Ok(())
         },
         |ebpf, slot| {
-            let map = ebpf.map(TAIL_POLICY_MAP).context("TAIL_CALLS map")?;
+            let map = ebpf.map(TAIL_CALLS).context("TAIL_CALLS map")?;
             program_array_id(TAIL_POLICY_MAP, map, slot)
         },
         |ebpf| {
-            let map = ebpf.map(TAIL_POLICY_MAP).context("TAIL_CALLS map")?;
+            let map = ebpf.map(TAIL_CALLS).context("TAIL_CALLS map")?;
             freeze_map(TAIL_POLICY_MAP, map)
         },
     )?;
@@ -223,7 +231,7 @@ pub(super) fn publish_and_freeze_tail_calls(ebpf: &mut Ebpf, enabled: bool) -> R
         // prove it empty and freeze it so the never-attached pair
         // continuation cannot be armed later. Default and Inventory objects
         // have no such map (validate_policy_maps proved it absent).
-        if let Some(map) = ebpf.map(PAIR_POLICY_MAP) {
+        if let Some(map) = ebpf.map(PAIR_CALLS) {
             require_empty_pair_calls(map)?;
             freeze_map(PAIR_POLICY_MAP, map)?;
         }
@@ -241,16 +249,16 @@ pub(super) fn publish_and_freeze_tail_calls(ebpf: &mut Ebpf, enabled: bool) -> R
         second_id,
         |ebpf, slot| {
             let mut pairs: ProgramArray<_> =
-                ProgramArray::try_from(ebpf.map_mut(PAIR_POLICY_MAP).context("PAIR_CALLS map")?)?;
+                ProgramArray::try_from(ebpf.map_mut(PAIR_CALLS).context("PAIR_CALLS map")?)?;
             pairs.set(slot, &second_fd, 0)?;
             Ok(())
         },
         |ebpf, slot| {
-            let map = ebpf.map(PAIR_POLICY_MAP).context("PAIR_CALLS map")?;
+            let map = ebpf.map(PAIR_CALLS).context("PAIR_CALLS map")?;
             program_array_id(PAIR_POLICY_MAP, map, slot)
         },
         |ebpf| {
-            let map = ebpf.map(PAIR_POLICY_MAP).context("PAIR_CALLS map")?;
+            let map = ebpf.map(PAIR_CALLS).context("PAIR_CALLS map")?;
             freeze_map(PAIR_POLICY_MAP, map)
         },
     )
@@ -373,11 +381,15 @@ impl Session {
     /// One gate-1 `Array` cell, when this build carries the gate and the
     /// loaded object carries the map. A gate-0 session binds nothing; a
     /// malformed map errors like every other control read.
-    pub(super) fn gate_cell<T: aya::Pod>(&self, name: &str) -> Result<Option<T>> {
+    pub(super) fn gate_cell<T: aya::Pod>(
+        &self,
+        name: &str,
+        map: Option<ReadMap<'_>>,
+    ) -> Result<Option<T>> {
         if !LOADER_GATE_BUILD {
             return Ok(None);
         }
-        let Some(map) = self.ebpf.map(name) else {
+        let Some(map) = map else {
             return Ok(None);
         };
         let cell: Array<_, T> = Array::try_from(map).with_context(|| format!("{name} gate map"))?;
@@ -391,18 +403,27 @@ impl Session {
     /// (zero) cells read back as real zero bytes; the snapshot mapping
     /// refuses them honestly.
     pub(crate) fn loader_gate_control(&self) -> Result<Option<LoaderGateControl>> {
-        self.gate_cell("LOADER_GATE_CTL")
+        {
+            use crate::bpf_maps::identity_controls::loader_gate;
+            self.gate_cell(loader_gate::LABEL, loader_gate::map(&self.ebpf))
+        }
     }
 
     /// The published bank-select word for the snapshot read path.
     pub(crate) fn image_bank_select(&self) -> Result<Option<ImageBankSelect>> {
-        self.gate_cell("IMAGE_BANK_SELECT")
+        {
+            use crate::bpf_maps::identity_controls::bank_select;
+            self.gate_cell(bank_select::LABEL, bank_select::map(&self.ebpf))
+        }
     }
 
     /// The bank-B control cell for the snapshot read path. Unpublished
     /// until bank-B preparation lands.
     pub(crate) fn bank_b_control(&self) -> Result<Option<ImageIdentityControl>> {
-        self.gate_cell("COOKIE_CTL_B")
+        {
+            let map = self.ebpf.map(map_key!("COOKIE_CTL_B"));
+            self.gate_cell("COOKIE_CTL_B", map.map(ReadMap::from))
+        }
     }
 
     /// The loader gate's owner, which takes the gate's maps out of this

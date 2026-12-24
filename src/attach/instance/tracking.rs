@@ -3,6 +3,7 @@
 //! split-from: src/attach/instance.rs
 
 use super::*;
+use crate::bpf_maps::map_key;
 
 /// Why instance continuity tracking is unavailable for a session: one
 /// finite cause per refusing site, carried beside its detail so a consumer
@@ -576,8 +577,10 @@ impl InstanceTracking {
                 }
                 self.watched(slot.object).map(|watched| watched.file_slot)
             };
-            let mut slot_file: Array<_, u32> =
-                Array::try_from(ebpf.map_mut("SLOT_FILE").context("SLOT_FILE map")?)?;
+            let mut slot_file: Array<_, u32> = Array::try_from(
+                ebpf.map_mut(map_key!("SLOT_FILE"))
+                    .context("SLOT_FILE map")?,
+            )?;
             slot_file
                 .set(slot.index, file_slot.map_or(0, |file| file + 1), 0)
                 .with_context(|| format!("publishing SLOT_FILE[{}]", slot.index))?;
@@ -608,7 +611,7 @@ impl InstanceTracking {
                 }
                 let slot = self.next_slot;
                 let mut watched: HashMap<_, InstanceFileKey, u32> = HashMap::try_from(
-                    ebpf.map_mut("WATCHED_FILES")
+                    ebpf.map_mut(map_key!("WATCHED_FILES"))
                         .ok_or_else(|| "WATCHED_FILES map".to_string())?,
                 )
                 .map_err(|error| error.to_string())?;

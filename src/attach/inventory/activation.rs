@@ -6,12 +6,12 @@
 //! groups (Task 6 C5.11): one link per attach group, closed whole.
 
 use super::{AttachBackend, InventoryBudget, InventoryFlavor, PreparedInventory, Scope, callers};
+use crate::bpf_maps::Ebpf;
 use crate::discovery::identity::{PinnedObjectId, PinnedObjects, RetainedInventoryTarget};
 use crate::events::{DiscoveryItem, OwnedDiscoveryDrain};
 use crate::plan::{AdmissionPolicy, AttachPlan};
 use crate::process::PidPin;
 use anyhow::{Context as _, Result, bail, ensure};
-use aya::Ebpf;
 use aya::maps::{Array, PerCpuArray};
 use aya::programs::links::FdLink;
 use aya::programs::uprobe::{UProbeAttachLocation, UProbeAttachPoint, UProbeLink, UProbeScope};

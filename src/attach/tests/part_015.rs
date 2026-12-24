@@ -388,7 +388,7 @@ fn revival_probe_clears_a_live_detached_slot_lp64() -> anyhow::Result<()> {
             _,
             p11scope_ebpf_common::StartKey,
             p11scope_ebpf_common::CallStart,
-        > = aya::maps::HashMap::try_from(session.ebpf.map_mut("START").context("START map")?)?;
+        > = aya::maps::HashMap::try_from(session.ebpf.map_mut_for_test("START").context("START map")?)?;
         starts.insert(fake, p11scope_ebpf_common::CallStart::default(), 0)?;
     }
     anyhow::ensure!(
@@ -400,7 +400,7 @@ fn revival_probe_clears_a_live_detached_slot_lp64() -> anyhow::Result<()> {
             _,
             p11scope_ebpf_common::StartKey,
             p11scope_ebpf_common::CallStart,
-        > = aya::maps::HashMap::try_from(session.ebpf.map_mut("START").context("START map")?)?;
+        > = aya::maps::HashMap::try_from(session.ebpf.map_mut_for_test("START").context("START map")?)?;
         starts.remove(&fake)?;
     }
     {
@@ -411,7 +411,7 @@ fn revival_probe_clears_a_live_detached_slot_lp64() -> anyhow::Result<()> {
         > = aya::maps::HashMap::try_from(
             session
                 .ebpf
-                .map_mut("OBJECT_START")
+                .map_mut_for_test("OBJECT_START")
                 .context("OBJECT_START map")?,
         )?;
         object_starts.insert(
@@ -432,7 +432,7 @@ fn revival_probe_clears_a_live_detached_slot_lp64() -> anyhow::Result<()> {
         > = aya::maps::HashMap::try_from(
             session
                 .ebpf
-                .map_mut("OBJECT_START")
+                .map_mut_for_test("OBJECT_START")
                 .context("OBJECT_START map")?,
         )?;
         object_starts.remove(&fake)?;
@@ -840,7 +840,7 @@ impl DowngradeTightLoopCell {
 fn downgrade_tight_loop_stats(session: &super::Session, slot: u32) -> anyhow::Result<(u64, u64)> {
     use anyhow::Context as _;
     let stats: aya::maps::PerCpuArray<_, p11scope_ebpf_common::SlotStats> =
-        aya::maps::PerCpuArray::try_from(session.ebpf.map("STATS").context("STATS map")?)?;
+        aya::maps::PerCpuArray::try_from(session.ebpf.map_for_test("STATS").context("STATS map")?)?;
     let per_cpu = stats.get(&slot, 0)?;
     let mut entered = 0u64;
     let mut returned = 0u64;
@@ -856,7 +856,7 @@ fn downgrade_tight_loop_switch(session: &super::Session, slot: u32) -> anyhow::R
     let gate: aya::maps::Array<_, u32> = aya::maps::Array::try_from(
         session
             .ebpf
-            .map("SLOT_COUNT_ONLY")
+            .map_for_test("SLOT_COUNT_ONLY")
             .context("SLOT_COUNT_ONLY map")?,
     )?;
     Ok(gate.get(&slot, 0)?)
@@ -868,7 +868,7 @@ fn downgrade_tight_loop_evidence(session: &super::Session) -> anyhow::Result<(u6
         EVIDENCE_RING_LOSS, EVIDENCE_SEMANTIC_CAPTURE_FAILURES, EVIDENCE_UNMATCHED_RETURNS,
     };
     let map: aya::maps::PerCpuArray<_, u64> =
-        aya::maps::PerCpuArray::try_from(session.ebpf.map("EVIDENCE").context("EVIDENCE")?)?;
+        aya::maps::PerCpuArray::try_from(session.ebpf.map_for_test("EVIDENCE").context("EVIDENCE")?)?;
     let total = |index| -> anyhow::Result<u64> { Ok(map.get(&index, 0)?.iter().copied().sum()) };
     Ok((
         total(EVIDENCE_RING_LOSS)?,

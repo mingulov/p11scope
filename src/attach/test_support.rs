@@ -24,13 +24,18 @@ pub(crate) fn semantic_receipt_query_refusal_test(
     semantic_receipt_query_refusal(error)
 }
 
+/// The identity maps of an object with no owned child, for one process.
+pub(crate) fn prepare_unowned_identity(ebpf: &mut Ebpf, pid: NonZeroU32) -> Result<()> {
+    prepare_identity(ebpf, &Scope::Pid(pid.get()), None, LOADER_GATE_BUILD)
+}
+
 /// Prepares identity maps for the unowned, PID-scoped ABI qualification example.
 ///
 /// This grants no owned-child root-seed authority; production capture retains
 /// that authority internally.
 #[doc(hidden)]
-pub fn prepare_qualification_identity(ebpf: &mut Ebpf, pid: NonZeroU32) -> Result<()> {
-    prepare_identity(ebpf, &Scope::Pid(pid.get()), None, LOADER_GATE_BUILD)
+pub fn prepare_qualification_identity(object: aya::Ebpf, pid: NonZeroU32) -> Result<aya::Ebpf> {
+    crate::bpf_maps::prepare_example_identity(object, pid)
 }
 
 /// Test-only seal over fixture-built maps through the same validation:

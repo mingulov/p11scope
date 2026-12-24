@@ -304,7 +304,7 @@ impl NativeGrowthRun {
 
     fn held_start(&self) -> (u64, u32, u64) {
         let starts: aya::maps::HashMap<_, StartKey, CallStart> =
-            aya::maps::HashMap::try_from(self.session.ebpf.map("START").unwrap()).unwrap();
+            aya::maps::HashMap::try_from(self.session.ebpf.map_for_test("START").unwrap()).unwrap();
         let keys: Vec<_> = starts.keys().take(2).collect::<Result<_, _>>().unwrap();
         assert_eq!(keys.len(), 1, "one actual old START must remain held");
         assert_eq!((keys[0].slot, keys[0]._pad), (0, 0));
@@ -357,12 +357,11 @@ impl NativeGrowthRun {
         (0..self.history.slots.len())
             .step_by(512)
             .map(|index| {
-                let (Map::PerCpuArray(data), cell) = view.bank_cell(index as u32).unwrap()
-                else {
-                    panic!("retained per-CPU bank required");
-                };
+                let (map, cell) = view.bank_cell(index as u32).unwrap();
+                let shape = crate::bpf_maps::Shape::from(map);
+                assert_eq!(shape.variant(), crate::bpf_maps::Variant::PerCpuArray);
                 assert_eq!(cell, 0);
-                data.info().unwrap().id()
+                shape.id().unwrap()
             })
             .collect()
     }
@@ -470,10 +469,10 @@ impl NativeGrowthRun {
             });
         assert!(self.session.producers_detached() && self.session.stop_gate().quiescent());
         let starts: aya::maps::HashMap<_, StartKey, CallStart> =
-            aya::maps::HashMap::try_from(self.session.ebpf.map("START").unwrap()).unwrap();
+            aya::maps::HashMap::try_from(self.session.ebpf.map_for_test("START").unwrap()).unwrap();
         assert!(starts.keys().next().is_none());
         let owner = Array::<_, ThreadOwnerControl>::try_from(
-            self.session.ebpf.map("OWNER_CTL").unwrap(),
+            self.session.ebpf.map_for_test("OWNER_CTL").unwrap(),
         )
         .unwrap()
         .get(&0, 0)

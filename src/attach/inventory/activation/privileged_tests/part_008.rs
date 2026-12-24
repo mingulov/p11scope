@@ -647,11 +647,11 @@ fn task4_identity_seal_receipt(identity: &Task4IdentityFixture) -> Result<()> {
 
 fn task4_inventory_usage(
     evidence: &mut Task4Evidence,
-    ebpf: &aya::Ebpf,
+    ebpf: &crate::bpf_maps::Ebpf,
     phase: &str,
     n: u32,
 ) -> Result<()> {
-    let usage: Array<_, u64> = Array::try_from(ebpf.map("USAGE").context("USAGE evidence map")?)?;
+    let usage: Array<_, u64> = Array::try_from(ebpf.map_for_test("USAGE").context("USAGE evidence map")?)?;
     for slot in 0..n {
         let value = usage.get(&slot, 0)?;
         evidence.raw_row(serde_json::json!({

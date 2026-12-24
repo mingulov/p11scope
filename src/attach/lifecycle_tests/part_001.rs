@@ -456,7 +456,7 @@ fn assert_maps(
     expected: Expected,
 ) -> Result<Vec<(StartKey, CallStart)>> {
     let stats: PerCpuArray<_, SlotStats> =
-        PerCpuArray::try_from(session.ebpf.map("STATS").context("STATS")?)?;
+        PerCpuArray::try_from(session.ebpf.map_for_test("STATS").context("STATS")?)?;
     let mut totals = SlotStats::ZERO;
     for cpu in stats.get(&0, 0)?.iter() {
         totals.entered += cpu.entered;
@@ -464,13 +464,13 @@ fn assert_maps(
         totals.errors += cpu.errors;
     }
     let starts: HashMap<_, StartKey, CallStart> =
-        HashMap::try_from(session.ebpf.map("START").context("START")?)?;
+        HashMap::try_from(session.ebpf.map_for_test("START").context("START")?)?;
     let rows = starts.iter().collect::<std::result::Result<Vec<_>, _>>()?;
     let owner: Array<_, ThreadOwnerControl> =
-        Array::try_from(session.ebpf.map("OWNER_CTL").context("OWNER_CTL")?)?;
+        Array::try_from(session.ebpf.map_for_test("OWNER_CTL").context("OWNER_CTL")?)?;
     let control = owner.get(&0, 0)?;
     let rv_map: PerCpuHashMap<_, RvKey, u64> =
-        PerCpuHashMap::try_from(session.ebpf.map("RV_COUNTS").context("RV_COUNTS")?)?;
+        PerCpuHashMap::try_from(session.ebpf.map_for_test("RV_COUNTS").context("RV_COUNTS")?)?;
     let mut rvs = BTreeMap::new();
     for entry in rv_map.iter() {
         let (key, counts) = entry?;
@@ -515,7 +515,7 @@ fn assert_maps(
         "{phase}: real return-code map disagrees with fixture ledger"
     );
     let evidence: PerCpuArray<_, u64> =
-        PerCpuArray::try_from(session.ebpf.map("EVIDENCE").context("EVIDENCE")?)?;
+        PerCpuArray::try_from(session.ebpf.map_for_test("EVIDENCE").context("EVIDENCE")?)?;
     for index in 0..EVIDENCE_CELLS {
         let count = evidence.get(&index, 0)?.iter().sum::<u64>();
         ensure!(count == 0, "{phase}: EVIDENCE[{index}]={count}");
@@ -616,7 +616,7 @@ fn map_data(map: &Map) -> Result<&MapData> {
 impl OwnedIds {
     fn observe(session: &Session) -> Result<Self> {
         let mut ids = Self::default();
-        for (_, map) in session.ebpf.maps() {
+        for (_, map) in session.ebpf.maps_for_test() {
             let id = map_data(map)?.info()?.id();
             ensure!(id_exists(bpf_cmd::BPF_MAP_GET_NEXT_ID, id)?);
             ids.maps.insert(id);
@@ -890,6 +890,6 @@ fn privileged_detailed_nonleader_exit_reclaims_start_and_preserves_leader() -> a
 // without observing Rust struct padding or synthesizing an expected value.
 fn start_bytes(session: &Session, key: &StartKey) -> Result<[u8; size_of::<CallStart>()]> {
     let starts: HashMap<_, StartKey, [u8; size_of::<CallStart>()]> =
-        HashMap::try_from(session.ebpf.map("START").context("START bytes")?)?;
+        HashMap::try_from(session.ebpf.map_for_test("START").context("START bytes")?)?;
     Ok(starts.get(key, 0)?)
 }

@@ -41,16 +41,16 @@ fn inventory_sweep_gate(n: u32, cell: Option<&'static str>) -> Result<()> {
     let prepare_start = Instant::now();
     let prepared = PreparedInventory::prepare(Scope::System, budget, AttachBackend::Singles, true)?;
     let prepare_ms = prepare_start.elapsed().as_millis();
-    let usage_data =
-        super::super::inventory_map_data("USAGE", prepared.ebpf.map("USAGE").context("USAGE")?)?.1;
-    let usage_meta = super::super::super::read_map_metadata("USAGE", usage_data)?;
+    let usage =
+        super::super::inventory_shape("USAGE", prepared.ebpf.map_for_test("USAGE").context("USAGE")?)?.1;
+    let usage_meta = usage.metadata("USAGE")?;
     ensure!(
         usage_meta.max_entries == n && usage_meta.value_size == 8,
         "wrong loaded USAGE map"
     );
     for absent in ["START", "RV_COUNTS", "EVENTS"] {
         ensure!(
-            prepared.ebpf.map(absent).is_none(),
+            prepared.ebpf.map_for_test(absent).is_none(),
             "Inventory loaded {absent}"
         );
     }
@@ -106,7 +106,7 @@ fn inventory_sweep_gate(n: u32, cell: Option<&'static str>) -> Result<()> {
             .state
             .prepared
             .ebpf
-            .map("USAGE")
+            .map_for_test("USAGE")
             .context("serial Inventory USAGE evidence map")?,
     )?;
     for id in 0..n {

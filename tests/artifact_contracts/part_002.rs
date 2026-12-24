@@ -519,7 +519,7 @@ fn check_policy_maps(
     // program loads, and only after its one slot reads back empty.
     require_before(
         freeze,
-        "require_empty_stack_guard(map)?;",
+        "require_empty_stack_guard(ebpf)?;",
         "freeze_map(name, map)?;",
         "STACK_GUARD emptiness before its freeze",
     )?;

@@ -6,6 +6,7 @@ use super::*;
 use crate::attach::host_btf::decode::{
     BTF_KIND_ENUM, BTF_KIND_FUNC, BTF_KIND_STRUCT, BtfScanError, each_type, string, u32_at,
 };
+use crate::bpf_maps::map_key;
 
 // ---------------------------------------------------------------------------
 // aya loader (D2a route decision: the clang object loads as-is).
@@ -101,10 +102,12 @@ pub fn verifier_log_of(error: &LoadError) -> Option<String> {
 /// reachability. It MUST never back a "verified" or "loaded" claim: use
 /// [`load_identity_object_strict`], which requires readable BTF and both
 /// verified program fds.
-pub fn load_identity_object_unverified(btf: Option<&aya::Btf>) -> Result<aya::Ebpf, LoadError> {
+pub fn load_identity_object_unverified(
+    btf: Option<&aya::Btf>,
+) -> Result<crate::bpf_maps::Ebpf, LoadError> {
     let mut loader = aya::EbpfLoader::new();
     loader.btf(btf);
-    let ebpf = loader.load(IDENTITY_OBJECT)?;
+    let ebpf = crate::bpf_maps::Ebpf::load(&mut loader, IDENTITY_OBJECT)?;
     Ok(ebpf)
 }
 
@@ -112,7 +115,7 @@ pub fn load_identity_object_unverified(btf: Option<&aya::Btf>) -> Result<aya::Eb
 /// kernel verifier, and their fds are retained here as the receipt.
 pub struct StrictIdentity {
     /// The loaded object (maps + both verified programs).
-    pub ebpf: aya::Ebpf,
+    pub ebpf: crate::bpf_maps::Ebpf,
     /// Cloned fd of the verified anchor program.
     pub anchor_fd: OwnedFd,
     /// Cloned fd of the verified target program.
@@ -156,7 +159,7 @@ pub(crate) const SESSION_SETUP_PEAK_FDS: usize =
 pub fn load_identity_object_strict(btf: &aya::Btf) -> Result<StrictIdentity, LoadError> {
     let mut loader = aya::EbpfLoader::new();
     loader.btf(Some(btf));
-    let mut ebpf = loader.load(IDENTITY_OBJECT)?;
+    let mut ebpf = crate::bpf_maps::Ebpf::load(&mut loader, IDENTITY_OBJECT)?;
     for name in [ANCHOR_PROGRAM, TARGET_PROGRAM] {
         let program: &mut aya::programs::Iter = ebpf
             .program_mut(name)
@@ -164,7 +167,7 @@ pub fn load_identity_object_strict(btf: &aya::Btf) -> Result<StrictIdentity, Loa
             .try_into()?;
         program.load(ITER_TYPE_TASK_VMA, btf)?;
     }
-    let fd_of = |ebpf: &aya::Ebpf, name: &'static str| -> Result<OwnedFd, LoadError> {
+    let fd_of = |ebpf: &crate::bpf_maps::Ebpf, name: &'static str| -> Result<OwnedFd, LoadError> {
         let program = ebpf.program(name).ok_or(LoadError::MissingProgram(name))?;
         Ok(program.fd()?.as_fd().try_clone_to_owned()?)
     };
@@ -484,10 +487,10 @@ pub(crate) fn observer_tgid_for_config() -> u32 {
 
 /// Write `config[0]` on a freshly loaded object.
 pub fn write_identity_config(
-    ebpf: &mut aya::Ebpf,
+    ebpf: &mut crate::bpf_maps::Ebpf,
     config: &IdentityConfig,
 ) -> Result<(), ProbeError> {
-    let map = ebpf.map_mut("config").ok_or_else(|| ProbeError {
+    let map = ebpf.map_mut(map_key!("config")).ok_or_else(|| ProbeError {
         stage: "config-map",
         detail: "config map missing from the loaded object".to_owned(),
     })?;
@@ -505,7 +508,10 @@ pub fn write_identity_config(
 /// Set exactly `tgids`' bits in the scope bitmap of a freshly loaded
 /// object (zero-init, so set == OR). An out-of-bitmap tgid fails loudly:
 /// silently dropping a target would forge a "no record" outcome.
-pub fn write_scope_bitmap(ebpf: &mut aya::Ebpf, tgids: &[u32]) -> Result<(), ProbeError> {
+pub fn write_scope_bitmap(
+    ebpf: &mut crate::bpf_maps::Ebpf,
+    tgids: &[u32],
+) -> Result<(), ProbeError> {
     let mut words = BTreeMap::new();
     for tgid in tgids {
         let (word, bit) = scope_word_bit(*tgid).ok_or_else(|| ProbeError {
@@ -537,7 +543,7 @@ pub fn write_scope_bitmap(ebpf: &mut aya::Ebpf, tgids: &[u32]) -> Result<(), Pro
 /// (its initial-namespace tgid is unknowable from a nested namespace);
 /// the bitmap must not filter the bound task out. The pidfd is already
 /// the scope, so the permissive bitmap widens nothing.
-pub fn write_permissive_scope_bitmap(ebpf: &mut aya::Ebpf) -> Result<(), ProbeError> {
+pub fn write_permissive_scope_bitmap(ebpf: &mut crate::bpf_maps::Ebpf) -> Result<(), ProbeError> {
     let mut array = crate::bpf_maps::scope_bitmap::words::open(ebpf)
         .ok_or_else(|| ProbeError {
             stage: "scope-map",
@@ -561,7 +567,7 @@ pub fn write_permissive_scope_bitmap(ebpf: &mut aya::Ebpf) -> Result<(), ProbeEr
 /// Clear every scope word. Backstop for the permissive-to-selective
 /// transition only (see [`ScopeBitmap`]); the tracked-word path clears
 /// its own cells.
-pub(super) fn write_permissive_cleared(ebpf: &mut aya::Ebpf) -> Result<(), ProbeError> {
+pub(super) fn write_permissive_cleared(ebpf: &mut crate::bpf_maps::Ebpf) -> Result<(), ProbeError> {
     let mut array = crate::bpf_maps::scope_bitmap::words::open(ebpf)
         .ok_or_else(|| ProbeError {
             stage: "scope-map",

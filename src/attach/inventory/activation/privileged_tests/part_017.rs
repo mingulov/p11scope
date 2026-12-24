@@ -340,7 +340,7 @@ fn info_stop_scrubs_real_info_start_and_leaves_the_map_empty() -> Result<()> {
         PreparedInventory::prepare(Scope::System, budget(), AttachBackend::Singles, true)?;
     {
         let mut table: HashMap<_, [u8; 16], [u8; 32]> =
-            HashMap::try_from(prepared.ebpf.map_mut("INFO_START").context("INFO_START")?)?;
+            HashMap::try_from(prepared.ebpf.map_mut_for_test("INFO_START").context("INFO_START")?)?;
         table.insert([0x11; 16], [0xa5; 32], 0)?;
         table.insert([0x22; 16], [0x5a; 32], 0)?;
     }
@@ -350,7 +350,7 @@ fn info_stop_scrubs_real_info_start_and_leaves_the_map_empty() -> Result<()> {
     let directive = phase.poll(false, |cleared, pending| {
         super::info_scrub_step::scrub_info_map_step_on(
             &mut prepared.ebpf,
-            "INFO_START",
+            crate::bpf_maps::map_key!("INFO_START"),
             cleared,
             pending,
             &mut budget,
@@ -363,7 +363,7 @@ fn info_stop_scrubs_real_info_start_and_leaves_the_map_empty() -> Result<()> {
     );
     assert_eq!(phase.cleared, 2);
     let table: HashMap<_, [u8; 16], [u8; 32]> =
-        HashMap::try_from(prepared.ebpf.map_mut("INFO_START").context("INFO_START")?)?;
+        HashMap::try_from(prepared.ebpf.map_mut_for_test("INFO_START").context("INFO_START")?)?;
     assert_eq!(table.keys().count(), 0, "the stash scrubs empty");
     Ok(())
 }
@@ -380,7 +380,7 @@ fn info_stop_scrubs_real_info_live_and_leaves_the_map_empty() -> Result<()> {
         PreparedInventory::prepare(Scope::System, budget(), AttachBackend::Singles, true)?;
     {
         let mut table: HashMap<_, [u8; 16], [u8; 32]> =
-            HashMap::try_from(prepared.ebpf.map_mut("INFO_LIVE").context("INFO_LIVE")?)?;
+            HashMap::try_from(prepared.ebpf.map_mut_for_test("INFO_LIVE").context("INFO_LIVE")?)?;
         table.insert([0x33; 16], [0xc7; 32], 0)?;
         table.insert([0x44; 16], [0xe8; 32], 0)?;
     }
@@ -390,7 +390,7 @@ fn info_stop_scrubs_real_info_live_and_leaves_the_map_empty() -> Result<()> {
     let directive = phase.poll(false, |cleared, pending| {
         super::info_scrub_step::scrub_info_map_step_on(
             &mut prepared.ebpf,
-            "INFO_LIVE",
+            crate::bpf_maps::map_key!("INFO_LIVE"),
             cleared,
             pending,
             &mut budget,
@@ -403,7 +403,7 @@ fn info_stop_scrubs_real_info_live_and_leaves_the_map_empty() -> Result<()> {
     );
     assert_eq!(phase.cleared, 2);
     let table: HashMap<_, [u8; 16], [u8; 32]> =
-        HashMap::try_from(prepared.ebpf.map_mut("INFO_LIVE").context("INFO_LIVE")?)?;
+        HashMap::try_from(prepared.ebpf.map_mut_for_test("INFO_LIVE").context("INFO_LIVE")?)?;
     assert_eq!(table.keys().count(), 0, "the live sets scrub empty");
     Ok(())
 }
@@ -434,8 +434,8 @@ fn live_set_bytes(set: &InfoLiveSet) -> [u8; 32] {
 
 /// Rows of `map` owned by one thread: keys whose `pid_tgid` leg
 /// matches, so a keyed drain and a map wipe are distinguishable.
-fn info_thread_rows(ebpf: &mut aya::Ebpf, map: &'static str, thread: u64) -> Result<usize> {
-    let table: HashMap<_, [u8; 16], [u8; 32]> = HashMap::try_from(ebpf.map_mut(map).context(map)?)?;
+fn info_thread_rows(ebpf: &mut crate::bpf_maps::Ebpf, map: &'static str, thread: u64) -> Result<usize> {
+    let table: HashMap<_, [u8; 16], [u8; 32]> = HashMap::try_from(ebpf.map_mut_for_test(map).context(map)?)?;
     let leg = thread.to_ne_bytes();
     Ok(table
         .keys()
@@ -447,7 +447,7 @@ fn info_thread_rows(ebpf: &mut aya::Ebpf, map: &'static str, thread: u64) -> Res
 
 /// The abandoned in-flight call count now: the production group
 /// read, so the cell observes the same sample the quanta carry.
-fn read_abandoned_calls(ebpf: &aya::Ebpf) -> Result<u64> {
+fn read_abandoned_calls(ebpf: &crate::bpf_maps::Ebpf) -> Result<u64> {
     use p11scope_ebpf_common::INFO_EVIDENCE_ABANDONED_CALLS;
     let read = super::read_info_evidence(
         ebpf,
@@ -509,10 +509,10 @@ fn info_exit_drains_real_thread_rows_and_leaves_no_thread_state() -> Result<()> 
     let live = InfoLiveSet { len: 3, slots };
     for thread in [pid_tgid, control] {
         let mut table: HashMap<_, [u8; 16], [u8; 32]> =
-            HashMap::try_from(prepared.ebpf.map_mut("INFO_LIVE").context("INFO_LIVE")?)?;
+            HashMap::try_from(prepared.ebpf.map_mut_for_test("INFO_LIVE").context("INFO_LIVE")?)?;
         table.insert(start_key_bytes(thread, 0), live_set_bytes(&live), 0)?;
         let mut table: HashMap<_, [u8; 16], [u8; 32]> =
-            HashMap::try_from(prepared.ebpf.map_mut("INFO_START").context("INFO_START")?)?;
+            HashMap::try_from(prepared.ebpf.map_mut_for_test("INFO_START").context("INFO_START")?)?;
         for endpoint in [5u32, 9u32] {
             table.insert(start_key_bytes(thread, endpoint), [0u8; 32], 0)?;
         }

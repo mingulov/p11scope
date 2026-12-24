@@ -309,7 +309,7 @@ fn retire_clears_the_slot_object_cell_on_a_live_session() -> anyhow::Result<()> 
         let cells: aya::maps::Array<_, u32> = aya::maps::Array::try_from(
             session
                 .ebpf
-                .map_mut("SLOT_OBJECT")
+                .map_mut_for_test("SLOT_OBJECT")
                 .context("SLOT_OBJECT map")?,
         )?;
         Ok(cells.get(&0, 0)?)

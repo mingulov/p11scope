@@ -592,8 +592,12 @@ fn detailed_nonleader_exec_gate(failed: bool) -> Result<()> {
             // Decisive original-TID cleanup checkpoint: no detach, rebind,
             // map mutation or successor call may precede these assertions.
             assert_maps(&session, "new_ready_before_rebind", OLD_CLEANED)?;
-            let starts: HashMap<_, StartKey, CallStart> =
-                HashMap::try_from(session.ebpf.map("START").context("old START absence")?)?;
+            let starts: HashMap<_, StartKey, CallStart> = HashMap::try_from(
+                session
+                    .ebpf
+                    .map_for_test("START")
+                    .context("old START absence")?,
+            )?;
             ensure!(matches!(
                 starts.get(&old_key, 0),
                 Err(aya::maps::MapError::KeyNotFound)

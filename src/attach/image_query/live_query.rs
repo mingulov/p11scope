@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::attach::bpf_sys::{BPF_LINK_CREATE, BPF_TRACE_ITER};
+use crate::bpf_maps::map_key;
 
 /// One retained same-object query program. Requests are immutable while a
 /// run is open; the exclusive Session borrow serializes configuration/runs.
@@ -15,7 +16,7 @@ pub(in crate::attach) struct ImageQueryOwner {
 
 impl ImageQueryOwner {
     pub(in crate::attach) fn load(
-        ebpf: &mut aya::Ebpf,
+        ebpf: &mut crate::bpf_maps::Ebpf,
         btf: &aya::Btf,
         domain: NativeDomainId,
         pidfd_selector: bool,
@@ -41,7 +42,7 @@ impl ImageQueryOwner {
 
     pub(in crate::attach) fn query(
         &mut self,
-        ebpf: &mut aya::Ebpf,
+        ebpf: &mut crate::bpf_maps::Ebpf,
         pins: &[&crate::process::PidPin],
         window: ReadWindow,
     ) -> Result<ImageQueryBatch, ImageQueryRefusal> {
@@ -77,7 +78,7 @@ impl ImageQueryOwner {
         let generation = self.generation;
         {
             let map = ebpf
-                .map_mut("IMAGE_QUERY_REQUESTS")
+                .map_mut(map_key!("IMAGE_QUERY_REQUESTS"))
                 .ok_or(ImageQueryRefusal::Stream)?;
             let mut requests: HashMap<_, u64, QueryRequest> =
                 HashMap::try_from(map).map_err(|_| ImageQueryRefusal::Stream)?;
@@ -148,7 +149,7 @@ impl ImageQueryOwner {
         }
         check_deadline(window.deadline())?;
         let ctl: Array<_, QueryControl> = Array::try_from(
-            ebpf.map("IMAGE_QUERY_CTL")
+            ebpf.map(map_key!("IMAGE_QUERY_CTL"))
                 .ok_or(ImageQueryRefusal::Stream)?,
         )
         .map_err(|_| ImageQueryRefusal::Stream)?;
@@ -165,14 +166,14 @@ impl ImageQueryOwner {
 
     pub(super) fn run(
         &self,
-        ebpf: &mut aya::Ebpf,
+        ebpf: &mut crate::bpf_maps::Ebpf,
         pidfd: Option<BorrowedFd<'_>>,
         control: &QueryControl,
         deadline: Instant,
         max_bytes: usize,
     ) -> Result<Vec<u8>, ImageQueryRefusal> {
         let mut ctl: aya::maps::Array<_, QueryControl> = aya::maps::Array::try_from(
-            ebpf.map_mut("IMAGE_QUERY_CTL")
+            ebpf.map_mut(map_key!("IMAGE_QUERY_CTL"))
                 .ok_or(ImageQueryRefusal::Stream)?,
         )
         .map_err(|_| ImageQueryRefusal::Stream)?;
@@ -216,9 +217,9 @@ pub(super) fn read_error_outcome<T>(
 }
 
 /// The control block's current contents, when it can be read at all.
-pub(super) fn recorded_control(ebpf: &aya::Ebpf) -> Option<QueryControl> {
+pub(super) fn recorded_control(ebpf: &crate::bpf_maps::Ebpf) -> Option<QueryControl> {
     let ctl: aya::maps::Array<_, QueryControl> =
-        aya::maps::Array::try_from(ebpf.map("IMAGE_QUERY_CTL")?).ok()?;
+        aya::maps::Array::try_from(ebpf.map(map_key!("IMAGE_QUERY_CTL"))?).ok()?;
     recorded_control_value(ctl.get(&0, 0))
 }
 

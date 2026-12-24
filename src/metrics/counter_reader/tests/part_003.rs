@@ -30,14 +30,14 @@ fn counter_reader_requires_exact_maps_and_health() {
             _ => ReaderShapeCause::RootMapMissing,
         };
         assert_eq!(
-            NativeSource::new(|name| maps.get(name), CounterMode::Counts, 0).err(),
+            NativeSource::new(|name| maps.get(name).map(ReadMap::from), CounterMode::Counts, 0).err(),
             Some(ReadStage::Shape(expected)),
             "missing {name}"
         );
         maps.insert(name, removed);
     }
     assert_eq!(
-        NativeSource::new(|name| maps.get(name), CounterMode::Latency, 0).err(),
+        NativeSource::new(|name| maps.get(name).map(ReadMap::from), CounterMode::Latency, 0).err(),
         Some(ReadStage::Shape(ReaderShapeCause::StatsShape))
     );
     for (name, kind, key_bytes, value_bytes, capacity) in [
@@ -64,7 +64,7 @@ fn counter_reader_requires_exact_maps_and_health() {
             _ => ReaderShapeCause::OwnerShape,
         };
         assert_eq!(
-            NativeSource::new(|name| maps.get(name), CounterMode::Counts, 0).err(),
+            NativeSource::new(|name| maps.get(name).map(ReadMap::from), CounterMode::Counts, 0).err(),
             Some(ReadStage::Shape(expected)),
             "wrong {name}"
         );
@@ -79,7 +79,7 @@ fn counter_reader_requires_exact_maps_and_health() {
     ] {
         assert!(
             NativeSource::with_bounds(
-                |name| maps.get(name),
+                |name| maps.get(name).map(ReadMap::from),
                 mode,
                 CounterMode::Counts,
                 4096,
@@ -95,7 +95,7 @@ fn counter_reader_requires_exact_maps_and_health() {
     // The aggregate shape check follows the template, not the mode.
     assert_eq!(
         NativeSource::with_bounds(
-            |name| maps.get(name),
+            |name| maps.get(name).map(ReadMap::from),
             CounterMode::Timestamps,
             CounterMode::Timestamps,
             4096,
@@ -116,7 +116,7 @@ fn counter_reader_requires_exact_maps_and_health() {
             .set(index, native_pair_values([0, 1], 0), 0)
             .unwrap();
         let pool = test_pool();
-        let source = NativeSource::new(|name| maps.get(name), CounterMode::Counts, 0).unwrap();
+        let source = NativeSource::new(|name| maps.get(name).map(ReadMap::from), CounterMode::Counts, 0).unwrap();
         let mut collector = CounterCollector::new(LIMITS, pool.reserver());
         assert_eq!(
             collector.observe(acquire(
@@ -132,7 +132,7 @@ fn counter_reader_requires_exact_maps_and_health() {
             .unwrap()
             .set(index, native_values(0, 0), 0)
             .unwrap();
-        let source = NativeSource::new(|name| maps.get(name), CounterMode::Counts, 0).unwrap();
+        let source = NativeSource::new(|name| maps.get(name).map(ReadMap::from), CounterMode::Counts, 0).unwrap();
         assert_eq!(
             collector.observe(acquire(
                 &source,
@@ -192,7 +192,7 @@ fn counter_reader_requires_exact_maps_and_health() {
                 .unwrap();
         }
         let pool = test_pool();
-        let source = NativeSource::new(|name| maps.get(name), CounterMode::Counts, 0).unwrap();
+        let source = NativeSource::new(|name| maps.get(name).map(ReadMap::from), CounterMode::Counts, 0).unwrap();
         assert_eq!(
             CounterCollector::new(LIMITS, pool.reserver()).observe(acquire(
                 &source,
@@ -421,7 +421,7 @@ fn old_return_survives_append_with_mode(mode: CounterMode) {
     fixture.command(b'S');
     fixture.token("HELD");
     let starts: aya::maps::HashMap<_, StartKey, CallStart> =
-        aya::maps::HashMap::try_from(session.ebpf.map("START").unwrap()).unwrap();
+        aya::maps::HashMap::try_from(session.ebpf.map_for_test("START").unwrap()).unwrap();
     let keys: Vec<_> = starts.keys().take(2).collect::<Result<_, _>>().unwrap();
     assert_eq!(
         keys.len(),
@@ -559,10 +559,10 @@ fn old_return_survives_append_with_mode(mode: CounterMode) {
     assert!(session.producers_detached());
     assert!(session.stop_gate().quiescent());
     let starts: aya::maps::HashMap<_, StartKey, CallStart> =
-        aya::maps::HashMap::try_from(session.ebpf.map("START").unwrap()).unwrap();
+        aya::maps::HashMap::try_from(session.ebpf.map_for_test("START").unwrap()).unwrap();
     assert!(starts.keys().next().is_none());
     let owner =
-        Array::<_, ThreadOwnerControl>::try_from(session.ebpf.map("OWNER_CTL").unwrap())
+        Array::<_, ThreadOwnerControl>::try_from(session.ebpf.map_for_test("OWNER_CTL").unwrap())
             .unwrap()
             .get(&0, 0)
             .unwrap();

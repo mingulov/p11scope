@@ -5,16 +5,17 @@
 
 use super::{MappedWords, map_metadata, validate_map_metadata};
 use crate::attach::bpf_sys::BPF_F_MMAPABLE;
+use crate::bpf_maps::Ebpf;
+use crate::bpf_maps::map_key;
 use anyhow::{Context as _, Result, bail};
-use aya::Ebpf;
 use aya::maps::{Map, MapData, MapType};
 use p11scope_ebpf_common::{STOP_GATE_COUNT_MASK, STOP_GATE_STOP};
-use std::os::fd::BorrowedFd;
+use std::os::fd::{AsFd as _, BorrowedFd};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Borrow the Detailed STOP_GATE map's data, refusing any other variant.
-pub(crate) fn stop_gate_map_data(ebpf: &Ebpf) -> Result<&MapData> {
-    let map = ebpf.map("STOP_GATE").context("STOP_GATE map")?;
+fn stop_gate_map_data(ebpf: &Ebpf) -> Result<&MapData> {
+    let map = ebpf.map(map_key!("STOP_GATE")).context("STOP_GATE map")?;
     match map {
         Map::Array(data) => Ok(data),
         other => bail!("refusing unexpected STOP_GATE runtime map variant {other:?}"),
@@ -71,6 +72,11 @@ pub(crate) struct StopGate {
 }
 
 impl StopGate {
+    /// Map the cell of this session's gate.
+    pub(crate) fn open(ebpf: &Ebpf) -> Result<StopGate> {
+        Self::from_map_fd(stop_gate_map_data(ebpf)?.fd().as_fd())
+    }
+
     /// Map the gate cell and require its initial value 0.
     pub(crate) fn from_map_fd(fd: BorrowedFd<'_>) -> Result<StopGate> {
         Ok(StopGate {

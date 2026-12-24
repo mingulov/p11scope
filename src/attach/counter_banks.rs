@@ -3,14 +3,14 @@
 //! Private counter publication, retained native custody and charged collection.
 
 use super::{BpfLoopVerdict, CapturePolicy, Scope, Session};
+use crate::bpf_maps::Ebpf;
 use crate::discovery::identity::{PinnedObjectId, PinnedObjects, RetainedInventoryTarget};
 use crate::plan::{AttachKey, AttachPlan, Slot};
 use crate::semantics_edge::resources::{
     OWNED_ALLOCATION_PADDING, ResourceLease, SemanticResourcePool, SemanticResourceReserver,
 };
 use anyhow::{Context, Result, ensure};
-use aya::Ebpf;
-use aya::maps::{HashMap, HashOfMaps, Map, MapData, MapError, MapType};
+use aya::maps::{HashMap, Map, MapData, MapError, MapType};
 use aya::programs::UProbe;
 use p11scope_ebpf_common::{
     CallStart, CounterMode, MAX_SLOTS, RV_ENTRIES, START_ENTRIES, SlotStats,
@@ -18,7 +18,6 @@ use p11scope_ebpf_common::{
 use std::collections::BTreeSet;
 use std::mem::size_of;
 use std::num::NonZeroU64;
-use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::fs::MetadataExt;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -119,8 +118,6 @@ fn legacy_indices_mask(indices: impl IntoIterator<Item = u32>) -> Result<u64, Ba
     Ok(mask)
 }
 
-/// Map-of-maps lookup returns an ID. Borrow the retained outer FD directly;
-/// unlike HashOfMaps::get this does not open another inner FD on each scrape.
 fn outer_id(ebpf: &Ebpf, geometry: BankGeometry, key: u32) -> Result<Option<u32>, BankRefusal> {
     // Pin buffer sizes at this raw-syscall seam even if another crate-private
     // caller has replaced an Ebpf map since the original preparation.
@@ -133,24 +130,9 @@ fn outer_id(ebpf: &Ebpf, geometry: BankGeometry, key: u32) -> Result<Option<u32>
         geometry.banks,
         128,
     )?;
-    let Some(Map::HashOfMaps(data)) = crate::bpf_maps::counter_banks::banks::map(ebpf) else {
-        return Err(BankRefusal::Shape(BankShapeCause::OuterNotHashOfMaps));
-    };
-    let mut value = 0u32;
-    let attr = crate::attach::BpfMapElementAttr {
-        map_fd: data.fd().as_fd().as_raw_fd() as u32,
-        key: (&key as *const u32) as u64,
-        value: (&mut value as *mut u32) as u64,
-        ..Default::default()
-    };
-    match crate::attach::bpf_map_element_syscall(
-        crate::attach::bpf_sys::BPF_MAP_LOOKUP_ELEM,
-        &attr,
-        size_of::<crate::attach::BpfMapElementAttr>(),
-    ) {
-        Ok(()) => Ok(Some(value)),
-        Err(error) if error.raw_os_error() == Some(libc::ENOENT) => Ok(None),
-        Err(_) => Err(BankRefusal::Quarantined),
+    match crate::bpf_maps::counter_banks::banks::held_map_id(ebpf, key) {
+        None => Err(BankRefusal::Shape(BankShapeCause::OuterNotHashOfMaps)),
+        Some(held) => held.map_err(|_| BankRefusal::Quarantined),
     }
 }
 

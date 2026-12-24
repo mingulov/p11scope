@@ -3,6 +3,7 @@
 //! split-from: src/attach/counter_banks/io.rs
 
 use super::*;
+use crate::bpf_maps::{Shape, Variant};
 
 pub(in crate::attach::counter_banks) fn map_data(
     map: &Map,
@@ -18,6 +19,23 @@ pub(in crate::attach::counter_banks) fn map_data(
     }
 }
 
+/// [`map_data`] for a map of the loaded object: what it looks like, no more.
+pub(in crate::attach::counter_banks) fn bank_shape<'a>(
+    ebpf: &'a Ebpf,
+    name: &str,
+    cause: BankShapeCause,
+) -> Result<Shape<'a>, BankRefusal> {
+    let map = ebpf.shape(name).ok_or(BankRefusal::Shape(cause))?;
+    match map.variant() {
+        Variant::HashOfMaps
+        | Variant::Array
+        | Variant::HashMap
+        | Variant::PerCpuArray
+        | Variant::PerCpuHashMap => Ok(map),
+        _ => Err(BankRefusal::Shape(cause)),
+    }
+}
+
 pub(in crate::attach::counter_banks) fn exact_map(
     ebpf: &Ebpf,
     name: &str,
@@ -28,12 +46,9 @@ pub(in crate::attach::counter_banks) fn exact_map(
     flags: u32,
 ) -> Result<(), BankRefusal> {
     let cause = profile_map_cause(name);
-    let data = map_data(
-        crate::bpf_maps::for_table_read(ebpf, name).ok_or(BankRefusal::Shape(cause))?,
-        cause,
-    )?;
-    let actual =
-        crate::attach::read_map_metadata(name, data).map_err(|_| BankRefusal::Shape(cause))?;
+    let actual = bank_shape(ebpf, name, cause)?
+        .metadata(name)
+        .map_err(|_| BankRefusal::Shape(cause))?;
     crate::attach::compare_map_metadata(
         name,
         actual,
@@ -67,11 +82,9 @@ pub(in crate::attach::counter_banks) fn validate_maps(
 ) -> Result<(), BankRefusal> {
     validate_maps_for(geometry, |name| {
         let cause = profile_map_cause(name);
-        let data = map_data(
-            crate::bpf_maps::for_table_read(ebpf, name).ok_or(BankRefusal::Shape(cause))?,
-            cause,
-        )?;
-        crate::attach::read_map_metadata(name, data).map_err(|_| BankRefusal::Shape(cause))
+        bank_shape(ebpf, name, cause)?
+            .metadata(name)
+            .map_err(|_| BankRefusal::Shape(cause))
     })
 }
 

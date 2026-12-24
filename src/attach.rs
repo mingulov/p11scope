@@ -3,6 +3,7 @@
 //! Loading and attaching. One selected entry uprobe + one uretprobe serve
 //! each slot; the attach cookie carries the slot index.
 
+use crate::bpf_maps::Ebpf;
 use crate::discovery::hooks::HookAbi;
 use crate::discovery::identity::{PinnedObjectId, PinnedObjects};
 use crate::discovery::loader::LoaderContextId;
@@ -16,7 +17,7 @@ use aya::programs::raw_trace_point::RawTracePointLinkId;
 use aya::programs::tp_btf::BtfTracePointLinkId;
 use aya::programs::uprobe::{UProbeAttachLocation, UProbeAttachPoint, UProbeLinkId, UProbeScope};
 use aya::programs::{BtfTracePoint, RawTracePoint, UProbe};
-use aya::{Btf, Ebpf, EbpfLoader};
+use aya::{Btf, EbpfLoader};
 use p11scope_ebpf_common::object_wire::{ObjectDescriptorWire, publish_object_descriptors};
 use p11scope_ebpf_common::{
     ARG_NONE, CounterMode, DISCOVERY_COUNTER_EXPORT_BOUNDED_READ_FAILURES,
@@ -105,9 +106,7 @@ mod mapped_words;
 pub(crate) mod selected_detailed;
 pub(crate) use mapped_words::MappedWords;
 mod stop_gate;
-pub(crate) use stop_gate::{
-    FirstStop, HooksQuiet, StopGate, stop_gate_map_data, validate_stop_gate,
-};
+pub(crate) use stop_gate::{FirstStop, HooksQuiet, StopGate, validate_stop_gate};
 // Task 3 Stage A: the readers are consumed by the Task 6 native seam
 // (`stage_native`, DR-T3A-1) and today by the privileged instance gates.
 pub(crate) mod host_btf;
@@ -484,10 +483,10 @@ pub(crate) fn classify_bpf_loop_probe(
 ///
 /// Mutable access to the BPF object is reserved to the capture implementation:
 ///
-/// ```compile_fail
+/// ```compile_fail,E0616
 /// use p11scope::attach::Session;
-/// fn mutate(session: &mut Session) -> &mut aya::Ebpf {
-///     &mut session.ebpf
+/// fn mutate(session: &mut Session) {
+///     let _ = &mut session.ebpf;
 /// }
 /// ```
 ///

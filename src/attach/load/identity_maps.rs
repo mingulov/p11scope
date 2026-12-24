@@ -4,6 +4,8 @@
 
 use super::*;
 use crate::attach::bpf_sys::BPF_F_MMAPABLE;
+use crate::bpf_maps::map_key;
+use crate::bpf_maps::{Shape, Variant};
 use p11scope_ebpf_common::{LOADER_GATE_SLOTS, loader_gate::LOADER_GATE_ROW_FORMAT};
 
 pub(in crate::attach) const IDENTITY_MAPS: [(&str, ExactMapMetadata); 6] = [
@@ -123,30 +125,31 @@ pub(in crate::attach) fn validate_gate_map_presence<'a>(
     Ok(())
 }
 
-pub(in crate::attach) fn identity_map_data<'a>(
+pub(in crate::attach) fn identity_shape<'a>(
     name: &str,
-    map: &'a Map,
-) -> Result<&'a aya::maps::MapData> {
+    map: impl Into<Shape<'a>>,
+) -> Result<Shape<'a>> {
+    let map = map.into();
     let expected = IDENTITY_MAPS
         .iter()
         .chain(GATE_IDENTITY_MAPS.iter())
         .find(|(candidate, _)| *candidate == name)
         .map(|(_, expected)| expected)
         .with_context(|| format!("unexpected identity map {name}"))?;
-    let data = match (name, map) {
+    match (name, map.variant()) {
         (
             "TASK_COOKIE" | "THREAD_OWNER" | "ROOT_AFFILIATION" | "TASK_COOKIE_B",
-            Map::Unsupported(data),
-        ) => data,
+            Variant::Unsupported,
+        ) => {}
         (
             "COOKIE_CTL" | "OWNER_CTL" | "ROOT_CTL" | "COOKIE_CTL_B" | "IMAGE_BANK_SELECT"
             | "LOADER_GATE" | "LOADER_GATE_CTL" | "LOADER_GATE_ACK",
-            Map::Array(data),
-        ) => data,
+            Variant::Array,
+        ) => {}
         _ => bail!("unexpected {name} identity map variant"),
-    };
-    validate_map_metadata(name, data, *expected)?;
-    Ok(data)
+    }
+    validate_shape(name, map, *expected)?;
+    Ok(map)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -413,10 +416,22 @@ pub(in crate::attach) fn test_seeded_owner_poison() -> u64 {
 
 pub(in crate::attach) fn owner_limit_from_start(ebpf: &Ebpf) -> Result<u64> {
     let map = crate::bpf_maps::call_starts::start::map(ebpf).context("START map")?;
-    let Map::HashMap(data) = map else {
+    let map = Shape::from(map);
+    if map.variant() != Variant::HashMap {
         bail!("unexpected START map variant");
+    }
+    owner_limit_for_start(map.metadata("START")?)
+}
+
+fn root_affiliation_fd(ebpf: &Ebpf) -> Result<BorrowedFd<'_>> {
+    let map = ebpf
+        .map(map_key!("ROOT_AFFILIATION"))
+        .context("ROOT_AFFILIATION map")?;
+    identity_shape("ROOT_AFFILIATION", map)?;
+    let Map::Unsupported(data) = map else {
+        bail!("unexpected ROOT_AFFILIATION identity map variant");
     };
-    owner_limit_for_start(read_map_metadata("START", data)?)
+    Ok(data.fd().as_fd())
 }
 
 pub(in crate::attach) fn prepare_identity(
@@ -426,23 +441,23 @@ pub(in crate::attach) fn prepare_identity(
     gate: bool,
 ) -> Result<()> {
     validate_identity_inventory(
-        ebpf.maps()
-            .map(|(name, map)| (name, matches!(map, Map::Unsupported(_)))),
+        ebpf.shapes()
+            .map(|(name, map)| (name, map.variant() == Variant::Unsupported)),
         gate,
     )?;
     for (name, _) in IDENTITY_MAPS {
-        identity_map_data(
+        identity_shape(
             name,
-            ebpf.map(name)
+            ebpf.shape(name)
                 .with_context(|| format!("missing {name} map"))?,
         )?;
     }
     if gate {
-        validate_gate_map_presence(ebpf.maps().map(|(name, _)| name))?;
+        validate_gate_map_presence(ebpf.shapes().map(|(name, _)| name))?;
         for (name, _) in GATE_IDENTITY_MAPS {
-            identity_map_data(
+            identity_shape(
                 name,
-                ebpf.map(name)
+                ebpf.shape(name)
                     .with_context(|| format!("missing {name} map"))?,
             )?;
         }
@@ -471,30 +486,22 @@ pub(in crate::attach) fn prepare_identity(
                 }
             }
             IdentityPreparation::WriteBankSelect => {
-                let mut select: Array<_, ImageBankSelect> = Array::try_from(
-                    ebpf.map_mut("IMAGE_BANK_SELECT")
-                        .context("IMAGE_BANK_SELECT map")?,
-                )?;
-                select.set(0, bank_select, 0)?;
+                crate::bpf_maps::identity_controls::bank_select::install(ebpf, bank_select)?;
             }
             IdentityPreparation::ReadBankSelect => {
-                let select: Array<_, ImageBankSelect> = Array::try_from(
-                    ebpf.map("IMAGE_BANK_SELECT")
-                        .context("IMAGE_BANK_SELECT map")?,
+                validate_bank_select_readback(
+                    bank_select,
+                    crate::bpf_maps::identity_controls::bank_select::control(ebpf)?,
                 )?;
-                validate_bank_select_readback(bank_select, select.get(&0, 0)?)?;
             }
             IdentityPreparation::WriteLoaderGate => {
-                let mut control: Array<_, LoaderGateControl> = Array::try_from(
-                    ebpf.map_mut("LOADER_GATE_CTL")
-                        .context("LOADER_GATE_CTL map")?,
-                )?;
-                control.set(0, gate_control, 0)?;
+                crate::bpf_maps::identity_controls::loader_gate::install(ebpf, gate_control)?;
             }
             IdentityPreparation::ReadLoaderGate => {
-                let control: Array<_, LoaderGateControl> =
-                    Array::try_from(ebpf.map("LOADER_GATE_CTL").context("LOADER_GATE_CTL map")?)?;
-                validate_loader_gate_control_readback(gate_control, control.get(&0, 0)?)?;
+                validate_loader_gate_control_readback(
+                    gate_control,
+                    crate::bpf_maps::identity_controls::loader_gate::control(ebpf)?,
+                )?;
             }
             IdentityPreparation::WriteOwner => {
                 crate::bpf_maps::identity_controls::thread_owner::install(ebpf, owner)?;
@@ -506,34 +513,28 @@ pub(in crate::attach) fn prepare_identity(
                 }
             }
             IdentityPreparation::WriteRoot => {
-                let mut control: Array<_, RootAffiliationControl> =
-                    Array::try_from(ebpf.map_mut("ROOT_CTL").context("ROOT_CTL map")?)?;
-                control.set(0, root, 0)?;
+                crate::bpf_maps::identity_controls::root::install(ebpf, root)?;
             }
             IdentityPreparation::ReadRoot => {
-                let control: Array<_, RootAffiliationControl> =
-                    Array::try_from(ebpf.map("ROOT_CTL").context("ROOT_CTL map")?)?;
-                validate_root_control_readback(root, control.get(&0, 0)?)?;
+                validate_root_control_readback(
+                    root,
+                    crate::bpf_maps::identity_controls::root::control(ebpf)?,
+                )?;
             }
             IdentityPreparation::SeedRoot => {
                 let pidfd = root_pidfd.context("owned root seed lost its original pidfd")?;
-                let map = ebpf
-                    .map("ROOT_AFFILIATION")
-                    .context("ROOT_AFFILIATION map")?;
-                let map_fd = identity_map_data("ROOT_AFFILIATION", map)?.fd().as_fd();
+                let map_fd = root_affiliation_fd(ebpf)?;
                 root_affiliation_element(map_fd, pidfd, RootElementOperation::Seed)?;
             }
             IdentityPreparation::ReadSeed => {
                 let pidfd = root_pidfd.context("owned root readback lost its original pidfd")?;
-                let map = ebpf
-                    .map("ROOT_AFFILIATION")
-                    .context("ROOT_AFFILIATION map")?;
-                let map_fd = identity_map_data("ROOT_AFFILIATION", map)?.fd().as_fd();
+                let map_fd = root_affiliation_fd(ebpf)?;
                 root_affiliation_element(map_fd, pidfd, RootElementOperation::Read)?;
             }
-            IdentityPreparation::Freeze(name) => {
-                freeze_map(name, ebpf.map(name).with_context(|| format!("{name} map"))?)?
-            }
+            IdentityPreparation::Freeze(name) => freeze_map(
+                name,
+                ebpf.shape(name).with_context(|| format!("{name} map"))?,
+            )?,
         }
         Ok(())
     })

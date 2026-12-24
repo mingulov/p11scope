@@ -11,6 +11,7 @@
 //! can arm or disarm: both take a [`PauseAuthority`].
 
 use crate::attach::HooksQuiet;
+use crate::bpf_maps::map_key;
 use anyhow::Context as _;
 use aya::maps::{HashMap, Map, MapData, MapError};
 use p11scope_ebpf_common::{PAUSE_ARMED, PAUSE_REQUESTED, PauseKey};
@@ -171,8 +172,11 @@ impl PauseMap for Option<u64> {
 impl PauseCell {
     /// Takes the map out of the loaded object, so no other code can reach it
     /// by name. The loaded programs keep their own reference.
-    pub(crate) fn take(ebpf: &mut aya::Ebpf, key: Option<PauseKey>) -> anyhow::Result<Self> {
-        let map: Option<Map> = ebpf.take_map("PAUSE_PIDS");
+    pub(crate) fn take(
+        ebpf: &mut crate::bpf_maps::Ebpf,
+        key: Option<PauseKey>,
+    ) -> anyhow::Result<Self> {
+        let map: Option<Map> = ebpf.take_map(map_key!("PAUSE_PIDS"));
         #[cfg(test)]
         let map_id = match &map {
             Some(Map::HashMap(data)) => Some(data.info()?.id()),

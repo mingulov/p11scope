@@ -3,12 +3,13 @@
 //! Scope and capture flags. Only userspace writes; the programs read.
 
 pub(crate) mod flags {
+    use crate::bpf_maps::Ebpf;
+    use crate::bpf_maps::keys::{Key, map_key};
     use anyhow::{Context as _, Result};
-    use aya::Ebpf;
     use aya::maps::{Array, MapData};
     use p11scope_ebpf_common::{CFG_FLAGS, FLAG_COUNT_ONLY_ARMED};
 
-    const NAME: &str = "CONFIG";
+    const NAME: Key = map_key!("CONFIG");
 
     fn writable(ebpf: &mut Ebpf) -> Result<Array<&mut MapData, u64>> {
         Ok(Array::try_from(ebpf.map_mut(NAME).context("CONFIG map")?)?)

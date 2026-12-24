@@ -3,84 +3,52 @@
 //! split-from: src/events.rs
 
 use super::*;
+use crate::bpf_maps::rings::{self, RetainedRing};
 
 /// Retains one live EVENTS map so its kernel ID cannot be reused while history survives.
 #[derive(Clone)]
-pub(crate) struct EventsDomain(pub(super) Arc<RetainedEvents>);
-
-pub(super) struct RetainedEvents {
-    pub(super) id: NonZeroU64,
-    pub(super) _fd: OwnedFd,
-}
+pub(crate) struct EventsDomain(pub(super) Arc<RetainedRing>);
 
 impl EventsDomain {
     pub(crate) fn from_events(ebpf: &Ebpf) -> Result<Self> {
-        let Map::RingBuf(map) = crate::bpf_maps::rings::events::map(ebpf).context("EVENTS map")?
-        else {
-            anyhow::bail!("EVENTS is not a ring buffer");
-        };
-        let id = NonZeroU64::new(u64::from(map.info()?.id())).context("EVENTS map ID is zero")?;
-        let fd = map
-            .fd()
-            .as_fd()
-            .try_clone_to_owned()
-            .context("retaining EVENTS map descriptor")?;
-        Ok(Self(Arc::new(RetainedEvents { id, _fd: fd })))
+        Ok(Self(Arc::new(rings::events::retain(ebpf)?)))
     }
     pub(crate) fn same_allocation(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
     pub(crate) fn id(&self) -> u64 {
-        self.0.id.get()
+        self.0.id()
     }
 }
 
 /// Retains the exact DISCOVERY map independently of the loaded BPF object.
 #[derive(Clone)]
-pub(crate) struct DiscoveryDomain(pub(super) Arc<RetainedDiscovery>);
-
-pub(super) struct RetainedDiscovery {
-    pub(super) id: NonZeroU64,
-    pub(super) _fd: OwnedFd,
-}
+pub(crate) struct DiscoveryDomain(pub(super) Arc<RetainedRing>);
 
 impl DiscoveryDomain {
     pub(crate) fn from_discovery(ebpf: &Ebpf) -> Result<Self> {
-        let Map::RingBuf(map) =
-            crate::bpf_maps::rings::discovery::map(ebpf).context("DISCOVERY map")?
-        else {
-            anyhow::bail!("DISCOVERY is not a ring buffer");
-        };
-        let id =
-            NonZeroU64::new(u64::from(map.info()?.id())).context("DISCOVERY map ID is zero")?;
-        let fd = map
-            .fd()
-            .as_fd()
-            .try_clone_to_owned()
-            .context("retaining DISCOVERY map descriptor")?;
-        Ok(Self(Arc::new(RetainedDiscovery { id, _fd: fd })))
+        Ok(Self(Arc::new(rings::discovery::retain(ebpf)?)))
     }
     pub(crate) fn same_allocation(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
+    #[cfg(test)]
     pub(crate) fn id(&self) -> u64 {
-        self.0.id.get()
+        self.0.id()
     }
 }
 
 #[cfg(test)]
 impl DiscoveryDomain {
     pub(crate) fn test_standin(id: u64) -> Self {
-        Self(Arc::new(RetainedDiscovery {
-            id: NonZeroU64::new(id).unwrap(),
-            _fd: std::fs::File::open("/dev/null").unwrap().into(),
-        }))
+        let fd = std::fs::File::open("/dev/null").unwrap().into();
+        Self(Arc::new(RetainedRing::for_test(id, fd)))
     }
 }
 
 impl AsFd for DiscoveryDomain {
     fn as_fd(&self) -> BorrowedFd<'_> {
-        self.0._fd.as_fd()
+        self.0.readiness()
     }
 }
 
@@ -89,7 +57,7 @@ impl AsFd for EventsDomain {
     /// observes readability without consuming anything; the single
     /// consumer stays the event drain.
     fn as_fd(&self) -> BorrowedFd<'_> {
-        self.0._fd.as_fd()
+        self.0.readiness()
     }
 }
 
@@ -100,10 +68,7 @@ impl EventsDomain {
         Self::test_with_fd(id, std::fs::File::open("/dev/null").unwrap().into())
     }
     #[cfg(test)]
-    pub(crate) fn test_with_fd(id: u64, fd: OwnedFd) -> Self {
-        Self(Arc::new(RetainedEvents {
-            id: NonZeroU64::new(id).unwrap(),
-            _fd: fd,
-        }))
+    pub(crate) fn test_with_fd(id: u64, fd: std::os::fd::OwnedFd) -> Self {
+        Self(Arc::new(RetainedRing::for_test(id, fd)))
     }
 }

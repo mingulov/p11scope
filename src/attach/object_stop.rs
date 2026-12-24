@@ -4,8 +4,9 @@
 
 use super::stop_gate::StopGate;
 use super::{map_metadata, read_map_metadata, validate_map_metadata};
+use crate::bpf_maps::Ebpf;
+use crate::bpf_maps::{Shape, Variant, map_key};
 use anyhow::{Context as _, Result, bail};
-use aya::Ebpf;
 use aya::maps::{HashMap, Map, MapType};
 
 /// Maps the stop scrub empties after quiescence: (name, value bytes,
@@ -28,15 +29,16 @@ pub(super) fn scrub_after_quiescence(ebpf: &mut Ebpf, gate: &StopGate) -> Result
     if !gate.quiescent() {
         bail!("OBJECT_START scrub requires proven native quiescence");
     }
-    let start_max = match crate::bpf_maps::call_starts::start::map(ebpf)
-        .context("START map for object scrub")?
-    {
-        Map::HashMap(data) => {
-            read_map_metadata(crate::bpf_maps::call_starts::start::LABEL, data)?.max_entries
-        }
-        _ => bail!("unexpected START map variant for object scrub"),
-    };
-    let journal = ebpf.map("JOURNAL_START").is_some();
+    let start = Shape::from(
+        crate::bpf_maps::call_starts::start::map(ebpf).context("START map for object scrub")?,
+    );
+    if start.variant() != Variant::HashMap {
+        bail!("unexpected START map variant for object scrub");
+    }
+    let start_max = start
+        .metadata(crate::bpf_maps::call_starts::start::LABEL)?
+        .max_entries;
+    let journal = ebpf.map(map_key!("JOURNAL_START")).is_some();
     let mut cleared = 0;
     for (name, width, journal_only, own_max) in STOP_SCRUB_TABLE {
         if journal_only && !journal {
@@ -50,7 +52,7 @@ pub(super) fn scrub_after_quiescence(ebpf: &mut Ebpf, gate: &StopGate) -> Result
             continue;
         }
         let map = match name {
-            "EVIDENCE_START" => ebpf.map_mut("EVIDENCE_START"),
+            "EVIDENCE_START" => ebpf.map_mut(map_key!("EVIDENCE_START")),
             _ => bail!("no stop scrub for {name}"),
         };
         let map = map.with_context(|| format!("{name} map for stop scrub"))?;

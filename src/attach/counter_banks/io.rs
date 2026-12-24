@@ -3,6 +3,7 @@
 //! split-from: src/attach/counter_banks.rs
 
 use super::*;
+use crate::bpf_maps::map_key;
 
 pub(super) use self::map_validation::*;
 pub(super) use self::native_io::*;
@@ -40,6 +41,10 @@ pub(super) fn configured_payload(map: &aya_obj::Map, cpus: usize) -> Option<usiz
         Some(inner) => bytes.checked_add(configured_payload(&inner, cpus)?),
         None => Some(bytes),
     }
+}
+
+fn no_keys<K: aya::Pod, V: aya::Pod>(map: HashMap<&MapData, K, V>) -> bool {
+    map.keys().next().is_none()
 }
 
 impl<'a> CounterPreparation<'a> {
@@ -227,44 +232,21 @@ impl<'a> CounterPreparation<'a> {
             .map_err(|failure| anyhow::anyhow!("private counter map refusal: {failure:?}"))?;
         // No caller or lifecycle link exists yet, and all routing maps are
         // required empty. A foreign/stale key never activates staging early.
-        for name in ["COUNTER_BANKS", "COUNTER_BANK_META", "COUNTER_BANK_COMMIT"] {
-            let empty = match name {
-                "COUNTER_BANKS" => HashOfMaps::<_, u32>::try_from(
-                    crate::bpf_maps::for_table_read(ebpf, name).context("counter outer map")?,
-                )?
-                .keys()
-                .next()
-                .is_none(),
-                "COUNTER_BANK_META" if self.banks.geometry.is_legacy() => {
-                    HashMap::<_, u32, BankMetadata>::try_from(
-                        crate::bpf_maps::for_table_read(ebpf, name)
-                            .context("counter metadata map")?,
-                    )?
-                    .keys()
-                    .next()
-                    .is_none()
-                }
-                "COUNTER_BANK_META" => HashMap::<_, u32, CountsBankRoute>::try_from(
-                    crate::bpf_maps::for_table_read(ebpf, name).context("counter metadata map")?,
-                )?
-                .keys()
-                .next()
-                .is_none(),
-                _ if self.banks.geometry.is_legacy() => HashMap::<_, u64, BankCommit>::try_from(
-                    crate::bpf_maps::for_table_read(ebpf, name).context("counter commit map")?,
-                )?
-                .keys()
-                .next()
-                .is_none(),
-                _ => HashMap::<_, u64, CountsBankCommit>::try_from(
-                    crate::bpf_maps::for_table_read(ebpf, name).context("counter commit map")?,
-                )?
-                .keys()
-                .next()
-                .is_none(),
+        let meta = ebpf
+            .map(map_key!("COUNTER_BANK_META"))
+            .context("counter metadata map")?;
+        let commit = ebpf
+            .map(map_key!("COUNTER_BANK_COMMIT"))
+            .context("counter commit map")?;
+        let empty = crate::bpf_maps::counter_banks::banks::is_empty(ebpf)?
+            && if self.banks.geometry.is_legacy() {
+                no_keys(HashMap::<_, u32, BankMetadata>::try_from(meta)?)
+                    && no_keys(HashMap::<_, u64, BankCommit>::try_from(commit)?)
+            } else {
+                no_keys(HashMap::<_, u32, CountsBankRoute>::try_from(meta)?)
+                    && no_keys(HashMap::<_, u64, CountsBankCommit>::try_from(commit)?)
             };
-            ensure!(empty, "private counter routing maps must begin empty");
-        }
+        ensure!(empty, "private counter routing maps must begin empty");
         for program in PROGRAMS {
             let root: &mut UProbe = ebpf
                 .program_mut(program)

@@ -3,12 +3,13 @@
 //! Per-slot semantics. Only userspace writes; the programs read.
 
 pub(crate) mod slots {
+    use crate::bpf_maps::Ebpf;
+    use crate::bpf_maps::keys::{Key, map_key};
     use anyhow::{Context as _, Result};
-    use aya::Ebpf;
     use aya::maps::{Array, MapData, MapError};
     use p11scope_ebpf_common::SlotSemantics;
 
-    const NAME: &str = "DESCRIPTORS";
+    const NAME: Key = map_key!("DESCRIPTORS");
 
     /// Every published row.
     pub(crate) fn all(ebpf: &Ebpf) -> Result<Vec<SlotSemantics>> {

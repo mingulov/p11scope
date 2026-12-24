@@ -22,8 +22,8 @@ struct OwnedIds {
 }
 impl OwnedIds {
     fn observe(&mut self, ebpf: &Ebpf) -> Result<()> {
-        for (name, map) in ebpf.maps() {
-            let id = inventory_map_data(name, map)?.1.info()?.id();
+        for (name, map) in ebpf.maps_for_test() {
+            let id = inventory_shape(name, map)?.1.id()?;
             anyhow::ensure!(
                 id_exists(bpf_cmd::BPF_MAP_GET_NEXT_ID, id)?,
                 "owned map {id} missing from ID registry"
@@ -137,25 +137,38 @@ fn inspect_prepared(prepared: &PreparedInventory) -> Result<OwnedIds> {
     anyhow::ensure!(
         prepared.endpoint_capacity().get() as u64 == prepared.budget().endpoint_limit()
     );
-    let cfg: Array<_, u64> = Array::try_from(prepared.ebpf.map("CONFIG").context("CONFIG")?)?;
+    let cfg: Array<_, u64> =
+        Array::try_from(prepared.ebpf.map_for_test("CONFIG").context("CONFIG")?)?;
     let expected = match prepared.scope {
         Scope::Pid(_) => 0x81,
         Scope::Cgroup { .. } => 0x82,
         Scope::System => 0xc0,
     };
     anyhow::ensure!(cfg.get(&0, 0)? == expected && cfg.get(&1, 0)? == 0);
-    let usage: Array<_, u64> = Array::try_from(prepared.ebpf.map("USAGE").context("USAGE")?)?;
+    let usage: Array<_, u64> =
+        Array::try_from(prepared.ebpf.map_for_test("USAGE").context("USAGE")?)?;
     anyhow::ensure!(usage.get(&0, 0)? == 0 && usage.get(&(prepared.capacity.get() - 1), 0)? == 0);
-    let config: Array<_, InventoryUsageConfig> =
-        Array::try_from(prepared.ebpf.map("USAGE_CONFIG").context("USAGE_CONFIG")?)?;
+    let config: Array<_, InventoryUsageConfig> = Array::try_from(
+        prepared
+            .ebpf
+            .map_for_test("USAGE_CONFIG")
+            .context("USAGE_CONFIG")?,
+    )?;
     validate_inventory_usage_config(prepared.capacity, usage.len(), config.get(&0, 0)?)?;
-    let owner: Array<_, ThreadOwnerControl> =
-        Array::try_from(prepared.ebpf.map("OWNER_CTL").context("OWNER_CTL")?)?;
+    let owner: Array<_, ThreadOwnerControl> = Array::try_from(
+        prepared
+            .ebpf
+            .map_for_test("OWNER_CTL")
+            .context("OWNER_CTL")?,
+    )?;
     validate_inventory_owner_control(owner.get(&0, 0)?)?;
-    let discovery = prepared.ebpf.map("DISCOVERY").context("DISCOVERY")?;
+    let discovery = prepared
+        .ebpf
+        .map_for_test("DISCOVERY")
+        .context("DISCOVERY")?;
     anyhow::ensure!(
         prepared.discovery_domain.id()
-            == u64::from(inventory_map_data("DISCOVERY", discovery)?.1.info()?.id())
+            == u64::from(inventory_shape("DISCOVERY", discovery)?.1.id()?)
     );
     let worker = prepared
         .ebpf
@@ -163,7 +176,10 @@ fn inspect_prepared(prepared: &PreparedInventory) -> Result<OwnedIds> {
         .context("worker")?
         .info()?
         .id();
-    let tails = prepared.ebpf.map("TAIL_CALLS").context("TAIL_CALLS")?;
+    let tails = prepared
+        .ebpf
+        .map_for_test("TAIL_CALLS")
+        .context("TAIL_CALLS")?;
     anyhow::ensure!(super::super::program_array_id("TAIL_CALLS", tails, 0)? == Some(worker));
     anyhow::ensure!(super::super::program_array_id("TAIL_CALLS", tails, 1)?.is_none());
     let mut ids = OwnedIds::default();
@@ -183,7 +199,10 @@ fn inspect_prepared(prepared: &PreparedInventory) -> Result<OwnedIds> {
         15
     };
     anyhow::ensure!(ids.maps.len() == expected_maps && ids.programs.len() == expected_programs);
-    let guard = prepared.ebpf.map("STACK_GUARD").context("STACK_GUARD")?;
+    let guard = prepared
+        .ebpf
+        .map_for_test("STACK_GUARD")
+        .context("STACK_GUARD")?;
     anyhow::ensure!(super::super::program_array_id("STACK_GUARD", guard, 0)?.is_none());
     ids.assert_no_links()?;
     eprintln!(
@@ -333,7 +352,7 @@ struct MapElementAttr {
 
 fn map_element<K, V>(
     command: bpf_cmd,
-    map: &MapData,
+    map: &aya::maps::MapData,
     key: &K,
     value: Option<&V>,
 ) -> std::io::Result<()> {
@@ -387,11 +406,15 @@ fn privileged_inventory_preparation_freezes_all_nine_protected_maps() -> Result<
         true,
         |state, step| {
             if step == InventoryPreparation::ReadOwner {
-                let map = inventory_map_data(
+                let map = inventory_shape(
                     "THREAD_OWNER",
-                    state.ebpf()?.map("THREAD_OWNER").context("THREAD_OWNER")?,
+                    state
+                        .ebpf()?
+                        .map_for_test("THREAD_OWNER")
+                        .context("THREAD_OWNER")?,
                 )?
-                .1;
+                .1
+                .data_for_test();
                 // Prove the key/input valid on this exact unfrozen map, then
                 // restore fresh emptiness before the production freeze step.
                 map_element(bpf_cmd::BPF_MAP_UPDATE_ELEM, map, &owner_key, Some(&owner))?;
@@ -421,7 +444,12 @@ fn privileged_inventory_preparation_freezes_all_nine_protected_maps() -> Result<
         "TAIL_CALLS",
         "STACK_GUARD",
     ] {
-        let map = inventory_map_data(name, prepared.ebpf.map(name).context("protected map")?)?.1;
+        let map = inventory_shape(
+            name,
+            prepared.ebpf.map_for_test(name).context("protected map")?,
+        )?
+        .1
+        .data_for_test();
         let result = match name {
             "PID_FILTER" => map_element(
                 bpf_cmd::BPF_MAP_UPDATE_ELEM,
@@ -573,7 +601,9 @@ fn privileged_inventory_caller_preparation_freezes_native_maps_and_publishes_bin
         ..CallerObjectUse::default()
     };
     for name in ["TASK_COOKIE", "COOKIE_CTL", "CALLER_USE"] {
-        let map = inventory_map_data(name, prepared.ebpf.map(name).context(name)?)?.1;
+        let map = inventory_shape(name, prepared.ebpf.map_for_test(name).context(name)?)?
+            .1
+            .data_for_test();
         let result = match name {
             "TASK_COOKIE" => map_element(bpf_cmd::BPF_MAP_UPDATE_ELEM, map, &task_key, Some(&1u64)),
             "COOKIE_CTL" => map_element(
@@ -598,7 +628,7 @@ fn privileged_inventory_caller_preparation_freezes_native_maps_and_publishes_bin
     let map: Array<_, EndpointObject> = Array::try_from(
         prepared
             .ebpf
-            .map("ENDPOINT_OBJECT")
+            .map_for_test("ENDPOINT_OBJECT")
             .context("ENDPOINT_OBJECT")?,
     )?;
     anyhow::ensure!(
@@ -612,8 +642,12 @@ fn privileged_inventory_caller_preparation_freezes_native_maps_and_publishes_bin
         callers::publish_caller_endpoint_with(&mut prepared.ebpf, 0, PinnedObjectId(0)).is_err(),
         "committed physical binding was rewritten"
     );
-    let control: Array<_, ImageIdentityControl> =
-        Array::try_from(prepared.ebpf.map("COOKIE_CTL").context("COOKIE_CTL")?)?;
+    let control: Array<_, ImageIdentityControl> = Array::try_from(
+        prepared
+            .ebpf
+            .map_for_test("COOKIE_CTL")
+            .context("COOKIE_CTL")?,
+    )?;
     callers::validate_caller_control(control.get(&0, 0)?)?;
     ids.assert_no_links()?;
     eprintln!("I2C_CALLER_PREP_IDS phase=held step=Prepared ids={ids:?} links={{}}");

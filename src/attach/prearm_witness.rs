@@ -107,7 +107,7 @@ impl std::error::Error for LoadError {}
 /// verifies the five family-independent programs plus whichever depart
 /// programs the caller names.
 pub(crate) struct StrictWitness {
-    pub ebpf: aya::Ebpf,
+    pub ebpf: crate::bpf_maps::Ebpf,
 }
 
 /// Programs to verify at load: the family-independent set plus the
@@ -135,8 +135,7 @@ pub(crate) fn load_witness_programs(
 ) -> Result<StrictWitness, LoadError> {
     let mut loader = aya::EbpfLoader::new();
     loader.btf(Some(btf));
-    let mut ebpf = loader
-        .load(WITNESS_OBJECT)
+    let mut ebpf = crate::bpf_maps::Ebpf::load(&mut loader, WITNESS_OBJECT)
         .map_err(|error| LoadError::Aya(format!("{error:#}")))?;
     for name in witness_load_names(depart_programs, need_migrate) {
         let program = ebpf

@@ -21,7 +21,7 @@ fn assert_abi_routing_identity_contract(
     }
     for marker in [
         "let child_pid = NonZeroU32::new(child_pid)",
-        "p11scope::attach::prepare_qualification_identity(&mut ebpf, child_pid)\n        .context(\"preparing qualification identity maps\")?;",
+        "p11scope::attach::prepare_qualification_identity(ebpf, child_pid)\n        .context(\"preparing qualification identity maps\")?;",
         "let scope = UProbeScope::OneProcess(child_pid);",
     ] {
         require_contract_marker(
@@ -37,7 +37,7 @@ fn assert_abi_routing_identity_contract(
     ] {
         require_before(
             row,
-            "p11scope::attach::prepare_qualification_identity(&mut ebpf, child_pid)",
+            "p11scope::attach::prepare_qualification_identity(ebpf, child_pid)",
             later,
             "identity preparation before ABI-routing program load/attach",
         )?;

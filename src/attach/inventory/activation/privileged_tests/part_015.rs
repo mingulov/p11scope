@@ -4,9 +4,9 @@ fn caller_rows(
     expected_object: PinnedObjectId,
 ) -> Result<Vec<(CallerObjectKey, CallerObjectUse)>> {
     let map: HashMap<_, CallerObjectKey, CallerObjectUse> =
-        HashMap::try_from(ebpf.map("CALLER_USE").context("CALLER_USE map")?)?;
+        HashMap::try_from(ebpf.map_for_test("CALLER_USE").context("CALLER_USE map")?)?;
     let endpoints: Array<_, EndpointObject> =
-        Array::try_from(ebpf.map("ENDPOINT_OBJECT").context("ENDPOINT_OBJECT map")?)?;
+        Array::try_from(ebpf.map_for_test("ENDPOINT_OBJECT").context("ENDPOINT_OBJECT map")?)?;
     let rows = map.iter().collect::<Result<Vec<_>, _>>()?;
     for (key, value) in &rows {
         ensure!(
@@ -40,7 +40,7 @@ fn caller_pair_set(
 }
 
 fn caller_usage(ebpf: &Ebpf, endpoint: u32) -> Result<u64> {
-    let map: Array<_, u64> = Array::try_from(ebpf.map("USAGE").context("USAGE map")?)?;
+    let map: Array<_, u64> = Array::try_from(ebpf.map_for_test("USAGE").context("USAGE map")?)?;
     Ok(map.get(&endpoint, 0)?)
 }
 

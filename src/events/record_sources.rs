@@ -121,24 +121,7 @@ impl OwnedDrain {
     /// exactly once per session: the ring has one consumer cursor, and a
     /// second reader would desynchronize this value's in-memory position.
     pub(crate) fn for_session(ebpf: &Ebpf, domain: &EventsDomain) -> Result<Self> {
-        let Map::RingBuf(data) = crate::bpf_maps::rings::events::map(ebpf).context("EVENTS map")?
-        else {
-            anyhow::bail!("EVENTS is not a ring buffer");
-        };
-        anyhow::ensure!(
-            u64::from(data.info()?.id()) == domain.id(),
-            "EVENTS map does not match retained domain"
-        );
-        let retained = domain
-            .as_fd()
-            .try_clone_to_owned()
-            .context("duplicating retained EVENTS descriptor")?;
-        let data = MapData::from_fd(retained).context("reopening retained EVENTS map")?;
-        anyhow::ensure!(
-            u64::from(data.info()?.id()) == domain.id(),
-            "EVENTS map does not match retained domain"
-        );
-        let ring = aya::maps::RingBuf::try_from(Map::from_map_data(data)?)?;
+        let ring = crate::bpf_maps::rings::events::reader(ebpf, &domain.0)?;
         Ok(Self {
             source: StagedEvents::with_caps(ring, EVENTS_STAGE_ENTRIES, EVENTS_STAGE_BYTES),
             malformed: 0,

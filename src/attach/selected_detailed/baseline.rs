@@ -3,6 +3,7 @@
 //! Inventory-domain kernel image acquisition. Results are private identity
 //! facts; the view/request binder must qualify them before Detailed preparation.
 use super::super::capture::{NativeDomainId, ReadWindow};
+use crate::bpf_maps::map_key;
 use crate::discovery::caller_registry::{CallerId, CallerLifecycle, ModuleId};
 use crate::inventory_present::Presentation;
 use crate::inventory_promotion::{CaptureId, PromotionRequest, PromotionView, RequestId};
@@ -311,7 +312,7 @@ const _: () = {
 /// work only. Loading the iterator is deferred so ordinary startup is unchanged.
 #[allow(clippy::too_many_arguments)] // The single exclusive-borrow native-query path keeps its facts expanded and explicit.
 pub(crate) fn query(
-    ebpf: &mut aya::Ebpf,
+    ebpf: &mut crate::bpf_maps::Ebpf,
     domain: NativeDomainId,
     generation: u64,
     capture: CaptureId,
@@ -384,7 +385,7 @@ fn validate_query_window(generation: u64, count: usize, window: ReadWindow) -> R
 /// Shared native acquisition only: no Presentation, promotion request, caller
 /// admission or mutable object escapes this exclusive Inventory operation.
 fn query_native<'a>(
-    ebpf: &mut aya::Ebpf,
+    ebpf: &mut crate::bpf_maps::Ebpf,
     generation: u64,
     count: usize,
     original_at: impl Fn(usize) -> &'a Arc<PidPin>,
@@ -423,7 +424,7 @@ fn query_native<'a>(
             .context("loading explicit Inventory image baseline iterator")?;
     }
     let mut requests: HashMap<_, u32, Request> = HashMap::try_from(
-        ebpf.map_mut("INV_BASELINE_RQ")
+        ebpf.map_mut(map_key!("INV_BASELINE_RQ"))
             .context("baseline requests map")?,
     )?;
     let old = requests
@@ -469,7 +470,7 @@ fn query_native<'a>(
         ..Control::default()
     };
     let mut ctl: Array<_, Control> = Array::try_from(
-        ebpf.map_mut("INV_BASELINE_CT")
+        ebpf.map_mut(map_key!("INV_BASELINE_CT"))
             .context("baseline control map")?,
     )?;
     ctl.set(0, control, 0)?;
@@ -493,7 +494,7 @@ fn query_native<'a>(
         .map_err(|error| anyhow::anyhow!("baseline stream: {error:?}"))?;
     let parsed = super::wire::parse_baseline(&bytes, generation, count, 65536)
         .context("baseline requires exact identity slots and END")?;
-    let ctl: Array<_, Control> = Array::try_from(ebpf.map("INV_BASELINE_CT").unwrap())?;
+    let ctl: Array<_, Control> = Array::try_from(ebpf.map(map_key!("INV_BASELINE_CT")).unwrap())?;
     let done = ctl.get(&0, 0)?;
     ensure!(
         done.generation == control.generation

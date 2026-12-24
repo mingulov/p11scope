@@ -5,8 +5,9 @@
 
 use super::lifetime::{LifetimeError, ReclaimedSlot};
 use crate::attach::{LOADER_GATE_BUILD, MappedWords};
+use crate::bpf_maps::Ebpf;
+use crate::bpf_maps::map_key;
 use anyhow::{Context as _, Result, bail};
-use aya::Ebpf;
 use aya::maps::{Array, Map, MapData};
 use p11scope_ebpf_common::LOADER_GATE_SLOTS;
 use p11scope_ebpf_common::loader_gate::{LoaderGateCode, loader_gate_decode};
@@ -75,10 +76,13 @@ impl GateCells {
         if !LOADER_GATE_BUILD {
             return Ok(None);
         }
-        let rows = Array::try_from(ebpf.take_map("LOADER_GATE").context("LOADER_GATE map")?)
-            .context("LOADER_GATE rows")?;
+        let rows = Array::try_from(
+            ebpf.take_map(map_key!("LOADER_GATE"))
+                .context("LOADER_GATE map")?,
+        )
+        .context("LOADER_GATE rows")?;
         let map = ebpf
-            .take_map("LOADER_GATE_ACK")
+            .take_map(map_key!("LOADER_GATE_ACK"))
             .context("LOADER_GATE_ACK map")?;
         let Map::Array(data) = map else {
             bail!("refusing unexpected LOADER_GATE_ACK runtime map variant");

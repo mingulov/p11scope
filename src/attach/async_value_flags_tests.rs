@@ -285,7 +285,7 @@ fn sign_target() -> u32 {
 fn semantic_capture_failures(session: &Session) -> Result<u64> {
     use p11scope_ebpf_common::EVIDENCE_SEMANTIC_CAPTURE_FAILURES;
     let map: PerCpuArray<_, u64> =
-        PerCpuArray::try_from(session.ebpf.map("EVIDENCE").context("EVIDENCE")?)?;
+        PerCpuArray::try_from(session.ebpf.map_for_test("EVIDENCE").context("EVIDENCE")?)?;
     Ok(map
         .get(&EVIDENCE_SEMANTIC_CAPTURE_FAILURES, 0)?
         .iter()

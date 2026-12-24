@@ -7,12 +7,12 @@ use crate::attach::bpf_sys::{BPF_MAP_LOOKUP_ELEM, BPF_MAP_UPDATE_ELEM, BPF_NOEXI
 
 #[repr(C)]
 #[derive(Default)]
-pub(in crate::attach) struct BpfMapElementAttr {
-    pub(in crate::attach) map_fd: u32,
-    pub(in crate::attach) _pad: u32,
-    pub(in crate::attach) key: u64,
-    pub(in crate::attach) value: u64,
-    pub(in crate::attach) flags: u64,
+pub(crate) struct BpfMapElementAttr {
+    pub(crate) map_fd: u32,
+    pub(crate) _pad: u32,
+    pub(crate) key: u64,
+    pub(crate) value: u64,
+    pub(crate) flags: u64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -60,7 +60,7 @@ pub(in crate::attach) fn root_affiliation_element_with(
 /// the process generation that descriptor retains. Shared by the
 /// ROOT_AFFILIATION readback and the capture facade's TASK_COOKIE query.
 /// ENOENT (no element) is returned unchanged for the caller to classify.
-pub(in crate::attach) fn pidfd_task_storage_lookup_with(
+pub(crate) fn pidfd_task_storage_lookup_with(
     map_fd: BorrowedFd<'_>,
     pidfd: BorrowedFd<'_>,
     value: &mut u64,
@@ -77,7 +77,7 @@ pub(in crate::attach) fn pidfd_task_storage_lookup_with(
 }
 
 /// The real map-element syscall behind the `_with` seams.
-pub(in crate::attach) fn bpf_map_element_syscall(
+pub(crate) fn bpf_map_element_syscall(
     command: u32,
     attr: &BpfMapElementAttr,
     size: usize,

@@ -3,6 +3,7 @@
 //! split-from: src/attach/session.rs
 
 use super::*;
+use crate::bpf_maps::map_key;
 
 impl Session {
     #[allow(clippy::too_many_arguments)]
@@ -222,11 +223,7 @@ impl Session {
                     }
                     SessionPreparation::ValidateStopGate => {
                         validate_stop_gate(&ebpf).context("stop gate unavailable")?;
-                        let data = stop_gate_map_data(&ebpf).context("stop gate unavailable")?;
-                        stop_gate = Some(
-                            StopGate::from_map_fd(data.fd().as_fd())
-                                .context("stop gate unavailable")?,
-                        );
+                        stop_gate = Some(StopGate::open(&ebpf).context("stop gate unavailable")?);
                     }
                     SessionPreparation::ValidatePrograms => {
                         (if journal {
@@ -328,7 +325,7 @@ impl Session {
                     }
                     SessionPreparation::PublishJournalClasses => {
                         let mut classes: Array<_, u32> = Array::try_from(
-                            ebpf.map_mut("JOURNAL_CLASSES")
+                            ebpf.map_mut(map_key!("JOURNAL_CLASSES"))
                                 .context("JOURNAL_CLASSES map")?,
                         )?;
                         journal::publish_journal_classes(
@@ -447,8 +444,11 @@ impl Session {
                             .validate_and_load(&mut ebpf, backend)?;
                     }
                     SessionPreparation::FreezeDeferred(name) => {
-                        freeze_map(name, ebpf.map(name).with_context(|| format!("{name} map"))?)
-                            .with_context(|| format!("freezing {name}"))?;
+                        freeze_map(
+                            name,
+                            ebpf.shape(name).with_context(|| format!("{name} map"))?,
+                        )
+                        .with_context(|| format!("freezing {name}"))?;
                     }
                     SessionPreparation::PublishTailCalls => {
                         publish_and_freeze_tail_calls(&mut ebpf, unsafe_enabled)

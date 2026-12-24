@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::attach::bpf_sys::BPF_OBJ_GET_INFO_BY_FD;
+use crate::bpf_maps::map_key;
 
 /// Live kernel backend: real aya maps + held attach links.
 /// Presence-walk deadline (§4.5, §9.3): 10 s, fails closed. An
@@ -11,7 +12,7 @@ use crate::attach::bpf_sys::BPF_OBJ_GET_INFO_BY_FD;
 pub(crate) const WITNESS_WALK_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
 
 pub(crate) struct LiveBackend {
-    pub(super) ebpf: aya::Ebpf,
+    pub(super) ebpf: crate::bpf_maps::Ebpf,
     #[allow(dead_code)]
     pub(super) links: Vec<Box<dyn std::any::Any>>,
     pub(super) last_cfg: PwCfg,
@@ -26,7 +27,7 @@ pub(crate) struct LiveBackend {
 }
 
 impl LiveBackend {
-    pub(crate) fn from_loaded(ebpf: aya::Ebpf) -> Self {
+    pub(crate) fn from_loaded(ebpf: crate::bpf_maps::Ebpf) -> Self {
         Self {
             ebpf,
             links: Vec::new(),
@@ -65,7 +66,7 @@ impl WitnessBackend for LiveBackend {
         use aya::maps::{Array, MapData};
         let mut map: Array<&mut MapData, PwCfg> = Array::try_from(
             self.ebpf
-                .map_mut("PW_CFG")
+                .map_mut(map_key!("PW_CFG"))
                 .ok_or_else(|| "missing PW_CFG map".to_string())?,
         )
         .map_err(|e| format!("{e:?}"))?;
@@ -116,7 +117,7 @@ impl WitnessBackend for LiveBackend {
         use aya::maps::{Array, MapData};
         let map: Array<&MapData, PwCalibSlot> = Array::try_from(
             self.ebpf
-                .map("PW_CALIB")
+                .map(map_key!("PW_CALIB"))
                 .ok_or_else(|| "missing PW_CALIB map".to_string())?,
         )
         .map_err(|e| format!("{e:?}"))?;
@@ -126,7 +127,7 @@ impl WitnessBackend for LiveBackend {
         use aya::maps::{Array, MapData};
         let map: Array<&MapData, PwCalibSlot> = Array::try_from(
             self.ebpf
-                .map("PW_CALIB")
+                .map(map_key!("PW_CALIB"))
                 .ok_or_else(|| "missing PW_CALIB map".to_string())?,
         )
         .map_err(|e| format!("{e:?}"))?;
@@ -138,7 +139,7 @@ impl WitnessBackend for LiveBackend {
         use aya::maps::HashMap;
         let mut map: HashMap<_, PwWatchedKey, u32> = HashMap::try_from(
             self.ebpf
-                .map_mut("PW_WATCHED")
+                .map_mut(map_key!("PW_WATCHED"))
                 .ok_or_else(|| "missing PW_WATCHED map".to_string())?,
         )
         .map_err(|e| format!("{e:?}"))?;
@@ -237,7 +238,7 @@ impl FinalizeBackend for LiveBackend {
         use aya::maps::{Array, MapData};
         let map: Array<&MapData, PwState> = Array::try_from(
             self.ebpf
-                .map("PW_STATE")
+                .map(map_key!("PW_STATE"))
                 .ok_or_else(|| "missing PW_STATE map".to_string())?,
         )
         .map_err(|e| format!("{e:?}"))?;

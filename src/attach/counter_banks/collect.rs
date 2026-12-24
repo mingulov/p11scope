@@ -3,6 +3,7 @@
 //! split-from: src/attach/counter_banks.rs
 
 use super::*;
+use crate::bpf_maps::ReadMap;
 
 pub(crate) use self::detail_window::*;
 
@@ -165,12 +166,9 @@ impl Session {
             self.counter_banks.as_ref(),
             |name| {
                 let cause = profile_map_cause(name);
-                let data = map_data(
-                    crate::bpf_maps::for_table_read(&self.ebpf, name)
-                        .ok_or(BankRefusal::Shape(cause))?,
-                    cause,
-                )?;
-                crate::attach::read_map_metadata(name, data).map_err(|_| BankRefusal::Native)
+                bank_shape(&self.ebpf, name, cause)?
+                    .metadata(name)
+                    .map_err(|_| BankRefusal::Native)
             },
             || aya::util::nr_cpus().map_err(|_| BankRefusal::Native),
         )
@@ -353,12 +351,13 @@ impl CounterBankView {
         &self.snapshot
     }
 
-    pub(crate) fn bank_cell(&self, slot: u32) -> Option<(&Map, u32)> {
+    pub(crate) fn bank_cell(&self, slot: u32) -> Option<(ReadMap<'_>, u32)> {
         if self.snapshot.selected.get(slot as usize) != Some(&1) {
             return None;
         }
         let (bank, cell) = self.snapshot.profile.geometry.locate(slot).ok()?;
-        Some((&self.banks.get(bank as usize)?.as_ref()?.map, cell))
+        let held = self.banks.get(bank as usize)?.as_ref()?;
+        Some((ReadMap::from(&held.map), cell))
     }
 
     pub(crate) fn routing(

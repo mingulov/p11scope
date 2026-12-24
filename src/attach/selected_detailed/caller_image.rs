@@ -130,7 +130,7 @@ impl std::fmt::Debug for CallerImageObservation {
 /// except through the specifically approved inventory-owner guard, which is
 /// this operation's one admission-adjacent consumer.
 pub(crate) fn observe_caller_image(
-    ebpf: &mut aya::Ebpf,
+    ebpf: &mut crate::bpf_maps::Ebpf,
     domain: NativeDomainId,
     generation: u64,
     original: &Arc<PidPin>,

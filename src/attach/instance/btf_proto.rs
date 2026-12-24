@@ -6,6 +6,7 @@ use super::*;
 use crate::attach::host_btf::decode::{
     BTF_KIND_FUNC_PROTO, BTF_KIND_INT, BTF_KIND_PTR, Types, kind, word,
 };
+use crate::bpf_maps::map_key;
 
 /// Verify the actual BTF prototype rather than accepting the function name
 /// alone. This is separate from the no-LTO cross-file call coverage premise.
@@ -195,7 +196,7 @@ pub(super) fn calibrate(
     // SAFETY: gettid has no preconditions.
     let tid = unsafe { libc::syscall(libc::SYS_gettid) } as u32;
     let mut calib: Array<_, InstanceCalib> = Array::try_from(
-        ebpf.map_mut("INSTANCE_CALIB")
+        ebpf.map_mut(map_key!("INSTANCE_CALIB"))
             .context("INSTANCE_CALIB map")?,
     )?;
     calib.set(

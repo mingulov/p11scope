@@ -249,7 +249,7 @@ impl ImageTransitions {
 
 /// The root affiliation control, when the loaded object carries it.
 pub(super) fn root_cell(session: &Session) -> Result<Option<RootAffiliationControl>> {
-    crate::bpf_maps::report_cell_of(session.ebpf.map("ROOT_CTL"), "ROOT_CTL")
+    crate::bpf_maps::identity_controls::root::report_cell(&session.ebpf)
 }
 
 static HALT_NOTICE: AtomicBool = AtomicBool::new(false);

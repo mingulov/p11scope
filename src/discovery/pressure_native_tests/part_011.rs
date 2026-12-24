@@ -882,7 +882,7 @@ fn image_quota_262145_births_are_counted_identity_refusals() {
         let map: aya::maps::Array<_, ImageIdentityControl> = aya::maps::Array::try_from(
             session
                 .ebpf
-                .map("COOKIE_CTL")
+                .map_for_test("COOKIE_CTL")
                 .unwrap_or_else(|| panic!("{WHAT}: COOKIE_CTL map missing")),
         )
         .unwrap_or_else(|error| panic!("{WHAT}: COOKIE_CTL map: {error}"));

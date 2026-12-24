@@ -4,6 +4,8 @@
 
 use super::*;
 use crate::attach::bpf_sys::BPF_F_RDONLY_PROG;
+use crate::bpf_maps::map_key;
+use crate::bpf_maps::{Shape, Variant};
 
 /// An object table frozen against one attested receipt: the published rows,
 /// the consumed receipt and per-required-slot eligibility plus retained ABI.
@@ -104,7 +106,7 @@ pub(in crate::attach) fn object_descriptor_row_bytes(row: &ObjectDescriptorWire)
 pub(in crate::attach) fn publish_object_custody_maps(ebpf: &mut Ebpf) -> Result<()> {
     let expected = publish_object_descriptors();
     let mut table: Array<_, [u8; 16]> = Array::try_from(
-        ebpf.map_mut("OBJECT_DESCRIPTORS")
+        ebpf.map_mut(map_key!("OBJECT_DESCRIPTORS"))
             .context("OBJECT_DESCRIPTORS map")?,
     )?;
     for (index, row) in expected.iter().enumerate() {
@@ -120,26 +122,27 @@ pub(in crate::attach) fn publish_object_custody_maps(ebpf: &mut Ebpf) -> Result<
             bail!("OBJECT_DESCRIPTORS exact readback differs at row {index}");
         }
     }
-    let zero: Array<_, [u8; 432]> =
-        Array::try_from(ebpf.map("OBJECT_ZERO").context("OBJECT_ZERO map")?)?;
+    let zero: Array<_, [u8; 432]> = Array::try_from(
+        ebpf.map(map_key!("OBJECT_ZERO"))
+            .context("OBJECT_ZERO map")?,
+    )?;
     let template: [u8; 432] = zero.get(&0, 0).context("reading OBJECT_ZERO row 0")?;
     if template != [0u8; 432] {
         bail!("OBJECT_ZERO row 0 is not clean");
     }
-    let start_max = {
-        let map = crate::bpf_maps::call_starts::start::map(ebpf).context("START map")?;
-        let Map::HashMap(data) = map else {
-            bail!("unexpected START map variant");
-        };
-        read_map_metadata("START", data)?.max_entries
-    };
+    let map = Shape::from(crate::bpf_maps::call_starts::start::map(ebpf).context("START map")?);
+    if map.variant() != Variant::HashMap {
+        bail!("unexpected START map variant");
+    }
+    let start_max = map.metadata("START")?.max_entries;
     let map = crate::bpf_maps::call_starts::object_start::map(ebpf).context("OBJECT_START map")?;
-    let Map::HashMap(data) = map else {
+    let map = Shape::from(map);
+    if map.variant() != Variant::HashMap {
         bail!("unexpected OBJECT_START map variant");
-    };
-    validate_map_metadata(
+    }
+    validate_shape(
         "OBJECT_START",
-        data,
+        map,
         map_metadata(MapType::Hash, 16, 432, start_max, 0),
     )?;
     Ok(())
@@ -207,7 +210,7 @@ pub(in crate::attach) fn freeze_object_decode_table(ebpf: &Ebpf) -> Result<Objec
     use p11scope_ebpf_common::object_wire::publish_object_descriptors;
     let expected = publish_object_descriptors();
     let table: Array<_, [u8; 16]> = Array::try_from(
-        ebpf.map("OBJECT_DESCRIPTORS")
+        ebpf.map(map_key!("OBJECT_DESCRIPTORS"))
             .context("OBJECT_DESCRIPTORS map")?,
     )?;
     for (index, row) in expected.iter().enumerate() {
@@ -280,14 +283,16 @@ pub(in crate::attach) fn publish_and_freeze_object_descriptors_with<S>(
 pub(in crate::attach) fn publish_async_catalog(ebpf: &mut Ebpf) -> Result<()> {
     let expected = standard_async_catalog()?;
     let mut functions: HashMap<_, FunctionNameKey, u32> = HashMap::try_from(
-        ebpf.map_mut("ASYNC_FUNCTIONS")
+        ebpf.map_mut(map_key!("ASYNC_FUNCTIONS"))
             .context("ASYNC_FUNCTIONS map")?,
     )?;
     for (&key, &id) in &expected {
         functions.insert(key, id, 0)?;
     }
-    let functions: HashMap<_, FunctionNameKey, u32> =
-        HashMap::try_from(ebpf.map("ASYNC_FUNCTIONS").context("ASYNC_FUNCTIONS map")?)?;
+    let functions: HashMap<_, FunctionNameKey, u32> = HashMap::try_from(
+        ebpf.map(map_key!("ASYNC_FUNCTIONS"))
+            .context("ASYNC_FUNCTIONS map")?,
+    )?;
     let actual = functions.iter().collect::<Result<BTreeMap<_, _>, _>>()?;
     if actual != expected {
         bail!("ASYNC_FUNCTIONS exact readback differs from the standard catalog");
@@ -296,7 +301,7 @@ pub(in crate::attach) fn publish_async_catalog(ebpf: &mut Ebpf) -> Result<()> {
 }
 
 pub(in crate::attach) fn publish_attribute_catalog(ebpf: &mut Ebpf, enabled: bool) -> Result<()> {
-    let Some(_) = ebpf.map("ATTR_BOOL_BITS") else {
+    let Some(_) = ebpf.map(map_key!("ATTR_BOOL_BITS")) else {
         if enabled {
             bail!("ATTR_BOOL_BITS is missing from the diagnostic eBPF object");
         }
@@ -311,14 +316,16 @@ pub(in crate::attach) fn publish_attribute_catalog(ebpf: &mut Ebpf, enabled: boo
         BTreeMap::new()
     };
     let mut bits: HashMap<_, u32, u32> = HashMap::try_from(
-        ebpf.map_mut("ATTR_BOOL_BITS")
+        ebpf.map_mut(map_key!("ATTR_BOOL_BITS"))
             .context("ATTR_BOOL_BITS map")?,
     )?;
     for (&attribute, &mask) in &expected {
         bits.insert(attribute, mask, 0)?;
     }
-    let bits: HashMap<_, u32, u32> =
-        HashMap::try_from(ebpf.map("ATTR_BOOL_BITS").context("ATTR_BOOL_BITS map")?)?;
+    let bits: HashMap<_, u32, u32> = HashMap::try_from(
+        ebpf.map(map_key!("ATTR_BOOL_BITS"))
+            .context("ATTR_BOOL_BITS map")?,
+    )?;
     let actual = bits.iter().collect::<Result<BTreeMap<_, _>, _>>()?;
     if actual != expected {
         bail!("ATTR_BOOL_BITS exact readback differs from the selected policy");
@@ -353,9 +360,9 @@ pub(in crate::attach) fn freeze_published_maps(ebpf: &Ebpf) -> Result<()> {
         if defers_freeze_until_loaded(name, &meta) {
             continue;
         }
-        let map = ebpf.map(name).with_context(|| format!("{name} map"))?;
+        let map = ebpf.shape(name).with_context(|| format!("{name} map"))?;
         if name == STACK_GUARD_MAP {
-            require_empty_stack_guard(map)?;
+            require_empty_stack_guard(ebpf)?;
         }
         freeze_map(name, map)?;
     }
@@ -363,7 +370,7 @@ pub(in crate::attach) fn freeze_published_maps(ebpf: &Ebpf) -> Result<()> {
         if defers_freeze_until_loaded(name, &meta) {
             continue;
         }
-        if let Some(map) = ebpf.map(name) {
+        if let Some(map) = ebpf.shape(name) {
             freeze_map(name, map)?;
         }
     }

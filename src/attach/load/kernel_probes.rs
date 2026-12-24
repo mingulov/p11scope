@@ -415,14 +415,17 @@ pub(in crate::attach) fn validate_runtime_map(
     value_size: u32,
     max_entries: u32,
 ) -> Result<()> {
-    let map = ebpf.map(name).with_context(|| format!("{name} map"))?;
-    let data = match map {
-        Map::HashMap(map) | Map::PerCpuArray(map) | Map::RingBuf(map) => map,
-        other => bail!("refusing unexpected {name} runtime map variant {other:?}"),
-    };
-    validate_map_metadata(
+    use crate::bpf_maps::Variant;
+    let map = ebpf.shape(name).with_context(|| format!("{name} map"))?;
+    if !matches!(
+        map.variant(),
+        Variant::HashMap | Variant::PerCpuArray | Variant::RingBuf
+    ) {
+        bail!("refusing unexpected {name} runtime map variant {map:?}");
+    }
+    validate_shape(
         name,
-        data,
+        map,
         map_metadata(map_type, key_size, value_size, max_entries, 0),
     )
 }

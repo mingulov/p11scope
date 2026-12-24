@@ -2,17 +2,19 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Preparation-only capability for the dedicated compact Inventory object.
 use super::{
-    AttachBackend, ExactMapMetadata, Scope, compare_map_metadata, freeze_map, freeze_map_data,
-    map_metadata, publish_and_freeze_tail_calls, read_map_metadata, require_empty_stack_guard,
+    AttachBackend, ExactMapMetadata, Scope, compare_map_metadata, freeze_map, map_metadata,
+    publish_and_freeze_tail_calls, require_empty_stack_guard,
 };
 use crate::attach::bpf_sys::BPF_F_RDONLY_PROG;
+use crate::bpf_maps::Ebpf;
+use crate::bpf_maps::map_key;
 use crate::capacity::{CallerBudget, InventoryBudget};
 use crate::events::DiscoveryDomain;
 use crate::process::PidPin;
 use anyhow::{Context as _, Result, bail, ensure};
-use aya::maps::{Array, Map, MapData, MapType};
+use aya::EbpfLoader;
+use aya::maps::{Array, MapType};
 use aya::programs::{ProbeKind, Program, RawTracePoint, UProbe};
-use aya::{Ebpf, EbpfLoader};
 #[cfg(not(p11scope_small_discovery_ring))]
 use p11scope_ebpf_common::INVENTORY_DISCOVERY_BYTES;
 use p11scope_ebpf_common::{
@@ -241,8 +243,7 @@ impl PreparedInventory {
                         }
                     };
                     state.ebpf = Some(
-                        loader
-                            .load(bytes)
+                        Ebpf::load(&mut loader, bytes)
                             .context("loading fresh Inventory object with exact capacity")?,
                     );
                 }
@@ -271,7 +272,7 @@ impl PreparedInventory {
                     let mut map: Array<_, InventoryUsageConfig> = Array::try_from(
                         state
                             .ebpf_mut()?
-                            .map_mut("USAGE_CONFIG")
+                            .map_mut(map_key!("USAGE_CONFIG"))
                             .context("USAGE_CONFIG map")?,
                     )?;
                     map.set(
@@ -285,15 +286,17 @@ impl PreparedInventory {
                 }
                 InventoryPreparation::ReadUsageConfig => {
                     let ebpf = state.ebpf()?;
-                    let map: Array<_, InventoryUsageConfig> =
-                        Array::try_from(ebpf.map("USAGE_CONFIG").context("USAGE_CONFIG map")?)?;
-                    let (_, usage) = inventory_map_data(
+                    let map: Array<_, InventoryUsageConfig> = Array::try_from(
+                        ebpf.map(map_key!("USAGE_CONFIG"))
+                            .context("USAGE_CONFIG map")?,
+                    )?;
+                    let (_, usage) = inventory_shape(
                         "USAGE",
                         crate::bpf_maps::counters::usage::map(ebpf).context("USAGE map")?,
                     )?;
                     validate_inventory_usage_config(
                         capacity,
-                        read_map_metadata("USAGE", usage)?.max_entries,
+                        usage.metadata("USAGE")?.max_entries,
                         map.get(&0, 0)?,
                     )?;
                 }
@@ -323,12 +326,10 @@ impl PreparedInventory {
                     )?;
                 }
                 InventoryPreparation::Freeze(name) => {
-                    let map = state
-                        .ebpf()?
-                        .map(name)
-                        .with_context(|| format!("{name} map"))?;
+                    let ebpf = state.ebpf()?;
+                    let map = ebpf.shape(name).with_context(|| format!("{name} map"))?;
                     if name == "STACK_GUARD" {
-                        require_empty_stack_guard(map)?;
+                        require_empty_stack_guard(ebpf)?;
                     }
                     freeze_inventory_map(name, map)?;
                 }

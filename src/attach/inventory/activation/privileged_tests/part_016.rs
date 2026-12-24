@@ -542,7 +542,7 @@ fn snapshot_stop_gate_state(
     endpoints: u32,
 ) -> Result<StopGateCaptureState> {
     let stats_map: PerCpuArray<_, SlotStats> =
-        PerCpuArray::try_from(session.ebpf.map("STATS").context("STATS")?)?;
+        PerCpuArray::try_from(session.ebpf.map_for_test("STATS").context("STATS")?)?;
     let mut stats = Vec::with_capacity(endpoints as usize);
     for slot in 0..endpoints {
         let mut cpus = Vec::new();
@@ -559,7 +559,7 @@ fn snapshot_stop_gate_state(
         stats.push(cpus);
     }
     let rv_map: PerCpuHashMap<_, RvKey, u64> =
-        PerCpuHashMap::try_from(session.ebpf.map("RV_COUNTS").context("RV_COUNTS")?)?;
+        PerCpuHashMap::try_from(session.ebpf.map_for_test("RV_COUNTS").context("RV_COUNTS")?)?;
     let mut rvs = BTreeMap::new();
     for entry in rv_map.iter() {
         let (key, counts) = entry?;
@@ -574,7 +574,7 @@ fn snapshot_stop_gate_state(
         );
     }
     let start_map: HashMap<_, StartKey, CallStart> =
-        HashMap::try_from(session.ebpf.map("START").context("START")?)?;
+        HashMap::try_from(session.ebpf.map_for_test("START").context("START")?)?;
     let mut starts = BTreeMap::new();
     for entry in start_map.iter() {
         let (key, start) = entry?;

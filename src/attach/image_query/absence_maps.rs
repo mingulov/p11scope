@@ -87,7 +87,7 @@ pub(super) fn read_confirmed_ranges_with(
     .map_err(|_| ImageQueryRefusal::Custody)
 }
 
-pub(super) fn read_fd_access_mode(fd: std::os::fd::RawFd) -> std::io::Result<libc::c_int> {
+pub(crate) fn read_fd_access_mode(fd: std::os::fd::RawFd) -> std::io::Result<libc::c_int> {
     // SAFETY: F_GETFL takes no pointer argument; an invalid FD returns EBADF.
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
     if flags < 0 {
@@ -100,21 +100,23 @@ pub(super) fn validate_image_map_contract(
     name: &str,
     actual: super::super::ExactMapMetadata,
     expected: super::super::ExactMapMetadata,
-    original_fd: BorrowedFd<'_>,
+    access_mode: impl FnOnce() -> std::io::Result<libc::c_int>,
 ) -> anyhow::Result<()> {
     use anyhow::{Context as _, ensure};
     super::super::compare_map_metadata(name, actual, expected)?;
     if matches!(name, "IMAGE_CONTINUITY" | "IMAGE_TGID_INDEX") {
         // Linux retains NO_PREALLOC on the map object but moves WRONLY to
         // the created FD. Check the original owned FD, without reopening it.
-        let mode = read_fd_access_mode(original_fd.as_raw_fd())
-            .with_context(|| format!("reading {name} map FD access mode"))?;
+        let mode = access_mode().with_context(|| format!("reading {name} map FD access mode"))?;
         ensure!(mode == libc::O_WRONLY, "{name} map FD must be write-only");
     }
     Ok(())
 }
 
-pub(in crate::attach) fn prepare_maps(ebpf: &aya::Ebpf, full: bool) -> anyhow::Result<()> {
+pub(in crate::attach) fn prepare_maps(
+    ebpf: &crate::bpf_maps::Ebpf,
+    full: bool,
+) -> anyhow::Result<()> {
     use anyhow::Context as _;
     let hashes = if full {
         p11scope_ebpf_common::IMAGE_IDENTITY_TICKET_LIMIT as u32
@@ -149,14 +151,12 @@ pub(in crate::attach) fn prepare_maps(ebpf: &aya::Ebpf, full: bool) -> anyhow::R
         ("IMAGE_QUERY_CTL", aya::maps::MapType::Array, 4, 56, 1, 0),
         ("INSTANCE_GEN", aya::maps::MapType::Array, 4, 8, 4, 1024),
     ] {
-        let map =
-            crate::bpf_maps::for_table_read(ebpf, name).with_context(|| format!("{name} map"))?;
-        let data = super::super::policy_map_data(name, map)?;
+        let map = ebpf.shape(name).with_context(|| format!("{name} map"))?;
         validate_image_map_contract(
             name,
-            super::super::read_map_metadata(name, data)?,
+            super::super::policy_shape(name, map)?.metadata(name)?,
             super::super::map_metadata(kind, key, value, count, flags),
-            data.fd().as_fd(),
+            || map.access_mode(),
         )?;
         if matches!(name, "IMAGE_CONTINUITY" | "IMAGE_TGID_INDEX") {
             super::super::freeze_map(name, map)?;

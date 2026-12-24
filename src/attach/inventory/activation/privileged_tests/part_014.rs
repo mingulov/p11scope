@@ -38,19 +38,19 @@ fn wide_highslot_gate(exec: bool) -> Result<()> {
     );
     let stats_meta = crate::attach::read_map_metadata(
         "STATS",
-        detailed_map_data(session.ebpf.map("STATS").context("STATS")?)?,
+        detailed_map_data(session.ebpf.map_for_test("STATS").context("STATS")?)?,
     )?;
     let rv_meta = crate::attach::read_map_metadata(
         "RV_COUNTS",
-        detailed_map_data(session.ebpf.map("RV_COUNTS").context("RV_COUNTS")?)?,
+        detailed_map_data(session.ebpf.map_for_test("RV_COUNTS").context("RV_COUNTS")?)?,
     )?;
     let start_meta = crate::attach::read_map_metadata(
         "START",
-        detailed_map_data(session.ebpf.map("START").context("START")?)?,
+        detailed_map_data(session.ebpf.map_for_test("START").context("START")?)?,
     )?;
     let events_meta = crate::attach::read_map_metadata(
         "EVENTS",
-        detailed_map_data(session.ebpf.map("EVENTS").context("EVENTS")?)?,
+        detailed_map_data(session.ebpf.map_for_test("EVENTS").context("EVENTS")?)?,
     )?;
     ensure!(
         (
@@ -113,7 +113,7 @@ fn wide_highslot_gate(exec: bool) -> Result<()> {
     )?
     .context("high-slot old START missing")?;
     let start_map: HashMap<_, StartKey, CallStart> =
-        HashMap::try_from(session.ebpf.map("START").context("held START")?)?;
+        HashMap::try_from(session.ebpf.map_for_test("START").context("held START")?)?;
     let (old_key, _) = start_map.iter().next().context("held worker START key")??;
     ensure!(
         old_key.pid_tgid == (u64::from(caller.child.id()) << 32 | u64::from(worker)),

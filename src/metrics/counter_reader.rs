@@ -8,9 +8,10 @@ use super::counter_collector::{
 };
 use super::{KernelControl, KernelEvidence, derive_nest_untracked, saturating_total};
 use crate::attach::Session;
+use crate::bpf_maps::{ReadMap, Shape, Variant, map_key};
 use crate::plan::{AttachPlan, Slot};
 use crate::semantics_edge::resources::{OWNED_ALLOCATION_PADDING, SemanticResourceReserver};
-use aya::maps::{Array, Map, MapData, MapType, PerCpuArray, PerCpuHashMap};
+use aya::maps::{Array, MapData, MapType, PerCpuArray, PerCpuHashMap};
 use p11scope_ebpf_common::{
     CallStart, CountStats, CounterMode, EVIDENCE_ABI_REFUSALS, EVIDENCE_CELLS,
     EVIDENCE_CGROUP_SCOPE_FAILURES, EVIDENCE_NEST_SUPPRESSED, EVIDENCE_NEST_UNTRACKED,
@@ -36,6 +37,26 @@ const NATIVE_STARTS: u32 = 16384;
 // the reader indexes directly (INTERNAL rides the slot, not a cell).
 const BANKED_SLOTS: u32 = 8192;
 
+/// The maps this reader names, each through its owner; it reads them only.
+fn counter_map<'a>(ebpf: &'a crate::bpf_maps::Ebpf, name: &str) -> Option<ReadMap<'a>> {
+    use crate::bpf_maps::{call_starts, counters, identity_controls};
+    let own = match name {
+        counters::slot_stats::LABEL => return counters::slot_stats::map(ebpf),
+        counters::evidence::LABEL => return counters::evidence::map(ebpf),
+        call_starts::start::LABEL => return call_starts::start::map(ebpf),
+        identity_controls::thread_owner::LABEL => {
+            return identity_controls::thread_owner::map(ebpf);
+        }
+        identity_controls::cookie::LABEL => return identity_controls::cookie::map(ebpf),
+        identity_controls::root::LABEL => return identity_controls::root::map(ebpf),
+        "RV_COUNTS" => map_key!("RV_COUNTS"),
+        "COUNTER_HEALTH" => map_key!("COUNTER_HEALTH"),
+        "INTERNAL" => map_key!("INTERNAL"),
+        _ => return None,
+    };
+    ebpf.map(own).map(ReadMap::from)
+}
+
 /// Real Session identity only; legacy sessions refuse (no counter shape).
 #[allow(dead_code)] // Staged Session bridge; no counter loader/selector is active.
 pub(super) fn read(
@@ -46,7 +67,7 @@ pub(super) fn read(
     reserve: &SemanticResourceReserver,
 ) -> Result<CounterRead, ReadStage> {
     let source = NativeSource::new(
-        |name| crate::bpf_maps::for_table_read(&session.ebpf, name),
+        |name| counter_map(&session.ebpf, name),
         mode,
         session.slot_object_failures(),
     )?;
@@ -99,7 +120,7 @@ pub(super) fn read_bound(
     // mode; only the bank cells vary. The read mode still comes from the
     // prepared binding.
     let native = NativeSource::with_bounds(
-        |name| crate::bpf_maps::for_table_read(&session.ebpf, name),
+        |name| counter_map(&session.ebpf, name),
         binding.mode(),
         CounterMode::Counts,
         binding.rv_keys(),
@@ -110,7 +131,7 @@ pub(super) fn read_bound(
     )?;
     let fault = session
         .ebpf
-        .map("COUNTER_BANK_FAULT")
+        .map(map_key!("COUNTER_BANK_FAULT"))
         .ok_or(ReadStage::Health)?;
     shape(
         fault,
@@ -416,7 +437,7 @@ struct NativeSource<'a> {
 struct BankedSource<'a> {
     native: NativeSource<'a>,
     view: &'a crate::attach::counter_banks::CounterBankView,
-    ebpf: &'a aya::Ebpf,
+    ebpf: &'a crate::bpf_maps::Ebpf,
     fault: PerCpuArray<&'a MapData, u64>,
     plan: &'a AttachPlan,
     objects: &'a crate::discovery::identity::PinnedObjects,
@@ -572,27 +593,29 @@ impl CounterSource for BankedSource<'_> {
     }
 }
 
-fn shape(
-    map: &Map,
+fn shape<'a>(
+    map: impl Into<Shape<'a>>,
     kind: MapType,
     key: usize,
     value: usize,
     capacity: u32,
     cause: ReaderShapeCause,
 ) -> Result<(), ReadStage> {
-    let data = match map {
-        Map::PerCpuArray(data)
-        | Map::PerCpuHashMap(data)
-        | Map::Array(data)
-        | Map::HashMap(data) => data,
-        _ => return Err(ReadStage::Shape(cause)),
-    };
-    let info = data.info().map_err(|_| ReadStage::Shape(cause))?;
-    if info.map_type().map_err(|_| ReadStage::Shape(cause))? != kind
-        || info.key_size() as usize != key
-        || info.value_size() as usize != value
-        || info.max_entries() != capacity
-        || info.map_flags() != 0
+    let map = map.into();
+    if !matches!(
+        map.variant(),
+        Variant::PerCpuArray | Variant::PerCpuHashMap | Variant::Array | Variant::HashMap
+    ) {
+        return Err(ReadStage::Shape(cause));
+    }
+    let found = map
+        .metadata("counter")
+        .map_err(|_| ReadStage::Shape(cause))?;
+    if found.map_type != kind
+        || found.key_size as usize != key
+        || found.value_size as usize != value
+        || found.max_entries != capacity
+        || found.flags != 0
     {
         return Err(ReadStage::Shape(cause));
     }
@@ -608,7 +631,7 @@ fn stats_view_shape(_mode: CounterMode, stats_shape: CounterMode) -> CounterMode
 
 impl<'a> NativeSource<'a> {
     fn new(
-        lookup: impl Fn(&str) -> Option<&'a Map>,
+        lookup: impl Fn(&str) -> Option<ReadMap<'a>>,
         mode: CounterMode,
         publication_failures: u64,
     ) -> Result<Self, ReadStage> {
@@ -627,7 +650,7 @@ impl<'a> NativeSource<'a> {
 
     #[allow(clippy::too_many_arguments)] // The fixed artifact bounds plus the retained failures, one checked constructor.
     fn with_bounds(
-        lookup: impl Fn(&str) -> Option<&'a Map>,
+        lookup: impl Fn(&str) -> Option<ReadMap<'a>>,
         mode: CounterMode,
         stats_shape: CounterMode,
         rv_keys: usize,
@@ -651,7 +674,8 @@ impl<'a> NativeSource<'a> {
             .ok_or(ReadStage::Shape(ReaderShapeCause::OwnerMapMissing))?;
         let cookie = lookup(crate::bpf_maps::identity_controls::cookie::LABEL)
             .ok_or(ReadStage::Shape(ReaderShapeCause::CookieMapMissing))?;
-        let root = lookup("ROOT_CTL").ok_or(ReadStage::Shape(ReaderShapeCause::RootMapMissing))?;
+        let root = lookup(crate::bpf_maps::identity_controls::root::LABEL)
+            .ok_or(ReadStage::Shape(ReaderShapeCause::RootMapMissing))?;
         shape(
             stats,
             MapType::PerCpuArray,

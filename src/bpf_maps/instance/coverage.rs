@@ -7,7 +7,7 @@
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use aya::Ebpf;
+use crate::bpf_maps::Ebpf;
 
 pub(crate) struct CoverageControl {
     address: NonNull<AtomicU64>,

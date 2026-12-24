@@ -13,6 +13,7 @@ pub(crate) mod baseline;
 mod failure;
 mod lifecycle;
 pub(super) mod multi;
+use crate::bpf_maps::map_key;
 pub(crate) use failure::{SelectedCleanupStatus, SelectedPreparationFailure};
 mod wire;
 use wire::{BootstrapControl, SelectedTarget};
@@ -23,7 +24,7 @@ unsafe impl aya::Pod for SelectedTarget {}
 // SAFETY: repr(C) integer-only fields, explicit size assertions in wire.rs.
 unsafe impl aya::Pod for BootstrapControl {}
 
-pub(super) fn validate_maps(ebpf: &aya::Ebpf) -> anyhow::Result<()> {
+pub(super) fn validate_maps(ebpf: &crate::bpf_maps::Ebpf) -> anyhow::Result<()> {
     use anyhow::Context as _;
     for (name, size, flags) in [
         (
@@ -34,11 +35,10 @@ pub(super) fn validate_maps(ebpf: &aya::Ebpf) -> anyhow::Result<()> {
         ("SELECTED_DSTATE", 8, crate::attach::bpf_sys::BPF_F_MMAPABLE),
         ("SELECTED_BCTL", 48, 0),
     ] {
-        let data =
-            super::policy_map_data(name, ebpf.map(name).with_context(|| format!("{name} map"))?)?;
-        super::validate_map_metadata(
+        let map = ebpf.shape(name).with_context(|| format!("{name} map"))?;
+        super::validate_shape(
             name,
-            data,
+            super::policy_shape(name, map)?,
             super::map_metadata(aya::maps::MapType::Array, 4, size, 1, flags),
         )?;
     }
@@ -150,14 +150,15 @@ pub(super) struct NativeSelection {
 }
 impl NativeSelection {
     pub(super) fn publish(
-        ebpf: &mut aya::Ebpf,
+        ebpf: &mut crate::bpf_maps::Ebpf,
         parent: &super::Scope,
         selected: Option<&crate::process::PidPin>,
     ) -> Result<Option<Self>> {
         validate_maps(ebpf)?;
         let target_map = || -> Result<Array<_, SelectedTarget>> {
             Ok(Array::try_from(
-                ebpf.map("SELECTED_DETAIL").context("selected target map")?,
+                ebpf.map(map_key!("SELECTED_DETAIL"))
+                    .context("selected target map")?,
             )?)
         };
         ensure!(
@@ -165,7 +166,7 @@ impl NativeSelection {
             "selected target was not zero before links"
         );
         let ctl: Array<_, BootstrapControl> = Array::try_from(
-            ebpf.map("SELECTED_BCTL")
+            ebpf.map(map_key!("SELECTED_BCTL"))
                 .context("selected bootstrap map")?,
         )?;
         ensure!(
@@ -174,7 +175,8 @@ impl NativeSelection {
         );
         let data = super::policy_map_data(
             "SELECTED_DSTATE",
-            ebpf.map("SELECTED_DSTATE").context("selected state map")?,
+            ebpf.map(map_key!("SELECTED_DSTATE"))
+                .context("selected state map")?,
         )?;
         let state = StateControl::new(data.fd().as_fd())?;
         ensure!(
@@ -182,7 +184,10 @@ impl NativeSelection {
             "selected state was not zero before links"
         );
         let Some(pin) = selected else {
-            super::freeze_map("SELECTED_DETAIL", ebpf.map("SELECTED_DETAIL").unwrap())?;
+            super::freeze_map(
+                "SELECTED_DETAIL",
+                ebpf.map(map_key!("SELECTED_DETAIL")).unwrap(),
+            )?;
             return Ok(None);
         };
         pin.pidfd()
@@ -209,7 +214,7 @@ impl NativeSelection {
             ..SelectedTarget::default()
         };
         let mut map: Array<_, SelectedTarget> =
-            Array::try_from(ebpf.map_mut("SELECTED_DETAIL").unwrap())?;
+            Array::try_from(ebpf.map_mut(map_key!("SELECTED_DETAIL")).unwrap())?;
         map.set(0, target, 0)?;
         ensure!(
             map.get(&0, 0)? == target,
@@ -252,7 +257,7 @@ impl NativeSelection {
     }
     pub(super) fn complete_identity(
         &mut self,
-        ebpf: &mut aya::Ebpf,
+        ebpf: &mut crate::bpf_maps::Ebpf,
         image: ImageIdentity,
     ) -> Result<()> {
         self.state.closed()?;
@@ -263,7 +268,7 @@ impl NativeSelection {
         self.target.cookie = image.task_cookie;
         self.target.exec_id = image.exec_id;
         let mut map: Array<_, SelectedTarget> = Array::try_from(
-            ebpf.map_mut("SELECTED_DETAIL")
+            ebpf.map_mut(map_key!("SELECTED_DETAIL"))
                 .context("selected target map")?,
         )?;
         map.set(0, self.target, 0)?;
@@ -271,7 +276,10 @@ impl NativeSelection {
             map.get(&0, 0)? == self.target,
             "selected full identity readback differs"
         );
-        super::freeze_map("SELECTED_DETAIL", ebpf.map("SELECTED_DETAIL").unwrap())?;
+        super::freeze_map(
+            "SELECTED_DETAIL",
+            ebpf.map(map_key!("SELECTED_DETAIL")).unwrap(),
+        )?;
         self.state.closed()
     }
     pub(super) fn close(&self) -> Result<()> {
@@ -346,7 +354,7 @@ fn activate_native_selection(
     Ok(NativeCasReceipt::minted(*expected))
 }
 
-pub(super) fn load_bootstrap(ebpf: &mut aya::Ebpf, btf: &aya::Btf) -> Result<()> {
+pub(super) fn load_bootstrap(ebpf: &mut crate::bpf_maps::Ebpf, btf: &aya::Btf) -> Result<()> {
     let program: &mut aya::programs::Iter = ebpf
         .program_mut("p11_selected_bootstrap")
         .context("selected bootstrap program")?
@@ -391,7 +399,7 @@ fn bootstrap(
     let mut map: Array<_, BootstrapControl> = Array::try_from(
         session
             .ebpf
-            .map_mut("SELECTED_BCTL")
+            .map_mut(map_key!("SELECTED_BCTL"))
             .context("selected bootstrap map")?,
     )?;
     map.set(0, control, 0)?;
@@ -422,7 +430,7 @@ fn bootstrap(
     let map: Array<_, BootstrapControl> = Array::try_from(
         session
             .ebpf
-            .map("SELECTED_BCTL")
+            .map(map_key!("SELECTED_BCTL"))
             .context("selected bootstrap map")?,
     )?;
     let done = map.get(&0, 0)?;
@@ -598,7 +606,7 @@ impl SelectedConstructionPermit {
         let map: Array<_, SelectedTarget> = Array::try_from(
             session
                 .ebpf
-                .map("SELECTED_DETAIL")
+                .map(map_key!("SELECTED_DETAIL"))
                 .context("selected target map")?,
         )?;
         ensure!(

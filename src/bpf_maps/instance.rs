@@ -8,13 +8,14 @@ pub(crate) mod coverage;
 pub(crate) mod generation {
     use std::os::fd::{AsFd, AsRawFd};
 
+    use crate::bpf_maps::Ebpf;
+    use crate::bpf_maps::keys::{Key, map_key};
     use anyhow::{Context as _, Result, bail, ensure};
-    use aya::Ebpf;
     use aya::maps::{Array, Map, MapData};
 
     use crate::attach::{fetch_add_mmapped_attach, policy_map_data, raise_mmapped_fault};
 
-    const NAME: &str = "INSTANCE_GEN";
+    const NAME: Key = map_key!("INSTANCE_GEN");
 
     fn array_data(ebpf: &Ebpf) -> Result<&MapData> {
         match ebpf.map(NAME).context("INSTANCE_GEN map")? {
@@ -45,7 +46,7 @@ pub(crate) mod generation {
     pub(super) fn map_cells(
         ebpf: &Ebpf,
     ) -> Result<std::ptr::NonNull<std::sync::atomic::AtomicU64>> {
-        let map = policy_map_data(NAME, ebpf.map(NAME).context("INSTANCE_GEN")?)?;
+        let map = policy_map_data(NAME.name(), ebpf.map(NAME).context("INSTANCE_GEN")?)?;
         // SAFETY: exact mmapable array checked before construction; one page
         // contains all four aligned u64 cells and lives until its owner drops.
         let address = unsafe {
@@ -68,19 +69,20 @@ pub(crate) mod generation {
 }
 
 pub(crate) mod journal_marker {
+    use crate::bpf_maps::keys::{Key, map_key};
+    use crate::bpf_maps::{Ebpf, ReadMap};
     use anyhow::{Context as _, Result};
-    use aya::Ebpf;
-    use aya::maps::{Array, Map, MapData};
+    use aya::maps::{Array, MapData};
     use p11scope_ebpf_common::JournalAdmissionControl;
 
-    const NAME: &str = "JOURNAL_MARKER_CTL";
+    const NAME: Key = map_key!("JOURNAL_MARKER_CTL");
     /// The name, for messages and reports.
-    pub(crate) const LABEL: &str = NAME;
+    pub(crate) const LABEL: &str = NAME.name();
 
     /// Read only, for load-time validation and freezing. Absent from
     /// objects built without the marker.
-    pub(crate) fn map(ebpf: &Ebpf) -> Option<&Map> {
-        ebpf.map(NAME)
+    pub(crate) fn map(ebpf: &Ebpf) -> Option<ReadMap<'_>> {
+        ebpf.map(NAME).map(ReadMap::from)
     }
 
     /// The marker's admission control row.

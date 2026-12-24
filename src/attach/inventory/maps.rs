@@ -3,6 +3,7 @@
 //! split-from: src/attach/inventory.rs
 
 use super::*;
+use crate::bpf_maps::{Shape, Variant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum InventoryMapKind {
@@ -270,15 +271,15 @@ pub(in crate::attach) fn revoke_info_kind_step<
     }
 }
 
-pub(super) fn freeze_inventory_map(name: &str, map: &Map) -> Result<()> {
+pub(super) fn freeze_inventory_map(name: &str, map: Shape<'_>) -> Result<()> {
     if name != "THREAD_OWNER" {
         return freeze_map(name, map);
     }
-    let Map::Unsupported(data) = map else {
+    if map.variant() != Variant::Unsupported {
         bail!("Inventory refuses unexpected THREAD_OWNER map variant");
-    };
-    validate_inventory_owner_freeze_metadata(read_map_metadata(name, data)?)?;
-    freeze_map_data(name, data)
+    }
+    validate_inventory_owner_freeze_metadata(map.metadata(name)?)?;
+    map.freeze(name)
 }
 
 pub(super) fn validate_inventory_owner_freeze_metadata(actual: ExactMapMetadata) -> Result<()> {
@@ -286,32 +287,37 @@ pub(super) fn validate_inventory_owner_freeze_metadata(actual: ExactMapMetadata)
     compare_map_metadata("THREAD_OWNER", actual, expected)
 }
 
-pub(super) fn inventory_map_data<'a>(
+pub(super) fn inventory_shape<'a>(
     name: &str,
-    map: &'a Map,
-) -> Result<(InventoryMapKind, &'a MapData)> {
+    map: impl Into<Shape<'a>>,
+) -> Result<(InventoryMapKind, Shape<'a>)> {
     use InventoryMapKind as K;
-    match map {
-        Map::Array(data) => Ok((K::Array, data)),
-        Map::HashMap(data) => Ok((K::Hash, data)),
-        Map::CgroupArray(data) => Ok((K::CgroupArray, data)),
-        Map::ProgramArray(data) => Ok((K::ProgramArray, data)),
-        Map::PerCpuArray(data) => Ok((K::PerCpuArray, data)),
-        Map::RingBuf(data) => Ok((K::RingBuf, data)),
-        Map::Unsupported(data) if matches!(name, "THREAD_OWNER" | "TASK_COOKIE") => {
-            Ok((K::Unsupported, data))
-        }
-        other => bail!("Inventory refuses {name} map variant {other:?}"),
-    }
+    let map = map.into();
+    let kind = match map.variant() {
+        Variant::Array => K::Array,
+        Variant::HashMap => K::Hash,
+        Variant::CgroupArray => K::CgroupArray,
+        Variant::ProgramArray => K::ProgramArray,
+        Variant::PerCpuArray => K::PerCpuArray,
+        Variant::RingBuf => K::RingBuf,
+        Variant::Unsupported if matches!(name, "THREAD_OWNER" | "TASK_COOKIE") => K::Unsupported,
+        _ => bail!("Inventory refuses {name} map variant {map:?}"),
+    };
+    Ok((kind, map))
+}
+
+/// The kind and sizes of every map of the loaded object.
+pub(super) fn runtime_inventory_maps(
+    ebpf: &Ebpf,
+) -> Result<BTreeMap<String, (InventoryMapKind, ExactMapMetadata)>> {
+    ebpf.shapes()
+        .map(|(name, map)| {
+            let (kind, map) = inventory_shape(name, map)?;
+            Ok((name.to_string(), (kind, map.metadata(name)?)))
+        })
+        .collect()
 }
 
 pub(super) fn validate_runtime_inventory_maps(ebpf: &Ebpf, capacity: NonZeroU32) -> Result<()> {
-    let actual = ebpf
-        .maps()
-        .map(|(name, map)| {
-            let (kind, data) = inventory_map_data(name, map)?;
-            Ok((name.to_string(), (kind, read_map_metadata(name, data)?)))
-        })
-        .collect::<Result<BTreeMap<_, _>>>()?;
-    validate_inventory_maps(&actual, capacity)
+    validate_inventory_maps(&runtime_inventory_maps(ebpf)?, capacity)
 }

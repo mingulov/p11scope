@@ -3,6 +3,7 @@
 //! split-from: src/attach/inventory/activation.rs
 
 use super::*;
+use crate::bpf_maps::map_key;
 
 pub(in crate::attach::inventory) enum InventoryAttachRequest<'a> {
     Lifecycle {
@@ -629,13 +630,19 @@ impl InventoryLinkIo for AyaInventoryLinkIo<'_> {
         }
         impl super::super::InfoKindIo for MapIo<'_> {
             fn read_kind(&mut self, endpoint: u32) -> Result<u64> {
-                let map: Array<_, u64> =
-                    Array::try_from(self.ebpf.map("INFO_KIND").context("INFO_KIND map")?)?;
+                let map: Array<_, u64> = Array::try_from(
+                    self.ebpf
+                        .map(map_key!("INFO_KIND"))
+                        .context("INFO_KIND map")?,
+                )?;
                 Ok(map.get(&endpoint, 0)?)
             }
             fn write_kind(&mut self, endpoint: u32, value: u64) -> Result<()> {
-                let mut map: Array<_, u64> =
-                    Array::try_from(self.ebpf.map_mut("INFO_KIND").context("INFO_KIND map")?)?;
+                let mut map: Array<_, u64> = Array::try_from(
+                    self.ebpf
+                        .map_mut(map_key!("INFO_KIND"))
+                        .context("INFO_KIND map")?,
+                )?;
                 Ok(map.set(endpoint, value, 0)?)
             }
         }
@@ -654,13 +661,19 @@ impl InventoryLinkIo for AyaInventoryLinkIo<'_> {
         }
         impl super::super::InfoKindIo for MapIo<'_> {
             fn read_kind(&mut self, endpoint: u32) -> Result<u64> {
-                let map: Array<_, u64> =
-                    Array::try_from(self.ebpf.map("INFO_KIND").context("INFO_KIND map")?)?;
+                let map: Array<_, u64> = Array::try_from(
+                    self.ebpf
+                        .map(map_key!("INFO_KIND"))
+                        .context("INFO_KIND map")?,
+                )?;
                 Ok(map.get(&endpoint, 0)?)
             }
             fn write_kind(&mut self, endpoint: u32, value: u64) -> Result<()> {
-                let mut map: Array<_, u64> =
-                    Array::try_from(self.ebpf.map_mut("INFO_KIND").context("INFO_KIND map")?)?;
+                let mut map: Array<_, u64> = Array::try_from(
+                    self.ebpf
+                        .map_mut(map_key!("INFO_KIND"))
+                        .context("INFO_KIND map")?,
+                )?;
                 Ok(map.set(endpoint, value, 0)?)
             }
         }

@@ -426,7 +426,7 @@ fn privileged_cgroup_id_matches_kernfs_id() {
     {
         use aya::maps::{Array, MapData};
         let mut cfg_map: Array<&mut MapData, super::PwCfg> =
-            Array::try_from(loaded.ebpf.map_mut("PW_CFG").expect("PW_CFG")).expect("typed PW_CFG");
+            Array::try_from(loaded.ebpf.map_mut_for_test("PW_CFG").expect("PW_CFG")).expect("typed PW_CFG");
         cfg_map
             .set(
                 0,
@@ -467,7 +467,7 @@ fn privileged_cgroup_id_matches_kernfs_id() {
     let (kdev, kino) = {
         use aya::maps::{Array, MapData};
         let calib_map: Array<&MapData, super::PwCalibSlot> =
-            Array::try_from(loaded.ebpf.map("PW_CALIB").expect("PW_CALIB")).expect("typed calib");
+            Array::try_from(loaded.ebpf.map_for_test("PW_CALIB").expect("PW_CALIB")).expect("typed calib");
         let slot = calib_map.get(&0, 0).expect("read calib");
         assert_eq!(slot.hits, 1, "calibration recorded");
         assert_ne!(slot.i_ino, 0, "calibration inode nonzero");
@@ -492,7 +492,7 @@ fn privileged_cgroup_id_matches_kernfs_id() {
     {
         use aya::maps::{Array, HashMap, MapData};
         let mut cfg_map: Array<&mut MapData, super::PwCfg> =
-            Array::try_from(loaded.ebpf.map_mut("PW_CFG").expect("PW_CFG")).expect("typed PW_CFG");
+            Array::try_from(loaded.ebpf.map_mut_for_test("PW_CFG").expect("PW_CFG")).expect("typed PW_CFG");
         cfg_map
             .set(
                 0,
@@ -509,7 +509,7 @@ fn privileged_cgroup_id_matches_kernfs_id() {
             )
             .expect("write cfg");
         let mut watched: HashMap<_, super::PwWatchedKey, u32> =
-            HashMap::try_from(loaded.ebpf.map_mut("PW_WATCHED").expect("PW_WATCHED"))
+            HashMap::try_from(loaded.ebpf.map_mut_for_test("PW_WATCHED").expect("PW_WATCHED"))
                 .expect("typed PW_WATCHED");
         watched
             .insert(
@@ -523,7 +523,7 @@ fn privileged_cgroup_id_matches_kernfs_id() {
             .expect("insert watched");
         // Clear the observer mark for this cell (test-only setup).
         let mut self_map: Array<&mut MapData, u64> = Array::try_from(
-            loaded.ebpf.map_mut("PW_SELF").expect("PW_SELF"), // test-only
+            loaded.ebpf.map_mut_for_test("PW_SELF").expect("PW_SELF"), // test-only
         )
         .expect("typed self");
         self_map.set(0, 0, 0).expect("clear self for test");
@@ -572,7 +572,7 @@ fn privileged_cgroup_id_matches_kernfs_id() {
     {
         use aya::maps::{Array, MapData};
         let state_map: Array<&MapData, super::PwState> =
-            Array::try_from(loaded.ebpf.map("PW_STATE").expect("PW_STATE")).expect("typed state");
+            Array::try_from(loaded.ebpf.map_for_test("PW_STATE").expect("PW_STATE")).expect("typed state");
         let state = state_map.get(&0, 0).expect("read state");
         assert_eq!(state.walk_end, 1, "walk reached END");
         assert_eq!(

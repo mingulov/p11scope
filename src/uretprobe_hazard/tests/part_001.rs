@@ -285,7 +285,7 @@ fn the_self_probe_and_the_capture_share_one_object_loader() {
             ".map_max_entries(\"IMAGE_CONTINUITY\", image_maps)",
             ".map_max_entries(\"IMAGE_TGID_INDEX\", image_maps)",
             ".map_max_entries(\"IMAGE_QUERY_REQUESTS\", if full_images { 1_024 } else { 1 })",
-            ".load(object)",
+            "Ebpf::load(&mut loader, object)",
         ] {
             if !shared.contains(setting) {
                 return Err(format!("common loader lacks {setting}"));

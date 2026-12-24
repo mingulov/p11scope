@@ -19,10 +19,11 @@ fn real_retained_consumer_keeps_one_cursor_across_all_drains() {
     // after every loader is gone. No producers are attached, so every
     // phase observes the empty ring at cursor zero.
     let load = || {
-        aya::EbpfLoader::new()
-            .allow_unsupported_maps()
-            .load(crate::EBPF_OBJECT)
-            .expect("load actual embedded object with required task-storage maps")
+        Ebpf::load(
+            aya::EbpfLoader::new().allow_unsupported_maps(),
+            crate::EBPF_OBJECT,
+        )
+        .expect("load actual embedded object with required task-storage maps")
     };
     let first = load();
     let second = load();
@@ -81,7 +82,7 @@ fn real_retained_consumer_keeps_one_cursor_across_all_drains() {
     // loaders and the retained consumer are gone. No map-ID reopen
     // supplies lifetime authority, and no synthetic domain or caller-set
     // ID is used.
-    let retained = MapData::from_fd(first_domain.0._fd.try_clone().unwrap())
+    let retained = MapData::from_fd(first_domain.as_fd().try_clone_to_owned().unwrap())
         .expect("retained descriptor still identifies a live BPF map");
     assert_eq!(u64::from(retained.info().unwrap().id()), first_domain.id());
     assert_eq!(retained.info().unwrap().name(), b"EVENTS");
@@ -95,10 +96,11 @@ fn real_retained_consumer_keeps_one_cursor_across_all_drains() {
 #[ignore = "requires privileged BPF map creation on a supported kernel"]
 fn real_retained_discovery_consumer_owns_one_exact_map() {
     let load = || {
-        aya::EbpfLoader::new()
-            .allow_unsupported_maps()
-            .load(crate::EBPF_OBJECT)
-            .expect("load actual embedded object with required task-storage maps")
+        Ebpf::load(
+            aya::EbpfLoader::new().allow_unsupported_maps(),
+            crate::EBPF_OBJECT,
+        )
+        .expect("load actual embedded object with required task-storage maps")
     };
     let first = load();
     let second = load();

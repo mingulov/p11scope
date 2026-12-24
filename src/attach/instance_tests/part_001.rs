@@ -845,7 +845,7 @@ fn object_call_evidence(session: &Session) -> Result<(u64, u64, u64)> {
         EVIDENCE_RING_LOSS, EVIDENCE_SEMANTIC_CAPTURE_FAILURES, EVIDENCE_UNMATCHED_RETURNS,
     };
     let map: PerCpuArray<_, u64> =
-        PerCpuArray::try_from(session.ebpf.map("EVIDENCE").context("EVIDENCE")?)?;
+        PerCpuArray::try_from(session.ebpf.map_for_test("EVIDENCE").context("EVIDENCE")?)?;
     let total = |index| -> Result<u64> { Ok(map.get(&index, 0)?.iter().copied().sum()) };
     Ok((
         total(EVIDENCE_RING_LOSS)?,
@@ -858,7 +858,7 @@ fn object_call_evidence(session: &Session) -> Result<(u64, u64, u64)> {
 /// the narrowing switch cell, and the link inventory.
 fn downgrade_slot_stats(session: &Session, slot: u32) -> Result<(u64, u64)> {
     let stats: PerCpuArray<_, p11scope_ebpf_common::SlotStats> =
-        PerCpuArray::try_from(session.ebpf.map("STATS").context("STATS")?)?;
+        PerCpuArray::try_from(session.ebpf.map_for_test("STATS").context("STATS")?)?;
     let mut entered = 0u64;
     let mut returned = 0u64;
     for cpu in stats.get(&slot, 0)?.iter() {
@@ -872,7 +872,7 @@ fn downgrade_switch_cell(session: &Session, slot: u32) -> Result<u32> {
     let gate: aya::maps::Array<_, u32> = aya::maps::Array::try_from(
         session
             .ebpf
-            .map("SLOT_COUNT_ONLY")
+            .map_for_test("SLOT_COUNT_ONLY")
             .context("SLOT_COUNT_ONLY")?,
     )?;
     Ok(gate.get(&slot, 0)?)

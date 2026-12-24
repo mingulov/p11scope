@@ -57,7 +57,7 @@ impl OwnedIds {
 
     pub(super) fn detailed(session: &crate::attach::Session) -> Result<Self> {
         let mut ids = Self::default();
-        for (_, map) in session.ebpf.maps() {
+        for (_, map) in session.ebpf.maps_for_test() {
             let id = detailed_map_data(map)?.info()?.id();
             ensure!(id_exists(bpf_cmd::BPF_MAP_GET_NEXT_ID, id)?);
             ids.maps.insert(id);
@@ -102,8 +102,8 @@ impl OwnedIds {
         const BASELINE: &str = "p11_inventory_image_baseline";
         let callers = matches!(prepared.flavor, InventoryFlavor::Callers(_));
         let mut ids = Self::default();
-        for (name, map) in prepared.ebpf.maps() {
-            let id = super::super::inventory_map_data(name, map)?.1.info()?.id();
+        for (name, map) in prepared.ebpf.maps_for_test() {
+            let id = super::super::inventory_shape(name, map)?.1.id()?;
             ensure!(id_exists(bpf_cmd::BPF_MAP_GET_NEXT_ID, id)?);
             ids.maps.insert(id);
         }

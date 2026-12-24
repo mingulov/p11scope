@@ -12,6 +12,7 @@
 use crate::attach::bpf_sys::{
     BPF_MAP_CREATE, BPF_MAP_TYPE_ARRAY, BPF_MAP_TYPE_ARRAY_OF_MAPS, BPF_MAP_UPDATE_ELEM,
 };
+use crate::bpf_maps::map_key;
 use scopekit_procfs::cgroup::{cgroup_v2_relative, read_cgroup_path};
 use std::fs::File;
 
@@ -39,7 +40,7 @@ const MEMBER_STOP_TARGET: &str = "uprobe_mmap";
 /// detaches the hook, then resumes every member still pending, so no
 /// early return can leave a member stopped by this capture.
 pub(crate) struct MemberStopHooks {
-    ebpf: aya::Ebpf,
+    ebpf: crate::bpf_maps::Ebpf,
     tree: RunTree,
     /// The attached hook; detached before the final release scan.
     link: Option<aya::programs::fentry::FEntryLinkId>,
@@ -107,13 +108,14 @@ impl MemberStopHooks {
         let btf = aya::Btf::from_sys_fs().context("reading the host BTF")?;
         let mut loader = aya::EbpfLoader::new();
         loader.btf(Some(&btf));
-        let mut ebpf = loader
-            .load(MEMBER_STOP_OBJECT)
+        let mut ebpf = crate::bpf_maps::Ebpf::load(&mut loader, MEMBER_STOP_OBJECT)
             .context("loading the member-stop object")?;
         validate_shapes(&ebpf)?;
         {
-            let mut groups: CgroupArray<_> =
-                CgroupArray::try_from(ebpf.map_mut("MS_CGROUP").context("MS_CGROUP map")?)?;
+            let mut groups: CgroupArray<_> = CgroupArray::try_from(
+                ebpf.map_mut(map_key!("MS_CGROUP"))
+                    .context("MS_CGROUP map")?,
+            )?;
             groups
                 .set(0, cgroup.try_clone().context("cloning the run cgroup")?, 0)
                 .context("publishing the run cgroup")?;
@@ -222,9 +224,9 @@ pub(crate) fn rcu_grace_period() -> bool {
     unsafe { libc::syscall(libc::SYS_membarrier, MEMBARRIER_CMD_GLOBAL, 0, 0) == 0 }
 }
 
-fn write_config(ebpf: &mut aya::Ebpf, active: bool, exempt_tgid: u32) -> Result<()> {
+fn write_config(ebpf: &mut crate::bpf_maps::Ebpf, active: bool, exempt_tgid: u32) -> Result<()> {
     let mut config: Array<_, MemberStopConfig> =
-        Array::try_from(ebpf.map_mut("MS_CFG").context("MS_CFG map")?)?;
+        Array::try_from(ebpf.map_mut(map_key!("MS_CFG")).context("MS_CFG map")?)?;
     let row = MemberStopConfig {
         active: u32::from(active),
         exempt_tgid,
@@ -238,7 +240,8 @@ fn write_config(ebpf: &mut aya::Ebpf, active: bool, exempt_tgid: u32) -> Result<
 
 /// Exact capacities, mirrored from ebpf-common: a drifted object refuses
 /// to start instead of silently disagreeing with the engine.
-fn validate_shapes(ebpf: &aya::Ebpf) -> Result<()> {
+fn validate_shapes(ebpf: &crate::bpf_maps::Ebpf) -> Result<()> {
+    use crate::bpf_maps::Variant;
     let checks: [(&str, u32); 4] = [
         ("MS_STOPS", MEMBER_STOP_ENTRIES),
         ("MS_CLEARED", MEMBER_CLEARED_ENTRIES),
@@ -246,18 +249,17 @@ fn validate_shapes(ebpf: &aya::Ebpf) -> Result<()> {
         ("MS_CFG", 1),
     ];
     for (name, expected) in checks {
-        let map = ebpf.map(name).with_context(|| format!("{name} map"))?;
-        let info = match map {
-            aya::maps::Map::HashMap(data)
-            | aya::maps::Map::LruHashMap(data)
-            | aya::maps::Map::Array(data)
-            | aya::maps::Map::PerCpuArray(data) => data.info()?,
-            other => return Err(anyhow!("unexpected {name} map variant {other:?}")),
-        };
-        if info.max_entries() != expected {
+        let map = ebpf.shape(name).with_context(|| format!("{name} map"))?;
+        if !matches!(
+            map.variant(),
+            Variant::HashMap | Variant::LruHashMap | Variant::Array | Variant::PerCpuArray
+        ) {
+            return Err(anyhow!("unexpected {name} map variant {map:?}"));
+        }
+        let entries = map.metadata(name)?.max_entries;
+        if entries != expected {
             return Err(anyhow!(
-                "{name} holds {} entries, expected {expected}",
-                info.max_entries()
+                "{name} holds {entries} entries, expected {expected}"
             ));
         }
     }
@@ -268,7 +270,7 @@ impl MemberStopIo for MemberStopHooks {
     fn pending(&mut self) -> Result<Vec<(u32, MemberStop)>, String> {
         let stops: HashMap<_, u32, MemberStop> = HashMap::try_from(
             self.ebpf
-                .map("MS_STOPS")
+                .map(map_key!("MS_STOPS"))
                 .ok_or_else(|| "MS_STOPS map missing".to_string())?,
         )
         .map_err(|error| format!("MS_STOPS map: {error}"))?;
@@ -290,7 +292,7 @@ impl MemberStopIo for MemberStopHooks {
     fn clear(&mut self, file: MemberFileKey) -> Result<(), String> {
         let mut cleared: HashMap<_, MemberFileKey, u8> = HashMap::try_from(
             self.ebpf
-                .map_mut("MS_CLEARED")
+                .map_mut(map_key!("MS_CLEARED"))
                 .ok_or_else(|| "MS_CLEARED map missing".to_string())?,
         )
         .map_err(|error| format!("MS_CLEARED map: {error}"))?;
@@ -302,7 +304,7 @@ impl MemberStopIo for MemberStopHooks {
     fn withdraw(&mut self, tgid: u32) -> Result<(), String> {
         let mut stops: HashMap<_, u32, MemberStop> = HashMap::try_from(
             self.ebpf
-                .map_mut("MS_STOPS")
+                .map_mut(map_key!("MS_STOPS"))
                 .ok_or_else(|| "MS_STOPS map missing".to_string())?,
         )
         .map_err(|error| format!("MS_STOPS map: {error}"))?;
@@ -315,7 +317,7 @@ impl MemberStopIo for MemberStopHooks {
     fn counters(&mut self) -> Result<[u64; 4], String> {
         let counts: PerCpuArray<_, u64> = PerCpuArray::try_from(
             self.ebpf
-                .map("MS_COUNTS")
+                .map(map_key!("MS_COUNTS"))
                 .ok_or_else(|| "MS_COUNTS map missing".to_string())?,
         )
         .map_err(|error| format!("MS_COUNTS map: {error}"))?;
@@ -334,7 +336,7 @@ impl MemberStopIo for MemberStopHooks {
     fn deactivate(&mut self) -> Result<(), String> {
         let exempt = Array::<_, MemberStopConfig>::try_from(
             self.ebpf
-                .map("MS_CFG")
+                .map(map_key!("MS_CFG"))
                 .ok_or_else(|| "MS_CFG map missing".to_string())?,
         )
         .and_then(|config| config.get(&0, 0))

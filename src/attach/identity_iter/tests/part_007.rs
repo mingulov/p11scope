@@ -138,9 +138,9 @@ fn kernel_deny_host_btf_is_eligible() {
 /// Borrow a loaded identity map's fd. Panics loudly on a missing map
 /// or an unexpected variant: the object contract pins both.
 #[cfg(test)]
-fn loaded_map_fd<'a>(ebpf: &'a aya::Ebpf, name: &str) -> BorrowedFd<'a> {
+fn loaded_map_fd<'a>(ebpf: &'a crate::bpf_maps::Ebpf, name: &str) -> BorrowedFd<'a> {
     let map = ebpf
-        .map(name)
+        .map_for_test(name)
         .unwrap_or_else(|| panic!("{name} map missing from the loaded object"));
     let data = match map {
         aya::maps::Map::HashMap(data) | aya::maps::Map::Array(data) => data,

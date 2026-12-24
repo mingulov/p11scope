@@ -10,7 +10,7 @@ use std::mem::size_of_val;
 use std::os::fd::{AsFd as _, AsRawFd as _, BorrowedFd, FromRawFd as _, OwnedFd};
 use std::time::Instant;
 
-pub(super) use self::absence_maps::*;
+pub(crate) use self::absence_maps::*;
 pub(crate) use self::coverage_control::*;
 pub(crate) use self::live_query::*;
 pub(crate) use self::scan_proofs::*;

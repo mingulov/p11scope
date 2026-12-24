@@ -21,9 +21,9 @@
 use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
 use std::time::Duration;
 
+use crate::bpf_maps::Ebpf;
 use crate::caps::CAP_SYS_ADMIN_BIT;
 use anyhow::{Context, Result, anyhow};
-use aya::Ebpf;
 use aya::programs::{ProbeKind, UProbe};
 
 pub(crate) use self::child_death::*;

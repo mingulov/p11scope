@@ -564,7 +564,7 @@ pub(super) fn marker_row_or_refuse(
 /// UNRUN: live map access stays out of tests; the verdict below is
 /// pinned over pure values.
 pub(in crate::attach) fn prepare_marker_control(
-    ebpf: &aya::Ebpf,
+    ebpf: &crate::bpf_maps::Ebpf,
     roots: StaticRoots,
 ) -> Result<()> {
     const NAME: &str = crate::bpf_maps::instance::journal_marker::LABEL;
@@ -576,10 +576,10 @@ pub(in crate::attach) fn prepare_marker_control(
     let Some(map) = map else {
         return marker_control_verdict(false, roots, expected, None);
     };
-    let data = super::super::policy_map_data(NAME, map)?;
-    super::super::validate_map_metadata(
+    let shape = super::super::policy_shape(NAME, map)?;
+    super::super::validate_shape(
         NAME,
-        data,
+        shape,
         super::super::map_metadata(MapType::Array, 4, 16, 1, 0),
     )?;
     let control: Array<&MapData, JournalAdmissionControl> = Array::try_from(map)?;

@@ -286,7 +286,7 @@ fn privileged_t7_detailed_hot_slot_third_rv_lp64() -> Result<()> {
     let map_max = |name| -> Result<u32> {
         let map = session
             .ebpf
-            .map(name)
+            .map_for_test(name)
             .with_context(|| format!("{name} map"))?;
         Ok(crate::attach::read_map_metadata(name, detailed_map_data(map)?)?.max_entries)
     };
@@ -330,7 +330,7 @@ fn privileged_t7_detailed_hot_slot_third_rv_lp64() -> Result<()> {
         );
     }
     let stats: PerCpuArray<_, SlotStats> =
-        PerCpuArray::try_from(session.ebpf.map("STATS").context("STATS")?)?;
+        PerCpuArray::try_from(session.ebpf.map_for_test("STATS").context("STATS")?)?;
     let slot_total = |id: u32| -> Result<(u64, u64, u64)> {
         let mut total = (0, 0, 0);
         for cpu in stats.get(&id, 0)?.iter() {
@@ -353,7 +353,7 @@ fn privileged_t7_detailed_hot_slot_third_rv_lp64() -> Result<()> {
         );
     }
     let rvs: PerCpuHashMap<_, RvKey, u64> =
-        PerCpuHashMap::try_from(session.ebpf.map("RV_COUNTS").context("RV_COUNTS")?)?;
+        PerCpuHashMap::try_from(session.ebpf.map_for_test("RV_COUNTS").context("RV_COUNTS")?)?;
     let mut seen = BTreeMap::new();
     for entry in rvs.iter() {
         let (key, counts) = entry?;
@@ -379,13 +379,13 @@ fn privileged_t7_detailed_hot_slot_third_rv_lp64() -> Result<()> {
         );
     }
     let starts: HashMap<_, StartKey, CallStart> =
-        HashMap::try_from(session.ebpf.map("START").context("START")?)?;
+        HashMap::try_from(session.ebpf.map_for_test("START").context("START")?)?;
     ensure!(
         starts.iter().next().is_none(),
         "Detailed START debt remains"
     );
     let owner: Array<_, ThreadOwnerControl> =
-        Array::try_from(session.ebpf.map("OWNER_CTL").context("OWNER_CTL")?)?;
+        Array::try_from(session.ebpf.map_for_test("OWNER_CTL").context("OWNER_CTL")?)?;
     ensure!(
         crate::attach::owner_control_fields(owner.get(&0, 0)?)
             == [THREAD_OWNER_LIMIT, 0, 0, 0, 0, 0, 0],

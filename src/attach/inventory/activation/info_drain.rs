@@ -3,6 +3,7 @@
 //! split-from: src/attach/inventory/activation.rs
 
 use super::*;
+use crate::bpf_maps::map_key;
 
 /// Keymeta Task 7 (spec §17.4): one INFO ring dequeue — a raw
 /// 176-byte record, or a malformed frame.
@@ -52,7 +53,7 @@ impl OwnedInfoDrain {
         if let Some(reason) = take_info_open_fault() {
             anyhow::bail!("injected INFO open failure: {reason}");
         }
-        let aya::maps::Map::RingBuf(data) = ebpf.map("INFO").context("INFO map")? else {
+        let aya::maps::Map::RingBuf(data) = ebpf.map(map_key!("INFO")).context("INFO map")? else {
             anyhow::bail!("INFO is not a ring buffer");
         };
         let id = u64::from(data.info()?.id());
@@ -127,7 +128,10 @@ pub(in crate::attach::inventory) fn read_info_evidence(
     if now() >= deadline {
         return InfoEvidenceRead::Yielded;
     }
-    let named = match ebpf.map("INFO_EVIDENCE").context("INFO_EVIDENCE map") {
+    let named = match ebpf
+        .map(map_key!("INFO_EVIDENCE"))
+        .context("INFO_EVIDENCE map")
+    {
         Ok(map) => map,
         Err(error) => return InfoEvidenceRead::Done(Err(format!("{error:#}"))),
     };

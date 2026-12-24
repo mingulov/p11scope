@@ -6,6 +6,7 @@
 //! state.
 
 mod kernel_control;
+use crate::bpf_maps::map_key;
 pub use kernel_control::{
     ImageTransitions, KernelControl, KernelControlEvidence, LoaderTransitions, kernel_control,
 };
@@ -441,11 +442,15 @@ pub fn read(session: &Session, plan: &AttachPlan) -> Result<Vec<SlotReport>> {
     let stats: PerCpuArray<_, SlotStats> = PerCpuArray::try_from(
         crate::bpf_maps::counters::slot_stats::map(&session.ebpf).context("STATS map")?,
     )?;
-    let rvs: PerCpuHashMap<_, RvKey, u64> =
-        PerCpuHashMap::try_from(session.ebpf.map("RV_COUNTS").context("RV_COUNTS map")?)?;
+    let rvs: PerCpuHashMap<_, RvKey, u64> = PerCpuHashMap::try_from(
+        session
+            .ebpf
+            .map(map_key!("RV_COUNTS"))
+            .context("RV_COUNTS map")?,
+    )?;
     let internal: Option<PerCpuArray<_, u64>> = session
         .ebpf
-        .map("INTERNAL")
+        .map(map_key!("INTERNAL"))
         .and_then(|map| PerCpuArray::try_from(map).ok());
 
     let mut rv_by_slot: BTreeMap<u32, BTreeMap<u64, u64>> = BTreeMap::new();
@@ -715,11 +720,15 @@ pub(crate) fn read_with_gaps(
     let stats: PerCpuArray<_, SlotStats> = PerCpuArray::try_from(
         crate::bpf_maps::counters::slot_stats::map(&session.ebpf).context("STATS map")?,
     )?;
-    let rvs: PerCpuHashMap<_, RvKey, u64> =
-        PerCpuHashMap::try_from(session.ebpf.map("RV_COUNTS").context("RV_COUNTS map")?)?;
+    let rvs: PerCpuHashMap<_, RvKey, u64> = PerCpuHashMap::try_from(
+        session
+            .ebpf
+            .map(map_key!("RV_COUNTS"))
+            .context("RV_COUNTS map")?,
+    )?;
     let internal: Option<PerCpuArray<_, u64>> = session
         .ebpf
-        .map("INTERNAL")
+        .map(map_key!("INTERNAL"))
         .and_then(|map| PerCpuArray::try_from(map).ok());
     let mut entries = Vec::new();
     for entry in rvs.iter() {

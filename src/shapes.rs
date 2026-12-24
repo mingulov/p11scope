@@ -7,8 +7,9 @@
 //! by config alone. An unrecognized or absent shape always maps to
 //! `shape::NONE`: that is the safe default when anything goes wrong.
 
+use crate::bpf_maps::Ebpf;
+use crate::bpf_maps::map_key;
 use anyhow::{Context as _, Result, bail};
-use aya::Ebpf;
 use aya::maps::{HashMap, MapType};
 use p11scope_ebpf_common::{MAX_MECH_SHAPES, shape};
 use pkcs11_types::{PKCS11_3_2_OFFICIAL_MECHANISMS, mechanism_registry::MechanismRegistry};
@@ -133,7 +134,7 @@ pub fn publish(ebpf: &mut Ebpf, reg: &MechanismRegistry) -> Result<ShapePublicat
     let (expected, unpublished) = select_publishable(&approved);
     let info = crate::attach::policy_map_data(
         "MECH_SHAPE",
-        ebpf.map("MECH_SHAPE").context("MECH_SHAPE map")?,
+        ebpf.map(map_key!("MECH_SHAPE")).context("MECH_SHAPE map")?,
     )?
     .info()
     .context("reading MECH_SHAPE map info")?;
@@ -145,13 +146,15 @@ pub fn publish(ebpf: &mut Ebpf, reg: &MechanismRegistry) -> Result<ShapePublicat
             MAX_MECH_SHAPES
         );
     }
-    let mut shapes: HashMap<_, u64, u32> =
-        HashMap::try_from(ebpf.map_mut("MECH_SHAPE").context("MECH_SHAPE map")?)?;
+    let mut shapes: HashMap<_, u64, u32> = HashMap::try_from(
+        ebpf.map_mut(map_key!("MECH_SHAPE"))
+            .context("MECH_SHAPE map")?,
+    )?;
     for (&mech, &code) in &expected {
         shapes.insert(mech, code, 0)?;
     }
     let shapes: HashMap<_, u64, u32> =
-        HashMap::try_from(ebpf.map("MECH_SHAPE").context("MECH_SHAPE map")?)?;
+        HashMap::try_from(ebpf.map(map_key!("MECH_SHAPE")).context("MECH_SHAPE map")?)?;
     let actual = shapes.iter().collect::<Result<BTreeMap<_, _>, _>>()?;
     if actual != expected {
         bail!("MECH_SHAPE exact readback differs from the published mechanism subset");

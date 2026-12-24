@@ -248,7 +248,7 @@ impl RetiringInventory {
             let stash = self.scrub.poll(retained, |cleared, pending| {
                 scrub_info_map_step_on(
                     &mut state.prepared.ebpf,
-                    "INFO_START",
+                    crate::bpf_maps::map_key!("INFO_START"),
                     cleared,
                     pending,
                     &mut budget,
@@ -258,7 +258,7 @@ impl RetiringInventory {
             let live = self.scrub_live.poll(retained, |cleared, pending| {
                 scrub_info_map_step_on(
                     &mut state.prepared.ebpf,
-                    "INFO_LIVE",
+                    crate::bpf_maps::map_key!("INFO_LIVE"),
                     cleared,
                     pending,
                     &mut budget,

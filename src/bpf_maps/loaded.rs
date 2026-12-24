@@ -5,6 +5,8 @@
 //! `keys` makes a key only in the map's home. Everybody else gets a
 //! [`Shape`] by name, or the [`ReadMap`] an owner hands out.
 
+use std::os::fd::{AsFd as _, AsRawFd as _};
+
 use anyhow::Result;
 use aya::maps::{Array, HashMap, Map, MapData, MapError, PerCpuArray, PerCpuHashMap};
 use aya::programs::Program;
@@ -18,7 +20,6 @@ pub struct Ebpf {
 }
 
 impl Ebpf {
-    #[allow(clippy::disallowed_methods)] // The one place that loads for the product.
     pub(crate) fn load(loader: &mut EbpfLoader<'_>, bytes: &[u8]) -> Result<Self, EbpfError> {
         loader.load(bytes).map(|object| Self { object })
     }
@@ -70,6 +71,17 @@ impl Ebpf {
     pub(crate) fn maps_for_test(&self) -> impl Iterator<Item = (&str, &Map)> {
         self.object.maps()
     }
+}
+
+/// Prepares the identity maps of an object that a qualification example
+/// loaded and writes itself, and gives it back.
+pub(crate) fn prepare_example_identity(
+    object: aya::Ebpf,
+    pid: std::num::NonZeroU32,
+) -> Result<aya::Ebpf> {
+    let mut ebpf = Ebpf { object };
+    crate::attach::prepare_unowned_identity(&mut ebpf, pid)?;
+    Ok(ebpf.object)
 }
 
 /// The kinds of map this program checks for by name.
@@ -135,6 +147,22 @@ impl<'a> Shape<'a> {
 
     pub(crate) fn metadata(self, name: &str) -> Result<crate::attach::ExactMapMetadata> {
         crate::attach::read_map_metadata(name, self.data(name)?)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn data_for_test(self) -> &'a MapData {
+        self.data("tested").unwrap()
+    }
+
+    /// Whether the loader's descriptor may read, write or both, as `O_ACCMODE`.
+    pub(crate) fn access_mode(self) -> std::io::Result<libc::c_int> {
+        let data = self.known().1.ok_or(std::io::ErrorKind::Unsupported)?;
+        crate::attach::image_query::read_fd_access_mode(data.fd().as_fd().as_raw_fd())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn id(self) -> Result<u32> {
+        Ok(self.data("BPF")?.info()?.id())
     }
 
     pub(crate) fn freeze(self, name: &str) -> Result<()> {

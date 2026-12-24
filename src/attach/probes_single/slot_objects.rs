@@ -10,6 +10,7 @@ use super::{
     Array, Ebpf, PinnedObjectId, PinnedObjects, Slot, UProbeAttachLocation, UProbeAttachPoint,
     attach_cookie,
 };
+use crate::bpf_maps::map_key;
 
 /// Keeps the static return-then-entry ordering intact while making the one
 /// per-slot dependency explicit: no entry link exists unless its return link
@@ -59,7 +60,7 @@ pub(super) fn write_slot_objects(
     targets: &[Slot],
     objects: &PinnedObjects,
 ) -> u64 {
-    let Some(map) = ebpf.map_mut("SLOT_OBJECT") else {
+    let Some(map) = ebpf.map_mut(map_key!("SLOT_OBJECT")) else {
         return 0;
     };
     let Ok(mut cells) = Array::<_, u32>::try_from(map) else {
@@ -94,7 +95,7 @@ pub(super) fn write_slot_objects(
 /// loses it, counted by `write_slot_objects`' caller. Sessions
 /// whose object carries no such map record nothing.
 pub(in crate::attach) fn clear_slot_objects(ebpf: &mut Ebpf, slots: &[Slot]) {
-    let Some(map) = ebpf.map_mut("SLOT_OBJECT") else {
+    let Some(map) = ebpf.map_mut(map_key!("SLOT_OBJECT")) else {
         return;
     };
     let Ok(mut cells) = Array::<_, u32>::try_from(map) else {

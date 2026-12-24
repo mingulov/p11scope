@@ -3,10 +3,11 @@
 //! Which slots are narrowed to count-only. Only userspace writes.
 
 pub(crate) mod switches {
-    use aya::Ebpf;
+    use crate::bpf_maps::Ebpf;
+    use crate::bpf_maps::keys::{Key, map_key};
     use aya::maps::{Array, MapData, MapError};
 
-    const NAME: &str = "SLOT_COUNT_ONLY";
+    const NAME: Key = map_key!("SLOT_COUNT_ONLY");
 
     /// The set state of one cell: userspace only ever writes 0->1 while
     /// the slot's link is live, and the programs treat any nonzero cell

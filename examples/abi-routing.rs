@@ -425,7 +425,7 @@ fn run_row_body(
         .load(p11scope::EBPF_OBJECT)
         .context("loading exact embedded BPF object")?;
     let child_pid = NonZeroU32::new(child_pid).context("owned child PID is zero")?;
-    p11scope::attach::prepare_qualification_identity(&mut ebpf, child_pid)
+    ebpf = p11scope::attach::prepare_qualification_identity(ebpf, child_pid)
         .context("preparing qualification identity maps")?;
     load_program(&mut ebpf, "p11_return")?;
     load_program(&mut ebpf, spec.entry)?;

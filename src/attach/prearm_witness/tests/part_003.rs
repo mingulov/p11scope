@@ -722,7 +722,7 @@ fn userspace_reads_only_state_and_calib() {
     for (index, line) in source.lines().enumerate() {
         let line_no = index + 1;
         // Skip this contract test itself (it names the maps).
-        if line.contains("PW_STATE/PW_CALIB") || line.contains(".map(\"PW_") {
+        if line.contains("PW_STATE/PW_CALIB") || line.contains(".map(map_key!(\"PW_") {
             // Allow the two readers; fail on any other map name.
             for cap in [
                 "PW_CFG",
@@ -732,7 +732,7 @@ fn userspace_reads_only_state_and_calib() {
                 "PW_SELF",
                 "PW_RUN",
             ] {
-                let probe = format!(".map(\"{cap}\"");
+                let probe = format!(".map(map_key!(\"{cap}\"");
                 assert!(!line.contains(&probe), "line {line_no} reads {cap}: {line}");
             }
         }

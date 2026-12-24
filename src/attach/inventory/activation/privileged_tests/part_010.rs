@@ -494,13 +494,11 @@ fn privileged_task4_inventory_physical_identity_controls() -> Result<()> {
     evidence.fd_sample("baseline")?;
     eprintln!("TASK4_PROFILE name=default detailed_slots=512 rv_keys=4096 inventory_budget=2");
     let prepared = PreparedInventory::prepare(Scope::System, budget, AttachBackend::Singles, true)?;
-    let usage_meta = super::super::super::read_map_metadata(
-        "USAGE",
-        super::super::inventory_map_data("USAGE", prepared.ebpf.map("USAGE").context("USAGE")?)?.1,
-    )?;
+    let usage = prepared.ebpf.map_for_test("USAGE").context("USAGE")?;
+    let usage_meta = super::super::inventory_shape("USAGE", usage)?.1.metadata("USAGE")?;
     ensure!(usage_meta.max_entries == 2 && usage_meta.value_size == 8);
     for absent in ["START", "RV_COUNTS", "EVENTS"] {
-        ensure!(prepared.ebpf.map(absent).is_none());
+        ensure!(prepared.ebpf.map_for_test(absent).is_none());
     }
     eprintln!(
         "TASK4_LOADED_OBJECT kind=inventory-global.elf sha256={}",
@@ -555,7 +553,7 @@ fn privileged_task4_inventory_physical_identity_controls() -> Result<()> {
             .state
             .prepared
             .ebpf
-            .map("USAGE")
+            .map_for_test("USAGE")
             .context("identity USAGE")?,
     )?;
     let mut step_position = 0;
@@ -758,7 +756,7 @@ fn assert_task4_detailed_maps(
 ) -> Result<()> {
     let expected = if completed { 2 } else { 0 };
     let stats: PerCpuArray<_, SlotStats> =
-        PerCpuArray::try_from(session.ebpf.map("STATS").context("STATS")?)?;
+        PerCpuArray::try_from(session.ebpf.map_for_test("STATS").context("STATS")?)?;
     for id in 0..endpoints {
         let mut total = SlotStats::ZERO;
         for cpu in stats.get(&id, 0)?.iter() {
@@ -775,20 +773,20 @@ fn assert_task4_detailed_maps(
         );
     }
     let starts: HashMap<_, StartKey, CallStart> =
-        HashMap::try_from(session.ebpf.map("START").context("START")?)?;
+        HashMap::try_from(session.ebpf.map_for_test("START").context("START")?)?;
     ensure!(
         starts.iter().next().is_none(),
         "Detailed START debt remains"
     );
     let owner: Array<_, ThreadOwnerControl> =
-        Array::try_from(session.ebpf.map("OWNER_CTL").context("OWNER_CTL")?)?;
+        Array::try_from(session.ebpf.map_for_test("OWNER_CTL").context("OWNER_CTL")?)?;
     let control = owner.get(&0, 0)?;
     ensure!(
         crate::attach::owner_control_fields(control) == [THREAD_OWNER_LIMIT, 0, 0, 0, 0, 0, 0],
         "Detailed owner debt or failure: {control:?}"
     );
     let rvs: PerCpuHashMap<_, RvKey, u64> =
-        PerCpuHashMap::try_from(session.ebpf.map("RV_COUNTS").context("RV_COUNTS")?)?;
+        PerCpuHashMap::try_from(session.ebpf.map_for_test("RV_COUNTS").context("RV_COUNTS")?)?;
     let mut seen = BTreeMap::new();
     for entry in rvs.iter() {
         let (key, counts) = entry?;
@@ -818,7 +816,7 @@ fn assert_task4_detailed_maps(
         }
     }
     let evidence: PerCpuArray<_, u64> =
-        PerCpuArray::try_from(session.ebpf.map("EVIDENCE").context("EVIDENCE")?)?;
+        PerCpuArray::try_from(session.ebpf.map_for_test("EVIDENCE").context("EVIDENCE")?)?;
     for index in 0..EVIDENCE_CELLS {
         ensure!(
             evidence.get(&index, 0)?.iter().sum::<u64>() == 0,
@@ -838,7 +836,7 @@ fn task4_detailed_rows(
     endpoints: u32,
 ) -> Result<()> {
     let stats: PerCpuArray<_, SlotStats> =
-        PerCpuArray::try_from(session.ebpf.map("STATS").context("STATS")?)?;
+        PerCpuArray::try_from(session.ebpf.map_for_test("STATS").context("STATS")?)?;
     for slot in 0..endpoints {
         let mut entered = 0_u64;
         let mut returned = 0_u64;
@@ -855,7 +853,7 @@ fn task4_detailed_rows(
         }))?;
     }
     let rvs: PerCpuHashMap<_, RvKey, u64> =
-        PerCpuHashMap::try_from(session.ebpf.map("RV_COUNTS").context("RV_COUNTS")?)?;
+        PerCpuHashMap::try_from(session.ebpf.map_for_test("RV_COUNTS").context("RV_COUNTS")?)?;
     let mut rows = BTreeMap::new();
     for entry in rvs.iter() {
         let (key, values) = entry?;

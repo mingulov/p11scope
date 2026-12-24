@@ -150,8 +150,8 @@ fn assert_live_discovery_host_contract(
     // The session takes the map out of the object once and hands it to the
     // pause owner's cell; no other handle to it exists.
     if attach.matches("PauseCell::take(&mut ebpf, pause_key)").count() != 1
-        || attach.contains("map(\"PAUSE_PIDS\")")
-        || attach.contains("map_mut(\"PAUSE_PIDS\")")
+        || attach.contains("map(map_key!(\"PAUSE_PIDS\"))")
+        || attach.contains("map_mut(map_key!(\"PAUSE_PIDS\"))")
         || scope.contains("PAUSE_PIDS")
     {
         return Err("only the pause cell may hold the pause authorization map".into());
@@ -205,7 +205,7 @@ fn assert_owned_run_pause_internal_contract(
         ),
         (
             pause,
-            "ebpf.take_map(\"PAUSE_PIDS\")",
+            "ebpf.take_map(map_key!(\"PAUSE_PIDS\"))",
             "pause cell as the only pause map holder",
         ),
         (

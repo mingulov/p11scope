@@ -3,6 +3,7 @@
 //! split-from: src/attach/inventory/capture.rs
 
 use super::*;
+use crate::bpf_maps::Variant;
 
 pub(super) fn read_witnesses_from(
     state: Option<&mut InventoryState>,
@@ -383,21 +384,19 @@ pub(super) fn query_cookie_in(
         Ok(pidfd) => pidfd,
         Err(error) => return CookieQuery::Unavailable(format!("{error}")),
     };
-    let data = match ebpf.map("TASK_COOKIE") {
-        Some(Map::Unsupported(data)) => data,
-        _ => return CookieQuery::Unavailable("TASK_COOKIE map unavailable".into()),
-    };
-    let map_fd = data.fd().as_fd();
+    if ebpf
+        .shape("TASK_COOKIE")
+        .is_none_or(|map| map.variant() != Variant::Unsupported)
+    {
+        return CookieQuery::Unavailable("TASK_COOKIE map unavailable".into());
+    }
     query_cookie_with(
         domain,
         || pin.original_exited(),
         |value| {
-            crate::attach::pidfd_task_storage_lookup_with(
-                map_fd,
-                pidfd,
-                value,
-                crate::attach::bpf_map_element_syscall,
-            )
+            *value = crate::bpf_maps::identity_controls::task_cookie::of(ebpf, pidfd)
+                .unwrap_or_else(|| Err(std::io::ErrorKind::Unsupported.into()))?;
+            Ok(())
         },
     )
 }

@@ -6,14 +6,14 @@
 use super::{
     AttachBackend, BPF_F_RDONLY_PROG, ExactMapMetadata, InventoryBudget, InventoryMapKind,
     InventoryPreparation, InventoryPreparationOutcome, compare_map_metadata, inventory_capacity,
-    inventory_map_data, inventory_maps, map_metadata, prepare_inventory_with_kind,
-    read_map_metadata,
+    inventory_maps, map_metadata, prepare_inventory_with_kind, runtime_inventory_maps,
 };
 use crate::attach::bpf_sys::{BPF_MAP_GET_NEXT_KEY, BPF_MAP_LOOKUP_BATCH};
+use crate::bpf_maps::Ebpf;
+use crate::bpf_maps::map_key;
 use crate::capacity::CallerBudget;
 use crate::discovery::identity::PinnedObjectId;
 use anyhow::{Context as _, Result, bail};
-use aya::Ebpf;
 use aya::maps::{Array, Map, MapType, PerCpuArray};
 use p11scope_ebpf_common::inventory_callers::{CallerObjectKey, CallerObjectUse, EndpointObject};
 use p11scope_ebpf_common::{IMAGE_IDENTITY_TICKET_LIMIT, ImageIdentityControl};
@@ -133,20 +133,13 @@ pub(super) fn prepare_caller_inventory_with<T>(
 }
 
 pub(super) fn validate_runtime_caller_maps(ebpf: &Ebpf, budget: CallerBudget) -> Result<()> {
-    let actual = ebpf
-        .maps()
-        .map(|(name, map)| {
-            let (kind, data) = inventory_map_data(name, map)?;
-            Ok((name.to_string(), (kind, read_map_metadata(name, data)?)))
-        })
-        .collect::<Result<BTreeMap<_, _>>>()?;
-    validate_caller_maps(&actual, budget)
+    validate_caller_maps(&runtime_inventory_maps(ebpf)?, budget)
 }
 
 impl CallerEndpointIo for Ebpf {
     fn read_endpoint(&mut self, endpoint: u32) -> Result<EndpointObject> {
         let map: Array<_, EndpointObject> = Array::try_from(
-            self.map("ENDPOINT_OBJECT")
+            self.map(map_key!("ENDPOINT_OBJECT"))
                 .ok_or_else(|| anyhow::anyhow!("ENDPOINT_OBJECT map missing"))?,
         )?;
         Ok(map.get(&endpoint, 0)?)
@@ -154,7 +147,7 @@ impl CallerEndpointIo for Ebpf {
 
     fn write_endpoint(&mut self, endpoint: u32, value: EndpointObject) -> Result<()> {
         let mut map: Array<_, EndpointObject> = Array::try_from(
-            self.map_mut("ENDPOINT_OBJECT")
+            self.map_mut(map_key!("ENDPOINT_OBJECT"))
                 .ok_or_else(|| anyhow::anyhow!("ENDPOINT_OBJECT map missing"))?,
         )?;
         Ok(map.set(endpoint, value, 0)?)
@@ -242,7 +235,7 @@ pub(super) fn read_caller_health_with<I: CallerHealthIo>(
 impl CallerHealthIo for &Ebpf {
     fn evidence_cell(&mut self, index: u32) -> Result<u64> {
         let map: PerCpuArray<_, u64> = PerCpuArray::try_from(
-            self.map("CALLER_EVIDENCE")
+            self.map(map_key!("CALLER_EVIDENCE"))
                 .ok_or_else(|| anyhow::anyhow!("CALLER_EVIDENCE map missing"))?,
         )?;
         map.get(&index, 0)?.iter().try_fold(0u64, |sum, value| {
@@ -347,7 +340,7 @@ impl BatchToken {
 
 impl CallerUseIo for &Ebpf {
     fn next_key(&mut self, after: Option<&CallerObjectKey>) -> Result<Option<CallerObjectKey>> {
-        let data = match self.map("CALLER_USE").context("CALLER_USE map")? {
+        let data = match self.map(map_key!("CALLER_USE")).context("CALLER_USE map")? {
             Map::HashMap(data) => data,
             _ => bail!("CALLER_USE is not the exact hash map"),
         };
@@ -371,7 +364,9 @@ impl CallerUseIo for &Ebpf {
 
     fn lookup(&mut self, key: &CallerObjectKey) -> Result<Option<CallerObjectUse>> {
         let map: aya::maps::HashMap<_, CallerObjectKey, CallerObjectUse> =
-            aya::maps::HashMap::try_from(self.map("CALLER_USE").context("CALLER_USE map")?)?;
+            aya::maps::HashMap::try_from(
+                self.map(map_key!("CALLER_USE")).context("CALLER_USE map")?,
+            )?;
         match map.get(key, 0) {
             Ok(value) => Ok(Some(value)),
             Err(aya::maps::MapError::KeyNotFound) => Ok(None),
@@ -380,7 +375,7 @@ impl CallerUseIo for &Ebpf {
     }
 
     fn lookup_batch(&mut self, after: Option<&BatchToken>, max: usize) -> Result<CallerBatchStep> {
-        let data = match self.map("CALLER_USE").context("CALLER_USE map")? {
+        let data = match self.map(map_key!("CALLER_USE")).context("CALLER_USE map")? {
             Map::HashMap(data) => data,
             _ => bail!("CALLER_USE is not the exact hash map"),
         };

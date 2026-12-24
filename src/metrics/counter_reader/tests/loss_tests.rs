@@ -191,7 +191,12 @@ fn counter_native_health_loss_matrix_keeps_rows_through_acquire() {
                 set_evidence(&mut maps, cell, 1);
             }
             let pool = test_pool();
-            let source = NativeSource::new(|name| maps.get(name), CounterMode::Counts, 0).unwrap();
+            let source = NativeSource::new(
+                |name| maps.get(name).map(ReadMap::from),
+                CounterMode::Counts,
+                0,
+            )
+            .unwrap();
             let read = acquire(
                 &source,
                 NonZeroU64::new(7).unwrap(),
@@ -822,13 +827,14 @@ impl NativeGrowthRun {
                     });
         assert!(self.session.producers_detached() && self.session.stop_gate().quiescent());
         let starts: aya::maps::HashMap<_, StartKey, CallStart> =
-            aya::maps::HashMap::try_from(self.session.ebpf.map("START").unwrap()).unwrap();
+            aya::maps::HashMap::try_from(self.session.ebpf.map_for_test("START").unwrap()).unwrap();
         assert!(starts.keys().next().is_none());
-        let owner =
-            Array::<_, ThreadOwnerControl>::try_from(self.session.ebpf.map("OWNER_CTL").unwrap())
-                .unwrap()
-                .get(&0, 0)
-                .unwrap();
+        let owner = Array::<_, ThreadOwnerControl>::try_from(
+            self.session.ebpf.map_for_test("OWNER_CTL").unwrap(),
+        )
+        .unwrap()
+        .get(&0, 0)
+        .unwrap();
         assert_eq!(
             (owner.outstanding, owner.poison, owner.abandoned_start),
             (0, 0, 0)

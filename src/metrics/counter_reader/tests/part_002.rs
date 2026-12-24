@@ -739,7 +739,7 @@ fn counter_reader_native_maps_match_all_modes() {
         let mut maps = native_maps(mode);
         write_native(&mut maps, mode, false);
         let mut collector = CounterCollector::new(LIMITS, pool.reserver());
-        let source = NativeSource::new(|name| maps.get(name), mode, 0).unwrap();
+        let source = NativeSource::new(|name| maps.get(name).map(ReadMap::from), mode, 0).unwrap();
         assert_eq!(
             collector.observe(acquire(
                 &source,
@@ -751,7 +751,7 @@ fn counter_reader_native_maps_match_all_modes() {
             CounterObservation::Initial
         );
         write_native(&mut maps, mode, true);
-        let source = NativeSource::new(|name| maps.get(name), mode, 0).unwrap();
+        let source = NativeSource::new(|name| maps.get(name).map(ReadMap::from), mode, 0).unwrap();
         match collector.observe(acquire(
             &source,
             NonZeroU64::new(7).unwrap(),

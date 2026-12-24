@@ -25,9 +25,9 @@ use super::{
     DEFAULT_PROGRAMS, EmbeddedFlavor, ExactMapMetadata, map_metadata, validate_policy_map,
 };
 use crate::attach::bpf_sys::BPF_F_RDONLY_PROG;
+use crate::bpf_maps::Ebpf;
 use crate::semantics_objects::journal::{EndpointClass, endpoint_class};
 use anyhow::{Context as _, Result, anyhow, bail};
-use aya::Ebpf;
 use aya::maps::MapType;
 use p11scope_ebpf_common::MAX_DESCRIPTORS;
 use std::collections::BTreeSet;
@@ -388,8 +388,12 @@ pub(crate) fn prepare_journal_marker_control(ebpf: &Ebpf) -> Result<()> {
     let Some(map) = map else {
         return journal_marker_control_verdict(false, None);
     };
-    let data = super::policy_map_data(NAME, map)?;
-    super::validate_map_metadata(NAME, data, super::map_metadata(MapType::Array, 4, 16, 1, 0))?;
+    let shape = super::policy_shape(NAME, map)?;
+    super::validate_shape(
+        NAME,
+        shape,
+        super::map_metadata(MapType::Array, 4, 16, 1, 0),
+    )?;
     let control: aya::maps::Array<
         &aya::maps::MapData,
         p11scope_ebpf_common::JournalAdmissionControl,

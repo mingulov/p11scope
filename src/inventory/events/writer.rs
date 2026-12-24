@@ -441,6 +441,7 @@ impl EventWriter {
         let Some(directory) = &self.directory else {
             return Err("internal error: rotation without a held directory".into());
         };
+        check_live_name(directory, &self.path, identity)?;
         rename_live_to_rotated(directory, &self.path, &rotated_name)?;
         self.retained.push_back(RetainedFile {
             seq,

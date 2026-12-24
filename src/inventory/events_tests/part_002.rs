@@ -234,6 +234,29 @@ fn event_log_bare_name_continues_the_sequence_of_an_earlier_run() {
     assert!(rotated.contains("\"kind\":\"first\""), "{rotated}");
 }
 
+/// Rotation renames what is at the live name. Another file there (an editor
+/// saves by replacing it) is not this run's: it is not renamed, and the
+/// stream ends saying so instead of naming it as the file with our lines.
+#[test]
+fn event_log_rotation_does_not_rename_a_replaced_live_file() {
+    let dir = private_tempdir();
+    let path = dir.path().join("events.jsonl");
+    let mut writer = EventWriter::create(&path, 1, 5).unwrap();
+    writer.append("first", serde_json::json!({}), 1).unwrap();
+    let other = dir.path().join("other");
+    std::fs::write(&other, b"someone else's").unwrap();
+    std::fs::rename(&other, &path).unwrap();
+    let error = writer
+        .append("second", serde_json::json!({}), 2)
+        .unwrap_err();
+    assert!(error.contains("holds another file"), "{error}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"someone else's");
+    assert!(
+        std::fs::symlink_metadata(dir.path().join("events.jsonl.1")).is_err(),
+        "nothing was renamed"
+    );
+}
+
 /// The stream stays in the directory it was opened in: a path that names
 /// another one by the next rotation touches nothing there.
 #[test]

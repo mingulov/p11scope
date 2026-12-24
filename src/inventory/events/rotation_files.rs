@@ -119,6 +119,31 @@ fn target_kind(mode: u32) -> Option<&'static str> {
     }
 }
 
+/// Rotation renames whatever is at the live name, and the marker then says it
+/// holds this run's lines. Another file there (an editor saves by replacing
+/// the file) is not ours to rename; `written` is the file the run writes.
+pub(super) fn check_live_name(
+    directory: &File,
+    live: &Path,
+    written: (u64, u64),
+) -> Result<(), String> {
+    match crate::output::entry_at(directory, live) {
+        Ok(Some(found)) if found.identity != written && keeps_inode_numbers(directory) => {
+            Err(format!(
+                "rotating event stream {} failed: the name holds another file than the one \
+                 this run writes; it was left as it is",
+                live.display()
+            ))
+        }
+        // A missing name fails the rename itself.
+        Ok(_) => Ok(()),
+        Err(error) => Err(format!(
+            "checking event stream {} before rotation failed: {error}",
+            live.display()
+        )),
+    }
+}
+
 /// Rename the live file to its rotated name without following or
 /// clobbering a planted entry, inside the directory the live file was
 /// opened in. The sequence is fresh ([`next_rotation_seq`] skips prior

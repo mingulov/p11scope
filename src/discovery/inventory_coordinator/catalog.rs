@@ -622,7 +622,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         module,
                         complete,
                         now_ns,
-                        catalog.collection_start_ns,
+                        // An unmeasured start may be older than any call.
+                        catalog.collection_start_ns.unwrap_or(0),
                     );
                     if !complete {
                         self.semantic_tail.physically_uncertain(caller);

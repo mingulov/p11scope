@@ -243,6 +243,7 @@ pub(crate) struct VerifiedAdditions {
     identity: ReceiptIdentity,
     modules: Vec<ScannedModule>,
     pins: PinnedObjects,
+    scan_started_ns: u64,
 }
 
 pub(crate) struct VerifiedAbsence(VerifiedAdditions);
@@ -266,6 +267,7 @@ pub(crate) enum ScanReceipt {
 pub(crate) struct PreparedReconciliation {
     identity: ReceiptIdentity,
     complete: bool,
+    scan_started_ns: u64,
     candidate: LiveCandidate,
 }
 
@@ -606,6 +608,9 @@ pub(crate) struct InventoryOwnerEpochs {
 pub(crate) struct InventoryCommit {
     pub owner: ProcessViewId,
     pub complete: bool,
+    /// The clock read before the committed scan looked at the process: it
+    /// says nothing about what the process mapped later.
+    pub scan_started_ns: u64,
     pub serviced_epoch: u64,
     /// A refresh was requested after the committed receipt was prepared:
     /// the owner stays dirty and the coordinator must scan again.

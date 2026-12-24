@@ -398,9 +398,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 .module(edge.0)
                 .is_some_and(|module| committed.contains(&module.key));
             if !shown {
-                // Native commits carry no collection start (native scope,
-                // not --system), so their absences are taken at their word.
-                self.note_absent_mapping(caller, edge.0, commit.complete, now_ns, None);
+                self.note_absent_mapping(
+                    caller,
+                    edge.0,
+                    commit.complete,
+                    now_ns,
+                    commit.scan_started_ns,
+                );
                 if !commit.complete {
                     self.semantic_tail.physically_uncertain(caller);
                 }

@@ -45,6 +45,8 @@ impl Engine {
         // partial, and the next pass rescans — never a silent over-cap
         // adoption.
         let cancel = self.inputs.cancel_flag().map(|flag| &**flag);
+        let scan_started_ns = crate::attach::monotonic_ns()
+            .ok_or_else(|| anyhow!("monotonic clock read failed before the inventory scan"))?;
         let result = scan_and_pin_with(
             view,
             self.inputs.module_hints(),
@@ -90,6 +92,7 @@ impl Engine {
                     identity,
                     modules,
                     pins,
+                    scan_started_ns,
                 };
                 Ok(if complete && pinning_complete {
                     ScanReceipt::Complete(VerifiedAbsence(additions))
@@ -218,6 +221,7 @@ impl Engine {
         Ok(PreparedReconciliation {
             identity: facts.identity,
             complete,
+            scan_started_ns: facts.scan_started_ns,
             candidate,
         })
     }
@@ -348,6 +352,7 @@ impl Engine {
         let PreparedReconciliation {
             identity,
             complete,
+            scan_started_ns,
             mut candidate,
         } = prepared;
         self.publish.fold_skips_into(&mut candidate.plan);
@@ -397,6 +402,7 @@ impl Engine {
         Ok(InventoryCommit {
             owner: identity.owner,
             complete,
+            scan_started_ns,
             serviced_epoch: owner.serviced_epoch,
             refresh_pending,
             changed,

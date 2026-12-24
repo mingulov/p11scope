@@ -16,19 +16,18 @@ impl Admission {
     }
 
     /// Whether evidence whose collection started at `started_ns` may say
-    /// that the caller does not map a module. `None` is an unmeasured
-    /// start: such evidence is taken at its word, as before.
+    /// that the caller does not map a module.
     pub(super) fn absent(
         &self,
         caller: CallerId,
         module: ModuleId,
         complete: bool,
-        started_ns: Option<u64>,
+        started_ns: u64,
     ) -> Option<ProvenAbsent> {
-        let older = match (started_ns, self.first_calls.get(&caller)) {
-            (Some(started), Some(first)) => started < *first,
-            _ => false,
-        };
+        let older = self
+            .first_calls
+            .get(&caller)
+            .is_some_and(|first| started_ns < *first);
         (!older).then_some(ProvenAbsent {
             caller,
             module,
@@ -91,7 +90,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         module: ModuleId,
         complete: bool,
         now_ns: u64,
-        started_ns: Option<u64>,
+        started_ns: u64,
     ) -> bool {
         let Some(absent) = self.admission.absent(caller, module, complete, started_ns) else {
             return false;

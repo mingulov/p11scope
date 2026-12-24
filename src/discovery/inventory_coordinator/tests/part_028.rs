@@ -197,9 +197,14 @@ fn automatic_exec_invalidates_old_inventory_leases() {
         ImageCheck::Exact,
         "generic hints grant nothing exact and change nothing proven"
     );
+    let before_scan = crate::attach::monotonic_ns().unwrap();
     let commit2 = coordinator
         .scan_owner(owner2, &mut ExactImage(image2), u64::MAX, now + 100)
         .unwrap();
+    assert!(
+        (before_scan..crate::attach::monotonic_ns().unwrap()).contains(&commit2.scan_started_ns),
+        "the commit carries when its scan started"
+    );
     assert!(commit2.complete, "the successor scan commits");
     assert!(
         coordinator.engine.inputs.manifests.is_empty(),

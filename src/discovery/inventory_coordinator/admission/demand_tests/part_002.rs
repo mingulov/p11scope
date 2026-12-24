@@ -476,6 +476,67 @@ fn demand_t5_catalog_stamp_shields_older_absence() {
     assert_eq!(edge.mapping, MappingState::Ended);
 }
 
+/// The native twin: a complete owner scan that started before the caller's
+/// first call may have looked before the library was loaded, so its silence
+/// leaves the mapping alone. The same scan started later ends it.
+#[test]
+fn a_native_scan_older_than_the_first_call_ends_no_mapping() {
+    let mut coordinator = coordinator_for_demand();
+    let provider = self_mapped_shared_object();
+    let (lane, object) = lane_over_file(&provider, "demand-native-older");
+    let pid = std::process::id();
+    let first_call = crate::attach::monotonic_ns().expect("a test clock reads");
+    let caller = preedge_caller_for_demand(&mut coordinator, &lane, pid, object, first_call);
+    let raw = RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(
+        pid, 11, 1, SLOT, first_call,
+    )]);
+    let admission = coordinator.admit_demand_sources(
+        &lane,
+        &raw,
+        NOW,
+        &mut detected_now(),
+        &mut allowance(4),
+    );
+    assert_eq!(admission.attempted.len(), 1);
+    let module = coordinator
+        .registry()
+        .edges_of(caller)
+        .next()
+        .expect("the pre-edge lands")
+        .module;
+    // An owner without committed modules: the scan did not see the library.
+    let owner = crate::process::ProcessViewId(9);
+    for (scan_started_ns, mapping, interruptions) in [
+        (first_call - 1, MappingState::Mapped, 0),
+        (first_call + 1, MappingState::Ended, 1),
+    ] {
+        let commit = InventoryCommit {
+            owner,
+            complete: true,
+            scan_started_ns,
+            serviced_epoch: 0,
+            refresh_pending: false,
+            changed: false,
+        };
+        coordinator.project_native_commit(
+            caller,
+            owner,
+            &commit,
+            &BTreeMap::new(),
+            first_call + 10,
+        );
+        coordinator.registry_mut().publish();
+        let edge = coordinator
+            .registry()
+            .edge(caller, module)
+            .expect("the edge row stays");
+        assert_eq!(
+            (edge.mapping, edge.mapping_interruptions),
+            (mapping, interruptions)
+        );
+    }
+}
+
 /// A process left unread because its maps had not changed loads a provider
 /// and calls it while the pass still collects: the call's edge is newer than
 /// the comparison and stays. An older edge is not shielded.

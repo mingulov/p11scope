@@ -4,11 +4,14 @@
 
 use super::*;
 
+use crate::discovery::caller_registry::ExeIdentity;
+
 /// Current registration authority is separate from historical Joined calls.
 /// Only the synchronous accepted scan path may mint this move-only receipt.
 pub(crate) struct CurrentPartitionReceipt {
     pub(super) domain: NativeDomainId,
     pub(super) image: ImageIdentity,
+    pub(super) program: Option<ExeIdentity>,
     pub(super) pin: Arc<PidPin>,
     pub(super) endpoint: Endpoint,
     pub(super) attachment_slot: u32,
@@ -47,6 +50,7 @@ impl CurrentPartitionReceipt {
         Self {
             domain,
             image,
+            program: crate::discovery::caller_registry::read_exe_image(pin.pid()),
             pin,
             endpoint,
             attachment_slot,
@@ -64,6 +68,10 @@ impl CurrentPartitionReceipt {
     }
     pub(crate) fn image(&self) -> ImageIdentity {
         self.image
+    }
+    /// The program file of this image, as its scan read it.
+    pub(crate) fn program(&self) -> Option<&ExeIdentity> {
+        self.program.as_ref()
     }
     pub(crate) fn endpoint(&self) -> Endpoint {
         self.endpoint

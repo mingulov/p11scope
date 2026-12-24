@@ -541,6 +541,9 @@ impl<F: Fn() -> u64> ScanSource for LiveImageScan<'_, F> {
             || {},
         )
     }
+    fn program(&mut self) -> Option<crate::discovery::caller_registry::ExeIdentity> {
+        crate::discovery::caller_registry::read_exe_image(self.pin.pid())
+    }
 
     fn fence(&self, original: u64) -> bool {
         (self.current_fence)() == original

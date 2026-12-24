@@ -161,7 +161,7 @@ impl SemanticCapture {
         {
             return false;
         }
-        let pin = binding.pin.clone();
+        let (pin, program) = (binding.pin.clone(), binding.program.clone());
         let Some(watched) = io
             .retained_attachment(slot)
             .ok()
@@ -185,6 +185,7 @@ impl SemanticCapture {
         report.current.push(CurrentPartitionReceipt {
             domain: self.router.domain(),
             image,
+            program,
             pin,
             endpoint,
             attachment_slot: slot,

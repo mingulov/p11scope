@@ -411,6 +411,11 @@ impl HeldIo {
                 true,
             ));
         }
+        let process = self
+            .targets
+            .iter()
+            .find(|(_, (_, current))| current.task_cookie == image.task_cookie);
+        let program = process.and_then(|(pid, _)| crate::discovery::caller_registry::read_exe_image(*pid));
         acquire_test_scan(
             self.script.domain,
             image,
@@ -425,6 +430,7 @@ impl HeldIo {
             ranges,
             fence,
         )
+        .map(|proof| proof.with_program(program))
     }
 }
 

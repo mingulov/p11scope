@@ -52,6 +52,10 @@ versioned separately and are opaque, exact dispatch keys.
 - As soon as any other provider had a call, all calls of p11-kit-like
   providers left the total: with a local token and a remote one through
   p11-kit it showed about half of the calls. No provider leaves the total now.
+- Calls of a process that changed its program shortly after it was found could
+  be counted under the program it ran before. The first proof of a process now
+  reads its program together with its calls' identity, and counts nothing under
+  a name that differs.
 - In NSS FIPS mode each application call counts once: a provider table
   entry that calls another probed entry of the same provider object
   (the FC_* wrapper calling its C_* implementation) no longer counts

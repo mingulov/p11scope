@@ -45,6 +45,7 @@ impl SemanticCapture {
             self.probe.note_refusal(job.key(), ImageQueryRefusal::Fence);
             return;
         }
+        let program = proof.program().cloned();
         if io.endpoint(job.slot) != Some(job.endpoint) {
             report.scan_refusals.push(ImageQueryRefusal::Custody);
             #[cfg(test)]
@@ -177,6 +178,7 @@ impl SemanticCapture {
                 TaskBinding {
                     domain: self.router.domain(),
                     image: job.image,
+                    program: program.clone(),
                     pin: job.pin.clone(),
                     current: true,
                 },
@@ -235,6 +237,7 @@ impl SemanticCapture {
                 report.current.push(CurrentPartitionReceipt {
                     domain: self.router.domain(),
                     image: job.image,
+                    program: program.clone(),
                     pin: job.pin.clone(),
                     endpoint: job.endpoint,
                     attachment_slot: job.slot,

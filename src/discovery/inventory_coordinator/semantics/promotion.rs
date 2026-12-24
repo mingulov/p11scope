@@ -448,6 +448,16 @@ fn consume_in_storage<Source: ProcessSource>(
                 return Err(Refusal::ImageUnproven(UnboundReason::ExecAmbiguous));
             }
         } else {
+            // The caller was named earlier, and its process may have changed the
+            // program since then. The scan read the program of this very image.
+            if receipt.program().is_none()
+                || receipt.program()
+                    != adapter
+                        .record(caller)
+                        .and_then(|record| record.exe.as_ref())
+            {
+                return Err(Refusal::ImageUnproven(UnboundReason::ExecAmbiguous));
+            }
             if storage.history_count() >= storage.binding_limit() {
                 return Err(Refusal::Capacity);
             }

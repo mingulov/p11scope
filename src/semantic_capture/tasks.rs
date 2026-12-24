@@ -11,6 +11,8 @@ use crate::semantics_objects::journal::joint_driver::{RawQuantumIdentity, RingPa
 pub(super) struct TaskBinding {
     pub(super) domain: NativeDomainId,
     pub(super) image: ImageIdentity,
+    /// The program file of this image, as its scan read it.
+    pub(super) program: Option<crate::discovery::caller_registry::ExeIdentity>,
     pub(super) pin: Arc<PidPin>,
     pub(super) current: bool,
 }

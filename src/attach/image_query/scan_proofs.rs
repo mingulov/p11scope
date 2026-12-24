@@ -4,6 +4,8 @@
 
 use super::*;
 
+use crate::discovery::caller_registry::ExeIdentity;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ImageQueryRefusal {
     Policy,
@@ -123,6 +125,7 @@ pub(crate) fn receipt_window<E>(
 pub(crate) struct ImageScanProof {
     pub(super) domain: NativeDomainId,
     pub(super) image: ImageIdentity,
+    pub(super) program: Option<ExeIdentity>,
     pub(super) file_slot: u32,
     pub(super) epochs: CompleteEpochs,
     pub(super) ranges: Vec<MapRange>,
@@ -141,6 +144,16 @@ impl ImageScanProof {
     }
     pub(crate) fn epochs(&self) -> CompleteEpochs {
         self.epochs
+    }
+    /// The program file of exactly this image: read between two queries that
+    /// gave the same program-change number. `None` where it was unreadable.
+    pub(crate) fn program(&self) -> Option<&ExeIdentity> {
+        self.program.as_ref()
+    }
+    #[cfg(test)]
+    pub(crate) fn with_program(mut self, program: Option<ExeIdentity>) -> Self {
+        self.program = program;
+        self
     }
     pub(crate) fn ranges(&self) -> &[MapRange] {
         &self.ranges
@@ -205,6 +218,10 @@ pub(super) trait ScanSource {
     fn query(&mut self) -> Result<(ImageIdentity, bool), ImageQueryRefusal>;
     fn epochs(&mut self) -> Result<CompleteEpochs, ImageQueryRefusal>;
     fn ranges(&mut self) -> Result<Vec<MapRange>, ImageQueryRefusal>;
+    /// The program file the process runs, `None` where it is not known.
+    fn program(&mut self) -> Option<ExeIdentity> {
+        None
+    }
     fn fence(&self, original: u64) -> bool;
 }
 
@@ -241,6 +258,7 @@ pub(super) fn scan_with(
         }
         let epochs = source.epochs()?;
         let mut ranges = source.ranges()?;
+        let program = source.program();
         let after_epochs = source.epochs()?;
         let (after_image, after_query_raised) = source.query()?;
         // A closing audit that raised the fault era (new hook misses)
@@ -279,6 +297,7 @@ pub(super) fn scan_with(
         return Ok(ImageScanProof {
             domain,
             image,
+            program,
             file_slot,
             epochs,
             ranges,

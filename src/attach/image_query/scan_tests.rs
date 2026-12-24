@@ -4,6 +4,7 @@
 //! Positive image-scan bracket tests: scripted seals, batch
 //! parsing, maps confirmation and the iterator reader.
 use super::*;
+use crate::discovery::caller_registry::ExeIdentity;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
@@ -168,6 +169,7 @@ fn image_query_rejects_foreign_cookie_duplicate_and_stale_generation() {
 }
 pub(super) struct Script {
     pub(super) images: VecDeque<ImageIdentity>,
+    pub(super) programs: VecDeque<ExeIdentity>,
     pub(super) query_raised: VecDeque<bool>,
     pub(super) epoch: CompleteEpochs,
     pub(super) deadline: Instant,
@@ -215,6 +217,9 @@ impl ScanSource for Script {
             vec![MapRange::new(0x1000, 0x2000, 0, true)]
         })
     }
+    fn program(&mut self) -> Option<ExeIdentity> {
+        self.programs.pop_front()
+    }
     fn fence(&self, original: u64) -> bool {
         original == self.fence
     }
@@ -238,6 +243,7 @@ pub(super) fn script(exec_after: u64) -> Script {
                 exec_id: exec_after,
             },
         ]),
+        programs: VecDeque::new(),
         epoch: CompleteEpochs {
             local: 0,
             global: 0,
@@ -255,6 +261,42 @@ pub(super) fn script(exec_after: u64) -> Script {
         audit_reader: None,
         query_raised: VecDeque::new(),
     }
+}
+/// The program a proof carries is the one of its image, also when the process
+/// changes it once or twice while the scan reads, or ends.
+#[test]
+fn a_proof_carries_the_program_of_its_own_image() {
+    let program = |ino| ExeIdentity {
+        dev: 1,
+        ino,
+        mtime_secs: 0,
+        mtime_nanos: 0,
+        path: None,
+    };
+    let (a, b) = (program(1), program(2));
+    let scan = |numbers: &[u64], programs: &[&ExeIdentity]| {
+        let mut source = script(0);
+        source.images = numbers
+            .iter()
+            .map(|&exec_id| ImageIdentity {
+                task_cookie: 7,
+                exec_id,
+            })
+            .collect();
+        source.programs = programs.iter().map(|&program| program.clone()).collect();
+        let proof = scan_with(&mut source, domain(), 0, 4).ok()?;
+        Some((proof.image().exec_id, proof.program().cloned()))
+    };
+    // A to B before the program is read, and after it.
+    assert_eq!(scan(&[1, 2, 2, 2], &[&b, &b]), Some((2, Some(b.clone()))));
+    assert_eq!(scan(&[1, 2, 2, 2], &[&a, &b]), Some((2, Some(b.clone()))));
+    // A to B and back to A: the B read in between belongs to neither number.
+    assert_eq!(scan(&[1, 3, 3, 3], &[&b, &a]), Some((3, Some(a.clone()))));
+    // The number moves in every attempt.
+    assert_eq!(scan(&[1, 2, 3, 4, 5, 6], &[&a, &b, &a]), None);
+    // B ends: no second number, or no program.
+    assert_eq!(scan(&[2], &[&b]), None);
+    assert_eq!(scan(&[2, 2], &[]), Some((2, None)));
 }
 #[test]
 fn same_cookie_reexec_during_scan_refuses() {

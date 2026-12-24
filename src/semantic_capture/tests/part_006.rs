@@ -548,6 +548,7 @@ fn seed_tables_past_stride(harness: &mut JointBirthHarness, entries: u64) {
                     task_cookie: 1_000 + index,
                     exec_id: 0,
                 },
+                program: None,
                 pin: Arc::new(PidPin::open(std::process::id()).unwrap()),
                 current: false,
             },

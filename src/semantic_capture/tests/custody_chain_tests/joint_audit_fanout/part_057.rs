@@ -156,12 +156,13 @@ fn joint_machine_receipt_model_sizes_and_collect_growth() {
     // +16 (function starts): the entry carries the proven function-entry
     // offsets (`Entry.function_starts`, an `Arc<[u64]>` fat pointer), the
     // strict bind's target-safety witness for uncorroborated entries.
+    // +56: the program file that the scan read with this image.
     // Re-audited: the worst-case 1,024-partition transaction below
     // still binds within the 160 MiB pool at this size, so the
     // reservation holds.
     assert_eq!(
         size_of::<crate::semantic_capture::CurrentPartitionReceipt>(),
-        576
+        632
     );
     assert_eq!(size_of::<crate::semantic_capture::TickOutcome>(), 784);
     assert_eq!(size_of::<crate::inventory_semantics::LaneNegative>(), 16);

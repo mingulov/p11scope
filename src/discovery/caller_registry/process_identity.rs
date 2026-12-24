@@ -217,6 +217,13 @@ pub(crate) fn read_exe_identity(pid: u32) -> Option<ExeIdentity> {
     exe_identity_from_followed_metadata(&metadata, link)
 }
 
+/// [`read_exe_identity`] without the link text, which is no part of the
+/// identity.
+pub(crate) fn read_exe_image(pid: u32) -> Option<ExeIdentity> {
+    let metadata = std::fs::metadata(format!("/proc/{pid}/exe")).ok()?;
+    exe_identity_from_followed_metadata(&metadata, None)
+}
+
 /// Build the exe identity from already-followed `/proc/<pid>/exe`
 /// metadata: `None` unless the metadata is a regular file. A magic
 /// link that refused the follow must never become an exe identity —

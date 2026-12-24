@@ -108,6 +108,7 @@ fn bind(harness: &mut JointBirthHarness, task_cookie: u64, pin: Arc<PidPin>) {
             task_cookie,
             exec_id: 0,
         },
+        program: None,
         pin,
         current: true,
     };

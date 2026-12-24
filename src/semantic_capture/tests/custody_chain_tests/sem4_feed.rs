@@ -677,3 +677,80 @@ fn repeated_exec_transitions_drop_historical_markers() {
         "no stranded markers"
     );
 }
+
+/// The process changes its program after its caller was found and before the
+/// first scan binds it. No call of another program goes to the old name, also
+/// where both files have one name. A process that is back at its first program,
+/// or that never left it, keeps its calls.
+#[test]
+fn the_first_binding_needs_the_program_the_caller_is_named_after() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = |folder: &str| {
+        let path = dir.path().join(folder).join("app");
+        std::fs::create_dir(path.parent().unwrap()).unwrap();
+        std::fs::copy("/bin/sh", &path).unwrap();
+        path.display().to_string()
+    };
+    let (a, b) = (program("a"), program("b"));
+    let wait = "read go";
+    for (course, last, counted) in [
+        (wait.to_string(), Some(&a), Some(1)),
+        (format!("{wait}; exec {b} -c '{wait}'"), Some(&b), None),
+        (
+            format!("{wait}; exec {b} -c 'exec {a} -c \"{wait}\"'"),
+            Some(&a),
+            Some(1),
+        ),
+        (format!("{wait}; exec {b} -c 'exit'"), None, None),
+    ] {
+        let mut scene = workload_scene();
+        std::thread::sleep(Duration::from_millis(100));
+        let mut child = std::process::Command::new(&a)
+            .args(["-c", &course])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let settle = |wanted: Option<&String>, commands: usize| {
+            let state = || {
+                let exe = std::fs::read_link(format!("/proc/{pid}/exe")).ok();
+                let line = std::fs::read_to_string(format!("/proc/{pid}/cmdline"));
+                (exe, line.unwrap_or_default().matches(wait).count())
+            };
+            let wanted = (wanted.map(std::path::PathBuf::from), commands);
+            for _ in 0..2_000 {
+                if state() == wanted {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("{course}: {:?} instead of {wanted:?}", state());
+        };
+        settle(Some(&a), course.matches(wait).count());
+        let caller = admit_mapped(&mut scene, pid);
+        if course != wait {
+            std::io::Write::write_all(child.stdin.as_mut().unwrap(), b"go\n").unwrap();
+            settle(last, usize::from(last.is_some()));
+        }
+
+        let coordinator = &mut scene.scene.coordinator;
+        let pin = coordinator.adapter().shared_semantic_custody(caller);
+        let now = ImageIdentity {
+            task_cookie: 7,
+            exec_id: 2,
+        };
+        let target = (pin.unwrap(), now);
+        scene.h0.0.borrow_mut().io.targets.insert(pid, target);
+        crate::inventory_semantics::bind_semantic_callers_inner(coordinator, &mut scene.lane, None);
+        let bound = coordinator.semantic_bindings().get(caller).is_some();
+        enqueue_live_like(&mut scene, pid, "C_SignInit", 0x251);
+        let batch = scene.tick();
+        scene.publish(batch);
+        settle_aggregates(&mut scene);
+        let _ = child.kill();
+        child.wait().unwrap();
+        assert_eq!(bound, counted.is_some(), "{course}");
+        let rows = semantic_row_summary(&scene).and_then(|row| row.0);
+        assert_eq!(rows, counted, "{course}");
+    }
+}

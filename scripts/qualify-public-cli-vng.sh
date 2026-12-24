@@ -179,7 +179,7 @@ cp -r /tmp/qual/minimal-cells $OUT/minimal-cells
 # counted but not tied to the program, and this cell is about nested calls.
 { mount -t tmpfs -o mode=755 tmpfs /boot && cp $OUT/kernel-config "/boot/config-\$(uname -r)" &&
 mkdir /tmp/nest && mount -t tmpfs -o mode=755 tmpfs /tmp/nest &&
-TMPDIR=/tmp/nest LOCK=/tmp/nest.lock flock /tmp/nest.lock $REPO/scripts/ci/run-cell-script.sh nest-verify-keysize $BIN /tmp/qual/nest-cells --require nest-keysize-shaped --require nest-keysize-relayed
+TMPDIR=/tmp/nest LOCK=/tmp/nest.lock NESTVK_UNSEEN_DRIVERS=named flock /tmp/nest.lock $REPO/scripts/ci/run-cell-script.sh nest-verify-keysize $BIN /tmp/qual/nest-cells --require nest-keysize-shaped --require nest-keysize-relayed
 } > $OUT/nest.log 2>&1
 echo "nest_exit=\$?" >> $OUT/nest.log
 cp -r /tmp/qual/nest-cells $OUT/nest-cells

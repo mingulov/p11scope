@@ -337,7 +337,11 @@ int main(int argc, char **argv) {
     CHECK(fl->C_Logout(session), "C_Logout");
     CHECK(fl->C_CloseSession(session), "C_CloseSession");
     CHECK(fl->C_Finalize(NULL), "C_Finalize");
-    printf("LEDGER init=1 slots=2 open=1 login=1 find_init=1 find=1 "
+    /* Every call that is not made from inside another provider call. Of
+     * the two C_GetFunctionList calls one is this program's and one is the
+     * fixture provider's own while it loads. */
+    printf("LEDGER get_function_list=2 get_interface=1 "
+           "init=1 slots=2 open=1 login=1 find_init=1 find=1 "
            "find_fini=1 verify_recover_init=%lu verify_recover=%lu "
            "verify_signature_init=%lu verify_signature=%lu "
            "verify_signature_update=%lu verify_signature_final=%lu "

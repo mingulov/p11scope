@@ -113,6 +113,14 @@ case $scenario in
         callers="$(caller c0 true "$fixture"),$seed"
         rows=""
         status=unavailable ;;
+    unseen)
+        # The second driver ended before any scan: one row names it.
+        callers="$(caller c0 true "$fixture"),$seed"
+        rows="$(pair i0 3 "$sized")"
+        gone=$(tail -n 1 "${FAKE_PIDS:?}")
+        gaps=$(printf '{"subject": "caller exited before it could be identified", "pid": %s, "reason": "pid %s exited before demand admission; %s of its calls have no key details"}' "$gone" "$gone" "${FAKE_UNSEEN_CALLS:-35}")
+        unattributed=${FAKE_UNSEEN_CALLS:-35}
+        status=populated ;;
     *) echo "unknown scenario: $scenario" >&2; exit 2 ;;
 esac
 mod=$(printf '%s' "$mod" | sed "s|PROVIDER|$provider|")
@@ -124,13 +132,16 @@ if [ "$scenario" = departed ]; then
     mod=$(printf '{"id": "m0", "paths": ["%s"], "departed_use": {"identities": [{"caller": "c0", "exe": {"path": "%s"}, "lifecycle": "exited"}, {"caller": "c1", "exe": {"path": "%s"}, "lifecycle": "exited"}], "folded_instances": [{"id": "i0", "caller": "c0"}, {"id": "i1", "caller": "c1"}]}}' "$provider" "$fixture" "$fixture")
     instances='{"id": "is", "caller": "cs", "module": "m0"}'
 fi
-if [ "$scenario" = unobserved ]; then
+if [ "$scenario" = unseen ]; then
+    obs=$(printf '{"status": "%s", "key_operations": [%s], "unattributed": [{"count": %s, "reason": "caller_unidentified"}]}' "$status" "$rows" "$unattributed")
+elif [ "$scenario" = unobserved ]; then
     obs='{"status": "unavailable", "reason": "bootstrap_unavailable", "key_operations": []}'
 else
     obs=$(printf '{"status": "%s", "key_operations": [%s]}' "$status" "$rows")
 fi
 cat > "$out" <<EOF
 {"callers": [$callers],
+ "gaps": [${gaps:-}],
  "instances": [$instances],
  "modules": [$mod], "object_observations": $obs}
 EOF
@@ -150,7 +161,9 @@ if [ "$mode" = noledger ]; then
 fi
 FAKE_INIT=3
 [ "$mode" = orphan ] && FAKE_INIT=1
-echo "LEDGER init=1 slots=2 open=1 login=1 find_init=1 find=1 find_fini=1 verify_recover_init=${FAKE_INIT:-3} verify_recover=3 verify_signature_init=6 verify_signature=3 verify_signature_update=3 verify_signature_final=3 logout=1 close=1 fini=1"
+echo "DRIVER pid=$$"
+[ -z "${FAKE_PIDS:-}" ] || echo $$ >> "$FAKE_PIDS"
+echo "LEDGER get_function_list=2 get_interface=1 init=1 slots=2 open=1 login=1 find_init=1 find=1 find_fini=1 verify_recover_init=${FAKE_INIT:-3} verify_recover=3 verify_signature_init=6 verify_signature=3 verify_signature_update=3 verify_signature_final=3 logout=1 close=1 fini=1"
 exit 0
 """
 
@@ -230,6 +243,21 @@ class NestVerifyScriptTests(unittest.TestCase):
         self.assertIn("1 fixture caller(s) for 2 driver launches",
                       rows["nest-keysize-shaped"]["detail"])
         self.assertTrue(rows["nest-keysize-relayed"]["pass"])
+
+    def test_a_lost_driver_is_accepted_only_when_asked_and_by_its_exact_calls(self):
+        pids = str(self.directory / "pids")
+        for extra, passes in (
+                ({}, False),
+                ({"NESTVK_UNSEEN_DRIVERS": "named"}, True),
+                ({"NESTVK_UNSEEN_DRIVERS": "named",
+                  "FAKE_UNSEEN_CALLS": "70"}, False)):
+            with self.subTest(extra=extra):
+                proc, _, rows = self.run_script(
+                    "unseen", {"FAKE_PIDS": pids, **extra})
+                self.assertEqual(rows["nest-keysize-shaped"]["pass"], passes,
+                                 rows["nest-keysize-shaped"]["detail"])
+                self.assertEqual(proc.returncode, 0 if passes else 1,
+                                 proc.stderr[-2000:])
 
     def test_departed_callers_pass(self):
         # Exited drivers fold into modules[].departed_use and are
@@ -831,7 +859,7 @@ class AttributionTests(unittest.TestCase):
         self.assertEqual(printed[2], "1")
 
     def _judge_with_unseen_driver(self, change=lambda doc: None,
-                                  launched="100:32,101:32,102:32"):
+                                  launched="100:35,101:35,102:35"):
         # Three drivers; the third one ended before any scan read it. The
         # shape of the records is the one of a recorded run.
         doc = self._doc()
@@ -867,7 +895,9 @@ class AttributionTests(unittest.TestCase):
             "another pid": gap(pid=103),
             "another reason": gap(reason="pid 102 exited; 35 of its calls have no key details"),
             "too few calls": gap(
-                reason="pid 102 exited before demand admission; 31 of its calls have no key details"),
+                reason="pid 102 exited before demand admission; 34 of its calls have no key details"),
+            "too many calls": gap(
+                reason="pid 102 exited before demand admission; 36 of its calls have no key details"),
             "two rows": lambda doc: doc["gaps"].append(dict(doc["gaps"][0])),
             "a second loss": lambda doc: doc["gaps"].append({
                 "subject": "calls not attributed to a process", "pid": None,
@@ -880,7 +910,7 @@ class AttributionTests(unittest.TestCase):
         for label, change in refused.items():
             with self.subTest(label=label):
                 self.assertEqual(self._judge_with_unseen_driver(change)[0], "0")
-        for launched in ("", "100:32,101:32,103:32", "102:32"):
+        for launched in ("", "100:35,101:35,103:35", "102:35"):
             with self.subTest(launched=launched):
                 self.assertEqual(
                     self._judge_with_unseen_driver(launched=launched)[0], "0")

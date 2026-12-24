@@ -48,7 +48,9 @@
 # (default 3), DRIVER_SETTLE_MS (default 2000: the driver's own
 # post-spawn settle before its first call), N_VERIFY (default 3:
 # scripted calls per driver and shape), DRIVER_POST_MS
-# (default 500), TMPDIR.
+# (default 500), NESTVK_UNSEEN_DRIVERS (default refuse: every driver's calls
+# are attributed; named: a driver that ended before its scan is accepted by
+# the row that names it and its exact number of calls), TMPDIR.
 #
 # Apt prerequisites on an ubuntu-26.04 runner: gcc, python3, sudo,
 # flock (util-linux). No SoftHSM, no pkcs11.h: the fixture is
@@ -79,6 +81,7 @@ N_VERIFY=${N_VERIFY:-3}
 DRIVER_POST_MS=${DRIVER_POST_MS:-500}
 SEAL_LINE="p11scope: semantic lane ready"
 SELFTEST=${NESTVK_SELFTEST_NO_PRIV:-0}
+UNSEEN_DRIVERS=${NESTVK_UNSEEN_DRIVERS:-refuse}
 
 is_positive_int() {
     case $1 in ''|*[!0-9]*) return 1 ;; esac
@@ -156,6 +159,7 @@ fi
 [ "$#" -eq 2 ] || { echo "usage: $0 P11SCOPE OUTDIR" >&2; exit 2; }
 P11SCOPE=$1 OUTDIR=$2
 [ -x "$P11SCOPE" ] || { echo "usage: P11SCOPE is not executable: $P11SCOPE" >&2; exit 2; }
+case $UNSEEN_DRIVERS in refuse|named) ;; *) echo "usage: NESTVK_UNSEEN_DRIVERS is refuse or named" >&2; exit 2 ;; esac
 is_positive_int "$READY_TIMEOUT_S" || { echo "usage: READY_TIMEOUT_S is a positive integer" >&2; exit 2; }
 is_positive_int "$PASS_TIMEOUT_S" || { echo "usage: PASS_TIMEOUT_S is a positive integer" >&2; exit 2; }
 is_positive_int "$OBSERVER_TIMEOUT_S" || { echo "usage: OBSERVER_TIMEOUT_S is a positive integer" >&2; exit 2; }
@@ -426,6 +430,7 @@ fi
 cp "$dir/observer.stderr" "$OUTDIR/observer.stderr" || die "cannot copy observer.stderr"
 cat "$dir"/driver-*.log > "$OUTDIR/drivers.log" || die "cannot copy drivers.log"
 
+[ "$UNSEEN_DRIVERS" = named ] || LAUNCHED=
 judge=$(python3 -I "$CHECKS" --judge "$dir/out.json" "$DRIVER" "$PROVIDER" \
     "$spawned" "$driver_fail" "$OBS_EXIT" "$EXPECTED" "$EXPECTED_SIG" \
     "${LAUNCHED#,}" \

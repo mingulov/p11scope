@@ -34,8 +34,9 @@ inner counted as a second application call) and its signature
 length relays onto its outer's completion (sized once: a missing or
 partial size total would mean the relay was lost). C_VerifyRecover
 is a kindless outer that is not a relay outer, so it stays unsized.
-One loss is accepted, and only by its name: a driver that ended before
-the scan pass that has to read its libraries (excuse_unseen_drivers).
+One loss can be accepted, and only by its name: a driver that ended
+before the scan pass that has to read its libraries
+(excuse_unseen_drivers). The script asks for that in the guests only.
 No privilege, no provider, no observer: pure functions over a
 parsed doc. Suite: tests/python/test_nest_verify_keysize.py.
 """
@@ -84,7 +85,7 @@ def excuse_unseen_drivers(exp, launched):
 
     Nobody can know afterwards which provider such a process used, so its
     calls are reported as one row with its pid and their number. Exactly
-    that row is accepted: once for the driver, with at least every call of
+    that row is accepted: once for the driver, with exactly the calls of
     its LEDGER (`launched`: pid -> calls), and only when nothing else is
     reported for it. The same calls are in the unattributed total and are
     taken off it; what is left there fails the cell. Every other loss row stays and fails the cell. At
@@ -97,7 +98,7 @@ def excuse_unseen_drivers(exp, launched):
             continue
         match = UNSEEN_DRIVER_REASON.fullmatch(str(rows[0][2]))
         if (rows[0][0] == UNSEEN_DRIVER_SUBJECT and match
-                and int(match[1]) == pid and int(match[2]) >= calls):
+                and int(match[1]) == pid and int(match[2]) == calls):
             excused[pid] = int(match[2])
     if not excused or len(excused) >= len(launched):
         return 0

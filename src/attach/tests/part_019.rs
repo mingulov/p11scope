@@ -274,3 +274,44 @@ fn journal_length_link_plan_keeps_conflicting_alias_on_base_singles() {
         vec![(0, PROGRAMS[0], PROGRAMS[1]), (1, PROGRAMS[0], PROGRAMS[1]),]
     );
 }
+
+#[ignore = "privileged: real Detailed Session group rebuild"]
+#[test]
+fn stopped_session_rebuilds_no_group_lp64() -> anyhow::Result<()> {
+    let cell = CollectedSessionCell::build()?;
+    let init = cell.provider_init_offset()?;
+    // Two endpoints, one provider file: one shared Multi group.
+    let (pins, plan) = cell.pin_and_plan(&[init, init + 1])?;
+    let mut session = super::Session::start(
+        &plan,
+        &super::Scope::Pid(cell.child.id()),
+        &pins,
+        super::CapturePolicy::Allowlisted,
+        None,
+        None,
+        None,
+        super::BackendSelection::Multi,
+    )?;
+    let links = session.book.links.len();
+    let covering = |session: &super::Session, slot: u32| {
+        let covers = |link: &&super::RegisteredLink| link.slots().contains(&slot);
+        session.book.links.iter().filter(covers).count()
+    };
+    anyhow::ensure!(covering(&session, 0) == 2 && covering(&session, 1) == 2);
+    session.record_global_detach_failure("a hook without a slot stayed".into());
+    anyhow::ensure!(session.mutation_stopped());
+    let refused = session.detach_slots(&plan.slots[..1]).unwrap_err();
+    anyhow::ensure!(refused.to_string().contains("keep their hooks"), "{refused:#}");
+    anyhow::ensure!(
+        session.book.links.len() == links
+            && covering(&session, 0) == 2
+            && covering(&session, 1) == 2,
+        "no link of the group is gone"
+    );
+    let named = session.detach_failures().last().cloned().unwrap_or_default();
+    anyhow::ensure!(named.contains("slots {0} keep their hooks"), "{named}");
+    // The whole group needs nothing back and still goes.
+    session.detach_slots(&plan.slots)?;
+    anyhow::ensure!(covering(&session, 0) == 0 && covering(&session, 1) == 0);
+    Ok(())
+}

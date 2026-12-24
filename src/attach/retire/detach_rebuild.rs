@@ -101,6 +101,23 @@ impl Session {
         affected: &BTreeSet<u32>,
         excluded: &BTreeSet<u32>,
     ) -> Result<DetachOutcome> {
+        // A group leaves as a whole and its healthy members come back. A
+        // stopped session takes nothing in, so there nothing may leave: every
+        // hook stays, those that should have gone too, and the record names
+        // them, because they may still count.
+        if self.mutation_stopped() {
+            let kept: Vec<_> = requested
+                .iter()
+                .copied()
+                .map(DetachQuarantine::Slot)
+                .collect();
+            let reason = format!(
+                "slots {requested:?} keep their hooks and may still count: \
+                 their attach group cannot be rebuilt while Session is stopping or detached"
+            );
+            self.record_detach_failure(kept, reason.clone());
+            bail!(reason);
+        }
         let mut survivors = Vec::new();
         let mut missing = Vec::new();
         for member in affected.difference(requested) {

@@ -11,7 +11,7 @@
 
 use std::fmt;
 
-/// Every reason to end a capture.
+/// Every site that raises an observer-fatal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FatalSite {
     ClassifyLoaderStepError,

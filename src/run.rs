@@ -143,6 +143,8 @@ mod history_tests;
 #[cfg(test)]
 mod correction1_tests;
 #[cfg(test)]
+mod loop_step_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod trace_identity_consumer_tests;

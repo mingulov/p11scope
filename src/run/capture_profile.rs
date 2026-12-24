@@ -163,93 +163,79 @@ pub(super) fn capture_profile(
     // mid-capture exec replaces this attach-time name with the
     // end-of-capture executable.
     let target_caller = report_target_caller(engine, scope, owned.as_deref());
-    // Per-scope arming order: a `--pid` capture and an owned `run`
-    // finish the deferred initial arming (and the endpoint selection
-    // below) before the `capturing:` line, so a workload gated on that
-    // line is counted from its first call and no post-ready window
-    // exists — including the K0 detail window, whose selection-time
-    // read must precede a gated child's first call. (An owned child
-    // that ignores the line still starts before selection; its early
-    // calls can fall outside the detail.) Wide scopes keep the
-    // completion after the ready line (the desktop startup win); their
-    // completion names a window gap only when it added counting
-    // coverage (a new plan slot). Failures degrade to named PARTIAL
-    // gaps; a stop between views — Ctrl-C or the `--duration` deadline
-    // — ends arming early the same way, and the loop's own stop path
-    // below still writes the report. Owned runs never pend, so the
-    // completion is a no-op there. The cleanup pass can change the plan
-    // silently, so the semantic state re-syncs exactly as on a
-    // plan-changed tick; nothing has been observed yet, so the purge is
-    // empty.
-    let arm_before_ready = matches!(scope, Scope::Pid(_)) || owned.is_some();
-    if !arm_before_ready {
-        emit_capture_diagnostic(&capture_ready_line(
-            session.attached_probes(),
-            owned.is_some(),
-        ));
-    }
-    arm_for_the_loop(engine, session, interrupted, duration, clock)?;
-    state.sync_plan(engine.plan());
-    // 6.15: resolve the CLI endpoint selection once, against the live
-    // broad plan, before the loop, and open the K0 detail window over
-    // a resolution with the selection-time broad read. The attempt —
-    // resolved slot or named refusal — records into the additive
-    // ledger the report composes; aggregate capture is untouched on
-    // every path. It resolves here, after the deferred initial arming
-    // completes, so it reads the post-completion plan exactly as when
-    // the start armed inline — and under `--pid` that is still before
-    // the `capturing:` line, so the detail window is open before a
-    // gated workload can call.
+    // The initial arming the start deferred, and the `capturing:` line.
+    // 6.15: the CLI endpoint selection resolves once, right after the arming,
+    // against the live broad plan, and opens the K0 detail window over a
+    // resolution with the selection-time broad read. The attempt — resolved
+    // slot or named refusal — records into the additive ledger the report
+    // composes; aggregate capture is untouched on every path. It runs before
+    // the line where the arming does, so the detail window is open before a
+    // gated workload can call. (An owned child that ignores the line still
+    // starts before selection; its early calls can fall outside the detail.)
     let mut selection_ledger = metrics::selected_detail_driver::SelectionLedger::new();
     let mut k0_window: Option<metrics::selected_detail_driver::K0Window> = None;
-    if let Some(name) = select_endpoint
-        && let Some(resolved) = metrics::selected_detail_driver::run_metrics_selection_stage(
-            name,
-            engine.plan(),
-            scope,
-            owned.as_ref().map(|owned| owned.pid),
-            &mut selection_ledger,
-        )
-    {
-        let crate::plan::AdmissionPolicy::Counters(budget) = engine.plan().admission_policy()
-        else {
-            unreachable!("resolve_selection admits Counters plans only");
-        };
-        k0_window = metrics::selected_detail_driver::open_k0_production(
-            resolved,
-            budget.endpoint_limit() as usize,
-            crate::attach::counter_banks::COUNTER_RV_KEY_POOL,
-            engine.counter_reserver(),
-            session,
-            engine.plan(),
-            engine.pinned(),
-            session.pid_lifecycle_facts(),
-            metrics::selected_detail_driver::k0_comparable_losses(&engine.capture_facts()),
-            owned.is_some(),
-            &mut selection_ledger,
-        );
-    }
-    // A selection that never opened a window says so once, here:
-    // the JSON ledger alone left `--select-endpoint` a silent
-    // no-op. The close path stays quiet for these (no window opened).
-    if let Some(name) = select_endpoint
-        && k0_window.is_none()
-        && let Some((_, Some(refusal))) = selection_ledger.selection_outcome()
-    {
-        emit_capture_diagnostic(
-            &metrics::selected_detail_driver::format_selection_refused_line(
-                name,
-                refusal,
+    arm_around_ready(
+        engine,
+        session,
+        scope,
+        owned.is_some(),
+        &mut state,
+        None,
+        interrupted,
+        duration,
+        clock,
+        |session| {
+            emit_capture_diagnostic(&capture_ready_line(
+                session.attached_probes(),
                 owned.is_some(),
-            ),
-        );
-    }
-    if arm_before_ready {
-        emit_capture_diagnostic(&capture_ready_line(
-            session.attached_probes(),
-            owned.is_some(),
-        ));
-    }
+            ));
+        },
+        |engine, session| {
+            if let Some(name) = select_endpoint
+                && let Some(resolved) = metrics::selected_detail_driver::run_metrics_selection_stage(
+                    name,
+                    engine.plan(),
+                    scope,
+                    owned.as_ref().map(|owned| owned.pid),
+                    &mut selection_ledger,
+                )
+            {
+                let crate::plan::AdmissionPolicy::Counters(budget) =
+                    engine.plan().admission_policy()
+                else {
+                    unreachable!("resolve_selection admits Counters plans only");
+                };
+                k0_window = metrics::selected_detail_driver::open_k0_production(
+                    resolved,
+                    budget.endpoint_limit() as usize,
+                    crate::attach::counter_banks::COUNTER_RV_KEY_POOL,
+                    engine.counter_reserver(),
+                    session,
+                    engine.plan(),
+                    engine.pinned(),
+                    session.pid_lifecycle_facts(),
+                    metrics::selected_detail_driver::k0_comparable_losses(&engine.capture_facts()),
+                    owned.is_some(),
+                    &mut selection_ledger,
+                );
+            }
+            // A selection that never opened a window says so once, here:
+            // the JSON ledger alone left `--select-endpoint` a silent
+            // no-op. The close path stays quiet for these (no window opened).
+            if let Some(name) = select_endpoint
+                && k0_window.is_none()
+                && let Some((_, Some(refusal))) = selection_ledger.selection_outcome()
+            {
+                emit_capture_diagnostic(
+                    &metrics::selected_detail_driver::format_selection_refused_line(
+                        name,
+                        refusal,
+                        owned.is_some(),
+                    ),
+                );
+            }
+        },
+    )?;
     report_loader_readiness(engine, session);
     #[rustfmt::skip]
     let loop_result = (|| -> Result<CaptureEnd, ObserverFatal> {

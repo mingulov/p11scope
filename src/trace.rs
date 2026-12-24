@@ -779,6 +779,12 @@ impl Tracer {
 
     /// Replaces the minimal display metadata from the same plan snapshot that
     /// updates semantic state; no immutable plan borrow survives a live sync.
+    /// Whether the last plan sync described this slot.
+    #[cfg(test)]
+    pub(crate) fn knows_slot(&self, index: usize) -> bool {
+        self.slots.get(index).is_some_and(Option::is_some)
+    }
+
     pub fn sync_plan(&mut self, plan: &AttachPlan) {
         self.slots = trace_slots(plan);
     }

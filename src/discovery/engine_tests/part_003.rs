@@ -733,44 +733,35 @@ fn owned_session_prearms_while_exclusively_borrowing_the_unreleased_child() {
     );
 }
 
-/// Startup T3 retarget of `initial_provider_exports_are_attached_before_session_readiness`:
-/// the session now returns before loader arming, so the order pin moves to
-/// `complete_initial_arming` (arms, then exports, then the backlog drain)
-/// plus both capture loops running the completion after the ready line and
-/// before the first tick. Same intent — nothing goes live unarmed — across
-/// the new boundary.
+/// Nothing goes live unarmed: the completion arms the loader, then hooks the
+/// provider's exports, and only then reads the records that collected.
 #[test]
-fn initial_provider_exports_are_attached_after_ready_before_first_tick() {
-    let completion = crate::test_support::split_sources::item_body(
-        "src/discovery/engine.rs",
-        "Engine::complete_initial_arming",
-    );
-    let mut pos = 0;
-    for marker in [
-        "self.arm_initial_views(",
-        "self.attach_initial_exports(",
-        "self.process_discovery_records(",
-    ] {
-        let at = completion[pos..]
-            .find(marker)
-            .unwrap_or_else(|| panic!("completion lacks {marker}"));
-        pos += at + marker.len();
-    }
-    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
-    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
-    for (name, body) in [("profile", profile), ("trace", trace)] {
-        let mut pos = 0;
-        for marker in [
-            "capture_ready_line(",
-            "complete_initial_arming(",
-            "capture_tick_with(",
-        ] {
-            let at = body[pos..]
-                .find(marker)
-                .unwrap_or_else(|| panic!("{name} loop lacks {marker}"));
-            pos += at + marker.len();
-        }
-    }
+fn the_initial_arming_arms_the_loader_then_the_exports_then_reads_the_records() {
+    let (_fixture, view, mut module, pins) = loaded_seed_provider();
+    module.exports = vec!["C_GetFunctionList".into()];
+    let mut engine = Engine::empty();
+    engine.inputs.scope = Scope::Pid(view.pid());
+    engine.view_table.ids.set_next(1);
+    engine.view_table.views.push(view);
+    let candidate = engine
+        .live_candidate(pins, vec![module], Vec::new())
+        .unwrap();
+    let mut session = ScriptedSession::default();
+    let outcome = engine
+        .apply_candidate(&mut session, candidate, &mut true, false, &[])
+        .unwrap();
+    assert!(outcome.accepted());
+    session.call_order.clear();
+    engine.loader.initial_arming_pending = true;
+    session
+        .dequeues
+        .push_back(Ok(Some(crate::events::DiscoveryItem::Malformed)));
+
+    engine
+        .complete_initial_arming(&mut session, &|| false)
+        .unwrap();
+    let order = session.call_order.clone();
+    assert_eq!(order, ["loader", "export", "read"]);
 }
 fn prepared_loader_registry() -> (LoaderRegistry, LoaderContextId) {
     use scopekit_elf::SymbolFact;

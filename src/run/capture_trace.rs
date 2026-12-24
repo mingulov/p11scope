@@ -125,35 +125,25 @@ pub(super) fn capture_trace(
             // Trace publishes no JSON report, so unlike profile nothing
             // reuses the value.
             let _target_caller = report_target_caller(engine, scope, owned.as_deref());
-            // Per-scope arming order: a `--pid` capture finishes the deferred
-            // initial arming before the `capturing:` line, so a workload gated
-            // on that line is counted from its first call and no post-ready
-            // window exists. Wide scopes keep the completion after the ready
-            // line (the desktop startup win); their completion names a window
-            // gap only when it added counting coverage (a new plan slot).
-            // Failures degrade to named PARTIAL gaps; a stop between views —
-            // Ctrl-C or the `--duration` deadline — ends arming early the same
-            // way, and the loop's own stop path below still writes the report.
-            // Owned runs never pend, so this is a no-op there. The cleanup pass
-            // can change the plan silently, so the semantic state and the tracer
-            // re-sync exactly as on a plan-changed tick; nothing has been
-            // observed yet, so the purge is empty.
-            let arm_before_ready = matches!(scope, Scope::Pid(_));
-            if !arm_before_ready {
-                emit_capture_diagnostic(&capture_ready_line(
-                    session.attached_probes(),
-                    owned.is_some(),
-                ));
-            }
-            arm_for_the_loop(engine, session, interrupted, duration, clock)?;
-            state.sync_plan(engine.plan());
-            tracer.sync_plan(engine.plan());
-            if arm_before_ready {
-                emit_capture_diagnostic(&capture_ready_line(
-                    session.attached_probes(),
-                    owned.is_some(),
-                ));
-            }
+            // The initial arming the start deferred, and the `capturing:` line.
+            arm_around_ready(
+                engine,
+                session,
+                scope,
+                owned.is_some(),
+                &mut state,
+                Some(&mut tracer),
+                interrupted,
+                duration,
+                clock,
+                |session| {
+                    emit_capture_diagnostic(&capture_ready_line(
+                        session.attached_probes(),
+                        owned.is_some(),
+                    ));
+                },
+                |_, _| {},
+            )?;
             // One header assembly point (capture, identity, zone, and the
             // unverified note when the plan watches any): no per-line marker
             // repeats it. It assembles here, after the deferred initial arming

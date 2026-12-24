@@ -94,21 +94,49 @@ pub(super) fn report_target_caller(
     }
 }
 
-/// The deferred initial arming, under the capture's own limits: a signal or
-/// the `--duration` deadline ends it early.
-pub(super) fn arm_for_the_loop(
+/// The deferred initial arming around the `capturing:` line (`ready`).
+///
+/// Under `--pid`, and for an owned run whatever its scope, the arming, the
+/// plan re-sync and `armed` all come before the line, so a workload gated on it
+/// is counted from its first call. Wide scopes print the line first (the
+/// desktop startup win). An owned run has nothing left to arm here.
+/// A stop signal or the `--duration` deadline ends the arming early and the
+/// loop's own stop path still writes the report. The arming's cleanup pass can
+/// change the plan without a plan-changed tick, so the semantic state and the
+/// tracer re-sync here.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn arm_around_ready<S: EngineSession>(
     engine: &mut Engine,
-    session: &mut Session,
+    session: &mut S,
+    scope: &Scope,
+    owned_run: bool,
+    state: &mut semantics::State,
+    tracer: Option<&mut trace::Tracer>,
     interrupted: &SignalState,
     duration: Option<Duration>,
     clock: Instant,
+    ready: impl Fn(&S),
+    armed: impl FnOnce(&mut Engine, &mut S),
 ) -> Result<()> {
+    let ready_after = owned_run || matches!(scope, Scope::Pid(_));
+    if !ready_after {
+        ready(session);
+    }
     engine
         .capture_ends_in(duration.map(|limit| limit.saturating_sub(crate::clock::elapsed(&clock))));
     engine.complete_initial_arming(session, &|| {
         interrupted.interrupted()
             || duration.is_some_and(|limit| crate::clock::elapsed(&clock) >= limit)
-    })
+    })?;
+    state.sync_plan(engine.plan());
+    if let Some(tracer) = tracer {
+        tracer.sync_plan(engine.plan());
+    }
+    armed(engine, session);
+    if ready_after {
+        ready(session);
+    }
+    Ok(())
 }
 
 /// A stop signal the loop saw: the stop is requested at once.

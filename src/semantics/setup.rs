@@ -76,6 +76,12 @@ impl State {
     /// Replaces the plan snapshot used for future events. A descriptor or
     /// ownership change invalidates any semantic state that the old slot may
     /// have produced, so it is purged before this method returns.
+    /// Whether the last plan sync described this slot.
+    #[cfg(test)]
+    pub(crate) fn knows_slot(&self, index: usize) -> bool {
+        self.slots.get(index).is_some_and(Option::is_some)
+    }
+
     pub fn sync_plan(&mut self, plan: &AttachPlan) {
         let slots = slot_metadata(plan);
         let mut affected = BTreeSet::new();

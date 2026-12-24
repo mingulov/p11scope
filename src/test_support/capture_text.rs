@@ -25,7 +25,7 @@ const STEPS: [&str; 28] = [
     "emit_seal_summaries",
     "start_scheduling",
     "report_target_caller",
-    "arm_for_the_loop",
+    "arm_around_ready",
     "request_stop_on_signal",
     "run_discovery_pass",
     "decide_capture_end",

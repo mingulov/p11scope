@@ -159,6 +159,7 @@ impl EngineSession for ScriptedSession {
     }
 
     fn discovery_dequeue(&mut self) -> Result<Option<crate::events::DiscoveryItem>> {
+        self.call_order.push("read");
         if let Some(item) = self.staged.pop_front() {
             return Ok(Some(item));
         }
@@ -640,6 +641,7 @@ impl EngineSession for ScriptedSession {
         attachment_admission(&self.detach_failures, true)?;
         self.dynamic_export_links
             .push((context, target.0, target.1, cookie, abi));
+        self.call_order.push("export");
         self.dynamic_attach_calls.push(DynamicExportIdentity {
             object: target.0,
             file_offset: target.1,
@@ -672,6 +674,7 @@ impl EngineSession for ScriptedSession {
             .map_err(DynamicLoaderAttachFailure::Registry)?;
         self.dynamic_loader_links.push(identity);
         self.dynamic_loader_attach_calls += 1;
+        self.call_order.push("loader");
         if let Some(pid) = self.kill_on_dynamic_loader_attach.take() {
             kill_and_reap(pid);
         }

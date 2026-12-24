@@ -50,6 +50,21 @@ impl Engine {
         Self::empty()
     }
 
+    /// A pid-scope engine whose start deferred the initial arming of
+    /// `views` views of the test process, over `plan`.
+    pub(crate) fn arming_pending_for_test(views: u32, plan: plan::AttachPlan) -> Self {
+        let mut engine = Self::empty();
+        for id in 0..views {
+            let view = ProcessView::open(ProcessViewId(id), std::process::id()).unwrap();
+            engine.retain_view_id(view.id()).unwrap();
+            engine.view_table.views.push(view);
+        }
+        engine.inputs.scope = Scope::Pid(std::process::id());
+        engine.loader.initial_arming_pending = true;
+        engine.publish.plan = plan;
+        engine
+    }
+
     /// Puts a blank engine into module-only mode for cross-module tests
     /// that cannot name the private field.
     pub(crate) fn set_module_only_for_test(&mut self, files: Vec<PathBuf>) {

@@ -61,7 +61,7 @@ impl Session {
             BTreeSet::new()
         };
         let Some(affected) = plan_group_rebuild(&self.book.links, &requested) else {
-            self.book.pid_pairs.invalidate(&requested);
+            self.book.invalidate(&requested);
             let detached = self.detach_links_with_ended(
                 |link| match link {
                     // A group link drops only with all its members.
@@ -184,7 +184,7 @@ impl Session {
         for program in programs {
             prog_fds.insert(program, multi_prog_fd(&mut self.ebpf, program)?);
         }
-        self.book.pid_pairs.invalidate(affected);
+        self.book.invalidate(affected);
         let detached = self.detach_links_with_ended(
             |link| match link {
                 RegisteredLink::MultiUProbe { slots, .. } => {
@@ -195,7 +195,7 @@ impl Session {
             None,
             excluded,
         );
-        self.book.global_retirements.select_retained(&survivors);
+        self.book.select_rebuilt(&survivors);
         detached?;
         self.book.drop_linkless();
         let continuity_baseline = match static_attachment_baseline_with(

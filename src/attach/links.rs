@@ -674,45 +674,15 @@ impl Session {
                     &self.book.retained_static,
                 )
             });
-        // Program/group preflight has succeeded. Preserve the held physical
-        // points immediately before these exact owned links enter retirement,
-        // while the old complete entry/return pair can still be verified.
-        let stopped = self.mutation_stopped();
-        self.book.global_retirements.retire_selected(
+        // Program/group preflight has succeeded: these exact owned links are
+        // about to enter the first actual detach attempt.
+        let selected = self.book.take_out(
             self.setup.uprobe_scope(),
-            stopped,
-            &self.book.links,
-            &choices,
+            self.mutation_stopped(),
+            choices,
             excluded,
-            &self.book.retained_static,
-            pid_continuity::comparable_monotonic_ns,
+            ended,
         );
-        let mut choices = choices.into_iter();
-        let selected =
-            extract_selected_links(&mut self.book.links, &mut self.book.pid_pairs, |_| {
-                choices.next().expect("one choice per original link")
-            });
-        let affected: BTreeSet<_> = selected
-            .iter()
-            .filter(|link| {
-                matches!(
-                    link,
-                    RegisteredLink::UProbe { .. } | RegisteredLink::MultiUProbe { .. }
-                )
-            })
-            .flat_map(|link| link.slots().iter().copied())
-            .collect();
-        // All fallible group/program preparation has finished; these exact
-        // owned handles are about to enter the first actual detach attempt.
-        if matches!(self.setup.uprobe_scope(), UProbeScope::OneProcess(_)) {
-            ended_pid_retirement::begin_detach_gap(
-                &mut self.book.pid_pairs,
-                &affected,
-                pid_continuity::comparable_monotonic_ns(),
-                &self.book.retained_static,
-                ended,
-            );
-        }
         let mut first_error = None;
         // The production loop keeps each link's identity beside its
         // detach outcome, so a failure quarantines only that link's attach

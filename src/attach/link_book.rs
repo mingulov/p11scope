@@ -160,4 +160,61 @@ impl LinkBook {
         );
         self.successful_static.extend(successful);
     }
+
+    /// The pairs of these slots prove nothing any more.
+    pub(super) fn invalidate(&mut self, slots: &BTreeSet<u32>) {
+        self.pid_pairs.invalidate(slots);
+    }
+
+    /// Takes the chosen links out, for a detach that follows at once. The gap
+    /// of a global retirement opens first, while the old pair can still be
+    /// told; the gap under one process opens last, when nothing can refuse
+    /// the detach any more.
+    pub(super) fn take_out(
+        &mut self,
+        scope: UProbeScope,
+        stopped: bool,
+        choices: Vec<bool>,
+        excluded: &BTreeSet<u32>,
+        ended: Option<ended_pid_retirement::CheckedEndedPidRetirement>,
+    ) -> Vec<RegisteredLink> {
+        self.global_retirements.retire_selected(
+            scope,
+            stopped,
+            &self.links,
+            &choices,
+            excluded,
+            &self.retained_static,
+            pid_continuity::comparable_monotonic_ns,
+        );
+        let mut choices = choices.into_iter();
+        let taken = extract_selected_links(&mut self.links, &mut self.pid_pairs, |_| {
+            choices.next().expect("one choice per original link")
+        });
+        if matches!(scope, UProbeScope::OneProcess(_)) {
+            let affected = taken
+                .iter()
+                .filter(|link| {
+                    matches!(
+                        link,
+                        RegisteredLink::UProbe { .. } | RegisteredLink::MultiUProbe { .. }
+                    )
+                })
+                .flat_map(|link| link.slots().iter().copied())
+                .collect();
+            ended_pid_retirement::begin_detach_gap(
+                &mut self.pid_pairs,
+                &affected,
+                pid_continuity::comparable_monotonic_ns(),
+                &self.retained_static,
+                ended,
+            );
+        }
+        taken
+    }
+
+    /// The slots a rebuild attaches again close the gap of their retirement.
+    pub(super) fn select_rebuilt(&mut self, survivors: &[RetainedStaticTarget]) {
+        self.global_retirements.select_retained(survivors);
+    }
 }

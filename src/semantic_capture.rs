@@ -87,7 +87,7 @@ use tallies::Tallies;
 use tasks::TaskBinding;
 use tasks::TaskTable;
 pub(crate) use tasks::TerminalTaskProof;
-use waiting::WaitingCalls;
+use waiting::{Held, WaitingCalls};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Endpoint {

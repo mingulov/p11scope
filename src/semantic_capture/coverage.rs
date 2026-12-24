@@ -82,9 +82,7 @@ impl SemanticCapture {
     }
 
     pub(super) fn exhaust(&mut self, report: &mut TickReport) {
-        if !self.positions.exhausted() {
-            let position = self.allocate_position();
-            self.positions.latch_exhausted();
+        if let Some(position) = self.positions.exhaust() {
             report
                 .outcomes
                 .push(TickOutcome::Invalidation(Invalidation {
@@ -205,80 +203,63 @@ impl SemanticCapture {
         report: &mut TickReport,
     ) {
         let bound = self.limits.scans;
-        let start = self.work.held_cursor();
         let mut seen: BTreeSet<(u64, u64, u32)> = BTreeSet::new();
         enum Action {
             Queue(ImageIdentity, Endpoint, u32, Arc<PidPin>),
             Skip(usize),
         }
         let mut actions: Vec<Action> = Vec::new();
-        // The cursor advances past queued keys and persistently
+        // The pass moves on past queued keys and persistently
         // unserviceable ones (retired, unbound, endpoint-less), so a
         // serviceable key behind any number of them is evaluated within
         // a finite number of passes. Transient waits (already queued,
-        // pin absent) are retried from the same cursor: they resolve or
+        // pin absent) are retried from the same place: they resolve or
         // shed within a finite horizon, so no key starves forever.
-        let mut last_advanced = start;
-        {
-            let after = self
-                .work
-                .calls()
-                .range((std::ops::Bound::Excluded(start), std::ops::Bound::Unbounded));
-            let wrapped = self
-                .work
-                .calls()
-                .range((std::ops::Bound::Unbounded, std::ops::Bound::Included(start)));
-            for (token, waiting) in after.chain(wrapped) {
-                if seen.len() >= bound {
-                    break;
-                }
-                let key = waiting.key();
-                if !seen.insert(key) {
-                    // A second waiter for an evaluated key: past it.
-                    last_advanced = *token;
-                    continue;
-                }
-                let image = waiting.record.base.event.image;
-                let pid = (waiting.record.base.event.pid_tgid >> 32) as u32;
-                if self.work.jobs().iter().any(|job| job.key() == key) {
-                    actions.push(Action::Skip(HELD_REQUEUE_SKIP_HAS_JOB));
-                    continue;
-                }
-                let Some(endpoint) = waiting.endpoint else {
-                    actions.push(Action::Skip(HELD_REQUEUE_SKIP_NO_ENDPOINT));
-                    last_advanced = *token;
-                    continue;
-                };
-                // Retired images never requeue (a rebound exec keeps its
-                // binding slot under the successor, so retirement is
-                // checked before the binding gate below).
-                if self.router.is_image_retired(image) {
-                    actions.push(Action::Skip(HELD_REQUEUE_SKIP_RETIRED));
-                    last_advanced = *token;
-                    continue;
-                }
-                // Only bound tasks requeue (see above); the binding also
-                // answers the capacity question, since the accept path skips
-                // its bindings check for an already-bound task.
-                if self.tasks.get(image.task_cookie).is_none() {
-                    actions.push(Action::Skip(HELD_REQUEUE_SKIP_UNBOUND));
-                    last_advanced = *token;
-                    continue;
-                }
-                let Some(pin) = io.target(pid) else {
-                    actions.push(Action::Skip(HELD_REQUEUE_SKIP_NO_PIN));
-                    continue;
-                };
-                actions.push(Action::Queue(
-                    image,
-                    endpoint,
-                    waiting.record.base.event.slot,
-                    pin,
-                ));
-                last_advanced = *token;
+        self.work.held_pass(|waiting, jobs| {
+            if seen.len() >= bound {
+                return Held::Full;
             }
-        }
-        self.work.advance_held_cursor(last_advanced);
+            let key = waiting.key();
+            if !seen.insert(key) {
+                // A second waiter for an evaluated key: past it.
+                return Held::Passed;
+            }
+            let image = waiting.record.base.event.image;
+            let pid = (waiting.record.base.event.pid_tgid >> 32) as u32;
+            if jobs.iter().any(|job| job.key() == key) {
+                actions.push(Action::Skip(HELD_REQUEUE_SKIP_HAS_JOB));
+                return Held::Retry;
+            }
+            let Some(endpoint) = waiting.endpoint else {
+                actions.push(Action::Skip(HELD_REQUEUE_SKIP_NO_ENDPOINT));
+                return Held::Passed;
+            };
+            // Retired images never requeue (a rebound exec keeps its
+            // binding slot under the successor, so retirement is
+            // checked before the binding gate below).
+            if self.router.is_image_retired(image) {
+                actions.push(Action::Skip(HELD_REQUEUE_SKIP_RETIRED));
+                return Held::Passed;
+            }
+            // Only bound tasks requeue (see above); the binding also
+            // answers the capacity question, since the accept path skips
+            // its bindings check for an already-bound task.
+            if self.tasks.get(image.task_cookie).is_none() {
+                actions.push(Action::Skip(HELD_REQUEUE_SKIP_UNBOUND));
+                return Held::Passed;
+            }
+            let Some(pin) = io.target(pid) else {
+                actions.push(Action::Skip(HELD_REQUEUE_SKIP_NO_PIN));
+                return Held::Retry;
+            };
+            actions.push(Action::Queue(
+                image,
+                endpoint,
+                waiting.record.base.event.slot,
+                pin,
+            ));
+            Held::Passed
+        });
         for action in actions {
             match action {
                 Action::Skip(slot) => {

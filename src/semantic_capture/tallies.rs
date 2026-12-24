@@ -37,14 +37,14 @@ impl Tallies {
         self.continuity_cuts
     }
 
-    /// The count after one more cut; `None` when it cannot grow.
-    pub(super) fn next_continuity_cut(&self) -> Option<u64> {
-        self.continuity_cuts.checked_add(1)
-    }
-
-    /// Count actual successful userspace advances.
-    pub(super) fn record_continuity_cuts(&mut self, cuts: u64) {
+    /// One physical continuity cut. `raise` runs only while the count has
+    /// room, and the cut is counted only when it succeeds. `None` means one
+    /// of the two did not hold.
+    pub(super) fn cut<T, E>(&mut self, raise: impl FnOnce() -> Result<T, E>) -> Option<T> {
+        let cuts = self.continuity_cuts.checked_add(1)?;
+        let raised = raise().ok()?;
         self.continuity_cuts = cuts;
+        Some(raised)
     }
 
     pub(super) fn note_birth_formed(&mut self) {

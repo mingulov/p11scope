@@ -36,9 +36,16 @@ impl Positions {
         self.next_token
     }
 
-    /// Latch exhaustion; it never clears.
-    pub(super) fn latch_exhausted(&mut self) {
+    /// Exhaustion was seen. It latches and never clears. The first time,
+    /// the last position that can still be minted goes to the loss it
+    /// names (the inner `None`: none is left); later calls get `None`.
+    pub(super) fn exhaust(&mut self) -> Option<Option<u64>> {
+        if self.exhausted {
+            return None;
+        }
+        let position = self.allocate();
         self.exhausted = true;
+        Some(position)
     }
 
     pub(super) fn exhausted(&self) -> bool {

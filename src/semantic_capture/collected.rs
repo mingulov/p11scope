@@ -543,15 +543,10 @@ impl SemanticCapture {
         if !self.audit(io, &mut report) {
             return Ok(report);
         }
-        let Some(cuts) = self.tallies.next_continuity_cut() else {
+        let Some(raised) = self.tallies.cut(|| io.raise_fault()) else {
             self.exhaust(&mut report);
             return Ok(report);
         };
-        let Ok(raised) = io.raise_fault() else {
-            self.exhaust(&mut report);
-            return Ok(report);
-        };
-        self.tallies.record_continuity_cuts(cuts);
         let Ok(health) = io.health() else {
             self.exhaust(&mut report);
             return Ok(report);

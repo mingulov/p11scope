@@ -4,6 +4,16 @@
 
 use super::*;
 
+/// What a held-admission pass did with one waiting call.
+pub(super) enum Held {
+    /// Done with it: the next pass starts after it.
+    Passed,
+    /// Its wait ends by itself: it does not move the pass on.
+    Retry,
+    /// The pass has seen its fill; this call was not looked at.
+    Full,
+}
+
 owned_state! {
     pub(super) struct WaitingCalls {
         awaiting: BTreeMap<u64, Awaiting>,
@@ -64,11 +74,25 @@ impl WaitingCalls {
         self.jobs.retain(|job| keys.contains(&job.key()));
     }
 
-    pub(super) fn held_cursor(&self) -> u64 {
-        self.held_requeue_cursor
-    }
-
-    pub(super) fn advance_held_cursor(&mut self, token: u64) {
-        self.held_requeue_cursor = token;
+    /// One held-admission pass: `visit` sees the waiting calls and the
+    /// queued scans, from where the last pass stopped and wrapping once.
+    /// The next pass starts after the last call this one passed.
+    pub(super) fn held_pass(
+        &mut self,
+        mut visit: impl FnMut(&Awaiting, &VecDeque<ScanJob>) -> Held,
+    ) {
+        use std::ops::Bound::{Excluded, Included, Unbounded};
+        let start = self.held_requeue_cursor;
+        let after = self.awaiting.range((Excluded(start), Unbounded));
+        let wrapped = self.awaiting.range((Unbounded, Included(start)));
+        let mut last_passed = start;
+        for (token, waiting) in after.chain(wrapped) {
+            match visit(waiting, &self.jobs) {
+                Held::Passed => last_passed = *token,
+                Held::Retry => {}
+                Held::Full => break,
+            }
+        }
+        self.held_requeue_cursor = last_passed;
     }
 }

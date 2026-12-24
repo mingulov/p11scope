@@ -172,13 +172,7 @@ impl Session {
                 })
             },
         )?;
-        publish_kept_multi_bundles(
-            &mut self.book.links,
-            &mut self.book.retained_static,
-            bundles,
-            &[],
-            &mut self.book.pid_pairs,
-        );
+        self.book.publish_kept(bundles, &[]);
         Ok(outcome)
     }
 }

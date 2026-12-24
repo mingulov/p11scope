@@ -67,4 +67,68 @@ impl LinkBook {
             attach,
         )
     }
+
+    /// Names the slots and objects that are about to be attached to both gap
+    /// ledgers: they close an open gap only for the same place in the file.
+    pub(super) fn retarget_gaps(&mut self, slots: &[Slot], objects: &PinnedObjects) {
+        self.pid_pairs.retarget_gap(slots, objects);
+        self.global_retirements.select(slots, objects);
+    }
+
+    /// Keeps the facts of targets before their first link exists, for a
+    /// caller whose cleanup needs them even if no link comes up.
+    pub(super) fn retain_ahead(&mut self, targets: &[RetainedStaticTarget]) {
+        for target in targets {
+            self.retained_static
+                .insert(target.slot.index, target.clone());
+        }
+    }
+
+    /// Keeps the facts of every slot that gained a link.
+    pub(super) fn retain_attached(
+        &mut self,
+        targets: &[Slot],
+        attach_targets: &BTreeMap<u32, (PathBuf, ElfAbi)>,
+        successful: &BTreeSet<StaticEndpoint>,
+        prepared: Vec<RetainedStaticTarget>,
+    ) {
+        retain_from_successful(
+            &mut self.retained_static,
+            targets,
+            attach_targets,
+            successful,
+        );
+        for target in prepared {
+            if let Some(retained) = self.retained_static.get_mut(&target.slot.index) {
+                retained.held = target.held;
+            }
+        }
+    }
+
+    /// The links stay; the slot they serve only counts from now on.
+    pub(super) fn retain_narrowed(&mut self, slot: &Slot) {
+        if let Some(retained) = self.retained_static.get_mut(&slot.index) {
+            retained.slot = slot.clone();
+        }
+    }
+
+    /// Takes in the kept links of whole groups and the facts of their members.
+    pub(super) fn publish_kept(
+        &mut self,
+        bundles: Vec<MultiLinkBundle<OwnedFd>>,
+        members: &[RetainedStaticTarget],
+    ) {
+        publish_kept_multi_bundles(
+            &mut self.links,
+            &mut self.retained_static,
+            bundles,
+            members,
+            &mut self.pid_pairs,
+        );
+    }
+
+    /// Forgets the facts of slots without a link.
+    pub(super) fn drop_linkless(&mut self) {
+        prune_linkless_retained(&mut self.retained_static, &self.links);
+    }
 }

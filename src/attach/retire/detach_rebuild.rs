@@ -73,7 +73,7 @@ impl Session {
                 ended.map(|(owner, proof)| (owner, proof, slots)),
                 &excluded,
             );
-            prune_linkless_retained(&mut self.book.retained_static, &self.book.links);
+            self.book.drop_linkless();
             let outcome = detached.map(|()| DetachOutcome::default());
             if outcome.is_ok() {
                 super::super::probes_single::clear_slot_objects(&mut self.ebpf, slots);
@@ -197,7 +197,7 @@ impl Session {
         );
         self.book.global_retirements.select_retained(&survivors);
         detached?;
-        prune_linkless_retained(&mut self.book.retained_static, &self.book.links);
+        self.book.drop_linkless();
         let continuity_baseline = match static_attachment_baseline_with(
             self,
             Session::pid_attach_baseline,
@@ -231,13 +231,7 @@ impl Session {
             // Closing the owned fds detaches the rolled-back links.
             drop,
         );
-        publish_kept_multi_bundles(
-            &mut self.book.links,
-            &mut self.book.retained_static,
-            bundles,
-            &survivors,
-            &mut self.book.pid_pairs,
-        );
+        self.book.publish_kept(bundles, &survivors);
         let AttachOutcome {
             successful,
             failures: mut rebuild_failures,
@@ -281,7 +275,7 @@ impl Session {
             rebuild_failures.push((index, reason));
         }
         self.attach.extend(rebuild_failures.iter().cloned());
-        prune_linkless_retained(&mut self.book.retained_static, &self.book.links);
+        self.book.drop_linkless();
         Ok(DetachOutcome {
             pending: None,
             recompleted,

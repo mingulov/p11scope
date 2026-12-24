@@ -134,8 +134,7 @@ impl Session {
                 .collect();
             &switch_targets
         };
-        self.book.pid_pairs.retarget_gap(targets, objects);
-        self.book.global_retirements.select(targets, objects);
+        self.book.retarget_gaps(targets, objects);
         // Quarantined indices fail per slot, with their reason, into the
         // same attach-failures evidence ordinary attach failures use, while
         // unrelated targets proceed; a global quarantine refuses the whole
@@ -215,11 +214,7 @@ impl Session {
                     bail!("selected provider target custody unavailable before attachment");
                 }
             }
-            for target in &prepared_targets {
-                self.book
-                    .retained_static
-                    .insert(target.slot.index, target.clone());
-            }
+            self.book.retain_ahead(&prepared_targets);
         }
         let continuity_baseline = static_attachment_baseline_with(
             self,
@@ -362,17 +357,8 @@ impl Session {
             exhausted_slots,
             exhausted_enfile: _,
         } = outcome;
-        retain_from_successful(
-            &mut self.book.retained_static,
-            targets,
-            &attach_targets,
-            &successful,
-        );
-        for target in prepared_targets {
-            if let Some(retained) = self.book.retained_static.get_mut(&target.slot.index) {
-                retained.held = target.held;
-            }
-        }
+        self.book
+            .retain_attached(targets, &attach_targets, &successful, prepared_targets);
         let current_sides = self.current_static_sides();
         self.book.pid_pairs.seal(
             &continuity_rounds,
@@ -652,9 +638,7 @@ impl Session {
                 ));
                 continue;
             }
-            if let Some(retained) = self.book.retained_static.get_mut(&slot.index) {
-                retained.slot = slot.clone();
-            }
+            self.book.retain_narrowed(slot);
             outcome.downgraded.push(slot.index);
         }
         // A refused commit can leave cell=1 under the unchanged

@@ -320,6 +320,20 @@ pub fn read_loader_filled(
     Ok(spans)
 }
 
+/// The file's dynamic array as the loader finds it: the last value of each
+/// tag, empty for a file without one.
+pub(crate) fn dynamic_tags(file: &std::fs::File) -> Result<BTreeMap<u64, u64>, String> {
+    let mut reader = Reader {
+        file,
+        charge: &mut |_| Ok(()),
+    };
+    let header = reader.header()?;
+    match header.dynamics.first() {
+        Some(&(at, len)) => reader.dynamic(at, len, header.width),
+        None => Ok(BTreeMap::new()),
+    }
+}
+
 /// Which segment stands behind each word of `[address, address + len)`.
 fn span_at(
     loads: &[LoadSegment],

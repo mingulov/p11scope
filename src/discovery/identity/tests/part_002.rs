@@ -577,6 +577,27 @@
             .unwrap();
         assert!(built.success());
         assert_eq!(binds(&library, "C_Logout"), 1);
+        // glibc's libc.so.6 and libcap.so.2 can also be started like programs
+        // and name a loader for that. They are still libraries.
+        let source = dir.path().join("startable.c");
+        std::fs::write(
+            &source,
+            "const char loader[] __attribute__((section(\".interp\"))) = \"/lib64/ld-linux-x86-64.so.2\";",
+        )
+        .unwrap();
+        let startable = dir.path().join("libstartable.so.1");
+        let built = std::process::Command::new("cc")
+            .args(["-shared", "-nostdlib", "-Wl,-soname,libstartable.so.1", "-o"])
+            .arg(&startable)
+            .arg(&source)
+            .status()
+            .unwrap();
+        assert!(built.success());
+        let file = std::fs::File::open(&startable).unwrap();
+        let size = file.metadata().unwrap().len();
+        let (loader, _) = scopekit_elf::read_bounded_interpreter(&file, size).unwrap();
+        assert!(loader.is_some(), "the library names a loader");
+        assert_eq!(binds(&startable, "C_Logout"), 1);
         assert_eq!(binds(&program, "C_Logout"), 0);
         assert_eq!(binds(&program, "C_Login"), 1);
         // A program that hands out its own table through a getter need not

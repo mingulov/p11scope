@@ -9,6 +9,7 @@ use std::os::unix::fs::FileExt as _;
 use std::path::PathBuf;
 
 use crate::ElfAbi;
+use object::elf;
 
 const MAX_PROGRAM_HEADER_TABLE_BYTES: usize = 64 * 1024;
 use crate::MAX_INTERPRETER_BYTES;
@@ -123,12 +124,28 @@ pub fn read_bounded_interpreter(
 }
 
 /// Whether the file is a program: linked for one fixed address, or a
-/// position-independent file that names its own loader.
+/// position-independent file that names its own loader. Some libraries name a
+/// loader too, because they can be started to print a text (glibc's
+/// `libc.so.6`, `libcap.so.2`): they have a library name and lack the linker's
+/// mark for programs. A file whose dynamic array cannot be read stays a
+/// program, the answer that lets less through.
 pub fn is_program_file(file: &std::fs::File) -> Result<bool, String> {
     let size = file.metadata().map_err(|error| error.to_string())?.len();
     let mut kind = [0u8; 2];
     read_exact_at(file, &mut kind, 16)?;
-    Ok(le_u16(&kind) == 2 || read_bounded_interpreter(file, size)?.0.is_some())
+    if le_u16(&kind) == 2 {
+        return Ok(true);
+    }
+    if read_bounded_interpreter(file, size)?.0.is_none() {
+        return Ok(false);
+    }
+    let Ok(tags) = crate::loader_filled::dynamic_tags(file) else {
+        return Ok(true);
+    };
+    let marked = tags
+        .get(&(elf::DT_FLAGS_1 as u64))
+        .is_some_and(|flags| flags & u64::from(elf::DF_1_PIE) != 0);
+    Ok(marked || !tags.contains_key(&(elf::DT_SONAME as u64)))
 }
 
 /// Little-endian fields of exactly-sized slices.
@@ -174,6 +191,48 @@ mod tests {
         let (interp, abi) = read(&file, None).unwrap();
         assert_eq!(interp, None);
         assert_eq!(abi, ElfAbi::Lp64);
+    }
+
+    #[test]
+    fn a_library_that_names_a_loader_is_no_program() {
+        const SONAME: (u64, u64) = (elf::DT_SONAME as u64, 1);
+        const NOW: (u64, u64) = (elf::DT_FLAGS_1 as u64, elf::DF_1_NOW as u64);
+        const PIE: (u64, u64) = (
+            elf::DT_FLAGS_1 as u64,
+            (elf::DF_1_NOW | elf::DF_1_PIE) as u64,
+        );
+        let is_program = |kind: u16, dynamic: Option<&[(u64, u64)]>| {
+            let mut bytes = fixture::interp_fixture(b"/lib64/ld-linux-x86-64.so.2\0");
+            fixture::put_u16(&mut bytes, 16, kind);
+            if let Some(entries) = dynamic {
+                fixture::put_u16(&mut bytes, 56, 3);
+                fixture::put_u32(&mut bytes, 176, elf::PT_DYNAMIC);
+                fixture::put_u64(&mut bytes, 184, 0x300);
+                fixture::put_u64(&mut bytes, 208, entries.len() as u64 * 16);
+                for (index, (tag, value)) in entries.iter().take(16).enumerate() {
+                    fixture::put_u64(&mut bytes, 0x300 + index * 16, *tag);
+                    fixture::put_u64(&mut bytes, 0x308 + index * 16, *value);
+                }
+            }
+            let dir = fixture::unique_dir("program");
+            let path = fixture::write_file(&dir, "case", &bytes);
+            let answer = is_program_file(&std::fs::File::open(&path).unwrap());
+            let _ = std::fs::remove_dir_all(&dir);
+            answer.unwrap()
+        };
+        // libc.so.6 and libcap.so.2 look like this.
+        assert!(!is_program(3, Some(&[SONAME, NOW])));
+        assert!(!is_program(3, Some(&[SONAME])));
+        // The linker's mark for a program decides, also beside a library name.
+        assert!(is_program(3, Some(&[PIE])));
+        assert!(is_program(3, Some(&[SONAME, PIE])));
+        // Older linkers set no mark: then only a library name tells.
+        assert!(is_program(3, Some(&[NOW])));
+        assert!(is_program(3, None));
+        // More entries than the file has bytes for cannot be read.
+        assert!(is_program(3, Some(&[SONAME; 17])));
+        // A file for one fixed address is a program whatever it is called.
+        assert!(is_program(2, Some(&[SONAME])));
     }
 
     #[test]

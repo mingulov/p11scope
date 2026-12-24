@@ -129,8 +129,8 @@ impl PinnedObjects {
         )
     }
 
-    /// Whether the pinned object is a program, not a plain library: it is
-    /// loaded at a fixed address or names its own loader.
+    /// Whether the pinned object is a program, not a library that can also be
+    /// started (see [`scopekit_elf::is_program_file`]).
     pub(crate) fn is_program(&self, id: PinnedObjectId) -> bool {
         self.file_for(id)
             .is_some_and(|file| scopekit_elf::is_program_file(file).unwrap_or(false))

@@ -536,7 +536,7 @@
             let log = Log::default();
             let mut driver = Driver::new(&log, false, &[Poll::Published, Poll::Published]);
             let mut lane = ScriptedLane::new(&log);
-            lane.partial_refresh_reads.extend(1..=1000);
+            lane.post_stop_partial_refresh = true;
             let deadlines = Rc::clone(&lane.io_deadlines);
             let mut outcome = before_collection(&mut driver, Some(lane), None);
             let now = Instant::now();

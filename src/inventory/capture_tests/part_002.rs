@@ -272,7 +272,8 @@ impl CaptureLane<Pin> for ScriptedLane {
             unrecorded_rows: 0,
             sweep_gaps: self.gappy_reads.contains(&self.read_stamps.len()),
             counts,
-            refresh_sweep_completed: !self.partial_refresh_reads.contains(&self.read_stamps.len()),
+            refresh_sweep_completed: !self.partial_refresh_reads.contains(&self.read_stamps.len())
+                && !(self.post_stop_partial_refresh && self.stopping),
             refresh_sweep_gaps: self.gappy_refresh_reads.contains(&self.read_stamps.len()),
             refresh_deadline_reached: false,
             refresh_sweeps_completed: 1,

@@ -475,6 +475,8 @@ struct ScriptedLane {
     /// When true, every read after `begin_stop` stops mid-sweep
     /// (the phased stop's post-stop reads, whatever their indices).
     post_stop_partial_witness: bool,
+    /// Every count refresh after `begin_stop` stays incomplete.
+    post_stop_partial_refresh: bool,
     /// Reads (1-based) whose witness sweep completes with gaps.
     gappy_reads: HashSet<usize>,
     /// Reads (1-based) whose count-refresh sweep does not complete.
@@ -603,6 +605,7 @@ impl ScriptedLane {
             unproven_reads: 0,
             partial_reads: HashSet::new(),
             post_stop_partial_witness: false,
+            post_stop_partial_refresh: false,
             gappy_reads: HashSet::new(),
             partial_refresh_reads: HashSet::new(),
             gappy_refresh_reads: HashSet::new(),

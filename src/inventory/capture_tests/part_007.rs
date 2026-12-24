@@ -43,6 +43,50 @@ fn a_stop_refreshes_counts_after_begin_stop_until_exact() {
     assert_eq!(scene.staged_counts, [0, 0, 1, 1, 0]);
 }
 
+/// The count of a row is told complete through the last whole reading of all
+/// counters before the counting ends, so both stops read on until there is one.
+#[test]
+fn both_stops_read_all_counters_before_the_counting_ends() {
+    for phased in [false, true] {
+        let log = Log::default();
+        let mut host = ContinuationHost::new(&log, Vec::new());
+        let mut lane = ScriptedLane::new(&log);
+        // Read 1 is the pass's; the first one of the stop is incomplete.
+        lane.partial_refresh_reads.insert(2);
+        let mut started = NativeLane::start(lane, &mut host, windows(), None)
+            .map_err(|(_, reason)| reason)
+            .unwrap();
+        started.after_pass(&mut host);
+        if phased {
+            let mut stop = started
+                .into_finite_stop(NativeStopDisposition::Completed, None)
+                .ok()
+                .expect("a completed pass admits the phased stop");
+            let clock = LoopClock {
+                deadline: None,
+                stop: &|| false,
+                now: &Instant::now,
+                interval: Duration::ZERO,
+                tick: Duration::from_millis(1),
+                collection_tick: Duration::ZERO,
+            };
+            loop {
+                let now = Instant::now();
+                match stop.step(&mut host, now, now + Duration::from_secs(60), &clock) {
+                    NativeStopProgress::Pending(next) => stop = next,
+                    NativeStopProgress::Stopped(_) => break,
+                }
+            }
+        } else {
+            let _ = started.stop(&mut host);
+        }
+        let log = entries(&log);
+        let ended = log.iter().position(|entry| entry == "begin_stop").unwrap();
+        let reads = log[..ended].iter().filter(|entry| *entry == "read").count();
+        assert_eq!(reads, 3, "phased {phased}: {log:?}");
+    }
+}
+
 /// The terminal witness is exact only with its first-sight sweep: a
 /// post-stop read whose refresh is exact but whose witness stops
 /// mid-sweep reads on instead of finishing, so a key inserted behind
@@ -639,7 +683,7 @@ fn a_phased_stop_with_no_exact_refresh_past_its_deadline_reports_the_loss() {
     host.owed_always = true;
     let mut lane = ScriptedLane::new(&log);
     lane.read_delay = Duration::from_millis(10);
-    lane.partial_refresh_reads.extend(1..=300);
+    lane.post_stop_partial_refresh = true;
     let bounded = LaneWindows {
         terminal_sweep_budget: Duration::from_millis(50),
         ..windows()
@@ -799,10 +843,9 @@ fn a_phased_stop_with_both_traversals_inexact_reports_the_loss() {
     let mut lane = ScriptedLane::new(&log);
     lane.read_delay = Duration::from_millis(10);
     // Pre-stop sweeps stay exact; every post-stop read stays inexact in
-    // both traversals (witness via the stopping flag, refresh from the
-    // first post-stop read index on).
+    // both traversals.
     lane.post_stop_partial_witness = true;
-    lane.partial_refresh_reads.extend(2..=300);
+    lane.post_stop_partial_refresh = true;
     let bounded = LaneWindows {
         terminal_sweep_budget: Duration::from_millis(50),
         ..windows()

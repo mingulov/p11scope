@@ -162,21 +162,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             let who = self.with_pid(caller);
             self.registry
                 .note_fold_revival_count_gap(who, window_base, observation.count);
-            if let Some(
-                PairTarget::Pending {
-                    base: target_base,
-                    base_since: target_since,
-                    ..
-                }
-                | PairTarget::Bound {
-                    base: target_base,
-                    base_since: target_since,
-                    ..
-                },
-            ) = self.pairs.pair_targets.get_mut(&key)
-            {
-                *target_base = observation.count;
-                *target_since = observation.anchor_ns;
+            if let Some(target) = self.pairs.pair_targets.get_mut(&key) {
+                target.count_on_after(observation);
             }
             if let Some(recovery) = self.recovery.recoveries.get_mut(&key) {
                 recovery.tell(observation.count);

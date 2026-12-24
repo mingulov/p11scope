@@ -240,7 +240,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // The held read belongs to this same caller (its live
             // target names it), so the settle gaps it with the
             // withheld prefix instead of dropping it.
-            let held = self.pairs.pair_counts.get(&key).map(|held| held.read);
+            let held = self.pairs.pair_counts.get(&key).map(|held| held.read());
             self.settle_recovery_for_fold(key, held, pairs);
         }
         // Without a recovery the calls that are held and not in the row yet
@@ -252,7 +252,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             Some(PairTarget::Suspended { base, .. }) => Some(*base),
             Some(PairTarget::Dropped { .. }) | None => None,
         };
-        let held = self.pairs.pair_counts.get(&key).map(|held| held.read);
+        let held = self.pairs.pair_counts.get(&key).map(|held| held.read());
         if let (Some(in_row), Some(held)) = (in_row, held) {
             self.name_uncounted_calls(caller, in_row, held.count, "");
         }

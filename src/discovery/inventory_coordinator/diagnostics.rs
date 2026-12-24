@@ -213,7 +213,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         } else {
             None
         };
-        if previous.is_some_and(|held| held.diagnostic_last_raw == Some(count)) {
+        if previous.is_some_and(|held| held.diagnosed_raw() == Some(count)) {
             if let Some(reason) = reason {
                 self.diag
                     .diagnostics
@@ -248,7 +248,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .diagnostics
             .as_mut()
             .expect("enabled recorder")
-            .record_changed(previous.and_then(|held| held.diagnostic_last_raw), record)
+            .record_changed(previous.and_then(|held| held.diagnosed_raw()), record)
             .unwrap_or(0);
         self.pairs.note_diagnosed_count(&key, count, seq);
     }
@@ -485,7 +485,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if self
             .pairs
             .held(&key)
-            .is_some_and(|held| held.diagnostic_refusal == Some(state))
+            .is_some_and(|held| held.diagnosed_refusal() == Some(state))
         {
             self.diag
                 .diagnostics

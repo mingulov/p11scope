@@ -43,7 +43,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .unwrap_or(0);
         let mut until: BTreeMap<(CallerId, ModuleId), u64> = BTreeMap::new();
         for (key, target) in &self.pairs.pair_targets {
-            let held = self.pairs.pair_counts.get(key).map(|held| held.read);
+            let held = self.pairs.pair_counts.get(key).map(|held| held.read());
             let complete = |added: u64, added_ns: u64| match held {
                 Some(held) if held.count > added => added_ns,
                 Some(held) => all_read_ns.max(held.anchor_ns),

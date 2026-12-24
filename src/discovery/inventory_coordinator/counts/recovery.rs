@@ -96,18 +96,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             Some((key, count.count)),
         );
         recovery.tell(count.count);
-        if let Some(PairTarget::Bound {
-            base,
-            staged,
-            staged_ns,
-            base_since,
-            ..
-        }) = self.pairs.pair_targets.get_mut(&key)
-        {
-            *base = count.count;
-            *staged = count.count;
-            *staged_ns = count.anchor_ns;
-            *base_since = count.anchor_ns;
+        if let Some(target) = self.pairs.pair_targets.get_mut(&key) {
+            target.tell_in_row(count);
         }
     }
 

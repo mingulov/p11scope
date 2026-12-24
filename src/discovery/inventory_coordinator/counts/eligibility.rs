@@ -84,7 +84,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             let Some(recovery) = self.recovery.recoveries.remove(&key) else {
                 continue;
             };
-            let held = self.pairs.pair_counts.get(&key).map(|held| held.read);
+            let held = self.pairs.pair_counts.get(&key).map(|held| held.read());
             // A recovery that can never suspend settles here instead of
             // cancelling into a live target: a Dropped or pruned pair
             // (never publishes), or any pair whose caller record is gone
@@ -457,17 +457,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                                 base_since: split_since,
                             },
                         );
-                    } else if let Some(
-                        PairTarget::Bound {
-                            staged, staged_ns, ..
-                        }
-                        | PairTarget::Pending {
-                            staged, staged_ns, ..
-                        },
-                    ) = self.pairs.pair_targets.get_mut(&key)
-                    {
-                        *staged = (*staged).max(top.count);
-                        *staged_ns = top.anchor_ns;
+                    } else if let Some(target) = self.pairs.pair_targets.get_mut(&key) {
+                        target.raise_staged(top);
                     }
                     self.recovery.recoveries.insert(key, recovery);
                     continue;

@@ -10,10 +10,7 @@ impl PairCounts {
     /// Remember the raw count a diagnostic record named last.
     pub(crate) fn note_diagnosed_count(&mut self, key: &PairKey, count: u64, observation: u64) {
         if let Some(held) = self.pair_counts.get_mut(key) {
-            held.diagnostic_last_raw = Some(count);
-            if count > held.count {
-                held.diagnostic_observation = observation;
-            }
+            held.note_diagnosed_count(count, observation);
         }
     }
 
@@ -24,7 +21,7 @@ impl PairCounts {
         refusal: (DiagnosticReason, u64, u64),
     ) {
         if let Some(held) = self.pair_counts.get_mut(key) {
-            held.diagnostic_refusal = Some(refusal);
+            held.note_diagnosed_refusal(refusal);
         }
     }
 

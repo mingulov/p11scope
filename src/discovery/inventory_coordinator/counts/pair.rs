@@ -126,13 +126,13 @@ pub(in crate::discovery::engine::inventory_coordinator) struct PairCount {
     pub(in crate::discovery::engine::inventory_coordinator) diagnostic_transition: u64,
 }
 
+/// The last count of a pair, and what the diagnostics said about it last.
 /// Poll suppression belongs only to the mutable held entry, not immutable reads.
 #[derive(Debug, Clone, Copy)]
 pub(in crate::discovery::engine::inventory_coordinator) struct HeldPairCount {
-    pub(in crate::discovery::engine::inventory_coordinator) read: PairCount,
-    pub(in crate::discovery::engine::inventory_coordinator) diagnostic_last_raw: Option<u64>,
-    pub(in crate::discovery::engine::inventory_coordinator) diagnostic_refusal:
-        Option<(DiagnosticReason, u64, u64)>,
+    read: PairCount,
+    diagnostic_last_raw: Option<u64>,
+    diagnostic_refusal: Option<(DiagnosticReason, u64, u64)>,
 }
 
 impl HeldPairCount {
@@ -143,18 +143,77 @@ impl HeldPairCount {
             diagnostic_refusal: None,
         }
     }
+
+    pub(in crate::discovery::engine::inventory_coordinator) fn read(&self) -> PairCount {
+        self.read
+    }
+
+    /// The raw count a diagnostic record named last.
+    pub(in crate::discovery::engine::inventory_coordinator) fn diagnosed_raw(&self) -> Option<u64> {
+        self.diagnostic_last_raw
+    }
+
+    /// The refusal a diagnostic record named last.
+    pub(in crate::discovery::engine::inventory_coordinator) fn diagnosed_refusal(
+        &self,
+    ) -> Option<(DiagnosticReason, u64, u64)> {
+        self.diagnostic_refusal
+    }
+
+    /// The row sets its first record whatever arrived before: a refresh can
+    /// only precede it in a scripted batch.
+    pub(super) fn set_first_record(&mut self, first_ns: u64) {
+        self.read.first_ns = first_ns;
+    }
+
+    /// Take a count with its reading when it is higher than the held one.
+    pub(super) fn raise(
+        &mut self,
+        count: u64,
+        (anchor_ns, last_ns): (u64, u64),
+        retirement_usable: bool,
+    ) -> bool {
+        let higher = count > self.read.count;
+        if higher {
+            self.read.count = count;
+            self.read.anchor_ns = anchor_ns;
+            self.read.last_ns = last_ns;
+            self.read.retirement_usable = retirement_usable;
+        }
+        higher
+    }
+
+    pub(super) fn note_diagnosed_count(&mut self, count: u64, observation: u64) {
+        self.diagnostic_last_raw = Some(count);
+        if count > self.read.count {
+            self.read.diagnostic_observation = observation;
+        }
+    }
+
+    pub(super) fn note_diagnosed_refusal(&mut self, refusal: (DiagnosticReason, u64, u64)) {
+        self.diagnostic_refusal = Some(refusal);
+    }
+
+    pub(super) fn note_diagnosed_transition(&mut self, transition: u64) {
+        self.read.diagnostic_transition = transition;
+    }
+
+    /// Test-only: a higher count, as a reading at `anchor_ns` brings it.
+    #[cfg(test)]
+    pub(in crate::discovery::engine::inventory_coordinator) fn script_count(
+        &mut self,
+        count: u64,
+        anchor_ns: u64,
+    ) {
+        self.read.count = count;
+        self.read.anchor_ns = anchor_ns;
+    }
 }
 
 impl std::ops::Deref for HeldPairCount {
     type Target = PairCount;
     fn deref(&self) -> &Self::Target {
         &self.read
-    }
-}
-
-impl std::ops::DerefMut for HeldPairCount {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.read
     }
 }
 
@@ -265,6 +324,48 @@ pub(in crate::discovery::engine::inventory_coordinator) enum PairTarget {
 }
 
 impl PairTarget {
+    /// All calls of this reading are in the pair's row.
+    pub(super) fn tell_in_row(&mut self, read: PairCount) {
+        if let Self::Bound {
+            base,
+            staged,
+            staged_ns,
+            base_since,
+            ..
+        } = self
+        {
+            (*base, *base_since) = (read.count, read.anchor_ns);
+            (*staged, *staged_ns) = (read.count, read.anchor_ns);
+        }
+    }
+
+    /// This reading is on its way to a row.
+    pub(super) fn raise_staged(&mut self, read: PairCount) {
+        if let Self::Bound {
+            staged, staged_ns, ..
+        }
+        | Self::Pending {
+            staged, staged_ns, ..
+        } = self
+        {
+            *staged = read.count.max(*staged);
+            *staged_ns = read.anchor_ns;
+        }
+    }
+
+    /// A gap has the calls up to this reading: only later ones are added.
+    pub(super) fn count_on_after(&mut self, read: PairCount) {
+        if let Self::Bound {
+            base, base_since, ..
+        }
+        | Self::Pending {
+            base, base_since, ..
+        } = self
+        {
+            (*base, *base_since) = (read.count, read.anchor_ns);
+        }
+    }
+
     /// Test-only: one bound pair with an exact base.
     #[cfg(test)]
     pub(in crate::discovery::engine::inventory_coordinator) fn scripted_bound(

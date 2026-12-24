@@ -415,7 +415,7 @@ fn a_held_count_is_named_for_the_caller_who_has_the_pair() {
             },
         );
         let held = coordinator.pairs.pair_counts.get_mut(&key).unwrap();
-        held.read.count = 2_150;
+        held.script_count(2_150, held.anchor_ns);
         let earlier = coordinator.recovery.recoveries.get_mut(&key).unwrap();
         earlier.script_reads(told, told + 7, told);
         assert_eq!(named_at_the_end(&mut scene, new), [2_150 - staged, 7]);
@@ -458,7 +458,7 @@ fn open_calls_of_a_pair_without_an_entry_are_named() {
         let rows = calls_in_rows(&scene);
         let coordinator = &mut scene.native.scene.coordinator;
         let held = coordinator.pairs.pair_counts.get_mut(&key).unwrap();
-        held.read.count = told + 30;
+        held.script_count(told + 30, held.anchor_ns);
         assert_eq!(named_at_the_end(&mut scene, caller), [30, 0], "bound {bound}");
         assert_eq!(calls_in_rows(&scene), rows);
     }

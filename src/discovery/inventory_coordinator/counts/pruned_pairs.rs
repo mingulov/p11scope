@@ -220,7 +220,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let key = PairKey::of(row);
         let (base, base_since) = self.pair_drop_base(&key);
         if let Some(recorder) = self.diag.recorder() {
-            let held = self.pairs.pair_counts.get(&key).map(|held| held.read);
+            let held = self.pairs.pair_counts.get(&key).map(|held| held.read());
             let mut record = DiagnosticRecord::new(DiagnosticKind::CountDecision)
                 .with_pair(key.diagnostic_key());
             record.pid = Some(row.host_tgid);

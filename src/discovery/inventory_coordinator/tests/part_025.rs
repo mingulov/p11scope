@@ -910,9 +910,8 @@ fn a_row_whose_last_count_is_refused_is_complete_only_through_the_reading_before
         },
     );
     let held = coordinator.pairs.pair_counts.get_mut(&key).unwrap();
-    held.read.count = staged + 5;
-    held.read.anchor_ns = staged_ns + 1_000;
-    let observation = held.read;
+    held.script_count(staged + 5, staged_ns + 1_000);
+    let observation = held.read();
     let until = |coordinator: &InventoryCoordinator<_>| {
         let registry = coordinator.registry();
         let edge = registry.edges_of(caller).next().unwrap();

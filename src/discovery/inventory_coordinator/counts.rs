@@ -257,15 +257,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 .pair_counts
                 .get_mut(&key)
                 .expect("inserted row count");
-            // The row sets its first record whatever arrived before: a
-            // refresh can only precede it in a scripted batch.
-            held.first_ns = row.recorded_at_ns;
-            if count > held.count {
-                held.count = count;
-                held.anchor_ns = batch.rows_anchor_ns;
-                held.last_ns = batch.rows_read_ns;
-                held.retirement_usable = false;
-            }
+            held.set_first_record(row.recorded_at_ns);
+            held.raise(count, (batch.rows_anchor_ns, batch.rows_read_ns), false);
         }
         let mut recheck = Vec::new();
         let mut retry = Vec::new();
@@ -325,14 +318,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     .pair_counts
                     .get_mut(&key)
                     .expect("inserted refresh count");
-                let advanced = count > held.count;
-                if advanced {
-                    held.count = count;
-                    held.anchor_ns = batch.counts_read_ns;
-                    held.last_ns = batch.rows_read_ns;
-                    held.retirement_usable = valid_retirement_refresh(batch, count);
-                }
-                (held.read, advanced)
+                let bounds = (batch.counts_read_ns, batch.rows_read_ns);
+                let usable = valid_retirement_refresh(batch, count);
+                let advanced = held.raise(count, bounds, usable);
+                (held.read(), advanced)
             };
             // The rotating proof service may not visit this pair before the next
             // read. Preserve its first eligible actual advance at this accounting
@@ -488,18 +477,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     if let Some(recovery) = self.recovery.recoveries.get_mut(&key) {
                         recovery.tell(count.count);
                     }
-                    if let Some(PairTarget::Bound {
-                        base,
-                        staged,
-                        staged_ns,
-                        base_since,
-                        ..
-                    }) = self.pairs.pair_targets.get_mut(&key)
-                    {
-                        *base = count.count;
-                        *staged = count.count;
-                        *staged_ns = count.anchor_ns;
-                        *base_since = count.anchor_ns;
+                    if let Some(target) = self.pairs.pair_targets.get_mut(&key) {
+                        target.tell_in_row(count);
                     }
                 }
                 continue;
@@ -818,7 +797,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         };
         if self.diag.is_on() {
             let mut record =
-                if let Some(count) = self.pairs.pair_counts.get(&key).map(|held| held.read) {
+                if let Some(count) = self.pairs.pair_counts.get(&key).map(|held| held.read()) {
                     self.diagnostic_count_record(key, caller, count, base, staged, base_since)
                 } else {
                     let mut record = DiagnosticRecord::new(DiagnosticKind::OwnershipTransition)
@@ -852,7 +831,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 .and_then(|recorder| recorder.record(record))
                 .unwrap_or(0);
             if let Some(count) = self.pairs.pair_counts.get_mut(&key) {
-                count.diagnostic_transition = seq;
+                count.note_diagnosed_transition(seq);
             }
             if let Some(recovery) = self.recovery.recoveries.get_mut(&key) {
                 recovery.diagnostic.transition_ref = seq;
@@ -883,16 +862,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 base_since,
             },
         );
-        if let Some(count) = self.pairs.pair_counts.get(&key).map(|held| held.read)
+        if let Some(count) = self.pairs.pair_counts.get(&key).map(|held| held.read())
             && count.count > staged
         {
             self.stage_pending_count(key, caller, modules, count, base_since, base);
-            if let Some(PairTarget::Pending {
-                staged, staged_ns, ..
-            }) = self.pairs.pair_targets.get_mut(&key)
-            {
-                *staged = count.count;
-                *staged_ns = count.anchor_ns;
+            if let Some(target) = self.pairs.pair_targets.get_mut(&key) {
+                target.raise_staged(count);
             }
         }
     }

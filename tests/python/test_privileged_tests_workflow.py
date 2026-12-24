@@ -2203,20 +2203,12 @@ class RealTypedWorkflowInvocationTests(unittest.TestCase):
                     if matrix["suite"] == "no":
                         conditional = [matrix["provider"] + "-identical-results"]
                 coverage = matrix["provider"] + "-default-run-coverage"
-                expected = []
-                if job == "pkcs11-check-providers" and matrix["provider"] == "haskoki":
-                    self.assertIn('if [ "${{ matrix.provider }}" = "haskoki" ]; then',
-                                  run_script)
-                    self.assertIn('expected_extra=(--expected-failure '
-                                  '"${{ matrix.provider }}-default-run-coverage")', run_script)
-                    expected = [coverage]
                 if job == "pkcs11-check-providers-full":
                     coverage += "-full"
                 with self.subTest(job=job, provider=matrix["provider"]):
                     with tempfile.TemporaryDirectory() as temporary:
                         result, document, selected = run_real_cell_invocation(
-                            invocation, matrix, Path(temporary), "github", conditional,
-                            expected)
+                            invocation, matrix, Path(temporary), "github", conditional)
                     self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
                     self.assertIsNotNone(document)
                     self.assertTrue(document["complete"])
@@ -2227,7 +2219,7 @@ class RealTypedWorkflowInvocationTests(unittest.TestCase):
                         self.assertEqual("not_applicable", states[identical])
                     else:
                         self.assertEqual("passed", states[identical])
-                    self.assertEqual("failed" if expected else "passed", states[coverage])
+                    self.assertEqual("passed", states[coverage])
 
 
 VERDICT_COMMANDS = (

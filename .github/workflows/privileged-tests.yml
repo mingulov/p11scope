@@ -2826,18 +2826,12 @@ jobs:
           if [ "${{ matrix.suite }}" = "no" ]; then
             allow_extra=(--allow-nonqualifying "${{ matrix.provider }}-identical-results")
           fi
-          # Haskoki's smoke default leg is a typed known failure (KI-55).
-          expected_extra=()
-          if [ "${{ matrix.provider }}" = "haskoki" ]; then
-            expected_extra=(--expected-failure "${{ matrix.provider }}-default-run-coverage")
-          fi
           # Throwaway token PINs (same values as qualify-public-cli.sh).
           cell_rc=0
           sudo -n env RUNUID="$(id -u)" RUNGID="$(id -g)" P11TEST_PIN=1234 P11TEST_SO_PIN=5678 \
             PROVIDER="${{ matrix.provider }}" TASK_DIR="$RUNNER_TEMP/prov" \
             P11CHECK_MODE=smoke P11CHECK_BIN="$RUNNER_TEMP/p11check/bin/pkcs11-check" \
             scripts/ci/run-cell-script.sh provider-matrix-cell "$in/p11scope" "$out/cells" \
-            "${expected_extra[@]}" \
             "${allow_extra[@]}" \
             --require "${{ matrix.provider }}-identical-results" \
             --require "${{ matrix.provider }}-observer-clean" \

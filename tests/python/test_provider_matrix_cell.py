@@ -627,7 +627,10 @@ class DefaultRowTests(unittest.TestCase):
 
     def known(self):
         return {"completeness": "PARTIAL",
-                "skipped": [dict(_COMPARE.LEARNED_TABLES_LOST)]}
+                "skipped": [{
+                    "name": "learned provider file",
+                    "reason": ("a learned provider's tables lost their pinned "
+                               "identity; its calls were not observed")}]}
 
     def test_recall_at_the_floor_passes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -649,17 +652,13 @@ class DefaultRowTests(unittest.TestCase):
             self.assertFalse(self.row(tmp, oracle={})["pass"])
             self.assertFalse(self.row(tmp, provider="newprovider")["pass"])
 
-    def test_known_haskoki_smoke_failure_needs_its_named_gap(self):
+    def test_a_named_gap_does_not_excuse_lost_calls(self):
         with tempfile.TemporaryDirectory() as tmp:
-            low = dict(provider="haskoki", calls=1)
-            row = self.row(tmp, evidence=self.known(), **low)
-            self.assertEqual((False, "expected-failure"),
-                             (row["pass"], row["qualification"]), row)
-            for evidence in ({}, {"completeness": "PARTIAL", "skipped": []},
-                             dict(self.known(), completeness="COMPLETE")):
-                row = self.row(tmp, evidence=evidence, **low)
-                self.assertEqual("qualified", row["qualification"], row)
-                self.assertFalse(row["pass"])
+            for provider in ("haskoki", "kryoptic"):
+                row = self.row(tmp, provider=provider, calls=1,
+                               evidence=self.known())
+                self.assertEqual((False, "qualified"),
+                                 (row["pass"], row["qualification"]), row)
 
     def test_a_tool_probe_that_lost_functions_is_named(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -699,7 +698,7 @@ class DefaultRowTests(unittest.TestCase):
                     str(module), self.ORACLE, bound)[0]
                 self.assertEqual(passed, row["pass"], row)
 
-    def test_full_mode_has_its_own_cell_and_no_known_failure(self):
+    def test_full_mode_has_its_own_cell(self):
         with tempfile.TemporaryDirectory() as tmp:
             row = self.row(tmp, provider="haskoki", mode="full", calls=1,
                            evidence=self.known())

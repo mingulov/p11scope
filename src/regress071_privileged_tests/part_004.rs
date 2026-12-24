@@ -166,6 +166,17 @@ fn cell_d_inner(workload: &R071Workload, observer: &Path) -> Result<()> {
         n >= 800,
         "{TAG}: FIXTURE: the flood drove {n} children, below the 800 bar"
     );
+    // Every counted child has been waited for, so the capture has nothing left
+    // to see: stop it now. D_DURATION_S stays as the upper bound only.
+    std::thread::sleep(Duration::from_secs(5));
+    if obs.child.try_wait()?.is_none() {
+        // SAFETY: the pid is our own child, which has not been reaped.
+        ensure!(
+            unsafe { libc::kill(obs.child.id() as i32, libc::SIGINT) } == 0,
+            "{TAG}: cannot interrupt the observer: {}",
+            std::io::Error::last_os_error()
+        );
+    }
     obs.wait_exit(Duration::from_secs(D_DURATION_S + 120), TAG)?;
     churn.kill_and_wait()?;
     anchor.kill_and_wait()?;

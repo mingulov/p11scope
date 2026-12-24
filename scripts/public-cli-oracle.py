@@ -134,6 +134,13 @@ EXIT_MID_FLIGHT_SKIP = {"name": "discovery subject", "reason": "process exited m
 LEARNED_FIRST_USE_SKIP = {"name": "learned provider file",
                           "reason": "a provider file was learned after its first use; "
                                     "its earlier calls were not observed"}
+# The second row of a file learned late: its function table was read late
+# or not at all. A program of the machine that is gone before the table is
+# read files it beside the first-use row (hosted runner, 2026-12-24).
+LEARNED_TABLE_LATE_SKIP = {"name": "learned provider file",
+                           "reason": "the function table of a learned provider file was read "
+                                     "late or not at all; calls through it to functions that "
+                                     "are not exported were not counted before that"}
 # Learned unavailable fixed row (F1): file learning was unavailable
 # for the capture (the Rocky 5.14 vendor kernel lacks
 # FAN_REPORT_PIDFD), so short-lived first loads of new provider
@@ -1614,14 +1621,17 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
     # one first-use skip, exactly one staged file, zero learning
     # loss and cap excess, nonzero descendant gaps, no other class.
     # The folded prearm refusal (zero stagings) is a real loss and
-    # still fails; two stagings, two rows, any loss, or any further
-    # cause still fails. A quiet (zero-gap) first-use stays a new
+    # still fails; two stagings, any other row, any loss, or any further
+    # cause still fails. The row of a table read late may stand beside it:
+    # the provider under test was mapped before the capture, so the one
+    # staged file is another one, and the owned counts stay exact. A quiet (zero-gap) first-use stays a new
     # shape until observed.
     ok_learned_first_use = (
         (cell == "system" or cell in MT_SYSTEM_CELLS)
         and observation.get("status") == "lossy"
         and observation.get("causes") == ["skipped", "pid_descendant_gaps"]
-        and skip_entries == [LEARNED_FIRST_USE_SKIP]
+        and skip_entries in ([LEARNED_FIRST_USE_SKIP],
+                             [LEARNED_FIRST_USE_SKIP, LEARNED_TABLE_LATE_SKIP])
         and evidence.get("modules_skipped") == []
         and type(evidence.get("pid_descendant_gaps", 0)) is int
         and evidence.get("pid_descendant_gaps", 0) >= 1

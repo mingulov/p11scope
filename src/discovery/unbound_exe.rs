@@ -139,7 +139,7 @@ fn open_proc_exe_link(path: &str) -> Option<std::fs::File> {
 /// mapped, never touched.
 pub(crate) fn real_maps_identity(path: &str) -> Option<(u64, u64)> {
     let file = open_probe(path)?;
-    maps_identity_of_open_file(&file)
+    maps_identity_of_open_file(&file, "/proc/self/mountinfo")
 }
 
 /// Source (a): the maps-domain identity of a live process's own
@@ -149,13 +149,16 @@ pub(crate) fn real_maps_identity(path: &str) -> Option<(u64, u64)> {
 /// open. Only `/proc/<digits>/exe` paths resolve here.
 pub(crate) fn real_maps_identity_proc_exe_link(path: &str) -> Option<(u64, u64)> {
     let file = open_proc_exe_link(path)?;
-    maps_identity_of_open_file(&file)
+    // A process in another mount namespace: its own table names the mount.
+    let mounts = path.strip_suffix("exe")?.to_string() + "mountinfo";
+    maps_identity_of_open_file(&file, &mounts)
 }
 
 /// The shared probe tail: `fstat` regularity (a real page to map)
 /// gates the private one-page mapping, whose `(dev, ino)` reads back
-/// from our own maps.
-fn maps_identity_of_open_file(file: &std::fs::File) -> Option<(u64, u64)> {
+/// from our own maps. An overlay file that names itself answers instead
+/// ([`exec_pair`]), with `mounts` as the table of its mount.
+fn maps_identity_of_open_file(file: &std::fs::File, mounts: &str) -> Option<(u64, u64)> {
     let meta = file.metadata().ok()?;
     if !meta.is_file() || meta.len() == 0 {
         return None;
@@ -184,7 +187,56 @@ fn maps_identity_of_open_file(file: &std::fs::File) -> Option<(u64, u64)> {
     unsafe {
         libc::munmap(addr as *mut libc::c_void, page);
     }
-    found
+    found.map(|mapped| exec_pair(mapped, overlay_file(file, &meta, mounts)))
+}
+
+/// An opened overlay file: what `fstat` calls it, and the device of the
+/// mount it was opened through.
+struct OverlayFile {
+    stat_dev: (u32, u32),
+    mount_dev: (u32, u32),
+    ino: u64,
+}
+
+fn overlay_file(
+    file: &std::fs::File,
+    meta: &std::fs::Metadata,
+    mounts: &str,
+) -> Option<OverlayFile> {
+    use scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC;
+    if crate::scope::filesystem_magic(file).ok()? != OVERLAYFS_SUPER_MAGIC {
+        return None;
+    }
+    let mounts = std::fs::read_to_string(mounts).ok()?;
+    let key = p11scope_manifest::identity::mapping_file_key_in_mountinfo(file, &mounts).ok()?;
+    Some(OverlayFile {
+        stat_dev: (libc::major(meta.dev()), libc::minor(meta.dev())),
+        mount_dev: (
+            u32::try_from(key.device_major).ok()?,
+            u32::try_from(key.device_minor).ok()?,
+        ),
+        ino: meta.ino(),
+    })
+}
+
+/// The pair the kernel's EXEC record holds for a probed file. Before Linux
+/// 6.8 the maps of an overlay file name the layer's file instead. Where
+/// `fstat` gives the overlay's own device (layers on one file system, or
+/// xino) the inode number is unique there, so the opened file is that inode.
+/// Otherwise two layers may share a number, nothing is proven, and the
+/// mapped pair stands.
+fn exec_pair(mapped: (u64, u64), overlay: Option<OverlayFile>) -> (u64, u64) {
+    match overlay {
+        Some(file) if file.stat_dev == file.mount_dev => {
+            let (major, minor) = file.mount_dev;
+            let device = scopekit_identity::dev::MapsDev::from(scopekit_procfs::maps::Device {
+                major: u64::from(major),
+                minor: u64::from(minor),
+            });
+            (device.to_kernel().word(), file.ino)
+        }
+        _ => mapped,
+    }
 }
 
 /// Parse our own maps for the mapping covering `addr`: `(dev, ino)`

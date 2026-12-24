@@ -75,6 +75,10 @@ versioned separately and are opaque, exact dispatch keys.
   several child processes used it in turn. p11scope now works the final
   values out from the file, and reads a table that needs the loader again
   until it is done. A table still unfinished then is a named gap.
+- On an overlay with a kernel before 6.8, a short-lived program is named
+  instead of `unknown executable`, when the layers of the overlay are
+  on one file system (as with Docker and Podman). With layers on several
+  file systems and no `xino`, the name is not proven and stays unknown.
 - In NSS FIPS mode each application call counts once: a provider table
   entry that calls another probed entry of the same provider object
   (the FC_* wrapper calling its C_* implementation) no longer counts

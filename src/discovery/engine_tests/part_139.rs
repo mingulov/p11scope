@@ -163,7 +163,7 @@ fn a_waiting_table_gap_is_named_unless_the_file_was_read_again() {
         }
         match first {
             "capture end" => engine.file_owed_table_gaps(),
-            "exec" => engine.file_owed_table_gaps_of(view),
+            "exec" => engine.file_table_gaps_before(view, u64::MAX),
             "dropped newcomer" => {
                 let living = ProcessView::open(view, std::process::id()).unwrap();
                 engine.release_unadmitted_views(vec![(living, vec![], PinnedObjects::empty())]);
@@ -189,6 +189,15 @@ fn a_waiting_table_gap_is_named_unless_the_file_was_read_again() {
             assert!(!row.reason.contains(NO_TABLE_FOUND_MARKER));
         }
     }
+    // An exec that is reported late: the scan saw the new program already.
+    let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
+    let view = ProcessViewId(9);
+    let mut own = vec![gap("/opt/p.so")];
+    assert!(engine.owe_table_rescan(view, std::slice::from_ref(&open), false, &mut own, 0));
+    engine.file_table_gaps_before(view, 1);
+    assert!(engine.publish.counters.object_skips.is_empty());
+    engine.file_table_gaps_before(view, u64::MAX);
+    assert_eq!(engine.publish.counters.object_skips.len(), 1);
     // Past the last rescan the scan's own row stays, once.
     let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
     let mut own = Vec::new();
@@ -206,6 +215,52 @@ fn a_waiting_table_gap_is_named_unless_the_file_was_read_again() {
     assert_eq!(own, [gap("/opt/p.so")]);
     engine.release_view_id(ProcessViewId(9));
     assert!(engine.publish.counters.object_skips.is_empty());
+}
+
+/// Hooks are per file. When another process brought them before this one was
+/// scanned, its calls are counted, and the row must not stay. When they came
+/// later, or not all tables of the file are known, calls may be missing.
+#[test]
+fn a_waiting_table_gap_goes_only_when_the_file_was_hooked_before() {
+    let open = half_loaded_children::module_without_tables("/opt/p.so");
+    for (before, whole) in [(true, true), (false, true), (true, false)] {
+        let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
+        let mut known = half_loaded_children::module_with_a_table("/opt/p.so");
+        known.view = ProcessViewId(3);
+        known.tables_scan_finished = whole;
+        let hook = |engine: &mut Engine| {
+            engine.publish.modules = vec![ReconciledModule {
+                object: PinnedObjectId(1),
+                exports: Default::default(),
+                getter_present: false,
+                witness_fault: false,
+                entry_objects: vec![vec![]],
+                forward_verified: vec![vec![]],
+                scanned: known.clone(),
+            }];
+        };
+        if before {
+            hook(&mut engine);
+        }
+        for tick in 0..2 {
+            engine.tick.inventory_tick_serial = tick;
+            let mut own = vec![Skipped {
+                subject: "/opt/p.so".into(),
+                reason: unfinished_tables_reason(),
+            }];
+            let open = std::slice::from_ref(&open);
+            assert!(engine.owe_table_rescan(ProcessViewId(9), open, false, &mut own, 0));
+            hook(&mut engine);
+        }
+        engine.release_view_id(ProcessViewId(9));
+        let rows = &engine.publish.counters.object_skips;
+        let reason = match before && whole {
+            true => unfinished_tables_reason(),
+            false => unread_tables_reason(),
+        };
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].reason, reason, "before {before}, whole {whole}");
+    }
 }
 
 /// A file refused for its relocations is refused every time.

@@ -249,10 +249,21 @@ impl Engine {
         // An incomplete scan says nothing about a file it did not reach or
         // did not read to the end.
         let mut rows = self.owned_watch.take_table_rows(view);
-        rows.retain(|row| {
+        let scanned_ns = crate::attach::monotonic_ns();
+        let waiting: Vec<_> = (waiting.into_iter())
+            .map(|row| WaitingRow {
+                hooked: match rows.iter().find(|old| old.row.subject == row.subject) {
+                    Some(old) => old.hooked,
+                    None => self.hooked_from_elsewhere(view, modules, &row.subject),
+                },
+                row,
+                scanned_ns,
+            })
+            .collect();
+        rows.retain(|WaitingRow { row, .. }| {
             !modules.iter().any(|module| {
                 module.path == row.subject && (complete || module.tables_scan_finished)
-            }) && !(own.iter().chain(&waiting))
+            }) && !(own.iter().chain(waiting.iter().map(|new| &new.row)))
                 .any(|new| new.subject == row.subject && names_unknown_tables(&new.reason))
         });
         if complete {
@@ -264,6 +275,77 @@ impl Engine {
         }
         skipped.append(&mut own);
         owed
+    }
+
+    /// Whether the tables of the file at `path`, which this scan of `view` has
+    /// seen, are known whole from another process.
+    fn hooked_from_elsewhere(
+        &self,
+        view: ProcessViewId,
+        modules: &[ScannedModule],
+        path: &str,
+    ) -> bool {
+        modules.iter().filter(|seen| seen.path == path).any(|seen| {
+            self.publish.modules().iter().any(|known| {
+                known.scanned.view != view
+                    && known.scanned.key == seen.key
+                    && known.scanned.path == seen.path
+                    && known.scanned.tables_scan_finished
+                    && !known.scanned.tables.is_empty()
+            })
+        })
+    }
+
+    /// Asks for the owed rescan of `view`. Once this tick has done what an
+    /// event needs, it is only another look.
+    pub(in crate::discovery::engine) fn request_table_rescan(
+        &mut self,
+        view: ProcessViewId,
+        pid: u32,
+    ) {
+        self.request_again(pid);
+        if let Some(request) = self.refresh_queue.get(&pid) {
+            self.owned_watch.table_rescans.insert(view, request.serial);
+        }
+    }
+
+    /// The tick is over. A rescan that is owed for an open table leaves the
+    /// loader hooks of its process in place, unless an event has come since or
+    /// the hooks are still to be set.
+    pub(in crate::discovery::engine) fn settle_table_rescans(&mut self) {
+        for (view, serial) in std::mem::take(&mut self.owned_watch.table_rescans) {
+            let mut views = self.view_table.views().iter();
+            let Some(pid) = (views.find(|known| known.id() == view)).map(ProcessView::pid) else {
+                continue;
+            };
+            let same = (self.refresh_queue.get(&pid)).is_some_and(|it| it.serial == serial);
+            if same
+                && self.loader_view_has_live_context(view)
+                && !self.retire.intents().contains_key(&view)
+                && !self.view_table.exec_rearm_views().contains_key(&view)
+            {
+                self.refresh_queue.set_asked_by(pid, AskedBy::Look);
+            }
+        }
+    }
+
+    /// An exec at `exec_ns` ended the program of `view`: the rows of its scans
+    /// are filed now. A later scan has seen the new program, which is read
+    /// again. Zero is an unknown time.
+    pub(in crate::discovery::engine) fn file_table_gaps_before(
+        &mut self,
+        view: ProcessViewId,
+        exec_ns: u64,
+    ) {
+        let rows = self.owned_watch.take_table_rows(view);
+        let (new, old): (Vec<_>, Vec<_>) = rows
+            .into_iter()
+            .partition(|row| exec_ns != 0 && row.scanned_ns.is_some_and(|at| at > exec_ns));
+        self.owned_watch.owed_table_gap_rows.insert(view, old);
+        self.file_owed_table_gaps_of(view);
+        if !new.is_empty() {
+            self.owned_watch.owed_table_gap_rows.insert(view, new);
+        }
     }
 
     /// The program of `view` is gone: the rows whose rescan never came are
@@ -399,9 +481,15 @@ impl Engine {
     }
 }
 
-/// A waiting row as it is filed when no rescan can come any more.
-fn unread_table_row(mut row: Skipped) -> Skipped {
-    if row.reason == unfinished_tables_reason() {
+/// A waiting row as it is filed when no rescan can come any more. Where the
+/// file had hooks already it keeps the scan's reason, which the known table of
+/// the file withdraws.
+fn unread_table_row(
+    WaitingRow {
+        mut row, hooked, ..
+    }: WaitingRow,
+) -> Skipped {
+    if row.reason == unfinished_tables_reason() && !hooked {
         row.reason = unread_tables_reason();
     }
     row

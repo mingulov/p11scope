@@ -245,6 +245,7 @@ impl Engine {
                 .filter(|pid| self.pressure_view_shielded(*pid))
             {
                 done.failed.insert(*view);
+                self.owned_watch.forget_table_rescan(*view);
                 failed_refresh_pids.insert(pid);
                 self.request_refresh(pid, crate::attach::monotonic_ns());
                 continue;
@@ -276,6 +277,7 @@ impl Engine {
             done.started |= retirement_changed;
             if !complete {
                 done.failed.insert(*view);
+                self.owned_watch.forget_table_rescan(*view);
                 if let Some(pid) = self
                     .view_table
                     .views()
@@ -669,6 +671,7 @@ impl Engine {
         failed_refresh_pids: &BTreeSet<u32>,
     ) {
         self.complete_refresh_requests(serviced_requests, failed_refresh_pids);
+        self.settle_table_rescans();
         // A tick that completed without dropping breaks the
         // consecutive-drop chain.
         self.newcomer.note_pass_kept();

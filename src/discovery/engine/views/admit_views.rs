@@ -470,7 +470,7 @@ impl Engine {
                         &mut skipped,
                         skips_before,
                     ) {
-                        self.request_refresh(pid, crate::attach::monotonic_ns());
+                        self.request_table_rescan(view.id(), pid);
                         failed_refresh_pids.insert(pid);
                     }
                     self.note_scan_observed(view.id(), view.view_admission(), &modules);

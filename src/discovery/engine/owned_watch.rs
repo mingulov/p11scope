@@ -31,9 +31,13 @@ owned_state! {
         /// retries must never spend this one.
         owned_table_gap_scans: BTreeMap<ProcessViewId, (u32, u64)>,
         /// The rows of a view's last scan about tables it could not read,
-        /// while a rescan is owed. A complete rescan drops them; the view's
-        /// release or the capture's end files them.
-        owed_table_gap_rows: BTreeMap<ProcessViewId, Vec<Skipped>>,
+        /// while a rescan is owed. A scan that sees the file again settles
+        /// them. They are filed when the file, the program or the process
+        /// went first, or the capture ends.
+        owed_table_gap_rows: BTreeMap<ProcessViewId, Vec<WaitingRow>>,
+        /// The serials of the requests by which this tick's scans ask for
+        /// another look at an open table.
+        table_rescans: BTreeMap<ProcessViewId, u64>,
         /// First-seen mono-ns per noticed owned-tree pid, for the rescan
         /// horizon. Pruned by liveness every run (an exit forgets, so a
         /// later pid reuse notices fresh); entries outlive rotation
@@ -65,6 +69,17 @@ owned_state! {
     }
 }
 
+/// A row about a table that waits for the rescan of its process.
+#[derive(Clone, Debug)]
+pub(in crate::discovery::engine) struct WaitingRow {
+    row: Skipped,
+    /// When the scan that wrote it had ended.
+    scanned_ns: Option<u64>,
+    /// The file had hooks from another process before this one was scanned.
+    /// Hooks are per file, so they count its calls too.
+    hooked: bool,
+}
+
 impl OwnedWatchState {
     /// The view was released: a reused number starts with a full retry
     /// budget.
@@ -72,13 +87,19 @@ impl OwnedWatchState {
         self.owned_incomplete_scans.remove(&view);
         self.owned_table_gap_scans.remove(&view);
         self.owed_table_gap_rows.remove(&view);
+        self.table_rescans.remove(&view);
+    }
+
+    /// The hooks of `view` could not be taken off: its request stays as it is.
+    pub(in crate::discovery::engine) fn forget_table_rescan(&mut self, view: ProcessViewId) {
+        self.table_rescans.remove(&view);
     }
 
     /// Takes the rows of `view` that wait for a rescan.
     pub(in crate::discovery::engine) fn take_table_rows(
         &mut self,
         view: ProcessViewId,
-    ) -> Vec<Skipped> {
+    ) -> Vec<WaitingRow> {
         self.owed_table_gap_rows.remove(&view).unwrap_or_default()
     }
 
@@ -89,9 +110,9 @@ impl OwnedWatchState {
         modules: &[ScannedModule],
     ) {
         if let Some(rows) = self.owed_table_gap_rows.get_mut(&view) {
-            rows.retain(|row| {
+            rows.retain(|waiting| {
                 !modules.iter().any(|module| {
-                    module.path == row.subject
+                    module.path == waiting.row.subject
                         && module.tables_scan_finished
                         && !module.tables.is_empty()
                 })
@@ -101,6 +122,7 @@ impl OwnedWatchState {
 
     /// A tick began: retry counts stay only for retained views.
     pub(in crate::discovery::engine) fn prune_retries(&mut self, views: &[ProcessView]) {
+        self.table_rescans.clear();
         if self.owned_incomplete_scans.is_empty() && self.owned_table_gap_scans.is_empty() {
             return;
         }
@@ -137,6 +159,7 @@ impl OwnedWatchState {
             owned_incomplete_scans: BTreeMap::new(),
             owned_table_gap_scans: BTreeMap::new(),
             owed_table_gap_rows: BTreeMap::new(),
+            table_rescans: BTreeMap::new(),
             owned_watch_seen: BTreeMap::new(),
             owned_watch_last_ns: None,
             owned_watch_cursor: None,

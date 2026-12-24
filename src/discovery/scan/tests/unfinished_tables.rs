@@ -196,8 +196,10 @@ fn a_file_with_too_many_relocations_is_refused_once_and_for_all() {
         rows(&mut CaptureWorkBudget::default()),
         [refused_tables_reason()]
     );
-    // A capture that looks again proves the file on its second pass and only
-    // repeats the verdict from then on.
+    let mut held = CaptureWorkBudget::default();
+    held.set_scan_view_held(true);
+    assert_eq!(rows(&mut held), [refused_tables_reason()]);
+    // A capture that looks again repeats the verdict on every pass.
     let mut facts = RetainedFileFacts::default();
     let passes = [0; 4].map(|_| {
         let kept = std::mem::take(&mut facts);
@@ -206,8 +208,8 @@ fn a_file_with_too_many_relocations_is_refused_once_and_for_all() {
         facts = budget.take_retained_file_facts();
         (rows, facts.cursor_counts().unfinished)
     });
-    assert_eq!(passes[0], (vec![], 1));
-    for pass in &passes[1..] {
-        assert_eq!(*pass, (vec![refused_tables_reason()], 0));
+    for (number, pass) in passes.into_iter().enumerate() {
+        let open = usize::from(number == 0);
+        assert_eq!(pass, (vec![refused_tables_reason()], open));
     }
 }

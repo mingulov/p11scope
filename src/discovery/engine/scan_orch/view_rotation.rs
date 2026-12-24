@@ -147,7 +147,7 @@ impl Engine {
                         skips_before,
                     ) {
                         let pid = self.view_table.views()[position].pid();
-                        self.request_again(pid);
+                        self.request_table_rescan(*view_id, pid);
                         deferred_pids.insert(pid);
                     }
                     self.note_scan_observed(

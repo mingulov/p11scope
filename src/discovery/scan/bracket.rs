@@ -1430,7 +1430,7 @@ pub(super) fn scan_view_examined_mode(
         };
         let withhold_complete =
             budget.resume_armed() && (view_held || tables_reprove_below.is_some());
-        let row_suppressed = (view_held || withhold_complete) && !unfinished;
+        let row_suppressed = (view_held || withhold_complete) && !unfinished && !refused;
         if budget.scan_stopped() {
             // Stage before leaving: the stop is exactly what the next
             // pass resumes from (no new interfaces: their sweep never

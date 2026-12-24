@@ -140,9 +140,6 @@ started, or when the files are named in advance (`--prearm-module`,
 `--manifest`). When both containers run before a `--system` capture starts,
 the counts are right, and all calls are shown under one of the two paths.
 
-Workaround: start p11scope after both containers run and have loaded the
-library, and do not name the files.
-
 Since: v0.8.1 behaves the same. Planned fix: a later release.
 
 ## Known limitations in 0.7.3

@@ -63,6 +63,7 @@ impl OwnedInfoDrain {
             .as_fd()
             .try_clone_to_owned()
             .context("duplicating INFO descriptor")?;
+        #[allow(clippy::disallowed_methods)] // The one reader of INFO.
         let data = aya::maps::MapData::from_fd(owned).context("reopening INFO map")?;
         anyhow::ensure!(
             u64::from(data.info()?.id()) == id,

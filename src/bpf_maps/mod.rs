@@ -8,6 +8,9 @@
 //!
 //! An owner writes its map itself. To others it hands out a [`ReadMap`],
 //! which cannot write, and each caller keeps its own failure wording.
+//!
+//! aya can also reopen a map by its number, a descriptor or a pinned path.
+//! clippy.toml refuses that everywhere but in the two ring readers.
 
 pub(crate) mod call_starts;
 pub(crate) mod config;
@@ -22,6 +25,8 @@ mod loaded;
 pub(crate) mod rings;
 pub(crate) mod scope_bitmap;
 pub(crate) mod scope_filter;
+#[cfg(test)]
+mod tests;
 
 pub(crate) use keys::map_key;
 pub use loaded::Ebpf;

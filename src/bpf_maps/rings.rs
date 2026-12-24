@@ -51,6 +51,7 @@ fn reader(ebpf: &Ebpf, key: Key, ring: &RetainedRing) -> Result<RingBuf<MapData>
         .fd
         .try_clone()
         .with_context(|| format!("duplicating retained {key} descriptor"))?;
+    #[allow(clippy::disallowed_methods)] // The one reader of the retained ring.
     let data =
         MapData::from_fd(retained).with_context(|| format!("reopening retained {key} map"))?;
     same(&data)?;

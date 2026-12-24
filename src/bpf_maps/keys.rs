@@ -3,6 +3,9 @@
 //! Who may reach which BPF map. `map_key!("NAME")` compiles only in the home
 //! of the map: the file or directory `HOMES` names. The key itself is private
 //! to that home as long as it keeps the constant to itself.
+//!
+//! `Key::at_home` without the macro is no way round, but its refusal comes
+//! late: outside a constant it compiles anywhere and panics when it runs.
 
 use std::panic::Location;
 
@@ -40,7 +43,7 @@ const HOMES: &[Home] = homes! {
     "src/bpf_maps/scope_filter": "PID_FILTER" "PID_START_TICK";
     "src/attach/counter_banks": "COUNTER_BANK_COMMIT" "COUNTER_BANK_META";
     "src/attach/identity_iter": "config";
-    "src/attach/image_query": "IMAGE_QUERY_CTL" "IMAGE_QUERY_REQUESTS" "IMAGE_CONTINUITY" "IMAGE_TGID_INDEX";
+    "src/attach/image_query": "IMAGE_QUERY_CTL" "IMAGE_QUERY_REQUESTS";
     "src/attach/instance": "G_EPOCH" "INSTANCE_CALIB" "INSTANCE_COUNT" "PROC_EPOCH" "SLOT_FILE" "WATCHED_FILES";
     "src/attach/inventory": "USAGE_CONFIG";
     "src/attach/inventory/activation": "INFO" "INFO_EVIDENCE" "INFO_KIND" "INFO_LIVE" "INFO_START" "USAGE_EVIDENCE";
@@ -67,7 +70,8 @@ pub(crate) struct Key(&'static str);
 
 impl Key {
     /// Refuses a map whose home is not the calling file, which the compiler
-    /// itself names. `map_key!` runs this while compiling.
+    /// itself names. `map_key!` runs this while compiling. A plain call
+    /// compiles anywhere and panics when it runs, so use the macro.
     #[track_caller]
     pub(crate) const fn at_home(map: &'static str) -> Self {
         let caller = Location::caller().file().as_bytes();

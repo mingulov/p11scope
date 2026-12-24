@@ -41,6 +41,21 @@ disallowed-methods = [
     { path = "std::env::set_var", reason = "owner: src/env_switches.rs" },
     { path = "std::env::remove_var", reason = "owner: src/env_switches.rs" },
     { path = "std::io::stderr", reason = "owner: src/sink.rs; diagnostics go through eprintln! or run/diagnostics.rs" },
+    { path = "aya::maps::MapData::from_fd", reason = "a BPF map is reached through its owner (src/bpf_maps)" },
+    { path = "aya::maps::MapData::from_id", reason = "a BPF map is reached through its owner (src/bpf_maps)" },
+    { path = "aya::maps::MapData::from_pin", reason = "a BPF map is reached through its owner (src/bpf_maps)" },
+    { path = "aya::maps::MapInfo::fd", reason = "a BPF map is reached through its owner (src/bpf_maps)" },
+    { path = "aya::maps::MapInfo::from_id", reason = "a BPF map is reached through its owner (src/bpf_maps)" },
+    { path = "aya::maps::MapInfo::from_pin", reason = "a BPF map is reached through its owner (src/bpf_maps)" },
+    { path = "aya::maps::Array::pin", reason = "a BPF map is reached through its owner (src/bpf_maps)" },
+    { path = "aya::maps::CgroupArray::pin", reason = "a BPF map is reached through its owner (src/bpf_maps)" },
+    { path = "aya::maps::HashMap::pin", reason = "a BPF map is reached through its owner (src/bpf_maps)" },
+    { path = "aya::maps::HashOfMaps::pin", reason = "a BPF map is reached through its owner (src/bpf_maps)" },
+    { path = "aya::maps::Map::pin", reason = "a BPF map is reached through its owner (src/bpf_maps)" },
+    { path = "aya::maps::MapData::pin", reason = "a BPF map is reached through its owner (src/bpf_maps)" },
+    { path = "aya::maps::PerCpuArray::pin", reason = "a BPF map is reached through its owner (src/bpf_maps)" },
+    { path = "aya::maps::PerCpuHashMap::pin", reason = "a BPF map is reached through its owner (src/bpf_maps)" },
+    { path = "aya::maps::ProgramArray::pin", reason = "a BPF map is reached through its owner (src/bpf_maps)" },
 ]
 
 disallowed-macros = [

@@ -52,7 +52,7 @@ impl Session {
                 // A Counts group's original cookies and published routes stay
                 // immutable. Whole fresh groups can roll back, but an existing
                 // group's surviving members must never be detached/rebuilt.
-                validate_counter_group_retirement(&self.links, &requested)?;
+                validate_counter_group_retirement(&self.book.links, &requested)?;
             }
         }
         let excluded = if failed_cleanup {
@@ -60,8 +60,8 @@ impl Session {
         } else {
             BTreeSet::new()
         };
-        let Some(affected) = plan_group_rebuild(&self.links, &requested) else {
-            self.pid_pairs.invalidate(&requested);
+        let Some(affected) = plan_group_rebuild(&self.book.links, &requested) else {
+            self.book.pid_pairs.invalidate(&requested);
             let detached = self.detach_links_with_ended(
                 |link| match link {
                     // A group link drops only with all its members.
@@ -73,7 +73,7 @@ impl Session {
                 ended.map(|(owner, proof)| (owner, proof, slots)),
                 &excluded,
             );
-            prune_linkless_retained(&mut self.retained_static, &self.links);
+            prune_linkless_retained(&mut self.book.retained_static, &self.book.links);
             let outcome = detached.map(|()| DetachOutcome::default());
             if outcome.is_ok() {
                 super::super::probes_single::clear_slot_objects(&mut self.ebpf, slots);
@@ -104,7 +104,7 @@ impl Session {
         let mut survivors = Vec::new();
         let mut missing = Vec::new();
         for member in affected.difference(requested) {
-            match self.retained_static.get(member) {
+            match self.book.retained_static.get(member) {
                 Some(target) => survivors.push(target.clone()),
                 None => missing.push(*member),
             }
@@ -172,7 +172,7 @@ impl Session {
             self.setup.key_sizes(),
         )
         .expect("every selected Detailed target has retained pinned facts");
-        let rebuilt_groups = affected_group_count(&self.links, affected);
+        let rebuilt_groups = affected_group_count(&self.book.links, affected);
         // Per-group returns (spec §8.6, like the multi path above):
         // rebuilt length groups need the length return FD, so collect
         // every group's own return program instead of one session-wide
@@ -184,7 +184,7 @@ impl Session {
         for program in programs {
             prog_fds.insert(program, multi_prog_fd(&mut self.ebpf, program)?);
         }
-        self.pid_pairs.invalidate(affected);
+        self.book.pid_pairs.invalidate(affected);
         let detached = self.detach_links_with_ended(
             |link| match link {
                 RegisteredLink::MultiUProbe { slots, .. } => {
@@ -195,9 +195,9 @@ impl Session {
             None,
             excluded,
         );
-        self.global_retirements.select_retained(&survivors);
+        self.book.global_retirements.select_retained(&survivors);
         detached?;
-        prune_linkless_retained(&mut self.retained_static, &self.links);
+        prune_linkless_retained(&mut self.book.retained_static, &self.book.links);
         let continuity_baseline = match static_attachment_baseline_with(
             self,
             Session::pid_attach_baseline,
@@ -232,11 +232,11 @@ impl Session {
             drop,
         );
         publish_kept_multi_bundles(
-            &mut self.links,
-            &mut self.retained_static,
+            &mut self.book.links,
+            &mut self.book.retained_static,
             bundles,
             &survivors,
-            &mut self.pid_pairs,
+            &mut self.book.pid_pairs,
         );
         let AttachOutcome {
             successful,
@@ -248,26 +248,26 @@ impl Session {
             exhausted_enfile: _,
         } = outcome;
         let current_sides = self.current_static_sides();
-        self.pid_pairs.seal(
+        self.book.pid_pairs.seal(
             &continuity_rounds,
             continuity_baseline,
             self.pid_lifecycle
                 .as_ref()
                 .and_then(|tap| tap.facts().ok())
                 .map(|facts| facts.fault_serial),
-            &self.links,
+            &self.book.links,
             &current_sides,
-            &self.retained_static,
+            &self.book.retained_static,
             pid_continuity::comparable_monotonic_ns,
         );
-        self.global_retirements.seal(
+        self.book.global_retirements.seal(
             &continuity_rounds,
-            &self.links,
+            &self.book.links,
             &current_sides,
-            &self.retained_static,
+            &self.book.retained_static,
             pid_continuity::comparable_monotonic_ns,
         );
-        self.successful_static.extend(successful);
+        self.book.successful_static.extend(successful);
         for member in missing {
             rebuild_failures.push((
                 member,
@@ -281,7 +281,7 @@ impl Session {
             rebuild_failures.push((index, reason));
         }
         self.attach.extend(rebuild_failures.iter().cloned());
-        prune_linkless_retained(&mut self.retained_static, &self.links);
+        prune_linkless_retained(&mut self.book.retained_static, &self.book.links);
         Ok(DetachOutcome {
             pending: None,
             recompleted,

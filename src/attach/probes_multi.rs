@@ -85,15 +85,15 @@ impl Session {
             // NativeIo checked the complete grouping/registry envelope before
             // the floor advanced. Its retained extent charge is already in
             // CounterKeepalive and survives even a confirmed clean rollback.
-            reserve_counter_multi_link_capacity(&mut self.links, targets.len())
+            reserve_counter_multi_link_capacity(&mut self.book.links, targets.len())
                 .map_err(|_| anyhow!("private counter registry capacity refused"))?;
             let slots_by_cookie: BTreeMap<_, _> = groups
                 .iter()
                 .flat_map(|group| &group.members)
                 .map(|member| (member.cookie, member.slot.index))
                 .collect();
-            let links = &mut self.links;
-            let pairs = &mut self.pid_pairs;
+            let links = &mut self.book.links;
+            let pairs = &mut self.book.pid_pairs;
             let (_resource_free_bundles, outcome) = attach_target_groups_observed_with(
                 &groups,
                 |_| monotonic_ns(),
@@ -128,8 +128,8 @@ impl Session {
                 .flat_map(|group| &group.members)
                 .map(|member| (member.cookie, member.slot.index))
                 .collect();
-            let links = &mut self.links;
-            let pairs = &mut self.pid_pairs;
+            let links = &mut self.book.links;
+            let pairs = &mut self.book.pid_pairs;
             let (_resource_free_bundles, outcome) = attach_target_groups_observed_with(
                 &groups,
                 |_| monotonic_ns(),
@@ -179,11 +179,11 @@ impl Session {
             },
         )?;
         publish_kept_multi_bundles(
-            &mut self.links,
-            &mut self.retained_static,
+            &mut self.book.links,
+            &mut self.book.retained_static,
             bundles,
             &[],
-            &mut self.pid_pairs,
+            &mut self.book.pid_pairs,
         );
         Ok(outcome)
     }

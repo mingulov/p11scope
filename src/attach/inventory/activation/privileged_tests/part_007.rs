@@ -20,10 +20,11 @@ fn task4_record_registration(
         })
         .collect();
     ensure!(
-        session.successful_static == expected,
+        session.book.successful_static == expected,
         "Detailed static registration tuple missing"
     );
     let retained: BTreeSet<_> = session
+        .book
         .links
         .iter()
         .filter_map(|link| match link {
@@ -36,7 +37,7 @@ fn task4_record_registration(
             _ => None,
         })
         .collect();
-    ensure!(retained == expected && session.retained_static.len() == n);
+    ensure!(retained == expected && session.book.retained_static.len() == n);
     ensure!(
         pins.check_unchanged().map_err(anyhow::Error::msg)?,
         "Detailed registration pin changed"
@@ -116,6 +117,7 @@ fn task4_record_registration(
     for (position, (slot, side)) in expected.iter().enumerate() {
         let target = &slots[*slot as usize];
         let retained = session
+            .book
             .retained_static
             .get(slot)
             .context("retained static target")?;

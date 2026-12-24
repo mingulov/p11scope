@@ -699,7 +699,7 @@ impl PreparedSelectedSession {
                 domain,
                 session.setup.policy(),
                 session.semantic_descriptors(),
-                &session.retained_static,
+                &session.book.retained_static,
                 &session.current_static_sides(),
                 |object| {
                     session
@@ -879,7 +879,7 @@ fn start_selected_attempt(
             .context("selected cleanup worker absent")?
             .live_admission()
             .map_err(anyhow::Error::msg)?;
-        lifecycle::attach_retained_with(&mut session.links, |program| {
+        lifecycle::attach_retained_with(&mut session.book.links, |program| {
             super::Session::attach_lifecycle_program(&mut session.ebpf, program)
                 .with_context(|| format!("attaching required selected {program}"))
         })?;

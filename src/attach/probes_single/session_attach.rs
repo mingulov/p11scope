@@ -134,8 +134,8 @@ impl Session {
                 .collect();
             &switch_targets
         };
-        self.pid_pairs.retarget_gap(targets, objects);
-        self.global_retirements.select(targets, objects);
+        self.book.pid_pairs.retarget_gap(targets, objects);
+        self.book.global_retirements.select(targets, objects);
         // Quarantined indices fail per slot, with their reason, into the
         // same attach-failures evidence ordinary attach failures use, while
         // unrelated targets proceed; a global quarantine refuses the whole
@@ -216,7 +216,8 @@ impl Session {
                 }
             }
             for target in &prepared_targets {
-                self.retained_static
+                self.book
+                    .retained_static
                     .insert(target.slot.index, target.clone());
             }
         }
@@ -255,8 +256,8 @@ impl Session {
             )?
         } else {
             let ebpf = &mut self.ebpf;
-            let links = &mut self.links;
-            let pairs = &mut self.pid_pairs;
+            let links = &mut self.book.links;
+            let pairs = &mut self.book.pid_pairs;
             // Named once: both scheduler entries below share this link
             // I/O; only the selected roots differ.
             let abi_for = |slot: &Slot| {
@@ -363,37 +364,37 @@ impl Session {
             exhausted_enfile: _,
         } = outcome;
         retain_from_successful(
-            &mut self.retained_static,
+            &mut self.book.retained_static,
             targets,
             &attach_targets,
             &successful,
         );
         for target in prepared_targets {
-            if let Some(retained) = self.retained_static.get_mut(&target.slot.index) {
+            if let Some(retained) = self.book.retained_static.get_mut(&target.slot.index) {
                 retained.held = target.held;
             }
         }
         let current_sides = self.current_static_sides();
-        self.pid_pairs.seal(
+        self.book.pid_pairs.seal(
             &continuity_rounds,
             continuity_baseline,
             self.pid_lifecycle
                 .as_ref()
                 .and_then(|tap| tap.facts().ok())
                 .map(|facts| facts.fault_serial),
-            &self.links,
+            &self.book.links,
             &current_sides,
-            &self.retained_static,
+            &self.book.retained_static,
             pid_continuity::comparable_monotonic_ns,
         );
-        self.global_retirements.seal(
+        self.book.global_retirements.seal(
             &continuity_rounds,
-            &self.links,
+            &self.book.links,
             &current_sides,
-            &self.retained_static,
+            &self.book.retained_static,
             pid_continuity::comparable_monotonic_ns,
         );
-        self.successful_static.extend(successful);
+        self.book.successful_static.extend(successful);
         let mut failed: Vec<_> = quarantined_failed;
         failed.extend(switch_failed);
         failed.extend(failures.iter().map(|(slot, _)| *slot));
@@ -405,6 +406,7 @@ impl Session {
         reexec_diagnostic::observe!(self, |diag| {
             let sides = self.current_static_sides();
             let paired = self
+                .book
                 .retained_static
                 .keys()
                 .filter(|slot| {
@@ -473,7 +475,7 @@ impl Session {
         }
         let mut eligible: Vec<Slot> = Vec::new();
         for slot in slots {
-            let Some(retained) = self.retained_static.get(&slot.index) else {
+            let Some(retained) = self.book.retained_static.get(&slot.index) else {
                 outcome
                     .refused
                     .push((slot.index, InPlaceDowngradeRefusal::NoRetainedTarget));
@@ -535,7 +537,7 @@ impl Session {
                 "p11_entry"
             };
             let mut entry_programs = BTreeSet::new();
-            for link in self.links.iter() {
+            for link in self.book.links.iter() {
                 if !link.slots().contains(&slot.index) {
                     continue;
                 }
@@ -651,7 +653,7 @@ impl Session {
                 ));
                 continue;
             }
-            if let Some(retained) = self.retained_static.get_mut(&slot.index) {
+            if let Some(retained) = self.book.retained_static.get_mut(&slot.index) {
                 retained.slot = slot.clone();
             }
             outcome.downgraded.push(slot.index);

@@ -622,7 +622,7 @@ impl Session {
     }
 
     pub(crate) fn has_slot_link(&self, slot: u32) -> bool {
-        links_cover_slot(&self.links, slot)
+        links_cover_slot(&self.book.links, slot)
     }
 
     pub(super) fn detach_links(
@@ -649,8 +649,8 @@ impl Session {
         // Resolve singles' fallible program lookup before extracting any
         // ownership. A refused lookup keeps all native handles untouched and
         // therefore opens no physical detach episode.
-        let choices: Vec<_> = self.links.iter().map(&mut select).collect();
-        for (link, chosen) in self.links.iter().zip(&choices) {
+        let choices: Vec<_> = self.book.links.iter().map(&mut select).collect();
+        for (link, chosen) in self.book.links.iter().zip(&choices) {
             if !chosen {
                 continue;
             }
@@ -670,27 +670,28 @@ impl Session {
                     self.setup.uprobe_scope(),
                     owner,
                     slots,
-                    &self.links,
-                    &self.retained_static,
+                    &self.book.links,
+                    &self.book.retained_static,
                 )
             });
         // Program/group preflight has succeeded. Preserve the held physical
         // points immediately before these exact owned links enter retirement,
         // while the old complete entry/return pair can still be verified.
         let stopped = self.mutation_stopped();
-        self.global_retirements.retire_selected(
+        self.book.global_retirements.retire_selected(
             self.setup.uprobe_scope(),
             stopped,
-            &self.links,
+            &self.book.links,
             &choices,
             excluded,
-            &self.retained_static,
+            &self.book.retained_static,
             pid_continuity::comparable_monotonic_ns,
         );
         let mut choices = choices.into_iter();
-        let selected = extract_selected_links(&mut self.links, &mut self.pid_pairs, |_| {
-            choices.next().expect("one choice per original link")
-        });
+        let selected =
+            extract_selected_links(&mut self.book.links, &mut self.book.pid_pairs, |_| {
+                choices.next().expect("one choice per original link")
+            });
         let affected: BTreeSet<_> = selected
             .iter()
             .filter(|link| {
@@ -705,10 +706,10 @@ impl Session {
         // owned handles are about to enter the first actual detach attempt.
         if matches!(self.setup.uprobe_scope(), UProbeScope::OneProcess(_)) {
             ended_pid_retirement::begin_detach_gap(
-                &mut self.pid_pairs,
+                &mut self.book.pid_pairs,
                 &affected,
                 pid_continuity::comparable_monotonic_ns(),
-                &self.retained_static,
+                &self.book.retained_static,
                 ended,
             );
         }
@@ -762,6 +763,6 @@ impl Session {
     /// Revision of the link registry (see [`RevisedLinks`]): a strided
     /// receipt proof resumes only under the revision it started under.
     pub(crate) fn attachment_revision(&self) -> u64 {
-        self.links.revision
+        self.book.links.revision
     }
 }

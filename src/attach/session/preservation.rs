@@ -59,10 +59,10 @@ impl Session {
         };
         let sides = self.current_static_sides();
         let pairs = pid_continuity::CurrentPairs {
-            book: &self.pid_pairs,
-            links: &self.links,
+            book: &self.book.pid_pairs,
+            links: &self.book.links,
             sides: &sides,
-            retained: &self.retained_static,
+            retained: &self.book.retained_static,
         };
         let Some(tap) = self.pid_lifecycle.as_ref() else {
             reexec_diagnostic::observe!(self, |diag| {
@@ -140,10 +140,10 @@ impl Session {
         let tap = self.pid_lifecycle.as_ref()?;
         let sides = self.current_static_sides();
         let pairs = pid_continuity::CurrentPairs {
-            book: &self.pid_pairs,
-            links: &self.links,
+            book: &self.book.pid_pairs,
+            links: &self.book.links,
             sides: &sides,
-            retained: &self.retained_static,
+            retained: &self.book.retained_static,
         };
         let receipt = pairs.prepare_completed_rearm(
             binding,
@@ -191,10 +191,10 @@ impl Session {
         };
         let sides = self.current_static_sides();
         let pairs = pid_continuity::CurrentPairs {
-            book: &self.pid_pairs,
-            links: &self.links,
+            book: &self.book.pid_pairs,
+            links: &self.book.links,
             sides: &sides,
-            retained: &self.retained_static,
+            retained: &self.book.retained_static,
         };
         let owner = &mut self.pid_owner;
         let ebpf = &self.ebpf;
@@ -254,10 +254,10 @@ impl Session {
         };
         let sides = self.current_static_sides();
         let pairs = pid_continuity::CurrentPairs {
-            book: &self.pid_pairs,
-            links: &self.links,
+            book: &self.book.pid_pairs,
+            links: &self.book.links,
             sides: &sides,
-            retained: &self.retained_static,
+            retained: &self.book.retained_static,
         };
         let valid = pairs.validate(
             receipt,

@@ -445,7 +445,7 @@ impl Session {
             domain,
             session.setup.policy(),
             session.semantic_descriptors(),
-            &session.retained_static,
+            &session.book.retained_static,
             &session.current_static_sides(),
             |object| {
                 session
@@ -476,7 +476,7 @@ impl Session {
                 domain,
                 self.setup.policy(),
                 self.semantic_descriptors(),
-                &self.retained_static,
+                &self.book.retained_static,
                 &self.current_static_sides(),
                 |object| {
                     self.instance
@@ -600,7 +600,7 @@ impl Session {
             count_only_armed,
             stats_slots,
         )?;
-        *session.links = activate_after_preparation_with(Ok(()), || {
+        *session.book.links = activate_after_preparation_with(Ok(()), || {
             attach_lifecycle_with(
                 &mut session.ebpf,
                 Self::attach_lifecycle_program,

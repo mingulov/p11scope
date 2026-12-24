@@ -364,6 +364,7 @@ fn privileged_semantic_capture_multi_reload_and_rebound_successor() -> Result<()
     ensure!(failed.is_empty() && completed.len() == 1 && completed[0].0 == 0);
     let owned_sides = harness
         .session
+        .book
         .links
         .iter()
         .filter(|link| link.slots().contains(&0))
@@ -547,6 +548,7 @@ fn native_full_image_multi_query_and_scan(abi: ElfAbi) -> Result<()> {
     ensure!(failed.is_empty() && session.attach_failures().is_empty());
     ensure!(completed.len() == 1 && completed[0].0 == plan.slots[0].index);
     let owned_sides: Vec<_> = session
+        .book
         .links
         .iter()
         .filter(|link| link.slots().contains(&plan.slots[0].index))

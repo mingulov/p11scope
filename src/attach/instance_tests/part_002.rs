@@ -1,6 +1,7 @@
 
 fn downgrade_session_links(session: &Session) -> Vec<(Vec<u32>, ProducerProgram)> {
     session
+        .book
         .links
         .iter()
         .map(|link| (link.slots().to_vec(), link.producer()))
@@ -280,6 +281,7 @@ fn privileged_downgrade_in_place_object_straddle_keeps_exact_rows_lp64() -> Resu
     ensure!(
         harness
             .session
+            .book
             .retained_static
             .get(&0)
             .is_some_and(|retained| retained.slot.descriptor_index == 0),
@@ -601,6 +603,7 @@ fn privileged_downgrade_in_place_journal_skips_begin_lp64() -> Result<()> {
     ensure!(
         harness
             .session
+            .book
             .retained_static
             .get(&0)
             .is_some_and(|retained| retained.slot.descriptor_index == 0),

@@ -428,7 +428,7 @@ fn production_forwarding_glue_matches_pinned_bodies() {
     pinned_exact(
         "src/attach/image_query.rs",
         "Session::absence_query_storage_bytes",
-        "session_absence_storage( self.instance .watched(object) .map(|watched| watched.maps_keys.len()), self.links.iter().map(|link| link.slots().len()), target_copy, )",
+        "session_absence_storage( self.instance .watched(object) .map(|watched| watched.maps_keys.len()), self.book.links.iter().map(|link| link.slots().len()), target_copy, )",
     );
     pinned_exact(
         "src/attach/image_query.rs",

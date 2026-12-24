@@ -63,6 +63,7 @@ fn downgrade_in_place_tight_loop_keeps_exact_counts_lp64() -> anyhow::Result<()>
     );
     anyhow::ensure!(session.has_slot_link(0));
     let original = session
+        .book
         .retained_static
         .get(&0)
         .context("retained slot 0")?
@@ -130,6 +131,7 @@ fn downgrade_in_place_tight_loop_keeps_exact_counts_lp64() -> anyhow::Result<()>
         );
         anyhow::ensure!(
             session
+                .book
                 .retained_static
                 .get(&0)
                 .is_some_and(|retained| retained.slot.descriptor_index == 0),
@@ -160,6 +162,7 @@ fn downgrade_in_place_tight_loop_keeps_exact_counts_lp64() -> anyhow::Result<()>
             anyhow::ensure!(gate.get(&0, 0)? == 0, "round {round}: reset did not clear");
         }
         session
+            .book
             .retained_static
             .get_mut(&0)
             .context("retained slot 0")?
@@ -209,6 +212,7 @@ fn attach_over_a_set_switch_refuses_semantic_admits_count_only_lp64() -> anyhow:
     );
     anyhow::ensure!(session.has_slot_link(0));
     let original = session
+        .book
         .retained_static
         .get(&0)
         .context("retained slot 0")?
@@ -308,6 +312,7 @@ fn downgrade_detach_replace_to_semantic_captures_arguments_lp64() -> anyhow::Res
     );
     anyhow::ensure!(session.has_slot_link(0));
     let original = session
+        .book
         .retained_static
         .get(&0)
         .context("retained slot 0")?
@@ -366,6 +371,7 @@ fn downgrade_detach_replace_to_semantic_captures_arguments_lp64() -> anyhow::Res
     );
     anyhow::ensure!(
         session
+            .book
             .retained_static
             .get(&0)
             .is_some_and(|retained| retained.slot.descriptor_index == original.descriptor_index),
@@ -426,6 +432,7 @@ fn unarmed_session_refuses_in_place_downgrade_lp64() -> anyhow::Result<()> {
     );
     anyhow::ensure!(session.has_slot_link(0));
     let original = session
+        .book
         .retained_static
         .get(&0)
         .context("retained slot 0")?
@@ -447,6 +454,7 @@ fn unarmed_session_refuses_in_place_downgrade_lp64() -> anyhow::Result<()> {
     anyhow::ensure!(session.has_slot_link(0), "the refusal closed the link");
     anyhow::ensure!(
         session
+            .book
             .retained_static
             .get(&0)
             .is_some_and(|retained| retained.slot.descriptor_index == original.descriptor_index),
@@ -489,7 +497,7 @@ fn rebuild_refuses_semantic_survivor_over_a_set_switch_lp64() -> anyhow::Result<
     anyhow::ensure!(session.has_slot_link(0) && session.has_slot_link(1));
     // Precondition: both slots share one multi group, so detaching
     // one member rebuilds the survivor.
-    let grouped = session.links.iter().any(|link| {
+    let grouped = session.book.links.iter().any(|link| {
         matches!(link, super::RegisteredLink::MultiUProbe { slots, .. }
                 if slots.contains(&0) && slots.contains(&1))
     });
@@ -507,6 +515,7 @@ fn rebuild_refuses_semantic_survivor_over_a_set_switch_lp64() -> anyhow::Result<
     }
     anyhow::ensure!(
         session
+            .book
             .retained_static
             .get(&1)
             .is_some_and(|retained| retained.slot.descriptor_index != 0),
@@ -582,6 +591,7 @@ fn refused_downgrade_commit_disputes_identical_slot_revalidation_lp64() -> anyho
     // still holds exactly as the attach produced it.
     let owner = vec![crate::plan::ModuleId(0)];
     session
+        .book
         .retained_static
         .get_mut(&0)
         .context("retained slot 0")?
@@ -590,6 +600,7 @@ fn refused_downgrade_commit_disputes_identical_slot_revalidation_lp64() -> anyho
     let mut subset_plan = plan.clone();
     subset_plan.slots[0].module_ids = owner;
     let original = session
+        .book
         .retained_static
         .get(&0)
         .context("retained slot 0")?
@@ -613,7 +624,7 @@ fn refused_downgrade_commit_disputes_identical_slot_revalidation_lp64() -> anyho
         domain,
         super::CapturePolicy::Allowlisted,
         Ok(crate::kinds::DESCRIPTORS.to_vec()),
-        &session.retained_static,
+        &session.book.retained_static,
         &session.current_static_sides(),
         |id| pins.retain_inventory_target(id).ok(),
     )
@@ -623,7 +634,7 @@ fn refused_downgrade_commit_disputes_identical_slot_revalidation_lp64() -> anyho
             domain,
             super::CapturePolicy::Allowlisted,
             Ok(crate::kinds::DESCRIPTORS.to_vec()),
-            &session.retained_static,
+            &session.book.retained_static,
             &session.current_static_sides(),
             |id| pins.retain_inventory_target(id).ok(),
             &session.count_only_switched(&attached),
@@ -660,6 +671,7 @@ fn refused_downgrade_commit_disputes_identical_slot_revalidation_lp64() -> anyho
     );
     anyhow::ensure!(
         session
+            .book
             .retained_static
             .get(&0)
             .is_some_and(|retained| retained.slot == original),
@@ -783,6 +795,7 @@ fn collected_partial_group_real_session_guards_refuse_until_terminal_lp64() -> a
     // The group is really shared: every link covering slot 0 also covers
     // slot 1, on both the entry and the return side.
     let covering: Vec<&super::RegisteredLink> = session
+        .book
         .links
         .iter()
         .filter(|link| link.slots().contains(&0))

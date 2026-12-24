@@ -264,7 +264,7 @@ impl Session {
             })?;
             IndividualLinkId::Perf(id)
         };
-        self.links.push(RegisteredLink::DynamicUProbe {
+        self.book.links.push(RegisteredLink::DynamicUProbe {
             program,
             context,
             object,
@@ -399,7 +399,7 @@ impl Session {
         let (entry_id, return_id) = outcome?;
         // Register entry first so selective and terminal drains stop new state
         // before removing the matching return consumer.
-        self.links.extend(
+        self.book.links.extend(
             [(entry_program, entry_id), (return_program, return_id)].map(|(program, id)| {
                 RegisteredLink::DynamicUProbe {
                     program,
@@ -423,7 +423,7 @@ impl Session {
             // No snapshot/copy or false acknowledgement of a refused detach.
             return (Vec::new(), true);
         }
-        let snapshot = dynamic_export_snapshot_with(&self.links, context, |link| match link {
+        let snapshot = dynamic_export_snapshot_with(&self.book.links, context, |link| match link {
             RegisteredLink::DynamicUProbe {
                 context,
                 object,

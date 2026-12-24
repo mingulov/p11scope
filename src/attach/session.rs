@@ -266,7 +266,7 @@ impl Session {
                 IndividualLinkId::Perf(id)
             }
         };
-        self.links.push(RegisteredLink::DiagnosticUProbe {
+        self.book.links.push(RegisteredLink::DiagnosticUProbe {
             program: "p11_entry",
             id,
         });

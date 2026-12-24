@@ -156,9 +156,11 @@ use deferred_slots::DeferredSlots;
 use detach_record::DetachRecord;
 use discovery_cursor::DiscoveryCursor;
 use events_cursor::EventsCursor;
+use link_book::LinkBook;
 use pid_owner::PidOwner;
 use setup_facts::SetupFacts;
 mod clock;
+mod link_book;
 mod links;
 mod load;
 mod probes_multi;
@@ -470,12 +472,10 @@ pub(crate) fn classify_bpf_loop_probe(
 ///         root_seed: panic!("compile-only placeholder"),
 ///         attach: panic!("compile-only placeholder"),
 ///         detach: panic!("compile-only placeholder"),
-///         successful_static: panic!("compile-only placeholder"),
 ///         dynamic_attach_evidence: panic!("compile-only placeholder"),
 ///         setup: panic!("compile-only placeholder"),
 ///         pause_cell: panic!("compile-only placeholder"),
-///         retained_static: panic!("compile-only placeholder"),
-///         links: panic!("compile-only placeholder"),
+///         book: panic!("compile-only placeholder"),
 ///     }
 /// }
 /// ```
@@ -517,23 +517,16 @@ pub struct Session {
     attach: AttachFailures,
     detach: DetachRecord,
     attached_at: AttachTimes,
-    successful_static: BTreeSet<StaticEndpoint>,
     dynamic_attach_evidence: DynamicAttachEvidence,
     setup: SetupFacts,
     /// `None` once the pause coordinator took it (see [`PauseCell`]).
     pause_cell: Option<PauseCell>,
-    /// Exact reattach facts per statically attached slot, retained so a
-    /// multi-group rebuild can reattach surviving siblings; pruned as the
-    /// slot's last link detaches (see [`RetainedStaticTarget`]).
-    retained_static: BTreeMap<u32, RetainedStaticTarget>,
     count_only: CountOnly,
-    pid_pairs: pid_continuity::PairBook,
-    global_retirements: global_retirement::Retirements,
     native_retirement: native_retirement::NativeRetirement,
     deferred: DeferredSlots,
     pid_owner: PidOwner,
     pid_lifecycle: Option<PidLifecycleTap>,
-    links: RevisedLinks,
+    book: LinkBook,
     /// Task 3 Stage A continuity witness: hook links, watched files and the
     /// refusal reason when instance routing is unavailable.
     instance: InstanceTracking,

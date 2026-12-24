@@ -204,8 +204,8 @@ impl NativeIo<'_> {
                 self.reservation,
                 (retained, transient, metadata, fds),
                 &slots[fresh.first as usize..fresh.end as usize],
-                self.session.links.len(),
-                self.session.links.capacity(),
+                self.session.book.links.len(),
+                self.session.book.links.capacity(),
             )
             .map_err(|refusal| (refusal, None))?;
         }

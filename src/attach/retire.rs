@@ -26,7 +26,7 @@ impl Drop for Session {
             self.stop_gate.request_stop();
             let _ = selected.close();
         }
-        invalidate_pid_session(&mut self.pid_pairs, self.pid_lifecycle.as_ref());
+        invalidate_pid_session(&mut self.book.pid_pairs, self.pid_lifecycle.as_ref());
         // Refuse continuity before closing any owned producer/hook link.
         self.image_coverage.fail();
         let keepalive = self
@@ -35,7 +35,7 @@ impl Drop for Session {
             .map(|banks| Arc::clone(&banks.keepalive));
         let ebpf = &mut self.ebpf;
         self.native_retirement.abandon_collected_with(
-            &self.links,
+            &self.book.links,
             self.cleanup_worker.as_ref(),
             |original| {
                 take_collected_owned_link(ebpf, original)
@@ -45,11 +45,12 @@ impl Drop for Session {
         // Never block on a worker-owned link: leftovers move to the
         // worker and close in the background (at process exit the kernel
         // finishes). Evidence is best-effort; there is no caller to fail.
-        if self.links.is_empty() {
+        if self.book.links.is_empty() {
             return;
         }
         let leases = Arc::new(
-            self.retained_static
+            self.book
+                .retained_static
                 .values()
                 .filter_map(RetainedStaticTarget::retirement_lease)
                 .collect(),
@@ -59,7 +60,7 @@ impl Drop for Session {
             .counter_banks
             .as_ref()
             .map(|banks| Arc::clone(&banks.keepalive));
-        for link in std::mem::take(&mut *self.links) {
+        for link in std::mem::take(&mut *self.book.links) {
             let producer = link.producer();
             if let Ok(links) = take_owned_links(&mut self.ebpf, link) {
                 owned.extend(links.into_iter().map(|link| {
@@ -109,16 +110,17 @@ impl Session {
                 ));
             }
         }
-        invalidate_pid_session(&mut self.pid_pairs, self.pid_lifecycle.as_ref());
+        invalidate_pid_session(&mut self.book.pid_pairs, self.pid_lifecycle.as_ref());
         // No owner proof may survive retirement of the continuity hooks.
         self.image_coverage.fail();
         let started = crate::clock::now();
         let worker = self.take_cleanup_worker()?;
-        let had_work = !self.links.is_empty()
+        let had_work = !self.book.links.is_empty()
             || self.instance.hook_link_count() != 0
             || worker.has_submissions();
         let leases = Arc::new(
-            self.retained_static
+            self.book
+                .retained_static
                 .values()
                 .filter_map(RetainedStaticTarget::retirement_lease)
                 .collect(),
@@ -150,7 +152,7 @@ impl Session {
         match family {
             TerminalProducerFamily::Registered => {
                 let mut outcomes = Vec::new();
-                for link in std::mem::take(&mut *self.links) {
+                for link in std::mem::take(&mut *self.book.links) {
                     let producer = link.producer();
                     let slots: Vec<u32> = link.slots().to_vec();
                     match take_owned_links(&mut self.ebpf, link) {
@@ -328,8 +330,8 @@ impl Session {
             || self.native_retirement.blocking()
             || !self.deferred.is_empty();
         revival_detached_from(
-            &self.links,
-            &self.retained_static,
+            &self.book.links,
+            &self.book.retained_static,
             self.detach.quarantine(),
             blocked,
             retired,
@@ -354,7 +356,7 @@ impl Session {
         if failed
             || self.native_retirement.takes_off(slots)
             || !self.deferred.slots().is_disjoint(slots)
-            || self.links.iter().any(covered)
+            || self.book.links.iter().any(covered)
         {
             return OldHooks::Function;
         }
@@ -364,7 +366,7 @@ impl Session {
             } if objects.contains(object) => Some(*context),
             _ => None,
         };
-        let contexts: Vec<_> = self.links.iter().filter_map(follows_loader).collect();
+        let contexts: Vec<_> = self.book.links.iter().filter_map(follows_loader).collect();
         if contexts.is_empty() {
             OldHooks::Off
         } else {

@@ -156,7 +156,7 @@ impl super::super::Session {
             self.instance
                 .watched(object)
                 .map(|watched| watched.maps_keys.len()),
-            self.links.iter().map(|link| link.slots().len()),
+            self.book.links.iter().map(|link| link.slots().len()),
             target_copy,
         )
     }

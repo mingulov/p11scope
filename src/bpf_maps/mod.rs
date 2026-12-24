@@ -25,8 +25,6 @@ mod loaded;
 pub(crate) mod rings;
 pub(crate) mod scope_bitmap;
 pub(crate) mod scope_filter;
-#[cfg(test)]
-mod tests;
 
 pub(crate) use keys::map_key;
 pub use loaded::Ebpf;

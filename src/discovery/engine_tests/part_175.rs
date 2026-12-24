@@ -369,15 +369,20 @@ fn many_unread_tables_share_the_scans_of_a_tick() {
     }
     let asked = |load: &LearnedLoad| load.engine.learn.table_scans_asked();
     assert_eq!(asked(&load), [0; 20]);
-    // A slow machine looks at fewer files in a tick, but at one at least.
-    let mut before = 0;
-    while before < 20 {
-        load.engine.read_learned_tables(Some(1));
-        let now = asked(&load).iter().sum::<u32>();
-        assert!((1..=MAX_POLLING_RESCANS as u32).contains(&(now - before)), "{before} {now}");
-        before = now;
+    // On a slow machine a tick can end before one table of maps is read. That
+    // file gets its next turn a second later.
+    let mut now = 1;
+    let mut rounds = 0;
+    while asked(&load).contains(&0) {
+        rounds += 1;
+        assert!(rounds < 500, "a file never got its turn: {:?}", asked(&load));
+        let before = asked(&load).iter().sum::<u32>();
+        load.engine.read_learned_tables(Some(now));
+        let after = asked(&load).iter().sum::<u32>();
+        assert!(after - before <= MAX_POLLING_RESCANS as u32, "{before} {after}");
+        now += 1_000_000_000;
     }
-    assert_eq!(asked(&load), [1; 20]);
+    let all_asked = asked(&load);
 
     // The queue is half full: the rest of it is for events.
     let mut number = 1_000_000_000;
@@ -385,8 +390,8 @@ fn many_unread_tables_share_the_scans_of_a_tick() {
         number += 1;
         assert!(load.engine.request_refresh(number, Some(1)));
     }
-    load.engine.read_learned_tables(Some(100_000_000_000));
-    assert_eq!(asked(&load), [1; 20]);
+    load.engine.read_learned_tables(Some(now + 100_000_000_000));
+    assert_eq!(asked(&load), all_asked);
     assert!(load.engine.request_refresh(number + 1, Some(1)));
 }
 

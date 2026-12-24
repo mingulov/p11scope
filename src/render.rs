@@ -173,10 +173,10 @@ pub struct Evidence {
     /// Layout-evidence labels behind those slots, for the note.
     #[serde(skip)]
     pub standard_layout_evidence: Vec<String>,
-    /// The capture was narrowed to one running process (`--pid`), which
-    /// may have called its providers before the hooks went in.
+    /// Provider files refused at first and hooked afterwards: a skip still
+    /// stands for them beside counted calls.
     #[serde(skip)]
-    pub attached_to_pid: bool,
+    pub watched_late: Vec<String>,
     pub semantic_history_drops: u64,
     pub pending_at_end: u64,
     /// Ring-buffer records rejected by the size check (`events::OwnedDrain`/`EventDrain`).

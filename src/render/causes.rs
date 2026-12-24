@@ -159,9 +159,20 @@ pub(super) fn cause_fragments(
                         refused_files.insert(module.name.as_str());
                     }
                 }
-                let refused = refused_files.len() as u64;
                 let partially_covered = partial_files.difference(&refused_files).count() as u64;
+                // A file hooked after its refusal has counted calls: it was
+                // watched late, not left unwatched.
+                let late = refused_files
+                    .iter()
+                    .filter(|file| ev.watched_late.iter().any(|path| path == *file))
+                    .count() as u64;
+                let refused = refused_files.len() as u64 - late;
                 for (n, one, many) in [
+                    (
+                        late,
+                        "provider file watched late",
+                        "provider files watched late",
+                    ),
                     (
                         refused,
                         "provider file not watched",
@@ -858,7 +869,7 @@ impl DiscoveryEvidence {
 const COUNTS_COMPLETE: &str = "counts complete since probes attached";
 
 /// The one coverage line shared by the profile summary and the trace
-/// tail: `coverage: complete`; `coverage: partial — counts complete since
+/// tail: `coverage: complete since the probes attached`; `coverage: partial — counts complete since
 /// probes attached; …` when names are the only gap (the text states the same PARTIAL verdict
 /// as JSON, with counts complete in plain words); the owned-run
 /// missed-load remedy, with an active identity-refusal fragment
@@ -877,13 +888,8 @@ pub(crate) fn coverage_line(ev: &Evidence, verbose: bool) -> String {
 
 fn coverage_line_base(ev: &Evidence, verbose: bool) -> String {
     if ev.completeness == "COMPLETE" {
-        // A running process may have called before the hooks: say from when.
-        let since = if ev.attached_to_pid {
-            " since the probes attached"
-        } else {
-            ""
-        };
-        return format!("coverage: complete{since}");
+        // Whatever ran before the hooks may have called: say from when.
+        return "coverage: complete since the probes attached".to_string();
     }
     if missed_provider_load(ev) {
         let mut line = "coverage: partial - the command loaded its provider before probes \

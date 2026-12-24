@@ -328,7 +328,10 @@ fn deep_scan_selection_absent_keeps_output_unchanged() {
     assert!(ev.discovery.deep_scan_selection.is_none());
     ev.verdict();
     assert_eq!(ev.completeness, "COMPLETE");
-    assert_eq!(coverage_line(&ev, false), "coverage: complete");
+    assert_eq!(
+        coverage_line(&ev, false),
+        "coverage: complete since the probes attached"
+    );
     for document in [
         profile_json(
             &reports_fixture(),

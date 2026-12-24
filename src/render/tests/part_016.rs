@@ -351,7 +351,10 @@ fn coverage_line_names_kernel_halt_and_root_failures() {
 fn coverage_line_kernel_control_quiet_twin() {
     let mut ev = evidence();
     ev.verdict();
-    assert_eq!(coverage_line(&ev, false), "coverage: complete");
+    assert_eq!(
+        coverage_line(&ev, false),
+        "coverage: complete since the probes attached"
+    );
     assert!(!coverage_line(&ev, false).contains("identity"));
 }
 

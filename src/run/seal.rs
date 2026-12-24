@@ -411,7 +411,7 @@ pub(crate) fn evidence_for(
         interface_list: plan.interface_list.clone(),
         event_loss: kernel_evidence.ring_loss,
         coverage_retired_slots: engine.coverage_retired_slots(),
-        attached_to_pid: engine.scope_is_one_pid(),
+        watched_late: Vec::new(),
         start_insert_failures: kernel_evidence.start_insert_failures,
         unmatched_returns: kernel_evidence.unmatched_returns,
         rv_update_failures: kernel_evidence.rv_update_failures,
@@ -580,6 +580,7 @@ pub(crate) fn evidence_for(
             },
         ));
     }
+    ev.watched_late = render::watched_late(&ev, reports);
     ev.verdict_with_selection(include_selection);
     ev
 }

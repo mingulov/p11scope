@@ -374,10 +374,10 @@ semantics, use the separate
 
 Terminal text is short by default: the main results (providers, callers,
 functions and mechanisms, key-operation rows), one coverage status line
-(`coverage: complete`, with `--pid` `coverage: complete since the probes
-attached`, or `coverage: partial` with plain-word reasons —
-including `coverage: partial - counts complete since probes attached; ...`
-when only names are unconfirmed), and a
+(`coverage: complete since the probes attached`, or `coverage: partial` with
+plain-word reasons — including `coverage: partial - counts complete since
+probes attached; ...` when only names are unconfirmed; `inventory` reads
+`coverage: complete`), and a
 `run with -v for details` hint. `-v` / `--verbose` shows the full detail —
 every gap and limitation with reasons, evidence, per-slot or per-table data,
 timing — plus the informational stderr notes. `--quiet` prints only the
@@ -1357,8 +1357,8 @@ this line appears only when the run did not pause (explicit `--pause
 never`). With `-v`, each plain reason is paired with its
 machine cause name, and the `Evidence:` line repeats the same verdict
 reasons after the probe and slot counts. A `COMPLETE` verdict reads
-`coverage: complete` (with `--pid`, `coverage: complete since the probes
-attached`: the process may have called earlier). `--manifest` still matters only for providers with
+`coverage: complete since the probes attached`: what a running process called
+earlier is not counted. `--manifest` still matters only for providers with
 non-standard tables, whose layout the scan cannot verify on its own.
 
 When calls fail, the profile text says why: an `ERROR REASONS:` section

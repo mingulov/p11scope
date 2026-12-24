@@ -12,6 +12,7 @@ use matchers::{
 mod module_gaps;
 mod reasons;
 mod skip_rows;
+pub(crate) use module_gaps::watched_late;
 pub(in crate::render) use module_gaps::{
     concise_module_gap_lines, excluded_lines, module_gap_lines, unmatched_module_lines,
 };
@@ -663,9 +664,9 @@ pub fn scope_summary_with_verbosity_and_internal(
         text.push_str(&unattributed_provider_line(ev, verbose, reports));
     }
     if verbose {
-        text.push_str(&module_gap_lines(ev, reports));
+        text.push_str(&module_gap_lines(ev));
     } else if verbosity == TextVerbosity::Concise {
-        text.push_str(&concise_module_gap_lines(ev, reports));
+        text.push_str(&concise_module_gap_lines(ev));
     }
     text.push_str(&excluded_lines(ev));
     text.push_str(&unmatched_module_lines(ev));

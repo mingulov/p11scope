@@ -654,7 +654,7 @@ fn evidence_verdict(
         object_capture: render::ObjectCaptureEvidence::for_build(false),
         exit_rescans: Default::default(),
         pid_descendant_gaps: 0,
-        attached_to_pid: false,
+        watched_late: Vec::new(),
         pid_descendant_gaps_admitted: 0,
         member_stop_attached: 0,
         member_stop_unattached: 0,

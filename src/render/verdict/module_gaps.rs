@@ -65,7 +65,7 @@ pub(in crate::render) fn display_module_gaps(skipped: &[SkippedOut]) -> Vec<(Str
 /// instead of repeating the long planner reason per file; the header
 /// counts covered rows, so a fold reads "showing 3 of 3", never a
 /// hidden remainder. Empty when nothing was refused.
-pub(in crate::render) fn concise_module_gap_lines(ev: &Evidence, reports: &[SlotReport]) -> String {
+pub(in crate::render) fn concise_module_gap_lines(ev: &Evidence) -> String {
     let total = ev.discovery.modules_skipped.len();
     if total == 0 {
         return String::new();
@@ -76,7 +76,7 @@ pub(in crate::render) fn concise_module_gap_lines(ev: &Evidence, reports: &[Slot
     // sits, so severity order survives.
     let late: Vec<bool> = display
         .iter()
-        .map(|(_, row)| hooked_late(ev, reports, row))
+        .map(|(_, row)| hooked_late(ev, row))
         .collect();
     let mut folds: std::collections::BTreeMap<(&str, bool), Vec<usize>> =
         std::collections::BTreeMap::new();
@@ -135,26 +135,39 @@ pub(in crate::render) fn concise_module_gap_lines(ev: &Evidence, reports: &[Slot
 
 /// What stands for a refused file at which calls were counted all the same:
 /// the refusal was an earlier pass, and the hooks went in afterwards.
-const HOOKS_SET_LATE: &str = "hooks were set late; earlier calls are missing";
+const HOOKS_SET_LATE: &str = "hooks were set late; earlier calls may be missing";
 
-/// Whether a whole refusal of a proxy closure array stands beside counted
-/// calls at that file. Every file seen under the refused path must have
-/// counted calls: a refusal does not say which of two same-path files it is.
-fn hooked_late(ev: &Evidence, reports: &[SlotReport], skipped: &SkippedOut) -> bool {
-    if !crate::plan::is_closure_array_refusal(&skipped.reason)
-        || crate::plan::is_partial_coverage(&skipped.reason)
-    {
-        return false;
-    }
+/// The refused provider files at which calls were counted all the same: a
+/// whole refusal of a proxy closure array whose tables attached later. Every
+/// file seen under the refused path must have counted calls, because a
+/// refusal does not say which of two same-path files it is.
+pub(crate) fn watched_late(ev: &Evidence, reports: &[SlotReport]) -> Vec<String> {
     let modules = &ev.discovery.modules;
-    let mut at_path = modules.iter().filter(|m| m.path == skipped.name).peekable();
-    at_path.peek().is_some()
-        && at_path.all(|module| {
-            reports.iter().any(|row| {
-                (row.calls > 0 || row.in_flight > 0)
-                    && crate::provider_sum::row_provider(row, modules) == Some(module.id)
-            })
+    let counted = |module: &DiscoveredModule| {
+        reports.iter().any(|row| {
+            (row.calls > 0 || row.in_flight > 0)
+                && crate::provider_sum::row_provider(row, modules) == Some(module.id)
         })
+    };
+    ev.discovery
+        .modules_skipped
+        .iter()
+        .filter(|skipped| {
+            let mut at_path = modules.iter().filter(|m| m.path == skipped.name).peekable();
+            refused_whole(skipped) && at_path.peek().is_some() && at_path.all(counted)
+        })
+        .map(|skipped| skipped.name.clone())
+        .collect()
+}
+
+fn refused_whole(skipped: &SkippedOut) -> bool {
+    crate::plan::is_closure_array_refusal(&skipped.reason)
+        && !crate::plan::is_partial_coverage(&skipped.reason)
+}
+
+/// Whether this skip is one of a file that was watched late after all.
+fn hooked_late(ev: &Evidence, skipped: &SkippedOut) -> bool {
+    refused_whole(skipped) && ev.watched_late.contains(&skipped.name)
 }
 
 /// One folded concise line for identical proxy-closure refusals: the
@@ -225,7 +238,7 @@ pub(in crate::render) fn shared_library_stem(names: &[&str]) -> Option<String> {
 /// partially covered module with its reason in plain words, what is still
 /// counted, and the hint. Empty when nothing was refused. Paths and reasons
 /// come from target-namespace labels, so every one is control-escaped.
-pub(in crate::render) fn module_gap_lines(ev: &Evidence, reports: &[SlotReport]) -> String {
+pub(in crate::render) fn module_gap_lines(ev: &Evidence) -> String {
     let total = ev.discovery.modules_skipped.len();
     if total == 0 {
         return String::new();
@@ -239,7 +252,7 @@ pub(in crate::render) fn module_gap_lines(ev: &Evidence, reports: &[SlotReport])
         out.push_str(&format!(
             "  {}: {}\n",
             escape_controls(&name),
-            gap_line_body(skipped, hooked_late(ev, reports, skipped))
+            gap_line_body(skipped, hooked_late(ev, skipped))
         ));
     }
     if total > shown {

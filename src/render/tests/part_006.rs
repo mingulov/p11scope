@@ -17,7 +17,7 @@ fn concise_gaps_fold_identical_closure_refusals_into_one_short_line() {
             reason: PROXY_AWAITING.into(),
         });
     }
-    let out = concise_module_gap_lines(&ev, &[]);
+    let out = concise_module_gap_lines(&ev);
     assert!(out.contains("Module gaps (showing 3 of 3):"), "{out}");
     assert!(
         out.contains(
@@ -28,7 +28,7 @@ fn concise_gaps_fold_identical_closure_refusals_into_one_short_line() {
     assert!(!out.contains("lookalike function tables"), "{out}");
     assert!(!out.contains("same-path file"), "{out}");
     // Verbose keeps every row with the long reason.
-    let verbose = module_gap_lines(&ev, &[]);
+    let verbose = module_gap_lines(&ev);
     assert!(
         verbose.contains("Module gaps (showing 3 of 3):"),
         "{verbose}"
@@ -57,7 +57,7 @@ fn concise_gaps_fold_keys_on_the_exact_closure_reason() {
         name: "/opt/libb.so".into(),
         reason: SECOND.into(),
     });
-    let out = concise_module_gap_lines(&ev, &[]);
+    let out = concise_module_gap_lines(&ev);
     assert!(out.contains("Module gaps (showing 3 of 3):"), "{out}");
     assert!(
         out.contains(
@@ -91,7 +91,7 @@ fn concise_gaps_fold_leaves_capacity_remedies_in_place() {
         name: "/opt/x.so".into(),
         reason: "capacity".into(),
     });
-    let out = concise_module_gap_lines(&ev, &[]);
+    let out = concise_module_gap_lines(&ev);
     assert!(out.contains("Module gaps (showing 3 of 3):"), "{out}");
     assert!(
         out.contains(
@@ -121,7 +121,7 @@ fn concise_gaps_fold_mixed_families_into_provider_files() {
             reason: PROXY_AWAITING.into(),
         });
     }
-    let out = concise_module_gap_lines(&ev, &[]);
+    let out = concise_module_gap_lines(&ev);
     assert!(out.contains("Module gaps (showing 2 of 2):"), "{out}");
     assert!(
         out.contains(

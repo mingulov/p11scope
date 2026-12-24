@@ -368,17 +368,19 @@ pub(in crate::inventory_present) fn render_verbose_departed(
         let dropped = departed.identities_dropped;
         // With no name kept for the entries, the count is all folded callers.
         let programs = match called().count() as u64 {
-            0 => departed.callers,
+            0 => departed.callers.saturating_sub(dropped),
             named => named,
         };
         let one = programs == 1 && dropped == 0;
+        let unnamed = if dropped == 1 { "" } else { "s" };
         let folded = match (one, dropped) {
             (true, _) => String::new(),
             (false, 0) => format!(", {programs} folded"),
-            (false, _) => format!(
-                ", {programs} folded; {dropped} more ended program{} not named",
-                if dropped == 1 { "" } else { "s" }
-            ),
+            // Every program left is past the name limit.
+            (false, _) if programs == 0 => format!(", {dropped} ended program{unnamed} not named"),
+            (false, _) => {
+                format!(", {programs} folded; {dropped} more ended program{unnamed} not named")
+            }
         };
         let mut label = format!("At least {} entries observed", departed.entries);
         if !one {

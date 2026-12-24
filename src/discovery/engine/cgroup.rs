@@ -131,11 +131,6 @@ impl EngineCgroupState {
 }
 
 impl Engine {
-    /// Whether the capture was narrowed to one process (`--pid`).
-    pub(crate) fn scope_is_one_pid(&self) -> bool {
-        matches!(self.inputs.scope(), Scope::Pid(_))
-    }
-
     pub(crate) fn pid_descendant_gaps(&self) -> u64 {
         if self.admits_generations() {
             self.cgroup.pid_descendant_gaps

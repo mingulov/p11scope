@@ -47,7 +47,7 @@ fn terminal_summary_over_two_providers_says_a_passed_on_call_counts_twice() {
             "103 completed calls; 1 returned error; 1 entry without an observed return."
                 .to_string(),
             crate::provider_sum::PASSED_ON_CALLS.to_string(),
-            "coverage: complete".to_string(),
+            "coverage: complete since the probes attached".to_string(),
         ]
     );
 }
@@ -134,7 +134,7 @@ fn caller_reasons_roll_up_per_caller_function_and_rv() {
         vec![
             "5 completed calls; 4 returned errors; 0 entries without an observed return."
                 .to_string(),
-            "coverage: complete".to_string(),
+            "coverage: complete since the probes attached".to_string(),
             "CALLER ERROR REASONS:".to_string(),
             "\"firefox\" (PID 100) exe=\"/usr/bin/firefox\": C_OpenSession: CKR_PIN_INCORRECT x2"
                 .to_string(),

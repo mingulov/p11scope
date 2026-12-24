@@ -162,36 +162,42 @@ fn a_refused_file_beside_counted_rows_says_the_hooks_were_set_late() {
     for (verbosity, late) in [
         (
             crate::cli::TextVerbosity::Concise,
-            "  /opt/libforward.so: hooks were set late; earlier calls are missing\n",
+            "  /opt/libforward.so: hooks were set late; earlier calls may be missing\n",
         ),
         (
             crate::cli::TextVerbosity::Verbose,
-            "  /opt/libforward.so: hooks were set late; earlier calls are missing (at first: ",
+            "  /opt/libforward.so: hooks were set late; earlier calls may be missing (at first: ",
         ),
     ] {
+        ev.watched_late = watched_late(&ev, &rows);
         let text = scope_summary_with_verbosity("system", &rows, &ev, verbosity);
         assert!(text.contains(late), "{text}");
         assert!(!text.contains("calls made to it are not counted"), "{text}");
+        assert!(text.contains("1 provider file watched late"), "{text}");
+        assert!(!text.contains("provider file not watched"), "{text}");
         // Without a counted row at the file the refusal stands as it is.
+        ev.watched_late = watched_late(&ev, &rows[1..]);
         let text = scope_summary_with_verbosity("system", &rows[1..], &ev, verbosity);
         assert!(text.contains("calls made to it are not counted"), "{text}");
+        assert!(text.contains("1 provider file not watched"), "{text}");
         assert!(!text.contains("hooks were set late"), "{text}");
+        assert!(!text.contains("watched late"), "{text}");
     }
 }
 
-/// Only `--pid` can have missed earlier calls of a running process.
+/// Programs that ran before the hooks may have called, whatever the scope.
 #[test]
-fn a_complete_capture_of_one_process_is_complete_since_the_probes_attached() {
+fn a_complete_capture_is_complete_since_the_probes_attached() {
     let mut ev = evidence();
     ev.verdict();
     assert_eq!(ev.completeness, "COMPLETE");
-    assert!(scope_summary("system", &[], &ev).contains("coverage: complete\n"));
-    ev.attached_to_pid = true;
-    let text = scope_summary("pid", &[], &ev);
-    assert!(
-        text.contains("coverage: complete since the probes attached\n"),
-        "{text}"
-    );
+    for scope in ["system", "cgroup", "pid"] {
+        let text = scope_summary(scope, &[], &ev);
+        assert!(
+            text.contains("coverage: complete since the probes attached\n"),
+            "{text}"
+        );
+    }
 }
 
 /// The mechanism and session counts of two providers carry the sentence.

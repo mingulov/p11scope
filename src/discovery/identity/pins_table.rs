@@ -30,6 +30,9 @@ pub(crate) struct RawObjectInstance {
 
 impl RawObjectInstance {
     pub(super) fn scanned(module: &ScannedModule, key: ObjectKey, path: &str) -> Option<Self> {
+        if module.is_read_from_file() {
+            return Self::prearm(key, path.into());
+        }
         Some(Self {
             mount_namespace: Some(module.mount_namespace),
             key,

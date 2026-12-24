@@ -60,6 +60,7 @@ mod bracket;
 mod budget;
 mod cache;
 mod decode;
+mod file_tables;
 mod witness;
 
 pub(crate) use self::acquire::*;
@@ -67,6 +68,7 @@ pub(crate) use self::bracket::*;
 pub(crate) use self::budget::*;
 pub(crate) use self::cache::*;
 pub(crate) use self::decode::*;
+pub(crate) use self::file_tables::*;
 pub(crate) use self::witness::*;
 use super::{kernel_identity, scan_pass};
 

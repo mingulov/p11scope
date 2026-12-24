@@ -363,6 +363,16 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
             pinned.refile_split_prearm_alias(&input.path);
         }
     }
+    // Tables read from those files themselves. They come after the manifests
+    // were compared with the scan: a file does not confirm what a manifest
+    // says of it.
+    let from_files = discovered.learn.run_modules().iter();
+    scan_modules.extend(
+        from_files
+            .filter(|module| module.is_read_from_file())
+            .filter(|module| pinned.id_for_prearm(module.key, &module.path).is_some())
+            .cloned(),
+    );
     // Pre-6.8 overlayfs splits the manifest join: the helper recorded the
     // maps/backing key while each manifest pin files the opened fd's overlay
     // key. Re-file every split alias onto its scan pin — proved by the shared
@@ -417,8 +427,10 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
             .iter()
             .filter_map(|manifest| manifest_module_object(manifest, &pinned))
             .collect();
-        let scan_objects: BTreeSet<PinnedObjectId> =
-            modules.iter().map(|module| module.object).collect();
+        let scan_objects: BTreeSet<PinnedObjectId> = (modules.iter())
+            .filter(|module| !module.scanned.is_read_from_file())
+            .map(|module| module.object)
+            .collect();
         for input in &prearm.inputs {
             let Some(id) = pinned.id_for_prearm(input.key, &input.path) else {
                 continue;
@@ -563,7 +575,36 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
     // Freeze each pre-arm watch's declared endpoint set from the
     // operator-declared keys, and record the build's module set: assembly
     // reads late discovery off it.
-    let declared = plan::operator_target_keys(&accepted, &prearm_pieces, &pinned);
+    let mut declared = plan::operator_target_keys(&accepted, &prearm_pieces, &pinned);
+    // Functions known from the file's own tables are hooked with the others,
+    // before the capture starts.
+    for module in modules
+        .iter()
+        .filter(|module| module.scanned.is_read_from_file())
+    {
+        let Some(keys) = declared.get_mut(&module.object) else {
+            continue;
+        };
+        let entries = module
+            .scanned
+            .tables
+            .iter()
+            .flat_map(|table| &table.entries);
+        let objects = module.entry_objects.iter().flatten();
+        for (entry, object) in entries.zip(objects) {
+            let key = plan::AttachKey {
+                object: *object,
+                file_offset: entry.file_offset,
+            };
+            if plan
+                .slots
+                .iter()
+                .any(|slot| plan::AttachKey::of(slot) == key)
+            {
+                keys.insert(key);
+            }
+        }
+    }
     discovered.prearm_watch.restart();
     discovered
         .prearm_watch

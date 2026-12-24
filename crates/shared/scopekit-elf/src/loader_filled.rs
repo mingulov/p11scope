@@ -320,6 +320,34 @@ pub fn read_loader_filled(
     Ok(spans)
 }
 
+/// The loaded segments of a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedSegments {
+    pub abi: ElfAbi,
+    /// Each with whether it is writable.
+    pub loads: Vec<(LoadSegment, bool)>,
+}
+
+/// Reads which segments of `file` a loader maps, for the kind of file that
+/// [`read_loader_filled`] can tell the words of.
+pub fn read_loaded_segments(file: &std::fs::File) -> Result<LoadedSegments, String> {
+    let mut reader = Reader {
+        file,
+        charge: &mut |_| Ok(()),
+    };
+    let header = reader.header()?;
+    if header.loads.len() > MAX_LOADS {
+        return Err("the file has too many loaded segments".into());
+    }
+    let abi = if header.width == 4 {
+        ElfAbi::Ilp32
+    } else {
+        ElfAbi::Lp64
+    };
+    let loads = header.loads.into_iter().zip(header.writable).collect();
+    Ok(LoadedSegments { abi, loads })
+}
+
 /// The file's dynamic array as the loader finds it: the last value of each
 /// tag, empty for a file without one.
 pub(crate) fn dynamic_tags(file: &std::fs::File) -> Result<BTreeMap<u64, u64>, String> {
@@ -391,6 +419,8 @@ struct Header {
     width: usize,
     machine: u16,
     loads: Vec<LoadSegment>,
+    /// For each of `loads`.
+    writable: Vec<bool>,
     dynamics: Vec<(u64, u64)>,
 }
 
@@ -454,6 +484,7 @@ impl Reader<'_> {
         }
         let table = self.bytes(phoff, usize::from(count) * entry_len)?;
         let mut loads = Vec::new();
+        let mut writable = Vec::new();
         let mut dynamics = Vec::new();
         for entry in table.chunks_exact(entry_len) {
             // Field order differs: p_flags is second in ELF64, seventh in ELF32.
@@ -475,13 +506,16 @@ impl Reader<'_> {
                 ),
             };
             match word(&entry[..4]) as u32 {
-                elf::PT_LOAD => loads.push(LoadSegment {
-                    vaddr,
-                    offset,
-                    filesz,
-                    memsz,
-                    executable: flags as u32 & elf::PF_X != 0,
-                }),
+                elf::PT_LOAD => {
+                    loads.push(LoadSegment {
+                        vaddr,
+                        offset,
+                        filesz,
+                        memsz,
+                        executable: flags as u32 & elf::PF_X != 0,
+                    });
+                    writable.push(flags as u32 & elf::PF_W != 0);
+                }
                 elf::PT_DYNAMIC => dynamics.push((offset, filesz)),
                 _ => {}
             }
@@ -490,6 +524,7 @@ impl Reader<'_> {
             width,
             machine: half(18),
             loads,
+            writable,
             dynamics,
         })
     }

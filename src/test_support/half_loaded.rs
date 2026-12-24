@@ -31,6 +31,11 @@ static unsigned long own(struct list **out) { return C_GetFunctionList(out); }
 struct list second = LIST((void *)C_GetFunctionList);
 #define C_GetFunctionList own
 #endif
+#ifdef FOREIGN
+extern unsigned long foreign(void);
+#define X(n) (void *)foreign,
+struct list elsewhere = { 0x2802, { TEN(X, 1) TEN(X, 2) TEN(X, 3) TEN(X, 4) TEN(X, 5) TEN(X, 6) X(1) X(2) X(3) X(4) X(5) X(6) X(7) X(8) } };
+#endif
 KIND struct list table __attribute__((visibility("hidden"))) = LIST((void *)C_GetFunctionList);
 #ifdef MANY_MORE
 #define HUNDRED TEN(P, 1) TEN(P, 2) TEN(P, 3) TEN(P, 4) TEN(P, 5) TEN(P, 6) TEN(P, 1) TEN(P, 2) TEN(P, 3) TEN(P, 4)
@@ -170,6 +175,11 @@ impl HalfLoadable {
         bytes[size + 8..size + 16].copy_from_slice(&(1u64 << 30).to_le_bytes());
         std::fs::write(&files.provider, bytes).unwrap();
         files
+    }
+
+    /// A second list has only functions of another library.
+    pub(crate) fn with_a_foreign_list() -> Self {
+        Self::built(Symbols::None, &["-DFOREIGN"])
     }
 
     /// The list is constant: it starts the writable segment, in a file page

@@ -219,6 +219,21 @@ pub struct ScannedModule {
     pub interfaces: Vec<ScannedInterface>,
 }
 
+impl ScannedModule {
+    /// Stands for the mount namespace of a module that was read from its file
+    /// and not from a process. No process has it. The pin of the learned or
+    /// named file stands behind such a module, so it never says that a process
+    /// had the file mapped.
+    pub(crate) const READ_FROM_FILE: MountNamespaceId = MountNamespaceId {
+        device: u64::MAX,
+        inode: 0,
+    };
+
+    pub(crate) fn is_read_from_file(&self) -> bool {
+        self.mount_namespace == Self::READ_FROM_FILE
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScanOutcome {
     Scanned {

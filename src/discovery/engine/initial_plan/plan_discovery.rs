@@ -732,6 +732,7 @@ pub(in crate::discovery::engine) fn discover_plan(
             pins: pinning.pins,
             inputs: pinning.inputs,
         });
+        discovered.read_tables_of_named_files();
     }
     discovered.handles.release_trusted(trusted_reserved);
 

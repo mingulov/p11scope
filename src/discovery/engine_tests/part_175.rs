@@ -3,6 +3,10 @@
 /// The functions whose table entry does not lead to the export.
 type Elsewhere = fn(&str) -> bool;
 
+/// The getter's entry then needs a symbol, so the file alone does not tell the
+/// table and a living process has to show it.
+const ALL_BUT_THE_GETTER: Elsewhere = |name| name != "C_GetFunctionList";
+
 /// A provider with all functions of the 2.40 table. For the functions in
 /// `elsewhere` the table does not lead to the exported function. Without it
 /// the table is made on the heap, where no scan of the file finds it.
@@ -158,7 +162,7 @@ impl LearnedLoad {
 #[test]
 fn the_table_of_a_learned_provider_is_read_without_the_poll() {
     let cases: [(Elsewhere, usize); 3] =
-        [(|_| false, 0), (|name| name == "C_GetInfo", 1), (|_| true, 68)];
+        [(|_| false, 0), (|name| name == "C_GetInfo", 1), (ALL_BUT_THE_GETTER, 67)];
     for (elsewhere, more) in cases {
         let mut load = LearnedLoad::new(elsewhere);
         load.load();
@@ -180,7 +184,7 @@ fn the_table_of_a_learned_provider_is_read_without_the_poll() {
 /// first. It is looked at again.
 #[test]
 fn a_process_that_maps_a_learned_provider_later_is_looked_at_again() {
-    let mut load = LearnedLoad::new(|_| true);
+    let mut load = LearnedLoad::new(ALL_BUT_THE_GETTER);
     let pid = load.loader.pid();
     load.learned(pid);
     // One look only: after some more it counts as a reader of the file.
@@ -194,7 +198,7 @@ fn a_process_that_maps_a_learned_provider_later_is_looked_at_again() {
 /// next one that opens it.
 #[test]
 fn the_table_of_a_learned_provider_is_read_in_a_later_process() {
-    let mut load = LearnedLoad::new(|_| true);
+    let mut load = LearnedLoad::new(ALL_BUT_THE_GETTER);
     let mut first = std::process::Command::new("true").spawn().unwrap();
     first.wait().unwrap();
     load.learned(first.id());
@@ -209,7 +213,7 @@ fn the_table_of_a_learned_provider_is_read_in_a_later_process() {
 /// can be missing.
 #[test]
 fn a_learned_provider_whose_table_was_never_read_is_named() {
-    let mut load = LearnedLoad::new(|_| true);
+    let mut load = LearnedLoad::new(ALL_BUT_THE_GETTER);
     load.learned(1_000_000_000);
     assert!(!ticks_until(&mut load.engine, &mut load.session, LearnedLoad::table_was_read));
     assert_eq!(load.hooks().len(), 68);
@@ -223,7 +227,7 @@ fn a_learned_provider_whose_table_was_never_read_is_named() {
 #[test]
 fn opening_a_learned_provider_again_and_again_asks_for_no_more_scans() {
     for always_new in [false, true] {
-        let mut load = LearnedLoad::new(|_| true);
+        let mut load = LearnedLoad::new(ALL_BUT_THE_GETTER);
         load.load();
         let pid = load.loader.pid();
         load.learned(pid);
@@ -335,7 +339,7 @@ fn an_exec_during_a_look_takes_the_loader_hooks_off() {
 /// file gets its turn, and the requests of events still find a place.
 #[test]
 fn many_unread_tables_share_the_scans_of_a_tick() {
-    let mut load = LearnedLoad::new(|_| true);
+    let mut load = LearnedLoad::new(ALL_BUT_THE_GETTER);
     let dir = tempfile::tempdir().unwrap();
     let libraries: Vec<_> = (0..20)
         .map(|number| {
@@ -399,7 +403,7 @@ fn many_unread_tables_share_the_scans_of_a_tick() {
 /// read. One too many is named.
 #[test]
 fn tables_of_learned_files_past_the_limit_are_named() {
-    let mut load = LearnedLoad::new(|_| true);
+    let mut load = LearnedLoad::new(ALL_BUT_THE_GETTER);
     let identity = |number| (1, number);
     let key = |number| ObjectKey {
         device: scopekit_procfs::maps::Device { major: 8, minor: 1 },

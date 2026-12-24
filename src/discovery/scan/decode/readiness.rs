@@ -144,6 +144,25 @@ impl LoaderWork {
         tables.len() < before && !self.too_much
     }
 
+    /// Whether `snapshot` holds what looks like the start of a function table,
+    /// a version and its first functions, whose addresses only the loader
+    /// knows. Such words are often zero, so no table is decoded there.
+    pub(in crate::discovery::scan) fn holds_open_table(
+        &self,
+        snapshot: &DataSnapshot,
+        layout: LinuxLayout,
+    ) -> bool {
+        let Some(span) = self.spans.get(&snapshot.index) else {
+            return self.refused;
+        };
+        let words = words_of(snapshot, layout);
+        words.iter().enumerate().any(|(at, word)| {
+            word >> 16 == 0
+                && matches!(word & 0xff, 2 | 3)
+                && (at + 1..at + 5).all(|slot| span.unfinished(slot..slot + 1, &words))
+        })
+    }
+
     /// Whether words only the loader can fill in are still open anywhere: a
     /// table missing from this data may be there once it has finished.
     pub(in crate::discovery::scan) fn proves_no_absence(

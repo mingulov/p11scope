@@ -24,6 +24,7 @@ types, no floats, no duplicate keys):
    "selection": null | {"preps": [int], "offsets": [int]},
    "cases": [{"name": "wp7-stopK", "index": K, "prep": K // 4,
               "offset_ms": (0, 1, 5, 20)[K % 4],
+              "second_try": null | TEXT,
               "branch": null | "linked" | "s1-precluded"
                         | "no-feeds-fell-back"
                         | "no-feeds-receipt-starved"
@@ -113,6 +114,8 @@ MARKER = "P11SCOPE_STOP_VERDICT="
 PREPS = 3
 OFFSETS_MS = (0, 1, 5, 20)
 CASES = PREPS * len(OFFSETS_MS)
+# How many cases of a run may have needed the cell's one second try.
+SECOND_TRIES = 2
 COUNT = r"(0|[1-9][0-9]{0,19})"
 SUMMARY_RE = re.compile(
     r"test result: (ok|FAILED)\. " + COUNT + r" passed; " + COUNT
@@ -171,7 +174,7 @@ CHECKS = (
     "summary-malformed", "summary-not-terminal", "summary-counts",
     "summary-status", "record-missing", "record-duplicate",
     "record-misplaced", "record-json", "record-schema", "record-cell",
-    "selection", "case-sequence", "case-branch", "case-outcome",
+    "selection", "case-sequence", "second-try-budget", "case-branch", "case-outcome",
     "no-feed-probe", "join-bound", "no-feed-cause",
     "completion", "terminal-status", "terminal-case", "qualified-count",
     "unexpected-pass",
@@ -316,7 +319,16 @@ def _classify(text, status, cell, expect_wedge, disabled, state):
           "the record names cell %r, not %r" % (record["cell"][:200], cell))
     result = _judge(record, status, expect_wedge, check)
     result["result_line"] = summary
+    retried = _second_tries(record["cases"])
+    if retried:
+        result["detail"] += "; second try: %s" % ", ".join(retried)
     return result
+
+
+def _second_tries(cases):
+    """The cases whose first try was given up, each with its cause."""
+    return ["%s (%s)" % (case["name"], _excerpt(case["second_try"]))
+            for case in cases if case["second_try"] is not None]
 
 
 def _judge(record, status, expect_wedge, check):
@@ -335,6 +347,10 @@ def _judge(record, status, expect_wedge, check):
         for k, case in enumerate(cases)),
         "the cases are not the matrix in order (index, name, prep, "
         "offset)")
+    retried = _second_tries(cases)
+    check("second-try-budget", len(retried) <= SECOND_TRIES,
+          "%d of the cases needed a second try, at most %d may: %s"
+          % (len(retried), SECOND_TRIES, ", ".join(retried)))
     last = len(cases) - 1
     for k, case in enumerate(cases):
         check("case-branch",
@@ -601,7 +617,8 @@ OUTCOME_FIELDS = {
 }
 CASE_FIELDS = {
     "name": _is_str, "index": _is_u64, "prep": _is_u64,
-    "offset_ms": _is_u64, "branch": _opt(_one_of(*BRANCHES)),
+    "offset_ms": _is_u64, "second_try": _opt(_is_str),
+    "branch": _opt(_one_of(*BRANCHES)),
     "join_quanta": _opt(_is_u64), "join_passes": _opt(_is_u64),
     "join_feeds": _opt(_is_u64),
     "outcome": lambda v: True, "no_feed": lambda v: True,

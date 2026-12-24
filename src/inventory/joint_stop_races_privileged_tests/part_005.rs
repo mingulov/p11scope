@@ -167,6 +167,18 @@ fn only_a_lost_held_history_earns_a_second_try() {
     }
 }
 
+/// A case gets one second try, and its record says why.
+#[test]
+fn a_case_records_its_one_second_try() {
+    let mut ledger = full_stop_ledger();
+    let case = ledger.open(0);
+    assert_eq!(case.take_second_try(None), None);
+    assert_eq!(case.second_try, None);
+    assert_eq!(case.take_second_try(Some("lost once")), Some("lost once"));
+    assert_eq!(case.take_second_try(Some("lost again")), None);
+    assert_eq!(case.second_try, Some("lost once"));
+}
+
 #[test]
 fn stop_join_steps_until_a_feed_or_the_bound() {
     fn run(feed_after: Option<u64>, linked: bool) -> (u64, u64) {

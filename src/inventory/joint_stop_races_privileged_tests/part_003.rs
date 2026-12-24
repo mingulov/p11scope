@@ -135,13 +135,12 @@ fn run_stop_offset(
     prep: Prep,
     offset_ms: u64,
     index: usize,
-    second_try: bool,
     case: &mut StopCaseRecord,
 ) -> Result<Option<StopOutcome>> {
     use crate::inventory_promotion::lifecycle::NativeCompletionSource as _;
     let tag = format!("wp7-stop{index}");
     // A second try keeps the case's name and takes files of its own.
-    let run = format!("{index}{}", if second_try { "-again" } else { "" });
+    let run = format!("{index}{}", if case.second_try.is_some() { "-again" } else { "" });
     let release = workload.path(&format!("release{run}"));
     let go = workload.path(&format!("go{run}"));
     let _ = std::fs::remove_file(&release);
@@ -324,19 +323,17 @@ fn run_stop_offset(
     // no latched seal) gets its own tag and cause.
     let held = caller_of(&coordinator, process_a.pid())?;
     let branch = joint_branch(&coordinator, lane.shed_calls_disclosed(), held, &join);
-    // Decided before the case records anything about this try.
-    if !second_try
-        && let Some(lost) = held_history_lost(
-            &branch,
-            lane.instance_hook_misses_for_test()
-                .map(|per_hook| per_hook.iter().map(|(_, misses)| misses).sum()),
-            coordinator
-                .registry()
-                .gaps()
-                .iter()
-                .map(|gap| (gap.subject.as_str(), gap.reason.as_str())),
-        )
-    {
+    // Decided before the case records anything else about this try.
+    if let Some(lost) = case.take_second_try(held_history_lost(
+        &branch,
+        lane.instance_hook_misses_for_test()
+            .map(|per_hook| per_hook.iter().map(|(_, misses)| misses).sum()),
+        coordinator
+            .registry()
+            .gaps()
+            .iter()
+            .map(|gap| (gap.subject.as_str(), gap.reason.as_str())),
+    )) {
         eprintln!(
             "JOINT_STOP {tag}: no key can start for the held call ({lost}), and neither \
              process calls again: the cell's precondition is not met; one second try with \
@@ -736,20 +733,19 @@ fn run_stop_case(
     index: usize,
     case: &mut StopCaseRecord,
 ) -> Result<()> {
-    let mut attempt = |second_try| {
+    let mut attempt = || {
         run_stop_offset(
             workload,
             [soft_manifest, held_manifest],
             prep,
             offset_ms,
             index,
-            second_try,
             case,
         )
     };
-    let outcome = match attempt(false)? {
+    let outcome = match attempt()? {
         Some(outcome) => outcome,
-        None => attempt(true)?.context("a second try always decides")?,
+        None => attempt()?.context("a second try always decides")?,
     };
     eprintln!("JOINT_STOP outcome: {outcome}");
     eprintln!(

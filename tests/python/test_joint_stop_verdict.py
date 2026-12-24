@@ -253,6 +253,12 @@ ROWS = [
      "r2-r6: short matrix"),
     ("matrix-empty", log_for(edited(QR, lambda r: r.update(cases=[]))), 0,
      False, F, "terminal-case", "r2-r6: linked tags alone"),
+    ("second-try-in-two-cases", log_for(edited(QR, lambda r: [
+        case.update(second_try="lost") for case in r["cases"][:2]])), 0,
+     False, Q, "full-matrix", "the second try is allowed in two cases"),
+    ("second-try-in-three-cases", log_for(edited(QR, lambda r: [
+        case.update(second_try="lost") for case in r["cases"][:3]])), 0,
+     False, F, "second-try-budget", "a third case that needed one is red"),
     ("matrix-thirteen", log_for(edited(QR, lambda r: r["cases"].append(
         case_record(12)))), 0, False, F, "case-sequence", "derived"),
     ("case-duplicated", log_for(edited(QR, lambda r: r["cases"].__setitem__(
@@ -675,14 +681,9 @@ class JointStopVerdictTableTests(unittest.TestCase):
                 'JointBranch::ReceiptStarved => "receipt-starved",',
                 'JointBranch::CallsShed => Some("no-feeds-calls-shed"),',
                 'JointBranch::CallsShed => "calls-shed",',
-                'let branch = joint_branch(&coordinator, '
-                'lane.shed_calls_disclosed(), held, &join);\n'
-                '    case.link(&branch, join);',
                 'const STOP_JOIN_QUANTA: u64 = %d;' % jv.JOIN_QUANTA,
                 'const STOP_JOIN_PASS_EVERY: u64 = %d;' % jv.JOIN_PASS_EVERY,
                 'quanta % STOP_JOIN_PASS_EVERY == 1',
-                'let branch = match joint_branch(driver.coordinator, '
-                'lane_shed, caller_a, &join) {',
                 '("semantic admission deferred", '
                 '"semantic_unavailable:no_receipt")\n'
                 '                if caller.as_ref() == Some(&held) =>',
@@ -798,6 +799,14 @@ class JointStopVerdictTableTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             jv.classify(passing(), 0, CELL, disabled=frozenset(["nope"]))
 
+    def test_a_second_try_is_shown_with_its_case(self):
+        def detail(record):
+            return jv.classify(log_for(record), 0, CELL)["detail"]
+        self.assertNotIn("wp7-stop", detail(QR))
+        shown = detail(edited(QR, case_set(3, second_try="lost")))
+        self.assertIn("wp7-stop3", shown)
+        self.assertIn("lost", shown)
+
     def test_cli_prints_the_row_verdict(self):
         import subprocess
         import tempfile
@@ -831,7 +840,7 @@ class JointStopVerdictTableTests(unittest.TestCase):
 SOLE_GUARDS = (
     "summary-not-terminal", "summary-counts",
     "summary-duplicate", "record-duplicate", "record-misplaced",
-    "record-cell", "case-sequence", "join-bound",
+    "record-cell", "case-sequence", "second-try-budget", "join-bound",
     "case-outcome", "completion", "terminal-status", "terminal-case",
     "qualified-count", "unexpected-pass", "precluded-binding",
     "no-feed-binding", "wedge-binding", "wedge-unexpected",

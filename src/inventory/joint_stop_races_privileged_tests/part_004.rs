@@ -77,6 +77,11 @@ struct StopCaseRecord {
     index: usize,
     prep: usize,
     offset_ms: u64,
+    /// Why the case's first try was given up for a second one with fresh
+    /// processes (`held_history_lost`); everything after it describes the
+    /// try that decided. The validator bounds how many cases of a run may
+    /// have one.
+    second_try: Option<&'static str>,
     branch: Option<&'static str>,
     /// Quanta serviced after q1 before the linkage decision (set with
     /// `branch`); a linked no-feed verdict other than fell-back spends
@@ -157,6 +162,7 @@ impl StopLedger {
             index,
             prep: index / STOP_OFFSETS_MS.len(),
             offset_ms: STOP_OFFSETS_MS[index % STOP_OFFSETS_MS.len()],
+            second_try: None,
             branch: None,
             join_quanta: None,
             join_passes: None,
@@ -274,6 +280,15 @@ impl StopLedger {
 }
 
 impl StopCaseRecord {
+    /// Grant the case its one second try: a lost held history on the first
+    /// try is recorded and its cause returned; a second loss returns None, so
+    /// the case goes on and fails on what it then finds.
+    fn take_second_try(&mut self, lost: Option<&'static str>) -> Option<&'static str> {
+        let lost = lost.filter(|_| self.second_try.is_none())?;
+        self.second_try = Some(lost);
+        Some(lost)
+    }
+
     /// Record the linkage decision, once, before anything is driven.
     /// Record the linkage decision and the join behind it. The join
     /// loop alone fixes its quanta and passes, so their bound and

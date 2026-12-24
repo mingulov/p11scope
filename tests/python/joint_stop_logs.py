@@ -143,7 +143,7 @@ def case_record(k, branch="linked", outcome="healthy", completed=None,
         join = join_of(branch)
     quanta, passes, feeds = (None, None, None) if join is None else join
     return {"name": "wp7-stop%d" % k, "index": k, "prep": k // 4,
-            "offset_ms": offset_of(k), "branch": branch,
+            "offset_ms": offset_of(k), "second_try": None, "branch": branch,
             "join_quanta": quanta, "join_passes": passes, "join_feeds": feeds,
             "outcome": outcome, "no_feed": no_feed, "completed": completed}
 

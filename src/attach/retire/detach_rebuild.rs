@@ -52,7 +52,7 @@ impl Session {
                 // A Counts group's original cookies and published routes stay
                 // immutable. Whole fresh groups can roll back, but an existing
                 // group's surviving members must never be detached/rebuilt.
-                validate_counter_group_retirement(&self.book.links, &requested)?;
+                validate_counter_group_retirement(self.book.links(), &requested)?;
             }
         }
         let excluded = if failed_cleanup {
@@ -60,7 +60,7 @@ impl Session {
         } else {
             BTreeSet::new()
         };
-        let Some(affected) = plan_group_rebuild(&self.book.links, &requested) else {
+        let Some(affected) = plan_group_rebuild(self.book.links(), &requested) else {
             self.book.invalidate(&requested);
             let detached = self.detach_links_with_ended(
                 |link| match link {
@@ -104,7 +104,7 @@ impl Session {
         let mut survivors = Vec::new();
         let mut missing = Vec::new();
         for member in affected.difference(requested) {
-            match self.book.retained_static.get(member) {
+            match self.book.retained().get(member) {
                 Some(target) => survivors.push(target.clone()),
                 None => missing.push(*member),
             }
@@ -172,7 +172,7 @@ impl Session {
             self.setup.key_sizes(),
         )
         .expect("every selected Detailed target has retained pinned facts");
-        let rebuilt_groups = affected_group_count(&self.book.links, affected);
+        let rebuilt_groups = affected_group_count(self.book.links(), affected);
         // Per-group returns (spec §8.6, like the multi path above):
         // rebuilt length groups need the length return FD, so collect
         // every group's own return program instead of one session-wide

@@ -457,10 +457,7 @@ impl Session {
     }
 
     pub(crate) fn physical_gap_summary(&self) -> PhysicalGapSummary {
-        global_retirement::merge_summaries(
-            self.book.pid_pairs.gap_summary(),
-            self.book.global_retirements.summary(),
-        )
+        self.book.gap_summary()
     }
 
     /// Snapshot the PID-scope exec witness for K0 selected detail:
@@ -496,7 +493,7 @@ impl Session {
     /// Exact metadata retained by the current owned static attachment, never
     /// reconstructed from a pathname or caller-supplied offset.
     pub(crate) fn instance_endpoint(&self, slot: u32) -> Option<crate::semantic_capture::Endpoint> {
-        let target = self.book.retained_static.get(&slot)?;
+        let target = self.book.retained().get(&slot)?;
         let watched = self.instance.watched(target.slot.object)?;
         Some(crate::semantic_capture::Endpoint {
             object: target.slot.object,
@@ -569,7 +566,7 @@ impl Session {
         walk: &mut crate::semantic_capture::SidesWalk,
         units: usize,
     ) -> crate::semantic_capture::SidesStep {
-        static_sides_stride_from(&self.book.links, slot, walk, units)
+        static_sides_stride_from(self.book.links(), slot, walk, units)
     }
 
     /// The receipt's final retained-target check after a complete
@@ -583,11 +580,7 @@ impl Session {
         crate::semantic_capture::CurrentReceiptRefusal,
     > {
         use crate::semantic_capture::CurrentReceiptRefusal as Refusal;
-        let retained = self
-            .book
-            .retained_static
-            .get(&slot)
-            .ok_or(Refusal::Attachment)?;
+        let retained = self.book.retained().get(&slot).ok_or(Refusal::Attachment)?;
         if retained.slot.index != slot {
             return Err(Refusal::Attachment);
         }

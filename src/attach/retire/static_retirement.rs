@@ -18,8 +18,8 @@ impl Session {
             self.setup.uprobe_scope(),
             view,
             slots,
-            &self.book.links,
-            &self.book.retained_static,
+            self.book.links(),
+            self.book.retained(),
         )
     }
 
@@ -44,12 +44,12 @@ impl Session {
             bail!("an earlier global native retirement is pending or uncertain");
         }
         let requested: BTreeSet<_> = slots.iter().map(|slot| slot.index).collect();
-        if plan_group_rebuild(&self.book.links, &requested).is_some() {
+        if plan_group_rebuild(self.book.links(), &requested).is_some() {
             return Ok(None);
         }
         // Resolve every fallible singles program/type lookup before the gap
         // ledger or live registry can change, as the synchronous path does.
-        for link in self.book.links.iter() {
+        for link in self.book.links().iter() {
             if let RegisteredLink::UProbe { program, slot, .. } = link
                 && requested.contains(slot)
             {
@@ -68,16 +68,11 @@ impl Session {
             .as_ref()
             .map(|banks| Arc::clone(&banks.keepalive));
         let ebpf = &mut self.ebpf;
-        self.native_retirement.begin_with(
+        self.book.begin_global_retirement(
+            &mut self.native_retirement,
             self.setup.uprobe_scope(),
             stopped,
-            false,
-            false,
             slots,
-            &mut self.book.links,
-            &mut self.book.retained_static,
-            &mut self.book.pid_pairs,
-            &mut self.book.global_retirements,
             worker,
             |link| {
                 take_owned_links(ebpf, link).map(|links| {
@@ -87,7 +82,6 @@ impl Session {
                         .collect()
                 })
             },
-            pid_continuity::comparable_monotonic_ns,
         )
     }
 
@@ -123,7 +117,10 @@ impl Session {
         }
         // The current item alone is resolved. There is no registry-wide
         // program lookup hidden inside one preparation credit.
-        if let Some(program) = self.native_retirement.program_to_validate(&self.book.links) {
+        if let Some(program) = self
+            .native_retirement
+            .program_to_validate(self.book.links())
+        {
             let _: &mut UProbe = self
                 .ebpf
                 .program_mut(program)
@@ -156,9 +153,9 @@ impl Session {
             self.setup.uprobe_scope(),
             input,
             reserver,
-            &self.book.links,
-            &self.book.retained_static,
-            &self.book.pid_pairs,
+            self.book.links(),
+            self.book.retained(),
+            self.book.pairs(),
             worker,
             || {
                 events
@@ -199,7 +196,8 @@ impl Session {
             .as_ref()
             .map(|banks| Arc::clone(&banks.keepalive));
         let ebpf = &mut self.ebpf;
-        self.native_retirement.begin_collected_with(
+        self.book.begin_collected_retirement(
+            &mut self.native_retirement,
             CollectedFinishQOwner {
                 gate: &self.stop_gate,
                 producers: &producers,
@@ -209,10 +207,6 @@ impl Session {
             q,
             self.setup.uprobe_scope(),
             ticket,
-            &mut self.book.links,
-            &mut self.book.retained_static,
-            &mut self.book.pid_pairs,
-            &mut self.book.global_retirements,
             worker,
             |original| {
                 take_collected_owned_link(ebpf, original)
@@ -311,9 +305,9 @@ impl Session {
         self.native_retirement.defer_collected_with(
             q as *const CollectedFinishQ as usize,
             input,
-            &self.book.links,
-            &self.book.retained_static,
-            &self.book.pid_pairs,
+            self.book.links(),
+            self.book.retained(),
+            self.book.pairs(),
             self.deferred.slots_mut(),
             reserve,
             work,

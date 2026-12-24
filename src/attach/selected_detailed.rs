@@ -699,7 +699,7 @@ impl PreparedSelectedSession {
                 domain,
                 session.setup.policy(),
                 session.semantic_descriptors(),
-                &session.book.retained_static,
+                session.book.retained(),
                 &session.current_static_sides(),
                 |object| {
                     session

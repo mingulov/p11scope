@@ -518,7 +518,7 @@ fn revival_probe_skips_a_quarantined_slot_after_a_failed_detach_lp64() -> anyhow
     // Force the detach failure through the production detach path: a
     // registry link whose aya id is unknown passes the program
     // preflight, then fails the detach and quarantines its slot.
-    session.book.links.push(super::RegisteredLink::UProbe {
+    session.book.links.change().push(super::RegisteredLink::UProbe {
         program: "p11_entry",
         slot: 0,
         id: dummy_uprobe_link_id(),

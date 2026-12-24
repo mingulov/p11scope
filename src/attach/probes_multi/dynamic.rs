@@ -423,29 +423,30 @@ impl Session {
             // No snapshot/copy or false acknowledgement of a refused detach.
             return (Vec::new(), true);
         }
-        let snapshot = dynamic_export_snapshot_with(&self.book.links, context, |link| match link {
-            RegisteredLink::DynamicUProbe {
-                context,
-                object,
-                file_offset,
-                cookie,
-                abi,
-                ..
-            } => (
-                *context,
-                abi.map(|abi| DynamicExportIdentity {
-                    object: *object,
-                    file_offset: *file_offset,
-                    cookie: *cookie,
+        let snapshot =
+            dynamic_export_snapshot_with(self.book.links(), context, |link| match link {
+                RegisteredLink::DynamicUProbe {
+                    context,
+                    object,
+                    file_offset,
+                    cookie,
                     abi,
-                }),
-            ),
-            RegisteredLink::UProbe { .. }
-            | RegisteredLink::MultiUProbe { .. }
-            | RegisteredLink::RawTracePoint { .. }
-            | RegisteredLink::BtfTracePoint { .. }
-            | RegisteredLink::DiagnosticUProbe { .. } => (context, None),
-        });
+                    ..
+                } => (
+                    *context,
+                    abi.map(|abi| DynamicExportIdentity {
+                        object: *object,
+                        file_offset: *file_offset,
+                        cookie: *cookie,
+                        abi,
+                    }),
+                ),
+                RegisteredLink::UProbe { .. }
+                | RegisteredLink::MultiUProbe { .. }
+                | RegisteredLink::RawTracePoint { .. }
+                | RegisteredLink::BtfTracePoint { .. }
+                | RegisteredLink::DiagnosticUProbe { .. } => (context, None),
+            });
         let failures = self.detach.failures().len();
         let _ = self.detach_links(|link| link.context() == Some(context));
         (snapshot, self.detach.failures().len() != failures)

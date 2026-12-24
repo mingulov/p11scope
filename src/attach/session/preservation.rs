@@ -58,12 +58,7 @@ impl Session {
             }
         };
         let sides = self.current_static_sides();
-        let pairs = pid_continuity::CurrentPairs {
-            book: &self.book.pid_pairs,
-            links: &self.book.links,
-            sides: &sides,
-            retained: &self.book.retained_static,
-        };
+        let pairs = self.book.current_pairs(&sides);
         let Some(tap) = self.pid_lifecycle.as_ref() else {
             reexec_diagnostic::observe!(self, |diag| {
                 diag.note(
@@ -139,12 +134,7 @@ impl Session {
         let loss = self.read_pid_health().ok()?;
         let tap = self.pid_lifecycle.as_ref()?;
         let sides = self.current_static_sides();
-        let pairs = pid_continuity::CurrentPairs {
-            book: &self.book.pid_pairs,
-            links: &self.book.links,
-            sides: &sides,
-            retained: &self.book.retained_static,
-        };
+        let pairs = self.book.current_pairs(&sides);
         let receipt = pairs.prepare_completed_rearm(
             binding,
             tap,
@@ -190,12 +180,7 @@ impl Session {
             return false;
         };
         let sides = self.current_static_sides();
-        let pairs = pid_continuity::CurrentPairs {
-            book: &self.book.pid_pairs,
-            links: &self.book.links,
-            sides: &sides,
-            retained: &self.book.retained_static,
-        };
+        let pairs = self.book.current_pairs(&sides);
         let owner = &mut self.pid_owner;
         let ebpf = &self.ebpf;
         let consumer = &self.discovery;
@@ -253,12 +238,7 @@ impl Session {
             return false;
         };
         let sides = self.current_static_sides();
-        let pairs = pid_continuity::CurrentPairs {
-            book: &self.book.pid_pairs,
-            links: &self.book.links,
-            sides: &sides,
-            retained: &self.book.retained_static,
-        };
+        let pairs = self.book.current_pairs(&sides);
         let valid = pairs.validate(
             receipt,
             binding,

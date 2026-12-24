@@ -28,15 +28,15 @@ pub(super) enum IndividualLinkId {
     Multi(OwnedFd),
 }
 
-/// The Session's link registry with a revision that moves on every
-/// mutable borrow. A resumable reader (the cadence receipt proof) keeps
-/// its walk position only while the revision it started under still
-/// holds; shared reads leave it alone. Any `&mut` access counts as a
-/// change, so a borrow that only looked still restarts the reader
+/// The links a session owns, with a revision that moves on every change. A
+/// resumable reader (the cadence receipt proof) keeps its walk position only
+/// while the revision it started under still holds; reads leave it alone.
+/// [`Self::change`] is the only way in, so no change can forget the
+/// revision; a call that then changes nothing still restarts the reader
 /// (conservative, never stale).
 pub(super) struct RevisedLinks {
-    pub(super) links: Vec<RegisteredLink>,
-    pub(super) revision: u64,
+    links: Vec<RegisteredLink>,
+    revision: u64,
 }
 
 impl RevisedLinks {
@@ -46,19 +46,21 @@ impl RevisedLinks {
             revision: 0,
         }
     }
+
+    pub(super) fn change(&mut self) -> &mut Vec<RegisteredLink> {
+        self.revision = self.revision.wrapping_add(1);
+        &mut self.links
+    }
+
+    pub(super) fn revision(&self) -> u64 {
+        self.revision
+    }
 }
 
 impl std::ops::Deref for RevisedLinks {
     type Target = Vec<RegisteredLink>;
     fn deref(&self) -> &Self::Target {
         &self.links
-    }
-}
-
-impl std::ops::DerefMut for RevisedLinks {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        self.revision = self.revision.wrapping_add(1);
-        &mut self.links
     }
 }
 
@@ -622,7 +624,7 @@ impl Session {
     }
 
     pub(crate) fn has_slot_link(&self, slot: u32) -> bool {
-        links_cover_slot(&self.book.links, slot)
+        links_cover_slot(self.book.links(), slot)
     }
 
     pub(super) fn detach_links(
@@ -649,8 +651,8 @@ impl Session {
         // Resolve singles' fallible program lookup before extracting any
         // ownership. A refused lookup keeps all native handles untouched and
         // therefore opens no physical detach episode.
-        let choices: Vec<_> = self.book.links.iter().map(&mut select).collect();
-        for (link, chosen) in self.book.links.iter().zip(&choices) {
+        let choices: Vec<_> = self.book.links().iter().map(&mut select).collect();
+        for (link, chosen) in self.book.links().iter().zip(&choices) {
             if !chosen {
                 continue;
             }
@@ -670,8 +672,8 @@ impl Session {
                     self.setup.uprobe_scope(),
                     owner,
                     slots,
-                    &self.book.links,
-                    &self.book.retained_static,
+                    self.book.links(),
+                    self.book.retained(),
                 )
             });
         // Program/group preflight has succeeded: these exact owned links are
@@ -733,6 +735,6 @@ impl Session {
     /// Revision of the link registry (see [`RevisedLinks`]): a strided
     /// receipt proof resumes only under the revision it started under.
     pub(crate) fn attachment_revision(&self) -> u64 {
-        self.book.links.revision
+        self.book.revision()
     }
 }

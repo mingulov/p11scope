@@ -380,7 +380,7 @@ impl Session {
             let sides = self.current_static_sides();
             let paired = self
                 .book
-                .retained_static
+                .retained()
                 .keys()
                 .filter(|slot| {
                     sides.contains(&(**slot, ProbeSide::Entry))
@@ -448,7 +448,7 @@ impl Session {
         }
         let mut eligible: Vec<Slot> = Vec::new();
         for slot in slots {
-            let Some(retained) = self.book.retained_static.get(&slot.index) else {
+            let Some(retained) = self.book.retained().get(&slot.index) else {
                 outcome
                     .refused
                     .push((slot.index, InPlaceDowngradeRefusal::NoRetainedTarget));
@@ -510,7 +510,7 @@ impl Session {
                 "p11_entry"
             };
             let mut entry_programs = BTreeSet::new();
-            for link in self.book.links.iter() {
+            for link in self.book.links().iter() {
                 if !link.slots().contains(&slot.index) {
                     continue;
                 }

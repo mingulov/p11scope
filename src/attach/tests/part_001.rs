@@ -58,7 +58,7 @@ fn downgrade_in_place_carries_the_preconditions_and_no_link_mutation() {
         "unsafe_present",
         "SLOT_COUNT_ONLY_SET",
         "read back",
-        "retained_static",
+        "self.book.retained()",
     ];
     const FORBIDDEN: [&str; 5] = [
         "detach_slots",

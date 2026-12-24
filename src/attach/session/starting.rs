@@ -445,7 +445,7 @@ impl Session {
             domain,
             session.setup.policy(),
             session.semantic_descriptors(),
-            &session.book.retained_static,
+            session.book.retained(),
             &session.current_static_sides(),
             |object| {
                 session
@@ -476,7 +476,7 @@ impl Session {
                 domain,
                 self.setup.policy(),
                 self.semantic_descriptors(),
-                &self.book.retained_static,
+                self.book.retained(),
                 &self.current_static_sides(),
                 |object| {
                     self.instance

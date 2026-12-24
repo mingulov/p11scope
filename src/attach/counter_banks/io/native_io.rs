@@ -200,12 +200,13 @@ impl NativeIo<'_> {
         check_counter_stage_reservation(self.reservation, (retained, transient, metadata, fds))
             .map_err(|refusal| (refusal, None))?;
         if self.session.setup.backend() == crate::attach::AttachBackend::Multi {
+            let (links, capacity) = self.session.book.room();
             check_counter_multi_reservation(
                 self.reservation,
                 (retained, transient, metadata, fds),
                 &slots[fresh.first as usize..fresh.end as usize],
-                self.session.book.links.len(),
-                self.session.book.links.capacity(),
+                links,
+                capacity,
             )
             .map_err(|refusal| (refusal, None))?;
         }

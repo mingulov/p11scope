@@ -24,7 +24,7 @@ impl Session {
         file_offset: u64,
         cookie: u64,
     ) -> bool {
-        self.book.links.iter().any(|link| {
+        self.book.links().iter().any(|link| {
             matches!(
                 link,
                 RegisteredLink::DynamicUProbe {

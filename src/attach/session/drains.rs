@@ -301,7 +301,7 @@ impl Session {
             self.deferred.is_empty(),
             "quiescence cannot invalidate while a collected group deferral owns removals"
         );
-        invalidate_pid_session(&mut self.book.pid_pairs, self.pid_lifecycle.as_ref());
+        self.book.invalidate_session(self.pid_lifecycle.as_ref());
         if service_events.is_some() {
             self.ensure_events_consumer()?;
         }
@@ -372,7 +372,7 @@ impl Session {
             self.deferred.is_empty(),
             "legacy discovery drain cannot invalidate while a collected group deferral owns removals"
         );
-        invalidate_pid_session(&mut self.book.pid_pairs, self.pid_lifecycle.as_ref());
+        self.book.invalidate_session(self.pid_lifecycle.as_ref());
         self.ensure_discovery_consumer()?;
         self.discovery.collect_to_position(stop, quantum)
     }

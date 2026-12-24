@@ -213,7 +213,7 @@ pub(super) fn static_attach_error(
 
 impl Session {
     pub(super) fn current_static_sides(&self) -> BTreeSet<StaticEndpoint> {
-        current_static_sides_from(&self.book.links)
+        current_static_sides_from(self.book.links())
     }
 
     /// Required slots whose `SLOT_COUNT_ONLY` cell reads set: the
@@ -243,7 +243,7 @@ impl Session {
         for required in attached.subset.required().values() {
             for index in required {
                 let (Some(retained), Some(slot)) = (
-                    self.book.retained_static.get(index),
+                    self.book.retained().get(index),
                     plan.slots.get(*index as usize),
                 ) else {
                     continue;
@@ -276,7 +276,7 @@ impl Session {
             .as_ref()
             .and_then(|tap| tap.facts().ok())
             .map(|facts| facts.fault_serial);
-        let baseline = self.book.pid_pairs.prepare_baseline(loss, fault);
+        let baseline = self.book.attach_baseline(loss, fault);
         if baseline.is_none()
             && let Some(tap) = &self.pid_lifecycle
         {
@@ -287,13 +287,13 @@ impl Session {
 
     /// Lifetime successful static endpoints (2 per fully-attached slot).
     pub fn attached_probes(&self) -> usize {
-        self.book.successful_static.len()
+        self.book.attached_probes()
     }
 
     /// True when static endpoints attached through multi group links.
     /// The backend is fixed at load, so this is exact: every static
     /// endpoint in the session shares it.
     pub fn static_multi_attached(&self) -> bool {
-        self.setup.backend() == AttachBackend::Multi && !self.book.successful_static.is_empty()
+        self.setup.backend() == AttachBackend::Multi && self.book.attached_probes() != 0
     }
 }

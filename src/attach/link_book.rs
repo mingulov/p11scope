@@ -5,15 +5,20 @@
 
 use super::*;
 
-pub(super) struct LinkBook {
-    pub(super) successful_static: BTreeSet<StaticEndpoint>,
-    /// Exact reattach facts per statically attached slot, retained so a
-    /// multi-group rebuild can reattach surviving siblings; pruned as the
-    /// slot's last link detaches (see [`RetainedStaticTarget`]).
-    pub(super) retained_static: BTreeMap<u32, RetainedStaticTarget>,
-    pub(super) pid_pairs: pid_continuity::PairBook,
-    pub(super) global_retirements: global_retirement::Retirements,
-    pub(super) links: RevisedLinks,
+owned_state! {
+    /// Dropped with the session after its loaded programs, field by field in
+    /// this order; [`Session`]'s own drop has taken the links out by then.
+    pub(super) struct LinkBook {
+        /// Every endpoint that ever attached.
+        successful_static: BTreeSet<StaticEndpoint>,
+        /// Exact reattach facts per statically attached slot, retained so a
+        /// multi-group rebuild can reattach surviving siblings; pruned as the
+        /// slot's last link detaches (see [`RetainedStaticTarget`]).
+        retained_static: BTreeMap<u32, RetainedStaticTarget>,
+        pid_pairs: pid_continuity::PairBook,
+        global_retirements: global_retirement::Retirements,
+        links: RevisedLinks,
+    }
 }
 
 impl LinkBook {
@@ -34,19 +39,19 @@ impl LinkBook {
         link: impl FnOnce(Option<pid_continuity::RegistrationId>) -> RegisteredLink,
     ) {
         let registration = self.pid_pairs.register();
-        self.links.push(link(registration));
+        self.links.change().push(link(registration));
     }
 
     /// Takes in links that belong to no static pair.
     pub(super) fn adopt(&mut self, links: impl IntoIterator<Item = RegisteredLink>) {
-        self.links.extend(links);
+        self.links.change().extend(links);
     }
 
     pub(super) fn reserve_counter_multi(
         &mut self,
         fresh: usize,
     ) -> std::result::Result<(), counter_banks::BankRefusal> {
-        reserve_counter_multi_link_capacity(&mut self.links, fresh)
+        reserve_counter_multi_link_capacity(self.links.change(), fresh)
     }
 
     /// Attaches one leaf of a counter group and takes it in at once, into the
@@ -59,7 +64,7 @@ impl LinkBook {
         attach: impl FnOnce() -> io::Result<OwnedFd>,
     ) -> io::Result<()> {
         retain_counter_multi_leaf(
-            &mut self.links,
+            self.links.change(),
             &mut self.pid_pairs,
             program,
             sites,
@@ -119,7 +124,7 @@ impl LinkBook {
         members: &[RetainedStaticTarget],
     ) {
         publish_kept_multi_bundles(
-            &mut self.links,
+            self.links.change(),
             &mut self.retained_static,
             bundles,
             members,
@@ -188,7 +193,7 @@ impl LinkBook {
             pid_continuity::comparable_monotonic_ns,
         );
         let mut choices = choices.into_iter();
-        let taken = extract_selected_links(&mut self.links, &mut self.pid_pairs, |_| {
+        let taken = extract_selected_links(self.links.change(), &mut self.pid_pairs, |_| {
             choices.next().expect("one choice per original link")
         });
         if matches!(scope, UProbeScope::OneProcess(_)) {
@@ -216,5 +221,211 @@ impl LinkBook {
     /// The slots a rebuild attaches again close the gap of their retirement.
     pub(super) fn select_rebuilt(&mut self, survivors: &[RetainedStaticTarget]) {
         self.global_retirements.select_retained(survivors);
+    }
+
+    pub(super) fn links(&self) -> &[RegisteredLink] {
+        &self.links
+    }
+
+    /// Length and room of the list, for the counter reservation.
+    pub(super) fn room(&self) -> (usize, usize) {
+        (self.links.len(), self.links.capacity())
+    }
+
+    /// Moves with every change of the links (see [`RevisedLinks`]).
+    pub(super) fn revision(&self) -> u64 {
+        self.links.revision()
+    }
+
+    pub(super) fn retained(&self) -> &BTreeMap<u32, RetainedStaticTarget> {
+        &self.retained_static
+    }
+
+    pub(super) fn pairs(&self) -> &pid_continuity::PairBook {
+        &self.pid_pairs
+    }
+
+    pub(super) fn current_pairs<'a>(
+        &'a self,
+        sides: &'a BTreeSet<StaticEndpoint>,
+    ) -> pid_continuity::CurrentPairs<'a> {
+        pid_continuity::CurrentPairs {
+            book: &self.pid_pairs,
+            links: &self.links,
+            sides,
+            retained: &self.retained_static,
+        }
+    }
+
+    /// Endpoints attached since the start, each counted once.
+    pub(super) fn attached_probes(&self) -> usize {
+        self.successful_static.len()
+    }
+
+    pub(super) fn gap_summary(&self) -> PhysicalGapSummary {
+        global_retirement::merge_summaries(
+            self.pid_pairs.gap_summary(),
+            self.global_retirements.summary(),
+        )
+    }
+
+    pub(super) fn attach_baseline(
+        &mut self,
+        loss: std::result::Result<u64, PidContinuityRefusal>,
+        fault: Option<u64>,
+    ) -> Option<pid_continuity::AttachBaseline> {
+        self.pid_pairs.prepare_baseline(loss, fault)
+    }
+
+    /// No pair of this session proves anything any more.
+    pub(super) fn invalidate_session(&mut self, tap: Option<&PidLifecycleTap>) {
+        invalidate_pid_session(&mut self.pid_pairs, tap);
+    }
+
+    /// The files of the retained targets, held until their links are closed.
+    pub(super) fn leases(&self) -> cleanup_worker::FileLeases {
+        Arc::new(
+            self.retained_static
+                .values()
+                .filter_map(RetainedStaticTarget::retirement_lease)
+                .collect(),
+        )
+    }
+
+    /// Hands every link over at the end of the session.
+    pub(super) fn take_all(&mut self) -> Vec<RegisteredLink> {
+        std::mem::take(self.links.change())
+    }
+
+    /// Hands the links of a whole global retirement to the cleanup worker.
+    #[allow(clippy::too_many_arguments)] // The session's side of one hand-over.
+    pub(super) fn begin_global_retirement(
+        &mut self,
+        native: &mut native_retirement::NativeRetirement,
+        scope: UProbeScope,
+        stopped: bool,
+        slots: &[Slot],
+        worker: &CleanupWorker,
+        transfer: impl FnMut(RegisteredLink) -> Result<Vec<OwnedLink>>,
+    ) -> Result<Option<RetirementTicket>> {
+        native.begin_with(
+            scope,
+            stopped,
+            false,
+            false,
+            slots,
+            self.links.change(),
+            &mut self.retained_static,
+            &mut self.pid_pairs,
+            &mut self.global_retirements,
+            worker,
+            transfer,
+            pid_continuity::comparable_monotonic_ns,
+        )
+    }
+
+    /// Hands over, step by step, the links a finished collection retires.
+    #[allow(clippy::too_many_arguments)] // The session's side of one hand-over.
+    pub(super) fn begin_collected_retirement(
+        &mut self,
+        native: &mut native_retirement::NativeRetirement,
+        owner: CollectedFinishQOwner<'_>,
+        q: &CollectedFinishQ,
+        scope: UProbeScope,
+        ticket: &CollectedRetirementTicket,
+        worker: &CleanupWorker,
+        transfer: impl FnMut(RegisteredLink) -> Result<Vec<OwnedLink>>,
+        read_events: impl FnOnce() -> Result<events::EventsConsumptionCut>,
+        read_discovery: impl FnOnce() -> Result<aya::maps::ring_buf::RingBufPositions>,
+        deferred: &BTreeSet<u32>,
+        work: usize,
+    ) -> Result<RetirementProgress> {
+        native.begin_collected_with(
+            owner,
+            q,
+            scope,
+            ticket,
+            self.links.change(),
+            &mut self.retained_static,
+            &mut self.pid_pairs,
+            &mut self.global_retirements,
+            worker,
+            transfer,
+            read_events,
+            read_discovery,
+            deferred,
+            work,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RETURN: &str = "p11_counter_bank_return";
+
+    fn multi(registration: Option<pid_continuity::RegistrationId>) -> RegisteredLink {
+        RegisteredLink::MultiUProbe {
+            program: RETURN,
+            slots: vec![0],
+            fds: Vec::new(),
+            registration,
+        }
+    }
+
+    /// A reader that stopped in the middle of the list starts again after
+    /// every change, whichever decision made it, and only then.
+    #[test]
+    fn every_change_of_the_links_moves_the_revision() {
+        let mut book = LinkBook::new();
+        let mut last = book.revision();
+        let mut moved = |book: &LinkBook, links: usize, what: &str| {
+            assert_eq!(book.links().len(), links, "{what}");
+            assert_ne!(book.revision(), last, "{what}");
+            last = book.revision();
+        };
+
+        book.register(multi);
+        moved(&book, 1, "register");
+        book.adopt([multi(None)]);
+        moved(&book, 2, "adopt");
+        book.publish_kept(
+            vec![MultiLinkBundle {
+                program: RETURN,
+                slots: vec![0],
+                links: Vec::new(),
+            }],
+            &[],
+        );
+        moved(&book, 3, "publish_kept");
+        book.reserve_counter_multi(1).unwrap();
+        moved(&book, 3, "reserve_counter_multi");
+        let cookie = attach_cookie(0, 0);
+        book.retain_counter_multi_leaf(
+            RETURN,
+            &[(0, cookie)],
+            &BTreeMap::from([(cookie, 0)]),
+            || Ok(File::open("/dev/null")?.into()),
+        )
+        .unwrap();
+        moved(&book, 4, "retain_counter_multi_leaf");
+        let taken = book.take_out(
+            UProbeScope::AllProcesses,
+            true,
+            vec![true, false, false, false],
+            &BTreeSet::new(),
+            None,
+        );
+        assert_eq!(taken.len(), 1);
+        moved(&book, 3, "take_out");
+        assert_eq!(book.take_all().len(), 3);
+        moved(&book, 0, "take_all");
+
+        let still = book.revision();
+        book.drop_linkless();
+        book.invalidate(&BTreeSet::from([0]));
+        assert_eq!((book.links().len(), book.room().0), (0, 0));
+        assert_eq!(book.revision(), still, "no link changed");
     }
 }

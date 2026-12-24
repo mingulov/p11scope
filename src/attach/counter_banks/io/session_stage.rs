@@ -57,7 +57,7 @@ impl Session {
                     .as_ref()
                     .context("private counter owner")?;
                 banks
-                    .validate_unlinked_backend(session.setup.backend(), &session.book.links)
+                    .validate_unlinked_backend(session.setup.backend(), session.book.links())
                     .map_err(|_| {
                         anyhow::anyhow!("private counter backend or active registry mismatch")
                     })?;
@@ -277,8 +277,8 @@ impl Session {
         let Some(provider_copies) = provider_copies else {
             return BankPublication::Refused(BankRefusal::Budget);
         };
-        let multi_links = (self.setup.backend() == crate::attach::AttachBackend::Multi)
-            .then(|| (self.book.links.len(), self.book.links.capacity()));
+        let multi_links =
+            (self.setup.backend() == crate::attach::AttachBackend::Multi).then(|| self.book.room());
         drop(custody);
         drop(directory);
         let reservation = match estimate_counter_stage_reservation(

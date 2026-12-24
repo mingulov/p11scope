@@ -663,7 +663,8 @@
   },
   "layer_totals": {
     "forwarding_entries": 0,
-    "logical_entries": 51
+    "logical_entries": 51,
+    "made_by_recorded": false
   },
   "modules": [
     {
@@ -1296,9 +1297,6 @@
   ],
   "unmatched_excludes": [
     "fixture-exclude"
-  ],
-  "unmatched_forwarding": [
-    "fixture-forward"
   ],
   "unmatched_modules": [
     "fixture-module"

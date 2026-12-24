@@ -554,7 +554,8 @@
   ],
   "layer_totals": {
     "forwarding_entries": 0,
-    "logical_entries": 102
+    "logical_entries": 102,
+    "made_by_recorded": false
   },
   "modules": [
     {

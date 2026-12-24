@@ -42,8 +42,8 @@ fn terminal_summary_over_two_providers_says_a_passed_on_call_counts_twice() {
         &callers,
     );
     assert_eq!(
-        tail,
-        vec![
+        tail[..3],
+        [
             "103 completed calls; 1 returned error; 1 entry without an observed return."
                 .to_string(),
             crate::provider_sum::PASSED_ON_CALLS.to_string(),

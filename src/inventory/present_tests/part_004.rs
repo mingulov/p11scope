@@ -609,6 +609,7 @@ fn f7_snapshot_baseline_preserves_interleaved_children() {
             "inventory f7 (1 pass, 2 callers, 2 provider files, 2 edges)\n",
             "coverage: partial - 1 gap\n",
             "key operations: not available - per-key tracking never started, so no key can be named yet (reason: bootstrap_unavailable)\n",
+            "Entries at all providers: 89. A call that is passed on from one provider to another counts at each of them, so this is not the number of calls the programs made.\n",
             "application f7-app0 [c0 pid 70000 incarnation 0] -> module /scale/m0.so [m0]: At least 34 entries observed\n",
             "application f7-app1 [c1 pid 70001 incarnation 0] -> module /scale/m1.so [m1]: At least 55 entries observed\n",
             "Details: retained paths, identities, states and coverage follow.\n",

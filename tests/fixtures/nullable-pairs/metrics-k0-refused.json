@@ -427,7 +427,8 @@
       "calls": 1,
       "errors": 0,
       "in_flight": 0
-    }
+    },
+    "made_by_recorded": false
   },
   "schema": "p11scope/observed-profile/v3-metrics"
 }

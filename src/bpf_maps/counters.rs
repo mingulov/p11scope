@@ -19,7 +19,7 @@ pub(crate) fn per_cpu_sums<const N: usize>(
     let mut values = [0; N];
     for (index, value) in values.iter_mut().enumerate() {
         ensure!(
-            Instant::now() < deadline,
+            crate::clock::now() < deadline,
             "Inventory health deadline before {name}[{index}]"
         );
         *value = map

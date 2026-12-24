@@ -49,7 +49,7 @@ pub(crate) fn pin_mountinfo_for_test(path: &Path) -> PinnedMountinfoGuard {
 
 /// One allowance for an entire serial cold-snapshot stage, never per PID.
 pub(crate) fn cold_filesystem_deadline(work: &CaptureWorkBudget) -> Instant {
-    let now = Instant::now();
+    let now = crate::clock::now();
     let grace = now + PROOF_GRACE;
     match work.effective_deadline_ns() {
         Some(limit) => crate::attach::monotonic_ns()
@@ -151,7 +151,7 @@ fn spend(work: &mut CaptureWorkBudget, deadline: Instant, units: u64) -> Result<
     if let Some(reason) = work.stopped_now() {
         return Err(reason.into());
     }
-    if Instant::now() >= deadline {
+    if crate::clock::now() >= deadline {
         return Err("cold process filesystem proof deadline exhausted".into());
     }
     work.spend(units).map_err(str::to_owned)

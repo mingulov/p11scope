@@ -71,10 +71,10 @@ impl Notices {
             self.shed += 1;
             return;
         };
-        let started = std::time::Instant::now();
+        let started = crate::clock::now();
         sink.begin_tick(self.left.max(self.floor));
         let written = writeln!(sink, "{line}").and_then(|()| sink.flush());
-        self.left = self.left.saturating_sub(started.elapsed());
+        self.left = self.left.saturating_sub(crate::clock::elapsed(&started));
         if written.is_err() || sink.take_drops().dropped_bytes > 0 {
             self.shed += 1;
             self.stalled = true;

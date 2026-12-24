@@ -51,7 +51,7 @@ impl InventoryUsageHistory {
     ) -> InventoryUsageRead {
         let mut snapshot = InventoryUsageRead::default();
         for _ in 0..window.max_cells.min(self.allocated.len()) {
-            if Instant::now() >= window.deadline {
+            if crate::clock::now() >= window.deadline {
                 snapshot.deadline_reached = true;
                 break;
             }
@@ -176,7 +176,7 @@ pub(super) fn read_inventory_health_flavor(
     health.owner = keep(
         (|| -> Result<ThreadOwnerControl> {
             ensure!(
-                Instant::now() < deadline,
+                crate::clock::now() < deadline,
                 "Inventory health deadline before OWNER_CTL"
             );
             crate::bpf_maps::identity_controls::thread_owner::control(ebpf)

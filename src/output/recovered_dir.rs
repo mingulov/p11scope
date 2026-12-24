@@ -34,7 +34,7 @@ pub(crate) fn recovery_base_chain(base: &Path) -> Vec<(PathBuf, &'static str)> {
     if std::env::var_os("P11SCOPE_TEST_RECOVERED_DIR").is_some_and(|dir| dir == base.as_os_str()) {
         return vec![(base.to_path_buf(), "the test recovery parent")];
     }
-    recovery_base_chain_with_tmpdir(base, std::env::var_os("TMPDIR").as_deref())
+    recovery_base_chain_with_tmpdir(base, crate::env_switches::var_os("TMPDIR").as_deref())
 }
 
 /// The pure chain selection behind [`recovery_base_chain`], split so the
@@ -430,7 +430,7 @@ pub(super) fn create_fallback_recovered_dir(
 /// from days per Howard Hinnant's `civil_from_days` (same construction
 /// as the run report clock, without a date dependency).
 pub(super) fn fallback_timestamp() -> String {
-    let secs = std::time::SystemTime::now()
+    let secs = crate::clock::system_now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();

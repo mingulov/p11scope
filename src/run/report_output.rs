@@ -290,7 +290,7 @@ where
         rescue_to_bytes,
         frame_error,
     );
-    let drops = collect_sink_drops(sink, scheduling, &mut None, Instant::now());
+    let drops = collect_sink_drops(sink, scheduling, &mut None, crate::clock::now());
     match published {
         Ok(()) => Ok(()),
         Err(error) => {

@@ -89,8 +89,8 @@ impl ChildIdentity {
         Self::for_run_selection_with(
             uids,
             gids,
-            std::env::var_os("SUDO_UID").as_deref(),
-            std::env::var_os("SUDO_GID").as_deref(),
+            crate::env_switches::var_os("SUDO_UID").as_deref(),
+            crate::env_switches::var_os("SUDO_GID").as_deref(),
             user,
             &InvokerProbes {
                 passwd: &production_passwd_lookup,

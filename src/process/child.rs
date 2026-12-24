@@ -6,8 +6,6 @@
 //! when the caller reads it.
 
 #![allow(clippy::disallowed_methods)] // The owner.
-#![allow(dead_code)] // Callers move here cell by cell.
-
 use std::ffi::OsStr;
 use std::process::Command;
 use std::time::{Duration, Instant};

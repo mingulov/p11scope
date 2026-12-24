@@ -159,7 +159,7 @@ impl LaneWindows {
             AttachBackend::Multi => (self.multi_extend_entries, self.multi_extend_budget),
             AttachBackend::Singles => (self.extend_entries, self.extend_budget),
         };
-        ExtendWindow::new(entries, Instant::now() + budget)
+        ExtendWindow::new(entries, crate::clock::now() + budget)
             .expect("the provisional extend window is positive")
     }
 
@@ -177,12 +177,12 @@ impl LaneWindows {
             ),
             AttachBackend::Singles => (self.tick_extend_entries, self.tick_extend_budget),
         };
-        ExtendWindow::new(entries, Instant::now() + budget)
+        ExtendWindow::new(entries, crate::clock::now() + budget)
             .expect("the provisional tick extend window is positive")
     }
 
     pub(super) fn witness(&self) -> ReadWindow {
-        ReadWindow::new(self.witness_rows, Instant::now() + self.witness_budget)
+        ReadWindow::new(self.witness_rows, crate::clock::now() + self.witness_budget)
             .expect("the provisional witness window is positive")
     }
 
@@ -197,7 +197,7 @@ impl LaneWindows {
     pub(super) fn info_stop(&self, stop_deadline: Instant) -> ReadWindow {
         ReadWindow::new(
             self.discovery_records,
-            (Instant::now() + self.discovery_budget).min(stop_deadline),
+            (crate::clock::now() + self.discovery_budget).min(stop_deadline),
         )
         .expect("the provisional discovery window is positive")
     }
@@ -206,7 +206,7 @@ impl LaneWindows {
     pub(super) fn discovery_at_most(&self, records: usize) -> ReadWindow {
         ReadWindow::new(
             self.discovery_records.min(records).max(1),
-            Instant::now() + self.discovery_budget,
+            crate::clock::now() + self.discovery_budget,
         )
         .expect("the provisional discovery window is positive")
     }

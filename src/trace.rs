@@ -17,7 +17,7 @@ use crate::semantics::State;
 use p11scope_ebpf_common::{Event, SESSION_NONE, capture, lifecycle, shape};
 use serde::Serialize;
 use std::collections::BTreeMap;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 /// `pid_tgid` (`bpf_get_current_pid_tgid()`) -> (pid, tid): tgid (process
 /// id) in the high 32 bits, thread id in the low 32.
@@ -807,7 +807,7 @@ impl Tracer {
         match self.anchor {
             Some((mono0, wall0)) => wall0 + u128::from(ts_ns.saturating_sub(mono0)),
             None => {
-                let wall0 = SystemTime::now()
+                let wall0 = crate::clock::system_now()
                     .duration_since(UNIX_EPOCH)
                     .unwrap_or_default()
                     .as_nanos();

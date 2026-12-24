@@ -82,7 +82,7 @@ pub(super) fn scan_view_examined_mode(
     if !view.still_the_same() {
         return Err(exited_before_discovery(request.pid));
     }
-    let started = Instant::now();
+    let started = crate::clock::now();
     let pid = request.pid;
     let refused_initial = |reason: String| {
         let mut skipped = vec![scan_skip(
@@ -96,14 +96,14 @@ pub(super) fn scan_view_examined_mode(
             ScanOutcome::Scanned {
                 modules: Vec::new(),
                 skipped,
-                scan_ms: started.elapsed().as_millis() as u64,
+                scan_ms: crate::clock::elapsed(&started).as_millis() as u64,
             },
             Vec::new(),
             false,
             BTreeSet::new(),
         )
     };
-    let sub_maps = Instant::now();
+    let sub_maps = crate::clock::now();
     let maps = match acquire_scan_maps(view, budget, io) {
         Ok(maps) => maps,
         Err(error) if error.empty_snapshot => match classify_empty_maps_snapshot(view, io) {
@@ -113,7 +113,7 @@ pub(super) fn scan_view_examined_mode(
                     ScanOutcome::Scanned {
                         modules: Vec::new(),
                         skipped: Vec::new(),
-                        scan_ms: started.elapsed().as_millis() as u64,
+                        scan_ms: crate::clock::elapsed(&started).as_millis() as u64,
                     },
                     Vec::new(),
                     false,
@@ -495,7 +495,7 @@ pub(super) fn scan_view_examined_mode(
                 }
             }
         }
-        let sub_open = Instant::now();
+        let sub_open = crate::clock::now();
         // A joined replaced file is already open and proven above; every
         // other group opens in the target root (with the fallback).
         let (mut file, guard_exempt) = match deleted_open {
@@ -546,7 +546,7 @@ pub(super) fn scan_view_examined_mode(
             }
         }
         substage::add(1, sub_open);
-        let sub_guard = Instant::now();
+        let sub_guard = crate::clock::now();
         let held = budget
             .retained_mapped_identity(&file)
             .or_else(|| io.held_identity(&file));
@@ -600,7 +600,7 @@ pub(super) fn scan_view_examined_mode(
         }
         // The key's (device, inode) is the maps identity the guard
         // above validated against the opened file.
-        let sub_facts = Instant::now();
+        let sub_facts = crate::clock::now();
         let mut facts = match provider_facts_for(&file, key, &wanted, budget) {
             Ok(facts) => facts,
             Err(reason) => {
@@ -1210,7 +1210,7 @@ pub(super) fn scan_view_examined_mode(
         // mapping reads below enforce the allowances incrementally, so a
         // large data range degrades through the I/O ceiling's named gap
         // (one object still never aborts the scan).
-        let sub_tables = Instant::now();
+        let sub_tables = crate::clock::now();
         // Snapshots fully swept by both sweeps are not re-read: their
         // tables are cached and their bytes were examined. The resumed
         // snapshot itself re-reads from the byte frontier minus one
@@ -1273,7 +1273,7 @@ pub(super) fn scan_view_examined_mode(
             }
         }
         substage::add(4, sub_tables);
-        let sub_tables = Instant::now();
+        let sub_tables = crate::clock::now();
         let mut new_tables = Vec::new();
         let mut swept_tables = 0u64;
         let mut unfinished = false;
@@ -1953,7 +1953,7 @@ pub(super) fn scan_view_examined_mode(
         None => ScanOutcome::Scanned {
             modules,
             skipped,
-            scan_ms: started.elapsed().as_millis() as u64,
+            scan_ms: crate::clock::elapsed(&started).as_millis() as u64,
         },
         Some(reason) => ScanOutcome::Unavailable {
             reason,

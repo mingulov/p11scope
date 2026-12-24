@@ -203,7 +203,7 @@ impl ActiveMetadataLane {
             self.runtime.refuse(ticket, MetadataReason::LookupLimit);
             return;
         };
-        let anchor = Instant::now();
+        let anchor = crate::clock::now();
         let request = Request {
             ticket,
             original: target.original,
@@ -235,7 +235,7 @@ impl ActiveMetadataLane {
             Err(_) => {
                 self.runtime.refuse(
                     ticket,
-                    if Instant::now() >= request.deadline {
+                    if crate::clock::now() >= request.deadline {
                         MetadataReason::Deadline
                     } else {
                         MetadataReason::IdentityUnavailable
@@ -244,7 +244,7 @@ impl ActiveMetadataLane {
                 return;
             }
         };
-        if Instant::now() >= request.deadline {
+        if crate::clock::now() >= request.deadline {
             self.runtime.refuse(ticket, MetadataReason::Deadline);
             return;
         }
@@ -325,7 +325,7 @@ impl ActiveMetadataLane {
         let current = current.expect("checked original");
         let mut result = sample;
         if result.is_ok() {
-            if Instant::now() >= request.deadline {
+            if crate::clock::now() >= request.deadline {
                 result = Err(MetadataReason::Deadline);
             } else {
                 result = match observe(
@@ -338,7 +338,7 @@ impl ActiveMetadataLane {
                         result
                     }
                     Ok(_) => Err(MetadataReason::GenerationChanged),
-                    Err(_) => Err(if Instant::now() >= request.deadline {
+                    Err(_) => Err(if crate::clock::now() >= request.deadline {
                         MetadataReason::Deadline
                     } else {
                         MetadataReason::IdentityUnavailable
@@ -393,7 +393,7 @@ fn sample_original(
     let gate = || {
         if cancelled.load(Ordering::Acquire) {
             Err(MetadataReason::Stopped)
-        } else if Instant::now() >= deadline {
+        } else if crate::clock::now() >= deadline {
             Err(MetadataReason::Deadline)
         } else {
             Ok(())

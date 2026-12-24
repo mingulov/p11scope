@@ -63,7 +63,7 @@ pub(super) fn capture_profile(
             interrupted,
         )?;
     }
-    let clock = Instant::now();
+    let clock = crate::clock::now();
     let mut mem_cadence = crate::memory_counters::MemoryCadence::new();
     // A0 floor row: the observer's own RSS once attach is done, before
     // the first tick grows anything (the discovery-baseline proxy A1
@@ -87,7 +87,7 @@ pub(super) fn capture_profile(
         };
         let drain = session.event_drain()?;
         if let Some((events_q, post_q_record)) = quiesced {
-            let phase_start = Instant::now();
+            let phase_start = crate::clock::now();
             let span_start = crate::attach::monotonic_ns();
             let drained = drain_profile_events_to_position(drain, events_q, state, tracker, scope);
             acc.span_stage(
@@ -98,19 +98,22 @@ pub(super) fn capture_profile(
             );
             let (malformed, post_q) = drained?;
             *post_q_record |= post_q;
-            acc.add_phase(SchedulingPhase::Drain, phase_start.elapsed());
-            acc.note_drain_at(Instant::now());
+            acc.add_phase(SchedulingPhase::Drain, crate::clock::elapsed(&phase_start));
+            acc.note_drain_at(crate::clock::now());
             acc.note_terminal_drain(false);
             return Ok(malformed);
         }
         let budget = ReadyBudget::tick();
-        let phase_start = Instant::now();
+        let phase_start = crate::clock::now();
         let span_start = crate::attach::monotonic_ns();
         let polled = poll_ready(
             terminal,
             &budget,
             crate::events::LIVE_POLL_QUANTUM,
-            &mut || interrupted.interrupted() || duration.is_some_and(|d| clock.elapsed() >= d),
+            &mut || {
+                interrupted.interrupted()
+                    || duration.is_some_and(|d| crate::clock::elapsed(&clock) >= d)
+            },
             || {
                 select_and_drain_events(
                     &mut *drain,
@@ -130,8 +133,8 @@ pub(super) fn capture_profile(
             crate::attach::monotonic_ns(),
         );
         let outcome = polled?;
-        acc.add_phase(SchedulingPhase::Drain, phase_start.elapsed());
-        acc.note_drain_at(Instant::now());
+        acc.add_phase(SchedulingPhase::Drain, crate::clock::elapsed(&phase_start));
+        acc.note_drain_at(crate::clock::now());
         if terminal {
             acc.note_terminal_drain(outcome.may_remain);
         } else {
@@ -141,12 +144,12 @@ pub(super) fn capture_profile(
     };
     let mut malformed_records: u64 = 0;
     let mut stdout_open = stdout_open_init;
-    let wall_start = SystemTime::now();
+    let wall_start = crate::clock::system_now();
     let mut scheduling = SchedulingAccumulator::default();
     scheduling.note_resource(crate::timing::ResourcePoint::Start, resource_start);
     scheduling.note_attach(session.attach_mono_ns());
     let mut last_sink_note = None;
-    let mut last_frame = Instant::now() - drain;
+    let mut last_frame = crate::clock::now() - drain;
     let mut frames = 0u64;
     let mut ticks = 0u64;
     let mut pin_gate = crate::timing::PinSweepGate::new();
@@ -206,9 +209,11 @@ pub(super) fn capture_profile(
             owned.is_some(),
         ));
     }
-    engine.capture_ends_in(duration.map(|limit| limit.saturating_sub(clock.elapsed())));
+    engine
+        .capture_ends_in(duration.map(|limit| limit.saturating_sub(crate::clock::elapsed(&clock))));
     engine.complete_initial_arming(&mut *session, &|| {
-        interrupted.interrupted() || duration.is_some_and(|limit| clock.elapsed() >= limit)
+        interrupted.interrupted()
+            || duration.is_some_and(|limit| crate::clock::elapsed(&clock) >= limit)
     })?;
     state.sync_plan(engine.plan());
     // 6.15: resolve the CLI endpoint selection once, against the live
@@ -277,15 +282,15 @@ pub(super) fn capture_profile(
     loop {
         stdout.begin_tick(crate::sink::SINK_TICK_BUDGET);
         ticks += 1;
-        let tick_start = Instant::now();
-        let elapsed = clock.elapsed();
+        let tick_start = crate::clock::now();
+        let elapsed = crate::clock::elapsed(&clock);
         if interrupted.interrupted() {
             session.stop_gate().request_stop();
             observe_capture_cancel(interrupted, &cancellation, ticks, CancellationPhase::Capture);
             break Ok(CaptureEnd::Signal);
         }
         // One frame-clock read decides this tick's whole frame (F-T8-1).
-        let tick_frame = profile_frame_decisions(|| last_frame.elapsed(), drain);
+        let tick_frame = profile_frame_decisions(|| crate::clock::elapsed(&last_frame), drain);
         let tick = {
             let mut context = (&mut *engine, &mut *session, &mut owned);
             let mut consumers = CaptureConsumers {
@@ -336,7 +341,7 @@ pub(super) fn capture_profile(
                     }, || discovery_pending) else {
                         return Ok((false, false, context.0.plan()));
                     };
-                    let phase_start = Instant::now();
+                    let phase_start = crate::clock::now();
                     let counted = count_discovery_pass(frame_tick, pass);
                     let (plan_changed, paused) = match counted.pass {
                         // Discovery passes drive the engine batch channel: a
@@ -381,7 +386,7 @@ pub(super) fn capture_profile(
                     };
                     consumers
                         .scheduling
-                        .add_phase(SchedulingPhase::Discovery, phase_start.elapsed());
+                        .add_phase(SchedulingPhase::Discovery, crate::clock::elapsed(&phase_start));
                     Ok((plan_changed, paused, context.0.plan()))
                 },
                 |context| {
@@ -442,13 +447,13 @@ pub(super) fn capture_profile(
                 },
                 |context, consumers| {
                     profile_tick_snapshot(tick_frame, snapshot_cache, || {
-                        let phase_start = Instant::now();
+                        let phase_start = crate::clock::now();
                         let snapshot = collection.fresh(
                             context.1, context.0.plan(), context.0.pinned(), profile,
                         )?;
                         consumers
                             .scheduling
-                            .add_phase(SchedulingPhase::Maps, phase_start.elapsed());
+                            .add_phase(SchedulingPhase::Maps, crate::clock::elapsed(&phase_start));
                         Ok(snapshot)
                     })
                     .map_err(|error| ObserverFatal::new("loop:snapshot", error))
@@ -480,8 +485,8 @@ pub(super) fn capture_profile(
         scheduling.sync_identity_evidence(&kernel_evidence);
 
         if tick_frame.render {
-            last_frame = Instant::now();
-            let render_start = Instant::now();
+            last_frame = crate::clock::now();
+            let render_start = crate::clock::now();
             scheduling.sync_discovery_deferrals(engine);
             scheduling.sync_engine_stages(engine);
             scheduling.sync_newcomer_stats(engine, crate::attach::monotonic_ns());
@@ -559,15 +564,15 @@ pub(super) fn capture_profile(
             engine.take_immediate_exec_recovery_frame()
                 | engine.take_learned_frame()
                 | engine.take_handles_freed_frame(),
-            Instant::now,
+            crate::clock::now,
         );
         collect_sink_drops(
             stdout,
             &mut scheduling,
             &mut last_sink_note,
-            Instant::now(),
+            crate::clock::now(),
         );
-        scheduling.note_longrun_tick(ticks, tick_start.elapsed());
+        scheduling.note_longrun_tick(ticks, crate::clock::elapsed(&tick_start));
         scheduling.maybe_sample_resource_periodic();
         maybe_emit_memory_line(&mut mem_cadence, |elapsed| {
             crate::memory_counters::MemorySnapshot::for_profile(
@@ -592,7 +597,7 @@ pub(super) fn capture_profile(
             ready_sleep_duration(
                 paused,
                 scheduling.last_drain_had_backlog() || scheduling.last_discovery_backlog(),
-                drain.saturating_sub(last_frame.elapsed()),
+                drain.saturating_sub(crate::clock::elapsed(&last_frame)),
             ),
         );
     }
@@ -794,7 +799,7 @@ pub(super) fn capture_profile(
                  consumers: &mut CaptureConsumers<'_>,
                  quiesced| {
                     poll_terminal_cancellation();
-                    let phase_start = Instant::now();
+                    let phase_start = crate::clock::now();
                     let mut post_q_discovery = false;
                     let mut terminal_gap_due = false;
                     let drained = match quiesced {
@@ -910,7 +915,12 @@ pub(super) fn capture_profile(
                             consumers.tracker,
                         );
                     }
-                    collect_sink_drops(context.3, consumers.scheduling, &mut None, Instant::now());
+                    collect_sink_drops(
+                        context.3,
+                        consumers.scheduling,
+                        &mut None,
+                        crate::clock::now(),
+                    );
                     Ok(())
                 },
                 |context| context.0.note_terminal_events_drain_failure(),
@@ -967,7 +977,7 @@ pub(super) fn capture_profile(
     // rides along. Error paths that never sealed keep `None` there.
     if capture_diagnostics_on() {
         crate::memory_counters::emit_line(&crate::memory_counters::MemorySnapshot::for_profile(
-            clock.elapsed().as_secs(),
+            crate::clock::elapsed(&clock).as_secs(),
             capture_memory_lens(engine, &state, &process_tracker, mem_baseline_rss_kb),
             resolve_capture_ring_bytes(policy, false, ring_bytes),
             seal_value_bytes,

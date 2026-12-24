@@ -70,14 +70,18 @@ impl StopRecord {
     /// The joint Finish proved its own drain. Quiescence stays proven after
     /// a declared finish-window loss, but that drain is not lossless.
     pub(super) fn certify_joint(&mut self) {
-        self.stop_state = StopState::Quiesced { at: Instant::now() };
+        self.stop_state = StopState::Quiesced {
+            at: crate::clock::now(),
+        };
         self.final_drain = !self.finish_window_loss;
     }
 
     /// The terminal drain ended.
     pub(super) fn note_drain(&mut self, quiesced: bool, waited: Duration, final_drain: bool) {
         self.stop_state = if quiesced {
-            StopState::Quiesced { at: Instant::now() }
+            StopState::Quiesced {
+                at: crate::clock::now(),
+            }
         } else {
             StopState::QuiescenceUnproven { waited }
         };

@@ -20,7 +20,7 @@ pub(in crate::inventory) fn apply_one_pass(
     // may have taken a while on its worker): it bounds the owner scans.
     let pass_deadline = match deadline {
         Some(end) => {
-            let remaining = end.saturating_duration_since(Instant::now());
+            let remaining = end.saturating_duration_since(crate::clock::now());
             now_ns().saturating_add(remaining.as_nanos().min(u128::from(u64::MAX)) as u64)
         }
         None => u64::MAX,

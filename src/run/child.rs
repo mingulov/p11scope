@@ -91,7 +91,7 @@ impl OwnedChild {
         let identity = ChildIdentity::for_run_selection(user)?;
         // One read: the filtered environment and the removal notice name the
         // same variables, so a concurrent `setenv` cannot split them.
-        let variables: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+        let variables: Vec<(OsString, OsString)> = crate::env_switches::vars_os().collect();
         Self::spawn_prepared(program, args, verbose, identity, variables)
     }
 
@@ -201,7 +201,7 @@ impl OwnedChild {
         if let Some(signal) = cancelled() {
             return Err(ExecHandoffError::Cancelled(signal));
         }
-        if Instant::now() >= deadline {
+        if crate::clock::now() >= deadline {
             return Err(ExecHandoffError::Deadline);
         }
         let old = self.look_at_program()?;
@@ -358,7 +358,7 @@ impl OwnedChild {
         if self.reaped {
             return Err(io::Error::other("owned child was already reaped"));
         }
-        let deadline = duration.and_then(|duration| Instant::now().checked_add(duration));
+        let deadline = duration.and_then(|duration| crate::clock::now().checked_add(duration));
         if self.wait_ready_until(deadline)? {
             return self
                 .try_reap_until(deadline)?
@@ -552,16 +552,16 @@ impl OwnedChild {
 
     pub(super) fn begin_settlement(&mut self, budget: Duration) -> Instant {
         *self.settlement_deadline.get_or_insert_with(|| {
-            Instant::now()
+            crate::clock::now()
                 .checked_add(budget)
-                .unwrap_or_else(Instant::now)
+                .unwrap_or_else(crate::clock::now)
         })
     }
 
     pub(super) fn phase_deadline(&self, budget: Duration) -> Instant {
-        let phase = Instant::now()
+        let phase = crate::clock::now()
             .checked_add(budget)
-            .unwrap_or_else(Instant::now);
+            .unwrap_or_else(crate::clock::now);
         self.settlement_deadline
             .map_or(phase, |settlement| settlement.min(phase))
     }
@@ -569,12 +569,12 @@ impl OwnedChild {
     pub(super) fn wait_ready_until(&self, deadline: Option<Instant>) -> io::Result<bool> {
         loop {
             let timeout =
-                deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()));
+                deadline.map(|deadline| deadline.saturating_duration_since(crate::clock::now()));
             match self.pin.wait_ready(timeout) {
                 Ok(true) => return Ok(true),
                 Ok(false) => return Ok(false),
                 Err(error) if error.raw_os_error() == Some(libc::EINTR) => {
-                    if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                    if deadline.is_some_and(|deadline| crate::clock::now() >= deadline) {
                         return Ok(false);
                     }
                 }
@@ -729,7 +729,7 @@ pub(super) fn kill_and_reap_fork_child(pid: u32) -> io::Result<()> {
     // The exact fork child is still unreaped, so its numeric PID cannot have
     // been reused. This is intentionally not a general signal fallback.
     crate::process::child::kill(pid as libc::pid_t, libc::SIGKILL);
-    reap_fork_child(pid, Instant::now() + FINAL_KILL_GRACE)
+    reap_fork_child(pid, crate::clock::now() + FINAL_KILL_GRACE)
 }
 
 pub(super) fn reap_fork_child(pid: u32, deadline: Instant) -> io::Result<()> {

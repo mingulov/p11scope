@@ -131,18 +131,18 @@ fn await_record(
     mut cancelled: impl FnMut() -> Option<i32>,
     mut recorded: impl FnMut() -> Option<bool>,
 ) -> Result<(), ExecHandoffError> {
-    let end = Instant::now() + RECORD_TIME;
+    let end = crate::clock::now() + RECORD_TIME;
     while recorded() == Some(false) {
         if let Some(signal) = cancelled() {
             return Err(ExecHandoffError::Cancelled(signal));
         }
-        if Instant::now() >= end {
+        if crate::clock::now() >= end {
             emit_capture_diagnostic(
                 "p11scope: the kernel's record of the start of the command did not arrive",
             );
             break;
         }
-        std::thread::sleep(LOOK_AGAIN);
+        crate::clock::sleep(LOOK_AGAIN);
     }
     Ok(())
 }
@@ -194,7 +194,7 @@ impl OwnedChild {
             if let Some(signal) = cancelled() {
                 return Err(ExecHandoffError::Cancelled(signal));
             }
-            if Instant::now() >= deadline {
+            if crate::clock::now() >= deadline {
                 return Err(ExecHandoffError::Io {
                     phase: "new program",
                     source: io::Error::new(
@@ -203,7 +203,7 @@ impl OwnedChild {
                     ),
                 });
             }
-            std::thread::sleep(LOOK_AGAIN);
+            crate::clock::sleep(LOOK_AGAIN);
         }
     }
 

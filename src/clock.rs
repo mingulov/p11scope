@@ -3,8 +3,6 @@
 //! The one place that reads the kernel clocks and sleeps.
 
 #![allow(clippy::disallowed_methods)] // The owner.
-#![allow(dead_code)] // Callers move here cell by cell.
-
 use std::time::{Duration, Instant, SystemTime, SystemTimeError};
 
 /// The monotonic clock, as a point to measure from.

@@ -34,7 +34,7 @@ impl SemanticCapture {
             .instance_endpoint(slot)
             .ok_or(Refusal::AttachmentMismatch)?;
         let pin = binding.pin();
-        let deadline = Instant::now()
+        let deadline = crate::clock::now()
             .checked_add(self.limits.scan_slice)
             .ok_or(Refusal::CurrentPartition)?;
         let proof = session

@@ -442,7 +442,7 @@ impl Engine {
             // No look is made while hooks are being removed.
             match self.poll_global_retirement_barrier(session) {
                 Some((RetirementPoll::Pending, _)) => {
-                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    crate::clock::sleep(std::time::Duration::from_millis(1));
                     continue;
                 }
                 Some((RetirementPoll::Refused, _)) => break,

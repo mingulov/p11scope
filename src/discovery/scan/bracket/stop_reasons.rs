@@ -155,7 +155,7 @@ pub(in crate::discovery::scan) fn scan_stopped_before_view(
             ),
             scan_skip("capture discovery", reason.into()),
         ],
-        scan_ms: started.elapsed().as_millis() as u64,
+        scan_ms: crate::clock::elapsed(&started).as_millis() as u64,
     }
 }
 

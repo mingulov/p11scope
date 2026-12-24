@@ -58,7 +58,7 @@ pub(super) fn attach_info_return_group<I: InventoryLinkIo>(
             kind: entry.info_kind.unwrap_or(0),
         })
         .collect();
-    if Instant::now() >= deadline {
+    if crate::clock::now() >= deadline {
         let epoch = book.info_revoked_epoch;
         book.info_return_pending
             .push_back(InfoReturnPending::Multi {
@@ -95,13 +95,13 @@ pub(super) fn attach_info_return_group<I: InventoryLinkIo>(
         .iter()
         .map(|site| (site.file_offset, site.cookie))
         .collect();
-    let started = Instant::now();
+    let started = crate::clock::now();
     let attached = io.attach_return_group(InventoryGroupRequest {
         program: "p11_info_return",
         path: &path,
         sites: &sites,
     });
-    let spent = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+    let spent = u64::try_from(crate::clock::elapsed(&started).as_nanos()).unwrap_or(u64::MAX);
     receipt.attach_ns_total = receipt.attach_ns_total.saturating_add(spent);
     receipt.attach_ns_max = receipt.attach_ns_max.max(spent);
     let attach = match attached {
@@ -233,7 +233,7 @@ pub(super) fn extend_groups_with<I: InventoryLinkIo>(
             receipt.known.push(endpoint.id);
             continue;
         }
-        if attempted >= window.max_entries || Instant::now() >= window.deadline {
+        if attempted >= window.max_entries || crate::clock::now() >= window.deadline {
             // A later copy of an entry this extend already admitted is
             // handled here (review I1): known, never also deferred, so
             // the receipt keeps exactly one bucket per entry.
@@ -297,7 +297,7 @@ pub(super) fn extend_groups_with<I: InventoryLinkIo>(
             defer(receipt, &deferred);
         };
         // A published-but-unattached group retries its attach only.
-        if Instant::now() >= window.deadline {
+        if crate::clock::now() >= window.deadline {
             defer_members(receipt, &members, &pending);
             return;
         }
@@ -338,13 +338,13 @@ pub(super) fn extend_groups_with<I: InventoryLinkIo>(
                 )
             })
             .collect();
-        let started = Instant::now();
+        let started = crate::clock::now();
         let attached = io.attach_entry_group(InventoryGroupRequest {
             program,
             path: &path,
             sites: &sites,
         });
-        let spent = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        let spent = u64::try_from(crate::clock::elapsed(&started).as_nanos()).unwrap_or(u64::MAX);
         receipt.attach_ns_total = receipt.attach_ns_total.saturating_add(spent);
         receipt.attach_ns_max = receipt.attach_ns_max.max(spent);
         // The measured per-site cost sizes this object's next link (a

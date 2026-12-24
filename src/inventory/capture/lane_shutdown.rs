@@ -138,7 +138,7 @@ impl<L> NativeLane<L> {
         // The terminal read's coverage half counts only before the end, and
         // only a completed sweep proves it clean: read on (bounded) until
         // one completes.
-        let sweep_deadline = Instant::now() + self.windows.terminal_sweep_budget;
+        let sweep_deadline = crate::clock::now() + self.windows.terminal_sweep_budget;
         loop {
             let terminal = self.read();
             let swept = terminal.sweep_completed && terminal.refresh_sweep_completed;
@@ -150,16 +150,16 @@ impl<L> NativeLane<L> {
                 )
                 .events,
             );
-            if swept || Instant::now() >= sweep_deadline {
+            if swept || crate::clock::now() >= sweep_deadline {
                 break;
             }
         }
-        while host.place_last_counts(&mut self.capture) && Instant::now() < sweep_deadline {}
+        while host.place_last_counts(&mut self.capture) && crate::clock::now() < sweep_deadline {}
         host.end_capture_coverage(now_ns());
-        let counting_ended = Instant::now();
+        let counting_ended = crate::clock::now();
         self.capture.begin_stop();
         let budget = self.windows.retirement_budget(self.retirement_load());
-        let deadline = Instant::now() + budget;
+        let deadline = crate::clock::now() + budget;
         let mut retired = false;
         let mut poll_error: Option<String> = None;
         loop {
@@ -177,7 +177,7 @@ impl<L> NativeLane<L> {
                     .events,
             );
             let settled_poll = retired || poll_error.is_some();
-            let expired = Instant::now() >= deadline;
+            let expired = crate::clock::now() >= deadline;
             if (settled_poll && drained) || expired {
                 if !drained && !failed {
                     host.note_scope_gap(
@@ -188,7 +188,7 @@ impl<L> NativeLane<L> {
                 break;
             }
             if drained {
-                std::thread::sleep(Duration::from_millis(1));
+                crate::clock::sleep(Duration::from_millis(1));
             }
         }
         // The terminal sweep: after stop began, keep reading (bounded)
@@ -203,7 +203,7 @@ impl<L> NativeLane<L> {
         // to lower bounds (lossy, never a fresh terminal word) and is
         // reported, never silently exact.
         let refresh_budget = self.windows.terminal_sweep_budget;
-        let refresh_deadline = Instant::now() + refresh_budget;
+        let refresh_deadline = crate::clock::now() + refresh_budget;
         let (witness_exact, refresh_exact) = loop {
             let terminal = self.read();
             let exact = terminal_batch_exact(&terminal);
@@ -223,7 +223,7 @@ impl<L> NativeLane<L> {
             // refresh-loss misreport); the remaining rows file
             // incomplete, as accounted.
             let owed = receipt.resight_owed || receipt.decision_owed;
-            match terminal_refresh_step(exact, owed, Instant::now() >= refresh_deadline) {
+            match terminal_refresh_step(exact, owed, crate::clock::now() >= refresh_deadline) {
                 TerminalRefreshStep::ReadOn => {}
                 TerminalRefreshStep::FinishExact | TerminalRefreshStep::RefreshLoss => {
                     break (witness_exact, refresh_exact);
@@ -265,7 +265,7 @@ impl<L> NativeLane<L> {
         loop {
             let mut info = self.capture.service_info(self.windows.info_stop(deadline));
             let progress = !info.records.is_empty();
-            let last = info.complete || Instant::now() >= deadline;
+            let last = info.complete || crate::clock::now() >= deadline;
             if last {
                 info.terminal = settled;
                 info.retired = settled;
@@ -278,7 +278,7 @@ impl<L> NativeLane<L> {
                 break;
             }
             if !progress {
-                std::thread::sleep(Duration::from_millis(1));
+                crate::clock::sleep(Duration::from_millis(1));
             }
         }
         let domain = self.capture.domain();
@@ -306,7 +306,7 @@ impl<L> NativeLane<L> {
                 failed: self.failed,
                 lifecycle: self.tally,
                 lifecycle_high_water_bytes: self.lifecycle_high_water_bytes,
-                removal: counting_ended.elapsed(),
+                removal: crate::clock::elapsed(&counting_ended),
             },
             capture: self.capture,
         }
@@ -317,13 +317,13 @@ impl<L> NativeLane<L> {
 /// fallback): close what activation left, then hand it back for drop.
 pub(crate) fn retire_refused<Pin, L: CaptureLane<Pin>>(capture: &mut L, budget: Duration) {
     capture.begin_stop();
-    let deadline = Instant::now() + budget;
-    while Instant::now() < deadline {
-        let discovery = ReadWindow::new(256, Instant::now() + Duration::from_millis(10))
+    let deadline = crate::clock::now() + budget;
+    while crate::clock::now() < deadline {
+        let discovery = ReadWindow::new(256, crate::clock::now() + Duration::from_millis(10))
             .expect("a positive discovery window");
         let _ = capture.service_discovery(discovery);
         match capture.poll_retirement(deadline) {
-            Ok(false) => std::thread::sleep(Duration::from_millis(1)),
+            Ok(false) => crate::clock::sleep(Duration::from_millis(1)),
             Ok(true) | Err(_) => break,
         }
     }

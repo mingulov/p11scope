@@ -99,7 +99,7 @@ impl SemanticCapture {
         let mut records = 0;
         let status = service_discovery_quantum(work, || {
             // Ending this service quantum is not an observed-empty proof.
-            if Instant::now() >= deadline {
+            if crate::clock::now() >= deadline {
                 return Ok(None);
             }
             let item = dequeue()?;

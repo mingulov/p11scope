@@ -485,11 +485,11 @@ impl ExeResolver {
         let Some((build, last)) = &mut self.building else {
             return;
         };
-        if !first && last.is_some_and(|last| last.elapsed() < rest) {
+        if !first && last.is_some_and(|last| crate::clock::elapsed(&last) < rest) {
             return;
         }
-        let complete = build.advance((!first).then(|| Instant::now() + work));
-        *last = Some(Instant::now());
+        let complete = build.advance((!first).then(|| crate::clock::now() + work));
+        *last = Some(crate::clock::now());
         if complete && let Some((build, _)) = self.building.take() {
             self.index = build.finish();
             self.shed = self.shed.saturating_add(self.index.shed);

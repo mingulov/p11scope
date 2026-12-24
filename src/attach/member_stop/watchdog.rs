@@ -243,7 +243,7 @@ impl Watchdog {
 /// Waits (bounded by [`EXIT_WAIT`]) for the child to exit and reaps it.
 /// True when reaped.
 fn reap_child(child: &mut std::process::Child) -> bool {
-    let end = std::time::Instant::now() + EXIT_WAIT;
+    let end = crate::clock::now() + EXIT_WAIT;
     crate::process::child::poll_until(end, Duration::from_millis(5), || {
         (!matches!(child.try_wait(), Ok(None))).then_some(())
     })
@@ -312,12 +312,12 @@ pub(crate) mod reap_spawn_test {
 /// and a bounded byte count (the test harness prints its own lines first).
 fn wait_ready(stdout: std::process::ChildStdout) -> Result<Vec<String>, String> {
     use std::os::fd::AsRawFd as _;
-    let deadline = std::time::Instant::now() + READY_TIMEOUT;
+    let deadline = crate::clock::now() + READY_TIMEOUT;
     let mut stdout = stdout;
     let mut seen = Vec::new();
     let mut buffer = [0u8; 512];
     while seen.len() < 64 * 1024 {
-        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        let left = deadline.saturating_duration_since(crate::clock::now());
         if left.is_zero() {
             return Err("the member-stop watchdog did not get ready in time".into());
         }
@@ -486,12 +486,12 @@ pub(crate) fn watchdog_main(tree: RunTree, exempt_tgid: u32) -> i32 {
     if wait_for_end() {
         return 0;
     }
-    let start = std::time::Instant::now();
+    let start = crate::clock::now();
     for delay in SWEEP_DELAYS_MS {
         let at = start + Duration::from_millis(delay);
-        let now = std::time::Instant::now();
+        let now = crate::clock::now();
         if at > now {
-            std::thread::sleep(at - now);
+            crate::clock::sleep(at - now);
         }
         resume_stopped_members(&tree, exempt_tgid);
     }

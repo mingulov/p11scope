@@ -325,7 +325,7 @@ impl Engine {
             .filter(|(_, file)| file.due.is_some_and(|due| due <= now))
             .map(|(key, _)| *key)
             .collect();
-        let deadline = std::time::Instant::now() + MAPS_TIME;
+        let deadline = crate::clock::now() + MAPS_TIME;
         for key in due {
             if self.rewritten_files.files[&key].asked {
                 let users = if self.has_hooks_in_its_new_bytes(key) {

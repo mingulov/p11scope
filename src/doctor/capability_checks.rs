@@ -150,7 +150,7 @@ pub(super) fn in_container(
 
 pub(super) fn running_in_container() -> bool {
     in_container(
-        std::env::var("P11SCOPE_IMAGE").ok().as_deref(),
+        crate::env_switches::var("P11SCOPE_IMAGE").ok().as_deref(),
         std::path::Path::new("/.dockerenv").exists(),
         std::path::Path::new("/run/.containerenv").exists(),
     )

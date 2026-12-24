@@ -37,7 +37,7 @@ pub(super) fn run_terminal(
 ) -> Result<render::Evidence> {
     poll_terminal_cancellation();
     context.3.begin_tick(crate::sink::SINK_TICK_BUDGET);
-    let maps_start = Instant::now();
+    let maps_start = crate::clock::now();
     let acquired = context
         .6
         .terminal(context.1, context.0.plan(), context.0.pinned(), profile);
@@ -49,7 +49,7 @@ pub(super) fn run_terminal(
         // the terminal read never landed. The report still seals from
         // the last good snapshot below (when one exists).
         if let Some(close) = &k0
-            && std::env::var_os("P11SCOPE_K0_DEBUG").is_some()
+            && crate::env_switches::var_os("P11SCOPE_K0_DEBUG").is_some()
         {
             let failed_facts = context.0.capture_facts();
             let failed_losses =
@@ -81,7 +81,7 @@ pub(super) fn run_terminal(
         // `P11SCOPE_K0_DEBUG` to check comparable/exit-only counts.
         // Never in the JSON report; operators never see it unless
         // they opt in.
-        if std::env::var_os("P11SCOPE_K0_DEBUG").is_some() {
+        if crate::env_switches::var_os("P11SCOPE_K0_DEBUG").is_some() {
             // Bounded transport, like every capture diagnostic: a
             // blocking stderr write would park the capture thread.
             emit_capture_diagnostic(&format_k0_debug_line(
@@ -111,7 +111,7 @@ pub(super) fn run_terminal(
     poll_terminal_cancellation();
     consumers
         .scheduling
-        .add_phase(SchedulingPhase::Maps, maps_start.elapsed());
+        .add_phase(SchedulingPhase::Maps, crate::clock::elapsed(&maps_start));
     let identity_check = context.0.pinned().check_unchanged();
     let pinned_error = terminal_identity_or_gap(
         || context.0.note_terminal_identity_check_failed(),
@@ -152,7 +152,7 @@ pub(super) fn run_terminal(
         SchedulingPhase::Detach,
         Duration::from_millis(context.1.detach_wall_ms()),
     );
-    let render_start = Instant::now();
+    let render_start = crate::clock::now();
     consumers.scheduling.sync_discovery_deferrals(context.0);
     consumers.scheduling.sync_engine_stages(context.0);
     consumers
@@ -243,7 +243,7 @@ pub(super) fn run_terminal(
     let mut frame = render::live_snapshot_scoped(
         &snapshot,
         &ev,
-        clock.elapsed(),
+        crate::clock::elapsed(&clock),
         &facts.heading(),
         mode,
         policy,
@@ -284,10 +284,16 @@ pub(super) fn run_terminal(
     } else {
         None
     };
-    consumers
-        .scheduling
-        .add_phase(SchedulingPhase::Render, render_start.elapsed());
-    collect_sink_drops(context.3, consumers.scheduling, &mut None, Instant::now());
+    consumers.scheduling.add_phase(
+        SchedulingPhase::Render,
+        crate::clock::elapsed(&render_start),
+    );
+    collect_sink_drops(
+        context.3,
+        consumers.scheduling,
+        &mut None,
+        crate::clock::now(),
+    );
     settle_terminal_scheduling(
         &mut ev,
         consumers
@@ -307,7 +313,7 @@ pub(super) fn run_terminal(
             .trim()
             .to_string();
         let started = fmt_rfc3339(wall_start);
-        let ended = fmt_rfc3339(SystemTime::now());
+        let ended = fmt_rfc3339(crate::clock::system_now());
         let capture = render::CaptureMeta {
             started: &started,
             ended: &ended,

@@ -729,7 +729,7 @@ impl Engine {
         let mut revalidated = 0u64;
         let mut quantum_stopped = false;
         let mut clock_failed = start.is_none();
-        let cold_deadline = std::time::Instant::now() + std::time::Duration::from_nanos(quantum_ns);
+        let cold_deadline = crate::clock::now() + std::time::Duration::from_nanos(quantum_ns);
         for pid in order.into_iter().take(slice_pids) {
             let elapsed = match (start, crate::attach::monotonic_ns()) {
                 (Some(start), Some(now)) => now.saturating_sub(start),

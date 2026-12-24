@@ -306,7 +306,7 @@ impl CaptureIo for SessionIo<'_> {
         self.session.native_domain()
     }
     fn now(&self) -> Instant {
-        Instant::now()
+        crate::clock::now()
     }
     fn collect(&mut self, limit: usize) -> Collection {
         collect_attested_with(

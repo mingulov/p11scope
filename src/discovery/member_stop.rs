@@ -551,10 +551,10 @@ impl Engine {
             .unwrap_or(MEMBER_STOP_PASS_BUDGET);
         #[cfg(not(test))]
         let budget = MEMBER_STOP_PASS_BUDGET;
-        let pass_deadline = std::time::Instant::now() + budget;
+        let pass_deadline = crate::clock::now() + budget;
         let mut staged = false;
         for (tgid, stop) in pending.into_iter().take(cap) {
-            if std::time::Instant::now() >= pass_deadline {
+            if crate::clock::now() >= pass_deadline {
                 break;
             }
             staged |= self.intake_member_stop(io, tgid, stop, now_ns, pass_deadline);
@@ -644,7 +644,7 @@ impl Engine {
                 return false;
             }
         }
-        let deadline = (std::time::Instant::now() + self.member_budget()).min(pass_deadline);
+        let deadline = (crate::clock::now() + self.member_budget()).min(pass_deadline);
         #[cfg(test)]
         let scripted_maps_failure = self.member_stops.maps_fail.contains(&tgid);
         #[cfg(not(test))]

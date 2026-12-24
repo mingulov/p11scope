@@ -290,7 +290,7 @@ pub(super) fn maybe_emit_memory_line(
     if !capture_diagnostics_on() {
         return;
     }
-    let now = Instant::now();
+    let now = crate::clock::now();
     if !cadence.due(now) {
         return;
     }

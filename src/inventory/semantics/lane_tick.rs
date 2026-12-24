@@ -65,7 +65,7 @@ impl AttestedSemanticLane {
             self.script.pump_work_seen.push(work);
             self.script.hook_order.push("pump");
         }
-        if work == 0 || Instant::now() >= deadline {
+        if work == 0 || crate::clock::now() >= deadline {
             return Ok(0);
         }
         #[cfg(test)]

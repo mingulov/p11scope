@@ -9,7 +9,9 @@ use std::io::{self, Write};
 use std::os::fd::{AsRawFd, FromRawFd as _, IntoRawFd as _, OwnedFd, RawFd};
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(test)]
+use std::time::Instant;
 
 mod preserved;
 #[cfg(test)]
@@ -633,13 +635,15 @@ impl<W: Write + AsRawFd> SinkWriter<W> {
     }
 
     fn flush_bounded(&mut self) -> io::Result<()> {
-        let start = Instant::now();
+        let start = crate::clock::now();
         while !self.buf.is_empty() {
             if self.cancelled() {
                 self.abort_wait()?;
                 break;
             }
-            let remaining = self.tick_budget.saturating_sub(start.elapsed());
+            let remaining = self
+                .tick_budget
+                .saturating_sub(crate::clock::elapsed(&start));
             if remaining.is_zero() {
                 // Budget spent: a trickling reader would otherwise keep
                 // re-arming poll(0) on each freed page, stretching this
@@ -699,7 +703,7 @@ impl<W: Write + AsRawFd> SinkWriter<W> {
                 Err(error) => return Err(error),
             }
         }
-        let stalled = start.elapsed();
+        let stalled = crate::clock::elapsed(&start);
         self.drops.stall_ms = self
             .drops
             .stall_ms

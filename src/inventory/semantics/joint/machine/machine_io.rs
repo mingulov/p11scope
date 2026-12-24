@@ -10,7 +10,7 @@ pub(crate) struct JointWorkBudget {
 }
 impl JointWorkBudget {
     pub(super) fn available(&self) -> bool {
-        self.remaining_actions != 0 && Instant::now() < self.deadline
+        self.remaining_actions != 0 && crate::clock::now() < self.deadline
     }
     pub(super) fn spend(&mut self, actions: usize) {
         self.remaining_actions = self.remaining_actions.saturating_sub(actions);

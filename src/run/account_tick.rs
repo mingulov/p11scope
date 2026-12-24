@@ -136,7 +136,7 @@ pub(super) fn finish_profile_render_frame(
     has_output: bool,
     reclaim: impl FnOnce(),
 ) -> bool {
-    scheduling.add_phase(SchedulingPhase::Render, render_start.elapsed());
+    scheduling.add_phase(SchedulingPhase::Render, crate::clock::elapsed(&render_start));
     reclaim();
     !stdout_open && !has_output
 }
@@ -509,7 +509,7 @@ pub(super) fn wait_until_ready(fds: &[BorrowedFd<'_>], timeout: Duration) {
     // Unreachable in practice (the map fd cannot fail while the capture
     // owns it): preserve the old sleep exactly rather than spin or
     // abort the capture on an unexpected error.
-    std::thread::sleep(timeout);
+    crate::clock::sleep(timeout);
 }
 
 /// The discovery ring loss at loop end, read fresh from the producer (M-1).
@@ -676,7 +676,7 @@ impl ReadyBudget {
         Self {
             max_records: DRAIN_TICK_MAX_RECORDS,
             wall: DRAIN_TICK_WALL,
-            start: Instant::now(),
+            start: crate::clock::now(),
         }
     }
 
@@ -690,7 +690,7 @@ impl ReadyBudget {
     }
 
     pub(super) fn exhausted(&self, taken: usize) -> bool {
-        taken >= self.max_records || self.start.elapsed() >= self.wall
+        taken >= self.max_records || crate::clock::elapsed(&self.start) >= self.wall
     }
 }
 

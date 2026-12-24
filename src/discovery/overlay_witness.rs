@@ -684,9 +684,9 @@ pub(crate) fn prove_original_file_diagnosed(
     if budget.check_deadline_now().is_some() {
         return unavailable(WitnessStage::DeadlineSpent);
     }
-    let started = Instant::now();
+    let started = crate::clock::now();
     let outcome = prove_original_file_inner(pid, file, held, key, ranges, budget);
-    let wall = started.elapsed();
+    let wall = crate::clock::elapsed(&started);
     WITNESS_QUERIES.fetch_add(1, Ordering::SeqCst);
     WITNESS_NANOS.fetch_add(wall.as_nanos() as u64, Ordering::SeqCst);
     if crate::inspect_system::stage_timings_requested() {
@@ -884,7 +884,7 @@ fn witness_deadline(budget: &CaptureWorkBudget) -> Result<Option<Instant>, Witne
     witness_deadline_with_clock(
         budget.effective_deadline_ns(),
         crate::attach::monotonic_ns(),
-        Instant::now(),
+        crate::clock::now(),
     )
 }
 
@@ -908,7 +908,7 @@ fn witness_deadline_with_clock(
         };
         deadline = deadline.min(clamped);
     }
-    if Instant::now() >= deadline {
+    if crate::clock::now() >= deadline {
         return Ok(None);
     }
     Ok(Some(deadline))

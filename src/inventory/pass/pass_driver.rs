@@ -415,7 +415,7 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
         {
             let mut budget = crate::inventory_semantics::JointWorkBudget {
                 remaining_actions: RUNNING_HOOK_ACTIONS,
-                deadline: Instant::now() + RUNNING_HOOK_DEADLINE,
+                deadline: crate::clock::now() + RUNNING_HOOK_DEADLINE,
             };
             let (coordinator, semantic) = (&mut *self.coordinator, &mut self.semantic);
             if let Some(lane) = semantic.as_mut() {

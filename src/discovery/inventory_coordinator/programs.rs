@@ -265,12 +265,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             return None;
         }
         let exec = self.programs.at(pid, at_ns)?;
-        let path = (Instant::now() < deadline)
+        let path = (crate::clock::now() < deadline)
             .then(|| {
                 let (learned, all_learned) = Self::scan_exe_candidates_cached(
                     &self.adapter,
                     &mut HashMap::new(),
-                    |exe| exe.ino == exec.ino && Instant::now() < deadline,
+                    |exe| exe.ino == exec.ino && crate::clock::now() < deadline,
                     crate::discovery::unbound_exe::real_maps_identity,
                 );
                 self.resolve_unbound_exe(exec, &learned, &all_learned)

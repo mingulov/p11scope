@@ -112,7 +112,7 @@ impl Session {
         invalidate_pid_session(&mut self.pid_pairs, self.pid_lifecycle.as_ref());
         // No owner proof may survive retirement of the continuity hooks.
         self.image_coverage.fail();
-        let started = std::time::Instant::now();
+        let started = crate::clock::now();
         let worker = self.take_cleanup_worker()?;
         let had_work = !self.links.is_empty()
             || self.instance.hook_link_count() != 0

@@ -292,7 +292,7 @@ impl ClassicDriver<'_> {
     ) -> JointStepOutcome {
         let mut budget = crate::inventory_semantics::JointWorkBudget {
             remaining_actions: 1024,
-            deadline: Instant::now() + Duration::from_millis(10),
+            deadline: crate::clock::now() + Duration::from_millis(10),
         };
         match *finish {
             JointFinishDriver::NotBegun | JointFinishDriver::Abandoned => JointStepOutcome::Stayed,

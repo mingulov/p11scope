@@ -161,7 +161,7 @@ pub(in crate::run) fn run_owned_inner_with_host(
     // A handoff failure seals its report from here, before any loop starts:
     // this stamp is the report's capture start, as the loop's own stamp is
     // on the terminal path.
-    let wall_start = SystemTime::now();
+    let wall_start = crate::clock::system_now();
     let cancel = stop.cancel_flag();
     let mut engine = Engine::discover_with_cancel(&capture_args, &scope, Some(view), &cancel)
         .map_err(|error| combine_setup_failure(error, &mut child))?;
@@ -362,7 +362,7 @@ pub(in crate::run) fn run_owned_inner_with_host(
         .as_mut()
         .expect("owned child is present before release")
         .release_until_recorded(
-            Instant::now() + EXEC_HANDOFF_TIMEOUT,
+            crate::clock::now() + EXEC_HANDOFF_TIMEOUT,
             || stop.first_signal(),
             || session.owned_exec_recorded(engine.discovery_held_len()),
         )

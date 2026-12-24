@@ -518,7 +518,7 @@ pub(super) fn drain_trace_events<W: Write>(
     let reexec_diagnostic = session.reexec_diagnostic();
     let drain = session.event_drain()?;
     if let Some((events_q, post_q_record)) = quiesced {
-        let phase_start = Instant::now();
+        let phase_start = crate::clock::now();
         let span_start = crate::attach::monotonic_ns();
         let drained = drain_trace_events_to_position(
             drain,
@@ -543,13 +543,13 @@ pub(super) fn drain_trace_events<W: Write>(
         );
         let (malformed, post_q) = drained?;
         *post_q_record |= post_q;
-        acc.add_phase(SchedulingPhase::Drain, phase_start.elapsed());
-        acc.note_drain_at(Instant::now());
+        acc.add_phase(SchedulingPhase::Drain, crate::clock::elapsed(&phase_start));
+        acc.note_drain_at(crate::clock::now());
         acc.note_terminal_drain(false);
         return Ok(malformed);
     }
     let budget = ReadyBudget::tick();
-    let phase_start = Instant::now();
+    let phase_start = crate::clock::now();
     let span_start = crate::attach::monotonic_ns();
     let polled = poll_ready(
         terminal,
@@ -591,8 +591,8 @@ pub(super) fn drain_trace_events<W: Write>(
         crate::attach::monotonic_ns(),
     );
     let outcome = polled?;
-    acc.add_phase(SchedulingPhase::Drain, phase_start.elapsed());
-    acc.note_drain_at(Instant::now());
+    acc.add_phase(SchedulingPhase::Drain, crate::clock::elapsed(&phase_start));
+    acc.note_drain_at(crate::clock::now());
     if terminal {
         acc.note_terminal_drain(outcome.may_remain);
     } else {

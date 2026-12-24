@@ -11,7 +11,7 @@
 
 use std::io::{self, Write};
 use std::os::fd::{AsRawFd, RawFd};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::sink::{SINK_BUFFER_BYTES, SINK_POLL_SLICE, StdoutInner, stdout_transport_on_fd};
 
@@ -114,12 +114,12 @@ fn write_document<W: Write + AsRawFd>(
 ) -> StdoutResult {
     let total = bytes.len();
     let mut accepted = 0;
-    let mut progress = Instant::now();
+    let mut progress = crate::clock::now();
     while accepted < total {
         if cancelled() {
             return Err(failure(accepted, total, StdoutFailureReason::Cancelled));
         }
-        if progress.elapsed() >= idle {
+        if crate::clock::elapsed(&progress) >= idle {
             return Err(failure(accepted, total, StdoutFailureReason::NoProgress));
         }
         let end = accepted + (total - accepted).min(SINK_BUFFER_BYTES);
@@ -136,7 +136,7 @@ fn write_document<W: Write + AsRawFd>(
             }
             Ok(wrote) => {
                 accepted += wrote;
-                progress = Instant::now();
+                progress = crate::clock::now();
                 continue;
             }
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {
@@ -152,7 +152,7 @@ fn write_document<W: Write + AsRawFd>(
         if cancelled() {
             return Err(failure(accepted, total, StdoutFailureReason::Cancelled));
         }
-        let remaining = idle.saturating_sub(progress.elapsed());
+        let remaining = idle.saturating_sub(crate::clock::elapsed(&progress));
         if remaining.is_zero() {
             return Err(failure(accepted, total, StdoutFailureReason::NoProgress));
         }

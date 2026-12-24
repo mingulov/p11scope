@@ -164,7 +164,7 @@ impl RetainedGroupMember {
         deadline: Instant,
         open_proc: &dyn Fn(&Path) -> Result<OwnedFd, String>,
     ) -> Result<Self, String> {
-        if Instant::now() >= deadline {
+        if crate::clock::now() >= deadline {
             return Err("retained member mint: deadline exhausted".to_string());
         }
         work.spend(MINT_WORK_UNITS)
@@ -264,7 +264,7 @@ impl RetainedGroupMember {
     /// member liveness plus birth. The thread group is pinned by the held
     /// FD, so the group check runs once at mint, not here.
     pub(crate) fn validate(&self, deadline: Instant) -> Result<(), String> {
-        if Instant::now() >= deadline {
+        if crate::clock::now() >= deadline {
             return Err("retained member validation: deadline exhausted".to_string());
         }
         let _transient = self.fd_owner.batch().transient().map_err(lease_refusal)?;

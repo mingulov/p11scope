@@ -392,7 +392,7 @@ impl ClassicDriver<'_> {
         }
         let mut budget = crate::inventory_semantics::JointWorkBudget {
             remaining_actions: 1024,
-            deadline: Instant::now() + Duration::from_millis(10),
+            deadline: crate::clock::now() + Duration::from_millis(10),
         };
         let (coordinator, semantic) = (&mut *self.coordinator, &mut self.semantic);
         let lane = semantic.as_mut().expect("a joint lane is seated");

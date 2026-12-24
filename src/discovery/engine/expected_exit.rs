@@ -185,7 +185,7 @@ impl Engine {
         if matches!(self.inputs.scope(), Scope::Pid(_)) {
             let blocked = self.snapshot_expected_target_exit_blocked(view);
             self.expected_exit.expected_target_exit_pending = Some(view);
-            self.expected_exit.expected_target_exit_since = Some(std::time::Instant::now());
+            self.expected_exit.expected_target_exit_since = Some(crate::clock::now());
             self.expected_exit.expected_target_exit_blocked = Some(blocked);
         }
     }
@@ -234,7 +234,7 @@ impl Engine {
         // marks and sets them to the current snapshot; a stall leaves the
         // marks alone, so an out-and-back cycle cannot keep resetting the
         // clock. Only a stall with no progress trips the bound below.
-        let now = std::time::Instant::now();
+        let now = crate::clock::now();
         match self.expected_exit.expected_target_exit_blocked {
             Some(previous) if blocked.drained_since(&previous) => {
                 self.expected_exit.expected_target_exit_since = Some(now);
@@ -265,7 +265,7 @@ impl Engine {
             .expected_exit
             .expected_target_exit_since
             .get_or_insert(now);
-        let stalled = since.elapsed();
+        let stalled = crate::clock::elapsed(&since);
         if stalled >= EXPECTED_TARGET_EXIT_NO_PROGRESS_TIMEOUT {
             self.mark_partial(
                 "live discovery transaction",

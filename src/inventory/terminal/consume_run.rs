@@ -92,7 +92,7 @@ impl ClassicDriver<'_> {
     /// and unbegun lanes stay seated for their hooks.
     pub(in crate::inventory) fn complete_published_joint_lane(&mut self) {
         while matches!(self.joint_finish, JointFinishDriver::Published) && self.semantic.is_some() {
-            let started = Instant::now();
+            let started = crate::clock::now();
             self.step_retained_joint_finish();
             if matches!(self.joint_finish, JointFinishDriver::Published) && self.semantic.is_some()
             {
@@ -100,9 +100,9 @@ impl ClassicDriver<'_> {
                     self.escalate_joint_finish("second stop during joint finish");
                     return;
                 }
-                let elapsed = started.elapsed();
+                let elapsed = crate::clock::elapsed(&started);
                 if elapsed < Duration::from_millis(10) {
-                    std::thread::sleep(Duration::from_millis(10) - elapsed);
+                    crate::clock::sleep(Duration::from_millis(10) - elapsed);
                 }
             }
         }
@@ -264,7 +264,7 @@ impl ClassicDriver<'_> {
                     let finish_polling = matches!(self.joint_finish, JointFinishDriver::Polling)
                         && self.semantic.as_ref().is_some_and(Self::is_joint_lane);
                     if finish_polling {
-                        let now = Instant::now();
+                        let now = crate::clock::now();
                         let (since, polls) = finish_since.get_or_insert((now, 0));
                         if now.duration_since(*since) >= settle_bound {
                             self.coordinator.note_scope_gap(
@@ -291,7 +291,7 @@ impl ClassicDriver<'_> {
                         && (self.joint_commit_pending
                             || (self.cgroup.is_some() && self.coordinator.publication_pending()));
                     if running_commit_owed {
-                        let now = Instant::now();
+                        let now = crate::clock::now();
                         let since = *pending_since.get_or_insert(now);
                         if now.duration_since(since) >= bound {
                             self.hold_stuck_retained_joint_publication(now.duration_since(since));
@@ -300,7 +300,7 @@ impl ClassicDriver<'_> {
                     } else {
                         pending_since = None;
                     }
-                    let started = Instant::now();
+                    let started = crate::clock::now();
                     let mut budget = RetainedWorkBudget {
                         remaining_actions: 1024,
                         deadline: started + Duration::from_millis(10),
@@ -313,9 +313,9 @@ impl ClassicDriver<'_> {
                     }
                     // Pace the wait only: a terminal poll returns now.
                     if outcome.retained.is_some() {
-                        let elapsed = started.elapsed();
+                        let elapsed = crate::clock::elapsed(&started);
                         if elapsed < Duration::from_millis(10) {
-                            std::thread::sleep(Duration::from_millis(10) - elapsed);
+                            crate::clock::sleep(Duration::from_millis(10) - elapsed);
                         }
                     }
                 }
@@ -362,7 +362,7 @@ impl ClassicDriver<'_> {
         // hooks skip the pump and advance the machine, as in the
         // unlinked rule.
         let mut pump_refusal = None;
-        if budget.remaining_actions > 1 && Instant::now() < budget.deadline {
+        if budget.remaining_actions > 1 && crate::clock::now() < budget.deadline {
             let work = (budget.remaining_actions - 1)
                 .min(crate::discovery::engine::LIVE_DISCOVERY_DRAIN_QUANTUM);
             match lane.service_linked_live_discovery(work, budget.deadline) {
@@ -414,7 +414,7 @@ impl ClassicDriver<'_> {
     /// the terminal consume reaps a Published lane through its own
     /// hook.
     pub(in crate::inventory) fn settle_joint_finish_with_bound(&mut self, bound: Duration) {
-        let start = Instant::now();
+        let start = crate::clock::now();
         let mut polls = 0u64;
         while matches!(self.joint_finish, JointFinishDriver::Polling)
             && self.semantic.as_ref().is_some_and(Self::is_joint_lane)
@@ -423,19 +423,19 @@ impl ClassicDriver<'_> {
                 self.escalate_joint_finish("second stop during joint finish");
                 return;
             }
-            if start.elapsed() >= bound {
+            if crate::clock::elapsed(&start) >= bound {
                 self.coordinator.note_scope_gap(
                     "joint finish settle bound reached".to_string(),
                     format!(
                         "finish did not complete within {}s across {} settle polls; abandoning the finish for exit",
-                        start.elapsed().as_secs(),
+                        crate::clock::elapsed(&start).as_secs(),
                         polls,
                     ),
                 );
                 self.escalate_joint_finish("joint finish settle bound reached");
                 return;
             }
-            let started = Instant::now();
+            let started = crate::clock::now();
             let outcome = self.step_final_joint_finish_once();
             polls += 1;
             if !matches!(outcome, JointStepOutcome::Stayed)
@@ -443,9 +443,9 @@ impl ClassicDriver<'_> {
             {
                 return;
             }
-            let elapsed = started.elapsed();
+            let elapsed = crate::clock::elapsed(&started);
             if elapsed < Duration::from_millis(10) {
-                std::thread::sleep(Duration::from_millis(10) - elapsed);
+                crate::clock::sleep(Duration::from_millis(10) - elapsed);
             }
         }
     }

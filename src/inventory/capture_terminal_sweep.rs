@@ -5,7 +5,7 @@
 //! every quantum staged before the coverage ends, plus the named gap
 //! when the deadline strands records.
 use super::{CallerEvent, CaptureLane, LaneHost, NativeBatch, NativeLane, now_ns};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Drain the lifecycle ring completely (bounded) right before the
 /// terminal read, each quantum staged before the coverage ends: a
@@ -26,7 +26,7 @@ pub(super) fn sweep_terminal_lifecycle<Pin, L, H>(
     L: CaptureLane<Pin>,
     H: LaneHost<Pin> + ?Sized,
 {
-    let drain_deadline = Instant::now() + lane.windows.terminal_sweep_budget;
+    let drain_deadline = crate::clock::now() + lane.windows.terminal_sweep_budget;
     let mut sweep_quanta = 0u64;
     let mut sweep_stranded_shape = None;
     loop {
@@ -51,14 +51,14 @@ pub(super) fn sweep_terminal_lifecycle<Pin, L, H>(
             host.stage_native(NativeBatch::Lifecycle(batch), &mut lane.capture, now_ns())
                 .events,
         );
-        if done || Instant::now() >= drain_deadline {
+        if done || crate::clock::now() >= drain_deadline {
             if !done {
                 sweep_stranded_shape = Some(shape);
             }
             break;
         }
         if head_pending {
-            std::thread::sleep(Duration::from_millis(1));
+            crate::clock::sleep(Duration::from_millis(1));
         }
     }
     if let Some(shape) = sweep_stranded_shape {

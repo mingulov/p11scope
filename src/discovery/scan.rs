@@ -486,7 +486,7 @@ pub fn scan_pid(
     request: &ScanRequest<'_>,
     budget: &mut CaptureWorkBudget,
 ) -> Result<ScanOutcome, String> {
-    let started = Instant::now();
+    let started = crate::clock::now();
     let view = match ProcessView::open_with_budget(ProcessViewId(0), request.pid, budget) {
         Ok(view) => view,
         Err(error) => {

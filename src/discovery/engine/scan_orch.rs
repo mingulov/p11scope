@@ -159,7 +159,7 @@ pub(super) fn complete_maps_snapshot(
     if let Some(reason) = budget.stopped_now() {
         return Err(reason.into());
     }
-    if std::time::Instant::now() >= deadline {
+    if crate::clock::now() >= deadline {
         return Err("cold maps snapshot stage deadline exhausted".into());
     }
     if !process::snapshot_leader_is_zombie(pid, budget, deadline)? {

@@ -255,7 +255,7 @@ pub(crate) fn deadline_open_at(now: Instant, deadline: Instant) -> bool {
 }
 
 pub(in crate::attach) fn check_deadline(deadline: Instant) -> Result<(), ImageQueryRefusal> {
-    if deadline_open_at(Instant::now(), deadline) {
+    if deadline_open_at(crate::clock::now(), deadline) {
         Ok(())
     } else {
         Err(ImageQueryRefusal::Deadline)
@@ -309,7 +309,7 @@ pub(super) fn new_query_control(
         pins_len,
         comparable_clock_origins(),
         super::super::monotonic_ns(),
-        Instant::now(),
+        crate::clock::now(),
     )
 }
 
@@ -335,7 +335,7 @@ pub(super) fn conservative_deadline_with(
     comparable: bool,
     clock: Option<u64>,
 ) -> Result<u64, ImageQueryRefusal> {
-    conservative_deadline_with_at(deadline, comparable, clock, Instant::now())
+    conservative_deadline_with_at(deadline, comparable, clock, crate::clock::now())
 }
 
 pub(super) fn conservative_deadline_with_at(

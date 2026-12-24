@@ -241,7 +241,12 @@ pub(in crate::run) fn seal_owned_handoff_trace(context: &mut HandoffReportContex
                     });
                 }
             }
-            collect_sink_drops(&mut stdout_sink, &mut scheduling, &mut None, Instant::now());
+            collect_sink_drops(
+                &mut stdout_sink,
+                &mut scheduling,
+                &mut None,
+                crate::clock::now(),
+            );
             if let Err(error) = context.engine.pinned().check_unchanged() {
                 emit_capture_diagnostic(&format!(
                     "p11scope: provider identity recheck failed; sealing the handoff trace from \

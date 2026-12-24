@@ -43,11 +43,11 @@ pub(crate) fn cold_member_owner() -> ReservationOwner {
 /// Mirrors the sweep confirm's mint deadline; expiry fails closed.
 pub(super) fn cold_mint_deadline(work: &CaptureWorkBudget) -> Instant {
     const GRACE: Duration = Duration::from_secs(1);
-    let grace = Instant::now() + GRACE;
+    let grace = crate::clock::now() + GRACE;
     let capped = work.effective_deadline_ns().and_then(|limit| {
         let clock = crate::attach::monotonic_ns()?;
         let left = limit.checked_sub(clock)?;
-        Instant::now().checked_add(Duration::from_nanos(left))
+        crate::clock::now().checked_add(Duration::from_nanos(left))
     });
     capped.map(|deadline| deadline.min(grace)).unwrap_or(grace)
 }

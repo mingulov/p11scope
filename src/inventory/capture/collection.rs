@@ -192,7 +192,7 @@ pub(super) fn abandon_trigger(
 ) -> Option<CollectionAbandonCause> {
     if stop() {
         Some(CollectionAbandonCause::OperatorStop)
-    } else if deadline.is_some_and(|end| Instant::now() >= end) {
+    } else if deadline.is_some_and(|end| crate::clock::now() >= end) {
         Some(CollectionAbandonCause::Deadline)
     } else {
         None
@@ -215,7 +215,7 @@ impl<'a> StallWatch<'a> {
         Self {
             progress,
             last: progress.get(),
-            advanced: Instant::now(),
+            advanced: crate::clock::now(),
         }
     }
 
@@ -350,11 +350,11 @@ pub(crate) fn collect_cgroup_off_thread(
         Ok(worker) => worker,
         Err(_) => return CollectionOutcome::Completed(Err(CgroupJobFailure::Spawn)),
     };
-    let mut schedule = TickSchedule::starting(Instant::now(), tick);
+    let mut schedule = TickSchedule::starting(crate::clock::now(), tick);
     let mut stop_grace_start: Option<Instant> = None;
     let mut stall = StallWatch::start(progress);
     loop {
-        match results.recv_timeout(schedule.wait(Instant::now())) {
+        match results.recv_timeout(schedule.wait(crate::clock::now())) {
             Ok(value) => {
                 value.observe_worker_returned();
                 // The worker sent, so it is exiting; the join reaps it (a
@@ -369,12 +369,12 @@ pub(crate) fn collect_cgroup_off_thread(
             }
             Err(RecvTimeoutError::Timeout) => {
                 service();
-                schedule.advance(Instant::now());
+                schedule.advance(crate::clock::now());
                 // An operator stop abandons after the short grace (progress
                 // ignored — the operator wants out). A passed deadline
                 // abandons only after the no-progress window, so a
                 // slow-but-progressing pass completes and publishes.
-                let now = Instant::now();
+                let now = crate::clock::now();
                 let stalled = stall.stalled(now, stall_window);
                 if stop() {
                     let start = *stop_grace_start.get_or_insert(now);
@@ -682,12 +682,12 @@ pub(super) fn collect_off_thread_inner<T: Send + 'static>(
             return CollectionOutcome::Completed(job());
         }
     };
-    let mut schedule = TickSchedule::starting(Instant::now(), tick);
+    let mut schedule = TickSchedule::starting(crate::clock::now(), tick);
     let mut deadline_noted = false;
     let mut stop_grace_start: Option<Instant> = None;
     let mut stall = StallWatch::start(progress);
     loop {
-        match results.recv_timeout(schedule.wait(Instant::now())) {
+        match results.recv_timeout(schedule.wait(crate::clock::now())) {
             Ok(value) => {
                 // The worker sent, so it is exiting; the join reaps it.
                 let _ = worker.join();
@@ -695,13 +695,13 @@ pub(super) fn collect_off_thread_inner<T: Send + 'static>(
             }
             Err(RecvTimeoutError::Timeout) => {
                 service();
-                schedule.advance(Instant::now());
+                schedule.advance(crate::clock::now());
                 // Name a passed run deadline once while the worker still
                 // runs, with the rule that now governs the wait: it holds
                 // while the worker publishes progress and abandons only
                 // after the no-progress window — the evidence is kept for
                 // a progressing pass, not unconditionally.
-                if !deadline_noted && deadline.is_some_and(|end| Instant::now() >= end) {
+                if !deadline_noted && deadline.is_some_and(|end| crate::clock::now() >= end) {
                     deadline_noted = true;
                     let _ = crate::sink::try_stderr_line(&format!(
                         "p11scope: the run deadline passed while this pass was still collecting; \
@@ -714,7 +714,7 @@ pub(super) fn collect_off_thread_inner<T: Send + 'static>(
                 // ignored — the operator wants out). A passed deadline
                 // abandons only after the no-progress window, so a
                 // slow-but-progressing pass completes and publishes.
-                let now = Instant::now();
+                let now = crate::clock::now();
                 let stalled = stall.stalled(now, stall_window);
                 if stop() {
                     let start = *stop_grace_start.get_or_insert(now);

@@ -122,7 +122,7 @@ impl UnreadTable {
         order.sort_unstable();
         let mut chosen = None;
         for (number, (_, pid)) in order.into_iter().enumerate() {
-            if number > 0 && (*looks == 0 || std::time::Instant::now() >= deadline) {
+            if number > 0 && (*looks == 0 || crate::clock::now() >= deadline) {
                 return None;
             }
             *looks = looks.saturating_sub(1);
@@ -282,7 +282,7 @@ impl Engine {
         due.sort_unstable();
         let mut scans = MAX_POLLING_RESCANS;
         let mut looks = LOOKS_PER_TICK;
-        let deadline = std::time::Instant::now() + MAPS_TIME;
+        let deadline = crate::clock::now() + MAPS_TIME;
         for (_, key) in due {
             if self.settle_read_table(key) {
                 continue;
@@ -290,7 +290,7 @@ impl Engine {
             if scans == 0
                 || looks == 0
                 || self.refresh_queue.len() >= QUEUE_SHARE
-                || (looks < LOOKS_PER_TICK && std::time::Instant::now() >= deadline)
+                || (looks < LOOKS_PER_TICK && crate::clock::now() >= deadline)
             {
                 break;
             }

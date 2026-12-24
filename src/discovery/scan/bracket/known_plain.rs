@@ -100,7 +100,7 @@ pub(in crate::discovery::scan) fn note_plain_file(
         && !facts.witness_fault
         && matches!(guarded, GuardOutcome::Proven)
         && let Ok(pin) = pin_of(file)
-        && pin.is_settled(std::time::SystemTime::now())
+        && pin.is_settled(crate::clock::system_now())
         && let Ok(inspected) = InspectedFileKey::for_open_file(file, key.device, key.inode, pin)
     {
         budget.note_plain_file(&inspected, plain);

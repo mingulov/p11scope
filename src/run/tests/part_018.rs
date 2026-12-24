@@ -716,7 +716,7 @@ fn capture_loops_arm_before_ready_for_pid_and_owned_run_and_after_for_wide_scope
             "{name} completion honours Ctrl-C between views"
         );
         assert!(
-            call.contains("duration.is_some_and(|limit| clock.elapsed() >= limit)"),
+            call.contains("duration.is_some_and(|limit| crate::clock::elapsed(&clock) >= limit)"),
             "{name} completion honours the duration deadline between views"
         );
     }

@@ -446,7 +446,7 @@ pub(super) fn settle_after_signal_with_grace_and(
                 }
             }
         }
-        let remaining = deadline.saturating_duration_since(Instant::now());
+        let remaining = deadline.saturating_duration_since(crate::clock::now());
         if remaining.is_zero() {
             if fallback_term_forwarded {
                 break;

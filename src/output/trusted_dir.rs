@@ -198,7 +198,7 @@ pub(super) fn sudo_uid() -> Option<u32> {
     if unsafe { libc::geteuid() } != 0 {
         return None;
     }
-    let uid = parse_sudo_id(&std::env::var_os("SUDO_UID")?)?;
+    let uid = parse_sudo_id(&crate::env_switches::var_os("SUDO_UID")?)?;
     if !uid_has_account(uid) {
         return None;
     }
@@ -312,7 +312,7 @@ pub(super) fn handover_target(
 /// unsupported). Anything else hands nothing over.
 pub(crate) fn sudo_invoker() -> Option<(u32, u32)> {
     let uid = sudo_uid()?;
-    let gid = parse_sudo_id(&std::env::var_os("SUDO_GID")?)?;
+    let gid = parse_sudo_id(&crate::env_switches::var_os("SUDO_GID")?)?;
     if account_primary_gid(uid)? != gid {
         return None;
     }

@@ -480,7 +480,7 @@ pub(super) fn revoke_info_kinds<I: InventoryLinkIo>(
     }
     let mut remaining = book.pending_info_revoke.len().min(INFO_REVOKE_PER_EXTEND);
     while remaining > 0 {
-        if Instant::now() >= deadline {
+        if crate::clock::now() >= deadline {
             break;
         }
         let Some(id) = book.pending_info_revoke.pop_front() else {
@@ -492,7 +492,7 @@ pub(super) fn revoke_info_kinds<I: InventoryLinkIo>(
             .copied()
             .unwrap_or(super::super::RevokeSubstep::ReadInitial);
         remaining -= 1;
-        match io.revoke_info_kind(id.0, resume, deadline, &mut Instant::now) {
+        match io.revoke_info_kind(id.0, resume, deadline, &mut crate::clock::now) {
             Ok(super::super::RevokeStepOutcome::Done) => {
                 book.pending_info_revoke_step.remove(&id);
                 receipt.info_revoked = receipt.info_revoked.saturating_add(1);
@@ -584,7 +584,7 @@ pub(super) fn extend_entries_with<I: InventoryLinkIo>(
         book,
         receipt,
         window.deadline,
-        &mut Instant::now,
+        &mut crate::clock::now,
     );
     match book.backend {
         AttachBackend::Singles => extend_singles_with(
@@ -715,7 +715,7 @@ pub(super) fn attempt_info_return_singles<I: InventoryLinkIo>(
     receipt: &mut ExtendReceipt,
     deadline: Instant,
 ) -> Option<String> {
-    if Instant::now() >= deadline {
+    if crate::clock::now() >= deadline {
         book.info_return_pending
             .push_back(InfoReturnPending::Singles(*endpoint));
         return None;
@@ -767,7 +767,7 @@ pub(super) fn extend_singles_with<I: InventoryLinkIo>(
             receipt.known.push(endpoint.id);
             continue;
         }
-        if attempted >= window.max_entries || Instant::now() >= window.deadline {
+        if attempted >= window.max_entries || crate::clock::now() >= window.deadline {
             defer_unknown(book, receipt, &delta.endpoints[index..]);
             receipt.known.extend(
                 delta.endpoints[index..]
@@ -782,9 +782,9 @@ pub(super) fn extend_singles_with<I: InventoryLinkIo>(
             continue;
         };
         let before = links.len();
-        let started = Instant::now();
+        let started = crate::clock::now();
         let attached = attach_published_entry_with(io, targets, &entry, links);
-        let spent = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        let spent = u64::try_from(crate::clock::elapsed(&started).as_nanos()).unwrap_or(u64::MAX);
         receipt.attach_ns_total = receipt.attach_ns_total.saturating_add(spent);
         receipt.attach_ns_max = receipt.attach_ns_max.max(spent);
         let retained = links.len() > before;

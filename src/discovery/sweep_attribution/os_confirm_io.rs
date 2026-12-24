@@ -69,11 +69,11 @@ pub(super) fn member_owner() -> ReservationOwner {
 }
 
 pub(super) fn mint_deadline(budget: &CaptureWorkBudget) -> Instant {
-    let grace = Instant::now() + MINT_DEADLINE_GRACE;
+    let grace = crate::clock::now() + MINT_DEADLINE_GRACE;
     let capped = budget.effective_deadline_ns().and_then(|limit| {
         let clock = crate::attach::monotonic_ns()?;
         let left = limit.checked_sub(clock)?;
-        Instant::now().checked_add(Duration::from_nanos(left))
+        crate::clock::now().checked_add(Duration::from_nanos(left))
     });
     capped.map(|deadline| deadline.min(grace)).unwrap_or(grace)
 }

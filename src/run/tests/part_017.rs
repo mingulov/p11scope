@@ -249,7 +249,7 @@ fn the_profile_loop_decides_each_frame_from_one_clock_read() {
     let profile = crate::test_support::capture_text::body("fn capture_profile");
     for (marker, decision) in [
         (
-            "let tick_frame = profile_frame_decisions(|| last_frame.elapsed(), drain);",
+            "let tick_frame = profile_frame_decisions(|| crate::clock::elapsed(&last_frame), drain);",
             "the tick's one frame-clock read",
         ),
         (
@@ -265,7 +265,7 @@ fn the_profile_loop_decides_each_frame_from_one_clock_read() {
             "the render and reset on that read",
         ),
         (
-            "drain.saturating_sub(last_frame.elapsed())",
+            "drain.saturating_sub(crate::clock::elapsed(&last_frame))",
             "the idle wait",
         ),
     ] {
@@ -285,7 +285,7 @@ fn the_profile_loop_decides_each_frame_from_one_clock_read() {
         "the shared snapshot step gates the fresh read on the frame verdict"
     );
     assert_eq!(
-        profile.matches("last_frame.elapsed()").count(),
+        profile.matches("crate::clock::elapsed(&last_frame)").count(),
         2,
         "capture_profile reads its frame clock only for the tick's frame and the idle wait"
     );

@@ -75,7 +75,7 @@ enum Clock {
 impl Clock {
     fn wall(&self) -> Instant {
         match self {
-            Self::Os => Instant::now(),
+            Self::Os => crate::clock::now(),
             #[cfg(test)]
             Self::Scripted(at) => at.get().0,
         }
@@ -92,7 +92,7 @@ impl Clock {
 
 impl LeaderExitReadBudget {
     pub(crate) fn for_commit() -> Self {
-        Self::new(128, Instant::now() + Duration::from_millis(2))
+        Self::new(128, crate::clock::now() + Duration::from_millis(2))
     }
 
     /// One final-exit proof after a failed per-process operation: rare

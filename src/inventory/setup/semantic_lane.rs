@@ -377,7 +377,7 @@ where
     // collection-tick gate.
     let may_extend = || {
         stop.is_none_or(|stop| stop.load(std::sync::atomic::Ordering::Acquire) == 0)
-            && deadline.is_none_or(|end| std::time::Instant::now() < end)
+            && deadline.is_none_or(|end| crate::clock::now() < end)
     };
     crate::threads::scope(|threads| {
         let drainer = crate::threads::builder()
@@ -385,7 +385,7 @@ where
             .spawn_scoped(threads, || {
                 while !done.load(std::sync::atomic::Ordering::Acquire) {
                     lane.collecting_tick::<Pin>(may_extend());
-                    std::thread::sleep(SERVICE_TICK);
+                    crate::clock::sleep(SERVICE_TICK);
                 }
                 // One last quantum after the load: the first pass follows.
                 lane.collecting_tick::<Pin>(may_extend());

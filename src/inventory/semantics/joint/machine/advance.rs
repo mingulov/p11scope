@@ -323,7 +323,7 @@ impl LiveJointMachine {
                             request_pulled: false,
                             h0_idle_passes: 0,
                             h0_guard_trip: None,
-                            pregrant_first_poll: Some(Instant::now()),
+                            pregrant_first_poll: Some(crate::clock::now()),
                         }),
                         Err(SemanticRefusal::Unavailable),
                     );
@@ -338,7 +338,7 @@ impl LiveJointMachine {
                         request_pulled: false,
                         h0_idle_passes: 0,
                         h0_guard_trip: None,
-                        pregrant_first_poll: Some(Instant::now()),
+                        pregrant_first_poll: Some(crate::clock::now()),
                     }),
                     Ok(Step::Continue),
                 )
@@ -488,7 +488,7 @@ impl LiveJointMachine {
                     let pregrant_timed_out = || {
                         posed_pregrant_timeout
                             || original.pregrant_first_poll.is_none_or(|since| {
-                                Instant::now().duration_since(since) >= PREGRANT_CLOSE_TIMEOUT
+                                crate::clock::now().duration_since(since) >= PREGRANT_CLOSE_TIMEOUT
                             })
                     };
                     // Short-circuit: the expensive inputs (the

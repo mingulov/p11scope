@@ -138,7 +138,7 @@ pub(in crate::discovery::engine) fn teardown_wait_and_reprove(
     budget: &CaptureWorkBudget,
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> bool {
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
     // The page-teardown window scales with touched memory (~160 ms at
     // 1 GiB, ~520 ms at 4 GiB on 7.0.0-43): the pass's shared 1 s budget
     // covers ordinary sizes with margin. When spent, skip the wait and run
@@ -155,7 +155,7 @@ pub(in crate::discovery::engine) fn teardown_wait_and_reprove(
     {
         return process::whole_group_proven_exited(view, budget.effective_deadline_ns());
     }
-    let start = Instant::now();
+    let start = crate::clock::now();
     let deadline = start + allowed;
     let pid = view.pid();
     let cancelled = || {
@@ -173,7 +173,7 @@ pub(in crate::discovery::engine) fn teardown_wait_and_reprove(
             {
                 break;
             }
-            let now = Instant::now();
+            let now = crate::clock::now();
             if now >= deadline {
                 break;
             }
@@ -198,7 +198,7 @@ pub(in crate::discovery::engine) fn teardown_wait_and_reprove(
             .then_some(())
         });
     }
-    teardown.consume(start.elapsed());
+    teardown.consume(crate::clock::elapsed(&start));
     process::whole_group_proven_exited(view, budget.effective_deadline_ns())
 }
 /// One scan plus its pins plus its shape proof: the modules, the pins,

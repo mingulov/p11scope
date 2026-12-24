@@ -614,7 +614,7 @@ pub(super) fn settle_outcome_best_effort(outcome: PreparationOutcome) {
                     if lane.poll_dispose(&mut sink) != SelectedCleanupStatus::Pending {
                         return;
                     }
-                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    crate::clock::sleep(std::time::Duration::from_millis(10));
                 }
             }
             Err(mut failure) => {
@@ -622,7 +622,7 @@ pub(super) fn settle_outcome_best_effort(outcome: PreparationOutcome) {
                     if failure.poll_cleanup(&mut sink) != SelectedCleanupStatus::Pending {
                         return;
                     }
-                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    crate::clock::sleep(std::time::Duration::from_millis(10));
                 }
             }
         },
@@ -631,7 +631,7 @@ pub(super) fn settle_outcome_best_effort(outcome: PreparationOutcome) {
                 if failure.poll_cleanup(&mut sink) != SelectedCleanupStatus::Pending {
                     return;
                 }
-                std::thread::sleep(std::time::Duration::from_millis(10));
+                crate::clock::sleep(std::time::Duration::from_millis(10));
             }
         }
     }

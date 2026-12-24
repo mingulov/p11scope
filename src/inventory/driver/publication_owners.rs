@@ -429,26 +429,26 @@ impl ClassicDriver<'_> {
     /// backstop). The bound's gap measures total time, like the
     /// seated settle's.
     pub(super) fn settle_winding_joint_finish_with_bound(&mut self, bound: Duration) {
-        let start = Instant::now();
+        let start = crate::clock::now();
         let mut polls = 0u64;
         while self.winding_finish_owns_publication() {
             if self.second_signal.is_some_and(|signal| signal()) {
                 self.hold_winding_finish_for_exit("second stop during joint finish");
                 return;
             }
-            if start.elapsed() >= bound {
+            if crate::clock::elapsed(&start) >= bound {
                 self.coordinator.note_scope_gap(
                     "joint finish settle bound reached".to_string(),
                     format!(
                         "promotion wind-down finish did not complete within {}s across {} settle polls; abandoning it for exit",
-                        start.elapsed().as_secs(),
+                        crate::clock::elapsed(&start).as_secs(),
                         polls,
                     ),
                 );
                 self.hold_winding_finish_for_exit("joint finish settle bound reached");
                 return;
             }
-            let started = Instant::now();
+            let started = crate::clock::now();
             let outcome = {
                 let mut warn = WarnSink {
                     display: &mut self.display,
@@ -475,9 +475,9 @@ impl ClassicDriver<'_> {
             if !matches!(outcome, JointStepOutcome::Stayed) {
                 return;
             }
-            let elapsed = started.elapsed();
+            let elapsed = crate::clock::elapsed(&started);
             if elapsed < Duration::from_millis(10) {
-                std::thread::sleep(Duration::from_millis(10) - elapsed);
+                crate::clock::sleep(Duration::from_millis(10) - elapsed);
             }
         }
     }

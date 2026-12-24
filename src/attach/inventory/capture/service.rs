@@ -73,13 +73,13 @@ pub(super) fn service_info_quantum(
     let (records, malformed, failure, ring_complete) =
         drain_info_quantum(window, || source.dequeue_info());
     let mut complete = ring_complete;
-    let produced = if Instant::now() >= window.deadline() {
+    let produced = if crate::clock::now() >= window.deadline() {
         complete = false;
         None
     } else {
         source.info_produced()
     };
-    let evidence = if Instant::now() >= window.deadline() {
+    let evidence = if crate::clock::now() >= window.deadline() {
         complete = false;
         None
     } else {

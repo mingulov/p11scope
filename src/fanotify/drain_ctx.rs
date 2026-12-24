@@ -127,7 +127,7 @@ pub(super) fn send_learn_in(
         }
         let closed = match window {
             SendWindow::Live => false,
-            SendWindow::Final(deadline) => std::time::Instant::now() >= deadline,
+            SendWindow::Final(deadline) => crate::clock::now() >= deadline,
         };
         if closed {
             state.lost_tail.store(true, Ordering::Release);
@@ -138,7 +138,7 @@ pub(super) fn send_learn_in(
             Ok(()) => return true,
             Err(std::sync::mpsc::TrySendError::Full(returned)) => {
                 msg = returned;
-                std::thread::sleep(std::time::Duration::from_millis(1));
+                crate::clock::sleep(std::time::Duration::from_millis(1));
             }
             Err(std::sync::mpsc::TrySendError::Disconnected(_)) => return false,
         }
@@ -158,7 +158,7 @@ pub(super) const FINAL_DRAIN_BOUND: std::time::Duration = std::time::Duration::f
 pub(super) fn tail_deadline_from(state: &LearnShutdownState) -> std::time::Instant {
     let stop = state.stop.lock().ok().and_then(|guard| *guard);
     stop.map(|at| at + FINAL_DRAIN_BOUND)
-        .unwrap_or_else(|| std::time::Instant::now() + FINAL_DRAIN_BOUND)
+        .unwrap_or_else(|| crate::clock::now() + FINAL_DRAIN_BOUND)
 }
 
 /// Drain counters for the periodic `-v` telemetry line: counts only,
@@ -469,7 +469,7 @@ impl DrainCtx<'_> {
         self.stats.unreadable = self.stats.unreadable.saturating_add(1);
         self.state.loss_read_error.fetch_add(1, Ordering::Relaxed);
         self.state.lost_tail.store(true, Ordering::Release);
-        std::thread::sleep(std::time::Duration::from_millis(1));
+        crate::clock::sleep(std::time::Duration::from_millis(1));
     }
 
     /// Counts one device-node miss (`EBUSY`/`ENXIO`/`ENODEV`) as

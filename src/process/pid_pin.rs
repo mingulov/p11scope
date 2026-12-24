@@ -254,7 +254,7 @@ impl PidPin {
 
 impl ProcPin<'_> {
     pub(super) fn before_io(&self, deadline: std::time::Instant) -> Result<(), String> {
-        if std::time::Instant::now() >= deadline {
+        if crate::clock::now() >= deadline {
             return Err("full-image scan deadline exhausted".into());
         }
         if self.pin.original_exited()? {

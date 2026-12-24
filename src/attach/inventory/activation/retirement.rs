@@ -286,7 +286,7 @@ impl<L: Send + 'static> RetirementJob<L> {
     }
 
     pub(super) fn poll(&mut self, deadline: Instant) -> Result<Option<RetirementWork<L>>> {
-        if Instant::now() >= deadline {
+        if crate::clock::now() >= deadline {
             return Ok(None);
         }
         let worker = self
@@ -334,9 +334,9 @@ pub(super) fn abandon_and_reclaim_with<L: Send + 'static>(
                 None => break,
             }
         }
-        match job.poll(Instant::now() + std::time::Duration::from_secs(1)) {
+        match job.poll(crate::clock::now() + std::time::Duration::from_secs(1)) {
             Ok(Some(work)) => return Ok(work),
-            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(1)),
+            Ok(None) => crate::clock::sleep(std::time::Duration::from_millis(1)),
             Err(error) => {
                 evidence.worker_failure();
                 return Err(error);

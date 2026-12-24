@@ -32,7 +32,7 @@ fn teardown_cancel_guard_needles() {
         .find("if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))")
         .expect("pre-set skip condition");
     let start = wait
-        .find("let start = Instant::now();")
+        .find("let start = crate::clock::now();")
         .expect("wait start");
     assert!(skip_if < start, "the pre-set skip must precede the wait");
     let skip_ret = skip_if

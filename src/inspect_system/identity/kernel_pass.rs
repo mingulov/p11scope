@@ -270,7 +270,7 @@ pub(in crate::inspect_system) fn attribute_pass_with_kernel(
         collection.budget.kernel_anchor_exclusions(),
     );
     let capture_excluded = pass.only_capture_excluded();
-    let install_deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    let install_deadline = crate::clock::now() + std::time::Duration::from_millis(500);
     // The install borrows the session exclusively; its scope ends before
     // the common tail below touches the session again. `Some` carries the
     // proof outcome out (dropping the install rolls this pass's ledger —
@@ -281,7 +281,7 @@ pub(in crate::inspect_system) fn attribute_pass_with_kernel(
             .install_anchors(pass, generation, install_deadline)
             .ok();
         if let Some(mut installed) = installed {
-            let probe_deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            let probe_deadline = crate::clock::now() + std::time::Duration::from_secs(30);
             let mut probe = crate::discovery::kernel_identity::KernelMemberProbe::new(
                 &mut installed,
                 OsConfirmIo::with_pools(pools),

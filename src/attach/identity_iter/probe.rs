@@ -582,7 +582,7 @@ pub fn run_functional_probe(
     let anchor_bytes = attach_and_read_run(
         loaded.anchor_fd.as_fd(),
         Some(pidfd.as_fd()),
-        Instant::now() + Duration::from_secs(5),
+        crate::clock::now() + Duration::from_secs(5),
         64 * 1024,
     )?;
     let anchor_run = parse(
@@ -617,7 +617,7 @@ pub fn run_functional_probe(
     let target_bytes = attach_and_read_run(
         loaded.target_fd.as_fd(),
         child_pidfd.as_ref().map(|fd| fd.as_fd()),
-        Instant::now() + Duration::from_secs(5),
+        crate::clock::now() + Duration::from_secs(5),
         64 * 1024,
     )?;
     let target_run = parse(
@@ -684,7 +684,7 @@ pub fn run_functional_probe(
     let stale_bytes = attach_and_read_run(
         loaded.target_fd.as_fd(),
         child_pidfd.as_ref().map(|fd| fd.as_fd()),
-        Instant::now() + Duration::from_secs(5),
+        crate::clock::now() + Duration::from_secs(5),
         64 * 1024,
     )?;
     let stale_run = parse(

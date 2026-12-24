@@ -65,9 +65,10 @@ impl ClassicDriver<'_> {
         else {
             return;
         };
-        let Ok(window) =
-            crate::attach::capture::ReadWindow::new(1, Instant::now() + PROMOTION_BASELINE_WINDOW)
-        else {
+        let Ok(window) = crate::attach::capture::ReadWindow::new(
+            1,
+            crate::clock::now() + PROMOTION_BASELINE_WINDOW,
+        ) else {
             return;
         };
         let target = crate::attach::selected_detailed::baseline::BaselineTarget {
@@ -129,7 +130,7 @@ impl ClassicDriver<'_> {
         // it wastes seconds and can never install.
         if self
             .deadline
-            .is_some_and(|deadline| Instant::now() >= deadline)
+            .is_some_and(|deadline| crate::clock::now() >= deadline)
         {
             return Err(PromotionRefusal::ScopeEnded);
         }
@@ -139,7 +140,7 @@ impl ClassicDriver<'_> {
         // manifest lane; run-end cancel still wins via the service.
         let window = crate::attach::capture::ReadWindow::new(
             1,
-            Instant::now() + SELECTED_PREPARATION_WINDOW,
+            crate::clock::now() + SELECTED_PREPARATION_WINDOW,
         )
         .map_err(|_| PromotionRefusal::ScopeEnded)?;
         // Manifest permission for the clicked provider, minted twice:

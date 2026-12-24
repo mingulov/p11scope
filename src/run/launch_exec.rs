@@ -129,7 +129,7 @@ impl PreparedExecutable {
 }
 
 pub(super) fn resolve_program(program: &OsStr) -> io::Result<PathBuf> {
-    resolve_program_in_path(program, std::env::var_os("PATH").as_deref())
+    resolve_program_in_path(program, crate::env_switches::var_os("PATH").as_deref())
 }
 
 /// PATH search over an injectable search path (production passes
@@ -592,7 +592,7 @@ pub(super) fn check_owned_target_runnable(
     check_owned_target_runnable_with(
         program,
         args,
-        std::env::var_os("PATH").as_deref(),
+        crate::env_switches::var_os("PATH").as_deref(),
         &std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/")),
         invoker_for_runnable_check(user),
         &probes,

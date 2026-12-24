@@ -75,7 +75,7 @@ fn outcome(value: ScopedCollectionOutcome) -> &'static str {
 }
 
 fn poll(stream: &UnixStream, events: i16, deadline: Instant) -> Result<()> {
-    let remaining = deadline.saturating_duration_since(Instant::now());
+    let remaining = deadline.saturating_duration_since(crate::clock::now());
     if remaining.is_zero() {
         bail!("cgroup stop observer deadline exhausted");
     }
@@ -106,7 +106,7 @@ fn read_frame(
     deadline: Instant,
 ) -> Result<Option<Vec<u8>>> {
     loop {
-        if Instant::now() >= deadline {
+        if crate::clock::now() >= deadline {
             bail!("cgroup stop observer deadline exhausted");
         }
         let mut byte = [0];
@@ -147,7 +147,7 @@ impl State {
         bytes.push(b'\n');
         let mut rest = bytes.as_slice();
         while !rest.is_empty() {
-            if Instant::now() >= self.deadline {
+            if crate::clock::now() >= self.deadline {
                 bail!("cgroup stop observer deadline exhausted");
             }
             match self.stream.write(rest) {
@@ -213,7 +213,7 @@ impl State {
 
 impl Observer {
     pub(crate) fn from_environment() -> Result<Option<Self>> {
-        let Some(value) = std::env::var_os(FD_ENV) else {
+        let Some(value) = crate::env_switches::var_os(FD_ENV) else {
             return Ok(None);
         };
         let fd = value
@@ -266,7 +266,7 @@ impl Observer {
             .peer_addr()
             .context("cgroup stop observer requires a connected Unix stream")?;
         stream.set_nonblocking(true)?;
-        let started = Instant::now();
+        let started = crate::clock::now();
         let mut deadline = started + MAX_WAIT;
         let mut pending = Vec::with_capacity(MAX_FRAME);
         let frame = loop {

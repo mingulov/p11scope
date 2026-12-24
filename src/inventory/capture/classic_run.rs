@@ -70,7 +70,7 @@ where
     if check_before_first_poll && let Some(cause) = publication_stop_cause(control, clock) {
         return Ok(PublicationWait::Stopped(cause));
     }
-    let mut schedule = TickSchedule::starting(Instant::now(), clock.tick);
+    let mut schedule = TickSchedule::starting(crate::clock::now(), clock.tick);
     loop {
         match driver.poll_commit_with_acquisition(engine_changed, lane_acquisition(lane))? {
             PassCommitProgress::Published => return Ok(PublicationWait::Published),
@@ -79,7 +79,7 @@ where
         if let Some(cause) = publication_stop_cause(control, clock) {
             return Ok(PublicationWait::Stopped(cause));
         }
-        std::thread::sleep(schedule.wait(Instant::now()));
+        crate::clock::sleep(schedule.wait(crate::clock::now()));
         if let Some(cause) = publication_stop_cause(control, clock) {
             return Ok(PublicationWait::Stopped(cause));
         }
@@ -104,7 +104,7 @@ where
         if let Some(cause) = publication_stop_cause(control, clock) {
             return Ok(PublicationWait::Stopped(cause));
         }
-        schedule.advance(Instant::now());
+        schedule.advance(crate::clock::now());
     }
 }
 
@@ -136,7 +136,7 @@ where
     let mut passes: u64 = 0;
     let mut stop_cause: Option<ZeroPassCause> = None;
     let mut discarded_collections: u64 = 0;
-    let loop_start = Instant::now();
+    let loop_start = crate::clock::now();
     let mut retained_pass: Option<(RetainedPass, Option<CollectionControl>)> = None;
     let mut retained_block = None;
     let running = match initial_error {
@@ -426,7 +426,7 @@ where
                                 "{} ({} elapsed); the completed collection applied scan-only: \
                                  modules and callers shown, counts not attached",
                                 ZeroPassStop::cause_event(cause, true),
-                                elapsed_secs_2dp(loop_start.elapsed()),
+                                elapsed_secs_2dp(crate::clock::elapsed(&loop_start)),
                             ),
                         );
                     }
@@ -458,7 +458,7 @@ where
                                 "{} ({} elapsed); the partial collection applied scan-only: \
                                  scanned modules and callers shown, counts not attached",
                                 ZeroPassStop::cause_event(cause, true),
-                                elapsed_secs_2dp(loop_start.elapsed()),
+                                elapsed_secs_2dp(crate::clock::elapsed(&loop_start)),
                             ),
                         );
                     }
@@ -477,7 +477,7 @@ where
                                 "{} ({} elapsed); the completed collection applied scan-only: \
                                  modules and callers shown, counts not attached",
                                 ZeroPassStop::cause_event(cause, true),
-                                elapsed_secs_2dp(loop_start.elapsed()),
+                                elapsed_secs_2dp(crate::clock::elapsed(&loop_start)),
                             ),
                         );
                     }
@@ -621,11 +621,11 @@ where
                 }
                 rescan = lane.as_mut().is_some_and(NativeLane::take_recovery_rescan);
                 let next = if rescan {
-                    Instant::now()
+                    crate::clock::now()
                 } else {
-                    Instant::now() + clock.interval
+                    crate::clock::now() + clock.interval
                 };
-                let mut schedule = TickSchedule::starting(Instant::now(), clock.tick);
+                let mut schedule = TickSchedule::starting(crate::clock::now(), clock.tick);
                 let mut cancelled_in_sleep = false;
                 loop {
                     // A pending publication also wins over deadline/stop
@@ -652,7 +652,7 @@ where
                             }
                         }
                     }
-                    let now = Instant::now();
+                    let now = crate::clock::now();
                     if clock.ending()
                         || now >= next
                         || control
@@ -661,7 +661,7 @@ where
                     {
                         break;
                     }
-                    std::thread::sleep(schedule.wait(now).min(next - now));
+                    crate::clock::sleep(schedule.wait(now).min(next - now));
                     // A stop that landed during the sleep latches before
                     // the tick: no tick work stages on an unstopped host
                     // after cancellation (F9). The owned stop drain still
@@ -721,7 +721,7 @@ where
                     if let Some(control) = &control {
                         latch_collection_stop(control, clock);
                     }
-                    schedule.advance(Instant::now());
+                    schedule.advance(crate::clock::now());
                 }
                 if cancelled_in_sleep {
                     break;
@@ -758,7 +758,7 @@ where
                 control,
                 completed_passes: passes,
                 discarded_collections,
-                elapsed: loop_start.elapsed(),
+                elapsed: crate::clock::elapsed(&loop_start),
                 stop_cause,
                 host_stopped: true,
                 terminal_callback_error: None,
@@ -795,7 +795,7 @@ where
     // cancelled-startup branches (scoped reads the control's sticky
     // latch; the stop callback itself is never re-queried).
     let zero_pass = if error.is_none() && passes == 0 && !abandoned_collection {
-        let elapsed = loop_start.elapsed();
+        let elapsed = crate::clock::elapsed(&loop_start);
         if stop_latched {
             stop_cause.map(|cause| ZeroPassStop {
                 cause,

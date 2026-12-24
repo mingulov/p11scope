@@ -23,7 +23,7 @@ owned_state! {
 
 impl CommitCadence {
     pub(super) fn note_staged(&mut self) {
-        self.staged_at = Some(Instant::now());
+        self.staged_at = Some(crate::clock::now());
     }
 
     pub(super) fn note_published(&mut self) {
@@ -31,7 +31,7 @@ impl CommitCadence {
     }
 
     pub(super) fn staged_age(&self) -> Option<Duration> {
-        self.staged_at.map(|at| at.elapsed())
+        self.staged_at.map(|at| crate::clock::elapsed(&at))
     }
 
     #[cfg(test)]

@@ -93,7 +93,7 @@ impl AttestedSemanticLane {
         if let Some(test) = self.sub.test_io.as_mut() {
             return test.service_take_refresh_sweep(budget, service_deadline);
         }
-        if *budget == 0 || Instant::now() >= service_deadline {
+        if *budget == 0 || crate::clock::now() >= service_deadline {
             return false;
         }
         let Some(live) = self.live.as_deref_mut() else {

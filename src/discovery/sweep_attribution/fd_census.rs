@@ -143,7 +143,7 @@ impl SegmentPolicy {
     ) -> Result<Self, CensusError> {
         #[cfg(test)]
         record_census_for_test();
-        let started = std::time::Instant::now();
+        let started = crate::clock::now();
         let (soft, _) =
             read_nofile_limits().map_err(|_| CensusError::Unavailable(FD_CENSUS_REASON.into()))?;
         let soft =
@@ -155,7 +155,7 @@ impl SegmentPolicy {
             census.map(|entry| entry.map(|_| ())),
             FD_CENSUS_ENTRIES,
             || {
-                std::time::Instant::now()
+                crate::clock::now()
                     .checked_duration_since(started)
                     .is_some_and(|elapsed| {
                         elapsed <= std::time::Duration::from_millis(FD_CENSUS_BUDGET_MS)

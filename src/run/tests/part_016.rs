@@ -282,7 +282,7 @@ fn a_pending_pause_stop_is_due_on_the_next_tick_at_any_drain_interval() {
 }
 
 /// Both capture loops idle on ring readiness, not on a fixed sleep: a
-/// revert of either loop body to `thread::sleep` keeps every
+/// revert of either loop body to `clock::sleep` keeps every
 /// behavioral unit test green (the loops only run live), so pin the
 /// call sites statically, sliced like
 /// `terminal_capture_modes_wire_shared_finish_and_drain_helpers`.
@@ -297,7 +297,7 @@ fn capture_loops_idle_on_readiness() {
             "{function} must idle on exactly one ring-readiness wait"
         );
         assert!(
-            !body.contains("thread::sleep"),
+            !body.contains("clock::sleep"),
             "{function} idles on a fixed sleep instead of ring readiness"
         );
     }
@@ -394,7 +394,7 @@ fn capture_loops_service_a_pending_stop_between_frames() {
     }
     assert_eq!(
         trace
-            .matches("advance_trace_frame_clock(frame_clock, pass, Instant::now())")
+            .matches("advance_trace_frame_clock(frame_clock, pass, crate::clock::now())")
             .count(),
         1,
         "trace must advance its frame clock through the shared step once per tick"
@@ -765,7 +765,7 @@ fn run_profile_ticks_with_effects(
 struct TraceTickEffect {
     pass: Option<DiscoveryPass>,
     /// Frame-clock stamp after this tick, as an offset from the
-    /// driver's clock start (production stamps `Instant::now()` on a
+    /// driver's clock start (production stamps `crate::clock::now()` on a
     /// frame pass).
     frame_stamp: Duration,
     /// Cumulative frame count after this tick (shared counter).

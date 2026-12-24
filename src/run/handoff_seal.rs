@@ -355,7 +355,12 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
             write_stdout(&mut stdout_sink, &mut stdout_open, bytes.as_bytes())?;
             flush_stdout(&mut stdout_sink, &mut stdout_open)?;
         }
-        collect_sink_drops(&mut stdout_sink, &mut scheduling, &mut None, Instant::now());
+        collect_sink_drops(
+            &mut stdout_sink,
+            &mut scheduling,
+            &mut None,
+            crate::clock::now(),
+        );
         Ok(())
     })();
     let taken = std::mem::replace(context.out, OutputSink::None);
@@ -366,7 +371,7 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
             .trim()
             .to_string();
         let started = fmt_rfc3339(context.wall_start);
-        let ended = fmt_rfc3339(SystemTime::now());
+        let ended = fmt_rfc3339(crate::clock::system_now());
         let capture = render::CaptureMeta {
             started: &started,
             ended: &ended,
@@ -564,7 +569,7 @@ pub(super) fn drain_original_root_events(
     };
     let tail = crate::events::OwnedRootTail::new(
         exit,
-        Instant::now() + crate::events::ROOT_TAIL_FENCE_TIMEOUT,
+        crate::clock::now() + crate::events::ROOT_TAIL_FENCE_TIMEOUT,
     );
     let drain = session
         .event_drain()
@@ -582,7 +587,7 @@ pub(super) fn drain_original_root_events_from<S: crate::events::BoundedRecordSou
     let domain = drain.domain_id();
     loop {
         if let Some((reason, remaining)) =
-            tail.abandonment(signals.interrupted(), Some(Instant::now()))?
+            tail.abandonment(signals.interrupted(), Some(crate::clock::now()))?
         {
             // The original child and domain stay retained until this explicit
             // abandonment; this outcome cannot carry a retirement token.
@@ -612,7 +617,7 @@ pub(super) fn drain_original_root_events_from<S: crate::events::BoundedRecordSou
             }
             crate::events::RootTailProgress::Yielded => {}
             crate::events::RootTailProgress::Pending => {
-                std::thread::sleep(Duration::from_millis(1))
+                crate::clock::sleep(Duration::from_millis(1))
             }
         }
     }

@@ -341,7 +341,7 @@ pub(super) fn sleep_interruptibly(
     let mut remaining = total;
     while remaining > Duration::ZERO {
         let nap = remaining.min(EXPIRY_POLL_SLICE);
-        std::thread::sleep(nap);
+        crate::clock::sleep(nap);
         remaining = remaining.saturating_sub(nap);
         if worker.is_done() || second_signal() {
             return;

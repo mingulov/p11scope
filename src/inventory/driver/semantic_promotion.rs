@@ -63,7 +63,7 @@ impl ClassicDriver<'_> {
         let Some(lane) = semantic.as_mut() else {
             return;
         };
-        lane.run_semantic_drain_committing(coordinator, &pins, std::time::Instant::now);
+        lane.run_semantic_drain_committing(coordinator, &pins, crate::clock::now);
         // H0 stops once. Finish publication must succeed before its stamp
         // clears and native retirement begins; failed commits remain gaps.
         if let Some(finish) = self

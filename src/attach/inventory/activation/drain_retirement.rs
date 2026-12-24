@@ -85,7 +85,7 @@ impl RetiringInventory {
         if self.cleanup.is_some() {
             return Ok(true);
         }
-        if Instant::now() >= deadline {
+        if crate::clock::now() >= deadline {
             return Ok(false);
         }
         if let Some(error) = &self.control_error {
@@ -244,7 +244,7 @@ impl RetiringInventory {
         #[cfg(not(feature = "stub-object-attributes"))]
         let cleanup = if let Some(state) = self.state.as_mut() {
             let retained = !cleanup.failures.is_empty();
-            let mut budget = ScrubBudget::per_poll(deadline, Instant::now);
+            let mut budget = ScrubBudget::per_poll(deadline, crate::clock::now);
             let stash = self.scrub.poll(retained, |cleared, pending| {
                 scrub_info_map_step_on(
                     &mut state.prepared.ebpf,

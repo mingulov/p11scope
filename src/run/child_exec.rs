@@ -135,7 +135,7 @@ pub(super) fn write_release_with(
         if let Some(signal) = cancelled() {
             return Err(ExecHandoffError::Cancelled(signal));
         }
-        if Instant::now() >= deadline {
+        if crate::clock::now() >= deadline {
             return Err(ExecHandoffError::Deadline);
         }
         match write() {
@@ -166,7 +166,7 @@ pub(super) fn poll_handoff_with(
         if let Some(signal) = cancelled() {
             return Err(ExecHandoffError::Cancelled(signal));
         }
-        let remaining = deadline.saturating_duration_since(Instant::now());
+        let remaining = deadline.saturating_duration_since(crate::clock::now());
         if remaining.is_zero() {
             return Err(ExecHandoffError::Deadline);
         }
@@ -192,7 +192,7 @@ pub(super) fn retry_reap_with(
     loop {
         match reap() {
             Err(error) if error.raw_os_error() == Some(libc::EINTR) => {
-                if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                if deadline.is_some_and(|deadline| crate::clock::now() >= deadline) {
                     return Err(io::Error::new(
                         io::ErrorKind::TimedOut,
                         "reap retry deadline expired after EINTR",

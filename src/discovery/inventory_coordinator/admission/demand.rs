@@ -66,7 +66,7 @@ impl DemandAllowance {
     pub(crate) fn production() -> Self {
         Self {
             attempts_left: DEMAND_ADMISSIONS_PER_BINDING,
-            deadline: Instant::now() + DEMAND_DEADLINE,
+            deadline: crate::clock::now() + DEMAND_DEADLINE,
         }
     }
 }
@@ -283,7 +283,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let mut attempted = Vec::new();
         let mut budget = CaptureWorkBudget::default();
         let mut probe = OsMemberProbe::default();
-        while allowance.attempts_left > 0 && Instant::now() < allowance.deadline {
+        while allowance.attempts_left > 0 && crate::clock::now() < allowance.deadline {
             let Some(entry) = self.admission.queue.pop_front() else {
                 break;
             };
@@ -375,7 +375,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             } else if unbound {
                 // The process was bound, but it runs another program by now:
                 // these calls belong to the one it ran before.
-                self.note_demand_moved(&entry, Instant::now() + DEMAND_DEADLINE);
+                self.note_demand_moved(&entry, crate::clock::now() + DEMAND_DEADLINE);
                 outcomes.push(DemandOutcome::ImageMoved {
                     pid: entry.pid,
                     image: (entry.image.task_cookie, entry.image.exec_id),

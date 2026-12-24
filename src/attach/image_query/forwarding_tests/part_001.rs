@@ -352,7 +352,7 @@ fn production_forwarding_glue_matches_pinned_bodies() {
     pinned_exact(
         "src/attach/image_query.rs",
         "fn new_query_control",
-        "new_query_control_at( generation, deadline, pins_len, comparable_clock_origins(), super::monotonic_ns(), Instant::now(), )",
+        "new_query_control_at( generation, deadline, pins_len, comparable_clock_origins(), super::monotonic_ns(), crate::clock::now(), )",
     );
     for absent in [
         "monotonic_ns",
@@ -469,7 +469,7 @@ fn production_forwarding_glue_matches_pinned_bodies() {
     pinned_exact(
         "src/attach/snapshot.rs",
         "Session::semantic_receipt_readback_stride",
-        "use crate::semantic_capture::CurrentReceiptRefusal as Refusal; let descriptors = crate::bpf_maps::descriptors::slots::view(&self.ebpf).ok_or(Refusal::Attachment)?; semantic_receipt_readback_range( self.policy, descriptors.len() as usize, start, len, || deadline.is_none_or(|d| image_query::deadline_open_at(std::time::Instant::now(), d)), |index| descriptors.get(&index, 0).map_err(|_| Refusal::Attachment), )",
+        "use crate::semantic_capture::CurrentReceiptRefusal as Refusal; let descriptors = crate::bpf_maps::descriptors::slots::view(&self.ebpf).ok_or(Refusal::Attachment)?; semantic_receipt_readback_range( self.policy, descriptors.len() as usize, start, len, || deadline.is_none_or(|d| image_query::deadline_open_at(crate::clock::now(), d)), |index| descriptors.get(&index, 0).map_err(|_| Refusal::Attachment), )",
     );
     // The raised source layer forwards through the tested
     // audit value and domain forwarders, nothing else.
@@ -524,7 +524,7 @@ fn production_forwarding_glue_matches_pinned_bodies() {
     pinned_exact(
         "src/attach/image_query.rs",
         "fn check_deadline",
-        "if deadline_open_at(Instant::now(), deadline) { Ok(()) } else { Err(ImageQueryRefusal::Deadline) }",
+        "if deadline_open_at(crate::clock::now(), deadline) { Ok(()) } else { Err(ImageQueryRefusal::Deadline) }",
     );
     pinned_exact(
         "src/attach/image_query.rs",
@@ -534,7 +534,7 @@ fn production_forwarding_glue_matches_pinned_bodies() {
     pinned_exact(
         "src/attach/image_query.rs",
         "fn conservative_deadline_with",
-        "conservative_deadline_with_at(deadline, comparable, clock, Instant::now())",
+        "conservative_deadline_with_at(deadline, comparable, clock, crate::clock::now())",
     );
     pinned_exact(
         "src/attach/image_query.rs",
@@ -581,7 +581,7 @@ fn production_forwarding_glue_matches_pinned_bodies() {
     pinned_exact(
         "src/attach/snapshot.rs",
         "Session::semantic_receipt_state",
-        "use crate::semantic_capture::CurrentReceiptRefusal as Refusal; let budget = || { if image_query::deadline_open_at(std::time::Instant::now(), deadline) { Ok(()) } else { Err(Refusal::Deadline) } }; budget()?; if self.instance_endpoint(slot) != Some(endpoint) { return Err(Refusal::Attachment); } let target = self.semantic_receipt_target(slot)?; let window = image_query::receipt_window(capture::ReadWindow::new(16_384, deadline))?; // before-query raised discarded: it predates both epoch reads // below, and is reflected in the fault cell they seal. let before = self .query_images(&[pin], window) .map_err(semantic_receipt_query_refusal)?; let before_image = image_query::receipt_before_image(&before, image.task_cookie)?; budget()?; let pidfd = image_query::receipt_pidfd(pin.pidfd())?; let first = image_query::receipt_epoch_read( self.instance_maps() .complete_epochs(pidfd, endpoint.file_slot), )?; budget()?; let second = image_query::receipt_epoch_read( self.instance_maps() .complete_epochs(pidfd, endpoint.file_slot), )?; let (after_image, after_raised) = image_query::receipt_after_image( self.query_images_raised(&[pin], window) .map_err(semantic_receipt_query_refusal)?, image.task_cookie, ) .map_err(|_| Refusal::Epoch)?; budget()?; let current_target = self.semantic_receipt_target(slot)?; if self.instance_endpoint(slot) != Some(endpoint) || !Arc::ptr_eq( &target.retirement_lease(), &current_target.retirement_lease(), ) || target.check_unchanged() != Ok(true) { return Err(Refusal::Attachment); } if image_query::receipt_is_stale(&first, &second, before_image, after_image, after_raised) { return Err(Refusal::Epoch); } Ok((after_image, second, current_target))",
+        "use crate::semantic_capture::CurrentReceiptRefusal as Refusal; let budget = || { if image_query::deadline_open_at(crate::clock::now(), deadline) { Ok(()) } else { Err(Refusal::Deadline) } }; budget()?; if self.instance_endpoint(slot) != Some(endpoint) { return Err(Refusal::Attachment); } let target = self.semantic_receipt_target(slot)?; let window = image_query::receipt_window(capture::ReadWindow::new(16_384, deadline))?; // before-query raised discarded: it predates both epoch reads // below, and is reflected in the fault cell they seal. let before = self .query_images(&[pin], window) .map_err(semantic_receipt_query_refusal)?; let before_image = image_query::receipt_before_image(&before, image.task_cookie)?; budget()?; let pidfd = image_query::receipt_pidfd(pin.pidfd())?; let first = image_query::receipt_epoch_read( self.instance_maps() .complete_epochs(pidfd, endpoint.file_slot), )?; budget()?; let second = image_query::receipt_epoch_read( self.instance_maps() .complete_epochs(pidfd, endpoint.file_slot), )?; let (after_image, after_raised) = image_query::receipt_after_image( self.query_images_raised(&[pin], window) .map_err(semantic_receipt_query_refusal)?, image.task_cookie, ) .map_err(|_| Refusal::Epoch)?; budget()?; let current_target = self.semantic_receipt_target(slot)?; if self.instance_endpoint(slot) != Some(endpoint) || !Arc::ptr_eq( &target.retirement_lease(), &current_target.retirement_lease(), ) || target.check_unchanged() != Ok(true) { return Err(Refusal::Attachment); } if image_query::receipt_is_stale(&first, &second, before_image, after_image, after_raised) { return Err(Refusal::Epoch); } Ok((after_image, second, current_target))",
     );
     for absent in ["after_raised = false", "(batch, _)", ".map(|"] {
         pinned_absent(
@@ -657,19 +657,19 @@ fn no_inline_clock_comparison_outside_deadline_open_at() {
             .map(|chunk| without_test_mods(&chunk.text) + "\n")
             .collect();
         let text = squashed(&raw).replace(['(', ')'], "");
-        assert_eq!(text.matches("Instant::now").count(), samples);
+        assert_eq!(text.matches("crate::clock::now").count(), samples);
         for needle in [
-            "Instant::now <",
-            "Instant::now <=",
-            "Instant::now >",
-            "Instant::now >=",
-            "Instant::now ==",
-            "Instant::now !=",
-            "< Instant::now",
-            "<= Instant::now",
-            "> Instant::now",
-            ">= Instant::now",
-            "!= Instant::now",
+            "crate::clock::now <",
+            "crate::clock::now <=",
+            "crate::clock::now >",
+            "crate::clock::now >=",
+            "crate::clock::now ==",
+            "crate::clock::now !=",
+            "< crate::clock::now",
+            "<= crate::clock::now",
+            "> crate::clock::now",
+            ">= crate::clock::now",
+            "!= crate::clock::now",
             "now <= deadline",
             "now > deadline",
             "now >= deadline",

@@ -86,13 +86,13 @@ impl StdoutEventSink {
     pub(super) fn begin_batch(&mut self) {
         // Overflow is unreachable (millisecond budgets), and fails
         // safe if it ever happens: a zero budget sheds, never stalls.
-        let start = Instant::now();
+        let start = crate::clock::now();
         self.deadline = Some(start.checked_add(self.budget).unwrap_or(start));
     }
 
     pub(super) fn remaining(&self) -> Duration {
         self.deadline
-            .map(|end| end.saturating_duration_since(Instant::now()))
+            .map(|end| end.saturating_duration_since(crate::clock::now()))
             .unwrap_or_default()
     }
 

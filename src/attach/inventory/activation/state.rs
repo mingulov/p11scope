@@ -379,7 +379,7 @@ impl InventoryState {
         Some(read_info_evidence(
             &self.prepared.ebpf,
             deadline,
-            &mut Instant::now,
+            &mut crate::clock::now,
         ))
     }
 

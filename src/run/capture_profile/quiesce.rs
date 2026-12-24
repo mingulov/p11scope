@@ -45,7 +45,7 @@ pub(super) fn quiesce_profile(
                 if service_error.is_some() {
                     return;
                 }
-                let phase_start = Instant::now();
+                let phase_start = crate::clock::now();
                 match drain_profile_events(
                     events_drain,
                     state,
@@ -58,7 +58,7 @@ pub(super) fn quiesce_profile(
                     }
                     Err(error) => service_error = Some(error),
                 }
-                scheduling.add_phase(SchedulingPhase::Drain, phase_start.elapsed());
+                scheduling.add_phase(SchedulingPhase::Drain, crate::clock::elapsed(&phase_start));
             })
         } else {
             None
@@ -76,7 +76,7 @@ pub(super) fn quiesce_profile(
                 &mut quiesce_overflow,
             );
         },
-        Instant::now,
+        crate::clock::now,
     )?;
     poll_terminal_cancellation();
     if let Some(error) = service_error {

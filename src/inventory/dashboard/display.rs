@@ -61,13 +61,13 @@ impl Display {
                 width: 80,
                 height: 24,
             },
-            next_redraw: std::time::Instant::now(),
+            next_redraw: crate::clock::now(),
             quit: std::rc::Rc::new(std::cell::Cell::new(false)),
             failure: None,
             restored: false,
             ticks: 0,
             // The first gap runs from the takeover (the first pass in it).
-            last_tick: Some(std::time::Instant::now()),
+            last_tick: Some(crate::clock::now()),
             pass_since_tick: true,
             longest_gap: Duration::ZERO,
             longest_pass_gap: Duration::ZERO,
@@ -156,7 +156,7 @@ impl Display {
     /// One service tick: keys, then the frame when one is due. Never
     /// waits on the terminal past [`FRAME_WRITE_BUDGET`].
     pub(crate) fn tick(&mut self) {
-        let now = std::time::Instant::now();
+        let now = crate::clock::now();
         self.note_gap(now);
         self.ticks += 1;
         if self.restored || self.quit.get() {
@@ -572,7 +572,7 @@ impl Display {
         // transferred work stays Stopping until its genuine matching
         // completion (the Retiring callback restores BEFORE native stop).
         self.promoter.note_run_stopped();
-        self.note_gap(std::time::Instant::now());
+        self.note_gap(crate::clock::now());
         self.last_tick = None;
         drop(self.keys.take());
         self.writer.restore();

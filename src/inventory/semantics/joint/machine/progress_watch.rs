@@ -58,7 +58,7 @@ impl ProgressWatch {
         }
         self.audit_polls = 0;
         self.finish_polls = self.finish_polls.saturating_add(1);
-        let now = Instant::now();
+        let now = crate::clock::now();
         let since = *self.stalled_since.get_or_insert(now);
         now.duration_since(since)
     }
@@ -70,7 +70,7 @@ impl ProgressWatch {
         }
         self.finish_polls = 0;
         self.audit_polls = self.audit_polls.saturating_add(1);
-        let now = Instant::now();
+        let now = crate::clock::now();
         let since = *self.stalled_since.get_or_insert(now);
         now.duration_since(since)
     }

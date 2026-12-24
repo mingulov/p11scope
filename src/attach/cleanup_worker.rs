@@ -57,13 +57,13 @@ pub(crate) struct CleanupWorker {
 impl CleanupWorker {
     /// Pre-start the worker with the production closer (drop detaches).
     pub(crate) fn pre_start() -> Self {
-        let epoch = std::time::Instant::now();
+        let epoch = crate::clock::now();
         Self::pre_start_with(
             Box::new(|link, _| {
                 drop(link.take());
                 Ok(())
             }),
-            Arc::new(move || epoch.elapsed()),
+            Arc::new(move || crate::clock::elapsed(&epoch)),
         )
     }
 

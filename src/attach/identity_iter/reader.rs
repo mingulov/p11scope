@@ -64,7 +64,7 @@ pub(super) fn drive_read_run(
     let mut out = Vec::new();
     let mut resumptions = 0u64;
     loop {
-        if Instant::now() >= deadline {
+        if crate::clock::now() >= deadline {
             return (Err(ReadError::Deadline), resumptions);
         }
         match read(chunk) {
@@ -80,7 +80,7 @@ pub(super) fn drive_read_run(
                 // The read itself may have crossed the deadline (a blocked
                 // read is uninterruptible): reject overdue results, EOF
                 // included.
-                if Instant::now() >= deadline {
+                if crate::clock::now() >= deadline {
                     return (Err(ReadError::Deadline), resumptions);
                 }
                 return (Ok(out), resumptions);
@@ -88,7 +88,7 @@ pub(super) fn drive_read_run(
             ReadOutcome::Bytes(got) => {
                 // The read itself may have crossed the deadline (a blocked
                 // read is uninterruptible): reject overdue results.
-                if Instant::now() >= deadline {
+                if crate::clock::now() >= deadline {
                     return (Err(ReadError::Deadline), resumptions);
                 }
                 let fresh = &chunk[..got];

@@ -34,7 +34,7 @@ pub(super) fn pidfd_ready(fd: &OwnedFd) -> io::Result<bool> {
 }
 
 pub(super) fn pidfd_ready_with_timeout(fd: &OwnedFd, timeout_ms: i32) -> io::Result<bool> {
-    pidfd_poll_retry_with(timeout_ms, std::time::Instant::now, |timeout| {
+    pidfd_poll_retry_with(timeout_ms, crate::clock::now, |timeout| {
         poll_pidfd_once(fd, timeout)
     })
 }

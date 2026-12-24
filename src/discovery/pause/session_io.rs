@@ -55,7 +55,7 @@ impl PauseIo for SessionPauseIo<'_> {
     }
 
     fn wait_one_ms(&mut self) -> Result<(), String> {
-        std::thread::sleep(Duration::from_millis(1));
+        crate::clock::sleep(Duration::from_millis(1));
         Ok(())
     }
 

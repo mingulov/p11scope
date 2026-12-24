@@ -43,7 +43,7 @@ pub(super) fn seal_trace_terminal(
             Some(error)
         }
     };
-    let maps_start = Instant::now();
+    let maps_start = crate::clock::now();
     // A failed aggregate read seals with unknown counts
     // (empty reports) and a named gap instead of suppressing
     // the terminal EVIDENCE; the per-call lines the tracer
@@ -56,7 +56,7 @@ pub(super) fn seal_trace_terminal(
             });
     consumers
         .scheduling
-        .add_phase(SchedulingPhase::Maps, maps_start.elapsed());
+        .add_phase(SchedulingPhase::Maps, crate::clock::elapsed(&maps_start));
     let identity_recheck = context.0.pinned().check_unchanged();
     // A revalidation failure files the gap once and fails
     // closed (the latched flag keeps the report non-clean);
@@ -107,7 +107,7 @@ pub(super) fn seal_trace_terminal(
         crate::attach::monotonic_ns(),
     );
     let trace_truncated = end == CaptureEnd::LimitReached || *context.3 == Some(0);
-    let maps_start = Instant::now();
+    let maps_start = crate::clock::now();
     let (reports, reports_error) = match reports {
         Ok(rows) => (rows, None),
         Err(error) => (Vec::new(), Some(error)),
@@ -123,7 +123,7 @@ pub(super) fn seal_trace_terminal(
     );
     consumers
         .scheduling
-        .add_phase(SchedulingPhase::Maps, maps_start.elapsed());
+        .add_phase(SchedulingPhase::Maps, crate::clock::elapsed(&maps_start));
     consumers.scheduling.note_terminal(
         terminal_kernel.ring_loss,
         context.0.capture_facts().discovery_losses()[0],
@@ -141,7 +141,12 @@ pub(super) fn seal_trace_terminal(
     // snapshotting first stranded the terminal flush's drops
     // outside the emitted EVIDENCE).
     flush_stdout(context.5, context.6)?;
-    collect_sink_drops(context.5, consumers.scheduling, &mut None, Instant::now());
+    collect_sink_drops(
+        context.5,
+        consumers.scheduling,
+        &mut None,
+        crate::clock::now(),
+    );
     consumers.scheduling.sync_discovery_deferrals(context.0);
     consumers.scheduling.sync_engine_stages(context.0);
     consumers

@@ -30,7 +30,7 @@ impl MountTableBudget for MountRead {
         self.stopped_reason().map_or(Ok(()), Err)
     }
     fn stopped_reason(&self) -> Option<&'static str> {
-        (Instant::now() >= self.until).then_some("the mount table took too long to read")
+        (crate::clock::now() >= self.until).then_some("the mount table took too long to read")
     }
     fn record_io(&mut self, _bytes: usize) {}
     fn remaining_window_io(&self) -> u64 {
@@ -46,7 +46,7 @@ impl MountTableBudget for MountRead {
 pub(super) fn read_mounts(roots: &[PathBuf]) -> Mounts {
     let table = std::fs::File::open("/proc/thread-self/mountinfo").ok()?;
     let mut budget = MountRead {
-        until: Instant::now() + MOUNT_READ_TIME,
+        until: crate::clock::now() + MOUNT_READ_TIME,
     };
     let table = mountinfo::read_mountinfo(table, &mut budget).ok()?;
     let roots: Vec<PathBuf> = roots
@@ -125,7 +125,7 @@ impl IndexBuild {
     /// is taken. `true` once the walk is complete.
     pub(super) fn advance(&mut self, deadline: Option<Instant>) -> bool {
         while self.step() {
-            if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            if deadline.is_some_and(|deadline| crate::clock::now() >= deadline) {
                 return false;
             }
         }

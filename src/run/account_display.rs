@@ -226,7 +226,7 @@ pub(super) fn emit_trace_terminal_accounted<W: Write + FinishReportStream>(
     // cancellation), so the records still get a delivery chance.
     stdout.begin_tick(crate::sink::SINK_TICK_BUDGET);
     flush_stdout(stdout, stdout_open)?;
-    collect_sink_drops(stdout, scheduling, &mut None, Instant::now());
+    collect_sink_drops(stdout, scheduling, &mut None, crate::clock::now());
     // Refresh from the accumulator — the profile terminal does the same.
     evidence.scheduling = scheduling.snapshot(crate::events::TERMINAL_DRAIN_BOUND as u64);
     // F-4: the terminal flush's own drops landed after the verdict. Judge the
@@ -252,7 +252,7 @@ pub(super) fn emit_trace_terminal_accounted<W: Write + FinishReportStream>(
     }
     stdout.begin_tick(crate::sink::SINK_TICK_BUDGET);
     flush_stdout(stdout, stdout_open)?;
-    collect_sink_drops(stdout, scheduling, &mut None, Instant::now());
+    collect_sink_drops(stdout, scheduling, &mut None, crate::clock::now());
     // Refresh again — now including the tail's own drops — then resolve
     // the file record's exact total: counted drops plus any file/stdout
     // record-length delta from the terminal flushes' own drops.

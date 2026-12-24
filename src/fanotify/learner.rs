@@ -243,7 +243,7 @@ impl FileLearner {
         if let Ok(mut stop) = self.state.stop.lock()
             && stop.is_none()
         {
-            *stop = Some(std::time::Instant::now());
+            *stop = Some(crate::clock::now());
         }
         // A never-begun learner holds the only sender: drop it so the
         // channel closes terminally instead of dangling.
@@ -255,10 +255,10 @@ impl FileLearner {
             // A panic breaks the channel (the sender drops unsent), so
             // a disconnect also means the thread is gone and the join
             // below reaps it without blocking.
-            let deadline = std::time::Instant::now() + LEARN_WORKER_BOUND;
+            let deadline = crate::clock::now() + LEARN_WORKER_BOUND;
             let exited = loop {
                 pump();
-                let now = std::time::Instant::now();
+                let now = crate::clock::now();
                 if now >= deadline {
                     break false;
                 }

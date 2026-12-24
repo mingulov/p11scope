@@ -229,7 +229,7 @@ pub fn count_fds_floor() -> usize {
     let mut floor = usize::MAX;
     for _ in 0..10 {
         floor = floor.min(count_fds());
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        crate::clock::sleep(std::time::Duration::from_millis(10));
     }
     floor
 }
@@ -241,7 +241,7 @@ pub fn count_owned_pidfds_floor(pids: &BTreeSet<u32>) -> usize {
     let mut floor = usize::MAX;
     for _ in 0..10 {
         floor = floor.min(count_owned_pidfds(pids));
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        crate::clock::sleep(std::time::Duration::from_millis(10));
     }
     floor
 }

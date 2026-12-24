@@ -175,7 +175,11 @@ pub fn snapshot_env(get: impl Fn(&str) -> Option<String>) -> Vec<EnvEvidence> {
 
 /// Snapshots [`P11SCOPE_ENV_VARS`] from the process environment.
 pub fn snapshot_process_env() -> Vec<EnvEvidence> {
-    snapshot_env(|name| std::env::var(name).ok().filter(|value| !value.is_empty()))
+    snapshot_env(|name| {
+        crate::env_switches::var(name)
+            .ok()
+            .filter(|value| !value.is_empty())
+    })
 }
 
 /// A `--allow-uretprobe-on-confined-target` override, recorded durably

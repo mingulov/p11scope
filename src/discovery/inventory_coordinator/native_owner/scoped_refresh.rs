@@ -84,7 +84,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 return None;
             }
         };
-        let window = ReadWindow::new(1, Instant::now() + Duration::from_secs(5))
+        let window = ReadWindow::new(1, crate::clock::now() + Duration::from_secs(5))
             .expect("one-row observation window");
         let observation = match acquisition.acquire_caller_image(&original, window) {
             Ok(observation) => observation,

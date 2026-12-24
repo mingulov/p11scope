@@ -397,7 +397,7 @@ impl Drop for MemberStopHooks {
             // A row inserted after that scan by an invocation the
             // unproven wait did not cover: on one CPU it runs only once
             // this thread blocks.
-            std::thread::sleep(crate::discovery::engine::MEMBER_STOP_RESCAN_DELAY);
+            crate::clock::sleep(crate::discovery::engine::MEMBER_STOP_RESCAN_DELAY);
             self.release_pending(settled);
         }
         // An orderly end only when nothing is left and the wait was
@@ -443,7 +443,7 @@ impl MemberStopHooks {
             }
             if !settled {
                 // The engine's per-member read bounds.
-                let deadline = std::time::Instant::now() + std::time::Duration::from_millis(200);
+                let deadline = crate::clock::now() + std::time::Duration::from_millis(200);
                 let _ = pin
                     .open_proc_dir()
                     .and_then(|proc| proc.read_maps(deadline, 4 * 1024 * 1024));

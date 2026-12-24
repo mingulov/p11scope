@@ -206,7 +206,7 @@ pub(super) fn read_caller_health_with<I: CallerHealthIo>(
     let mut evidence = [0u64; 4];
     let mut unknown = false;
     for (index, value) in evidence.iter_mut().enumerate() {
-        if Instant::now() >= deadline {
+        if crate::clock::now() >= deadline {
             health.failures.push(format!(
                 "caller health deadline before CALLER_EVIDENCE[{index}]"
             ));
@@ -226,7 +226,7 @@ pub(super) fn read_caller_health_with<I: CallerHealthIo>(
     if !unknown {
         health.evidence = Some(evidence);
     }
-    if Instant::now() >= deadline {
+    if crate::clock::now() >= deadline {
         health
             .failures
             .push("caller health deadline before COOKIE_CTL".into());
@@ -658,7 +658,7 @@ impl CallerUseCursor {
     ) -> CallerRowsRead {
         let mut read = CallerRowsRead::default();
         while read.visited < max_rows {
-            if Instant::now() >= deadline {
+            if crate::clock::now() >= deadline {
                 read.deadline_reached = true;
                 return read;
             }
@@ -747,7 +747,7 @@ impl CallerUseCursor {
         deadline: Instant,
     ) -> CallerCountsRead {
         let mut read = CallerCountsRead::default();
-        if Instant::now() >= deadline {
+        if crate::clock::now() >= deadline {
             read.deadline_reached = true;
             return read;
         }
@@ -806,7 +806,7 @@ impl CallerUseCursor {
         read: &mut CallerCountsRead,
     ) {
         while read.visited < max_rows {
-            if Instant::now() >= deadline {
+            if crate::clock::now() >= deadline {
                 read.deadline_reached = true;
                 return;
             }

@@ -309,7 +309,7 @@ pub(super) fn drain_final_tail_with(
     // abandoning a tail.
     let mut owed = snapshot.div_ceil(ctx.fionread_unit.max(1));
     while owed > 0 {
-        if std::time::Instant::now() >= deadline {
+        if crate::clock::now() >= deadline {
             ctx.state.loss_tail_deadline.fetch_add(1, Ordering::Relaxed);
             return false;
         }
@@ -479,8 +479,8 @@ pub(super) fn drain_loop(
         marked_this_period: std::collections::HashSet::new(),
     };
     let mut buf = vec![0u8; 64 * 1024];
-    let mut last_remark = std::time::Instant::now();
-    let mut last_backlog_check = std::time::Instant::now();
+    let mut last_remark = crate::clock::now();
+    let mut last_backlog_check = crate::clock::now();
     let mut unavailable_sent = false;
     let mut pending_remark: Option<Receiver<MarkPassOutcome>> = None;
     // The startup pass already left a visible filesystem uncovered:
@@ -525,8 +525,8 @@ pub(super) fn drain_loop(
             }
             break;
         }
-        if (deps.remark_due)(last_remark.elapsed()) {
-            last_remark = std::time::Instant::now();
+        if (deps.remark_due)(crate::clock::elapsed(&last_remark)) {
+            last_remark = crate::clock::now();
             // Ignore marks live one re-mark period at most: a change the
             // kernel never reports as a modification (a write through a
             // shared writable mapping) still moves the file's ctime, so
@@ -590,8 +590,8 @@ pub(super) fn drain_loop(
         if ready == 0 {
             continue;
         }
-        if last_backlog_check.elapsed() >= std::time::Duration::from_secs(1) {
-            last_backlog_check = std::time::Instant::now();
+        if crate::clock::elapsed(&last_backlog_check) >= std::time::Duration::from_secs(1) {
+            last_backlog_check = crate::clock::now();
             if !shed_backlog_past_cap(raw, &mut ctx, &mut buf, LEARN_BACKLOG_CAP_BYTES) {
                 break 'drain;
             }

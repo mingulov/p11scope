@@ -19,7 +19,7 @@
 //! a child of our own.
 
 use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::caps::CAP_SYS_ADMIN_BIT;
 use anyhow::{Context, Result, anyhow};

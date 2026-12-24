@@ -213,7 +213,7 @@ pub(in crate::attach::inventory) fn service_inventory_discovery_with(
     }
     let mut service = InventoryDiscoveryService::default();
     while service.dispatched < max_records {
-        if Instant::now() >= deadline {
+        if crate::clock::now() >= deadline {
             service.deadline_reached = true;
             return Ok(service);
         }
@@ -286,7 +286,7 @@ pub(in crate::attach::inventory) fn service_inventory_info_with(
     }
     let mut service = InventoryInfoService::default();
     while service.dispatched < max_records {
-        if Instant::now() >= deadline {
+        if crate::clock::now() >= deadline {
             service.deadline_reached = true;
             return Ok(service);
         }

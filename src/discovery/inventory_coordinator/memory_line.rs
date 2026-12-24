@@ -63,7 +63,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if !crate::run::capture_diagnostics_on() {
             return;
         }
-        let now = std::time::Instant::now();
+        let now = crate::clock::now();
         if !self.memory_line.memory_cadence.due(now) {
             return;
         }
@@ -81,7 +81,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             &self.memory_snapshot(
                 self.memory_line
                     .memory_cadence
-                    .elapsed_secs(std::time::Instant::now()),
+                    .elapsed_secs(crate::clock::now()),
             ),
         );
     }

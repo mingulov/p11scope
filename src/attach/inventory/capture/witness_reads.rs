@@ -60,7 +60,7 @@ pub(super) fn read_witnesses_from(
     // its deadline never turns into unproven health.
     let health_at = monotonic_ns();
     batch.health_read_ns = health_at;
-    let snapshot = state.health(Instant::now() + HEALTH_READ_BUDGET);
+    let snapshot = state.health(crate::clock::now() + HEALTH_READ_BUDGET);
     batch.health = CaptureHealth::from_snapshot(snapshot, state);
     let assessed = assess_health(book, &batch.health);
     book.observe_lifecycle(&batch.health);

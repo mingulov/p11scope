@@ -32,7 +32,7 @@ pub(super) struct TargetWorkDeadline {
 
 impl TargetWorkDeadline {
     pub(super) fn check(&self, budget: &mut CaptureWorkBudget) -> Result<(), RunFailure> {
-        if std::time::Instant::now() >= self.deadline || budget.check_deadline_now().is_some() {
+        if crate::clock::now() >= self.deadline || budget.check_deadline_now().is_some() {
             Err(RunFailure::Deadline)
         } else {
             Ok(())
@@ -85,7 +85,7 @@ pub(super) fn bounded_target_deadline(
     if budget.check_deadline_now().is_some() {
         return Err(RunFailure::Deadline);
     }
-    let now = std::time::Instant::now();
+    let now = crate::clock::now();
     let mut deadline = outer.min(now + limit);
     if let Some(limit) = budget.effective_deadline_ns() {
         let clock = crate::attach::monotonic_ns().ok_or(RunFailure::Clock)?;
@@ -95,7 +95,7 @@ pub(super) fn bounded_target_deadline(
                 .ok_or(RunFailure::Clock)?,
         );
     }
-    if std::time::Instant::now() >= deadline {
+    if crate::clock::now() >= deadline {
         return Err(RunFailure::Deadline);
     }
     Ok(deadline)

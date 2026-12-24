@@ -304,12 +304,14 @@ pub(super) fn terminal_discovery_outcome(
         crate::bpf_maps::rings::discovery::LABEL,
         post_q_discovery,
     );
-    consumers
-        .scheduling
-        .add_phase(SchedulingPhase::Discovery, phase_start.elapsed());
-    consumers
-        .scheduling
-        .add_phase(SchedulingPhase::DiscoveryTerminal, phase_start.elapsed());
+    consumers.scheduling.add_phase(
+        SchedulingPhase::Discovery,
+        crate::clock::elapsed(&phase_start),
+    );
+    consumers.scheduling.add_phase(
+        SchedulingPhase::DiscoveryTerminal,
+        crate::clock::elapsed(&phase_start),
+    );
     Ok(outcome)
 }
 

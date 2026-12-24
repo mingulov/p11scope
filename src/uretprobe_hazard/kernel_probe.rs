@@ -264,7 +264,7 @@ pub(super) fn last_errno() -> libc::c_int {
 /// Bounded reap. A child that will not die within the deadline is killed and
 /// its status reported as unknown rather than blocking a capture forever.
 pub(super) fn reap(pid: u32, deadline: Duration) -> Result<i32> {
-    let end = Instant::now() + deadline;
+    let end = crate::clock::now() + deadline;
     crate::process::child::poll_until(end, Duration::from_millis(2), || {
         let mut status = 0;
         // SAFETY: this process is the parent of that exact unreaped child.

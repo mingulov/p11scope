@@ -255,7 +255,7 @@ impl State {
     ) -> (u64, u64, crate::memory_counters::StateDeadLens, u64) {
         use crate::memory_counters::{HEAP_MAP_ENTRY, StateDeadLens, counter_row};
         use std::mem::size_of;
-        let start = std::time::Instant::now();
+        let start = crate::clock::now();
         let pids = self.memory_process_pids();
         let live_pids: BTreeSet<u32> = pids.iter().copied().filter(|pid| probe(*pid)).collect();
         let live = live_pids.len() as u64;
@@ -309,7 +309,9 @@ impl State {
             .iter()
             .filter(|((process, _), _)| is_dead(process.pid))
             .count();
-        let sample_us = start.elapsed().as_micros().min(u64::MAX as u128) as u64;
+        let sample_us = crate::clock::elapsed(&start)
+            .as_micros()
+            .min(u64::MAX as u128) as u64;
         let dead = StateDeadLens {
             reduced_dead: counter_row(reduced_dead, size_of::<ProcessKey>(), HEAP_MAP_ENTRY),
             open_dead: counter_row(

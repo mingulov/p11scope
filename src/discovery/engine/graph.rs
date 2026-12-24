@@ -450,8 +450,8 @@ impl Engine {
     /// deadline observed no release. One constant, one clock for the
     /// NativePoll wait and the owed-cancel wait (§1.9).
     pub(super) fn native_wedge_tripped(since: &mut Option<std::time::Instant>) -> bool {
-        let since = *since.get_or_insert_with(std::time::Instant::now);
-        since.elapsed() >= GRAPH_NATIVE_POLL_WEDGE_DEADLINE
+        let since = *since.get_or_insert_with(crate::clock::now);
+        crate::clock::elapsed(&since) >= GRAPH_NATIVE_POLL_WEDGE_DEADLINE
     }
 
     /// A Consume row error (§1.9): the graph stays at its Consume

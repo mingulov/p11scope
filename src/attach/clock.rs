@@ -54,7 +54,9 @@ pub(super) fn pause_key_for(
 pub(crate) use crate::clock::monotonic_ns;
 
 pub(super) fn detach_wall_ms_since(start: std::time::Instant) -> u64 {
-    start.elapsed().as_millis().min(u128::from(u64::MAX)) as u64
+    crate::clock::elapsed(&start)
+        .as_millis()
+        .min(u128::from(u64::MAX)) as u64
 }
 
 /// Next recorded detach wall time: a detach that finds no links keeps

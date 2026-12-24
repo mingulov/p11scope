@@ -591,7 +591,7 @@ impl Engine {
         if !self.member_stops.unsettled {
             return;
         }
-        let deadline = std::time::Instant::now() + self.member_budget();
+        let deadline = crate::clock::now() + self.member_budget();
         let _ = pin
             .open_proc_dir()
             .and_then(|proc| proc.read_maps(deadline, MEMBER_STOP_MAPS_BYTES));
@@ -616,7 +616,7 @@ impl Engine {
             // unproven wait did not cover: on one CPU it runs only once
             // this thread blocks. The hooks' own release then ends the
             // watchdog by its sweep, which bounds a stop landing later.
-            std::thread::sleep(MEMBER_STOP_RESCAN_DELAY);
+            crate::clock::sleep(MEMBER_STOP_RESCAN_DELAY);
             self.resume_pending_at_release(io);
         }
         if crate::run::capture_diagnostics_on() {

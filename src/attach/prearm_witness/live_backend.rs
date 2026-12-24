@@ -217,7 +217,7 @@ impl FinalizeBackend for LiveBackend {
         // The walk program writes no bytes: cap 0 fails closed on any
         // output. EAGAIN resumes the same iterator (§4.5); the deadline
         // and any read error fail the walk.
-        let started = std::time::Instant::now();
+        let started = crate::clock::now();
         let (result, _resumptions) = crate::attach::identity_iter::read_run_counted(
             iter.as_fd(),
             started + WITNESS_WALK_DEADLINE,
@@ -255,7 +255,7 @@ impl FinalizeBackend for LiveBackend {
             if self.read_state()?.busy == 0 {
                 return Ok(true);
             }
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            crate::clock::sleep(std::time::Duration::from_millis(1));
         }
         Ok(self.read_state()?.busy == 0)
     }
@@ -267,7 +267,7 @@ impl FinalizeBackend for LiveBackend {
                     .map(|state| (state.busy, state.pending_in, state.pending_out))
             },
             max_flips,
-            || std::thread::sleep(std::time::Duration::from_millis(1)),
+            || crate::clock::sleep(std::time::Duration::from_millis(1)),
         ))
     }
     fn release(&mut self) -> Result<(), String> {

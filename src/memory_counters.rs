@@ -810,7 +810,7 @@ pub(crate) struct MemoryCadence {
 impl MemoryCadence {
     pub(crate) fn new() -> Self {
         Self {
-            start: Instant::now(),
+            start: crate::clock::now(),
             last_emit: None,
             interval: MEMORY_EMIT_INTERVAL,
         }

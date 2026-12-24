@@ -48,7 +48,7 @@ pub(super) fn run_with_writer(
     max_scan_pids: Option<usize>,
     out: &mut dyn std::io::Write,
 ) -> Result<i32> {
-    let wall_start = std::time::Instant::now();
+    let wall_start = crate::clock::now();
     let mut catalog = collect(
         hints,
         excludes,
@@ -63,7 +63,8 @@ pub(super) fn run_with_writer(
     )?;
     // The header's wall total: measured around the collection, so
     // `deep scans` never reads as the command's own time.
-    catalog.wall_ms = Some(u64::try_from(wall_start.elapsed().as_millis()).unwrap_or(u64::MAX));
+    catalog.wall_ms =
+        Some(u64::try_from(crate::clock::elapsed(&wall_start).as_millis()).unwrap_or(u64::MAX));
     if stage_timings_requested() {
         eprintln!(
             "p11scope: stage timings: {}",

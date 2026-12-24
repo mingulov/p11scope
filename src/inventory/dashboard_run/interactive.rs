@@ -16,7 +16,7 @@ pub(in crate::inventory) const DASHBOARD_UNBOUNDED: Duration =
 /// no deadline as a single snapshot, the dashboard as its unbounded
 /// sentinel below.
 pub(in crate::inventory) fn deadline_for_duration(duration: Option<Duration>) -> Option<Instant> {
-    duration.and_then(|window| Instant::now().checked_add(window))
+    duration.and_then(|window| crate::clock::now().checked_add(window))
 }
 
 /// The dashboard's unbounded deadline: a century out, `checked_add`
@@ -24,9 +24,9 @@ pub(in crate::inventory) fn deadline_for_duration(duration: Option<Duration>) ->
 /// classic settlement deadline and is unreachable on a supported
 /// host — a century never overflows the clock).
 pub(in crate::inventory) fn unbounded_dashboard_deadline() -> Instant {
-    Instant::now()
+    crate::clock::now()
         .checked_add(DASHBOARD_UNBOUNDED)
-        .unwrap_or_else(Instant::now)
+        .unwrap_or_else(crate::clock::now)
 }
 
 /// The interactive dashboard (C5.3), over the `display` the caller opened:
@@ -155,7 +155,7 @@ pub(in crate::inventory) fn run_dashboard(
     let clock = LoopClock {
         deadline: Some(deadline.unwrap_or_else(unbounded_dashboard_deadline)),
         stop: &ending,
-        now: &Instant::now,
+        now: &crate::clock::now,
         interval: RESCAN_INTERVAL,
         tick: SERVICE_TICK,
         collection_tick: SERVICE_TICK,

@@ -3,8 +3,6 @@
 //! The one place that reads the environment for p11scope's own switches.
 
 #![allow(clippy::disallowed_methods)] // The owner.
-#![allow(dead_code)] // Callers move here cell by cell.
-
 use std::env::VarError;
 use std::ffi::OsString;
 

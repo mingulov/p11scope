@@ -511,7 +511,7 @@ impl Session {
             descriptors.len() as usize,
             start,
             len,
-            || deadline.is_none_or(|d| image_query::deadline_open_at(std::time::Instant::now(), d)),
+            || deadline.is_none_or(|d| image_query::deadline_open_at(crate::clock::now(), d)),
             |index| descriptors.get(&index, 0).map_err(|_| Refusal::Attachment),
         )
     }
@@ -576,7 +576,7 @@ impl Session {
     > {
         use crate::semantic_capture::CurrentReceiptRefusal as Refusal;
         let budget = || {
-            if image_query::deadline_open_at(std::time::Instant::now(), deadline) {
+            if image_query::deadline_open_at(crate::clock::now(), deadline) {
                 Ok(())
             } else {
                 Err(Refusal::Deadline)

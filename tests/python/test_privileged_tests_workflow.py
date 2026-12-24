@@ -1795,6 +1795,21 @@ class PrivilegedTestsWorkflowTests(unittest.TestCase):
         self.assertIn("minimal-cells/logs/*.out", job)
         self.assertIn("minimal.log", job)
 
+    def test_nesting_leg_runs_on_host_and_mainline_guests(self):
+        job = job_body(self.yml, "public-cli")
+        required = "--require nest-keysize-shaped --require nest-keysize-relayed"
+        # The host leg, then one gate over the results of host and guests.
+        self.assertRegex(job, r'run-cell-script\.sh nest-verify-keysize [^\n]*\n\s*'
+                         + re.escape(required))
+        self.assertRegex(job, r'check-cell-results\.py "\$out/nest-cells/results\.jsonl" \\\n\s*'
+                         + re.escape(required))
+        self.assertIn('rc="$nest_rc"', job)
+        # A guest that did not run it, or failed it, fails its leg.
+        guest = (ROOT / "scripts/qualify-public-cli-vng.sh").read_text(encoding="utf-8")
+        self.assertRegex(guest, r"run-cell-script\.sh nest-verify-keysize [^\n]*"
+                         + re.escape(required))
+        self.assertRegex(guest, r'case "\$nest_exit" in\s+0\) ;;\s+\*\)[^\n]*exit 1')
+
     def test_minimal_setcap_dynamic_selection_covers_the_current_paranoid_bonus_rows(self):
         source = MINIMAL_SETCAP.read_text(encoding="utf-8")
         calls = minimal_setcap_call_sites(source)
@@ -2171,7 +2186,8 @@ class RealTypedWorkflowInvocationTests(unittest.TestCase):
         invocations = self.typed_invocations("public-cli")
         self.assertGreaterEqual(len(invocations), 4)
         self.assertEqual(
-            {"cell:scripts/qualify-public-cli.sh", "cell:scripts/ci/minimal-setcap.sh"},
+            {"cell:scripts/qualify-public-cli.sh", "cell:scripts/ci/minimal-setcap.sh",
+             "cell:scripts/ci/nest-verify-keysize.sh"},
             {invocation["runner"] for invocation in invocations})
         for invocation in invocations:
             for host in ("github", "vng"):

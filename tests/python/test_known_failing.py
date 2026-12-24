@@ -3007,10 +3007,11 @@ class WorkflowScanTests(unittest.TestCase):
         checker = load_script(CHECKER, "known_failing_checker_scan_count")
         invocations, problems = checker.workflow_invocations(ROOT)
         self.assertEqual(problems, [])
-        # 16: the 14 known-failing-era invocations plus the package-preview
+        # 18: the 14 known-failing-era invocations plus the package-preview
         # container-image cell (typed with the verify-container-image runner)
-        # and the --module-only CLI cell (run-module-only-cli runner).
-        self.assertEqual(len(invocations), 16)
+        # and the --module-only CLI cell (run-module-only-cli runner); 2 for
+        # the nested-call cell, its run and its results gate.
+        self.assertEqual(len(invocations), 18)
         self.assertEqual(
             sum(item["runner"] == "cell:scripts/ci/run-module-only-cli.sh"
                 for item in invocations), 1)

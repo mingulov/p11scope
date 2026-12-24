@@ -1152,7 +1152,8 @@ jobs:
   # job's matrix, never as new jobs. The least-privilege leg
   # (scripts/ci/minimal-setcap.sh: the observer as the unprivileged
   # `nobody` user with exactly the minimal setcap set) rides the same
-  # host + guest matrix through the same template.
+  # host + guest matrix through the same template, and so does the nesting
+  # leg (scripts/ci/nest-verify-keysize.sh), except on the Rocky kernel.
   public-cli:
     needs: release-build
     runs-on: ubuntu-26.04
@@ -1324,10 +1325,25 @@ jobs:
               >"$RUNNER_TEMP/minimal.log" 2>&1 || minimal_rc=$?
             sudo -n chown -R "$(id -un):$(id -gn)" "$out"
             tail -20 "$RUNNER_TEMP/minimal.log"
+            # Nested calls on the host kernel: counts and key sizes against
+            # the drivers' own ledger. Guests run the same leg inside
+            # qualify-public-cli-vng.sh.
+            nest_rc=0
+            sudo -n env LOCK="$RUNNER_TEMP/nest.lock" flock "$RUNNER_TEMP/nest.lock" \
+              scripts/ci/run-cell-script.sh nest-verify-keysize "$in/p11scope" "$out/nest-cells" \
+              --require nest-keysize-shaped --require nest-keysize-relayed \
+              --known-failing-results "$out/nest-cells/known-failing-results.json" \
+              --known-failing-runner cell:scripts/ci/nest-verify-keysize.sh \
+              --known-failing-host "$kf_host" \
+              >"$RUNNER_TEMP/nest.log" 2>&1 || nest_rc=$?
+            sudo -n chown -R "$(id -un):$(id -gn)" "$out"
+            tail -20 "$RUNNER_TEMP/nest.log"
             if [ "$qual_rc" -ne 0 ]; then
               rc="$qual_rc"
             elif [ "$minimal_rc" -ne 0 ]; then
               rc="$minimal_rc"
+            elif [ "$nest_rc" -ne 0 ]; then
+              rc="$nest_rc"
             fi
           else
             scripts/qualify-public-cli-vng.sh "${{ matrix.kernel }}" "$in/p11scope" "$out" || rc=$?
@@ -1379,6 +1395,15 @@ jobs:
             --require daemonset-doctor --require daemonset-profile \
             --require daemonset-inventory \
             --require-file "$out/minimal-cells/dynamic-selection.txt"
+          # The nested calls, uniform for the host and the mainline guests.
+          # The Rocky leg does not run them: not proven on that kernel yet.
+          if [ "${{ matrix.rocky }}" != true ]; then
+            python3 -I scripts/ci/check-cell-results.py "$out/nest-cells/results.jsonl" \
+              --require nest-keysize-shaped --require nest-keysize-relayed \
+              --known-failing-results "$out/nest-cells/known-failing-results.json" \
+              --known-failing-runner cell:scripts/ci/nest-verify-keysize.sh \
+              --known-failing-host "$kf_host"
+          fi
           # The Rocky leg carries the F1 carve-out (system/mt-system land
           # expected-failure on the oracle's typed F1 record there): the
           # rocky judge runs the uniform check-cell-results gate with the
@@ -1579,9 +1604,16 @@ jobs:
             ${{ github.workspace }}/cli-out/minimal-cells/logs/*.out
             ${{ github.workspace }}/cli-out/minimal-cells/logs/*.err
             ${{ github.workspace }}/cli-out/minimal-cells/logs/*.json
+            ${{ github.workspace }}/cli-out/nest.log
+            ${{ github.workspace }}/cli-out/nest-cells/results.jsonl
+            ${{ github.workspace }}/cli-out/nest-cells/known-failing-results.json
+            ${{ github.workspace }}/cli-out/nest-cells/out.json
+            ${{ github.workspace }}/cli-out/nest-cells/observer.stderr
+            ${{ github.workspace }}/cli-out/nest-cells/drivers.log
             ${{ github.workspace }}/cli-out/vng-console.log
             ${{ runner.temp }}/qual.log
             ${{ runner.temp }}/minimal.log
+            ${{ runner.temp }}/nest.log
           if-no-files-found: warn
           retention-days: 7
   # The two ia32 public-CLI cells with a real i386 provider: this job

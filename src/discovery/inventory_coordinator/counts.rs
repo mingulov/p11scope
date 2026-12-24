@@ -88,17 +88,27 @@ impl PairCounts {
     pub(crate) fn retention(&self) -> [crate::memory_counters::CounterRow; 2] {
         use crate::memory_counters::*;
         use std::mem::size_of;
+        let held = counter_row(
+            self.pair_counts.len(),
+            size_of::<(PairKey, HeldPairCount)>(),
+            0,
+        );
+        let refused = counter_row(
+            self.refused_pairs.len(),
+            size_of::<(PairKey, refused_pairs::RefusedPair)>(),
+            HEAP_MAP_ENTRY,
+        );
         [
             counter_row(
                 self.pair_targets.len(),
                 size_of::<(PairKey, PairTarget)>(),
                 HEAP_MAP_ENTRY,
             ),
-            counter_row(
-                self.pair_counts.len(),
-                size_of::<(PairKey, HeldPairCount)>(),
-                0,
-            ),
+            // One entry of the line for both, the held and the refused counts.
+            CounterRow {
+                len: held.len.saturating_add(refused.len),
+                bytes: held.bytes.saturating_add(refused.bytes),
+            },
         ]
     }
 }
@@ -528,7 +538,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     },
                 );
                 self.pairs.pair_counts.remove(&key);
-                self.pairs.note_refused_pair(key, caller, count.count);
+                let who = self.with_pid(caller);
+                self.pairs.note_refused_pair(key, who, count.count);
                 continue;
             }
             self.bump_placement_generation(key);

@@ -112,6 +112,8 @@ pub(crate) struct CaptureCoverage {
     /// begins one), and when the last complete one did.
     pub(super) counters_began_ns: Option<u64>,
     pub(super) counters_read_ns: Option<u64>,
+    /// The newest reading of counters, also of a part of them.
+    pub(super) counters_last_ns: Option<u64>,
     /// When the counting ended.
     pub(super) counting_ended_ns: Option<u64>,
     /// Pids of unbound CALLER_USE rows (R-C51-1): their callers' watches
@@ -261,6 +263,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             sweep_began_ns: None,
             counters_began_ns: None,
             counters_read_ns: None,
+            counters_last_ns: None,
             counting_ended_ns: None,
             preadmission: PreadmissionStash::new(PREADMISSION_STASH_LIMIT),
             stopped: false,

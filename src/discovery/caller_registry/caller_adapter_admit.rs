@@ -96,6 +96,11 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
         self.callers.len()
     }
 
+    /// Half of the places for callers are taken, ended ones included.
+    pub(crate) fn half_full(&self) -> bool {
+        self.callers.len() * 2 >= self.max_callers
+    }
+
     /// Admissions refused on the caller budget. Exact even when gap
     /// retention overflows — the loss counter is not a gap.
     pub(crate) fn admit_refused(&self) -> u64 {

@@ -352,6 +352,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     victims.push(*key);
                 }
             }
+            let evicted: HashSet<PairKey> = victims.iter().copied().collect();
+            if !evicted.is_empty() {
+                self.name_calls_after_refusal(|key| evicted.contains(key));
+            }
             for key in victims {
                 self.pruned_pairs.pair_dropped_tombstones.remove(&key);
                 self.pruned_pairs.pair_prune_overflow =
@@ -380,6 +384,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 .saturating_sub(self.pruned_pairs.pair_dropped_tombstones.len()),
         );
         self.preevict_folded_room(folds_expected, gone_memo, start_memo);
+        let mut forgotten = HashSet::new();
         for key in due {
             let Some(PairTarget::Dropped {
                 base,
@@ -423,8 +428,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             } else {
                 self.pruned_pairs.pair_prune_overflow =
                     self.pruned_pairs.pair_prune_overflow.saturating_add(1);
-                self.remember_folded_pair(key, pid, owner_start, base, now_ns);
+                // What is named below is told too, if the pair comes back.
+                let told = self.pairs.read_after_refusal(&key).max(base);
+                self.remember_folded_pair(key, pid, owner_start, told, now_ns);
+                forgotten.insert(key);
             }
+        }
+        if !forgotten.is_empty() {
+            self.name_calls_after_refusal(|key| forgotten.contains(key));
         }
         // Age drain: a tombstone past the keep window leaves the map
         // only for a gone task whose base is past the window too; the
@@ -456,7 +467,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 victims.insert(*key);
             }
         }
-        self.name_calls_after_refusal(|key| victims.contains(key));
+        if !victims.is_empty() {
+            self.name_calls_after_refusal(|key| victims.contains(key));
+        }
         let mut drained = 0u64;
         for key in victims {
             self.pruned_pairs.pair_dropped_tombstones.remove(&key);

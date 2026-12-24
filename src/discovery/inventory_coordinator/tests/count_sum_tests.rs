@@ -29,14 +29,58 @@ enum Step {
     Count(u64),
     /// The process stays without news until its refused pair is put away.
     Quiet,
+    /// The process is seen to be gone.
+    Gone,
+    /// Its row has been shown and may go into the sum of the ended processes.
+    Fold,
+    /// The same when the grace is over.
+    FoldLate,
+    /// Two processes fill half of the places for callers.
+    HalfFull,
+    /// A later count, from a reading that did not get to all counters.
+    CutCount(u64),
+    /// The counting ends.
+    End,
+    /// The process is seen again as a new caller, with the kernel's same row.
+    Again(u64),
+    /// There is no room to put refused pairs away.
+    NoRoom,
 }
+
+/// Groups of steps and what is told after them.
+type Case<Told> = (&'static [&'static [Step]], Told);
 
 /// The calls of pid 8 in rows and in gaps when the capture has ended, with a
 /// publication after every group of steps.
 fn told(groups: &[&[Step]]) -> (u64, u64) {
+    let (rows, gaps, _) = told_and_folded(groups);
+    (rows, gaps)
+}
+
+/// The stop of a running capture.
+fn end_the_counting(native: &mut NativeScene) {
+    native.scene.coordinator.stop();
+    while native
+        .scene
+        .coordinator
+        .place_last_counts(&mut native.cookies)
+    {}
+    let at = native.stamps.tick();
+    native.scene.coordinator.end_capture_coverage(at);
+}
+
+/// The same, and whether the row went into the sum of the ended processes.
+fn told_and_folded(groups: &[&[Step]]) -> (u64, u64, bool) {
     let (mut native, _) = NativeScene::new();
     native.answer(8, 500, 42);
     native.scene.source.spawn(8, 500);
+    // As in a running capture: a fold looks at its readings.
+    let folds = |step: &Step| matches!(step, Step::Gone);
+    if groups.iter().any(|group| group.iter().any(folds)) {
+        let coordinator = &mut native.scene.coordinator;
+        coordinator.begin_capture_coverage(CaptureScopeCoverage::System);
+        native.scene.attach_all(70, ScopeCustody::System);
+    }
     let caller = native
         .scene
         .coordinator
@@ -160,6 +204,58 @@ fn told(groups: &[&[Step]]) -> (u64, u64) {
                     native.counts_read(Vec::new(), vec![(42, 1, 0, count)]);
                     native.drain();
                 }
+                Step::Gone => {
+                    native.scene.source.kill(8);
+                    let at = native.stamps.tick();
+                    native.scene.coordinator.observe_empty_pass(
+                        &mut crate::discovery::engine::inventory::UnavailableImageGuard,
+                        &mut native.cookies,
+                        "cannot inventory pid 8: the process could not be read",
+                        at,
+                    );
+                    let ended = native.scene.coordinator.adapter.record(caller).unwrap();
+                    assert_eq!(ended.lifecycle, CallerLifecycle::Exited);
+                }
+                Step::Fold | Step::FoldLate => {
+                    let late = matches!(step, Step::FoldLate);
+                    let grace = if late { EXEC_STATE_GRACE_NS } else { 0 };
+                    let at = native.stamps.tick() + grace;
+                    let coordinator = &mut native.scene.coordinator;
+                    coordinator.note_rendered_callers(&[caller]);
+                    coordinator.retire_rendered_callers(at, None);
+                }
+                Step::HalfFull => native.scene.coordinator.adapter.set_max_callers(4),
+                Step::CutCount(count) => {
+                    let batch = native.stamps.read(native.domain, Vec::new());
+                    let NativeBatch::Witness(mut batch) = batch else {
+                        unreachable!("a reading");
+                    };
+                    let endpoint = native.scene.delta.endpoints[0];
+                    batch.refresh_sweep_completed = false;
+                    batch.counts = vec![crate::attach::capture::CallerCountUpdate {
+                        image: p11scope_ebpf_common::ImageIdentity {
+                            task_cookie: 42,
+                            exec_id: 1,
+                        },
+                        object: endpoint.object,
+                        count,
+                    }];
+                    native.stage(NativeBatch::Witness(batch));
+                    native.drain();
+                }
+                Step::Again(count) => {
+                    native.scene.source.spawn(8, 500);
+                    let at = native.stamps.tick();
+                    let adapter = &mut native.scene.coordinator.adapter;
+                    adapter.admit(8, ImageAuthority::ScanPinned, at).unwrap();
+                    native.scene.project(8, at);
+                    let at = native.stamps.tick();
+                    let mut row = native.row(42, 1, 8, at, 0);
+                    row.entry_count = count;
+                    native.witness(vec![row]);
+                }
+                Step::NoRoom => native.scene.coordinator.set_pair_prune_cap_for_test(0),
+                Step::End => end_the_counting(&mut native),
                 Step::Quiet => {
                     let at = native.stamps.tick();
                     native
@@ -171,6 +267,15 @@ fn told(groups: &[&[Step]]) -> (u64, u64) {
         }
         native.scene.coordinator.commit_batch(false).unwrap();
     }
+    if native
+        .scene
+        .coordinator
+        .coverage
+        .capture()
+        .is_some_and(|capture| !capture.stopped)
+    {
+        end_the_counting(&mut native);
+    }
     let coordinator = &mut native.scene.coordinator;
     // Twice, as two ends of a capture may both do it.
     for _ in 0..2 {
@@ -178,18 +283,17 @@ fn told(groups: &[&[Step]]) -> (u64, u64) {
         coordinator.commit_batch(false).unwrap();
     }
     let registry = &coordinator.registry;
-    let rows = registry.edges().filter(|edge| edge.caller == caller);
+    let rows = registry.edges();
     let gaps = registry.gaps().iter().zip(registry.gap_repeats());
-    let gaps = gaps.filter(|(gap, _)| {
-        gap.caller == Some(caller) && REFUSED_COUNT_SUBJECTS.contains(&gap.subject.as_str())
-    });
+    let gaps = gaps.filter(|(gap, _)| REFUSED_COUNT_SUBJECTS.contains(&gap.subject.as_str()));
     (
-        rows.map(|edge| edge.entry_count).sum(),
+        rows.map(|edge| edge.entry_count).sum::<u64>() + registry.departed_totals().entries,
         gaps.map(|(gap, repeats)| {
             assert_eq!(gap.pid, Some(8), "the gap names the process");
             gap.units.expect("a refused count has its number") * repeats
         })
         .sum(),
+        coordinator.retired_callers() > 0,
     )
 }
 
@@ -212,6 +316,31 @@ fn rows_and_gaps_add_up_to_the_kernels_count() {
     for (steps, want) in cases {
         let each: Vec<_> = steps.iter().map(std::slice::from_ref).collect();
         assert_eq!(told(&each), want, "{steps:?}");
+    }
+}
+
+/// Without room for a refused pair its later calls are named when it is put
+/// away. When the living process comes back they are not named again.
+#[test]
+fn calls_of_a_refused_pair_without_room_are_told_once() {
+    use Step::*;
+    let cases: [(&[Step], u64); 4] = [
+        (&[NoRoom, Row(3), Count(10), Quiet], 10),
+        (&[NoRoom, Row(3), Count(10), Quiet, Mapped, Row(10)], 10),
+        (
+            &[NoRoom, Row(3), Count(10), Quiet, Mapped, Row(10), Count(25)],
+            25,
+        ),
+        (&[NoRoom, Row(3), Count(10), Quiet, Mapped, Row(12)], 12),
+    ];
+    for (steps, kernel) in cases {
+        let each: Vec<_> = steps.iter().map(std::slice::from_ref).collect();
+        let (rows, gaps) = told(&each);
+        assert_eq!(
+            rows + gaps,
+            kernel,
+            "{steps:?}: {rows} in rows, {gaps} in gaps"
+        );
     }
 }
 
@@ -365,6 +494,206 @@ fn calls_placed_and_refused_together_are_told_once() {
             "{groups:?}: {rows} in rows, {gaps} in gaps"
         );
     }
+}
+
+/// A process makes its last calls after the last reading and ends. Its row
+/// waits for a reading that began after the first attempt to fold it, and then
+/// has all calls.
+#[test]
+fn the_last_calls_of_an_ended_process_are_in_its_row() {
+    use Step::*;
+    let cases: [Case<(u64, u64)>; 6] = [
+        // The reading after the end comes before the first attempt to fold.
+        (&[&[Mapped, Row(3)], &[Gone, Count(4)], &[Fold]], (4, 0)),
+        // It comes after the first try to fold.
+        (&[&[Mapped, Row(3)], &[Gone], &[Fold], &[Count(4)]], (4, 0)),
+        (
+            &[&[Mapped, Row(3)], &[Gone], &[Fold], &[Count(4)], &[Fold]],
+            (4, 0),
+        ),
+        // Two late readings.
+        (
+            &[
+                &[Mapped, Row(3), Count(10)],
+                &[Gone],
+                &[Fold],
+                &[Count(12)],
+                &[Fold],
+                &[Count(12)],
+            ],
+            (12, 0),
+        ),
+        // The first attempt to fold always waits for one more reading.
+        (
+            &[&[Mapped, Row(3)], &[Gone, Count(4)], &[Fold], &[Count(6)]],
+            (6, 0),
+        ),
+        // The row is folded, and a later reading is higher.
+        (
+            &[
+                &[Mapped, Row(3)],
+                &[Gone, Count(4)],
+                &[Fold],
+                &[Count(4)],
+                &[Fold],
+                &[Count(6)],
+            ],
+            (4, 2),
+        ),
+    ];
+    for (groups, want) in cases {
+        assert_eq!(told(groups), want, "{groups:?}");
+    }
+}
+
+/// How long a row waits for the reading, and what is said when none came.
+#[test]
+fn a_row_waits_for_the_last_calls_only_so_long() {
+    use Step::*;
+    let cases: [Case<(u64, u64, bool)>; 10] = [
+        // It waits, and the counting ends meanwhile: the row stays.
+        (
+            &[&[Mapped, Row(3)], &[Gone], &[Fold], &[End]],
+            (3, 0, false),
+        ),
+        (
+            &[&[Mapped, Row(3)], &[Gone], &[Fold], &[Count(4)], &[End]],
+            (4, 0, false),
+        ),
+        // The readings do not get to all counters: it waits on.
+        (
+            &[&[Mapped, Row(3)], &[Gone], &[CutCount(4)], &[Fold]],
+            (4, 0, false),
+        ),
+        // The grace is over, and the calls come after that.
+        (
+            &[
+                &[Mapped, Row(3)],
+                &[Gone],
+                &[Fold],
+                &[FoldLate],
+                &[Count(4)],
+            ],
+            (3, 1, true),
+        ),
+        (
+            &[
+                &[Mapped, Row(3)],
+                &[Gone],
+                &[CutCount(4)],
+                &[Fold],
+                &[FoldLate],
+                &[Count(6)],
+                &[Count(7)],
+            ],
+            (4, 3, true),
+        ),
+        // It does not take the place of new processes.
+        (
+            &[&[Mapped, Row(3)], &[Gone, HalfFull], &[Fold], &[Count(4)]],
+            (3, 1, true),
+        ),
+        // A full reading that began after the first attempt: it waits no longer.
+        (
+            &[&[Mapped, Row(3)], &[Gone], &[Fold], &[Count(4)], &[Fold]],
+            (4, 0, true),
+        ),
+        // The key of the pair comes back with a new caller: what was read
+        // since goes to its row and is not named for the old one as well.
+        (
+            &[
+                &[Mapped, Row(3)],
+                &[Gone],
+                &[FoldLate],
+                &[Again(6)],
+                &[Count(9)],
+            ],
+            (9, 0, true),
+        ),
+        (
+            &[
+                &[Mapped, Row(3)],
+                &[Gone],
+                &[FoldLate],
+                &[Count(4)],
+                &[Again(6)],
+                &[Count(9)],
+            ],
+            (9, 0, true),
+        ),
+        // Without calls in question it does not wait.
+        (&[&[Gone], &[Fold]], (0, 0, true)),
+    ];
+    for (groups, want) in cases {
+        assert_eq!(told_and_folded(groups), want, "{groups:?}");
+    }
+}
+
+/// Every order of up to six steps with an ended process whose row is folded:
+/// no call is lost, whenever the readings come.
+#[test]
+fn every_short_order_with_a_fold_tells_each_call_once() {
+    // R: the kernel's row. C: a later count. M: the provider is mapped. S: a
+    // second provider shares the place. G: the process is gone. F: a fold.
+    let steps = ['R', 'C', 'M', 'S', 'G', 'F'];
+    let mut ran = 0;
+    let mut wrong = Vec::new();
+    for len in 4..=6u32 {
+        for code in 0..steps.len().pow(len) {
+            let word: Vec<char> = (0..len)
+                .map(|at| steps[code / steps.len().pow(at) % steps.len()])
+                .collect();
+            let count = |step: char| word.iter().filter(|w| **w == step).count();
+            let first = |step: char| word.iter().position(|w| *w == step);
+            if count('R') != 1
+                || count('M') > 1
+                || count('S') > 1
+                || count('G') != 1
+                || count('F') == 0
+                || first('F') < first('G')
+                || first('R') > first('G')
+                || first('C').is_some_and(|at| Some(at) < first('R'))
+                || first('M').is_some_and(|at| Some(at) > first('G'))
+                || first('S').is_some_and(|at| count('M') == 0 || Some(at) < first('M'))
+                || first('S') > first('G')
+            {
+                continue;
+            }
+            let mut kernel = 0;
+            let groups: Vec<Vec<Step>> = word
+                .iter()
+                .map(|step| {
+                    if matches!(step, 'R' | 'C') {
+                        kernel = kernel * 2 + 3;
+                    }
+                    vec![match step {
+                        'R' => Step::Row(kernel),
+                        'C' => Step::Count(kernel),
+                        'M' => Step::Mapped,
+                        'S' => Step::Shared,
+                        'G' => Step::Gone,
+                        _ => Step::Fold,
+                    }]
+                })
+                .collect();
+            let groups: Vec<&[Step]> = groups.iter().map(Vec::as_slice).collect();
+            let (rows, gaps) = told(&groups);
+            if rows + gaps != kernel {
+                let word: String = word.iter().collect();
+                wrong.push(format!(
+                    "{word}: {rows} in rows, {gaps} in gaps of {kernel}"
+                ));
+            }
+            ran += 1;
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {ran} orders:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+    assert!(ran > 0);
 }
 
 /// Whether the steps can follow each other in a capture: the kernel's row

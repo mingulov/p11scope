@@ -814,6 +814,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if batch.sweep_completed {
             capture.sweep_began_ns = None;
         }
+        if batch.counts_read_ns != 0 {
+            capture.counters_last_ns = Some(batch.counts_read_ns);
+        }
         let counters_began_ns = *capture
             .counters_began_ns
             .get_or_insert(batch.counts_read_ns);

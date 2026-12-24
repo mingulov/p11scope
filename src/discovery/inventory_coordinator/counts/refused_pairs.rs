@@ -10,6 +10,8 @@ use super::*;
 #[derive(Debug, Clone, Copy)]
 pub(in crate::discovery::engine::inventory_coordinator) struct RefusedPair {
     caller: CallerId,
+    /// Its process, also when the caller's row is folded.
+    pid: Option<u32>,
     /// The count up to here is in rows and gaps already.
     told: u64,
     /// The last count read, when it is higher.
@@ -18,11 +20,17 @@ pub(in crate::discovery::engine::inventory_coordinator) struct RefusedPair {
 
 impl PairCounts {
     /// The pair's count is refused, `told` calls are in rows and gaps.
-    pub(super) fn note_refused_pair(&mut self, key: PairKey, caller: CallerId, told: u64) {
+    pub(super) fn note_refused_pair(
+        &mut self,
+        key: PairKey,
+        (caller, pid): (CallerId, Option<u32>),
+        told: u64,
+    ) {
         self.refused_pairs.insert(
             key,
             RefusedPair {
                 caller,
+                pid,
                 told,
                 later: None,
             },
@@ -56,6 +64,12 @@ impl PairCounts {
         {
             pair.later = Some(read);
         }
+    }
+
+    /// The last count read after the refusal, 0 when there is none.
+    pub(super) fn read_after_refusal(&self, key: &PairKey) -> u64 {
+        let later = self.refused_pairs.get(key).and_then(|pair| pair.later);
+        later.map_or(0, |later| later.count)
     }
 
     /// The pair gets a target again: its later calls go there.
@@ -109,11 +123,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 continue;
             };
             if let Some(later) = pair.later {
-                self.name_uncounted_calls(
-                    pair.caller,
+                self.registry.note_retirement_count_gap(
+                    (pair.caller, pair.pid),
                     pair.told,
                     later.count,
-                    "; an earlier part of this count was refused and no new row came for the rest",
+                    "; the earlier calls were settled before and no row takes the rest",
                 );
                 named = true;
             }

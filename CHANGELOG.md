@@ -53,6 +53,11 @@ versioned separately and are opaque, exact dispatch keys.
 
 #### Wrong data
 
+- The last calls of a process could be missing without a word when it ended
+  before the counters were read again and its row had already gone into the
+  total of the ended processes. Such a row now waits for that reading. If none
+  comes within three minutes, or half of the places for callers are taken, it
+  goes there at once and later calls are named in a gap.
 - As soon as any other provider had a call, all calls of p11-kit-like
   providers left the total: with a local token and a remote one through
   p11-kit it showed about half of the calls. No provider leaves the total now.

@@ -23,6 +23,9 @@ owned_state! {
         /// Caller rows a published presentation has rendered; retirement of
         /// a proven-exited row waits until it has appeared at least once.
         rendered_callers: BTreeSet<CallerId>,
+        /// Ended callers that wait for a reading of all counters, with the
+        /// newest reading when the wait began.
+        last_calls_wait: BTreeMap<CallerId, u64>,
         /// Released pidfd custody awaiting its close: folds hand their
         /// pins here instead of dropping them, and the paced drain
         /// closes them one per stop check, at most one stride per fold
@@ -55,6 +58,7 @@ impl CallerFold {
             #[cfg(test)]
             fold_identity_unpaced_writes: std::cell::Cell::new(0),
             rendered_callers: BTreeSet::new(),
+            last_calls_wait: BTreeMap::new(),
             pending_close_queue: Vec::new(),
             retired_caller_rows: 0,
             retired_with_calls: 0,
@@ -62,13 +66,19 @@ impl CallerFold {
         }
     }
 
+    /// The newest reading of counters when the wait of an ended caller for its
+    /// last calls began. It begins now if it had not yet.
+    pub(crate) fn waits_since(&mut self, id: CallerId, last_ns: u64) -> u64 {
+        *self.last_calls_wait.entry(id).or_insert(last_ns)
+    }
+
     /// What this state keeps in memory, for the memory line.
     pub(crate) fn retention(&self) -> crate::memory_counters::CounterRow {
         use crate::memory_counters::*;
         use std::mem::size_of;
         counter_row(
-            self.rendered_callers.len(),
-            size_of::<CallerId>(),
+            self.rendered_callers.len() + self.last_calls_wait.len(),
+            size_of::<(CallerId, u64)>(),
             HEAP_MAP_ENTRY,
         )
     }
@@ -368,6 +378,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 self.fold.rendered_callers.remove(&id);
                 continue;
             }
+            let work = pairs.as_ref().expect("indexes build before the loop");
+            if self.last_calls_may_come(id, record.last_seen_ns, now_ns, work) {
+                self.fold.rendered_callers.remove(&id);
+                continue;
+            }
             // The stop and credit gate stays pure: a waiting row
             // keeps its binder evidence until its own fold runs, so
             // this check precedes the clearing below.
@@ -481,6 +496,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // The row is decided: it leaves the carry whether the
             // adapter still held it or not, as before.
             self.fold.rendered_callers.remove(&id);
+            self.fold.last_calls_wait.remove(&id);
             if self.adapter.forget_caller(id) {
                 self.admission.forget_caller(id);
                 self.semantic_bindings.release_folded_caller(id, handoff);

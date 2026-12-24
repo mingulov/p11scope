@@ -237,6 +237,19 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             let held = self.pairs.pair_counts.get(&key).map(|held| held.read);
             self.settle_recovery_for_fold(key, held, pairs);
         }
+        // Without a recovery the calls that are held and not in the row yet
+        // are named here.
+        let in_row = match self.pairs.pair_targets.get(&key) {
+            Some(PairTarget::Bound { staged, .. } | PairTarget::Pending { staged, .. }) => {
+                Some(*staged)
+            }
+            Some(PairTarget::Suspended { base, .. }) => Some(*base),
+            Some(PairTarget::Dropped { .. }) | None => None,
+        };
+        let held = self.pairs.pair_counts.get(&key).map(|held| held.read);
+        if let (Some(in_row), Some(held)) = (in_row, held) {
+            self.name_uncounted_calls(caller, in_row, held.count, "");
+        }
         let (base, base_since) = self.pair_drop_base(&key);
         let _ = self.take_pruned_pair_base(&key);
         let (pid, owner_start) = self.record_pid_and_start_or_unknown(caller);
@@ -251,6 +264,38 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         );
         self.pairs.pair_counts.remove(&key);
         self.placement.forget(&key);
+        // A reading that comes later still has an owner to be named with.
+        let who = self.with_pid(caller);
+        self.pairs.note_refused_pair(key, who, base);
+    }
+
+    /// Whether an ended process may have calls that no reading brought yet:
+    /// its row waits for a reading of all counters that began after the first
+    /// attempt to fold it. Without one it waits no longer than the grace, and it does not
+    /// wait when the callers fill half of their table, so that no new process
+    /// is refused for it. What is read later is named in a gap.
+    pub(in crate::discovery::engine::inventory_coordinator) fn last_calls_may_come(
+        &mut self,
+        id: CallerId,
+        ended_ns: u64,
+        now_ns: u64,
+        pairs: &PairFoldWork,
+    ) -> bool {
+        let Some(capture) = self.coverage.capture().filter(|capture| !capture.stopped) else {
+            return false;
+        };
+        let Some(last_ns) = capture.counters_last_ns else {
+            return false;
+        };
+        if !pairs.targets.contains_key(&id)
+            || now_ns.saturating_sub(ended_ns) >= EXEC_STATE_GRACE_NS
+            || self.adapter.half_full()
+        {
+            return false;
+        }
+        let read_ns = capture.counters_read_ns;
+        let seen_ns = self.fold.waits_since(id, last_ns);
+        read_ns.is_none_or(|read_ns| read_ns <= seen_ns)
     }
 
     /// The single owner that removes a fold recovery: always settles

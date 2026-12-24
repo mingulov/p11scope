@@ -293,8 +293,8 @@ pub struct Evidence {
     /// Fresh mid-run admissions inside `pid_descendant_gaps`: members the
     /// capture admitted (and scanned) whose pre-admission life is still
     /// unobserved. Never above `pid_descendant_gaps`; the remainder
-    /// (exits, prune and finish sweeps, sentinels, removal-boundary
-    /// gaps, and the lifecycle floor) was never observed. Manually
+    /// (exits, prune and finish sweeps, sentinels and
+    /// removal-boundary gaps) was never observed. Manually
     /// serialized beside the gap counts; never part of shares or
     /// verdicts.
     #[serde(skip)]

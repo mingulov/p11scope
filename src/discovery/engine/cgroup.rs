@@ -9,8 +9,8 @@ owned_state! {
         base_counters: DiscoveryCounters,
         pid_descendant_gaps: u64,
         /// Fresh mid-run admissions inside `pid_descendant_gaps`: the gap
-        /// sites for exits, prune and finish sweeps, sentinels,
-        /// removal-boundary gaps and the lifecycle floor never bump this.
+        /// sites for exits, prune and finish sweeps, sentinels
+        /// and removal-boundary gaps never bump this.
         /// Read alongside the total; the remainder was never observed.
         pid_descendant_gaps_admitted: u64,
         admitted_cgroup_views: BTreeMap<ProcessViewId, CgroupAdmission>,

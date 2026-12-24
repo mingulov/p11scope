@@ -527,10 +527,9 @@ count, and each admitted generation or unmatched exit is counted at most once.
 Creator records are semantic hints only: ordinary fork may retain the parent's
 state, while `CLONE_INTO_CGROUP` never inherits; neither creator event itself
 increments this counter. The fields are always present and zero when the
-corresponding path did not lose evidence. When required cgroup creation or
-lifecycle tracking is unavailable, `pid_descendant_gaps: 1` is an
-unavailability sentinel and lower bound, not a claim that exactly one child
-was observed. Arbitrary enter-then-migrate-out before refresh or exit remains
+corresponding path did not lose evidence. Process creation, exec and exit
+tracking are required: a capture that cannot attach them does not start.
+Arbitrary enter-then-migrate-out before refresh or exit remains
 outside W3's completeness claim. A novel unmatched exit latches one lower-bound
 overflow increment when the bounded ledger is full. If admission already
 counted the gap, coalescing overflow marks `PARTIAL` without another increment.
@@ -539,8 +538,8 @@ Replays and further unremembered keys do not increment again.
 `pid_descendant_gaps_admitted` is the fresh mid-run admissions inside
 `pid_descendant_gaps`: members the capture admitted (and scanned) whose
 pre-admission life is still unobserved. Never above the total; the
-remainder (exits, prune and finish sweeps, sentinels, removal-boundary
-gaps, and the lifecycle floor) was never observed — members sighted in
+remainder (exits, prune and finish sweeps, sentinels and
+removal-boundary gaps) was never observed — members sighted in
 a walk but never scanned land in the remainder too. The text row splits
 the count (`<total> short-lived process gaps (<admitted> seen after
 start, <rest> never seen)`); the total still gates the

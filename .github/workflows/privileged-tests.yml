@@ -1838,8 +1838,8 @@ jobs:
           if problems:
               raise SystemExit("\n".join(problems))
           PY
-      # Ignored integration cells that need root, the identity pair also a
-      # btrfs TMPDIR. Each selector must run exactly one test, so a
+      # Ignored integration cells that need root, the identity pair also
+      # its fixtures on btrfs. Each selector must run exactly one test, so a
       # renamed cell fails here.
       - name: Run the ignored integration cells as root
         shell: bash
@@ -1866,9 +1866,9 @@ jobs:
             exe=$(jq -r --arg t "$target" 'select(.reason == "compiler-artifact" and .target.name == $t and (.target.kind | any(. == "test"))) | .executable' "$RUNNER_TEMP/$target.jsonl" | grep -v '^null$' | tail -1)
             test -x "$exe"
             log="$RUNNER_TEMP/$name.log"
-            tmp=$TMPDIR
-            if [ "$target" = inventory_identity ]; then tmp=$mnt; fi
-            sudo -n env TMPDIR="$tmp" "$exe" "$name" --exact --ignored --test-threads=1 --nocapture 2>&1 | tee "$log" || failed=1
+            fixtures=()
+            if [ "$target" = inventory_identity ]; then fixtures=(P11SCOPE_IDENTITY_FIXTURE_DIR="$mnt"); fi
+            sudo -n env TMPDIR="$TMPDIR" "${fixtures[@]}" "$exe" "$name" --exact --ignored --test-threads=1 --nocapture 2>&1 | tee "$log" || failed=1
             grep -q '^test result: ok\. 1 passed' "$log" || failed=1
           done
           test "$failed" -eq 0

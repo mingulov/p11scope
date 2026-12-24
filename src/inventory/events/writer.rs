@@ -56,8 +56,8 @@ impl EventWriter {
             return Err("event rotation threshold must be greater than zero".into());
         }
         let max_files = max_files.max(1);
-        let rotation_seq = next_rotation_seq(path);
         let (file, directory) = open_event_live_file(path)?;
+        let rotation_seq = next_rotation_seq(&directory, path);
         Ok(Self {
             path: path.to_path_buf(),
             sink: EventSink::File(file),

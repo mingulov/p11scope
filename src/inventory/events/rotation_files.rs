@@ -24,15 +24,17 @@ pub(super) fn rotated_path(live: &Path, seq: u64) -> PathBuf {
 }
 
 /// Continue the rotation sequence past any prior run's files so two
-/// runs sharing one directory never collide on a rotated name.
-pub(super) fn next_rotation_seq(live: &Path) -> u64 {
-    let parent = live.parent().unwrap_or_else(|| Path::new("."));
+/// runs sharing one directory never collide on a rotated name. It reads the
+/// directory the live file was opened in: a bare relative name has no parent
+/// path to read, and a path may name another directory by now.
+pub(super) fn next_rotation_seq(directory: &File, live: &Path) -> u64 {
+    let held = format!("/proc/self/fd/{}", directory.as_raw_fd());
     let prefix = live
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
     let mut max: Option<u64> = None;
-    let Ok(entries) = std::fs::read_dir(parent) else {
+    let Ok(entries) = std::fs::read_dir(held) else {
         return 1;
     };
     for entry in entries.flatten() {

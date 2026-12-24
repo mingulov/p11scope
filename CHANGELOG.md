@@ -6,6 +6,15 @@ All notable changes to p11scope are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/). Report schema identifiers are
 versioned separately and are opaque, exact dispatch keys.
 
+## [Unreleased]
+
+### Fixed
+
+- `inventory --event-log` with a bare file name such as `events.jsonl`, in a
+  directory where an earlier run had left rotated files, lost the event log
+  at the first rotation: the run numbered its rotations from 1 again, found
+  the name taken and wrote no more events. It now continues the numbers.
+
 ## [0.8.2] - 2026-12-25
 
 ### Added

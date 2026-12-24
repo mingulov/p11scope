@@ -197,6 +197,43 @@ fn event_log_eviction_refuses_a_symlink_victim() {
     remove_retained_file(&directory, &dir.path().join("events.jsonl.9"), (0, 0)).unwrap();
 }
 
+/// A bare relative name has no parent path, and a second run with it must
+/// still number its rotations after the first run's. The run happens in a
+/// child process, which has a working directory of its own.
+#[test]
+fn event_log_bare_name_continues_the_sequence_of_an_earlier_run() {
+    const CHILD: &str = "P11SCOPE_TEST_BARE_EVENT_LOG";
+    if std::env::var_os(CHILD).is_some() {
+        let mut writer = EventWriter::create(Path::new("events.jsonl"), 1, 5).unwrap();
+        writer.append("first", serde_json::json!({}), 1).unwrap();
+        writer.append("second", serde_json::json!({}), 2).unwrap();
+        return;
+    }
+    let dir = private_tempdir();
+    let earlier = dir.path().join("events.jsonl.1");
+    std::fs::write(&earlier, b"an earlier run").unwrap();
+    let name = format!(
+        "{}::event_log_bare_name_continues_the_sequence_of_an_earlier_run",
+        module_path!().split_once("::").unwrap().1
+    );
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &name, "--nocapture"])
+        .env(CHILD, "1")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{said}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(said.contains("1 passed"), "the child ran the test: {said}");
+    assert_eq!(std::fs::read(&earlier).unwrap(), b"an earlier run");
+    let rotated = std::fs::read_to_string(dir.path().join("events.jsonl.2")).unwrap();
+    assert!(rotated.contains("\"kind\":\"first\""), "{rotated}");
+}
+
 /// The stream stays in the directory it was opened in: a path that names
 /// another one by the next rotation touches nothing there.
 #[test]

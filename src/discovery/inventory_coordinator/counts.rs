@@ -387,14 +387,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             }
             if count.count > staged {
                 self.stage_pending_count(key, caller, &modules, count, base_since, base);
-                if let Some(PairTarget::Pending {
-                    staged: was,
-                    staged_ns: was_ns,
-                    ..
-                }) = self.pairs.pair_targets.get_mut(&key)
-                {
-                    *was = count.count;
-                    *was_ns = count.anchor_ns;
+                if let Some(target) = self.pairs.pair_targets.get_mut(&key) {
+                    target.raise_staged(count);
                 }
             }
         }
@@ -561,14 +555,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             );
             if count.count > new_base {
                 self.stage_pending_count(key, caller, &modules, count, staged_ns, new_base);
-                if let Some(PairTarget::Pending {
-                    staged: was,
-                    staged_ns: was_ns,
-                    ..
-                }) = self.pairs.pair_targets.get_mut(&key)
-                {
-                    *was = count.count;
-                    *was_ns = count.anchor_ns;
+                if let Some(target) = self.pairs.pair_targets.get_mut(&key) {
+                    target.raise_staged(count);
                 }
             }
         }

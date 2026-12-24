@@ -20,6 +20,7 @@ include!("promotion_driver_tests/part_009.rs");
 include!("promotion_driver_tests/part_010.rs");
 include!("promotion_driver_tests/part_011.rs");
 include!("promotion_driver_tests/part_012.rs");
+include!("promotion_driver_tests/part_013.rs");
 
 // `#[path]` cannot escape an inline module's virtual directory,
 // so the Driver home file joins through `include!` under the

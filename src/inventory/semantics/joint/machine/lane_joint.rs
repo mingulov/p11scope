@@ -517,6 +517,10 @@ impl AttestedSemanticLane {
         acquisition: Option<&mut dyn ImageAcquisition>,
     ) -> Result<JointCommitProgress, SemanticRefusal> {
         #[cfg(test)]
+        if self.script.commit_poll_needs_begin && self.script.joint_commit_begin_calls == 0 {
+            return Ok(JointCommitProgress::Pending);
+        }
+        #[cfg(test)]
         if let Some(scripted) = self
             .script
             .scripted_commit_poll_queue

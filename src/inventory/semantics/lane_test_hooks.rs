@@ -353,6 +353,12 @@ impl AttestedSemanticLane {
         self.script.scripted_commit_poll = outcome;
     }
 
+    /// Answer commit polls like a live machine: Pending until a begin.
+    #[cfg(test)]
+    pub(crate) fn commit_poll_needs_begin_for_test(&mut self) {
+        self.script.commit_poll_needs_begin = true;
+    }
+
     /// Script a Joint-commit poll sequence: each poll pops its head
     /// without a live machine, ahead of the sticky scripted outcome.
     #[cfg(test)]

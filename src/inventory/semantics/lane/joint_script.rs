@@ -57,6 +57,9 @@ owned_state! {
         /// Tests-only posed re-arm refusal: the stop gap's refusal
         /// naming runs without a live machine.
         scripted_rearm_refusal: Option<Option<RunningRearmRefusal>>,
+        /// Tests-only: a commit poll before any begin answers Pending,
+        /// as a live machine does, whatever outcome is scripted.
+        commit_poll_needs_begin: bool,
         /// Tests-only count of `begin_joint_commit` calls.
         joint_commit_begin_calls: usize,
         /// Tests-only count of `service_joint` calls.

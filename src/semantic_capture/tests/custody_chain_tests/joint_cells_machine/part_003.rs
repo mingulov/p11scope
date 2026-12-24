@@ -107,6 +107,14 @@ fn joint_machine_followup_collects_row_landed_after_idle_poll() {
     assert_eq!(phase_of(&scene), "Collecting");
     // A's END lands after the last idle poll, then the cell begins q2.
     push_bare_call(&mut scene, pid, "C_SignFinal", 10);
+    // A commit nobody began never publishes, however often it is polled:
+    // the driver must begin one on every lane it seats.
+    for _ in 0..50 {
+        assert!(matches!(
+            scene.poll_commit(1024).unwrap(),
+            JointCommitProgress::Pending
+        ));
+    }
     scene.machine.begin_commit(false).unwrap();
     let mut published = None;
     for _ in 0..600 {

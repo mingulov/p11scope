@@ -85,7 +85,7 @@ impl ClassicDriver<'_> {
             return;
         }
         self.installed_promotion = None;
-        let Some(lane) = self.semantic.take() else {
+        let Some(lane) = self.unseat_lane() else {
             let update = PromotionStatusUpdate::new(
                 installed.capture,
                 installed.request,

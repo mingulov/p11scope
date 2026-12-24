@@ -5,6 +5,19 @@
 use super::*;
 
 impl ClassicDriver<'_> {
+    /// Take the seated lane out while the run goes on. What the driver
+    /// keeps about its commits goes with it: a begun commit left behind
+    /// would let the next lane wait for one it never began, and no pass
+    /// would publish again.
+    pub(in crate::inventory) fn unseat_lane(
+        &mut self,
+    ) -> Option<crate::inventory_semantics::AttestedSemanticLane> {
+        self.joint_commit_pending = false;
+        self.joint_commit_retries = 0;
+        self.joint_tick_refusal = None;
+        self.semantic.take()
+    }
+
     /// Convert a semantic-lane Joint commit refusal into a held lane
     /// plus a published pass: hold the lane for exit (its stop counts
     /// disclose once), serve its post-commit summary past the handoff
@@ -77,11 +90,11 @@ impl ClassicDriver<'_> {
             return self
                 .poll_joint_commit_path(engine_changed, reborrow_acquisition(&mut acquisition));
         }
+        let lane = self.unseat_lane().expect("a joint lane is seated");
         let mut warn = WarnSink {
             display: &mut self.display,
         };
         Self::disclose_joint_audit_refusal(&mut warn, audit_code, audit_phase, audit_detail);
-        let lane = self.semantic.take().expect("a joint lane is seated");
         let rearms = lane.joint_running_rearms();
         let latched_at = lane.joint_latched_phase();
         let refusal = lane.joint_rearm_refusal();
@@ -97,7 +110,6 @@ impl ClassicDriver<'_> {
         if let Some(summary) = self.seated_summary.as_mut() {
             summary.status = crate::inventory_semantics::SemanticCaptureStatus::Partial;
         }
-        self.joint_commit_pending = false;
         // Name the earlier re-arms and the refused re-arm's cause
         // when the lane stops past them (the re-arm bound, or a
         // later refusal no re-arm admits).

@@ -126,7 +126,8 @@ pub(super) struct ClassicDriver<'a> {
     /// The first Joint tick-service refusal, kept instead of dropped:
     /// the machine owns its latch and retries, but the reason names
     /// the lane's stop if the lane later holds with no latched reason
-    /// of its own. Never cleared; later refusals keep the first.
+    /// of its own. Kept for the seated lane: later refusals keep the
+    /// first, and `unseat_lane` clears it.
     pub(super) joint_tick_refusal: Option<crate::inventory_semantics::SemanticRefusal>,
     /// Storage-retryable commit refusals on the final lane's
     /// retained step (§8.3 item 7): ProviderStorage retries up to

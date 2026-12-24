@@ -532,6 +532,16 @@ const LICENSE_RUST_INCLUDE_FILES: &[(&str, &str, &str)] = &[
         "src/discovery/engine_tests.rs",
         "include!(\"engine_tests/table_gap_backstop.rs\");",
     ),
+    (
+        "src/semantic_capture/tests/joint_birth_witness.rs",
+        "src/semantic_capture/tests.rs",
+        "include!(\"tests/joint_birth_witness.rs\");",
+    ),
+    (
+        "src/semantic_capture/tests/joint_birth_deadlines_and_latches.rs",
+        "src/semantic_capture/tests.rs",
+        "include!(\"tests/joint_birth_deadlines_and_latches.rs\");",
+    ),
 ];
 
 // Pre-relicense markers. Spelled via concat! so this very file (which the

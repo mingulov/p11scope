@@ -203,7 +203,8 @@ impl ClassicDriver<'_> {
         {
             self.drive_pending_install_calls += 1;
         }
-        if self.pending_install.is_none() {
+        // After the stop nothing starts; teardown reclaims the handoff.
+        if self.stop_requested || self.pending_install.is_none() {
             return;
         }
         if self.seat.is_taken() {
@@ -324,8 +325,9 @@ impl ClassicDriver<'_> {
         use crate::inventory_promotion::PromotionRefusal;
         use crate::inventory_promotion::lifecycle::validate_subset_shape;
         // A's promotion wind-down holds B: no preparation or
-        // admission until A retires (§8.6).
-        if !self.lifecycle.is_idle()
+        // admission until A retires (§8.6). None starts after the stop.
+        if self.stop_requested
+            || !self.lifecycle.is_idle()
             || self.pending_install.is_some()
             || self
                 .retiring

@@ -690,3 +690,48 @@
         JointEvent::Sigint2,
         sigint2_pub_body
     );
+
+    /// A handoff that arrives after the stop seats no lane, even if a tick
+    /// still comes; before the stop the same handoff is seated.
+    #[test]
+    fn no_held_install_is_seated_after_the_stop() {
+        for stopped in [false, true] {
+            let mut coordinator = coordinator();
+            let headless = headless_display();
+            let mut driver = driver_with_display(&mut coordinator, headless.display);
+            if stopped {
+                driver.on_stop_requested();
+            }
+            plant_held_install(&mut driver);
+            driver.on_tick();
+            assert_eq!(driver.seat.is_taken(), !stopped);
+            assert_eq!(driver.pending_install.is_some(), stopped);
+        }
+    }
+
+    /// A request still queued at the stop is not taken by a later tick;
+    /// before the stop the same tick takes it.
+    #[test]
+    fn no_queued_request_is_taken_after_the_stop() {
+        use crate::discovery::caller_registry::{CallerId, ModuleId};
+        for stopped in [false, true] {
+            let mut coordinator = coordinator();
+            let headless = headless_display();
+            let mut driver = driver_with_display(&mut coordinator, headless.display);
+            if stopped {
+                driver.on_stop_requested();
+            }
+            let display = driver.display.as_mut().expect("display");
+            assert!(display.promotion_enable(CaptureId::new(11)));
+            display
+                .queue_promotion_request_for_test(
+                    crate::inventory_promotion::lifecycle::scripted_promotion_view_for_test(),
+                    CallerId(3),
+                    ModuleId(5),
+                )
+                .expect("exact pair queues");
+            driver.on_tick();
+            let display = driver.display.as_mut().expect("display");
+            assert_eq!(display.take_promotion_request().is_some(), stopped);
+        }
+    }

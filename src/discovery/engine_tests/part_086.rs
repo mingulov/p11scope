@@ -324,10 +324,13 @@ fn pressure_services_unprotected_request_before_original_head() {
         work_after_first > work_before,
         "the refused rescan charged real work"
     );
-    assert_eq!(
-        work_after_first - work_before,
-        oracle_refusal_work_delta,
-        "the refusal opportunity charges exactly the bare cold-scan cost"
+    // The oracle measured another live process, whose maps can differ by a
+    // few lines; a second or a missing scan is far outside the margin.
+    let one_scan = |work: u64, oracle: u64| work.abs_diff(oracle) <= oracle / 20;
+    let refusal_work = work_after_first - work_before;
+    assert!(
+        one_scan(refusal_work, oracle_refusal_work_delta),
+        "the refusal opportunity charges one cold scan: {refusal_work}, bare scan {oracle_refusal_work_delta}"
     );
     // Second opportunity: the unprotected provider completes with a genuine
     // rescan, rearm and publication, and the unchanged head resumes into
@@ -421,10 +424,10 @@ fn pressure_services_unprotected_request_before_original_head() {
         work_after_second > work_after_first,
         "the successful service charged real work"
     );
-    assert_eq!(
-        work_after_second.saturating_sub(work_after_first),
-        oracle_work_delta,
-        "the success opportunity charges exactly the bare-transaction cost"
+    let success_work = work_after_second.saturating_sub(work_after_first);
+    assert!(
+        one_scan(success_work, oracle_work_delta),
+        "the success opportunity charges one bare transaction: {success_work}, bare transaction {oracle_work_delta}"
     );
     // Third opportunity: the suffix renews every unrelated request in
     // order with original ages kept. Renewals dispatch no scan and charge

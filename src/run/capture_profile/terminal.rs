@@ -38,6 +38,9 @@ pub(super) fn run_terminal(
     poll_terminal_cancellation();
     context.3.begin_tick(crate::sink::SINK_TICK_BUDGET);
     let maps_start = crate::clock::now();
+    // Test scaffolding for the K0 live cells: they set the switch to read the
+    // window's counts from stderr. Never in the report.
+    let k0_debug = crate::env_switches::var_os("P11SCOPE_K0_DEBUG").is_some();
     let acquired = context
         .6
         .terminal(context.1, context.0.plan(), context.0.pinned(), profile);
@@ -49,7 +52,7 @@ pub(super) fn run_terminal(
         // the terminal read never landed. The report still seals from
         // the last good snapshot below (when one exists).
         if let Some(close) = &k0
-            && crate::env_switches::var_os("P11SCOPE_K0_DEBUG").is_some()
+            && k0_debug
         {
             let failed_facts = context.0.capture_facts();
             let failed_losses =
@@ -77,11 +80,8 @@ pub(super) fn run_terminal(
             .expect("a K0 window implies a staged selection");
         let after_facts = context.0.capture_facts();
         let after_losses = metrics::selected_detail_driver::k0_comparable_losses(&after_facts);
-        // Non-wire K0 debug line (T-2): the live cells set
-        // `P11SCOPE_K0_DEBUG` to check comparable/exit-only counts.
-        // Never in the JSON report; operators never see it unless
-        // they opt in.
-        if crate::env_switches::var_os("P11SCOPE_K0_DEBUG").is_some() {
+        // Comparable and exit-only counts.
+        if k0_debug {
             // Bounded transport, like every capture diagnostic: a
             // blocking stderr write would park the capture thread.
             emit_capture_diagnostic(&format_k0_debug_line(
@@ -98,7 +98,7 @@ pub(super) fn run_terminal(
             after_losses,
             ledger,
         );
-        if crate::env_switches::var_os("P11SCOPE_K0_DEBUG").is_some() {
+        if k0_debug {
             emit_capture_diagnostic(&ledger.k0_window_line());
         }
         // A resolved selection whose detail voided at close says

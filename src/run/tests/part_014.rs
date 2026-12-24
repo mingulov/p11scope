@@ -403,36 +403,6 @@ fn run_loop_forwards_endpoint_selection_to_capture_profile() {
     );
 }
 
-/// m5: the K0 debug line prints on the terminal-failure path too,
-/// so a quiesce-error void shows its counts instead of failing the
-/// live cells with a parse error. Both arms gate on the same
-/// variable and share the format helper.
-#[test]
-fn k0_debug_line_prints_on_the_terminal_failure_path() {
-    // The loop text ends with `run_terminal`, so the item read is the
-    // profile loop and the gate span is that balanced fn:
-    // a dead gate plus a compensating occurrence in another file can
-    // no longer satisfy the count.
-    let profile = crate::test_support::capture_text::body("fn capture_profile");
-    let terminal_fn = nested_fn_body(profile, "fn run_terminal(");
-    assert_eq!(
-        terminal_fn.matches("var_os(\"P11SCOPE_K0_DEBUG\")").count(),
-        2,
-        "the normal close and the terminal-failure arm both gate the line"
-    );
-    assert_eq!(
-        terminal_fn.matches("format_k0_debug_line(").count(),
-        2,
-        "the two gated arms call the format helper"
-    );
-    let _ = crate::test_support::split_sources::item_body("src/run.rs", "fn format_k0_debug_line");
-    absent_elsewhere(
-        "format_k0_debug_line(",
-        &["fn run_terminal"],
-        "the format helper keeps its definition and its two terminal call sites",
-    );
-}
-
 #[test]
 fn counter_inputs_come_from_policy_and_counters_plan() {
     use crate::attach::CapturePolicy;

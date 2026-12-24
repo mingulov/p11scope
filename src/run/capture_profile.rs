@@ -546,11 +546,10 @@ pub(super) fn capture_profile(
         Err(error) => {
             poll_terminal_cancellation();
             let mut settle_context = (&mut *engine, &mut *session, &mut owned);
-            return Err(finish_quiesce_error(
+            return Err(finish_unquiesced_loop(
                 error,
                 loop_result,
                 &mut settle_context,
-                |context| context.0.note_capture_loop_failure(),
                 |context, end| {
                     settle_after_quiesce_error(
                         context.0,
@@ -636,10 +635,9 @@ pub(super) fn capture_profile(
     let (quiesced, stop_quiescence) = quiesce_outcome;
     let k0_terminal_active = k0_window.is_some();
     let mut finish_context = (&mut *engine, &mut *session, &mut owned);
-    let outcome = finish_capture_with(
+    let outcome = finish_loop(
         &mut finish_context,
         loop_result,
-        |context| context.0.note_capture_loop_failure(),
         |context, result| {
             poll_terminal_cancellation();
             finish_capture_loop(
@@ -762,9 +760,11 @@ pub(super) fn capture_profile(
                         metrics::selected_detail_driver::K0Close {
                             window,
                             facts,
-                            clean: quiesced.is_some()
-                                && !consumers.stop_quiescence.post_q_discovery
-                                && end != CaptureEnd::Error,
+                            clean: k0_close_is_clean(
+                                quiesced.is_some(),
+                                consumers.stop_quiescence.post_q_discovery,
+                                end,
+                            ),
                             tail_records: k0_tail_records.take(),
                             tail_malformed: k0_tail_malformed.take(),
                         }

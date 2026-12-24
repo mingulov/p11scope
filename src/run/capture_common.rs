@@ -287,6 +287,58 @@ pub(super) fn stage_ring_and_wait(
     Ok(())
 }
 
+/// The end of a capture whose stop was quiesced: a loop that failed before its
+/// stop is a named gap in the report, then the settlement, the last drain with
+/// its publication and the detach run as [`finish_capture_with`] orders them.
+#[allow(clippy::type_complexity)]
+pub(super) fn finish_loop<S, O, T>(
+    context: &mut (&mut Engine, &mut S, &mut O),
+    loop_result: Result<CaptureEnd, ObserverFatal>,
+    finish: impl FnOnce(
+        &mut (&mut Engine, &mut S, &mut O),
+        Result<CaptureEnd, ObserverFatal>,
+    ) -> Result<CaptureEnd>,
+    detach: impl FnOnce(&mut (&mut Engine, &mut S, &mut O)) -> Result<()>,
+    terminal: impl FnOnce(&mut (&mut Engine, &mut S, &mut O), CaptureEnd, bool) -> Result<T>,
+) -> Result<T> {
+    finish_capture_with(
+        context,
+        loop_result,
+        |context| context.0.note_capture_loop_failure(),
+        finish,
+        detach,
+        terminal,
+    )
+}
+
+/// The end of a capture whose stop could not be quiesced. A loop that had
+/// already failed is a named gap here too; see [`finish_quiesce_error`].
+#[allow(clippy::type_complexity)]
+pub(super) fn finish_unquiesced_loop<S, O>(
+    error: anyhow::Error,
+    loop_result: Result<CaptureEnd, ObserverFatal>,
+    context: &mut (&mut Engine, &mut S, &mut O),
+    settle: impl FnOnce(&mut (&mut Engine, &mut S, &mut O), CaptureEnd) -> Result<()>,
+    publish: impl FnOnce(&mut (&mut Engine, &mut S, &mut O)) -> Result<()>,
+    detach: impl FnOnce(&mut (&mut Engine, &mut S, &mut O)) -> Result<()>,
+) -> anyhow::Error {
+    finish_quiesce_error(
+        error,
+        loop_result,
+        context,
+        |context| context.0.note_capture_loop_failure(),
+        settle,
+        publish,
+        detach,
+    )
+}
+
+/// A K0 detail window closes clean only on a complete record: the quiescence
+/// proven, no discovery record past it, and no failed loop.
+pub(super) fn k0_close_is_clean(proven: bool, post_q_record: bool, end: CaptureEnd) -> bool {
+    proven && !post_q_record && end != CaptureEnd::Error
+}
+
 /// Where the tail records and the malformed count of a terminal drain go while
 /// a K0 detail window is open.
 pub(super) type K0Tail<'a> = (

@@ -505,11 +505,10 @@ pub(super) fn capture_trace(
                 Err(error) => {
                     poll_terminal_cancellation();
                     let mut settle_context = (&mut *engine, &mut *session, &mut owned);
-                    return Err(finish_quiesce_error(
+                    return Err(finish_unquiesced_loop(
                         error,
                         loop_result,
                         &mut settle_context,
-                        |context| context.0.note_capture_loop_failure(),
                         |context, end| {
                             settle_after_quiesce_error(
                                 context.0,
@@ -537,10 +536,9 @@ pub(super) fn capture_trace(
             };
             let (quiesced, stop_quiescence) = quiesce_outcome;
             let mut finish_context = (&mut *engine, &mut *session, &mut owned);
-            let trace_outcome = finish_capture_with(
+            let trace_outcome = finish_loop(
                 &mut finish_context,
                 loop_result,
-                |context| context.0.note_capture_loop_failure(),
                 |context, result| {
                     poll_terminal_cancellation();
                     finish_capture_loop(

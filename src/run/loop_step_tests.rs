@@ -3,7 +3,8 @@
 //! The steps both capture loops run, driven over a scripted session.
 
 use super::capture_common::{
-    arm_around_ready, drain_terminal_discovery, terminal_discovery_outcome,
+    arm_around_ready, drain_terminal_discovery, finish_loop, finish_unquiesced_loop,
+    k0_close_is_clean, terminal_discovery_outcome,
 };
 use super::*;
 use crate::discovery::engine::session_fixture::ScriptedSession;
@@ -267,4 +268,54 @@ fn a_fatal_last_drain_is_named_in_the_report_and_handed_back() {
             .any(|skip| skip.reason.contains("drain probe")),
         "the report names the fatal"
     );
+}
+
+fn failed_loop() -> Result<CaptureEnd, ObserverFatal> {
+    Err(ObserverFatal::for_test("loop probe".to_string()))
+}
+
+/// A loop that failed before its stop never reads as a clean capture window:
+/// the report names it, whether or not the stop could then be quiesced.
+#[test]
+fn a_failed_loop_is_a_named_gap_in_the_report_however_the_capture_ends() {
+    let mut engine = Engine::empty_for_test();
+    let mut published = false;
+    let result: Result<()> = finish_loop(
+        &mut (&mut engine, &mut (), &mut ()),
+        failed_loop(),
+        |_, result| Ok(result.unwrap_or(CaptureEnd::Error)),
+        |_| Ok(()),
+        |_, _, _| {
+            published = true;
+            Ok(())
+        },
+    );
+    assert!(result.is_err() && published, "the report is still written");
+    assert_eq!(discovery_gaps(&engine, "capture loop"), 1);
+
+    let mut engine = Engine::empty_for_test();
+    let mut published = false;
+    let error = finish_unquiesced_loop(
+        anyhow::anyhow!("quiescence probe"),
+        failed_loop(),
+        &mut (&mut engine, &mut (), &mut ()),
+        |_, _| Ok(()),
+        |_| {
+            published = true;
+            Ok(())
+        },
+        |_| Ok(()),
+    );
+    assert!(published, "the report is still written: {error:#}");
+    assert_eq!(discovery_gaps(&engine, "capture loop"), 1);
+}
+
+/// A K0 detail window claims a clean record only when nothing can be missing
+/// from it.
+#[test]
+fn a_k0_window_closes_clean_only_on_a_proven_stop_and_a_healthy_loop() {
+    assert!(k0_close_is_clean(true, false, CaptureEnd::Signal));
+    assert!(!k0_close_is_clean(false, false, CaptureEnd::Signal));
+    assert!(!k0_close_is_clean(true, true, CaptureEnd::Signal));
+    assert!(!k0_close_is_clean(true, false, CaptureEnd::Error));
 }

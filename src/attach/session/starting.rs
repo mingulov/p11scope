@@ -600,13 +600,14 @@ impl Session {
             count_only_armed,
             stats_slots,
         )?;
-        *session.book.links = activate_after_preparation_with(Ok(()), || {
+        let lifecycle = activate_after_preparation_with(Ok(()), || {
             attach_lifecycle_with(
                 &mut session.ebpf,
                 Self::attach_lifecycle_program,
                 |ebpf, _, link| detach_registered_link(ebpf, link),
             )
         })?;
+        session.book.adopt(lifecycle);
         // Preserve ordinary activation order: mandatory lifecycle first,
         // then image continuity, and endpoint attachment only afterwards.
         session.trace_coverage =

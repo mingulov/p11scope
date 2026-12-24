@@ -64,14 +64,14 @@ impl Session {
                 session
                     .setup
                     .chosen(crate::attach::BackendSelection::Multi, None);
-                *session.book.links =
-                    crate::attach::activate_after_preparation_with(Ok(()), || {
-                        crate::attach::attach_lifecycle_with(
-                            &mut session.ebpf,
-                            Self::attach_lifecycle_program,
-                            |ebpf, _, link| crate::attach::detach_registered_link(ebpf, link),
-                        )
-                    })?;
+                let lifecycle = crate::attach::activate_after_preparation_with(Ok(()), || {
+                    crate::attach::attach_lifecycle_with(
+                        &mut session.ebpf,
+                        Self::attach_lifecycle_program,
+                        |ebpf, _, link| crate::attach::detach_registered_link(ebpf, link),
+                    )
+                })?;
+                session.book.adopt(lifecycle);
                 session.instance = crate::attach::InstanceTracking::start(
                     &mut session.ebpf,
                     &session.image_coverage,
@@ -113,13 +113,14 @@ impl Session {
         )
         .map_err(map_counter_verifier_budget_refusal)?;
         // The keepalive is already in Session before the first real producer.
-        *session.book.links = crate::attach::activate_after_preparation_with(Ok(()), || {
+        let lifecycle = crate::attach::activate_after_preparation_with(Ok(()), || {
             crate::attach::attach_lifecycle_with(
                 &mut session.ebpf,
                 Self::attach_lifecycle_program,
                 |ebpf, _, link| crate::attach::detach_registered_link(ebpf, link),
             )
         })?;
+        session.book.adopt(lifecycle);
         session.instance = crate::attach::InstanceTracking::start(
             &mut session.ebpf,
             &session.image_coverage,

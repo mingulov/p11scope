@@ -2,11 +2,11 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Retain each actual producer before attempting the next acquisition.
 pub(super) fn attach_retained_with<T, E>(
-    owners: &mut Vec<T>,
+    mut retain: impl FnMut(T),
     mut attach: impl FnMut(&'static str) -> Result<T, E>,
 ) -> Result<(), E> {
     for program in ["sched_process_exec", "sched_process_exit", "task_newtask"] {
-        owners.push(attach(program)?);
+        retain(attach(program)?);
     }
     Ok(())
 }
@@ -30,15 +30,18 @@ mod tests {
             let closed = Arc::new(AtomicUsize::new(0));
             let mut retained = Vec::new();
             let mut attempted = 0;
-            let result = attach_retained_with(&mut retained, |_| {
-                let index = attempted;
-                attempted += 1;
-                if index == fail_at {
-                    Err(())
-                } else {
-                    Ok(NativeOwner(Arc::clone(&closed)))
-                }
-            });
+            let result = attach_retained_with(
+                |owner| retained.push(owner),
+                |_| {
+                    let index = attempted;
+                    attempted += 1;
+                    if index == fail_at {
+                        Err(())
+                    } else {
+                        Ok(NativeOwner(Arc::clone(&closed)))
+                    }
+                },
+            );
             assert!(result.is_err());
             assert_eq!(attempted, fail_at + 1);
             assert_eq!(retained.len(), fail_at);

@@ -256,8 +256,7 @@ impl Session {
             )?
         } else {
             let ebpf = &mut self.ebpf;
-            let links = &mut self.book.links;
-            let pairs = &mut self.book.pid_pairs;
+            let book = &mut self.book;
             // Named once: both scheduler entries below share this link
             // I/O; only the selected roots differ.
             let abi_for = |slot: &Slot| {
@@ -311,11 +310,11 @@ impl Session {
                     }
                     let result = match attempt.result {
                         Ok(id) => {
-                            links.push(RegisteredLink::UProbe {
+                            book.register(|registration| RegisteredLink::UProbe {
                                 program,
                                 slot: slot.index,
                                 id,
-                                registration: pairs.register(),
+                                registration,
                             });
                             Ok(())
                         }

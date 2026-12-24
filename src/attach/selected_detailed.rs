@@ -879,10 +879,13 @@ fn start_selected_attempt(
             .context("selected cleanup worker absent")?
             .live_admission()
             .map_err(anyhow::Error::msg)?;
-        lifecycle::attach_retained_with(&mut session.book.links, |program| {
-            super::Session::attach_lifecycle_program(&mut session.ebpf, program)
-                .with_context(|| format!("attaching required selected {program}"))
-        })?;
+        lifecycle::attach_retained_with(
+            |link| session.book.adopt([link]),
+            |program| {
+                super::Session::attach_lifecycle_program(&mut session.ebpf, program)
+                    .with_context(|| format!("attaching required selected {program}"))
+            },
+        )?;
         session.trace_coverage = super::detailed_identity::TraceCoverage::after_activation(
             parent,
             super::monotonic_ns(),

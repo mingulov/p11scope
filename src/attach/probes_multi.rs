@@ -85,15 +85,15 @@ impl Session {
             // NativeIo checked the complete grouping/registry envelope before
             // the floor advanced. Its retained extent charge is already in
             // CounterKeepalive and survives even a confirmed clean rollback.
-            reserve_counter_multi_link_capacity(&mut self.book.links, targets.len())
+            self.book
+                .reserve_counter_multi(targets.len())
                 .map_err(|_| anyhow!("private counter registry capacity refused"))?;
             let slots_by_cookie: BTreeMap<_, _> = groups
                 .iter()
                 .flat_map(|group| &group.members)
                 .map(|member| (member.cookie, member.slot.index))
                 .collect();
-            let links = &mut self.book.links;
-            let pairs = &mut self.book.pid_pairs;
+            let book = &mut self.book;
             let (_resource_free_bundles, outcome) = attach_target_groups_observed_with(
                 &groups,
                 |_| monotonic_ns(),
@@ -106,14 +106,9 @@ impl Session {
                     pid_continuity::NativeAttempt::run(
                         pid_continuity::comparable_monotonic_ns,
                         || {
-                            retain_counter_multi_leaf(
-                                links,
-                                pairs,
-                                program,
-                                slice,
-                                &slots_by_cookie,
-                                || attach_group(prog_fd, pid, path, &offsets, &cookies, is_return),
-                            )
+                            book.retain_counter_multi_leaf(program, slice, &slots_by_cookie, || {
+                                attach_group(prog_fd, pid, path, &offsets, &cookies, is_return)
+                            })
                         },
                     )
                 },
@@ -128,8 +123,7 @@ impl Session {
                 .flat_map(|group| &group.members)
                 .map(|member| (member.cookie, member.slot.index))
                 .collect();
-            let links = &mut self.book.links;
-            let pairs = &mut self.book.pid_pairs;
+            let book = &mut self.book;
             let (_resource_free_bundles, outcome) = attach_target_groups_observed_with(
                 &groups,
                 |_| monotonic_ns(),
@@ -144,14 +138,14 @@ impl Session {
                         || attach_group(prog_fd, pid, path, &offsets, &cookies, is_return),
                     );
                     let result = selected_detailed::multi::retain_success(attempt.result, |fd| {
-                        links.push(RegisteredLink::MultiUProbe {
+                        book.register(|registration| RegisteredLink::MultiUProbe {
                             program,
                             slots: slice
                                 .iter()
                                 .map(|(_, cookie)| slots_by_cookie[cookie])
                                 .collect(),
                             fds: vec![fd],
-                            registration: pairs.register(),
+                            registration,
                         });
                     });
                     pid_continuity::NativeAttempt {

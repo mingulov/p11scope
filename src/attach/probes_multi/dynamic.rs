@@ -264,7 +264,7 @@ impl Session {
             })?;
             IndividualLinkId::Perf(id)
         };
-        self.book.links.push(RegisteredLink::DynamicUProbe {
+        self.book.adopt([RegisteredLink::DynamicUProbe {
             program,
             context,
             object,
@@ -272,7 +272,7 @@ impl Session {
             cookie,
             abi: None,
             id,
-        });
+        }]);
         Ok(true)
     }
 
@@ -399,7 +399,7 @@ impl Session {
         let (entry_id, return_id) = outcome?;
         // Register entry first so selective and terminal drains stop new state
         // before removing the matching return consumer.
-        self.book.links.extend(
+        self.book.adopt(
             [(entry_program, entry_id), (return_program, return_id)].map(|(program, id)| {
                 RegisteredLink::DynamicUProbe {
                     program,

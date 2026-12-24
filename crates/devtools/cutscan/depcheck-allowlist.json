@@ -206,6 +206,12 @@
       "reason": "OUT_DIR eBPF artifact embedded at compile time"
     },
     {
+      "site": "src/bpf_maps/keys.rs:18",
+      "kind": "macro-def",
+      "detail": "homes",
+      "reason": "generates the table of BPF map homes; concat! only builds refusal texts (reviewed: no include/mod expansion)"
+    },
+    {
       "site": "src/lib.rs:21",
       "kind": "macro-def",
       "detail": "eprintln",

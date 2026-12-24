@@ -5,7 +5,9 @@
 
 use super::*;
 use crate::attach::Scope;
+use crate::discovery::caller_registry::{ImageAuthority, RegistryLimits};
 use crate::discovery::hooks::HookRegistry;
+use crate::discovery::inventory_workload::Harness;
 
 const CALLER: CallerId = CallerId(4);
 const MODULE: ModuleId = ModuleId(2);
@@ -115,4 +117,25 @@ fn no_unattributed_call_no_row() {
     coordinator.name_unattributed_calls();
     assert!(coordinator.skip_demand_at_finish().is_empty());
     assert_eq!(unattributed_rows(&mut coordinator), Vec::new());
+}
+
+/// A native commit admits its caller only under the owner bound to it.
+#[test]
+fn a_native_commit_admits_only_under_the_bound_owner() {
+    let mut harness = Harness::new(RegistryLimits::default_limits()).unwrap();
+    harness.source().spawn(7, 500);
+    let coordinator = harness.coordinator_mut();
+    let caller = coordinator
+        .adapter_mut()
+        .admit(7, ImageAuthority::ScanPinned, 50)
+        .unwrap();
+    let owner = ProcessViewId(1);
+    assert_eq!(coordinator.admit_native_caller(caller, owner), None);
+    coordinator.native_owners.bind(caller, owner);
+    assert_eq!(
+        coordinator.admit_native_caller(caller, ProcessViewId(2)),
+        None
+    );
+    let admitted = coordinator.admit_native_caller(caller, owner).unwrap();
+    assert_eq!((admitted.caller(), admitted.pid()), (caller, 7));
 }

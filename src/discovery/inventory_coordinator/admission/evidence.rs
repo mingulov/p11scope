@@ -63,9 +63,18 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
     }
 
-    /// The tracked caller behind a native owner's committed scan: the
-    /// owner was bound to the caller's own pin, so its record names the pid.
-    pub(in super::super) fn admit_native_caller(&self, caller: CallerId) -> Option<Admitted> {
+    /// The tracked caller behind a native owner's committed scan. The
+    /// proof is the binding: `owner` was bound to the caller's own pin,
+    /// so the caller's record names the pid. `None` when `owner` is not
+    /// the owner bound to the caller, or the caller has no record.
+    pub(in super::super) fn admit_native_caller(
+        &self,
+        caller: CallerId,
+        owner: ProcessViewId,
+    ) -> Option<Admitted> {
+        if self.native_owners.owner_of(caller) != Some(owner) {
+            return None;
+        }
         self.adapter.record(caller).map(|record| Admitted {
             caller,
             pid: record.pid,

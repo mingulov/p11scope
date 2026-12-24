@@ -405,4 +405,4 @@ mod bind_collection_strict_tests;
 /// [`AdmissionScope::Named`](crate::plan::AdmissionScope), so its JSON
 /// `admission.scope` must read "named" — never the hardcoded "shared".
 #[cfg(test)]
-mod wrongdata_b196_scope_tests;
+pub(crate) mod wrongdata_b196_scope_tests;

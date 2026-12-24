@@ -872,3 +872,34 @@ fn unseated_scan_seal_silent_mints_disclose_empty_discovery() {
         gaps[0].1
     );
 }
+
+/// The watch of a run is timed from its first scan: the settle gets the age
+/// of that scan at the first look, and a later scan does not change it.
+#[test]
+fn the_first_scan_of_a_run_times_the_watch() {
+    use super::promotion_driver_tests::{driver_with_display, headless_display};
+    let mut coordinator = coordinator();
+    let began = crate::attach::monotonic_ns().expect("a monotonic clock") - 3_000_000_000;
+    for started in [began, began + 2_000_000_000] {
+        let mut catalog = crate::inspect_system::wrongdata_b196_scope_tests::empty_catalog();
+        catalog.collection_start_ns = Some(started);
+        coordinator.apply_catalog(
+            catalog,
+            &mut UnavailableImageGuard,
+            &mut crate::discovery::native_binding::ScanOnlyIdentity,
+            u64::MAX,
+            started,
+        );
+    }
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    driver.scan_seal_pending = true;
+    driver.scan_seal_settle = ScanSealSettle::for_run();
+    driver.settle_scan_seal();
+    // 7 x (3 s of scan + 1 s of pause).
+    let watch = driver.scan_seal_settle.watch;
+    assert!(
+        (Duration::from_secs(28)..Duration::from_secs(35)).contains(&watch),
+        "{watch:?}"
+    );
+}

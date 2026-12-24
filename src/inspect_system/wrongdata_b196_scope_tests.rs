@@ -4,7 +4,7 @@
 
 use super::*;
 
-fn empty_catalog() -> Catalog {
+pub(crate) fn empty_catalog() -> Catalog {
     Catalog {
         collection_start_ns: None,
         arrivals_seen: None,

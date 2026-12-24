@@ -258,6 +258,12 @@
       "kind": "include",
       "detail": "tests/joint_birth_deadlines_and_latches.rs",
       "reason": "test file cut by subject; included so the test paths stay"
+    },
+    {
+      "site": "src/attach/image_query/scan_tests.rs",
+      "kind": "include",
+      "detail": "maps_and_control_tests.rs",
+      "reason": "test file cut by subject; included so the test paths stay"
     }
   ]
 }

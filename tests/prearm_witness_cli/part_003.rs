@@ -218,6 +218,11 @@ fn learned_second_round_oracle_requires_every_second_round_call() {
 /// missed — it counts opens before *staging*, not calls before
 /// *attachment* — which is why the stopped-observer round, not the
 /// tally, carries the isolation.
+///
+/// A second provider goes through the same rounds. It exports only its getters
+/// and hands out static tables, and its program lives for a few milliseconds,
+/// far too short for a scan of its memory. Every call of round 2 must be
+/// counted, those through the tables too.
 #[test]
 #[ignore = "privileged: learned provider second round catches one-shot tools (root, BPF, SoftHSM, pkcs11-tool)"]
 fn privileged_profile_system_learned_provider_second_round_catches_oneshots() {
@@ -257,6 +262,17 @@ fn privileged_profile_system_learned_provider_second_round_catches_oneshots() {
     };
     // The copy really loads (outside the capture: teaches nothing).
     run_tool("pre-capture dlopen check");
+    let (tables, worker) = build_table_provider(dir.path());
+    let run_worker = |what: &str| {
+        let status = Command::new(&worker)
+            .arg(&tables)
+            .arg("1")
+            .stdout(Stdio::null())
+            .status()
+            .expect("spawn the table worker");
+        assert!(status.success(), "{what}: the table worker must succeed");
+    };
+    run_worker("pre-capture table check");
 
     // This cell's waits are load-tolerant by construction: a loaded
     // host's system scan alone can exceed the shared 60 s harness
@@ -353,6 +369,7 @@ fn privileged_profile_system_learned_provider_second_round_catches_oneshots() {
         "stop capture for round 1"
     );
     // Round 1: the first-ever run against this file in the capture.
+    run_worker("round 1");
     run_tool("round 1");
     // SAFETY: signalling our own capture child.
     assert_eq!(
@@ -380,6 +397,7 @@ fn privileged_profile_system_learned_provider_second_round_catches_oneshots() {
     std::thread::sleep(Duration::from_secs(10));
     // Round 2: twenty one-shot runs, no retry masking the rate.
     for index in 0..20 {
+        run_worker(&format!("round 2 table run {index}"));
         run_tool(&format!("round 2 run {index}"));
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -433,6 +451,42 @@ fn privileged_profile_system_learned_provider_second_round_catches_oneshots() {
         has_first_use_gap_record(&profile),
         "first run must be a named gap"
     );
+
+    // Each table worker calls three functions of the 3.0 table once.
+    let table_record = module_record(&profile, &tables);
+    let table_calls = function_calls(&profile, record_sha256(table_record));
+    for name in ["C_Initialize", "C_GetSlotList", "C_LoginUser"] {
+        assert_eq!(
+            table_calls.get(name),
+            Some(&20),
+            "{name} through the table: {table_calls:?}"
+        );
+    }
+}
+
+/// The getter-only provider with static tables, and a program that calls
+/// through them once and ends.
+fn build_table_provider(dir: &Path) -> (PathBuf, PathBuf) {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/run-learned-tables");
+    let provider = dir.join("libtables-x7learn.so");
+    let worker = dir.join("table-worker");
+    let build = |output: &Path, source: &str, flags: &[&str]| {
+        let status = Command::new("cc")
+            .args(["-std=c11", "-O2", "-o"])
+            .arg(output)
+            .arg(fixtures.join(source))
+            .args(flags)
+            .status()
+            .expect("run cc");
+        assert!(status.success(), "{source} must build");
+    };
+    build(
+        &provider,
+        "provider.c",
+        &["-shared", "-fPIC", "-fvisibility=hidden"],
+    );
+    build(&worker, "worker.c", &["-ldl"]);
+    (provider, worker)
 }
 
 /// Private-mount-namespace file holder. Usage: `holder PATH`. Opens

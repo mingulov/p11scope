@@ -202,8 +202,12 @@ pub(crate) fn create_private_stream_in(
     directory: &std::fs::File,
     path: &Path,
 ) -> Result<PrivateStream, String> {
-    validate_trusted_directory(directory, path.parent().unwrap_or(path))
-        .map_err(|error| error.to_string())?;
+    // A bare name has an empty parent; the refusal must still name a directory.
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    validate_trusted_directory(directory, parent).map_err(|error| error.to_string())?;
     let directory = directory.try_clone().map_err(|error| {
         format!(
             "holding the directory of {} failed: {error}",

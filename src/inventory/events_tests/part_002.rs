@@ -259,6 +259,19 @@ fn event_log_rotation_does_not_rename_a_replaced_live_file() {
     );
 }
 
+/// The next live file of a bare name is refused with a directory to name.
+#[test]
+fn event_log_reopen_names_the_current_directory_for_a_bare_name() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = private_tempdir();
+    let held = dir.path().join("held");
+    std::fs::create_dir(&held).unwrap();
+    std::fs::set_permissions(&held, std::fs::Permissions::from_mode(0o770)).unwrap();
+    let directory = std::fs::File::open(&held).unwrap();
+    let error = reopen_event_live_file(&directory, Path::new("events.jsonl")).unwrap_err();
+    assert!(error.contains("ancestor . is untrusted"), "{error}");
+}
+
 /// The stream stays in the directory it was opened in: a path that names
 /// another one by the next rotation touches nothing there.
 #[test]

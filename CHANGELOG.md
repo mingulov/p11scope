@@ -6,7 +6,7 @@ All notable changes to p11scope are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/). Report schema identifiers are
 versioned separately and are opaque, exact dispatch keys.
 
-## [Unreleased]
+## [0.8.2] - 2026-12-25
 
 ### Added
 
@@ -30,6 +30,10 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Changed
 
+- The code is reorganised: far smaller files, and each part of the
+  capture keeps its state in one place that the compiler guards. The
+  shared library crates that 0.8.1 only carried along are now what the
+  observer uses.
 - The tested kernel matrix moves from Linux 7.4-rc3 to 7.4.
 - Totals are the sum over all providers. A proxy or a wrapper (p11-kit,
   `pkcs11-spy`) keeps all its calls in the total; a call that is passed on
@@ -236,6 +240,39 @@ versioned separately and are opaque, exact dispatch keys.
   `--select-endpoint`. It showed no calls at all.
 - Paths that are not UTF-8 are read, and process names that are not
   UTF-8 no longer hide a process.
+
+### Known limitations
+
+- Two containers of one image have two paths to one provider file. When
+  p11scope hooks both, calls can count twice, and key details are mostly
+  lost. When both run before a `--system` capture starts, the counts are
+  right. Also in 0.8.1. See [KI-56](docs/known-limitations.md#ki-56).
+- `inventory` call counts still include the calls a provider makes to its
+  own functions. `profile`, `trace` and `run` count them apart since this
+  release. See [KI-52](docs/known-limitations.md#ki-52).
+- `inventory` does not notice that a process started another hard link of
+  the program file it was already running.
+- `p11scope run` on a heavily overloaded machine still reaches a large,
+  fast-growing process tree too slowly; the report names the deferred
+  work. See [KI-50](docs/known-limitations.md#ki-50).
+- On a busy host, the calls of one very short-lived child process can be
+  counted for the provider without naming that process. See
+  [KI-51](docs/known-limitations.md#ki-51).
+- Rarely, a function table that sits across two memory mappings is missed
+  without a gap. See [KI-53](docs/known-limitations.md#ki-53).
+- A provider first loaded after per-key tracking starts gets no per-key
+  rows in that run ([KI-48](docs/known-limitations.md#ki-48)), and
+  Chromium client-certificate captures read PARTIAL although their counts
+  are exact ([KI-49](docs/known-limitations.md#ki-49)).
+- The [v0.7.2 limits](docs/known-limitations.md#known-limitations-in-072)
+  not marked fixed still apply.
+
+### Qualification of this release
+
+The tag identity, hosted CI runs on the tagged commit, toolchain
+versions, artifact hashes and the container digest are recorded here
+after the tag is published; the release notes carry the draft
+[verification record](docs/releases/v0.8.2.md#verification-record).
 
 ## [0.8.1] - 2026-12-18
 

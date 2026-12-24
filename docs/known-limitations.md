@@ -2,19 +2,17 @@
 <!-- SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> -->
 # Known limitations
 
-v0.8.1, a fix release over v0.8.0, fixes KI-21 and KI-23 and lists
-its known limits in the 0.8.1 section below. The 0.7.3 and older
-sections still apply wherever an entry is not marked fixed. v0.8.0
-listed no new limitation.
-
-Entries marked "not yet released" describe changes made after v0.8.1.
+v0.8.2, a fix release over v0.8.1, fixes KI-44, KI-54 and most of
+KI-52, and lists its own known limits in the 0.8.2 section below. The
+0.8.1 and older sections still apply wherever an entry is not marked
+fixed. v0.8.1 fixed KI-21 and KI-23; v0.8.0 listed no new limitation.
 
 v0.7.3, a fix release over v0.7.2, started per-key tracking on `--system` without `--module`; v0.7.2 added inferred families, creation-template metadata and the `departed_use` fold. Prior entries retain their context.
 
 New to p11scope? Start here:
 
 - [Quickstart](usage.md#quickstart) — a throwaway SoftHSM token and your first observed workload, in a few minutes.
-- [Current release limits](#known-limitations-in-081) — the limits in force for this release.
+- [Current release limits](#known-limitations-in-082) — the limits in force for this release.
 - [Troubleshooting](troubleshooting.md) — what a refusal or an empty capture means, and the fix.
 
 Live capture requires a Linux x86-64 host with usable `uprobe_multi` load and
@@ -34,18 +32,45 @@ scoped Singles stays correct, finite and disclosed in `observation.attach` and
 `evidence.attach_backend`; it does not establish Multi performance coverage.
 Readiness bounds are disclosed harness parameters, never a cold-start SLA.
 
-## Known limitations in 0.8.1
+## Known limitations in 0.8.2
 
-These limits are known in 0.8.1. The fixes in this release are listed
-under 0.8.1 in the [changelog](../CHANGELOG.md); the older sections
+These limits are known in 0.8.2. The fixes in this release are listed
+under 0.8.2 in the [changelog](../CHANGELOG.md); the older sections
 below still apply wherever an entry is not marked fixed.
 
-Not yet released: `inventory` tells one program image from another by the
+`inventory` tells one program image from another by the
 executable's device, inode and modification time, not by its path, so a
 process that execs another hard link of the same file is seen as the same
 program. Only native capture sees such an exec, and only for a process that
 is already listed as a caller: one made between a process's scan and the
 moment that scan pass is applied goes unseen.
+
+<a id="ki-56"></a>
+### KI-56: Calls of two containers of one image can count twice
+
+Two containers of one image have their own path to the provider library, but
+it is one file for the kernel. When p11scope hooks both paths, the kernel
+reports every call to both hooks. The first call of each thread then counts
+twice, and later calls can appear as calls the provider made to itself.
+Measured: 4 calls reported for 2 made, and 160 for 80 when each call came
+from its own thread. `inventory` with both files named by `--manifest` lists
+each program's calls at both files.
+
+`inventory --key-operations` then loses most key details of these programs:
+with two containers that signed for three minutes, fewer than 2 of 100
+operations were tied to a key. The report says that key tracking lost calls.
+
+This can happen when the containers load the library after p11scope has
+started, or when the files are named in advance (`--prearm-module`,
+`--manifest`). When both containers run before a `--system` capture starts,
+the counts are right, and all calls are shown under one of the two paths.
+
+Since: v0.8.1 behaves the same. Planned fix: a later release.
+
+## Known limitations in 0.8.1
+
+These limits were known in 0.8.1. They still apply wherever an entry
+is not marked fixed.
 
 <a id="ki-50"></a>
 ### KI-50: `run` on a heavily overloaded machine reaches a fast-growing process tree too slowly
@@ -57,8 +82,8 @@ machine with 8 CPU-burning processes. The deferred work is named in
 the report, so the miss is never silent.
 
 Since: earlier releases fail the same test; 0.8.1 makes `run` faster
-here, but not fast enough under this load. Fix: planned. Not measured
-again since v0.8.1.
+here, but not fast enough under this load. Not measured again for
+0.8.2. Fix: planned for a later release.
 
 <a id="ki-51"></a>
 ### KI-51: A very short-lived child process on a busy host can be left unattributed
@@ -71,9 +96,9 @@ the caller exited. This was seen intermittently in a stress test.
 Since: v0.8.0 behaves the same. Fix: planned.
 
 <a id="ki-52"></a>
-### KI-52: A provider's internal calls to its own functions are counted as application calls (fixed for call counts of `profile`, `trace` and `run`; not yet released)
+### KI-52: A provider's internal calls to its own functions are counted as application calls (fixed in 0.8.2 for call counts of `profile`, `trace` and `run`)
 
-Changed after v0.8.1, not yet released: a call that a provider makes to
+Changed in 0.8.2: a call that a provider makes to
 another of its own probed functions on the same thread counts once, at
 the function the application called, in `profile`, `trace`, `run` and
 key-operation rows. `--count-internal-calls` (`profile` and `run`) shows
@@ -100,16 +125,9 @@ is rare in practice.
 Since: v0.8.0 behaves the same. Fix: planned.
 
 <a id="ki-54"></a>
-### KI-54: A library loaded while p11scope closes its search for new code can stay partly unhooked
+### KI-54: A library loaded while p11scope closes its search for new code can stay partly unhooked (fixed in 0.8.2)
 
-Rarely, when a library loads while p11scope is closing its search for
-new code, some of that library's exported functions stay unhooked
-until the process loads another library or is rescanned. A process
-that loads no further library keeps them unhooked for the rest of the
-capture, and calls through them are not counted. This is usually
-reported as a partial pause, but not always.
-
-Changed after v0.8.1, not yet released: p11scope remembers every function it
+Fixed in 0.8.2: p11scope remembers every function it
 left unhooked this way, tries each again
 once the search is open, and forgets it only when its hook is attached. What is still
 unhooked when p11scope stops following the process, or when the capture ends, is
@@ -118,29 +136,14 @@ Terminal output names it `live export hook`; version-3 JSON keeps the generic
 `discovery subject` / `discovery unavailable` row. Neither gives a missed-call count.
 A retry that fails also reports its own cause.
 
-Since: v0.8.0.
+Before that, rarely, when a library loaded while p11scope was closing its
+search for new code, some of that library's exported functions stayed
+unhooked until the process loaded another library or was rescanned. A
+process that loaded no further library kept them unhooked for the rest of
+the capture, and calls through them were not counted. This was usually
+reported as a partial pause, but not always.
 
-<a id="ki-56"></a>
-### KI-56: Calls of two containers of one image can count twice
-
-Two containers of one image have their own path to the provider library, but
-it is one file for the kernel. When p11scope hooks both paths, the kernel
-reports every call to both hooks. The first call of each thread then counts
-twice, and later calls can appear as calls the provider made to itself.
-Measured: 4 calls reported for 2 made, and 160 for 80 when each call came
-from its own thread. `inventory` with both files named by `--manifest` lists
-each program's calls at both files.
-
-`inventory --key-operations` then loses most key details of these programs:
-with two containers that signed for three minutes, fewer than 2 of 100
-operations were tied to a key. The report says that key tracking lost calls.
-
-This can happen when the containers load the library after p11scope has
-started, or when the files are named in advance (`--prearm-module`,
-`--manifest`). When both containers run before a `--system` capture starts,
-the counts are right, and all calls are shown under one of the two paths.
-
-Since: v0.8.1 behaves the same. Planned fix: a later release.
+Since: v0.8.0. Fixed in: 0.8.2.
 
 ## Known limitations in 0.7.3
 
@@ -648,13 +651,13 @@ In a live `--cgroup` or `--system` capture, when the first scan of a newly seen 
 Since: 0.1.0 behaves the same. Fix: planned.
 
 <a id="ki-44"></a>
-### KI-44: A late process that reuses a freed slot is missing from the late-arrival count (fixed; not yet released)
+### KI-44: A late process that reuses a freed slot is missing from the late-arrival count (fixed in 0.8.2)
 
-Fixed after v0.8.1, not yet released: a reused slot counts as a new arrival.
+Fixed in 0.8.2: a reused slot counts as a new arrival.
 
 Before that, in a live `--cgroup` capture, a process that joins the cgroup after the capture starts is not counted in `pid_descendant_gaps_admitted` (rendered `seen after start`) when it reuses an internal slot freed by a process that exited. The run still reads PARTIAL in every case tested (64 of 64 live runs) because other gap causes are present, but the count of late arrivals in the report can be too low (often 0).
 
-Since: 0.2.0 behaves the same, up to and including v0.8.1.
+Since: 0.2.0 behaves the same, up to and including v0.8.1. Fixed in: 0.8.2.
 
 <a id="ki-45"></a>
 ### KI-45: `metrics --system` and `metrics --cgroup` read PARTIAL on a busy host

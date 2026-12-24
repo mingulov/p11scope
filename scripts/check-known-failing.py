@@ -20,8 +20,8 @@ a textual pattern.
 Known-issue authority is the typed `p11scope/known-issues/v1` block in the
 `## Known limitations in 0.7.2` section of docs/known-limitations.md; it
 also registers the KI entries of every later release section (`## Known
-limitations in 0.7.3`, `## Known limitations in 0.8.1`), so a new KI
-cannot ship unregistered. Any other `## Known limitations in X` section
+limitations in 0.7.3`, `## Known limitations in 0.8.1`, `## Known
+limitations in 0.8.2`), so a new KI cannot ship unregistered. Any other `## Known limitations in X` section
 fails closed until it is named in the checker. Until
 that section lands, only an empty list is valid; once
 docs/releases/v0.7.2.md exists the typed registry must exist, and rule 2
@@ -105,7 +105,7 @@ ISSUE_HEADING = "## Known limitations in 0.7.2"
 # the registry block above must register them too.
 ISSUE_NEXT_HEADING = "## Known limitations in 0.7.3"
 # Every later release section registers its KI entries in the same block.
-ISSUE_LATER_HEADINGS = (ISSUE_NEXT_HEADING, "## Known limitations in 0.8.1")
+ISSUE_LATER_HEADINGS = (ISSUE_NEXT_HEADING, "## Known limitations in 0.8.1", "## Known limitations in 0.8.2")
 # Release sections older than the registry: they carry no KI entries.
 ISSUE_PRE_REGISTRY_HEADINGS = ("## Known limitations in 0.7.0", "## Known limitations in 0.6.0")
 # Any other release section fails closed until it is named above.

@@ -26,8 +26,10 @@ pub(crate) struct CheckedEvents {
 }
 
 /// So many reads in a row may take nothing. Skips in every check would hold
-/// the reader for ever, and the ring would fill up.
+/// the reader for ever, and the ring would fill up. At least one must: a call
+/// that makes a key and waits behind the skip can end key tracking otherwise.
 const HELD_READS: u8 = 3;
+const _: () = assert!(HELD_READS > 0);
 
 /// Skipped hooks whose place in the ring the reader has not passed yet.
 #[derive(Debug, Clone, Copy)]

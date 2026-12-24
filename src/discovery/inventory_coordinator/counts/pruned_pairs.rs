@@ -429,8 +429,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 self.pruned_pairs.pair_prune_overflow =
                     self.pruned_pairs.pair_prune_overflow.saturating_add(1);
                 // What is named below is told too, if the pair comes back.
-                let told = self.pairs.read_after_refusal(&key).max(base);
-                self.remember_folded_pair(key, pid, owner_start, told, now_ns);
+                let (caller, read) = self.pairs.read_after_refusal(&key);
+                let told = read.max(base);
+                self.remember_folded_pair(key, caller, (pid, owner_start), told, now_ns);
                 forgotten.insert(key);
             }
         }

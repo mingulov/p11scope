@@ -45,6 +45,7 @@ fn fold_victim_sweep_probes_one_window_per_pass() {
                 object: i as u32,
             },
             FoldedPair {
+                caller: None,
                 pid,
                 owner_start: None,
                 folded_since: at + i as u64,
@@ -681,6 +682,7 @@ fn folded_preevict_reads_reuse_as_gone() {
     native.scene.coordinator.folded_pairs.pair_folded.insert(
         key,
         FoldedPair {
+            caller: None,
             pid: 7,
             folded_since: at,
             base: 5,

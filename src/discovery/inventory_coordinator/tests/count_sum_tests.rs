@@ -324,7 +324,9 @@ fn rows_and_gaps_add_up_to_the_kernels_count() {
 #[test]
 fn calls_of_a_refused_pair_without_room_are_told_once() {
     use Step::*;
-    let cases: [(&[Step], u64); 4] = [
+    let cases: [(&[Step], u64); 6] = [
+        (&[NoRoom, Row(3), Quiet, Count(9)], 9),
+        (&[NoRoom, Row(3), Count(10), Quiet, Count(12)], 12),
         (&[NoRoom, Row(3), Count(10), Quiet], 10),
         (&[NoRoom, Row(3), Count(10), Quiet, Mapped, Row(10)], 10),
         (

@@ -659,6 +659,7 @@ fn finishing_a_domain_drops_its_departed_tombstones() {
             object: 1,
         },
         FoldedPair {
+            caller: None,
             pid: 7,
             owner_start: None,
             folded_since: 100,

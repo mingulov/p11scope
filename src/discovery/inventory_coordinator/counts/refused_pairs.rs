@@ -89,10 +89,13 @@ impl PairCounts {
         }
     }
 
-    /// The last count read after the refusal, 0 when there is none.
-    pub(super) fn read_after_refusal(&self, key: &PairKey) -> u64 {
-        let later = self.refused_pairs.get(key).and_then(|pair| pair.later);
-        later.map_or(0, |later| later.count)
+    /// Whose the refused pair was, and the last count read since, or 0.
+    pub(super) fn read_after_refusal(&self, key: &PairKey) -> (Option<CallerId>, u64) {
+        let Some(pair) = self.refused_pairs.get(key) else {
+            return (None, 0);
+        };
+        let later = pair.later.map_or(0, |later| later.count);
+        (pair.caller(), later)
     }
 
     /// The pair gets a target again: its later calls go there.

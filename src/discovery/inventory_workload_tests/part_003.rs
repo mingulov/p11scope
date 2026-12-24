@@ -127,11 +127,13 @@ fn system_sweep_releases_its_pidfd_pins_on_drop() {
 /// The system-sweep release workload, run in the `system-sweep-release`
 /// worker.
 fn system_sweep_releases_its_pins() {
+    // The sleepers outlive the worker's own limit: a scan of a busy machine
+    // took 38 s, and sleepers of 30 s had ended before the check.
     let mut reapers = Vec::new();
     for _ in 0..2 {
         reapers.push(ChildReaper(
             std::process::Command::new("sleep")
-                .arg("30")
+                .arg("300")
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
@@ -220,7 +222,7 @@ fn owned_pidfd_census_classifier() {
     for _ in 0..2 {
         reapers.push(ChildReaper(
             std::process::Command::new("sleep")
-                .arg("30")
+                .arg("300")
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())

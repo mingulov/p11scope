@@ -102,7 +102,7 @@ fn inject_native_owner_growth_failure() {
     // so `open_inventory_owner` fails through the production path.
     let _reaper = ChildReaper(
         std::process::Command::new("sleep")
-            .arg("30")
+            .arg("300")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())

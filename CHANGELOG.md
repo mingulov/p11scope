@@ -11,9 +11,9 @@ versioned separately and are opaque, exact dispatch keys.
 ### Added
 
 - The inventory JSON gives two counts that explain the note about a
-  library reload that cannot be excluded: `hook_misses`, the mapping
-  hook runs the kernel skipped, and `continued_across_misses`, the
-  observations of a load kept across them. Both are in
+  library reload that cannot be excluded: `hook_misses`, the runs of the
+  mapping and program-change hooks the kernel skipped, and
+  `continued_across_misses`, the observations of a load kept across them. Both are in
   `observation.semantic_capture`.
 - A profile report whose unresolved rows partly counted nothing gives
   `module_unresolved_counted_slots`, the rows that did count. Names are
@@ -62,6 +62,10 @@ versioned separately and are opaque, exact dispatch keys.
   a name that differs. For a program on a user's own FUSE mount that even root
   cannot read, such as an AppImage, the text of its link is compared instead;
   the inventory and inspect do not show it.
+- When the kernel skipped p11scope's hook at a program change, which can
+  happen while many programs start at once, no later call was given to its
+  program for the rest of the recording. The calls around the skip are now
+  counted as lost, and the recording goes on after a new proof.
 - **A provider seen while it is still being loaded no longer adds calls
   that never happened.** Its function tables hold provisional numbers
   until the program loader has filled them in. In a program at a fixed

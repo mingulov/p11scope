@@ -834,8 +834,9 @@ and never proves an app identity. See the app identity rows of
   double counted with it). While the `native capture events loss
   unknown` gap is present, `events_lost` may undercount; the kernel
   counter is cumulative, so the next good read restores the exact
-  total. `hook_misses` counts mapping-hook runs the kernel skipped
-  because the same hook was already running on that CPU;
+  total. `hook_misses` counts the runs of the mapping and
+  program-change hooks the kernel skipped because the same hook was
+  already running on that CPU;
   `continued_across_misses` counts the observations of a load kept
   across such misses, whose reload cannot be excluded.
   `length_insert_failures`/`length_stash_mismatches` count

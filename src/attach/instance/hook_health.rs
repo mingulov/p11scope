@@ -286,7 +286,8 @@ pub(in crate::attach) fn audit_image_hooks_with(
         // instruction. So the stale record can only mislead a scan or a
         // receipt that reads the process between the two. The raise drops
         // what those proved, for every process; one made later in that gap
-        // is never used, because the ended program makes no more calls.
+        // is never used: the ended program makes no more calls, and those it
+        // made carry the older fault number, so they cannot join it.
         let mut grew = false;
         for (name, now) in &seen {
             grew |= check_hook_miss(*now, misses.get(name).copied().unwrap_or(0))?;

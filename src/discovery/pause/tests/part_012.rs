@@ -76,9 +76,9 @@ int main(void) {
 
     /// Judges the report of a [`LATE_PROVIDER`] run by the child's own list of
     /// calls. A user can expect that every call that began after its function
-    /// was hooked is shown, that no other call is, and that the calls before
-    /// it lie in a time the report names as not observed, so that shown and
-    /// missed calls together are all calls.
+    /// was hooked is shown, and that every other call, also one made while the
+    /// hook came, lies in a time the report names as not observed, so that
+    /// shown and missed calls together are all calls.
     fn assert_calls_after_the_hook_are_shown(cell: &str, document: &serde_json::Value) {
         let ledger = std::fs::read_to_string(wrapper_work_path(cell).join("ledger")).unwrap();
         let made: Vec<[u64; 3]> = ledger
@@ -102,16 +102,24 @@ int main(void) {
         };
         let (mut after, mut across, mut missed) = (0, 0, 0);
         for &[place, before, returned] in &made {
-            let point = points.iter().find(|point| point["file_offset"].as_u64() == Some(place));
-            let attached = point.map(|point| point["attached_ns"].as_u64().unwrap());
-            let began = point.and_then(|point| point["began_ns"].as_u64());
-            if attached.is_some_and(|attached| before > attached) {
+            let hook = points
+                .iter()
+                .find(|point| point["file_offset"].as_u64() == Some(place))
+                .map(|point| {
+                    (
+                        point["began_ns"].as_u64().expect("the hook's begin"),
+                        point["attached_ns"].as_u64().expect("the hook's end"),
+                    )
+                });
+            if hook.is_some_and(|(_, attached)| before > attached) {
                 after += 1;
-            } else if attached.is_some() && began.is_none_or(|began| returned > began) {
+                continue;
+            }
+            assert!(named(before), "{cell}: a call at {before} may be missing and is not named: {windows:?}");
+            if hook.is_some_and(|(began, _)| returned > began) {
                 // The hook came during this call or right before it.
                 across += 1;
             } else {
-                assert!(named(before), "{cell}: a call at {before} is neither shown nor named: {windows:?}");
                 missed += 1;
             }
         }

@@ -12,6 +12,9 @@
 # any SELECTORs): --include-long, --include-btrfs, --include-overlay,
 # --include-expected-failures.
 #
+# --quick leaves out the cells listed in SLOW_TESTS (over 60 s each) and ends
+# with the number of slow cells NOT run.
+#
 # Run mode executes each selected ignored test once, one at a time, from the
 # repo root, as:
 #   <binary> --exact <full-path> --ignored --test-threads=1 --nocapture
@@ -1081,6 +1084,43 @@ inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_s
 discovery::engine::pressure_native_tests::image_quota_262145_births_are_counted_identity_refusals
 )
 
+# Cells of the default campaign that took more than 60 s each on 2026-12-24 (Linux 7.3.4,
+# 5 CPUs), with the seconds measured. --quick leaves them out and says on the last line how
+# many were NOT run. Without --quick nothing changes: a candidate runs them once, and CI runs
+# everything as before.
+SLOW_TESTS=(
+    metrics::counter_reader::tests::loss_tests::counter_bank_session_rv_exhaustion_keeps_counting_timestamps_lp64 # 548
+    regress071_privileged_tests::privileged_profile_system_bind_mount_two_view_exact_lp64 # 546
+    metrics::counter_reader::tests::loss_tests::counter_bank_session_rv_exhaustion_keeps_counting_lp64 # 519
+    metrics::counter_reader::tests::counter_bank_session_useful_8192_counts_growth_lp64 # 501
+    metrics::counter_reader::tests::counter_singles_stop_prints_detach_estimate_lp64 # 458
+    regress071_privileged_tests::privileged_profile_system_bigchild_kills_exact_lp64 # 275
+    regress071_privileged_tests::privileged_profile_system_newcomer_flood_exact_lp64 # 275
+    regress071_privileged_tests::privileged_inventory_system_shortlived_stream_exact_lp64 # 235
+    metrics::counter_reader::tests::counter_singles_stop_second_signal_abandons_lp64 # 184
+    metrics::k0_live_cells::k0_live_exec_voids_detail_counts_lp64 # 155
+    attach::inventory::activation::privileged_tests::privileged_detailed_2112_stop_publishes_before_cleanup # 152
+    attach::inventory::activation::privileged_tests::privileged_task4_detailed_2112_lp64 # 149
+    attach::inventory::activation::privileged_tests::privileged_task4_detailed_n2049_lp64 # 147
+    attach::inventory::activation::privileged_tests::privileged_task4_detailed_n2048_lp64 # 146
+    attach::inventory::activation::privileged_tests::privileged_task4_highslot_2048_nonleader_exec # 140
+    discovery::engine::pressure_native_tests::pressure_live256_genuine_episode_admits_late_then_head # 135
+    inventory::joint_stop_races_privileged_tests::privileged_joint_stop_after_last_waiter_resolves_publishes_final_lp64 # 128
+    attach::inventory::activation::privileged_tests::privileged_task4_highslot_2048_worker_exit # 127
+    discovery::engine::flood_admission_tests::privileged_profile_system_flood_shortlived_exact_per_window # 127
+    manifest_getter_privileged_tests::privileged_getter_manifest_counts_a_dynamic_program_under_cgroup_exactly # 126
+    inventory::manifest_e2e_tests::privileged_inventory_pid_key_operations_attach_after_start_without_own_kernel_config # 121
+    attach::inventory::activation::privileged_tests::privileged_task4_inventory_2112_lp64 # 112
+    attach::inventory::activation::privileged_tests::privileged_task4_inventory_n2048_lp64 # 109
+    attach::inventory::activation::privileged_tests::privileged_task4_inventory_n2049_lp64 # 109
+    discovery::engine::pressure_native_tests::pressure_live256_unparked_head_control_admits # 109
+    discovery::engine::pressure_native_tests::pressure_live256_all_blocked_twin_refuses_once # 94
+    inventory::manifest_e2e_tests::privileged_inventory_system_key_operations_seat_through_provider_churn # 92
+    metrics::k0_live_cells::k0_live_detail_matches_ledger_counts_lp64 # 64
+    metrics::k0_live_cells::k0_live_run_detail_matches_ledger_counts_lp64 # 64
+    inventory::manifest_e2e_tests::privileged_inventory_pid_key_sizes_canary_no_payload_leak # 61
+)
+
 # Static skips: external prerequisites or explicitly deferred build cells.
 SKIP_TESTS=(
 attach::instance_tests::privileged_instance_small_state_lru_eviction_never_joins
@@ -1343,6 +1383,7 @@ usage() {
     cat <<EOF
 usage: $PROG LIB_TEST_BINARY OUTDIR [--include-long] [--include-btrfs]
            [--include-overlay] [--include-expected-failures] [--full-512]
+           [--quick]
            [--exact-selectors] [SELECTOR...]
        $PROG LIB_TEST_BINARY OUTDIR --wide-detailed-2112 [SELECTOR...]
        $PROG --list LIB_TEST_BINARY
@@ -1365,6 +1406,8 @@ K1 deep-scan twins, which mount their own loop overlays; lane B only).
 --include-expected-failures additionally runs the known-failing
 reproducers with inverted judging (failures record XFAIL, passes fail
 the run as XPASS).
+--quick leaves out the slow cells (SLOW_TESTS, over 60 s each) and ends with
+their number as NOT run; nothing else changes.
 --wide-detailed-2112 is accepted as a no-op alias: 2,112 slots are the
 default profile since v0.7.0, so the wide-Detailed cells run in the
 default campaign. Kept for one release.
@@ -1838,7 +1881,7 @@ check_list_inputs() {
 }
 
 main() {
-    local bin outdir include_long=0 include_btrfs=0 include_overlay=0 include_xfail=0 wide=0 full512=0
+    local bin outdir include_long=0 include_btrfs=0 include_overlay=0 include_xfail=0 wide=0 full512=0 quick=0 slow_left=0
     local selected_runnable=() selected_skipped=()
     local arg name i skipped=0 seq=0 rc
     local tmpdir logdir eviddir results log evdir short
@@ -1886,6 +1929,7 @@ main() {
             --wide-detailed-2112) echo "$PROG: note: wide-detailed-2112 is the default profile since v0.7.0; the flag is ignored" >&2 ;;
             --exact-selectors) EXACT_SELECTORS=1 ;;
             --full-512) full512=1 ;;
+            --quick) quick=1 ;;
             --*) echo "$PROG: unknown option: $arg" >&2; usage >&2; exit 2 ;;
             *) SELECTORS+=("$arg") ;;
         esac
@@ -2034,6 +2078,21 @@ main() {
         done
     fi
     dedup_preserving_order selected_runnable
+    if [ "$quick" -eq 1 ]; then
+        local -A slow_set=()
+        local -a kept=()
+        for name in "${SLOW_TESTS[@]}"; do
+            slow_set[$name]=1
+        done
+        for name in ${selected_runnable[@]+"${selected_runnable[@]}"}; do
+            if [ -n "${slow_set[$name]+present}" ]; then
+                slow_left=$((slow_left + 1))
+            else
+                kept+=("$name")
+            fi
+        done
+        selected_runnable=(${kept[@]+"${kept[@]}"})
+    fi
     TYPED_SELECTION=$outdir/known-failing-selection.txt
     TYPED_VERDICTS=$outdir/known-failing-verdicts.tsv
     {
@@ -2589,6 +2648,9 @@ main() {
     python3 -I "$VERDICT_MOD" judge-campaign \
         --counters "$verdict_counters" \
         "${mod_ledger_args[@]+"${mod_ledger_args[@]}"}" || mod_rc=$?
+    if [ "$quick" -eq 1 ]; then
+        echo "$slow_left slow cells NOT run (--quick); a run without --quick runs them" | tee -a "$results"
+    fi
     exit "$mod_rc"
 }
 

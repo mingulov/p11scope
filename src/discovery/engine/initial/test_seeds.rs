@@ -56,7 +56,7 @@ impl Engine {
     pub(crate) fn watching_for_test(pid: u32, views: u32) -> Self {
         let mut engine = Self::empty();
         for id in 0..views {
-            let view = ProcessView::open(ProcessViewId(id), pid).unwrap();
+            let view = ProcessView::open(ProcessViewId::for_test(id), pid).unwrap();
             engine.retain_view_id(view.id()).unwrap();
             engine.view_table.views.push(view);
         }

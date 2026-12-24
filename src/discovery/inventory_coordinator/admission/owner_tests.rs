@@ -129,11 +129,11 @@ fn a_native_commit_admits_only_under_the_bound_owner() {
         .adapter_mut()
         .admit(7, ImageAuthority::ScanPinned, 50)
         .unwrap();
-    let owner = ProcessViewId(1);
+    let owner = ProcessViewId::for_test(1);
     assert_eq!(coordinator.admit_native_caller(caller, owner), None);
     coordinator.native_owners.bind(caller, owner);
     assert_eq!(
-        coordinator.admit_native_caller(caller, ProcessViewId(2)),
+        coordinator.admit_native_caller(caller, ProcessViewId::for_test(2)),
         None
     );
     let admitted = coordinator.admit_native_caller(caller, owner).unwrap();

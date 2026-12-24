@@ -728,6 +728,22 @@ fn cnt1_pid_exit_custody_does_not_survive_lifecycle_loss_object_drift_or_stop() 
         }
         classify_exit_and_read_tail(&mut scene, custody);
         assert_eq!(scene.edge_count(), 1894);
+        if cause == 1 {
+            // Read after the end of the counting: named for that, at the end.
+            assert!(scene.owner_unproven_gaps().is_empty());
+            let coordinator = &mut scene.native.scene.coordinator;
+            coordinator.disclose_settled_aggregates_for_final();
+            scene.commit();
+            assert_eq!(scene.edge_count(), 1894);
+            let gaps = scene.native.scene.coordinator.registry().gaps();
+            let calls: Vec<_> = gaps
+                .iter()
+                .filter(|gap| gap.reason.contains("the counting had already ended"))
+                .map(|gap| gap.units)
+                .collect();
+            assert_eq!(calls, [Some(2002 - 1894)]);
+            continue;
+        }
         assert_eq!(scene.owner_unproven_gaps().len(), 1);
     }
 }

@@ -668,7 +668,9 @@ and never proves an app identity. See the app identity rows of
     a row with later calls that could not be added names the last
     reading that was, and a gap gives their number and the reason.
     Later calls are never counted: `observation.ended_ns` also covers
-    the removal of the probes, which can take seconds.
+    the removal of the probes, which can take seconds. Calls that only a
+    reading after the end shows are in a gap for the program, also the few
+    from before the end that the last reading did not have.
   - `witnessed`: use was witnessed (first at `first_ns`) but nothing
     counts it — `count` stays 0 for old consumers, `observation` reads
     `unknown (count unavailable; use witnessed)`, and the dashboard

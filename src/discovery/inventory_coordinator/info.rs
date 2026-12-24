@@ -563,7 +563,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let adapter = &self.adapter;
         self.registry
             .name_lost_calls(|caller| adapter.record(caller).map(|record| record.pid));
-        let later_calls = self.name_calls_after_refusal(|_| true) | self.name_open_calls();
+        let later_calls = self.name_calls_after_refusal(|_| true)
+            | self.name_open_calls()
+            | self.name_calls_after_end();
         let staged = later_calls | self.registry.stage_settled_aggregates();
         // A trailing loss-window outage rows with the other settled
         // aggregates instead of dropping with the run.

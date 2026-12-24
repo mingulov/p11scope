@@ -310,3 +310,53 @@ fn later_calls_of_an_unidentified_program_are_told() {
         assert_eq!(told, (0, 0, 44), "ended {ended}");
     }
 }
+
+/// The hooks are removed after the counting ended, and the counters are read
+/// again meanwhile. Calls that only such a reading has are in no row: of a
+/// living process, of one that is gone, and of a pair that is read for the
+/// first time. A gap names them once.
+#[test]
+fn calls_read_after_the_end_are_only_in_a_gap() {
+    for gone in [false, true] {
+        let mut scene = LiveOrder::new();
+        let pids: Vec<u32> = (7..12).collect();
+        for pid in &pids[1..] {
+            scene.native.scene.source.spawn(*pid, 500);
+            scene.native.answer(*pid, 500, u64::from(*pid) + 34);
+        }
+        let coordinator = &mut scene.native.scene.coordinator;
+        coordinator.begin_capture_coverage(CaptureScopeCoverage::System);
+        many_pass(&mut scene, &pids, false, None, 40);
+        scene.native.scene.attach_all(70, ScopeCustody::System);
+        many_pass(&mut scene, &pids, false, None, 40);
+        many_pass(&mut scene, &pids, true, None, 40);
+        many_pass(&mut scene, &pids, false, Some(2_100), 40);
+        assert_eq!(calls_in_rows(&scene), 2_100 * 5);
+        if gone {
+            for pid in &pids {
+                scene.native.scene.source.kill(*pid);
+            }
+        }
+        // Read before the end: these still get into the rows.
+        scene.native.scene.coordinator.stop();
+        scene.read(Vec::new(), many_counts(&pids, 2_200));
+        let coordinator = &mut scene.native.scene.coordinator;
+        while coordinator.place_last_counts(&mut scene.native.cookies) {}
+        scene.commit();
+        let told = calls_in_rows(&scene) + calls_named_in_gaps(&scene);
+        let before = calls_in_rows(&scene);
+        let at = scene.native.stamps.tick();
+        scene.native.scene.coordinator.end_capture_coverage(at);
+        for count in [2_250, 2_300] {
+            scene.read(Vec::new(), many_counts(&pids, count));
+            scene.drain();
+            scene.commit();
+        }
+        let coordinator = &mut scene.native.scene.coordinator;
+        coordinator.disclose_settled_aggregates_for_final();
+        scene.commit();
+        assert_eq!(calls_in_rows(&scene), before, "gone {gone}");
+        let gaps = calls_named_in_gaps(&scene);
+        assert_eq!(before + gaps, 2_300 * 5, "gone {gone}, told before {told}");
+    }
+}

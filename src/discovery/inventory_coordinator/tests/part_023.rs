@@ -121,9 +121,9 @@ fn a_bound_caller_without_a_mapping_edge_stays_module_level() {
 }
 
 #[test]
-fn counted_use_still_binds_after_capture_coverage_ended() {
-    // C7 C4: a count is a positive fact like its witness, so it
-    // stages after stop too.
+fn a_use_after_the_end_of_the_counting_is_seen_but_not_counted() {
+    // The first call came after the end: the row says that the provider was
+    // used, and the call is named in a gap.
     let (mut native, caller) = NativeScene::new();
     native
         .scene
@@ -135,12 +135,19 @@ fn counted_use_still_binds_after_capture_coverage_ended() {
     native.witness(vec![row]);
     assert_eq!(
         native.scene.coverage(caller),
-        UseCoverage::Counted {
-            since_ns: 100,
-            lossy: false,
-            pid_exit: false
-        }
+        UseCoverage::Witnessed { first_ns: 100 }
     );
+    let coordinator = &mut native.scene.coordinator;
+    coordinator.disclose_settled_aggregates_for_final();
+    coordinator.commit_batch(false).unwrap();
+    let gaps: Vec<_> = coordinator
+        .registry()
+        .gaps()
+        .iter()
+        .filter(|gap| gap.reason.contains("the counting had already ended"))
+        .map(|gap| (gap.caller, gap.units))
+        .collect();
+    assert_eq!(gaps, [(Some(caller), Some(1))]);
 }
 
 #[test]

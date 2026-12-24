@@ -26,6 +26,8 @@ mod placement;
 #[path = "counts/pruned_pairs.rs"]
 mod pruned_pairs;
 pub(crate) use self::pruned_pairs::PrunedPairs;
+#[path = "counts/after_end.rs"]
+mod after_end;
 #[path = "counts/recovery.rs"]
 mod recovery;
 #[path = "counts/refused_pairs.rs"]
@@ -55,6 +57,8 @@ owned_state! {
         /// that follow. One entry per such pair until it has a target again,
         /// its process is gone or the capture ends.
         refused_pairs: HashMap<PairKey, refused_pairs::RefusedPair>,
+        /// Counts that were read after the counting ended, until their gaps.
+        after_end: HashMap<PairKey, after_end::CallsAfterEnd>,
         count_ownership: CountOwnership,
     }
 }
@@ -65,6 +69,7 @@ impl PairCounts {
             pair_counts: HashMap::new(),
             pair_targets: HashMap::new(),
             refused_pairs: HashMap::new(),
+            after_end: HashMap::new(),
             count_ownership: CountOwnership::new(registry_limits),
         }
     }
@@ -192,11 +197,16 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// past the registry stage — after re-resolving their placement
     /// (F7). Counts for dropped pairs never merge: the row persists in
     /// the map, so its refresh would otherwise hold memory for a pair
-    /// that never publishes. Runs after stop too: a count is a
-    /// positive fact, like its witness.
+    /// that never publishes. Runs after the end of the counting too,
+    /// but then a row takes no calls that were not read before it.
     pub(super) fn absorb_pair_counts(&mut self, batch: &WitnessBatch) {
+        let ended_ns = self.ended_before(batch);
         for row in &batch.rows {
             let key = PairKey::of(row);
+            let first_ns = row.recorded_at_ns;
+            let count = self
+                .pairs
+                .through_end(ended_ns, key, row.entry_count, first_ns);
             let dropped = matches!(
                 self.pairs.pair_targets.get(&key),
                 Some(PairTarget::Dropped { .. })
@@ -231,7 +241,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 self.pairs.note_count_after_refusal(
                     &key,
                     PairCount {
-                        count: row.entry_count,
+                        count,
                         first_ns: row.recorded_at_ns,
                         anchor_ns: batch.rows_anchor_ns,
                         last_ns: batch.rows_read_ns,
@@ -250,8 +260,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // The row sets its first record whatever arrived before: a
             // refresh can only precede it in a scripted batch.
             held.first_ns = row.recorded_at_ns;
-            if row.entry_count > held.count {
-                held.count = row.entry_count;
+            if count > held.count {
+                held.count = count;
                 held.anchor_ns = batch.rows_anchor_ns;
                 held.last_ns = batch.rows_read_ns;
                 held.retirement_usable = false;
@@ -261,6 +271,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let mut retry = Vec::new();
         for update in &batch.counts {
             let key = PairKey::of_update(batch.domain, update);
+            let read_ns = batch.rows_read_ns;
+            let count = self.pairs.through_end(ended_ns, key, update.count, read_ns);
             let dropped = matches!(
                 self.pairs.pair_targets.get(&key),
                 Some(PairTarget::Dropped { .. })
@@ -296,7 +308,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 self.pairs.note_count_after_refusal(
                     &key,
                     PairCount {
-                        count: update.count,
+                        count,
                         first_ns: batch.rows_read_ns,
                         anchor_ns: batch.counts_read_ns,
                         last_ns: batch.rows_read_ns,
@@ -313,12 +325,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     .pair_counts
                     .get_mut(&key)
                     .expect("inserted refresh count");
-                let advanced = update.count > held.count;
+                let advanced = count > held.count;
                 if advanced {
-                    held.count = update.count;
+                    held.count = count;
                     held.anchor_ns = batch.counts_read_ns;
                     held.last_ns = batch.rows_read_ns;
-                    held.retirement_usable = valid_retirement_refresh(batch, update.count);
+                    held.retirement_usable = valid_retirement_refresh(batch, count);
                 }
                 (held.read, advanced)
             };
@@ -744,6 +756,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     ) {
         let key = PairKey::of(row);
         self.pairs.resume_refused_pair(&key);
+        self.pairs.note_caller_after_end(&key, caller);
         let held_first = self
             .pairs
             .pair_counts

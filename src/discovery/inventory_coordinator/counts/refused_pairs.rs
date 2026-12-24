@@ -26,6 +26,23 @@ enum RefusedOwner {
     Unidentified { module: ModuleKey },
 }
 
+impl RefusedPair {
+    fn caller(&self) -> Option<CallerId> {
+        match self.owner {
+            RefusedOwner::Caller { id, .. } => Some(id),
+            RefusedOwner::Unidentified { .. } => None,
+        }
+    }
+
+    /// Whose calls they are, and how far they were read.
+    pub(super) fn told_to(&self) -> (Option<CallerId>, u64) {
+        (
+            self.caller(),
+            self.later.map_or(self.told, |later| later.count),
+        )
+    }
+}
+
 impl PairCounts {
     /// The pair's count is refused, `told` calls are in rows and gaps.
     pub(super) fn note_refused_pair(
@@ -50,7 +67,7 @@ impl PairCounts {
         let Some(pair) = self
             .refused_pairs
             .get_mut(key)
-            .filter(|pair| matches!(pair.owner, RefusedOwner::Caller { id, .. } if id == caller))
+            .filter(|pair| pair.caller() == Some(caller))
         else {
             return;
         };

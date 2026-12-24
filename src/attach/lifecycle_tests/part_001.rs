@@ -694,7 +694,7 @@ impl OwnedIds {
         // session's programs, but retained in `Session.instance`, not
         // `Session.links`: the descriptor enumeration finds them, so the
         // expected count includes both (0 hooks when refused).
-        let expected = session.book.links.len() + session.instance.hook_link_count();
+        let expected = session.book.links.len() + session.proofs.instance().hook_link_count();
         ensure!(
             ids.links.len() == expected,
             "not every retained Detailed link has an owned descriptor receipt"

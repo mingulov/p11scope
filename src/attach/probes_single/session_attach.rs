@@ -212,7 +212,8 @@ impl Session {
             Session::mutation_stopped,
         )?;
         // Ordering I1: watched-file keys and SLOT_FILE before any link.
-        self.instance
+        self.proofs
+            .instance_mut()
             .prepare_targets(&mut self.ebpf, targets, objects);
         // Provider-object publication before any link: the first
         // entry already nests correctly. Fail-open per slot;

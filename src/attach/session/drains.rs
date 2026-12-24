@@ -19,7 +19,7 @@ impl Session {
             // Derived from the retained sealed fact, never a literal: a
             // sealed attachment carries its derived linkage to the drain,
             // while a never-sealed session drains unlinked.
-            journal_linked: drain_linkage_from_sealed(self.sealed_journal_linked),
+            journal_linked: self.proofs.journal_linked(),
         })
     }
 
@@ -45,7 +45,7 @@ impl Session {
             .events
             .get_mut()
             .context("retained EVENTS consumer vanished after creation")?;
-        let table = self.object_decode.as_ref().map(ObjectDecodeTable::rows);
+        let table = self.proofs.object_rows().map(Arc::as_ref);
         Ok((consumer, table))
     }
 
@@ -65,7 +65,7 @@ impl Session {
             .events
             .get_mut()
             .context("retained EVENTS consumer vanished after creation")?;
-        let table = self.object_decode.as_ref().map(ObjectDecodeTable::rows);
+        let table = self.proofs.object_rows().map(Arc::as_ref);
         Ok((consumer, table, InstanceMaps { ebpf: &self.ebpf }))
     }
 
@@ -246,11 +246,10 @@ impl Session {
 
     pub(in crate::attach) fn ensure_events_consumer(&mut self) -> Result<()> {
         if self.events.get().is_none() {
-            let transport = object_transport_rows_with(
-                self.setup.policy(),
-                self.object_decode.as_ref().map(|table| &table.rows),
-                || freeze_object_decode_table(&self.ebpf).map(|table| table.rows),
-            )?;
+            let transport =
+                object_transport_rows_with(self.setup.policy(), self.proofs.object_rows(), || {
+                    freeze_object_decode_table(&self.ebpf).map(|table| table.rows)
+                })?;
             let consumer = events::OwnedDrain::for_session_with_transport(
                 &self.ebpf,
                 &self.events_domain,

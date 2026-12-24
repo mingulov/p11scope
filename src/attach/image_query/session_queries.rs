@@ -153,7 +153,8 @@ impl super::super::Session {
         target_copy: usize,
     ) -> Option<usize> {
         session_absence_storage(
-            self.instance
+            self.proofs
+                .instance()
                 .watched(object)
                 .map(|watched| watched.maps_keys.len()),
             self.book.links().iter().map(|link| link.slots().len()),
@@ -162,7 +163,7 @@ impl super::super::Session {
     }
 
     pub(crate) fn native_domain(&self) -> Option<NativeDomainId> {
-        image_query_domain(self.image_query.as_ref())
+        image_query_domain(self.proofs.image_query())
     }
 
     /// Called after collection and before routing each later cached-proof batch.
@@ -184,9 +185,14 @@ impl super::super::Session {
             .events
             .get()
             .map(|drain| crate::events::event_drain_positions(drain).producer);
-        let raised = audit_raised_value(self.instance.audit(&self.ebpf, &self.image_coverage))?;
+        let raised = audit_raised_value(
+            self.proofs
+                .instance()
+                .audit(&self.ebpf, self.proofs.image_coverage()),
+        )?;
         if let Some(filled) = filled {
-            self.instance
+            self.proofs
+                .instance()
                 .checked_events(|ring| ring.note_check(filled, raised));
         }
         Ok(raised)
@@ -208,14 +214,16 @@ impl super::super::Session {
     pub(crate) fn checked_events_end(&self, calls_from: Option<usize>) -> Option<usize> {
         let consumer = crate::events::event_drain_positions(self.events.get()?).consumer;
         self.check_hooks()?;
-        self.instance
+        self.proofs
+            .instance()
             .checked_events(|ring| ring.read_to(consumer, calls_from))
     }
 
     /// Calls below this ring position were made before skipped hooks that
     /// the reader of the ring has not passed yet.
     pub(crate) fn events_skipped_from(&self) -> Option<usize> {
-        self.instance
+        self.proofs
+            .instance()
             .checked_events(|ring| ring.skipped_from())
             .flatten()
     }
@@ -227,7 +235,9 @@ impl super::super::Session {
             let drain = self.events.get()?;
             self.check_hooks()?;
             let at = crate::events::event_drain_positions(drain).consumer;
-            self.instance.checked_events(|ring| ring.reach_skip(at))
+            self.proofs
+                .instance()
+                .checked_events(|ring| ring.reach_skip(at))
         };
         reached().unwrap_or(false)
     }
@@ -239,12 +249,18 @@ impl super::super::Session {
             .events
             .get()
             .map(|drain| crate::events::event_drain_positions(drain).consumer);
-        at.and_then(|at| self.instance.checked_events(|ring| ring.stands_at_skip(at)))
-            .unwrap_or(false)
+        at.and_then(|at| {
+            self.proofs
+                .instance()
+                .checked_events(|ring| ring.stands_at_skip(at))
+        })
+        .unwrap_or(false)
     }
 
     pub(crate) fn events_skip_passed(&self) {
-        self.instance.checked_events(|ring| ring.skip_passed());
+        self.proofs
+            .instance()
+            .checked_events(|ring| ring.skip_passed());
     }
 
     /// One step of the cadence's stepped, read-only continuity health
@@ -254,14 +270,15 @@ impl super::super::Session {
         walk: &mut crate::semantic_capture::HealthWalk,
     ) -> crate::semantic_capture::HealthStep {
         audit_step_forward(self.setup.policy().wants_instance_hooks(), || {
-            self.instance
-                .audit_step(&self.ebpf, &self.image_coverage, walk)
+            self.proofs
+                .instance()
+                .audit_step(&self.ebpf, self.proofs.image_coverage(), walk)
         })
     }
 
     /// Hook recursion-miss total and miss-caused fault raises (counts only).
     pub(crate) fn hook_miss_totals(&self) -> (u64, u64) {
-        miss_totals_forward(|| self.instance.miss_totals())
+        miss_totals_forward(|| self.proofs.instance().miss_totals())
     }
 
     pub(crate) fn query_images(
@@ -290,8 +307,8 @@ impl super::super::Session {
             |session| session.audit_image_continuity_raised(),
             |session| {
                 session
-                    .image_query
-                    .as_mut()
+                    .proofs
+                    .image_query_mut()
                     .ok_or(ImageQueryRefusal::Coverage)?
                     .query(&mut session.ebpf, pins, window)
             },
@@ -314,7 +331,7 @@ impl super::super::Session {
         let (proc, watched, domain, file_slot) = live_scan_prepare(
             self.setup.policy().wants_instance_hooks(),
             || check_deadline(window.deadline()),
-            || self.instance.watched(object).cloned(),
+            || self.proofs.instance().watched(object).cloned(),
             || self.native_domain(),
             || pin.open_proc_dir(),
             |watched| watched.file_slot,
@@ -351,7 +368,7 @@ impl super::super::Session {
         let (proc, watched, domain, file_slot) = live_scan_prepare(
             self.setup.policy().wants_instance_hooks(),
             || check_deadline(window.deadline()),
-            || self.instance.watched(object).cloned(),
+            || self.proofs.instance().watched(object).cloned(),
             || self.native_domain(),
             || pin.open_proc_dir(),
             |watched| watched.file_slot,

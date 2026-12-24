@@ -704,6 +704,10 @@ const ALLOW_NAMES: &[&str] = &[
     // The lane's live gate (`lane/live_gate.rs`): one flag each.
     "gated",
     "finished",
+    // The session's own parts: one field read each.
+    "job",
+    "started",
+    "trace",
 ];
 
 /// Check-1 exceptions: (file, item, walk, bound), where walk is

@@ -72,11 +72,9 @@ impl Session {
                     )
                 })?;
                 session.book.adopt(lifecycle);
-                session.instance = crate::attach::InstanceTracking::start(
-                    &mut session.ebpf,
-                    &session.image_coverage,
-                    prepared_instance,
-                );
+                session
+                    .proofs
+                    .start_instance(&mut session.ebpf, prepared_instance);
                 Ok(session)
             }
         }
@@ -121,11 +119,9 @@ impl Session {
             )
         })?;
         session.book.adopt(lifecycle);
-        session.instance = crate::attach::InstanceTracking::start(
-            &mut session.ebpf,
-            &session.image_coverage,
-            prepared_instance,
-        );
+        session
+            .proofs
+            .start_instance(&mut session.ebpf, prepared_instance);
         Ok(session)
     }
 

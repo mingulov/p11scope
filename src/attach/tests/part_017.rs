@@ -455,7 +455,7 @@ fn production_drain_derives_journal_linkage() {
         .expect("next drain follows the producers drain");
     let body = &production[start..start + end];
     assert!(
-        body.contains("self.sealed_journal_linked"),
+        body.contains("self.proofs.journal_linked()"),
         "production producers must derive linkage from the retained sealed fact"
     );
     assert!(

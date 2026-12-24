@@ -377,7 +377,7 @@ fn production_forwarding_glue_matches_pinned_bodies() {
     pinned_exact(
         "src/attach/image_query.rs",
         "Session::query_images_raised",
-        "if !self.setup.policy().wants_instance_hooks() { return Err(ImageQueryRefusal::Policy); } bracketed_query( &mut *self, |session| session.audit_image_continuity_raised(), |session| { session .image_query .as_mut() .ok_or(ImageQueryRefusal::Coverage)? .query(&mut session.ebpf, pins, window) }, |_| check_deadline(window.deadline()), )",
+        "if !self.setup.policy().wants_instance_hooks() { return Err(ImageQueryRefusal::Policy); } bracketed_query( &mut *self, |session| session.audit_image_continuity_raised(), |session| { session .proofs .image_query_mut() .ok_or(ImageQueryRefusal::Coverage)? .query(&mut session.ebpf, pins, window) }, |_| check_deadline(window.deadline()), )",
     );
     // The documented one-shot discards discard exactly the
     // flag and nothing else, through the tested one-shot
@@ -408,7 +408,7 @@ fn production_forwarding_glue_matches_pinned_bodies() {
     pinned_exact(
         "src/attach/image_query.rs",
         "Session::audit_image_continuity_step",
-        "audit_step_forward(self.setup.policy().wants_instance_hooks(), || { self.instance .audit_step(&self.ebpf, &self.image_coverage, walk) })",
+        "audit_step_forward(self.setup.policy().wants_instance_hooks(), || { self.proofs .instance() .audit_step(&self.ebpf, self.proofs.image_coverage(), walk) })",
     );
     pinned_exact(
         "src/attach/image_query.rs",
@@ -418,7 +418,7 @@ fn production_forwarding_glue_matches_pinned_bodies() {
     pinned_exact(
         "src/attach/image_query.rs",
         "Session::hook_miss_totals",
-        "miss_totals_forward(|| self.instance.miss_totals())",
+        "miss_totals_forward(|| self.proofs.instance().miss_totals())",
     );
     pinned_exact(
         "src/attach/image_query.rs",
@@ -428,7 +428,7 @@ fn production_forwarding_glue_matches_pinned_bodies() {
     pinned_exact(
         "src/attach/image_query.rs",
         "Session::absence_query_storage_bytes",
-        "session_absence_storage( self.instance .watched(object) .map(|watched| watched.maps_keys.len()), self.book.links().iter().map(|link| link.slots().len()), target_copy, )",
+        "session_absence_storage( self.proofs .instance() .watched(object) .map(|watched| watched.maps_keys.len()), self.book.links().iter().map(|link| link.slots().len()), target_copy, )",
     );
     pinned_exact(
         "src/attach/image_query.rs",
@@ -444,12 +444,12 @@ fn production_forwarding_glue_matches_pinned_bodies() {
     pinned_exact(
         "src/attach/image_query.rs",
         "Session::scan_image",
-        "let (proc, watched, domain, file_slot) = live_scan_prepare( self.setup.policy().wants_instance_hooks(), || check_deadline(window.deadline()), || self.instance.watched(object).cloned(), || self.native_domain(), || pin.open_proc_dir(), |watched| watched.file_slot, )?; scan_image_seal( self, pin, proc, watched, window, current_fence, domain, file_slot, original_fence, )",
+        "let (proc, watched, domain, file_slot) = live_scan_prepare( self.setup.policy().wants_instance_hooks(), || check_deadline(window.deadline()), || self.proofs.instance().watched(object).cloned(), || self.native_domain(), || pin.open_proc_dir(), |watched| watched.file_slot, )?; scan_image_seal( self, pin, proc, watched, window, current_fence, domain, file_slot, original_fence, )",
     );
     pinned_exact(
         "src/attach/image_query.rs",
         "Session::prove_image_absence",
-        "let (proc, watched, domain, file_slot) = live_scan_prepare( self.setup.policy().wants_instance_hooks(), || check_deadline(window.deadline()), || self.instance.watched(object).cloned(), || self.native_domain(), || pin.open_proc_dir(), |watched| watched.file_slot, )?; prove_image_absence_seal( self, pin, proc, watched, window, current_fence, domain, file_slot, original_fence, )",
+        "let (proc, watched, domain, file_slot) = live_scan_prepare( self.setup.policy().wants_instance_hooks(), || check_deadline(window.deadline()), || self.proofs.instance().watched(object).cloned(), || self.native_domain(), || pin.open_proc_dir(), |watched| watched.file_slot, )?; prove_image_absence_seal( self, pin, proc, watched, window, current_fence, domain, file_slot, original_fence, )",
     );
     pinned_exact(
         "src/attach/image_query.rs",
@@ -476,7 +476,7 @@ fn production_forwarding_glue_matches_pinned_bodies() {
     pinned_exact(
         "src/attach/image_query.rs",
         "Session::native_domain",
-        "image_query_domain(self.image_query.as_ref())",
+        "image_query_domain(self.proofs.image_query())",
     );
     pinned_exact(
         "src/attach/image_query.rs",

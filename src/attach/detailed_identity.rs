@@ -717,7 +717,7 @@ impl ProofSession {
 
 impl Session {
     pub(crate) fn enable_trace_proof(&mut self) -> Result<(), TraceProofUnknown> {
-        if self.trace_proof.is_some() {
+        if self.proofs.trace().is_some() {
             return Ok(());
         }
         if !matches!(
@@ -726,8 +726,11 @@ impl Session {
         ) {
             return Err(TraceProofUnknown::Unreadable);
         }
-        let coverage = self.trace_coverage.ok_or(TraceProofUnknown::Unreadable)?;
-        self.trace_proof = Some(ProofSession::new(
+        let coverage = self
+            .proofs
+            .trace_coverage()
+            .ok_or(TraceProofUnknown::Unreadable)?;
+        self.proofs.prove_trace(ProofSession::new(
             self.events_domain.clone(),
             self.discovery_domain.clone(),
             coverage,
@@ -737,10 +740,10 @@ impl Session {
         Ok(())
     }
     pub(crate) fn trace_proof(&self) -> Option<&ProofSession> {
-        self.trace_proof.as_ref()
+        self.proofs.trace()
     }
     pub(super) fn wire_trace_consumers(&mut self) -> Result<(), TraceProofUnknown> {
-        if let Some(proof) = &self.trace_proof {
+        if let Some(proof) = self.proofs.trace() {
             if let Some(drain) = self.events.get_mut() {
                 drain.attach_trace_tap(ProofTap {
                     proof: proof.clone(),

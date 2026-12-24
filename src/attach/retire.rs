@@ -28,7 +28,7 @@ impl Drop for Session {
         }
         self.book.invalidate_session(self.pid_lifecycle.as_ref());
         // Refuse continuity before closing any owned producer/hook link.
-        self.image_coverage.fail();
+        self.proofs.fail_images();
         let keepalive = self
             .counter_banks
             .as_ref()
@@ -84,7 +84,7 @@ impl Session {
         }
         if let Some(selected) = &self.native_selection {
             self.stop_gate.request_stop();
-            self.image_coverage.fail();
+            self.proofs.fail_images();
             if let Err(error) = selected.close() {
                 // Terminal failure cannot skip transfer of already owned links.
                 self.record_global_detach_failure(format!(
@@ -94,14 +94,14 @@ impl Session {
         }
         self.book.invalidate_session(self.pid_lifecycle.as_ref());
         // No owner proof may survive retirement of the continuity hooks.
-        self.image_coverage.fail();
+        self.proofs.fail_images();
         let started = crate::clock::now();
         let worker = self
             .detach
             .take_worker()
             .context("the prestarted cleanup worker has already been consumed")?;
         let had_work = !self.book.links().is_empty()
-            || self.instance.hook_link_count() != 0
+            || self.proofs.instance().hook_link_count() != 0
             || worker.has_submissions();
         let leases = self.book.leases();
         worker.begin_terminal();
@@ -151,7 +151,8 @@ impl Session {
                 outcomes
             }
             TerminalProducerFamily::InstanceHooks => self
-                .instance
+                .proofs
+                .instance_mut()
                 .take_owned_hooks(&mut self.ebpf)
                 .into_iter()
                 .map(|outcome| {

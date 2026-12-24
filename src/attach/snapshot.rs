@@ -494,7 +494,7 @@ impl Session {
     /// reconstructed from a pathname or caller-supplied offset.
     pub(crate) fn instance_endpoint(&self, slot: u32) -> Option<crate::semantic_capture::Endpoint> {
         let target = self.book.retained().get(&slot)?;
-        let watched = self.instance.watched(target.slot.object)?;
+        let watched = self.proofs.instance().watched(target.slot.object)?;
         Some(crate::semantic_capture::Endpoint {
             object: target.slot.object,
             file_slot: watched.file_slot,
@@ -585,7 +585,8 @@ impl Session {
             return Err(Refusal::Attachment);
         }
         let watched = self
-            .instance
+            .proofs
+            .instance()
             .watched(retained.slot.object)
             .ok_or(Refusal::Attachment)?;
         let target = watched.retained_target();

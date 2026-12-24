@@ -176,12 +176,6 @@ pub(crate) struct ObjectDecodeTable {
     pub(in crate::attach) rows: Arc<ObjectRows>,
 }
 
-impl ObjectDecodeTable {
-    pub(crate) fn rows(&self) -> &ObjectRows {
-        &self.rows
-    }
-}
-
 /// Select wire decoding independently of attested semantic eligibility. A
 /// producer-enabled ordinary session requires its own verified map readback;
 /// an attested session can share its already verified immutable rows.

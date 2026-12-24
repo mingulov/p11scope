@@ -148,6 +148,7 @@ mod deferred_slots;
 mod discovery_cursor;
 mod events_cursor;
 mod pid_owner;
+mod proofs;
 mod teardown;
 use attach_failures::AttachFailures;
 use attach_times::AttachTimes;
@@ -157,6 +158,7 @@ use discovery_cursor::DiscoveryCursor;
 use events_cursor::EventsCursor;
 use link_book::{LinkBook, MayComeIn, MayHandOver, MayLeave};
 use pid_owner::PidOwner;
+use proofs::Proofs;
 use setup_facts::SetupFacts;
 use teardown::Teardown;
 mod clock;
@@ -504,14 +506,11 @@ pub struct Session {
     /// before the map FDs owned by `ebpf` close.
     stop_gate: StopGate,
     native_selection: Option<selected_detailed::NativeSelection>,
-    image_coverage: image_query::CoverageControl,
-    image_query: Option<image_query::ImageQueryOwner>,
+    proofs: Proofs,
     pub(crate) ebpf: Ebpf,
     events_domain: events::EventsDomain,
     events: EventsCursor,
     discovery_domain: events::DiscoveryDomain,
-    trace_coverage: Option<detailed_identity::TraceCoverage>,
-    trace_proof: Option<detailed_identity::ProofSession>,
     discovery: DiscoveryCursor,
     root_seed: Option<RootSeed>,
     attach: AttachFailures,
@@ -524,21 +523,9 @@ pub struct Session {
     pid_owner: PidOwner,
     pid_lifecycle: Option<PidLifecycleTap>,
     book: LinkBook,
-    /// Task 3 Stage A continuity witness: hook links, watched files and the
-    /// refusal reason when instance routing is unavailable.
-    instance: InstanceTracking,
     detach: Teardown,
-    /// H7 slice D: receipt-bound object rows for 608-byte decode, frozen
-    /// by `Session::start_attested` only. `None` everywhere else keeps
-    /// those lanes 368-byte-only.
-    object_decode: Option<ObjectDecodeTable>,
     #[cfg(feature = "h6-reexec-diagnostic")]
     reexec_diagnostic: Option<reexec_diagnostic::Diagnostic>,
-    /// Linkage of the attachment the attested start sealed: `None` until a
-    /// successful native seal retains its derived linkage. The producers
-    /// drain derives its linkage from this retained sealed fact, never from
-    /// a literal.
-    sealed_journal_linked: Option<bool>,
     /// Last: synchronous Aya links/maps/pins drop before the reservation.
     /// Every asynchronous transferred link also carries the same keepalive.
     counter_banks: Option<counter_banks::CounterBanks>,

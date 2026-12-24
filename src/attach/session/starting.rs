@@ -432,7 +432,7 @@ impl Session {
         // H7 slice D: freeze the receipt-bound object rows before minting
         // the receipt. A readback disagreement refuses the attested
         // session; without verified rows no 608-byte record decodes.
-        session.object_decode = Some(
+        session.proofs.keep_object_rows(
             freeze_object_decode_table(&session.ebpf).map_err(StartAttestedError::ObjectDecode)?,
         );
         let domain = session
@@ -449,7 +449,8 @@ impl Session {
             &session.current_static_sides(),
             |object| {
                 session
-                    .instance
+                    .proofs
+                    .instance()
                     .watched(object)
                     .map(|watched| watched.retained_target())
             },
@@ -457,12 +458,12 @@ impl Session {
         .map_err(|refusal| {
             StartAttestedError::Seal(seal_refusal_with_instance_cause(
                 refusal,
-                session.instance.refused_cause(),
+                session.proofs.instance().refused_cause(),
             ))
         })?;
         // Only a successful seal retains: the producers drain derives its
         // linkage from this sealed fact. A refused seal keeps no linkage.
-        retain_sealed_linkage(&mut session.sealed_journal_linked, &attached);
+        session.proofs.sealed(&attached);
         Ok((session, attached))
     }
 
@@ -479,7 +480,8 @@ impl Session {
                 self.book.retained(),
                 &self.current_static_sides(),
                 |object| {
-                    self.instance
+                    self.proofs
+                        .instance()
                         .watched(object)
                         .map(|watched| watched.retained_target())
                 },
@@ -610,13 +612,10 @@ impl Session {
         session.book.adopt(lifecycle);
         // Preserve ordinary activation order: mandatory lifecycle first,
         // then image continuity, and endpoint attachment only afterwards.
-        session.trace_coverage =
-            detailed_identity::TraceCoverage::after_activation(scope, monotonic_ns());
-        session.instance = InstanceTracking::start(
-            &mut session.ebpf,
-            &session.image_coverage,
-            prepared_instance,
-        );
+        session.proofs.lifecycle_up(scope);
+        session
+            .proofs
+            .start_instance(&mut session.ebpf, prepared_instance);
         Ok(session)
     }
 }

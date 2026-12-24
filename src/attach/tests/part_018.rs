@@ -200,7 +200,7 @@ fn start_attested_maps_seal_refusals_through_the_instance_cause() {
     let start = pin_body(production, "pub(crate) fn start_attested(", "\n    }\n").unwrap();
     assert!(
         start.contains("seal_refusal_with_instance_cause(")
-            && start.contains("session.instance.refused_cause()"),
+            && start.contains("session.proofs.instance().refused_cause()"),
         "the attested start names the instance cause on a refused seal: {start}"
     );
 }
@@ -416,23 +416,19 @@ fn attested_start_retains_through_the_seam() {
         .expect("descriptors read follows the attested start");
     let body = &production[start..start + end];
     assert!(
-        body.contains("retain_sealed_linkage("),
+        body.contains(".proofs.sealed("),
         "the attested start must retain through the seam"
     );
     assert_eq!(
-        body.matches("retain_sealed_linkage(").count(),
+        body.matches(".proofs.sealed(").count(),
         1,
         "retention is a single site"
-    );
-    assert!(
-        body.contains("sealed_journal_linked"),
-        "the attested start retains the sealed cell"
     );
     let sealed = body
         .find("seal_attached_subset_native(")
         .expect("the attested start seals");
     let retained = body
-        .find("retain_sealed_linkage(")
+        .find(".proofs.sealed(")
         .expect("the attested start retains");
     assert!(sealed < retained, "retention follows the successful seal");
 }
@@ -450,12 +446,8 @@ fn production_drain_uses_the_linkage_seam() {
         .expect("next drain follows the producers drain");
     let body = &production[start..start + end];
     assert!(
-        body.contains("drain_linkage_from_sealed("),
+        body.contains("journal_linked: self.proofs.journal_linked()"),
         "the production drain must derive through the linkage seam"
-    );
-    assert!(
-        body.contains("journal_linked: drain_linkage_from_sealed(self.sealed_journal_linked)"),
-        "the production drain must wire the seam result into the returned linkage"
     );
 }
 
@@ -555,7 +547,7 @@ fn sealed_session_drain_linkage_is_behavioral() -> anyhow::Result<()> {
         );
         // The one retention step `start_attested` performs, through
         // the same production seam, then the real drain readback.
-        super::retain_sealed_linkage(&mut session.sealed_journal_linked, &attached);
+        session.proofs.sealed(&attached);
         let sealed = session
             .drain_producers()
             .context("the sealed session retains producers")?;
@@ -597,7 +589,7 @@ fn sealed_session_drain_linkage_is_behavioral() -> anyhow::Result<()> {
         !attached.journal_linked(),
         "the ordinary loaded inventory seals unlinked"
     );
-    super::retain_sealed_linkage(&mut ordinary.sealed_journal_linked, &attached);
+    ordinary.proofs.sealed(&attached);
     let drained = ordinary
         .drain_producers()
         .context("the ordinary session retains producers")?;

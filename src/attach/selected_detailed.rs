@@ -692,7 +692,9 @@ impl PreparedSelectedSession {
                 current.domain() == domain && current.image(image.task_cookie) == Some(image),
                 "selected full image changed during preparation"
             );
-            session.object_decode = Some(super::freeze_object_decode_table(&session.ebpf)?);
+            session
+                .proofs
+                .keep_object_rows(super::freeze_object_decode_table(&session.ebpf)?);
             let attached = super::seal_attached_subset_native(
                 &session.ebpf,
                 subset,
@@ -703,7 +705,8 @@ impl PreparedSelectedSession {
                 &session.current_static_sides(),
                 |object| {
                     session
-                        .instance
+                        .proofs
+                        .instance()
                         .watched(object)
                         .map(|watched| watched.retained_target())
                 },
@@ -886,15 +889,10 @@ fn start_selected_attempt(
                     .with_context(|| format!("attaching required selected {program}"))
             },
         )?;
-        session.trace_coverage = super::detailed_identity::TraceCoverage::after_activation(
-            parent,
-            super::monotonic_ns(),
-        );
-        session.instance = super::InstanceTracking::start_selected(
-            &mut session.ebpf,
-            &session.image_coverage,
-            prepared_instance,
-        );
+        session.proofs.lifecycle_up(parent);
+        session
+            .proofs
+            .start_selected_instance(&mut session.ebpf, prepared_instance);
         session
             .audit_image_continuity()
             .map_err(|error| anyhow::anyhow!("selected image hooks: {error:?}"))?;

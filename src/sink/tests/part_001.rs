@@ -149,8 +149,7 @@ fn partial_space_does_not_block_past_the_budget() {
     // blocking write trickles the whole buffer. The bounded flush
     // must time out and drop instead (E-slow-sink: trickle-flushes
     // stalled 28.7s past the budget and bled 13707 ring records).
-    let mut fds = [0; 2];
-    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    let fds = crate::test_support::cloexec_pipe();
     // SAFETY: `pipe` succeeded, so both fds are open and owned here.
     let mut reader = unsafe { std::fs::File::from_raw_fd(fds[0]) };
     // SAFETY: same pipe; the write end is open and owned here.
@@ -231,8 +230,7 @@ fn description_flags(fd: std::os::fd::RawFd) -> libc::c_int {
 
 fn pipe_files() -> (std::fs::File, std::fs::File) {
     use std::os::fd::FromRawFd as _;
-    let mut fds = [0; 2];
-    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    let fds = crate::test_support::cloexec_pipe();
     // SAFETY: `pipe` succeeded, so both fds are open and owned here.
     unsafe {
         (

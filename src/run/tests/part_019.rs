@@ -196,8 +196,7 @@ fn task_8d_terminal_trace_emission_orders_exact_count_before_evidence() {
 }
 
 fn pipe_pair() -> (File, File) {
-    let mut fds = [0; 2];
-    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    let fds = crate::test_support::cloexec_pipe();
     // SAFETY: `pipe` succeeded, so both ends are open and owned here.
     unsafe {
         (

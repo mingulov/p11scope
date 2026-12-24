@@ -163,10 +163,7 @@ fn probe_dir_falls_back_when_temp_is_noexec() {
         .map(|var| var.as_ptr())
         .chain(std::iter::once(std::ptr::null()))
         .collect();
-    let mut pipe = [0 as libc::c_int; 2];
-    // SAFETY: out-param pipe pair; the parent closes the write end
-    // after forking and reads the read end to EOF.
-    assert_eq!(unsafe { libc::pipe(pipe.as_mut_ptr()) }, 0, "pipe works");
+    let pipe = crate::test_support::cloexec_pipe();
     // SAFETY: the child only calls async-signal-safe libc, then
     // re-execs or exits with a distinct status; all CStrings were
     // built before forking. The parent waits below.

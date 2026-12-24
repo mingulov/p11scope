@@ -267,8 +267,7 @@ fn the_dump_fit_bound_is_exact_at_its_boundary() {
 /// the test's ends only fill, drain and observe.
 fn stdout_test_pipe() -> (std::fs::File, std::fs::File) {
     use std::os::fd::FromRawFd as _;
-    let mut fds = [0; 2];
-    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    let fds = crate::test_support::cloexec_pipe();
     // SAFETY: `pipe` returned two fresh owned descriptors.
     let read = unsafe { std::fs::File::from_raw_fd(fds[0]) };
     // SAFETY: same call, the write end.

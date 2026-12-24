@@ -5,8 +5,7 @@
 #[test]
 fn notices_reach_a_stderr_that_reads_again_after_the_budget_is_spent() {
     use std::io::Read as _;
-    let mut fds = [0; 2];
-    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    let fds = crate::test_support::cloexec_pipe();
     let (mut reader, writer) = unsafe { (File::from_raw_fd(fds[0]), File::from_raw_fd(fds[1])) };
     let sink =
         crate::sink::SinkWriter::new(crate::sink::StdoutInner::File(writer.try_clone().unwrap()))
@@ -309,8 +308,7 @@ fn pty_a_stderr_file_gets_the_log_lines_as_they_come() {
 /// never panics or blocks.
 #[test]
 fn notices_on_a_readerless_stderr_shed_without_panicking() {
-    let mut fds = [0; 2];
-    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    let fds = crate::test_support::cloexec_pipe();
     let (reader, writer) = unsafe { (File::from_raw_fd(fds[0]), File::from_raw_fd(fds[1])) };
     // Opened while the reader is there; the reader then goes away.
     let mut late = Notices::on_fd(writer.as_raw_fd(), Duration::from_millis(100));

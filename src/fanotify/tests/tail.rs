@@ -176,9 +176,8 @@ fn learn_tail_counts_events_not_bytes_across_fionread_units() {
     use std::sync::atomic::Ordering;
     const EVENTS: usize = 100;
     const UNIT: usize = 24;
-    let mut fds = [0; 2];
     // SAFETY: libc pipe into a live array; checked before use.
-    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    let fds = crate::test_support::cloexec_pipe();
     // SAFETY: fresh owned fds from the pipe above.
     let reader = unsafe { std::os::fd::OwnedFd::from_raw_fd(fds[0]) };
     let writer = unsafe { std::os::fd::OwnedFd::from_raw_fd(fds[1]) };
@@ -253,9 +252,8 @@ fn learn_tail_empty_with_no_bytes_counts_lease_last_event() {
         (true, 1u64, "an exact unit counts the lease-blocked head"),
         (false, 0u64, "a fallback over-count stays silent"),
     ] {
-        let mut fds = [0; 2];
         // SAFETY: libc pipe into a live array; checked before use.
-        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        let fds = crate::test_support::cloexec_pipe();
         // SAFETY: fresh owned fds from the pipe above.
         let reader = unsafe { std::os::fd::OwnedFd::from_raw_fd(fds[0]) };
         let writer = unsafe { std::os::fd::OwnedFd::from_raw_fd(fds[1]) };
@@ -319,9 +317,8 @@ fn learn_tail_empty_with_no_bytes_counts_lease_last_event() {
 fn learn_tail_empty_with_no_bytes_counts_each_lease_blocked_head() {
     use std::os::unix::io::{AsRawFd, FromRawFd};
     use std::sync::atomic::Ordering;
-    let mut fds = [0; 2];
     // SAFETY: libc pipe into a live array; checked before use.
-    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    let fds = crate::test_support::cloexec_pipe();
     // SAFETY: fresh owned fds from the pipe above.
     let reader = unsafe { std::os::fd::OwnedFd::from_raw_fd(fds[0]) };
     let writer = unsafe { std::os::fd::OwnedFd::from_raw_fd(fds[1]) };
@@ -389,9 +386,8 @@ fn learn_tail_empty_with_no_bytes_counts_each_lease_blocked_head() {
 #[test]
 fn learn_tail_empty_with_bytes_continues_past_lease() {
     use std::os::unix::io::{AsRawFd, FromRawFd};
-    let mut fds = [0; 2];
     // SAFETY: libc pipe into a live array; checked before use.
-    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    let fds = crate::test_support::cloexec_pipe();
     // SAFETY: fresh owned fds from the pipe above.
     let reader = unsafe { std::os::fd::OwnedFd::from_raw_fd(fds[0]) };
     let writer = unsafe { std::os::fd::OwnedFd::from_raw_fd(fds[1]) };
@@ -792,9 +788,8 @@ fn learn_taken_slot_closes_group_while_helper_stuck() {
 #[test]
 fn learn_arming_dup_drains_to_eagain_closing() {
     use std::os::unix::io::{AsRawFd, FromRawFd};
-    let mut fds = [0; 2];
     // SAFETY: libc pipe into a live array; checked before use.
-    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    let fds = crate::test_support::cloexec_pipe();
     // SAFETY: fresh owned fds from the pipe above.
     let reader = unsafe { std::os::fd::OwnedFd::from_raw_fd(fds[0]) };
     let writer = unsafe { std::os::fd::OwnedFd::from_raw_fd(fds[1]) };

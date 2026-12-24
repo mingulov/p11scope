@@ -477,7 +477,7 @@ fn event_log_dash_stderr_move_failure_fails_the_command() {
 #[test]
 fn event_log_dash_stderr_move_cancelled_by_later_signal() {
     use std::io::{Read as _, Write as _};
-    use std::os::fd::{AsRawFd as _, FromRawFd as _};
+    use std::os::fd::AsRawFd as _;
     let _guard = serial_guard();
     let dir = tmp("inventory-command-event-stderr-cancel");
     let driver = gcc(
@@ -549,11 +549,9 @@ fn event_log_dash_stderr_move_cancelled_by_later_signal() {
     );
 
     // Stall: stderr is a pipe pre-filled to capacity.
-    let mut fds = [0 as libc::c_int; 2];
-    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
-    // SAFETY: `pipe` returned two fresh owned descriptors.
-    let mut stderr_read = unsafe { std::fs::File::from_raw_fd(fds[0]) };
-    let stderr_write = unsafe { std::fs::File::from_raw_fd(fds[1]) };
+    let (read, write) = std::io::pipe().expect("pipe");
+    let mut stderr_read = std::fs::File::from(std::os::fd::OwnedFd::from(read));
+    let stderr_write = std::fs::File::from(std::os::fd::OwnedFd::from(write));
     assert_eq!(
         unsafe {
             libc::fcntl(
@@ -674,7 +672,7 @@ fn event_log_dash_stderr_move_cancelled_by_later_signal() {
 #[test]
 fn event_log_dash_stderr_move_cancelled_under_slow_reader() {
     use std::io::Read as _;
-    use std::os::fd::{AsRawFd as _, FromRawFd as _};
+    use std::os::fd::AsRawFd as _;
     let _guard = serial_guard();
     let dir = tmp("inventory-command-event-stderr-trickle");
     let driver = gcc(
@@ -756,11 +754,9 @@ fn event_log_dash_stderr_move_cancelled_under_slow_reader() {
     // Stall: stderr is a 4 KiB pipe drained at ~20 KiB/s, so the move
     // takes seconds while every write makes progress (the 5 s
     // no-progress window never expires).
-    let mut fds = [0 as libc::c_int; 2];
-    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
-    // SAFETY: `pipe` returned two fresh owned descriptors.
-    let stderr_read = unsafe { std::fs::File::from_raw_fd(fds[0]) };
-    let stderr_write = unsafe { std::fs::File::from_raw_fd(fds[1]) };
+    let (read, write) = std::io::pipe().expect("pipe");
+    let stderr_read = std::fs::File::from(std::os::fd::OwnedFd::from(read));
+    let stderr_write = std::fs::File::from(std::os::fd::OwnedFd::from(write));
     assert_eq!(
         unsafe {
             libc::fcntl(

@@ -34,6 +34,7 @@ disallowed-methods = [
     { path = "libc::execv", reason = "owner: src/process/child.rs" },
     { path = "libc::execve", reason = "owner: src/process/child.rs" },
     { path = "libc::execvp", reason = "owner: src/process/child.rs" },
+    { path = "libc::pipe", reason = "a pipe closes on exec: std::io::pipe (tests: test_support::cloexec_pipe)" },
     { path = "std::env::var", reason = "owner: src/env_switches.rs (env_switches::var)" },
     { path = "std::env::var_os", reason = "owner: src/env_switches.rs (env_switches::var_os)" },
     { path = "std::env::vars", reason = "owner: src/env_switches.rs" },

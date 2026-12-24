@@ -841,8 +841,7 @@ fn pty_a_shed_restore_is_retried_once() {
 /// not read: past it each line is shed after the floor wait, counted.
 #[test]
 fn notices_on_a_stalled_stderr_share_one_budget() {
-    let mut fds = [0; 2];
-    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    let fds = crate::test_support::cloexec_pipe();
     let (reader, writer) = unsafe { (File::from_raw_fd(fds[0]), File::from_raw_fd(fds[1])) };
     let mut sink =
         crate::sink::SinkWriter::new(crate::sink::StdoutInner::File(writer.try_clone().unwrap()))

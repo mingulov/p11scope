@@ -198,8 +198,11 @@ fn read_report(pipe: RawFd) -> String {
 
 #[test]
 fn fenced_child_reports_the_denial_table() {
-    let mut fds = [0; 2];
-    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0, "pipe failed");
+    let (read, write) = std::io::pipe().expect("pipe failed");
+    let fds = [
+        std::os::fd::IntoRawFd::into_raw_fd(read),
+        std::os::fd::IntoRawFd::into_raw_fd(write),
+    ];
     let pid = unsafe { libc::fork() };
     assert!(pid >= 0, "fork failed");
     if pid == 0 {

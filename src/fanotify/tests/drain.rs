@@ -711,9 +711,8 @@ fn learn_blocked_send_marks_lost_tail_at_shutdown() {
 #[test]
 fn learn_tail_deadline_anchors_to_the_stop_instant() {
     use std::os::unix::io::FromRawFd;
-    let mut fds = [0; 2];
     // SAFETY: libc pipe into a live array; checked before use.
-    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    let fds = crate::test_support::cloexec_pipe();
     // SAFETY: fresh owned fds from the pipe above.
     let reader = unsafe { std::os::fd::OwnedFd::from_raw_fd(fds[0]) };
     let writer = unsafe { std::os::fd::OwnedFd::from_raw_fd(fds[1]) };
@@ -760,9 +759,8 @@ fn learn_tail_deadline_anchors_to_the_stop_instant() {
 fn learn_tail_read_error_is_counted_and_filed() {
     use std::os::unix::io::FromRawFd;
     use std::sync::atomic::Ordering;
-    let mut fds = [0; 2];
     // SAFETY: libc pipe into a live array; checked before use.
-    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    let fds = crate::test_support::cloexec_pipe();
     // SAFETY: fresh owned fds from the pipe above.
     let reader = unsafe { std::os::fd::OwnedFd::from_raw_fd(fds[0]) };
     let writer = unsafe { std::os::fd::OwnedFd::from_raw_fd(fds[1]) };

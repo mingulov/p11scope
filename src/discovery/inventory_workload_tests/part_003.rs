@@ -240,12 +240,7 @@ fn owned_pidfd_census_classifier() {
     );
     // Foreign FD shapes never move the owned needle: a pipe, a
     // socketpair, and an eventfd stay open for the rest of the test.
-    let mut pipe_fds = [0; 2];
-    assert_eq!(
-        unsafe { libc::pipe(pipe_fds.as_mut_ptr()) },
-        0,
-        "pipe opens"
-    );
+    let pipe_fds = crate::test_support::cloexec_pipe();
     // SAFETY: `pipe` returned two live fds this test owns.
     let (_pipe_read, _pipe_write) = unsafe {
         (

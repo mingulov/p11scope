@@ -126,9 +126,8 @@ fn task_id_of(point: &std::path::Path) -> u64 {
 /// reads EOF.
 fn pipe_group() -> (std::os::unix::io::OwnedFd, std::os::unix::io::OwnedFd) {
     use std::os::unix::io::FromRawFd;
-    let mut fds = [0; 2];
     // SAFETY: pipe(2) on a live array; both ends checked below.
-    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    let fds = crate::test_support::cloexec_pipe();
     // SAFETY: fcntl on our own live fds.
     let flags = unsafe { libc::fcntl(fds[0], libc::F_GETFL) };
     assert!(flags >= 0, "F_GETFL reads the pipe flags");

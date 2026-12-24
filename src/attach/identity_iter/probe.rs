@@ -222,11 +222,9 @@ pub fn spawn_exec_mapping_child(paths: &[PathBuf]) -> io::Result<MappedChild> {
                 .map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))
         })
         .collect::<Result<_, _>>()?;
-    let mut pipe = [0; 2];
-    // SAFETY: `pipe` writes two fresh fds on success.
-    if unsafe { libc::pipe(pipe.as_mut_ptr()) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
+    use std::os::fd::IntoRawFd as _;
+    let (read, write) = io::pipe()?;
+    let pipe = [read.into_raw_fd(), write.into_raw_fd()];
     // SAFETY: `fork` in a multithreaded parent is sound when the child
     // issues only async-signal-safe calls and `_exit`s (documented above).
     // Test-only parent-death owner (same body as
@@ -367,11 +365,7 @@ pub fn spawn_pause_children(count: u32) -> io::Result<Vec<MappedChild>> {
     // `getppid` recheck cannot observe thread death, so the child
     // misses its death signal and parks in `pause()` forever.
     #[cfg(test)]
-    let mut ready = [0; 2];
-    #[cfg(test)]
-    if unsafe { libc::pipe(ready.as_mut_ptr()) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
+    let ready = crate::test_support::cloexec_pipe();
     let mut children = Vec::with_capacity(count as usize);
     for _ in 0..count {
         // SAFETY: like `spawn_exec_mapping_child`, but the child only

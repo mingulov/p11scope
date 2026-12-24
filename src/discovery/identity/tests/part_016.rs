@@ -403,10 +403,8 @@
         // The file lands on the tmpfs: writing before the mount would
         // hide it under the mountpoint.
         std::fs::write(&file_path, b"clone-mount-identity-bytes").expect("write tmpfs file");
-        let mut ready = [0 as libc::c_int; 2];
-        let mut done = [0 as libc::c_int; 2];
-        assert_eq!(unsafe { libc::pipe(ready.as_mut_ptr()) }, 0, "ready pipe");
-        assert_eq!(unsafe { libc::pipe(done.as_mut_ptr()) }, 0, "done pipe");
+        let ready = crate::test_support::cloexec_pipe();
+        let done = crate::test_support::cloexec_pipe();
         // SAFETY: single-threaded test binary (the runner passes
         // `--test-threads=1`); the child runs syscalls only, then
         // `_exit`, touching nothing the parent allocated after this.

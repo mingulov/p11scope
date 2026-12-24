@@ -559,8 +559,7 @@ fn randomized_mutations_never_panic() {
 }
 
 fn pipe() -> (OwnedFd, OwnedFd) {
-    let mut fds = [0; 2];
-    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0, "pipe()");
+    let fds = crate::test_support::cloexec_pipe();
     // SAFETY: `pipe()` returned two new owned fds.
     unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) }
 }

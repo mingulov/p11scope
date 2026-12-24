@@ -388,9 +388,7 @@ fn ready_idle_timeout_margin_at_default_ring() {
 /// A pipe pair for readiness-wait tests: readable end borrowed, write
 /// end owned, both closed on drop.
 fn readiness_pipe() -> (OwnedFd, OwnedFd) {
-    let mut fds = [-1; 2];
-    // SAFETY: fds points to two writable integers; pipe initializes both.
-    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    let fds = crate::test_support::cloexec_pipe();
     // SAFETY: successful pipe returned two distinct owned descriptors.
     unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) }
 }

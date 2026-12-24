@@ -155,8 +155,7 @@ impl PassDriver<WedgePin> for WedgeDriver {
 /// (leaked at test end — one FD, test-only — since a detached worker's
 /// exit is not joinable).
 fn blocking_pipe() -> (i32, std::fs::File) {
-    let mut fds = [0 as libc::c_int; 2];
-    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0, "pipe works");
+    let fds = crate::test_support::cloexec_pipe();
     let read_fd = fds[0];
     // SAFETY: `pipe` returned two owned FDs; the write end moves into the File.
     let write = unsafe { std::fs::File::from_raw_fd(fds[1]) };

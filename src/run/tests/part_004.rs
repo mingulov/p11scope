@@ -254,9 +254,11 @@ fn owned_child_exec_preserves_no_new_privs() {
 
 #[test]
 fn owned_child_does_not_inherit_unrelated_descriptors() {
-    let mut fds = [-1; 2];
-    // SAFETY: fds points to two writable integers; pipe initializes both.
-    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    let fds = crate::test_support::cloexec_pipe();
+    // The read end must be inheritable: the test is about the program not
+    // getting it all the same.
+    // SAFETY: clears the flags of our own descriptor.
+    assert_eq!(unsafe { libc::fcntl(fds[0], libc::F_SETFD, 0) }, 0);
     // SAFETY: successful pipe returned two distinct owned descriptors.
     let inherited = unsafe { OwnedFd::from_raw_fd(fds[0]) };
     let _writer = unsafe { OwnedFd::from_raw_fd(fds[1]) };

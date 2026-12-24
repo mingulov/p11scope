@@ -18,6 +18,10 @@ pub(crate) mod isolation;
 #[cfg(test)]
 pub(crate) mod item_pins;
 #[cfg(test)]
+pub(crate) mod pipes;
+#[cfg(test)]
+pub(crate) use pipes::cloexec_pipe;
+#[cfg(test)]
 pub(crate) mod split_sources;
 #[cfg(test)]
 pub(crate) mod test_paths;

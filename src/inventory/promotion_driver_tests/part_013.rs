@@ -84,3 +84,103 @@ fn cancel_during_a_pending_commit_leaves_nothing_for_the_next_lane() {
     assert_eq!(stops.len(), 1, "{stops:?}");
     assert!(stops[0].1.starts_with("DispositionRequired;"), "{stops:?}");
 }
+
+/// Start a preparation whose worker runs until the returned sender fires.
+fn start_held_preparation(driver: &mut ClassicDriver<'_>) -> std::sync::mpsc::Sender<()> {
+    use crate::attach::selected_detailed::SelectedPreparationFailure;
+    queue_request(driver.display_mut().expect("display"));
+    let request = driver
+        .display_mut()
+        .expect("display")
+        .take_promotion_request()
+        .expect("mailbox holds it");
+    let capacity = driver
+        .coordinator()
+        .reserve_promotion_install()
+        .expect("capacity reserves");
+    // Production shows the request as preparing from here on.
+    let update = request.status_update(crate::inventory_promotion::PromotionOutcome::Preparing);
+    driver
+        .display_mut()
+        .expect("display")
+        .set_promotion_status(update);
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    driver
+        .selected_mut()
+        .start(
+            request,
+            capacity,
+            Box::new(StubActivationSource),
+            move || {
+                let _ = gate.recv();
+                PreparationOutcome::Failed(SelectedPreparationFailure::scripted_settled())
+            },
+        )
+        .expect("service starts");
+    release
+}
+
+fn ended_at_stop(driver: &mut ClassicDriver<'_>) -> usize {
+    gaps(driver)
+        .iter()
+        .filter(|(subject, reason)| {
+            subject == "selected promotion ended" && reason == PromotionEnd::RunStopped.label()
+        })
+        .count()
+}
+
+/// No tick follows a stop, so a preparation still running, or a request never
+/// taken, is named by the stop itself. A run without one says nothing.
+#[test]
+fn stop_names_a_promotion_still_under_way() {
+    for case in ["preparing", "queued", "none"] {
+        let mut coordinator = coordinator();
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        let release = (case == "preparing").then(|| start_held_preparation(&mut driver));
+        if case == "queued" {
+            queue_request(driver.display_mut().expect("display"));
+        }
+        driver.on_stop_requested();
+        assert_eq!(
+            ended_at_stop(&mut driver),
+            usize::from(case != "none"),
+            "{case}: {:?}",
+            gaps(&mut driver)
+        );
+        if let Some(release) = release {
+            release.send(()).expect("the worker waits");
+        }
+    }
+}
+
+/// The retained drain runs no stop hook: its entry names the preparation.
+#[test]
+fn retained_entry_names_a_promotion_still_under_way() {
+    let mut coordinator = coordinator();
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    let mut lane = joint_lane(WindDownIo::completing(), false);
+    lane.set_scripted_joint_begin_for_test(Some(Ok(())));
+    lane.set_scripted_commit_poll_for_test(Some(Ok(JointCommitProgress::Pending)));
+    driver.seat_mut().install(lane);
+    driver.seat_mut().set_commit_pending(true);
+    let release = start_held_preparation(&mut driver);
+    let outcome = super::tests::retain_with_cause(
+        &mut driver,
+        crate::inventory_capture::ZeroPassCause::Deadline,
+        None,
+    );
+    let (run, error) = super::tests::retained_run_of(outcome);
+    let stop_now = || false;
+    let clock = super::tests::consume_clock(&stop_now);
+    let _ = driver.consume_retained_run_with_bound(
+        run,
+        error,
+        &clock,
+        &mut |_, _| Ok(()),
+        Duration::from_millis(200),
+    );
+    assert_eq!(ended_at_stop(&mut driver), 1, "{:?}", gaps(&mut driver));
+    release.send(()).expect("the worker waits");
+}

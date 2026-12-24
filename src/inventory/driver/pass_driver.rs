@@ -571,16 +571,7 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
             // after it. The post-retirement hook below is then a no-op.
             self.run_semantic_terminal_sequence();
         }
-        // DR37: cancel promotion work and reclaim held installs, then
-        // poll the service once per hook without installing: teardown
-        // never starts new lanes, and later ticks drain the service.
-        self.selected
-            .cancel(crate::inventory_promotion::PromotionEnd::RunStopped);
-        self.reclaim_pending_install(crate::inventory_promotion::PromotionEnd::RunStopped);
-        if let Some(event) = self.selected.poll_event() {
-            self.apply_lifecycle_event(event);
-            self.reclaim_pending_install(crate::inventory_promotion::PromotionEnd::RunStopped);
-        }
+        self.end_promotion_work_at_stop();
         // A stop during A's promotion finish keeps that finish and
         // discloses once that later process exits retire nothing (§8.6).
         if first_stop

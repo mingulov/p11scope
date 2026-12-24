@@ -211,6 +211,10 @@ impl ClassicDriver<'_> {
         // commit, a winding or ownerless publication settles or is held
         // here. A seated one stays with the retained commit poll.
         self.own_terminal_joint_publications(TerminalPath::RetainedEntry);
+        // Also the stop hook's job: after a stop request it has run already.
+        if !self.stop.requested() {
+            self.end_promotion_work_at_stop();
+        }
         // Name a deadline-retained pending publication: a slow drain
         // is visible instead of a silent hang.
         if run.stop_cause == Some(crate::inventory_capture::ZeroPassCause::Deadline)

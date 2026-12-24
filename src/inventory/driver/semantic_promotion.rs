@@ -127,6 +127,31 @@ impl ClassicDriver<'_> {
         }
     }
 
+    /// The run is ending and no later tick serves promotions: cancel the
+    /// work, take back a held handoff and poll once for an end that is
+    /// already there. Nothing installs after this. Work still under way, and
+    /// a request never taken, would end without a word, so a gap names them.
+    pub(in crate::inventory) fn end_promotion_work_at_stop(&mut self) {
+        use crate::inventory_promotion::{PromotionEnd, PromotionState};
+        self.selected.cancel(PromotionEnd::RunStopped);
+        self.reclaim_pending_install(PromotionEnd::RunStopped);
+        if let Some(event) = self.selected.poll_event() {
+            self.apply_lifecycle_event(event);
+            self.reclaim_pending_install(PromotionEnd::RunStopped);
+        }
+        let queued = self
+            .display
+            .as_ref()
+            .is_some_and(|display| display.promotion_state() == PromotionState::Queued);
+        if queued || !self.selected.is_idle() {
+            self.coordinator.enter_terminal_phase();
+            self.coordinator.note_scope_gap(
+                "selected promotion ended".into(),
+                PromotionEnd::RunStopped.label().to_string(),
+            );
+        }
+    }
+
     /// DR37 promotion polling, every tick after the display tick:
     /// stopping observations, one service event, held-install drive,
     /// eager retire, then new takes. Displayless runs skip the

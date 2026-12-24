@@ -177,7 +177,6 @@ fn remember_on_full_map_without_prep_evicts_through_the_fallback() {
                 object: 0,
             },
             FoldedPair {
-                caller: None,
                 pid: 7,
                 owner_start: None,
                 folded_since: at,
@@ -193,7 +192,7 @@ fn remember_on_full_map_without_prep_evicts_through_the_fallback() {
     native
         .scene
         .coordinator
-        .remember_folded_pair(key, None, (7, None), 3, at + 1);
+        .remember_folded_pair(key, (7, None), 3, at + 1);
     assert_eq!(
         native.scene.coordinator.folded_pairs.pair_folded.len(),
         2,
@@ -585,7 +584,6 @@ fn finishing_a_domain_drops_its_folded_pairs_and_latches() {
                 object: 1,
             },
             FoldedPair {
-                caller: None,
                 pid: 7,
                 owner_start: None,
                 folded_since: 100,
@@ -816,7 +814,6 @@ fn folded_victim_sweep_resumes_past_its_first_window() {
                 object: i as u32,
             },
             FoldedPair {
-                caller: None,
                 pid,
                 owner_start: None,
                 folded_since: at + i as u64,
@@ -832,7 +829,6 @@ fn folded_victim_sweep_resumes_past_its_first_window() {
                 object: (EVER_ENUMERATED_SWEEP + 1 + i) as u32,
             },
             FoldedPair {
-                caller: None,
                 pid: 900_000 + i as u32,
                 owner_start: None,
                 folded_since: at + 5000 + i as u64,

@@ -29,6 +29,8 @@ enum Step {
     Count(u64),
     /// The process stays without news until its refused pair is put away.
     Quiet,
+    /// So much later that the base of an ended process is forgotten too.
+    LongQuiet,
     /// The process is seen to be gone.
     Gone,
     /// Its row has been shown and may go into the sum of the ended processes.
@@ -74,8 +76,9 @@ fn told_and_folded(groups: &[&[Step]]) -> (u64, u64, bool) {
     let (mut native, _) = NativeScene::new();
     native.answer(8, 500, 42);
     native.scene.source.spawn(8, 500);
-    // As in a running capture: a fold looks at its readings.
-    let folds = |step: &Step| matches!(step, Step::Gone);
+    // As in a running capture: a fold looks at its readings, and its counting
+    // has an end.
+    let folds = |step: &Step| matches!(step, Step::Gone | Step::End);
     if groups.iter().any(|group| group.iter().any(folds)) {
         let coordinator = &mut native.scene.coordinator;
         coordinator.begin_capture_coverage(CaptureScopeCoverage::System);
@@ -256,12 +259,11 @@ fn told_and_folded(groups: &[&[Step]]) -> (u64, u64, bool) {
                 }
                 Step::NoRoom => native.scene.coordinator.set_pair_prune_cap_for_test(0),
                 Step::End => end_the_counting(&mut native),
-                Step::Quiet => {
-                    let at = native.stamps.tick();
-                    native
-                        .scene
-                        .coordinator
-                        .prune_departed_native_state(at + EXEC_STATE_GRACE_NS);
+                Step::Quiet | Step::LongQuiet => {
+                    let long = matches!(step, Step::LongQuiet);
+                    let more = if long { PAIR_TOMBSTONE_KEEP_NS } else { 0 };
+                    let at = native.stamps.tick() + EXEC_STATE_GRACE_NS + more;
+                    native.scene.coordinator.prune_departed_native_state(at);
                 }
             }
         }
@@ -276,7 +278,11 @@ fn told_and_folded(groups: &[&[Step]]) -> (u64, u64, bool) {
     {
         end_the_counting(&mut native);
     }
+    // Both ends of a capture finish the domain before they name what is open.
+    let domain = native.domain;
+    native.stage(NativeBatch::Finish { domain });
     let coordinator = &mut native.scene.coordinator;
+    coordinator.commit_batch(false).unwrap();
     // Twice, as two ends of a capture may both do it.
     for _ in 0..2 {
         coordinator.disclose_settled_aggregates_for_final();
@@ -344,6 +350,72 @@ fn calls_of_a_refused_pair_without_room_are_told_once() {
             "{steps:?}: {rows} in rows, {gaps} in gaps"
         );
     }
+}
+
+/// A refused pair is put away, its process ends, and its base is forgotten.
+/// The counter still brings the calls that were made before that.
+#[test]
+fn calls_of_a_forgotten_refused_pair_are_told_once() {
+    use Step::*;
+    let cases: [(&[Step], u64); 6] = [
+        (&[Row(3), Quiet, Ends, LongQuiet, Count(5)], 5),
+        (&[Row(3), Quiet, Ends, LongQuiet, Count(5), Count(9)], 9),
+        (&[Row(3), Count(4), Quiet, Ends, LongQuiet, Count(9)], 9),
+        (&[Row(3), Quiet, Ends, LongQuiet, LongQuiet, Count(5)], 5),
+        // The kernel's row comes again for the same process.
+        (&[Row(3), Quiet, Gone, LongQuiet, Again(6), Count(9)], 9),
+        (
+            &[NoRoom, Row(3), Quiet, Mapped, Row(3), Count(9), Count(12)],
+            12,
+        ),
+    ];
+    for (steps, kernel) in cases {
+        let each: Vec<_> = steps.iter().map(std::slice::from_ref).collect();
+        let (rows, gaps) = told(&each);
+        assert_eq!(
+            rows + gaps,
+            kernel,
+            "{steps:?}: {rows} in rows, {gaps} in gaps"
+        );
+    }
+}
+
+/// What is kept for refused pairs is one entry for each row of the kernel, and
+/// the kernel's table has room for so many rows and gives none up. Neither
+/// time nor further readings add entries, and the end of the domain drops all.
+#[test]
+fn refused_pairs_keep_one_entry_for_each_row_of_the_kernel() {
+    const PIDS: std::ops::Range<u32> = 100..140;
+    let (mut native, _) = NativeScene::new();
+    let mut rows = Vec::new();
+    for pid in PIDS {
+        native.answer(pid, 500, u64::from(pid));
+        native.scene.source.spawn(pid, 500);
+        let adapter = &mut native.scene.coordinator.adapter;
+        adapter.admit(pid, ImageAuthority::ScanPinned, 50).unwrap();
+        let mut row = native.row(u64::from(pid), 1, pid, 100, 0);
+        row.entry_count = 3;
+        rows.push(row);
+    }
+    native.witness(rows);
+    let kept = |native: &NativeScene| native.scene.coordinator.pairs.refused_pairs.len();
+    assert_eq!(kept(&native), PIDS.len(), "every pair is refused");
+    for pid in PIDS {
+        native.scene.source.kill(pid);
+    }
+    for round in 1..=4u64 {
+        let at = native.stamps.tick() + round * (EXEC_STATE_GRACE_NS + PAIR_TOMBSTONE_KEEP_NS);
+        native.scene.coordinator.prune_departed_native_state(at);
+        let counts = PIDS.map(|pid| (u64::from(pid), 1, 0, 3 + round)).collect();
+        native.counts_read(Vec::new(), counts);
+        native.scene.coordinator.commit_batch(false).unwrap();
+        assert_eq!(kept(&native), PIDS.len(), "round {round}");
+        let pairs = &native.scene.coordinator.pairs;
+        assert_eq!(pairs.pair_counts.len(), 0, "no second entry, round {round}");
+    }
+    let domain = native.domain;
+    native.stage(NativeBatch::Finish { domain });
+    assert_eq!(kept(&native), 0, "the domain has ended");
 }
 
 /// Several readings may wait for one publication. They start at the same

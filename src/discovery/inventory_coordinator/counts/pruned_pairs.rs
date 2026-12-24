@@ -207,7 +207,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         base, base_since, ..
                     },
                 ) => Some((*base, *base_since)),
-                None => None,
+                None => self.pairs.told_of_refused_pair(key),
             })
             .unwrap_or((0, 0))
     }
@@ -352,10 +352,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     victims.push(*key);
                 }
             }
-            let evicted: HashSet<PairKey> = victims.iter().copied().collect();
-            if !evicted.is_empty() {
-                self.name_calls_after_refusal(|key| evicted.contains(key));
-            }
             for key in victims {
                 self.pruned_pairs.pair_dropped_tombstones.remove(&key);
                 self.pruned_pairs.pair_prune_overflow =
@@ -384,7 +380,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 .saturating_sub(self.pruned_pairs.pair_dropped_tombstones.len()),
         );
         self.preevict_folded_room(folds_expected, gone_memo, start_memo);
-        let mut forgotten = HashSet::new();
         for key in due {
             let Some(PairTarget::Dropped {
                 base,
@@ -428,15 +423,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             } else {
                 self.pruned_pairs.pair_prune_overflow =
                     self.pruned_pairs.pair_prune_overflow.saturating_add(1);
-                // What is named below is told too, if the pair comes back.
-                let (caller, read) = self.pairs.read_after_refusal(&key);
-                let told = read.max(base);
-                self.remember_folded_pair(key, caller, (pid, owner_start), told, now_ns);
-                forgotten.insert(key);
+                self.remember_folded_pair(key, (pid, owner_start), base, now_ns);
             }
-        }
-        if !forgotten.is_empty() {
-            self.name_calls_after_refusal(|key| forgotten.contains(key));
         }
         // Age drain: a tombstone past the keep window leaves the map
         // only for a gone task whose base is past the window too; the
@@ -457,7 +445,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let (start, end) =
             Self::rotate_sweep_window(&mut expired, &mut self.pruned_pairs.pair_drain_cursor);
         let source = self.adapter.source();
-        let mut victims = HashSet::new();
+        let mut victims = Vec::new();
         for (key, _, pid) in &expired[start..end] {
             let owner_start = self
                 .pruned_pairs
@@ -465,11 +453,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 .get(key)
                 .and_then(|tomb| tomb.owner_start);
             if Self::tombstone_owner_gone(gone_memo, start_memo, source, *pid, owner_start) {
-                victims.insert(*key);
+                victims.push(*key);
             }
-        }
-        if !victims.is_empty() {
-            self.name_calls_after_refusal(|key| victims.contains(key));
         }
         let mut drained = 0u64;
         for key in victims {

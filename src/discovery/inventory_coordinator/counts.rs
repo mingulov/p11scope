@@ -53,9 +53,11 @@ owned_state! {
         /// `pair_dropped_tombstones` once their base is older than the
         /// grace, keeping the exact base for a late revival.
         pair_targets: HashMap<PairKey, PairTarget>,
-        /// Pairs of known processes whose count was refused, for the calls
-        /// that follow. One entry per such pair until it has a target again,
-        /// its process is gone or the capture ends.
+        /// Pairs whose count was refused, or whose program is not identified,
+        /// for the calls that follow: a counter may bring some long after the
+        /// process ended. An entry stays until the pair has a target again or
+        /// the domain ends. Each belongs to one row of the kernel's table,
+        /// which has room for 65,536 rows and gives none up.
         refused_pairs: HashMap<PairKey, refused_pairs::RefusedPair>,
         /// Counts that were read after the counting ended, until their gaps.
         after_end: HashMap<PairKey, after_end::CallsAfterEnd>,
@@ -186,11 +188,21 @@ pub(super) const MAX_PRUNED_PAIR_TOMBSTONES: usize = 65_536;
 /// age fold once, like a bound fold — so the map stays flat under
 /// churn instead of living until domain stop, while a live task's
 /// tombstone stays for its late revival. A later revival past a
-/// drained (gone-task) tombstone starts from zero, exactly like
-/// past a bound-folded row.
+/// drained (gone-task) tombstone starts from what its refused pair
+/// was told, or from zero when no calls of it were told.
 pub(super) const PAIR_TOMBSTONE_KEEP_NS: u64 = 2 * EXEC_STATE_GRACE_NS;
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
+    /// Whether the counts of the pair were dropped and no row takes later
+    /// ones, however long ago that was.
+    fn is_dropped_pair(&self, key: &PairKey) -> bool {
+        self.pruned_pairs.base_of(key).is_some()
+            || match self.pairs.pair_targets.get(key) {
+                Some(target) => matches!(target, PairTarget::Dropped { .. }),
+                None => self.pairs.refused_pairs.contains_key(key),
+            }
+    }
+
     /// Merges one witness read's counts (C7 C4): each row's first-sight
     /// `entry_count` and each refresh count join their pair by maximum
     /// (with the observing read), and bound pairs whose count advanced
@@ -207,10 +219,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             let count = self
                 .pairs
                 .through_end(ended_ns, key, row.entry_count, first_ns);
-            let dropped = matches!(
-                self.pairs.pair_targets.get(&key),
-                Some(PairTarget::Dropped { .. })
-            ) || self.pruned_pairs.base_of(&key).is_some();
+            let dropped = self.is_dropped_pair(&key);
             if !dropped {
                 self.pairs
                     .pair_counts
@@ -266,10 +275,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             let key = PairKey::of_update(batch.domain, update);
             let read_ns = batch.rows_read_ns;
             let count = self.pairs.through_end(ended_ns, key, update.count, read_ns);
-            let dropped = matches!(
-                self.pairs.pair_targets.get(&key),
-                Some(PairTarget::Dropped { .. })
-            ) || self.pruned_pairs.base_of(&key).is_some();
+            let dropped = self.is_dropped_pair(&key);
             // Keep the refresh PRE bound for future base coverage and
             // the common POST bound for this count's observation. Neither
             // claims exactly when this particular pair was looked up.
@@ -530,7 +536,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 );
                 self.pairs.pair_counts.remove(&key);
                 let who = self.with_pid(caller);
-                self.pairs.note_refused_pair(key, who, count.count);
+                self.pairs
+                    .note_refused_pair(key, who, (count.count, count.anchor_ns));
                 continue;
             }
             self.bump_placement_generation(key);
@@ -737,7 +744,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         modules: &[ModuleKey],
     ) {
         let key = PairKey::of(row);
-        self.pairs.resume_refused_pair(&key);
+        let told = self.pairs.resume_refused_pair(&key);
         self.pairs.note_caller_after_end(&key, caller);
         let held_first = self
             .pairs
@@ -783,17 +790,21 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // caller's and count from the row's first entry (data
             // always: a known count is never dropped), the first one
             // included, whichever function it entered.
-            None => self
-                .pruned_pairs
-                .base_of(&key)
-                .map_or((0, 0, 0, held_first), |pruned| {
-                    (
-                        pruned.base,
-                        pruned.base,
-                        pruned.base_since,
-                        pruned.base_since,
-                    )
-                }),
+            // Without a tombstone the refused pair still knows how far its
+            // calls were told, and needs no other memory of its fold.
+            None => {
+                let pruned = self.pruned_pairs.base_of(&key);
+                match pruned.map(|pruned| (pruned.base, pruned.base_since)) {
+                    Some((base, since)) => (base, base, since, since),
+                    None => match told {
+                        Some((base, since)) => {
+                            self.folded_pairs.base_is_known(&key);
+                            (base, base, since, since)
+                        }
+                        None => (0, 0, 0, held_first),
+                    },
+                }
+            }
         };
         if self.diag.is_on() {
             let mut record =

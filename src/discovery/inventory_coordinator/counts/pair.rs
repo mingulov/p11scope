@@ -90,8 +90,6 @@ pub(in crate::discovery::engine::inventory_coordinator) struct PrunedPairBase {
 /// past the folded base instead of re-crediting.
 #[derive(Debug, Clone, Copy)]
 pub(in crate::discovery::engine::inventory_coordinator) struct FoldedPair {
-    /// Whose calls the pair had, when a caller was known.
-    pub(in crate::discovery::engine::inventory_coordinator) caller: Option<CallerId>,
     pub(in crate::discovery::engine::inventory_coordinator) pid: u32,
     pub(in crate::discovery::engine::inventory_coordinator) folded_since: u64,
     pub(in crate::discovery::engine::inventory_coordinator) base: u64,

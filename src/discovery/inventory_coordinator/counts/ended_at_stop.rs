@@ -85,15 +85,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             let through = recovery.unknown_through();
             note(*key, recovery.caller(), through, recovery.watermark());
         }
-        // A pair that there was no room for has no target. What was read since
-        // is held under its key.
-        for (key, held) in &self.pairs.pair_counts {
-            if !self.pairs.pair_targets.contains_key(key)
-                && let Some((caller, base)) = self.folded_pairs.last_owner(key)
-            {
-                note(*key, caller, held.count, base);
-            }
-        }
         for pending in self.placement.pending() {
             note(pending.key, pending.caller, 0, pending.observation.count);
         }

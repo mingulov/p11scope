@@ -118,15 +118,17 @@ impl FoldedPairs {
         ]
     }
 
-    /// The last caller of a remembered pair, and the count told for it.
-    pub(crate) fn last_owner(&self, key: &PairKey) -> Option<(CallerId, u64)> {
-        let folded = self.pair_folded.get(key)?;
-        folded.caller.map(|caller| (caller, folded.base))
-    }
-
     /// A new decision for the pair makes its folded base stale.
     pub(crate) fn forget(&mut self, key: &PairKey) {
         self.pair_folded.remove(key);
+    }
+
+    /// The pair comes back and its base is known from elsewhere: neither the
+    /// memory of its fold nor the loss of that memory says anything more.
+    pub(crate) fn base_is_known(&mut self, key: &PairKey) {
+        self.forget(key);
+        self.pair_fold_lost.remove(key);
+        self.pair_fold_lost_overflow.remove(key);
     }
 
     /// The folded base a revived pair must be disclosed past, taken once:
@@ -272,7 +274,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.placement.forget(&key);
         // A reading that comes later still has an owner to be named with.
         let who = self.with_pid(caller);
-        self.pairs.note_refused_pair(key, who, base);
+        self.pairs.note_refused_pair(key, who, (base, base_since));
     }
 
     /// Whether an ended process may have calls that no reading brought yet:
@@ -458,7 +460,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     pub(in crate::discovery::engine::inventory_coordinator) fn remember_folded_pair(
         &mut self,
         key: PairKey,
-        caller: Option<CallerId>,
         (pid, owner_start): (u32, Option<u64>),
         base: u64,
         now_ns: u64,
@@ -476,7 +477,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.folded_pairs.pair_folded.insert(
             key,
             FoldedPair {
-                caller,
                 pid,
                 folded_since: now_ns,
                 base,

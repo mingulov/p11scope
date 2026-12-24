@@ -12,6 +12,8 @@ pub(in crate::discovery::engine::inventory_coordinator) struct RefusedPair {
     owner: RefusedOwner,
     /// The count up to here is in rows and gaps already.
     told: u64,
+    /// When that count was read, at the earliest.
+    told_ns: u64,
     /// The last count read, when it is higher.
     later: Option<PairCount>,
 }
@@ -49,13 +51,14 @@ impl PairCounts {
         &mut self,
         key: PairKey,
         (caller, pid): (CallerId, Option<u32>),
-        told: u64,
+        (told, told_ns): (u64, u64),
     ) {
         self.refused_pairs.insert(
             key,
             RefusedPair {
                 owner: RefusedOwner::Caller { id: caller, pid },
                 told,
+                told_ns,
                 later: None,
             },
         );
@@ -89,25 +92,22 @@ impl PairCounts {
         }
     }
 
-    /// Whose the refused pair was, and the last count read since, or 0.
-    pub(super) fn read_after_refusal(&self, key: &PairKey) -> (Option<CallerId>, u64) {
-        let Some(pair) = self.refused_pairs.get(key) else {
-            return (None, 0);
-        };
-        let later = pair.later.map_or(0, |later| later.count);
-        (pair.caller(), later)
+    /// How far the calls of a refused pair were told, and when that was read.
+    pub(super) fn told_of_refused_pair(&self, key: &PairKey) -> Option<(u64, u64)> {
+        let pair = self.refused_pairs.get(key)?;
+        Some((pair.told, pair.told_ns))
     }
 
-    /// The pair gets a target again: its later calls go there.
-    pub(super) fn resume_refused_pair(&mut self, key: &PairKey) {
-        if let Some(RefusedPair {
-            later: Some(later), ..
-        }) = self.refused_pairs.remove(key)
-        {
+    /// The pair gets a target again: its later calls go there. Gives the
+    /// count that was told already, and when it was read.
+    pub(super) fn resume_refused_pair(&mut self, key: &PairKey) -> Option<(u64, u64)> {
+        let told = self.told_of_refused_pair(key);
+        if let Some(later) = self.refused_pairs.remove(key).and_then(|pair| pair.later) {
             self.pair_counts
                 .entry(*key)
                 .or_insert(HeldPairCount::new(later));
         }
+        told
     }
 }
 
@@ -120,14 +120,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         module: ModuleKey,
         told: u64,
     ) {
-        self.pairs
-            .refused_pairs
-            .entry(PairKey::of(row))
-            .or_insert(RefusedPair {
-                owner: RefusedOwner::Unidentified { module },
-                told,
-                later: None,
-            });
+        let key = PairKey::of(row);
+        let (_, told_ns) = self.pair_drop_base(&key);
+        self.pairs.refused_pairs.entry(key).or_insert(RefusedPair {
+            owner: RefusedOwner::Unidentified { module },
+            told,
+            told_ns,
+            later: None,
+        });
     }
 
     /// The caller and the pid of its process, while its record is kept.
@@ -149,8 +149,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .note_retirement_count_gap(who, base, absolute, why);
     }
 
-    /// Names the later calls of refused pairs that get no row any more, or
-    /// adds them to what the provider has of an unidentified program.
+    /// Names the later calls of refused pairs, or adds them to what the
+    /// provider has of an unidentified program. Only when no reading of the
+    /// pair can come any more: it is forgotten here.
     pub(in crate::discovery::engine::inventory_coordinator) fn name_calls_after_refusal(
         &mut self,
         ended: impl Fn(&PairKey) -> bool,

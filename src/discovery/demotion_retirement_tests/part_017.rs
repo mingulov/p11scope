@@ -270,31 +270,45 @@ fn a_living_row_counts_only_through_its_second_proof() {
 
 /// The first call of a program is read before the record of its start. Then no
 /// known process has the calls, and the provider says how many a program made
-/// that it cannot identify. The calls read later belong to that number too.
+/// that it cannot identify.
+fn an_unidentified_program() -> LiveOrder {
+    let mut scene = LiveOrder::new();
+    let coordinator = &mut scene.native.scene.coordinator;
+    coordinator.begin_capture_coverage(CaptureScopeCoverage::System);
+    scene.pass(false, None);
+    scene.native.scene.attach_all(70, ScopeCustody::System);
+    scene.pass(false, None);
+    let adapter = &scene.native.scene.coordinator.adapter;
+    let seen = adapter.record(adapter.live_id(7).unwrap()).unwrap().first_seen_ns;
+    let at = scene.native.stamps.tick();
+    let mut row = scene.native.row(41, 1, 7, at, 0);
+    row.entry_count = 1;
+    scene.read(vec![row], Vec::new());
+    scene.commit();
+    let at = scene.native.stamps.tick();
+    let batch = DiscoveryBatch::scripted(scene.native.domain, vec![exec_of(7, seen + 1)], at);
+    scene.native.stage(NativeBatch::Lifecycle(batch));
+    scene.drain();
+    scene.commit();
+    for _ in 0..12 {
+        scene.pass(false, None);
+    }
+    scene
+}
+
+/// The calls in rows, in gaps, and of programs that are not identified.
+fn told_with_unidentified(scene: &LiveOrder) -> (u64, u64, u64) {
+    let registry = scene.native.scene.coordinator.registry();
+    let unidentified = registry.unidentified_pids();
+    let unidentified = unidentified.iter().map(|pid| pid.calls_at_least).sum();
+    (calls_in_rows(scene), calls_named_in_gaps(scene), unidentified)
+}
+
+/// The calls read later belong to the number of the unidentified program too.
 #[test]
 fn later_calls_of_an_unidentified_program_are_told() {
     for ended in [false, true] {
-        let mut scene = LiveOrder::new();
-        let coordinator = &mut scene.native.scene.coordinator;
-        coordinator.begin_capture_coverage(CaptureScopeCoverage::System);
-        scene.pass(false, None);
-        scene.native.scene.attach_all(70, ScopeCustody::System);
-        scene.pass(false, None);
-        let adapter = &scene.native.scene.coordinator.adapter;
-        let seen = adapter.record(adapter.live_id(7).unwrap()).unwrap().first_seen_ns;
-        let at = scene.native.stamps.tick();
-        let mut row = scene.native.row(41, 1, 7, at, 0);
-        row.entry_count = 1;
-        scene.read(vec![row], Vec::new());
-        scene.commit();
-        let at = scene.native.stamps.tick();
-        let batch = DiscoveryBatch::scripted(scene.native.domain, vec![exec_of(7, seen + 1)], at);
-        scene.native.stage(NativeBatch::Lifecycle(batch));
-        scene.drain();
-        scene.commit();
-        for _ in 0..12 {
-            scene.pass(false, None);
-        }
+        let mut scene = an_unidentified_program();
         for count in [12, 23, 34, 43] {
             scene.pass(false, Some(count));
         }
@@ -303,11 +317,38 @@ fn later_calls_of_an_unidentified_program_are_told() {
         } else {
             scene.stop(44);
         }
-        let registry = scene.native.scene.coordinator.registry();
-        let unidentified = registry.unidentified_pids();
-        let unidentified: u64 = unidentified.iter().map(|pid| pid.calls_at_least).sum();
-        let told = (calls_in_rows(&scene), calls_named_in_gaps(&scene), unidentified);
-        assert_eq!(told, (0, 0, 44), "ended {ended}");
+        assert_eq!(told_with_unidentified(&scene), (0, 0, 44), "ended {ended}");
+    }
+}
+
+/// The same when its pair was put away, forgotten after its end, or could not
+/// be put away for want of room.
+#[test]
+fn later_calls_of_a_forgotten_unidentified_program_are_told() {
+    for (room, forgotten) in [(true, false), (true, true), (false, false), (false, true)] {
+        let mut scene = an_unidentified_program();
+        scene.pass(false, Some(12));
+        let at = scene.native.stamps.tick() + EXEC_STATE_GRACE_NS;
+        let coordinator = &mut scene.native.scene.coordinator;
+        if !room {
+            coordinator.set_pair_prune_cap_for_test(0);
+        }
+        coordinator.prune_departed_native_state(at);
+        assert!(coordinator.pairs.pair_targets.is_empty(), "it is put away");
+        if forgotten {
+            scene.native.scene.source.kill(7);
+            let coordinator = &mut scene.native.scene.coordinator;
+            coordinator.prune_departed_native_state(at + PAIR_TOMBSTONE_KEEP_NS + 1);
+            assert_eq!(coordinator.dropped_pair_tombstones_for_test(), 0);
+        }
+        scene.read(Vec::new(), vec![(41, 1, 0, 43)]);
+        scene.commit();
+        scene.stop_after_exit(44, false);
+        assert_eq!(
+            told_with_unidentified(&scene),
+            (0, 0, 44),
+            "room {room}, forgotten {forgotten}"
+        );
     }
 }
 

@@ -891,6 +891,32 @@ fn a_second_pass_under_the_cap_skips_only_unchanged_processes_owed_nothing() {
     assert!(!second(Some((start + 1, digest)), false), "new start time");
     assert!(!second(None, false), "owed a scan: not in the priors");
     assert!(!second(Some((start, digest)), true), "holds a provider");
+    // A listing that runs out of its allowance reaches no verdict about
+    // the processes it did not read: they are scanned.
+    let mut priors = ScanPriors::empty();
+    priors.digests.insert(pid, (Some(start), digest));
+    let mut timings = StageTimings::new();
+    let mut table = crate::discovery::handle_table::HandleTable::new(1000);
+    let small = collect_members_identity(
+        &[],
+        &HookRegistry::builtin(),
+        Some(usize::MAX),
+        &mut timings,
+        false,
+        CaptureWorkBudget::new(crate::discovery::scan::ScanLimits {
+            per_object_bytes: 4096,
+            total_bytes: 4096,
+        }),
+        false,
+        &tiers,
+        &priors,
+        &mut table,
+        false,
+    )
+    .0;
+    assert!(small.unchanged_for_test().is_empty());
+    assert!(small.selected.contains(&pid));
+    assert!(!small.digests_for_test().contains_key(&pid));
     let once = run(&ScanPriors::empty(), &none, true);
     assert!(
         once.digests_for_test().is_empty(),
@@ -898,4 +924,25 @@ fn a_second_pass_under_the_cap_skips_only_unchanged_processes_owed_nothing() {
     );
     child.kill().unwrap();
     child.wait().unwrap();
+}
+
+/// The listing that only compares maps has an allowance of its own: one
+/// that runs out of it leaves the pass's allowance as it was, and what it
+/// did not read has no digest, so it is scanned.
+#[test]
+fn a_listing_over_its_allowance_costs_the_deep_scans_nothing() {
+    use super::{CaptureWorkBudget, comparison_listing};
+
+    let pids = [std::process::id()];
+    let mut budget = CaptureWorkBudget::default();
+    let before = budget.consumption_snapshot();
+    let (listed, cut_short) = comparison_listing(&pids, &mut budget, 1 << 20);
+    assert_eq!(listed.len(), 1, "our own maps");
+    assert!(!cut_short);
+    let (listed, cut_short) = comparison_listing(&pids, &mut budget, 512);
+    assert!(listed.is_empty(), "a listing cut short has no entry");
+    assert!(cut_short);
+    assert_eq!(budget.consumption_snapshot(), before);
+    assert_eq!(budget.attempted_io_bytes(), 0);
+    assert_eq!(budget.stopped_reason(), None);
 }

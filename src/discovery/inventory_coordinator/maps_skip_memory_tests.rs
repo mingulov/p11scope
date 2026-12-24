@@ -713,6 +713,16 @@ fn an_unchanged_unread_process_keeps_what_its_scan_earned() {
     for _ in 0..3 {
         coordinator.note_applied_scan_tasks(&unread(true));
         assert_eq!(owed_nothing(&mut coordinator).0, BTreeSet::from([11]));
+        assert_eq!(
+            coordinator
+                .engine
+                .budget
+                .pass_owner_ref()
+                .cursor()
+                .decoded_for_test(),
+            BTreeSet::from([(11, Some(110))]),
+            "the cursor still knows it was scanned"
+        );
     }
     coordinator.note_applied_scan_tasks(&unread(false));
     assert!(owed_nothing(&mut coordinator).0.is_empty());

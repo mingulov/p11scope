@@ -4,6 +4,35 @@
 
 use super::*;
 
+/// The part of the pass's I/O allowance the comparison listing may use, as
+/// one in this many. It is an allowance of its own, on top of the pass's.
+const MAPS_COMPARISON_SHARE: u64 = 8;
+
+/// The maps of `pids` under the cap, only to compare them with the next
+/// pass's. They are read on an allowance of their own, so that large or many
+/// maps never leave the deep scans less than they had. A process the listing
+/// did not read has no entry, so it has no digest and is scanned. The flag
+/// is true when the listing used up its allowance. Of the pass's budget it
+/// takes the deadline and the progress sink and spends nothing.
+pub(in crate::inspect_system) fn comparison_listing(
+    pids: &[u32],
+    budget: &mut CaptureWorkBudget,
+    allowance: u64,
+) -> (Vec<(u32, Vec<MapEntry>)>, bool) {
+    let mut own = CaptureWorkBudget::new(crate::discovery::scan::ScanLimits {
+        per_object_bytes: allowance,
+        total_bytes: allowance,
+    });
+    own.set_deadline(budget.effective_deadline_ns());
+    if let Some(progress) = budget.progress_handle() {
+        own.set_progress(progress);
+    }
+    let (mut listed, unavailable, _) =
+        sweep_process_maps(pids, &mut own).into_selection_with_unavailable();
+    listed.retain(|(pid, _)| !unavailable.contains(pid));
+    (listed, own.attempted_io_bytes() >= allowance)
+}
+
 /// Enumerate the machine, sweep over the cap, deep-scan every selected
 /// member fail-open, pin every view. Progress goes to stderr; stdout stays
 /// empty until the final render, so `--json` stays parseable.
@@ -162,12 +191,21 @@ pub(in crate::inspect_system) fn collect_members_identity(
             );
         } else {
             let sweep_start = monotonic_ns();
-            // A listing the budget cut short leaves processes without a
-            // digest, so they are scanned: no loss to report.
-            compared = sweep_process_maps(&pids, &mut budget)
-                .into_selection_with_unavailable()
-                .0;
-            timings.span(StageKind::Scan, "sweep", sweep_start, monotonic_ns());
+            let allowance = budget.limits().total_bytes / MAPS_COMPARISON_SHARE;
+            let (listed, cut_short) = comparison_listing(&pids, &mut budget, allowance);
+            // Not a loss, so no gap: what was not listed is scanned.
+            let stage = if cut_short {
+                progress!(
+                    "p11scope: maps comparison cut short after {} of {} processes; the rest are scanned",
+                    listed.len(),
+                    pids.len()
+                );
+                "sweep cut short"
+            } else {
+                "sweep"
+            };
+            compared = listed;
+            timings.span(StageKind::Scan, stage, sweep_start, monotonic_ns());
         }
         budget.charge(tiers.identity_checks);
         tiers.order_under_cap(&pids)
@@ -182,9 +220,11 @@ pub(in crate::inspect_system) fn collect_members_identity(
     // selected: its mappings are proven only by scanning it. An empty
     // listing (kernel thread, unreadable maps) compares equal to any
     // other empty one and never skips. Selection order is untouched.
+    // An unread listing is not a listing: it has no digest and no prior.
     let maps = if cap_hit { &sweep } else { &compared };
     let digests: BTreeMap<u32, u64> = maps
         .iter()
+        .filter(|(pid, _)| !sweep_unavailable.contains(pid))
         .map(|(pid, entries)| (*pid, digest_maps_snapshot(entries)))
         .collect();
     // Generation for every swept pid, read beside the digest: priors
@@ -193,6 +233,7 @@ pub(in crate::inspect_system) fn collect_members_identity(
     // and never skip.
     let generations: BTreeMap<u32, u64> = maps
         .iter()
+        .filter(|(pid, _)| !sweep_unavailable.contains(pid))
         .filter_map(|(pid, _)| {
             crate::process::process_start_time(*pid)
                 .ok()

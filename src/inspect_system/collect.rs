@@ -16,7 +16,7 @@ pub(in crate::inspect_system) use members::{
 };
 #[cfg(test)]
 pub(in crate::inspect_system) use members::{
-    member_not_scanned, member_pin_reason, retirement_scan_allows_absence,
+    comparison_listing, member_not_scanned, member_pin_reason, retirement_scan_allows_absence,
 };
 
 /// `p11scope inspect --system` — enumerate, sweep, deep-scan, pin, lower

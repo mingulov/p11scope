@@ -467,8 +467,8 @@ fn every_internal_skip_publishes_a_documented_reason() {
             TABLE_UNAVAILABLE,
         ),
         (
-            crate::discovery::scan::STILL_LOADING_REASON,
-            STILL_LOADING,
+            crate::discovery::scan::MAPPINGS_KEPT_CHANGING_REASON,
+            MAPPINGS_KEPT_CHANGING,
         ),
         (crate::discovery::scan::MAPPING_CHANGED_REASON, DISCOVERY_UNAVAILABLE),
         (

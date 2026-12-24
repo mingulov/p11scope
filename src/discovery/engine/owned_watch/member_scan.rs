@@ -273,7 +273,7 @@ impl Engine {
                     && (names_unknown_tables(&new.reason) || new.reason == MAPPING_CHANGED_REASON)
             })
         });
-        own.iter_mut().for_each(name_a_program_still_loading);
+        own.iter_mut().for_each(name_changing_mappings);
         if complete {
             own.extend(rows.drain(..).map(unread_table_row));
         }
@@ -369,7 +369,7 @@ impl Engine {
     pub(in crate::discovery::engine) fn file_owed_table_gaps(&mut self) {
         let views: Vec<_> = (self.owned_watch.owed_table_gap_rows.keys().copied()).collect();
         for row in self.owned_watch.owed_table_gap_rows.values_mut().flatten() {
-            name_a_program_still_loading(&mut row.row);
+            name_changing_mappings(&mut row.row);
         }
         for view in views {
             self.file_owed_table_gaps_of(view);
@@ -387,7 +387,7 @@ impl Engine {
     /// `OWNED_INCOMPLETE_SCAN_RETRIES` ticks per view (a tick's second
     /// rescan of the same view spends no further retry); then the
     /// partial result and the scan's own gaps stand, as before. Only a scan
-    /// that found no module retries: a rescan replaces the view's modules,
+    /// that found no module retries (but see `unfinished`): a rescan replaces the view's modules,
     /// so retrying a partial result that already attached could detach it
     /// on a second partial scan. A complete scan, a found module, a stopped
     /// capture budget, or a scope the run does not own owes nothing and
@@ -507,9 +507,9 @@ fn unread_table_row(
     row
 }
 
-/// A refused scan that no prompt rescan follows, while the program runs on.
-fn name_a_program_still_loading(row: &mut Skipped) {
+/// A refused scan that no rescan follows, while the program runs on.
+fn name_changing_mappings(row: &mut Skipped) {
     if row.reason == MAPPING_CHANGED_REASON {
-        row.reason = STILL_LOADING_REASON.into();
+        row.reason = MAPPINGS_KEPT_CHANGING_REASON.into();
     }
 }

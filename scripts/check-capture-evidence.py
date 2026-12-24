@@ -1623,10 +1623,10 @@ EXIT_RESCAN_EXECUTABLE_UNKNOWN = {"not_retained", "unreadable"}
 EXIT_RESCAN_UNPROVEN_REASON = "exit not proven at capture end"
 SCAN_BUDGET_REASON = "scan budget exhausted"
 LOADER_CONTEXT_REASON = "no unique attached loader context"
-# A program whose mappings changed during every prompt read of it.
-STILL_LOADING_REASON = (
-    "a running program was still loading a library each time it was read; "
-    "the library was not watched there and its calls may be missing"
+# A program whose mappings changed during each of up to 30 looks at it.
+MAPPINGS_KEPT_CHANGING_REASON = (
+    "a program changed its mappings each time p11scope read it, so a library "
+    "was not looked at in that program; its calls may be missing"
 )
 # Run-tree (v0.7.0): a run that follows the command's child processes
 # files its scope gaps under its own subject with finite reasons
@@ -1941,7 +1941,7 @@ DISCOVERY_REASONS = {
     EXIT_RESCAN_REASON,
     EXIT_RESCAN_UNPROVEN_REASON,
     SCAN_BUDGET_REASON,
-    STILL_LOADING_REASON,
+    MAPPINGS_KEPT_CHANGING_REASON,
     LOADER_CONTEXT_REASON,
 }
 ENTRY_REASONS = {"null pointer", ENTRY_UNAVAILABLE}

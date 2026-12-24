@@ -466,7 +466,7 @@ fn a_program_read_while_it_loads_is_hooked_in_the_next_tick() {
     engine.file_owed_table_gaps();
     let rows = &engine.publish.counters.object_skips;
     assert!(
-        !(rows.iter()).any(|row| row.reason == STILL_LOADING_REASON),
+        !(rows.iter()).any(|row| row.reason == MAPPINGS_KEPT_CHANGING_REASON),
         "it was watched: {rows:?}"
     );
 }
@@ -481,7 +481,7 @@ fn a_program_that_never_stops_loading_is_named_once() {
     };
     let named = Skipped {
         subject: "/opt/p.so".into(),
-        reason: STILL_LOADING_REASON.into(),
+        reason: MAPPINGS_KEPT_CHANGING_REASON.into(),
     };
     let other = half_loaded_children::module_with_a_table("/opt/q.so");
     let view = ProcessViewId(9);

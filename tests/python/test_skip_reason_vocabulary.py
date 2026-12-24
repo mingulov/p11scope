@@ -61,7 +61,7 @@ PRODUCER_CONSTANTS = (
     # Never-stop discovery gaps: one bad manifest object, pre-arm path,
     # or live-ring dequeue gaps without aborting siblings.
     "MANIFEST_OBJECT_UNAVAILABLE",
-    "STILL_LOADING",
+    "MAPPINGS_KEPT_CHANGING",
     "PREARM_OBJECT_UNAVAILABLE",
     "DISCOVERY_TRANSPORT_UNAVAILABLE",
     # Gap-noise folds: mid-flight exits, scan-budget stops and
@@ -224,7 +224,7 @@ def producer_reasons():
         const["LOADER_ARM_LEDGER_FULL"],
         const["DISCOVERY_WORK_CEILING_DEFERRED"],
         const["MANIFEST_OBJECT_UNAVAILABLE"],
-        const["STILL_LOADING"],
+        const["MAPPINGS_KEPT_CHANGING"],
         const["PREARM_OBJECT_UNAVAILABLE"],
         const["DISCOVERY_TRANSPORT_UNAVAILABLE"],
         const["MID_FLIGHT_REASON"],

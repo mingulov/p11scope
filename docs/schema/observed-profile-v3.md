@@ -1361,11 +1361,12 @@ one of:
 - `no unique attached loader context`: a provider whose loader
   context could not be uniquely attached. Distinct from the ceiling
   row: a different operator action.
-- `a running program was still loading a library each time it was read;
-  the library was not watched there and its calls may be missing`: the
-  mappings of the program changed during every prompt read of it, or the
-  capture ended before one succeeded. Later looks are less frequent. With
-  `-v` the diagnostics name the file.
+- `a program changed its mappings each time p11scope read it, so a
+  library was not looked at in that program; its calls may be missing`:
+  up to 30 looks at the program were refused because its mappings changed
+  meanwhile, or the capture ended before a look succeeded. Another process
+  may have the same file hooked; then its calls are counted. The refusals
+  themselves are the generic row.
 
 One more discovery-subject reason names processes that exited while
 discovery re-scanned their memory:

@@ -47,7 +47,7 @@ use crate::discovery::refresh_queue::{
 };
 use crate::discovery::scan::{
     CaptureWorkBudget, LoaderElfFacts, LoaderFactsKey, MAPPING_CHANGED_REASON,
-    NO_TABLE_FOUND_MARKER, ObjectExports, STILL_LOADING_REASON, ScanLimits, ScanOutcome,
+    MAPPINGS_KEPT_CHANGING_REASON, NO_TABLE_FOUND_MARKER, ObjectExports, ScanLimits, ScanOutcome,
     ScanRequest, ScannedEntry, ScannedInterface, ScannedModule, ScannedTable, Skipped,
     decode_exact_table, decode_observed_words, decoded_table_addresses, exact_legacy_prefix_bytes,
     exact_table_addresses_n, exact_table_bytes, export_agreement, index_maps_or_refuse,

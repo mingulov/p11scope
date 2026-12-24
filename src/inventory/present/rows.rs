@@ -10,6 +10,9 @@ pub(crate) use entry_labels::*;
 #[path = "rows/executable_groups.rs"]
 mod executable_groups;
 pub(in crate::inventory_present) use executable_groups::*;
+#[path = "rows/key_operation_lines.rs"]
+mod key_operation_lines;
+use key_operation_lines::render_key_operation_lines;
 #[path = "rows/snapshot_render.rs"]
 mod snapshot_render;
 pub(in crate::inventory_present) use snapshot_render::*;

@@ -131,4 +131,33 @@ impl LinkBook {
     pub(super) fn drop_linkless(&mut self) {
         prune_linkless_retained(&mut self.retained_static, &self.links);
     }
+
+    /// Closes the books on one round of attaches: both gap ledgers see the
+    /// same links, sides and facts.
+    pub(super) fn seal_round(
+        &mut self,
+        rounds: &[pid_continuity::AttachRound],
+        baseline: Option<pid_continuity::AttachBaseline>,
+        fault_serial: Option<u64>,
+        successful: BTreeSet<StaticEndpoint>,
+    ) {
+        let sides = current_static_sides_from(&self.links);
+        self.pid_pairs.seal(
+            rounds,
+            baseline,
+            fault_serial,
+            &self.links,
+            &sides,
+            &self.retained_static,
+            pid_continuity::comparable_monotonic_ns,
+        );
+        self.global_retirements.seal(
+            rounds,
+            &self.links,
+            &sides,
+            &self.retained_static,
+            pid_continuity::comparable_monotonic_ns,
+        );
+        self.successful_static.extend(successful);
+    }
 }

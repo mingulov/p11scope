@@ -241,27 +241,15 @@ impl Session {
             exhausted_slots: _,
             exhausted_enfile: _,
         } = outcome;
-        let current_sides = self.current_static_sides();
-        self.book.pid_pairs.seal(
+        self.book.seal_round(
             &continuity_rounds,
             continuity_baseline,
             self.pid_lifecycle
                 .as_ref()
                 .and_then(|tap| tap.facts().ok())
                 .map(|facts| facts.fault_serial),
-            &self.book.links,
-            &current_sides,
-            &self.book.retained_static,
-            pid_continuity::comparable_monotonic_ns,
+            successful,
         );
-        self.book.global_retirements.seal(
-            &continuity_rounds,
-            &self.book.links,
-            &current_sides,
-            &self.book.retained_static,
-            pid_continuity::comparable_monotonic_ns,
-        );
-        self.book.successful_static.extend(successful);
         for member in missing {
             rebuild_failures.push((
                 member,

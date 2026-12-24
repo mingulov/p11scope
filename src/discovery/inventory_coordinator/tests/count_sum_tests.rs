@@ -776,3 +776,25 @@ fn every_short_order_tells_each_call_once() {
     }
     assert_eq!(ran, 1790, "the orders that are possible");
 }
+
+/// The kernel's row comes again before the first count of its pair is decided:
+/// the decision is stale for the pair, but the row has the calls. The end of
+/// the counting does not name them again.
+#[test]
+fn calls_of_a_stale_decision_are_told_once() {
+    use Step::*;
+    let cases: [Case<(u64, u64)>; 6] = [
+        (&[&[Mapped], &[RowOnly(3), RowOnly(3)]], (3, 0)),
+        (&[&[Mapped], &[RowOnly(3), Count(10), RowOnly(10)]], (10, 0)),
+        (&[&[Mapped], &[RowOnly(3), RowOnly(10)]], (10, 0)),
+        (
+            &[&[Mapped], &[RowOnly(3), RowOnly(3)], &[Count(10)]],
+            (10, 0),
+        ),
+        (&[&[RowOnly(3), RowOnly(3)]], (0, 3)),
+        (&[&[RowOnly(3), RowOnly(3)], &[Count(10)]], (0, 10)),
+    ];
+    for (groups, want) in cases {
+        assert_eq!(told(groups), want, "{groups:?}");
+    }
+}

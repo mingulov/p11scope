@@ -19,6 +19,10 @@ owned_state! {
         /// Waiting counts whose calls a later waiting count has too: the
         /// refusal of such a count does not touch the pair.
         contained: HashSet<u64>,
+        /// Counts that a row or a gap has although the pair does not know it:
+        /// their decision came too late for it, or they could not wait. For
+        /// each caller of the pair by itself, one of them forgets no other.
+        told_beside: HashMap<PairKey, Vec<(CallerId, u64)>>,
     }
 }
 
@@ -30,6 +34,7 @@ impl CountPlacement {
             next_pending_id: 0,
             last_pending: HashMap::new(),
             contained: HashSet::new(),
+            told_beside: HashMap::new(),
         }
     }
 
@@ -55,6 +60,34 @@ impl CountPlacement {
     pub(crate) fn forget(&mut self, key: &PairKey) {
         self.placement_generations.remove(key);
         self.last_pending.remove(key);
+        self.told_beside.remove(key);
+    }
+
+    pub(crate) fn note_told_beside(&mut self, key: PairKey, caller: CallerId, count: u64) {
+        let callers = self.told_beside.entry(key).or_default();
+        match callers.iter_mut().find(|(of, _)| *of == caller) {
+            Some((_, told)) => *told = (*told).max(count),
+            None => callers.push((caller, count)),
+        }
+    }
+
+    /// The pair knows the calls of `caller` up to `count` itself.
+    fn pair_knows(&mut self, key: &PairKey, caller: CallerId, count: u64) {
+        if let Some(callers) = self.told_beside.get_mut(key) {
+            callers.retain(|(of, told)| *of != caller || *told > count);
+            if callers.is_empty() {
+                self.told_beside.remove(key);
+            }
+        }
+    }
+
+    pub(crate) fn told_beside(&self, key: &PairKey, caller: CallerId) -> u64 {
+        let callers = self.told_beside.get(key).into_iter().flatten();
+        callers
+            .filter(|(of, _)| *of == caller)
+            .map(|(_, told)| *told)
+            .max()
+            .unwrap_or(0)
     }
 
     pub(crate) fn pending(&self) -> impl Iterator<Item = &PendingCountObservation> {
@@ -169,6 +202,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 DiagnosticReason::BudgetRefused,
             );
             self.name_uncounted_calls(caller, base, observation.count, "");
+            self.placement
+                .note_told_beside(key, caller, observation.count);
             if let Some(recovery) = self.recovery.recoveries.get_mut(&key) {
                 recovery.watermark = recovery.watermark.max(observation.count);
             }
@@ -187,6 +222,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 DiagnosticReason::BudgetRefused,
             );
             self.name_uncounted_calls(caller, base, observation.count, "");
+            self.placement
+                .note_told_beside(key, caller, observation.count);
             if let Some(recovery) = self.recovery.recoveries.get_mut(&key) {
                 recovery.watermark = recovery.watermark.max(observation.count);
             }
@@ -358,6 +395,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     .raise_refused_pair(&key, pending.caller, pending.observation.count);
             }
             self.diagnostic_pending_result(decision.pending_id, &pending, Some(&decision.outcome));
+            // A decision that is stale below changes the pair no more.
+            if !matches!(decision.outcome, PendingCountOutcome::Unadmitted { .. }) {
+                self.placement
+                    .note_told_beside(key, pending.caller, pending.observation.count);
+            }
             if pending.generation.is_none()
                 || self
                     .placement
@@ -391,6 +433,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             if pending.observation.count < accounted {
                 self.diagnostic_pending_result(decision.pending_id, &pending, None);
                 continue;
+            }
+            if !matches!(decision.outcome, PendingCountOutcome::Unadmitted { .. }) {
+                self.placement
+                    .pair_knows(&key, pending.caller, pending.observation.count);
             }
             match decision.outcome {
                 PendingCountOutcome::Placed { module } => {

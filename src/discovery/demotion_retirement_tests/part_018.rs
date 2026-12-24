@@ -143,7 +143,6 @@ impl Orders {
             .coordinator
             .place_last_counts(&mut native.cookies)
         {}
-        self.scene.commit();
         let at = self.scene.native.stamps.tick();
         self.scene.native.scene.coordinator.end_capture_coverage(at);
         self.scene.drain();

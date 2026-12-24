@@ -64,29 +64,43 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// were read and stand in no row, whatever they waited for. The steps of a
     /// stop visit few pairs each, so they cannot be relied on for this.
     pub(in crate::discovery::engine::inventory_coordinator) fn name_open_calls(&mut self) -> bool {
-        let mut waiting: HashMap<PairKey, u64> = HashMap::new();
-        for pending in self.placement.pending() {
-            let through = waiting.entry(pending.key).or_default();
-            *through = (*through).max(pending.observation.count);
-        }
-        let mut open = Vec::new();
-        for (key, recovery) in &mut self.recovery.recoveries {
+        // Per pair and caller how far its calls were read and told.
+        let mut read: HashMap<(PairKey, CallerId), (u64, u64)> = HashMap::new();
+        let mut note = |key: PairKey, caller: CallerId, through: u64, told: u64| {
+            let pair = read.entry((key, caller)).or_default();
+            *pair = (pair.0.max(through), pair.1.max(told));
+        };
+        for (key, target) in &self.pairs.pair_targets {
+            // The held count is that of the caller who has the pair now.
             let held = self.pairs.pair_counts.get(key);
-            let read = held
-                .map_or(0, |held| held.count)
-                .max(recovery.withheld_through)
-                .max(recovery.discarded_through);
-            let told = waiting.get(key).copied().unwrap_or(0);
-            let told = told.max(recovery.watermark);
-            if read > told {
-                recovery.watermark = read;
-                open.push((recovery.caller, told, read));
+            let held = held.map_or(0, |held| held.count);
+            match target {
+                PairTarget::Bound { caller, staged, .. } => note(*key, *caller, held, *staged),
+                // What was staged and waits no more got no row.
+                PairTarget::Pending { caller, base, .. }
+                | PairTarget::Suspended { caller, base, .. } => {
+                    note(*key, *caller, held, *base);
+                }
+                PairTarget::Dropped { .. } => {}
             }
         }
-        for (caller, told, read) in &open {
-            let why = withheld_why(DiagnosticReason::CaptureStopped);
-            self.name_uncounted_calls(*caller, *told, *read, why);
+        for (key, recovery) in &self.recovery.recoveries {
+            let withheld = recovery.withheld_through.max(recovery.discarded_through);
+            note(*key, recovery.caller, withheld, recovery.watermark);
         }
-        !open.is_empty()
+        for pending in self.placement.pending() {
+            note(pending.key, pending.caller, 0, pending.observation.count);
+        }
+        let mut open = false;
+        for ((key, caller), (through, told)) in read {
+            let told = told.max(self.placement.told_beside(&key, caller));
+            if through > told {
+                self.placement.note_told_beside(key, caller, through);
+                let why = withheld_why(DiagnosticReason::CaptureStopped);
+                self.name_uncounted_calls(caller, told, through, why);
+                open = true;
+            }
+        }
+        open
     }
 }

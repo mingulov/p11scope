@@ -360,3 +360,107 @@ fn calls_read_after_the_end_are_only_in_a_gap() {
         assert_eq!(before + gaps, 2_300 * 5, "gone {gone}, told before {told}");
     }
 }
+
+/// Calls that the end of the counting finds open, as (rows, gaps) of the
+/// caller and of all others.
+fn named_at_the_end(scene: &mut LiveOrder, caller: CallerId) -> [u64; 2] {
+    let before = named_so_far(scene, caller);
+    let coordinator = &mut scene.native.scene.coordinator;
+    // Twice, as two ends of a capture may both do it.
+    for _ in 0..2 {
+        coordinator.disclose_settled_aggregates_for_final();
+        coordinator.commit_batch(false).unwrap();
+    }
+    let after = named_so_far(scene, caller);
+    [after[0] - before[0], after[1] - before[1]]
+}
+
+fn named_so_far(scene: &LiveOrder, caller: CallerId) -> [u64; 2] {
+    use crate::discovery::caller_registry::REFUSED_COUNT_SUBJECTS;
+    let registry = scene.native.scene.coordinator.registry();
+    let gaps = registry.gaps().iter().zip(registry.gap_repeats());
+    let mut named = [0, 0];
+    for (gap, repeats) in gaps {
+        if REFUSED_COUNT_SUBJECTS.contains(&&*gap.subject) {
+            named[usize::from(gap.caller != Some(caller))] += gap.units.unwrap() * repeats;
+        }
+    }
+    named
+}
+
+/// A pair has a new caller while the entry of the earlier one is still there:
+/// the held count is the new caller's. The open calls of both are named, each
+/// once, also when the capture ends twice.
+#[test]
+fn a_held_count_is_named_for_the_caller_who_has_the_pair() {
+    for staged in [2_150, 2_100] {
+        let (mut scene, told) = proven_again();
+        let (key, recovery) = only_pair(&scene);
+        let (old, endpoint, carrier) = (recovery.caller, recovery.endpoint, recovery.carrier);
+        scene.native.scene.source.spawn(8, 500);
+        let coordinator = &mut scene.native.scene.coordinator;
+        let adapter = &mut coordinator.adapter;
+        let new = adapter.admit(8, ImageAuthority::ScanPinned, 1).unwrap();
+        let module = coordinator.registry.module(carrier).unwrap().key.clone();
+        coordinator.pairs.pair_targets.insert(
+            key,
+            PairTarget::Bound {
+                caller: new,
+                module,
+                endpoint,
+                base: told,
+                staged,
+                staged_ns: 1,
+                base_since: 1,
+            },
+        );
+        let held = coordinator.pairs.pair_counts.get_mut(&key).unwrap();
+        held.read.count = 2_150;
+        let earlier = coordinator.recovery.recoveries.get_mut(&key).unwrap();
+        (earlier.watermark, earlier.discarded_through) = (told, told);
+        earlier.withheld_through = told + 7;
+        assert_eq!(named_at_the_end(&mut scene, new), [2_150 - staged, 7]);
+        assert_ne!(old, new);
+    }
+}
+
+/// Pairs without an entry of their own: a row that takes no more calls after
+/// records were lost, and a count whose provider was not admitted.
+#[test]
+fn open_calls_of_a_pair_without_an_entry_are_named() {
+    for bound in [true, false] {
+        let (mut scene, told) = proven_again();
+        let (key, recovery) = only_pair(&scene);
+        let caller = recovery.caller;
+        let coordinator = &mut scene.native.scene.coordinator;
+        coordinator.recovery.recoveries.clear();
+        coordinator.recovery.recovery_order.clear();
+        coordinator.begin_capture_coverage(CaptureScopeCoverage::System);
+        let capture = coordinator.coverage.capture_mut().unwrap();
+        capture.unproven = Some("records were lost".into());
+        if !bound {
+            let target = coordinator.pairs.pair_targets.get_mut(&key).unwrap();
+            let PairTarget::Bound {
+                module, endpoint, ..
+            } = target.clone()
+            else {
+                panic!("a row");
+            };
+            *target = PairTarget::Pending {
+                caller,
+                modules: vec![module],
+                staged: told + 30,
+                staged_ns: 1,
+                endpoint,
+                base: told,
+                base_since: 1,
+            };
+        }
+        let rows = calls_in_rows(&scene);
+        let coordinator = &mut scene.native.scene.coordinator;
+        let held = coordinator.pairs.pair_counts.get_mut(&key).unwrap();
+        held.read.count = told + 30;
+        assert_eq!(named_at_the_end(&mut scene, caller), [30, 0], "bound {bound}");
+        assert_eq!(calls_in_rows(&scene), rows);
+    }
+}

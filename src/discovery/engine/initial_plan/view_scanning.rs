@@ -155,6 +155,10 @@ pub(in crate::discovery::engine) fn scan_and_pin_with_proof(
     #[cfg(test)]
     INJECT_SCAN_SKIPS.with(|inject| {
         let injected = std::mem::take(&mut *inject.borrow_mut());
+        if let ScanOutcome::Scanned { modules, .. } = &mut outcome {
+            // A refused file is not among the modules.
+            modules.retain(|module| !injected.iter().any(|row| row.subject == module.path));
+        }
         match &mut outcome {
             ScanOutcome::Scanned { skipped, .. } | ScanOutcome::Unavailable { skipped, .. } => {
                 skipped.extend(injected)

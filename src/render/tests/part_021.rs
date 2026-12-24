@@ -467,6 +467,11 @@ fn every_internal_skip_publishes_a_documented_reason() {
             TABLE_UNAVAILABLE,
         ),
         (
+            crate::discovery::scan::STILL_LOADING_REASON,
+            STILL_LOADING,
+        ),
+        (crate::discovery::scan::MAPPING_CHANGED_REASON, DISCOVERY_UNAVAILABLE),
+        (
             "manifest object unavailable: cannot open the file now (os error 13)",
             MANIFEST_OBJECT_UNAVAILABLE,
         ),

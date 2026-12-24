@@ -323,6 +323,8 @@ pub fn capture_skipped_out(s: &Skipped) -> SkippedOut {
         || crate::discovery::scan::names_unknown_tables(&s.reason)
     {
         TABLE_UNAVAILABLE
+    } else if s.reason == crate::discovery::scan::STILL_LOADING_REASON {
+        STILL_LOADING
     } else if s.reason.starts_with("manifest object unavailable") {
         MANIFEST_OBJECT_UNAVAILABLE
     } else if s.reason.starts_with("prearm object unavailable") {

@@ -46,15 +46,16 @@ use crate::discovery::refresh_queue::{
     AskedBy, RefreshIntake, RefreshQueue, RefreshRequest, RetirementProof, classify_retirement,
 };
 use crate::discovery::scan::{
-    CaptureWorkBudget, LoaderElfFacts, LoaderFactsKey, NO_TABLE_FOUND_MARKER, ObjectExports,
-    ScanLimits, ScanOutcome, ScanRequest, ScannedEntry, ScannedInterface, ScannedModule,
-    ScannedTable, Skipped, decode_exact_table, decode_observed_words, decoded_table_addresses,
-    exact_legacy_prefix_bytes, exact_table_addresses_n, exact_table_bytes, export_agreement,
-    index_maps_or_refuse, is_provider_mapping, names_unknown_tables, no_table_found_reason,
-    published_walk, read_elf_snapshot, refused_tables_reason, scan_process_view,
-    scan_process_view_examined, scan_process_view_without_memory, scan_skip_truncates,
-    table_evidence_score, table_has_only_opaque_interfaces, table_linkage, target_layout,
-    unfinished_tables_reason, unread_tables_reason,
+    CaptureWorkBudget, LoaderElfFacts, LoaderFactsKey, MAPPING_CHANGED_REASON,
+    NO_TABLE_FOUND_MARKER, ObjectExports, STILL_LOADING_REASON, ScanLimits, ScanOutcome,
+    ScanRequest, ScannedEntry, ScannedInterface, ScannedModule, ScannedTable, Skipped,
+    decode_exact_table, decode_observed_words, decoded_table_addresses, exact_legacy_prefix_bytes,
+    exact_table_addresses_n, exact_table_bytes, export_agreement, index_maps_or_refuse,
+    is_provider_mapping, names_unknown_tables, no_table_found_reason, published_walk,
+    read_elf_snapshot, refused_tables_reason, scan_process_view, scan_process_view_examined,
+    scan_process_view_without_memory, scan_skip_truncates, table_evidence_score,
+    table_has_only_opaque_interfaces, table_linkage, target_layout, unfinished_tables_reason,
+    unread_tables_reason,
 };
 use crate::discovery::scheduler::{
     DiscoveryScheduler, InventoryCadence, MAX_NEWCOMER_ADMISSIONS_PER_TICK, MAX_PENDING_REFRESH,

@@ -1345,7 +1345,7 @@ exactly:
   The counts ride in `evidence.deep_scan_selection`, never in the
   reason, which carries no digits.
 
-Gap-noise folds file under the discovery subject with three finite
+Gap-noise folds file under the discovery subject with four finite
 reasons (in addition to the v2 list and the reasons above). Each
 record is `{name: "discovery subject", reason}` with `reason` exactly
 one of:
@@ -1361,6 +1361,11 @@ one of:
 - `no unique attached loader context`: a provider whose loader
   context could not be uniquely attached. Distinct from the ceiling
   row: a different operator action.
+- `a running program was still loading a library each time it was read;
+  the library was not watched there and its calls may be missing`: the
+  mappings of the program changed during every prompt read of it, or the
+  capture ended before one succeeded. Later looks are less frequent. With
+  `-v` the diagnostics name the file.
 
 One more discovery-subject reason names processes that exited while
 discovery re-scanned their memory:

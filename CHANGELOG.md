@@ -117,6 +117,10 @@ versioned separately and are opaque, exact dispatch keys.
   that made them when the exec records prove it, or else the program file.
   They also no longer hold up the calls of other processes, which waited
   two seconds and then lost their mechanisms and results.
+- **A program that `--system` or `--cgroup` reads while it still loads its
+  library is read again at once.** It waited for the slow round, 40 seconds
+  or more, or was never watched, and nothing said so. A program that is
+  still loading at each of up to 30 looks is a named gap.
 - A program that starts, calls its provider and exits between two scans
   is tied to the provider by its first call.
 - Calls made before a process exits are kept, also when the capture

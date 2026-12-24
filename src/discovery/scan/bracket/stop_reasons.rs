@@ -162,6 +162,11 @@ pub(in crate::discovery::scan) fn scan_stopped_before_view(
 pub(crate) const MAPPING_CHANGED_REASON: &str =
     "memory scan refused: mapping changed during acquisition";
 
+/// The same refusal once no prompt rescan is left: the program runs on and
+/// nobody watches the library in it.
+pub(crate) const STILL_LOADING_REASON: &str = "a running program was still loading a library \
+     each time it was read; the library was not watched there and its calls may be missing";
+
 /// A resumed object whose cached rows could not be re-read or
 /// re-admitted on a running pass: its carried progress is kept.
 pub(in crate::discovery::scan) const REPLAY_UNPROVEN_REASON: &str = "resume replay could not re-read or re-admit its cached rows; the carried progress is kept and the object rescans on a later pass";

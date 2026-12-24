@@ -682,6 +682,7 @@
                   "exit not proven at capture end",
                   "scan budget exhausted",
                   "no unique attached loader context",
+                  "a running program was still loading a library each time it was read; the library was not watched there and its calls may be missing",
                   "process-tree members were still present when the command exited; their calls after the run end are out of scope",
                   "only the started command is observed",
                   "handed-back descendants are unknown",

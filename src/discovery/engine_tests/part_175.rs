@@ -437,3 +437,89 @@ fn a_requested_scan_comes_before_the_polls_that_wait() {
         assert!(first.contains(&ProcessViewId(last as u32)), "{last}: {first:?}");
     }
 }
+
+/// A new program whose provider was still being mapped when it was read is
+/// read again in the next tick, not in the slow round, and hooked then.
+#[test]
+fn a_program_read_while_it_loads_is_hooked_in_the_next_tick() {
+    let dir = tempfile::tempdir().expect("a fixture directory");
+    let provider = system_scope_build_fixture(dir.path(), "still-loading");
+    let driver = system_scope_build_driver(dir.path());
+    let first = spawn_execed_sleep();
+    let (mut engine, scope) = u07_engine(&[first.pid()], std::slice::from_ref(&provider));
+    let mut session = ScriptedSession::default();
+    u07_tick(&mut engine, &mut session, &mut true);
+    let newcomer = system_scope_spawn_loaded(&driver, &provider);
+    u07_name_members(scope.path(), &[first.pid(), newcomer.pid()]);
+    INJECT_SCAN_SKIPS.with(|inject| inject.borrow_mut().clear());
+    inject_changed_file(provider.to_str().unwrap());
+    u07_tick(&mut engine, &mut session, &mut true);
+    INJECT_SCAN_SKIPS.with(|inject| assert!(inject.borrow().is_empty(), "the scan was refused"));
+    let hooked = |engine: &Engine| !u07_provider_slots(engine, "still-loading.so").0.is_empty();
+    assert!(!hooked(&engine), "a refused file gives nothing to hook");
+    assert!(
+        engine.refresh_queue.contains_key(&newcomer.pid()),
+        "another look is asked for"
+    );
+    u07_tick(&mut engine, &mut session, &mut true);
+    assert!(hooked(&engine), "the next tick hooks it");
+    engine.file_owed_table_gaps();
+    let rows = &engine.publish.counters.object_skips;
+    assert!(
+        !(rows.iter()).any(|row| row.reason == STILL_LOADING_REASON),
+        "it was watched: {rows:?}"
+    );
+}
+
+/// A file that changes in every look is named once, when no prompt look is
+/// left or the capture ends. A program that ends first keeps the plain row.
+#[test]
+fn a_program_that_never_stops_loading_is_named_once() {
+    let changed = |path: &str| Skipped {
+        subject: path.into(),
+        reason: MAPPING_CHANGED_REASON.into(),
+    };
+    let named = Skipped {
+        subject: "/opt/p.so".into(),
+        reason: STILL_LOADING_REASON.into(),
+    };
+    let other = half_loaded_children::module_with_a_table("/opt/q.so");
+    let view = ProcessViewId(9);
+    for modules in [&[][..], std::slice::from_ref(&other)] {
+        let look = |engine: &mut Engine, tick: u32| {
+            engine.tick.inventory_tick_serial = u64::from(tick);
+            let mut own = vec![changed("/opt/p.so")];
+            let owed = engine.owe_table_rescan(view, modules, false, &mut own, 0);
+            (owed, own)
+        };
+        let system = || {
+            let (dir, mut engine) = owned_run_incomplete_scan_engine(false);
+            engine.inputs.scope = Scope::System;
+            (dir, engine)
+        };
+        let (_dir, mut engine) = system();
+        for tick in 0..UNFINISHED_TABLES_RETRIES + 5 {
+            let (owed, own) = look(&mut engine, tick);
+            assert_eq!(owed, tick < UNFINISHED_TABLES_RETRIES, "tick {tick}");
+            assert_eq!(own.is_empty(), owed, "tick {tick}: {own:?}");
+            for row in own {
+                engine.publish.file_scan_skip(row);
+            }
+        }
+        engine.file_owed_table_gaps();
+        assert_eq!(
+            engine.publish.counters.object_skips,
+            std::slice::from_ref(&named)
+        );
+
+        for (ends, row) in [(false, named.clone()), (true, changed("/opt/p.so"))] {
+            let (_dir, mut engine) = system();
+            assert!(look(&mut engine, 0).0);
+            if ends {
+                engine.file_owed_table_gaps_of(view);
+            }
+            engine.file_owed_table_gaps();
+            assert_eq!(engine.publish.counters.object_skips, [row], "ends {ends}");
+        }
+    }
+}

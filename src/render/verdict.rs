@@ -341,6 +341,8 @@ pub(super) const LOADER_ARM_LEDGER_FULL: &str = "the bounded loader-arm catch-up
 /// the exact static producer pair only; path-bearing lookalikes
 /// keep the generic fallback.
 pub(super) const DISCOVERY_WORK_CEILING_DEFERRED: &str = "capture discovery work ceiling reached; the interval's remaining work was deferred to the next interval";
+/// A program whose mappings changed during every prompt read of it.
+pub(super) const STILL_LOADING: &str = "a running program was still loading a library each time it was read; the library was not watched there and its calls may be missing";
 pub(super) const MANIFEST_OBJECT_UNAVAILABLE: &str = "manifest object unavailable";
 pub(super) const PREARM_OBJECT_UNAVAILABLE: &str = "prearm object unavailable";
 pub(super) const DISCOVERY_TRANSPORT_UNAVAILABLE: &str = "discovery transport unavailable";

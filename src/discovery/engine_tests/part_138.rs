@@ -566,10 +566,25 @@ fn owned_run_incomplete_scan_engine(owned: bool) -> (tempfile::TempDir, Engine) 
 /// Makes the next scan incomplete the way a member mapping its provider
 /// mid-scan does (the maps changed under the scan).
 fn inject_mapping_changed_scan() {
+    inject_changed_file("capture discovery");
+}
+
+/// The same for the file at `path`: the next scan refuses it.
+fn inject_changed_file(path: &str) {
+    INJECT_SCAN_SKIPS.with(|inject| {
+        inject.borrow_mut().push(Skipped {
+            subject: path.into(),
+            reason: MAPPING_CHANGED_REASON.into(),
+        })
+    });
+}
+
+/// Makes the next scan incomplete for a reason that names no file.
+fn inject_incomplete_scan() {
     INJECT_SCAN_SKIPS.with(|inject| {
         inject.borrow_mut().push(Skipped {
             subject: "capture discovery".into(),
-            reason: crate::discovery::scan::MAPPING_CHANGED_REASON.into(),
+            reason: "memory scan refused: final mapping validation unavailable".into(),
         })
     });
 }
@@ -578,16 +593,26 @@ fn inject_mapping_changed_scan() {
 /// incomplete (it was mapping its provider at +5 ms) was never scanned
 /// again, so the provider attached only from the next worker, ~330 ms
 /// later. The incomplete scan still stages what it verified, and it now
-/// keeps a rescan queued with an expedited frame. A complete scan, and a cgroup scope the
-/// run does not own, keep the old one-scan admission.
+/// keeps a rescan queued with an expedited frame. A complete scan keeps the
+/// old one-scan admission, and so does a cgroup scope the run does not own,
+/// unless the maps changed: that ends by itself in every scope.
 #[test]
 fn owned_run_newcomer_with_an_incomplete_first_scan_owes_a_prompt_rescan() {
     let me = std::process::id();
-    for (owned, incomplete) in [(true, true), (true, false), (false, true)] {
+    let changed: Option<fn()> = Some(inject_mapping_changed_scan);
+    let other: Option<fn()> = Some(inject_incomplete_scan);
+    for (owned, inject, owed) in [
+        (true, changed, true),
+        (true, other, true),
+        (true, None, false),
+        (false, changed, true),
+        (false, other, false),
+    ] {
+        let incomplete = inject.is_some();
         let (_dir, mut engine) = owned_run_incomplete_scan_engine(owned);
         INJECT_SCAN_SKIPS.with(|inject| inject.borrow_mut().clear());
-        if incomplete {
-            inject_mapping_changed_scan();
+        if let Some(inject) = inject {
+            inject();
         }
         let max_scan_pids = engine.turnover.max_scan_pids;
         let (new_views, failed, _) = engine.admit_inventory_new_views(
@@ -603,7 +628,6 @@ fn owned_run_newcomer_with_an_incomplete_first_scan_owes_a_prompt_rescan() {
             new_views.iter().any(|(view, _, _)| view.pid() == me),
             "owned {owned} incomplete {incomplete}: the scan stages what it verified"
         );
-        let owed = owned && incomplete;
         assert_eq!(
             failed.contains(&me),
             owed,
@@ -635,7 +659,7 @@ fn owned_run_incomplete_rescans_stop_at_their_bound() {
     for complete_at in [None, Some(1u32)] {
         let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
         INJECT_SCAN_SKIPS.with(|inject| inject.borrow_mut().clear());
-        inject_mapping_changed_scan();
+        inject_incomplete_scan();
         let max_scan_pids = engine.turnover.max_scan_pids;
         let (new_views, _, _) = engine.admit_inventory_new_views(
             vec![me],
@@ -657,7 +681,7 @@ fn owned_run_incomplete_rescans_stop_at_their_bound() {
             engine.tick.inventory_tick_serial += 1;
             let complete = complete_at == Some(retry);
             if !complete {
-                inject_mapping_changed_scan();
+                inject_incomplete_scan();
             }
             let (scans, failed, deferred, _) =
                 engine.scan_inventory_views(&BTreeSet::from([id]), "rescan", &mut || Some(0));
@@ -688,7 +712,7 @@ fn owned_run_incomplete_rescans_spend_one_retry_per_tick() {
     let me = std::process::id();
     let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
     INJECT_SCAN_SKIPS.with(|inject| inject.borrow_mut().clear());
-    inject_mapping_changed_scan();
+    inject_incomplete_scan();
     let max_scan_pids = engine.turnover.max_scan_pids;
     let (new_views, _, _) = engine.admit_inventory_new_views(
         vec![me],
@@ -706,7 +730,7 @@ fn owned_run_incomplete_rescans_spend_one_retry_per_tick() {
     let id = view.id();
     engine.view_table.views.push(view);
     let rescan = |engine: &mut Engine| {
-        inject_mapping_changed_scan();
+        inject_incomplete_scan();
         let (scans, _, deferred, _) =
             engine.scan_inventory_views(&BTreeSet::from([id]), "rescan", &mut || Some(0));
         INJECT_SCAN_SKIPS.with(|inject| inject.borrow_mut().clear());
@@ -740,7 +764,7 @@ fn owned_run_reused_view_id_starts_a_fresh_incomplete_scan_budget() {
     let max_scan_pids = engine.turnover.max_scan_pids;
     let admit = |engine: &mut Engine| {
         INJECT_SCAN_SKIPS.with(|inject| inject.borrow_mut().clear());
-        inject_mapping_changed_scan();
+        inject_incomplete_scan();
         engine.learn.learned_frame_owed = false;
         let (new_views, _, _) = engine.admit_inventory_new_views(
             vec![me],
@@ -763,7 +787,7 @@ fn owned_run_reused_view_id_starts_a_fresh_incomplete_scan_budget() {
     // Exhaust the old view's budget over later ticks.
     for _ in 0..OWNED_INCOMPLETE_SCAN_RETRIES {
         engine.tick.inventory_tick_serial += 1;
-        inject_mapping_changed_scan();
+        inject_incomplete_scan();
         engine.scan_inventory_views(&BTreeSet::from([id]), "rescan", &mut || Some(0));
         INJECT_SCAN_SKIPS.with(|inject| inject.borrow_mut().clear());
     }

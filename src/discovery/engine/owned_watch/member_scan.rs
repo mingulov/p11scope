@@ -229,6 +229,9 @@ impl Engine {
     ) -> bool {
         let mut own = skipped.split_off(skips_before);
         let unfinished = !modules.is_empty() && Self::tables_unfinished(&own);
+        // The program was mapping a file while it was read, so the file is not
+        // among the modules. That ends by itself too.
+        let moving = own.iter().any(|row| row.reason == MAPPING_CHANGED_REASON);
         let refused = refused_tables_reason();
         let gap = modules.iter().any(|module| {
             Self::table_gap_rescan_owed(std::slice::from_ref(module))
@@ -238,11 +241,13 @@ impl Engine {
             view,
             complete,
             !modules.is_empty(),
-            unfinished || gap,
-            unfinished,
+            unfinished || gap || moving && !modules.is_empty(),
+            unfinished || moving,
         );
         let waiting = if owed {
-            Self::retract_owed_table_gap_rows(&mut own, modules)
+            let mut rows = Self::retract_owed_table_gap_rows(&mut own, modules);
+            rows.extend(own.extract_if(.., |row| row.reason == MAPPING_CHANGED_REASON));
+            rows
         } else {
             Vec::new()
         };
@@ -263,9 +268,12 @@ impl Engine {
         rows.retain(|WaitingRow { row, .. }| {
             !modules.iter().any(|module| {
                 module.path == row.subject && (complete || module.tables_scan_finished)
-            }) && !(own.iter().chain(waiting.iter().map(|new| &new.row)))
-                .any(|new| new.subject == row.subject && names_unknown_tables(&new.reason))
+            }) && !(own.iter().chain(waiting.iter().map(|new| &new.row))).any(|new| {
+                new.subject == row.subject
+                    && (names_unknown_tables(&new.reason) || new.reason == MAPPING_CHANGED_REASON)
+            })
         });
+        own.iter_mut().for_each(name_a_program_still_loading);
         if complete {
             own.extend(rows.drain(..).map(unread_table_row));
         }
@@ -360,6 +368,9 @@ impl Engine {
     /// Capture end: the same for every view.
     pub(in crate::discovery::engine) fn file_owed_table_gaps(&mut self) {
         let views: Vec<_> = (self.owned_watch.owed_table_gap_rows.keys().copied()).collect();
+        for row in self.owned_watch.owed_table_gap_rows.values_mut().flatten() {
+            name_a_program_still_loading(&mut row.row);
+        }
         for view in views {
             self.file_owed_table_gaps_of(view);
         }
@@ -391,9 +402,9 @@ impl Engine {
     /// scan still owes its prompt retry after any number of gap ticks,
     /// and the reverse. The bound itself never rises for either.
     ///
-    /// `unfinished` says the program loader was still at work on a table.
-    /// That ends by itself, so every scope rescans then, and longer (see
-    /// [`UNFINISHED_TABLES_RETRIES`]).
+    /// `unfinished` says the program loader was still at work on a table, or
+    /// the program was still mapping a file. That ends by itself, so every
+    /// scope rescans then, and longer (see [`UNFINISHED_TABLES_RETRIES`]).
     pub(in crate::discovery::engine) fn owe_incomplete_owned_rescan(
         &mut self,
         view: ProcessViewId,
@@ -445,6 +456,7 @@ impl Engine {
                 entry.1 = tick;
             }
             prompt |= entry.0 <= OWNED_INCOMPLETE_SCAN_RETRIES;
+            owed |= unfinished && entry.0 <= UNFINISHED_TABLES_RETRIES;
             retries.0 = entry.0;
         } else {
             self.owned_watch.owned_incomplete_scans.remove(&view);
@@ -493,4 +505,11 @@ fn unread_table_row(
         row.reason = unread_tables_reason();
     }
     row
+}
+
+/// A refused scan that no prompt rescan follows, while the program runs on.
+fn name_a_program_still_loading(row: &mut Skipped) {
+    if row.reason == MAPPING_CHANGED_REASON {
+        row.reason = STILL_LOADING_REASON.into();
+    }
 }

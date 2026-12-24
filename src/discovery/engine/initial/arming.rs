@@ -39,7 +39,7 @@ impl Engine {
         backend: BackendSelection,
     ) -> Result<Session> {
         self.note_graph_inputs_mutated();
-        self.start_session_with(policy, None, None, ring_bytes, backend)
+        self.start_session_with(policy, None, ring_bytes, backend)
     }
 
     pub(crate) fn start_owned_session(
@@ -51,8 +51,7 @@ impl Engine {
     ) -> Result<Session> {
         self.note_graph_inputs_mutated();
         self.owned_run.begin(child.pid());
-        let generation = OwnedPauseGeneration::from_owned_child(child);
-        self.start_session_with(policy, Some(generation), Some(child), ring_bytes, backend)
+        self.start_session_with(policy, Some(child), ring_bytes, backend)
     }
 
     /// Arms every retained view's loader at capture start, staging the

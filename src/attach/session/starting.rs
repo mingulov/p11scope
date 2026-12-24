@@ -158,10 +158,9 @@ impl StartAttestedError {
 
 impl Session {
     #[allow(clippy::too_many_arguments)]
-    // The attested start threads the shared factory directly now (it
-    // carries the journal request `start` pins to `None`); only tests
-    // keep the direct constructor.
-    #[cfg_attr(not(test), allow(dead_code))]
+    // The product starts captures with `start_for_capture` and
+    // `start_attested`; only tests keep the direct constructors.
+    #[cfg(test)]
     pub(crate) fn start(
         plan: &AttachPlan,
         scope: &Scope,
@@ -221,40 +220,6 @@ impl Session {
             None,
             false,
             true,
-            require_multi_capable_host(),
-            || crate::uretprobe_hazard::admit(None, false),
-        )
-    }
-
-    /// Direct counter start with default return-probe admission. The Engine
-    /// shares `start_for_capture` so it can retain its CLI admission.
-    #[allow(dead_code)] // Retain the direct constructor; Engine uses start_for_capture.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn start_counter(
-        plan: &AttachPlan,
-        scope: &Scope,
-        objects: &PinnedObjects,
-        policy: CapturePolicy,
-        pause_generation: Option<OwnedPauseGeneration>,
-        ring_bytes: Option<u32>,
-        owned_child: Option<&OwnedChild>,
-        selection: BackendSelection,
-        counter: &counter_banks::CounterSpec,
-    ) -> Result<Self> {
-        Self::start_with_selected(
-            plan,
-            scope,
-            objects,
-            policy,
-            pause_generation,
-            ring_bytes,
-            owned_child,
-            selection,
-            None,
-            Some(counter),
-            None,
-            false,
-            false,
             require_multi_capable_host(),
             || crate::uretprobe_hazard::admit(None, false),
         )

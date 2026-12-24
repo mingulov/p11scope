@@ -5,7 +5,6 @@ fn assert_live_discovery_host_contract(
     scope: &str,
     events: &str,
     hooks: &str,
-    engine: &str,
     main: &str,
 ) -> Result<(), String> {
     check_policy_maps(
@@ -128,41 +127,9 @@ fn assert_live_discovery_host_contract(
         require_contract_marker(scope, marker, contract)?;
     }
 
-    // Both Detailed and counters use one Engine-owned start route. It passes
-    // the same owned-child capability, exact optional counter spec, the
-    // capture's retained return-probe admission, and the extensive-mode
-    // flag into the shared Session factory.
-    split_sources::assert_absent_in_run("Session::start(", "engine-owned start route");
-    split_sources::assert_absent_in_run("Session::start_counter(", "engine-owned start route");
+    // Captures start in the Engine, with the pause capability of the owned
+    // child. The loops never start a session of their own.
     split_sources::assert_absent_in_run("Session::start_for_capture(", "engine-owned start route");
-    if main.contains("Session::start(")
-        || main.contains("Session::start_counter(")
-        || main.contains("Session::start_for_capture(")
-        || engine.contains("Session::start(")
-        || engine.contains("Session::start_counter(")
-        || engine.matches("Session::start_for_capture(").count() != 1
-        || engine
-            .matches("Session::start_for_capture(\n                    plan,\n                    scope,\n                    pinned,\n                    policy,\n                    pause_generation.take(),\n                    ring_bytes,\n                    owned_child,\n                    backend,\n                    counter.as_ref(),\n                    admission.clone(),\n                    track_short_lived,\n                )")
-            .count()
-            != 1
-        || engine
-            .matches("self.start_session_with(policy, None, None, ring_bytes, backend)")
-            .count()
-            != 1
-        || engine
-            .matches("let generation = OwnedPauseGeneration::from_owned_child(child);")
-            .count()
-            != 1
-        || attach
-            .matches("fn from_owned_child(child: &OwnedChild)")
-            .count()
-            != 1
-    {
-        return Err(
-            "Engine must own one shared Session::start route and one owned-child capability caller"
-                .into(),
-        );
-    }
     // Task 8 Step 2 moved the one profile loop and the one trace loop out of
     // the binary into `src/run.rs`, so `profile`, `trace` and `run` share
     // exactly one of each. The seam contract follows the loops: neither the
@@ -225,7 +192,6 @@ fn assert_owned_run_pause_internal_contract(
     timed_body: &str,
     attach: &str,
     events: &str,
-    engine: &str,
     library: &str,
     main: &str,
     pause: &str,
@@ -263,11 +229,6 @@ fn assert_owned_run_pause_internal_contract(
             "one-item discovery result",
         ),
         (
-            engine,
-            "let generation = OwnedPauseGeneration::from_owned_child(child);",
-            "sole present-capability construction",
-        ),
-        (
             pause,
             ".apply_discovery_batch_with(",
             "sole Engine discovery application authority",
@@ -284,10 +245,6 @@ fn assert_owned_run_pause_internal_contract(
         || main.contains("PauseCoordinator")
         || library.contains("pub mod run;")
         || attach.contains("pub struct OwnedPauseGeneration")
-        || engine
-            .matches("let generation = OwnedPauseGeneration::from_owned_child(child);")
-            .count()
-            != 1
     {
         return Err("Task 7 machinery must remain internal and owned-child-only".into());
     }

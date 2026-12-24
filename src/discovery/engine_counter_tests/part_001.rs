@@ -114,7 +114,6 @@ fn counter_preflight_refuses_before_session_start_with_zero_links() {
         CapturePolicy::Counter(CounterMode::Latency),
         None,
         None,
-        None,
         BackendSelection::Auto,
     ) {
         Ok(_) => panic!("over-ceiling start must refuse"),
@@ -157,7 +156,6 @@ fn counter_preflight_passes_under_ceiling_into_session_start() {
     // Fake pins fail the start later; the preflight itself must pass.
     let error = match engine.start_session_with(
         CapturePolicy::Counter(CounterMode::Counts),
-        None,
         None,
         None,
         BackendSelection::Auto,

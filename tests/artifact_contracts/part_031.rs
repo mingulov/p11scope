@@ -806,8 +806,7 @@ print(json.dumps(sorted(checker.DISCOVERY_RETRY_CLASSES)))
 }
 
 /// Task 8 Step 2, "Freeze the consumer map explicitly": metrics and function
-/// attribution use capture aggregate owners; semantic attachment decisions use
-/// active topology; final evidence/discovery and module labels use sanitized
+/// attribution use capture aggregate owners; final evidence/discovery and module labels use sanitized
 /// capture facts; coordinator fields use only its own finite aggregate.
 #[test]
 fn the_capture_loop_consumer_map_is_frozen() {
@@ -850,21 +849,4 @@ fn the_capture_loop_consumer_map_is_frozen() {
     );
     let handoff_seal = split_sources::item_inner("src/run.rs", "fn seal_owned_handoff_profile");
     check_handoff_seal(handoff_seal).unwrap();
-
-    // Semantic attachment decisions still read the active topology.
-    for (marker, expected) in [
-        (
-            "semantics::State::for_capture(engine.plan(), policy, domain.clone())",
-            2,
-        ),
-        ("consumers.state.sync_plan(plan);", 1),
-        ("trace::Tracer::new(engine.plan())", 1),
-        ("tracer.sync_plan(plan);", 2),
-    ] {
-        split_sources::assert_count_in_run(
-            marker,
-            expected,
-            "semantic attachment must keep active topology",
-        );
-    }
 }

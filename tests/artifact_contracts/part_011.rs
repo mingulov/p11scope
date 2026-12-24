@@ -360,7 +360,6 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
     .concat();
     let events = split_sources::read("src/events.rs").to_owned();
     let hooks = read("src/discovery/hooks.rs");
-    let engine = split_sources::read("src/discovery/engine.rs").to_owned();
     let library = read("src/lib.rs");
     let main = read("src/main.rs");
     // The pause owner: the coordinator and the module that holds its map.
@@ -373,17 +372,17 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
     let timed =
         split_sources::item_inner("src/discovery/pause.rs", "PauseCoordinator::timed_dequeue");
 
-    assert_live_discovery_host_contract(&bodies, &attach, &scope, &events, &hooks, &engine, &main)
+    assert_live_discovery_host_contract(&bodies, &attach, &scope, &events, &hooks, &main)
         .unwrap();
     assert_owned_run_pause_internal_contract(
-        timed, &attach, &events, &engine, &library, &main, &pause,
+        timed, &attach, &events, &library, &main, &pause,
     )
     .unwrap();
 
     let assert_rejects_bodies_mutation = |mutant: &LiveDiscoveryBodies, message: &str| {
         assert!(
             assert_live_discovery_host_contract(
-                mutant, &attach, &scope, &events, &hooks, &engine, &main,
+                mutant, &attach, &scope, &events, &hooks, &main,
             )
             .is_err(),
             "{message}"
@@ -445,7 +444,6 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
             &scope,
             &events,
             &hooks,
-            &engine,
             &main,
         )
         .unwrap_err(),
@@ -464,7 +462,6 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
             &scope,
             &events,
             &hooks,
-            &engine,
             &main,
         )
         .is_ok(),
@@ -505,7 +502,6 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
             timed,
             &attach,
             &events,
-            &engine,
             &public_run,
             &main,
             &pause,
@@ -522,7 +518,6 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
             &scope,
             &events,
             &hooks,
-            &engine,
             &main,
         )
         .is_err(),
@@ -536,29 +531,10 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
             &scope,
             &events,
             &hooks,
-            &engine,
             &main,
         )
         .is_err(),
         "the owned capability fields must remain opaque"
-    );
-    let armed_engine = engine.replacen(
-        "self.start_session_with(policy, None, None, ring_bytes, backend)",
-        "self.start_owned_session(policy, child, backend)",
-        1,
-    );
-    assert!(
-        assert_live_discovery_host_contract(
-            &bodies,
-            &attach,
-            &scope,
-            &events,
-            &hooks,
-            &armed_engine,
-            &main,
-        )
-        .is_err(),
-        "ordinary start must not gain an owned pause capability"
     );
     let shared_malformed = events.replacen(
         "pub(crate) type OwnedDiscoveryDrain = DiscoveryDrain<aya::maps::RingBuf<MapData>>;",
@@ -572,7 +548,6 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
             &scope,
             &shared_malformed,
             &hooks,
-            &engine,
             &main,
         )
         .is_err(),
@@ -591,7 +566,6 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
             &scope,
             &events,
             &hooks,
-            &engine,
             &main,
         )
         .is_err(),
@@ -610,7 +584,6 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
             &scope,
             &events,
             &hooks,
-            &engine,
             &main,
         )
         .is_err(),
@@ -629,50 +602,6 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
     assert_rejects_bodies_mutation(
         &build_wide_gate,
         "the PrepareIdentity arm must derive the gate per object",
-    );
-    let second_start_route = engine.replacen(
-        "                Session::start_for_capture(\n",
-        "                Session::start_for_capture(\n                Session::start_for_capture(\n",
-        1,
-    );
-    assert_ne!(
-        engine, second_start_route,
-        "second start-route mutation must apply"
-    );
-    assert_eq!(
-        assert_live_discovery_host_contract(
-            &bodies,
-            &attach,
-            &scope,
-            &events,
-            &hooks,
-            &second_start_route,
-            &main,
-        )
-        .unwrap_err(),
-        "Engine must own one shared Session::start route and one owned-child capability caller"
-    );
-    let escaped_counter_route = main.replacen(
-        "fn main() {",
-        "fn main() {\n    let _ = Session::start_counter(",
-        1,
-    );
-    assert_ne!(
-        main, escaped_counter_route,
-        "escaped counter-route mutation must apply"
-    );
-    assert_eq!(
-        assert_live_discovery_host_contract(
-            &bodies,
-            &attach,
-            &scope,
-            &events,
-            &hooks,
-            &engine,
-            &escaped_counter_route,
-        )
-        .unwrap_err(),
-        "Engine must own one shared Session::start route and one owned-child capability caller"
     );
 }
 

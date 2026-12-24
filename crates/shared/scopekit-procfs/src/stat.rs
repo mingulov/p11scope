@@ -188,10 +188,11 @@ pub fn parse_statm_rss_kb(statm: &str, page_kb: u64) -> Option<u64> {
 
 /// The stat fields the in-tree callers read, borrowed from the parsed
 /// line: the state word plus ppid (field 4), flags (field 9), utime and
-/// stime (fields 14/15), thread count (field 20) and start time (field
-/// 22). Each numeric field is `None` independently when it is missing
-/// or malformed (the `stat_pair_from_stat` fieldwise rule); only the
-/// `)` framing is all-or-nothing.
+/// stime (fields 14/15), thread count (field 20), start time (field 22)
+/// and the places of the program. Each numeric field is `None`
+/// independently when it is missing or malformed (the
+/// `stat_pair_from_stat` fieldwise rule); only the `)` framing is
+/// all-or-nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StatFields<'a> {
     /// The state word (field 3), non-empty.
@@ -205,6 +206,11 @@ pub struct StatFields<'a> {
     /// Thread count (field 20, `num_threads`).
     pub num_threads: Option<u64>,
     pub start_time: Option<u64>,
+    /// Where the program of the task is in memory: start and end of the
+    /// code (fields 26 and 27), start of the stack (28), start of the
+    /// arguments (48) and end of the environment (51). `None` unless all
+    /// five parse.
+    pub program_places: Option<[u64; 5]>,
 }
 
 impl StatFields<'_> {
@@ -276,6 +282,12 @@ pub fn parse_stat(line: &[u8]) -> Result<StatFields<'_>, ParseError> {
             .get(index)
             .and_then(|token| std::str::from_utf8(token).ok())
     };
+    // Field 3 of proc_pid_stat(5) is the state, the first one here.
+    let place = |field: usize| number(field - 3).and_then(|token| token.parse::<u64>().ok());
+    let program_places = match [26, 27, 28, 48, 51].map(place) {
+        [Some(a), Some(b), Some(c), Some(d), Some(e)] => Some([a, b, c, d, e]),
+        _ => None,
+    };
     Ok(StatFields {
         state,
         ppid: number(1).and_then(|token| token.parse().ok()),
@@ -284,6 +296,7 @@ pub fn parse_stat(line: &[u8]) -> Result<StatFields<'_>, ParseError> {
         stime: number(12).and_then(|token| token.parse().ok()),
         num_threads: number(17).and_then(|token| token.parse().ok()),
         start_time: number(19).and_then(|token| token.parse().ok()),
+        program_places,
     })
 }
 
@@ -366,6 +379,20 @@ mod tests {
         assert_eq!(fields.state, b"S");
         assert_eq!(fields.start_time, Some(777));
         assert_eq!(fields.ppid, None);
+    }
+
+    #[test]
+    fn program_places_are_the_five_named_fields_or_nothing() {
+        // Every field past the state holds its own number.
+        let numbers: Vec<String> = (4..=52).map(|field| field.to_string()).collect();
+        let line = format!("7 (a) b) S {}", numbers.join(" "));
+        let places = |line: &str| parse_stat(line.as_bytes()).unwrap().program_places;
+        assert_eq!(places(&line), Some([26, 27, 28, 48, 51]));
+        for field in [26, 27, 28, 48, 51] {
+            let broken = line.replacen(&format!(" {field} "), " x ", 1);
+            assert_eq!(places(&broken), None, "field {field}");
+        }
+        assert_eq!(places(STAT), None);
     }
 
     #[test]

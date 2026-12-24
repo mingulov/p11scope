@@ -72,16 +72,11 @@ impl ProgramLook {
     }
 
     fn parse(stat: &str) -> Option<Self> {
-        let fields: Vec<_> = stat[stat.rfind(')')? + 1..].split_whitespace().collect();
-        if scopekit_procfs::stat::stat_state_is_dead(fields.first()?) {
+        let fields = scopekit_procfs::stat::parse_stat(stat.as_bytes()).ok()?;
+        if fields.state_is_dead() {
             return Some(Self::Ended);
         }
-        // The first field here is field 3 of proc_pid_stat(5).
-        let mut places = [0; 5];
-        for (place, number) in places.iter_mut().zip([26, 27, 28, 48, 51]) {
-            *place = fields.get(number - 3)?.parse().ok()?;
-        }
-        Some(match places {
+        Some(match fields.program_places? {
             [1, 1, ..] => Self::Hidden(None),
             places if places.contains(&0) => Self::Empty,
             places => Self::Shown(places),

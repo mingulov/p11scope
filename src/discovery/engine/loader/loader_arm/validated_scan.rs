@@ -351,7 +351,7 @@ impl Engine {
                 self.mark_partial(&skip.subject, &skip.reason);
             }
             return Err(LoaderStepError::Fatal(ObserverFatal::internal(
-                "process_validated_loader_scan",
+                FatalSite::ProcessValidatedLoaderScan,
                 "loader context disappeared after record validation".to_string(),
             )));
         };

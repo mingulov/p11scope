@@ -47,7 +47,7 @@ pub(super) fn capture_trace(
         Err(error) => {
             return Err(finish_capture_error(
                 ObserverFatal::new(
-                    "run:create-trace-output",
+                    FatalSite::CreateTraceOutput,
                     anyhow::Error::msg(error).context("creating trace output"),
                 ),
                 engine,
@@ -189,7 +189,7 @@ pub(super) fn capture_trace(
             let header = trace::header(policy, engine.plan());
             if let Err(error) = emit_trace_line(&header, stdout, &mut stdout_open, out_file) {
                 return Err(finish_capture_error(
-                    ObserverFatal::new("run:emit-trace-header", error),
+                    ObserverFatal::new(FatalSite::EmitTraceHeader, error),
                     engine,
                     session,
                     owned.as_deref_mut(),
@@ -291,7 +291,7 @@ pub(super) fn capture_trace(
                             counted.force_full,
                         )
                         .map_err(|error| {
-                            ObserverFatal::lift_loop_error("loop:discovery-pass", error)
+                            ObserverFatal::lift_loop_error(FatalSite::DiscoveryPass, error)
                         })?,
                         DiscoveryPass::PendingStop => service_pending_stop(
                             context.0,
@@ -300,7 +300,7 @@ pub(super) fn capture_trace(
                             interrupted,
                         )
                         .map_err(|error| {
-                            ObserverFatal::lift_loop_error("loop:discovery-pass", error)
+                            ObserverFatal::lift_loop_error(FatalSite::DiscoveryPass, error)
                         })?,
                         DiscoveryPass::Backlog => {
                             // One bounded retained quantum, then yield: the
@@ -312,7 +312,7 @@ pub(super) fn capture_trace(
                                 .0
                                 .service_backlog_quantum(context.1)
                                 .map_err(|error| {
-                                    ObserverFatal::lift_loop_error("loop:discovery-pass", error)
+                                    ObserverFatal::lift_loop_error(FatalSite::DiscoveryPass, error)
                                 })?;
                             consumers
                                 .scheduling
@@ -333,7 +333,7 @@ pub(super) fn capture_trace(
                         elapsed,
                         duration,
                     )
-                    .map_err(|error| ObserverFatal::new("loop:end-decision", error))?;
+                    .map_err(|error| ObserverFatal::new(FatalSite::EndDecision, error))?;
                     if end == Some(CaptureEnd::Signal) {
                         context.1.stop_gate().request_stop();
                         observe_capture_cancel(interrupted, &cancellation, ticks, CancellationPhase::Capture);
@@ -359,7 +359,7 @@ pub(super) fn capture_trace(
                         },
                         EventsDrainBound::Live,
                     )
-                    .map_err(|error| ObserverFatal::new("loop:drain-events", error))?;
+                    .map_err(|error| ObserverFatal::new(FatalSite::DrainEvents, error))?;
                     // Exit transfer after the EVENTS drain: exits the
                     // discovery pass just tapped stamp the current producer
                     // position and retire on the next drain (newly tapped
@@ -387,7 +387,7 @@ pub(super) fn capture_trace(
                         context.6,
                         context.7,
                     )
-                    .map_err(|error| ObserverFatal::new("loop:trace-loss", error));
+                    .map_err(|error| ObserverFatal::new(FatalSite::TraceLoss, error));
                     // Last-good identity sample for the long-run
                     // verdict: the trace loop takes no snapshots, so
                     // the control read stands alone beside the loss
@@ -407,7 +407,7 @@ pub(super) fn capture_trace(
                     if pin_gate.should_sweep(pinned.revision(), false) {
                         pinned.check_unchanged().map(|_| ()).map_err(|error| {
                             ObserverFatal::new(
-                                "loop:pin-check",
+                                FatalSite::PinCheck,
                                 anyhow::Error::msg(error),
                             )
                         })
@@ -421,7 +421,7 @@ pub(super) fn capture_trace(
             )
             .map_err(anyhow::Error::from)
         })
-        .map_err(|error| ObserverFatal::lift_loop_error("loop:trace-tick", error))?;
+        .map_err(|error| ObserverFatal::lift_loop_error(FatalSite::TraceTick, error))?;
         let paused = match tick {
             CaptureTick::Continue { paused, snapshot: () } => paused,
             CaptureTick::End(end) => break Ok(end),
@@ -435,11 +435,11 @@ pub(super) fn capture_trace(
             crate::clock::now,
         );
         flush_stdout(stdout, &mut stdout_open)
-            .map_err(|error| ObserverFatal::new("loop:stdout", error))?;
+            .map_err(|error| ObserverFatal::new(FatalSite::Stdout, error))?;
         if let Some(f) = out_file.as_mut() {
             f.flush()
                 .context("flushing trace output file")
-                .map_err(|error| ObserverFatal::new("loop:trace-output", error))?;
+                .map_err(|error| ObserverFatal::new(FatalSite::TraceOutput, error))?;
         }
         if !stdout_open && out_file.is_none() {
             break Ok(CaptureEnd::Error);
@@ -470,7 +470,7 @@ pub(super) fn capture_trace(
         // The session enforces the shared allowance structurally from
         // the same Engine-held count the quanta were sized from.
         drain_discovery_rounds(session, engine.discovery_held_len())
-            .map_err(|error| ObserverFatal::new("loop:drain-rounds", error))?;
+            .map_err(|error| ObserverFatal::new(FatalSite::DrainRounds, error))?;
         wait_until_ready(
             &session.readiness_fds_with_held(engine.discovery_held_len()),
             ready_sleep_duration(

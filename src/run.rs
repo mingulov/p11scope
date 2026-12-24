@@ -17,7 +17,7 @@ use crate::discovery::engine::{Engine, EngineSession};
 use crate::discovery::pause::{
     ArmResult, PauseCoordinator, PauseError, PauseIo, PauseRefusal, PauseStatus, SessionPauseIo,
 };
-use crate::observer_fatal::ObserverFatal;
+use crate::observer_fatal::{FatalSite, ObserverFatal};
 use crate::output::AtomicFile;
 #[cfg(test)]
 use crate::output::fault_seam;

@@ -272,25 +272,25 @@ fn typed_per_process_boundary_is_mechanical() {
 
     // (B) the observer-fatal constructor allowlist over every source file.
     const ALLOWLIST: &[&str] = &[
-        "classify_loader_step_error",
-        "process_validated_loader_scan",
-        "process_selection_lowering",
-        "loader_arm_scan_authority",
-        "loop:discovery-pass",
-        "loop:end-decision",
-        "loop:drain-events",
-        "loop:snapshot",
-        "loop:pin-check",
-        "loop:stdout",
-        "loop:drain-rounds",
-        "loop:trace-output",
-        "loop:trace-tick",
-        "loop:trace-loss",
-        "run:open-stdout",
-        "run:create-trace-output",
-        "run:load-mech-shapes",
-        "run:emit-trace-header",
-        "test",
+        "ClassifyLoaderStepError",
+        "ProcessValidatedLoaderScan",
+        "ProcessSelectionLowering",
+        "LoaderArmScanAuthority",
+        "DiscoveryPass",
+        "EndDecision",
+        "DrainEvents",
+        "Snapshot",
+        "PinCheck",
+        "Stdout",
+        "DrainRounds",
+        "TraceOutput",
+        "TraceTick",
+        "TraceLoss",
+        "OpenStdout",
+        "CreateTraceOutput",
+        "LoadMechShapes",
+        "EmitTraceHeader",
+        "Test",
     ];
     let mut lift_param_exempt = 0;
     for (path, text) in rust_sources() {
@@ -324,41 +324,45 @@ fn typed_per_process_boundary_is_mechanical() {
             let mut rest = text;
             while let Some(at) = rest.find(marker) {
                 let after = rest[at + marker.len()..].trim_start();
-                if let Some(arg) = after.strip_prefix('"') {
-                    let site = arg.split_once('"').expect("site literal ends").0;
+                if let Some(arg) = after.strip_prefix("FatalSite::") {
+                    let end = arg.find(|c: char| !c.is_ascii_alphanumeric());
+                    let site = &arg[..end.expect("site name ends")];
                     assert!(
                         ALLOWLIST.contains(&site),
                         "allowlisted fatal site only ({path}): {site}"
                     );
                     assert!(
-                        site != "test" || path.ends_with("src/observer_fatal.rs"),
+                        site != "Test" || path.ends_with("src/observer_fatal.rs"),
                         "the test site lives only in observer_fatal.rs ({path})"
                     );
                 } else if after.starts_with("site, error)")
                     && path.ends_with("src/observer_fatal.rs")
                 {
-                    // `lift_loop_error` forwards its (literal, allowlisted by
-                    // the caller scan below) site parameter.
+                    // `lift_loop_error` forwards its (allowlisted by the
+                    // caller scan below) site parameter.
                     lift_param_exempt += 1;
                 } else {
-                    panic!("fatal construction takes a literal site ({path}): {marker}...");
+                    panic!("fatal construction names its site ({path}): {marker}...");
                 }
                 rest = after;
             }
         }
-        // `lift_loop_error` callers pass literal allowlisted sites (skip the
+        // `lift_loop_error` callers name allowlisted sites (skip the
         // definition itself, whose parameter is named `site`).
         let mut rest = text;
         while let Some(at) = rest.find("lift_loop_error(") {
-            let after = &rest[at + "lift_loop_error(".len()..];
+            let after = rest[at + "lift_loop_error(".len()..].trim_start();
             if after.starts_with("site: ") {
                 rest = after;
                 continue;
             }
             let site = after
-                .strip_prefix('"')
-                .and_then(|arg| arg.split_once('"').map(|(site, _)| site))
-                .unwrap_or_else(|| panic!("lift sites are literal ({path})"));
+                .strip_prefix("FatalSite::")
+                .and_then(|arg| {
+                    let end = arg.find(|c: char| !c.is_ascii_alphanumeric())?;
+                    Some(&arg[..end])
+                })
+                .unwrap_or_else(|| panic!("lift sites are named ({path})"));
             assert!(
                 ALLOWLIST.contains(&site),
                 "allowlisted lift site only ({path}): {site}"

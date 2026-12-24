@@ -43,7 +43,7 @@ impl Engine {
             })
             .ok_or_else(|| {
                 LoaderStepError::Fatal(ObserverFatal::internal(
-                    "process_selection_lowering",
+                    FatalSite::ProcessSelectionLowering,
                     "selection lowering lost its attributed binding".to_string(),
                 ))
             })?;

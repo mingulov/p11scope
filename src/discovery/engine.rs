@@ -63,7 +63,7 @@ use crate::discovery::scheduler::{
 };
 use crate::discovery::sweep_shards;
 use crate::manifest_input::{read_manifest, selection_surface_usable, validate_structure};
-use crate::observer_fatal::ObserverFatal;
+use crate::observer_fatal::{FatalSite, ObserverFatal};
 use crate::process::{
     self, GenerationProof, OriginalGenerationState, PidPin, ProcessView, ProcessViewId,
     ViewAdmission,

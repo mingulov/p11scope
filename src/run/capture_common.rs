@@ -23,7 +23,7 @@ pub(super) fn open_stdout_or_settle(
         Ok(opened) => Ok(opened),
         Err(error) => Err(finish_capture_error(
             ObserverFatal::new(
-                "run:open-stdout",
+                FatalSite::OpenStdout,
                 anyhow::Error::new(error).context("opening capture stdout"),
             ),
             engine,
@@ -45,7 +45,7 @@ pub(super) fn load_mech_shapes_or_settle(
 ) -> Result<()> {
     load_mech_shapes(state).map_err(|error| {
         finish_capture_error(
-            ObserverFatal::new("run:load-mech-shapes", error),
+            ObserverFatal::new(FatalSite::LoadMechShapes, error),
             engine,
             session,
             owned,
@@ -89,7 +89,7 @@ pub(super) fn look_before_the_end(
     if !owned && matches!(end, CaptureEnd::DurationExpired | CaptureEnd::TargetExit) {
         let changed = engine
             .look_before_the_end(session)
-            .map_err(|error| ObserverFatal::lift_loop_error("loop:discovery-pass", error))?;
+            .map_err(|error| ObserverFatal::lift_loop_error(FatalSite::DiscoveryPass, error))?;
         if changed {
             sync_plan(engine.plan());
         }

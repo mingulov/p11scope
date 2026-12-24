@@ -355,7 +355,7 @@ pub(super) fn capture_profile(
                             counted.force_full,
                         )
                         .map_err(|error| {
-                            ObserverFatal::lift_loop_error("loop:discovery-pass", error)
+                            ObserverFatal::lift_loop_error(FatalSite::DiscoveryPass, error)
                         })?,
                         DiscoveryPass::PendingStop => service_pending_stop(
                             context.0,
@@ -364,7 +364,7 @@ pub(super) fn capture_profile(
                             interrupted,
                         )
                         .map_err(|error| {
-                            ObserverFatal::lift_loop_error("loop:discovery-pass", error)
+                            ObserverFatal::lift_loop_error(FatalSite::DiscoveryPass, error)
                         })?,
                         DiscoveryPass::Backlog => {
                             // One bounded retained quantum, then yield: the
@@ -376,7 +376,7 @@ pub(super) fn capture_profile(
                                 .0
                                 .service_backlog_quantum(context.1)
                                 .map_err(|error| {
-                                    ObserverFatal::lift_loop_error("loop:discovery-pass", error)
+                                    ObserverFatal::lift_loop_error(FatalSite::DiscoveryPass, error)
                                 })?;
                             consumers
                                 .scheduling
@@ -397,7 +397,7 @@ pub(super) fn capture_profile(
                         elapsed,
                         duration,
                     )
-                    .map_err(|error| ObserverFatal::new("loop:end-decision", error))?;
+                    .map_err(|error| ObserverFatal::new(FatalSite::EndDecision, error))?;
                     if end == Some(CaptureEnd::Signal) {
                         context.1.stop_gate().request_stop();
                         observe_capture_cancel(interrupted, &cancellation, ticks, CancellationPhase::Capture);
@@ -414,7 +414,7 @@ pub(super) fn capture_profile(
                             EventsDrainBound::Live,
                         )
                         .map_err(|error| {
-                            ObserverFatal::new("loop:drain-events", error)
+                            ObserverFatal::new(FatalSite::DrainEvents, error)
                         })?;
                         // Exit transfer after the EVENTS drain, inside the
                         // same gate: exits the discovery pass just tapped
@@ -456,14 +456,14 @@ pub(super) fn capture_profile(
                             .add_phase(SchedulingPhase::Maps, crate::clock::elapsed(&phase_start));
                         Ok(snapshot)
                     })
-                    .map_err(|error| ObserverFatal::new("loop:snapshot", error))
+                    .map_err(|error| ObserverFatal::new(FatalSite::Snapshot, error))
                 },
                 |context| {
                     let pinned = context.0.pinned();
                     if pin_gate.should_sweep(pinned.revision(), tick_frame.render) {
                         pinned.check_unchanged().map(|_| ()).map_err(|error| {
                             ObserverFatal::new(
-                                "loop:pin-check",
+                                FatalSite::PinCheck,
                                 anyhow::Error::msg(error),
                             )
                         })
@@ -542,9 +542,9 @@ pub(super) fn capture_profile(
             );
             if let Some(bytes) = live_display.frame_bytes(&frame, false) {
                 write_stdout(stdout, &mut stdout_open, bytes.as_bytes())
-                    .map_err(|error| ObserverFatal::new("loop:stdout", error))?;
+                    .map_err(|error| ObserverFatal::new(FatalSite::Stdout, error))?;
                 flush_stdout(stdout, &mut stdout_open)
-                    .map_err(|error| ObserverFatal::new("loop:stdout", error))?;
+                    .map_err(|error| ObserverFatal::new(FatalSite::Stdout, error))?;
             }
             // The frame freed its pin batch; hand the peak back before the
             // next frame allocates (see `reclaim_pass_heap`).
@@ -591,7 +591,7 @@ pub(super) fn capture_profile(
         // The session enforces the shared allowance structurally from
         // the same Engine-held count the quanta were sized from.
         drain_discovery_rounds(session, engine.discovery_held_len())
-            .map_err(|error| ObserverFatal::new("loop:drain-rounds", error))?;
+            .map_err(|error| ObserverFatal::new(FatalSite::DrainRounds, error))?;
         wait_until_ready(
             &session.readiness_fds_with_held(engine.discovery_held_len()),
             ready_sleep_duration(

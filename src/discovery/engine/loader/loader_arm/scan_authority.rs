@@ -107,7 +107,7 @@ impl Engine {
                 // descriptor is open, so the target cannot fail it).
                 // Explicit operational observer-fatal, never a mismatch.
                 return AuthorityOutcome::Failed(LoaderStepError::Fatal(ObserverFatal::new(
-                    "loader_arm_scan_authority",
+                    FatalSite::LoaderArmScanAuthority,
                     anyhow!("fstat failed on held pin: {error}"),
                 )));
             }
@@ -181,7 +181,7 @@ impl Engine {
                 // observer-side failure explains it. Explicit operational
                 // observer-fatal, never a mismatch.
                 return AuthorityOutcome::Failed(LoaderStepError::Fatal(ObserverFatal::new(
-                    "loader_arm_scan_authority",
+                    FatalSite::LoaderArmScanAuthority,
                     anyhow!("snapshot read failed on held file: {error}"),
                 )));
             }

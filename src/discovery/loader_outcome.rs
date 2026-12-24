@@ -12,7 +12,7 @@
 //! Exit proof stays with the callers' bare `original_exited` checks (ruling
 //! 23:52 item 1); this module never claims an exit.
 
-use crate::observer_fatal::ObserverFatal;
+use crate::observer_fatal::{FatalSite, ObserverFatal};
 
 /// One fallible step of a loader transaction for a single view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -253,7 +253,7 @@ pub(crate) fn classify_loader_step_error(
         .any(|marker| detail.contains(marker))
     {
         return LoaderStepError::Fatal(ObserverFatal::internal(
-            "classify_loader_step_error",
+            FatalSite::ClassifyLoaderStepError,
             format!("{helper:?}/{step:?}: {detail}"),
         ));
     }
@@ -262,7 +262,7 @@ pub(crate) fn classify_loader_step_error(
         .any(|marker| detail.contains(marker))
     {
         return LoaderStepError::Fatal(ObserverFatal::internal(
-            "classify_loader_step_error",
+            FatalSite::ClassifyLoaderStepError,
             format!("{helper:?}/{step:?}: {detail}"),
         ));
     }
@@ -288,7 +288,7 @@ pub(crate) fn classify_loader_step_error(
                 })
             } else {
                 LoaderStepError::Fatal(ObserverFatal::internal(
-                    "classify_loader_step_error",
+                    FatalSite::ClassifyLoaderStepError,
                     format!("{helper:?}/{step:?}: {detail}"),
                 ))
             }

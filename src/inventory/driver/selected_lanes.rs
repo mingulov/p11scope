@@ -109,6 +109,9 @@ pub(in crate::inventory) struct RetiringDomain {
     /// A lane still winding down (legacy detach or Joint promotion
     /// finish); `None` once the lane handed its session off.
     winding: Option<WindingLane>,
+    /// Why no proof could be made was already given. Every tick asks again,
+    /// and a later refusal only repeats the first or follows from it.
+    failure_named: bool,
 }
 
 impl RetiringDomain {
@@ -120,6 +123,7 @@ impl RetiringDomain {
             domain,
             completion: None,
             winding: None,
+            failure_named: false,
         }
     }
 
@@ -130,6 +134,7 @@ impl RetiringDomain {
             domain,
             completion: None,
             winding: Some(WindingLane::new(seat, joint)),
+            failure_named: false,
         }
     }
 
@@ -144,6 +149,7 @@ impl RetiringDomain {
             domain,
             completion: None,
             winding: Some(winding),
+            failure_named: false,
         }
     }
 }
@@ -364,7 +370,8 @@ impl SelectedLanes {
 
     /// The retiring domain's completion proof: the one kept from a refused
     /// attempt, else a new one. A proof that cannot be made holds the
-    /// namespace and says why once.
+    /// namespace and says why once per domain; a later attempt may still
+    /// succeed.
     pub(in crate::inventory) fn take_completion(&mut self) -> CompletionPoll {
         let Some(retiring) = self.retiring.as_mut() else {
             return CompletionPoll::Idle;
@@ -383,9 +390,13 @@ impl SelectedLanes {
                 completion,
                 fresh: true,
             },
-            None => source
-                .take_first_failure()
-                .map_or(CompletionPoll::Pending, CompletionPoll::Failed),
+            None => match source.take_first_failure() {
+                Some(failure) if !retiring.failure_named => {
+                    retiring.failure_named = true;
+                    CompletionPoll::Failed(failure)
+                }
+                _ => CompletionPoll::Pending,
+            },
         }
     }
 

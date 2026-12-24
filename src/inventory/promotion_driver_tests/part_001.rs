@@ -112,9 +112,9 @@ impl NativeCompletionSource for StubCompletionSource {
     }
 }
 
-/// A completion source whose mint failed: polls pending like the
-/// production minter after a failed mint, with the preserved
-/// first failure available once for the gap path.
+/// A completion source whose mint fails on every poll: pending like the
+/// production minter, with `failure` preserved for the first poll and the
+/// minter's refusal of a spent Session for every later one.
 struct FailingCompletionSource {
     failure: Option<String>,
 }
@@ -135,8 +135,25 @@ impl NativeCompletionSource for FailingCompletionSource {
     }
 
     fn take_first_failure(&mut self) -> Option<String> {
-        self.failure.take()
+        Some(
+            self.failure
+                .take()
+                .unwrap_or_else(|| "a prior mint attempt failed".to_owned()),
+        )
     }
+}
+
+/// The completion-failure rows with the times each was recorded.
+fn completion_failures(driver: &mut ClassicDriver<'_>) -> Vec<(String, u64)> {
+    driver.coordinator_mut().registry_mut().publish();
+    let registry = driver.coordinator().registry();
+    registry
+        .gaps()
+        .iter()
+        .zip(registry.gap_repeats())
+        .filter(|(gap, _)| gap.subject == "selected promotion completion failed")
+        .map(|(gap, repeats)| (gap.reason.clone(), *repeats))
+        .collect()
 }
 
 /// Scripted terminal cleanup beneath the wind-down stub: the

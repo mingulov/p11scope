@@ -458,12 +458,9 @@ fn failed_completion_mint_reports_once_and_holds_retirement() {
         "the namespace still holds after the report"
     );
     assert_eq!(
-        gaps(&mut driver)
-            .iter()
-            .filter(|(subject, _)| subject == "selected promotion completion failed")
-            .count(),
-        1,
-        "no duplicate gap on later ticks"
+        completion_failures(&mut driver),
+        [("detach never joined".to_owned(), 1)],
+        "one row, recorded once, however many ticks fail"
     );
 }
 
@@ -494,14 +491,9 @@ fn failed_completion_mint_of_a_joint_wind_down_reports_once() {
         Some(domain),
         "a failed mint holds the namespace"
     );
-    let failures: Vec<String> = gaps(&mut driver)
-        .into_iter()
-        .filter(|(subject, _)| subject == "selected promotion completion failed")
-        .map(|(_, reason)| reason)
-        .collect();
     assert_eq!(
-        failures,
-        ["detach never joined"],
+        completion_failures(&mut driver),
+        [("detach never joined".to_owned(), 1)],
         "the mint cause is reported exactly once: {:?}",
         gaps(&mut driver)
     );

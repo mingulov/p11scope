@@ -442,6 +442,15 @@ fn calls_after_the_end_start_where_the_pair_was_told() {
     }
 }
 
+/// The row of an ended process is folded, and its last calls are read after
+/// the counting ended. Their gap still names the process: [`told`] asks that.
+#[test]
+fn calls_after_the_end_name_the_process_of_a_folded_row() {
+    use Step::*;
+    let groups: &[&[Step]] = &[&[Mapped, Row(3)], &[Gone], &[FoldLate], &[End], &[Count(5)]];
+    assert_eq!(told_and_folded(groups), (3, 2, true));
+}
+
 /// Several readings may wait for one publication. They start at the same
 /// calls, so when it refuses them only the last one names them.
 #[test]

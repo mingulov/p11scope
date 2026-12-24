@@ -9,8 +9,9 @@ use super::*;
 /// calls above the last reading before the end go to a gap.
 #[derive(Debug, Clone, Copy)]
 pub(in crate::discovery::engine::inventory_coordinator) struct CallsAfterEnd {
-    /// Known once the pair has one.
-    caller: Option<CallerId>,
+    /// Known once the pair has one. The pid is kept beside it when the
+    /// caller's record may be gone already.
+    caller: Option<(CallerId, Option<u32>)>,
     /// The calls up to here may stand in a row.
     before: u64,
     read: u64,
@@ -40,7 +41,7 @@ impl PairCounts {
                 PairTarget::Bound { caller, .. }
                 | PairTarget::Pending { caller, .. }
                 | PairTarget::Suspended { caller, .. },
-            ) => Some(*caller),
+            ) => Some((*caller, None)),
             _ => refused.and_then(|(caller, _)| caller),
         };
         let held = self.pair_counts.get(&key).map(|held| held.count);
@@ -71,7 +72,7 @@ impl PairCounts {
     /// The pair got its caller only now.
     pub(super) fn note_caller_after_end(&mut self, key: &PairKey, caller: CallerId) {
         if let Some(later) = self.after_end.get_mut(key) {
-            later.caller.get_or_insert(caller);
+            later.caller.get_or_insert((caller, None));
         }
     }
 }
@@ -89,10 +90,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     ) -> bool {
         let mut named = false;
         for (_, later) in std::mem::take(&mut self.pairs.after_end) {
-            if let Some(caller) = later.caller
+            if let Some((caller, pid)) = later.caller
                 && later.read > later.before
             {
-                self.name_uncounted_calls(caller, later.before, later.read, WHY);
+                let who = (caller, pid.or(self.with_pid(caller).1));
+                self.registry
+                    .note_retirement_count_gap(who, later.before, later.read, WHY);
                 named = true;
             }
         }

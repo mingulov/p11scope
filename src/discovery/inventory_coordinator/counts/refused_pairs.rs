@@ -36,12 +36,13 @@ impl RefusedPair {
         }
     }
 
-    /// Whose calls they are, and how far they were read.
-    pub(super) fn told_to(&self) -> (Option<CallerId>, u64) {
-        (
-            self.caller(),
-            self.later.map_or(self.told, |later| later.count),
-        )
+    /// Whose calls they are, with the pid, and how far they were read.
+    pub(super) fn told_to(&self) -> (Option<(CallerId, Option<u32>)>, u64) {
+        let who = match self.owner {
+            RefusedOwner::Caller { id, pid } => Some((id, pid)),
+            RefusedOwner::Unidentified { .. } => None,
+        };
+        (who, self.later.map_or(self.told, |later| later.count))
     }
 }
 

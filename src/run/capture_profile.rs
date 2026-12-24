@@ -145,9 +145,7 @@ pub(super) fn capture_profile(
     let mut malformed_records: u64 = 0;
     let mut stdout_open = stdout_open_init;
     let wall_start = crate::clock::system_now();
-    let mut scheduling = SchedulingAccumulator::default();
-    scheduling.note_resource(crate::timing::ResourcePoint::Start, resource_start);
-    scheduling.note_attach(session.attach_mono_ns());
+    let mut scheduling = start_scheduling(resource_start, session);
     let mut last_sink_note = None;
     let mut last_frame = crate::clock::now() - drain;
     let mut frames = 0u64;
@@ -161,29 +159,10 @@ pub(super) fn capture_profile(
     if let Some(line) = attach_fallback_line(session.backend_fallback()) {
         emit_capture_diagnostic(&line);
     }
-    // The pid-scope target, resolved once probes are attached (usually
-    // alive; an exit between attach and the read is named via the exit
-    // reason): stderr names it beside the readiness line. The read is
-    // bound to the target's retained pin — the owned child's pin on the
-    // degraded run path, else the named view's — so a recycled pid never
-    // misattaches an unrelated program's exe. The terminal block re-reads
-    // the same pin and reconciles: a mid-capture exec replaces this
-    // attach-time name with the end-of-capture executable.
-    let target_caller = match scope {
-        Scope::Pid(pid) => {
-            let owned_pin = owned
-                .as_ref()
-                .and_then(|owned| owned.child.as_ref())
-                .filter(|child| child.pid() == *pid)
-                .map(|child| child.pin());
-            let engine_pin = engine.pid_target_pin(*pid);
-            let pin = owned_pin.or(engine_pin.as_deref());
-            let caller = resolve_pid_caller(*pid, pin);
-            emit_capture_diagnostic(&target_caller_line(*pid, &caller));
-            Some(caller)
-        }
-        Scope::Cgroup { .. } | Scope::System => None,
-    };
+    // The terminal block re-reads the same pin and reconciles: a
+    // mid-capture exec replaces this attach-time name with the
+    // end-of-capture executable.
+    let target_caller = report_target_caller(engine, scope, owned.as_deref());
     // Per-scope arming order: a `--pid` capture and an owned `run`
     // finish the deferred initial arming (and the endpoint selection
     // below) before the `capturing:` line, so a workload gated on that
@@ -209,12 +188,7 @@ pub(super) fn capture_profile(
             owned.is_some(),
         ));
     }
-    engine
-        .capture_ends_in(duration.map(|limit| limit.saturating_sub(crate::clock::elapsed(&clock))));
-    engine.complete_initial_arming(&mut *session, &|| {
-        interrupted.interrupted()
-            || duration.is_some_and(|limit| crate::clock::elapsed(&clock) >= limit)
-    })?;
+    arm_for_the_loop(engine, session, interrupted, duration, clock)?;
     state.sync_plan(engine.plan());
     // 6.15: resolve the CLI endpoint selection once, against the live
     // broad plan, before the loop, and open the K0 detail window over
@@ -285,8 +259,7 @@ pub(super) fn capture_profile(
         let tick_start = crate::clock::now();
         let elapsed = crate::clock::elapsed(&clock);
         if interrupted.interrupted() {
-            session.stop_gate().request_stop();
-            observe_capture_cancel(interrupted, &cancellation, ticks, CancellationPhase::Capture);
+            request_stop_on_signal(session, interrupted, &cancellation, ticks);
             break Ok(CaptureEnd::Signal);
         }
         // One frame-clock read decides this tick's whole frame (F-T8-1).
@@ -341,68 +314,28 @@ pub(super) fn capture_profile(
                     }, || discovery_pending) else {
                         return Ok((false, false, context.0.plan()));
                     };
-                    let phase_start = crate::clock::now();
-                    let counted = count_discovery_pass(frame_tick, pass);
-                    let (plan_changed, paused) = match counted.pass {
-                        // Discovery passes drive the engine batch channel: a
-                        // typed fatal rides through, anything else is an
-                        // observer-side pass failure at this site.
-                        DiscoveryPass::Frame => drain_discovery_tick(
-                            context.0,
-                            context.1,
-                            context.2.as_deref_mut(),
-                            interrupted,
-                            counted.force_full,
-                        )
-                        .map_err(|error| {
-                            ObserverFatal::lift_loop_error(FatalSite::DiscoveryPass, error)
-                        })?,
-                        DiscoveryPass::PendingStop => service_pending_stop(
-                            context.0,
-                            context.1,
-                            context.2.as_deref_mut(),
-                            interrupted,
-                        )
-                        .map_err(|error| {
-                            ObserverFatal::lift_loop_error(FatalSite::DiscoveryPass, error)
-                        })?,
-                        DiscoveryPass::Backlog => {
-                            // One bounded retained quantum, then yield: the
-                            // outcome's dispatch flag is the same resync
-                            // signal a frame carries. Only a pass that both
-                            // progressed and left more work schedules a zero
-                            // sleep; a stuck pass returns to the wait.
-                            let outcome = context
-                                .0
-                                .service_backlog_quantum(context.1)
-                                .map_err(|error| {
-                                    ObserverFatal::lift_loop_error(FatalSite::DiscoveryPass, error)
-                                })?;
-                            consumers
-                                .scheduling
-                                .note_discovery_backlog(outcome.pending && outcome.progressed);
-                            (outcome.changed, false)
-                        }
-                    };
-                    consumers
-                        .scheduling
-                        .add_phase(SchedulingPhase::Discovery, crate::clock::elapsed(&phase_start));
+                    let (plan_changed, paused) = run_discovery_pass(
+                        context.0,
+                        context.1,
+                        context.2.as_deref_mut(),
+                        interrupted,
+                        frame_tick,
+                        pass,
+                        consumers.scheduling,
+                    )?;
                     Ok((plan_changed, paused, context.0.plan()))
                 },
                 |context| {
-                    let end = capture_end(
+                    decide_capture_end(
                         context.0,
+                        context.1,
                         context.2.as_deref(),
                         interrupted,
+                        &cancellation,
+                        ticks,
                         elapsed,
                         duration,
                     )
-                    .map_err(|error| ObserverFatal::new(FatalSite::EndDecision, error))?;
-                    if end == Some(CaptureEnd::Signal) {
-                        context.1.stop_gate().request_stop();
-                        observe_capture_cancel(interrupted, &cancellation, ticks, CancellationPhase::Capture);
-                    }
-                    Ok(end)
                 },
                 |context, consumers| {
                     if profile {
@@ -459,17 +392,7 @@ pub(super) fn capture_profile(
                     .map_err(|error| ObserverFatal::new(FatalSite::Snapshot, error))
                 },
                 |context| {
-                    let pinned = context.0.pinned();
-                    if pin_gate.should_sweep(pinned.revision(), tick_frame.render) {
-                        pinned.check_unchanged().map(|_| ()).map_err(|error| {
-                            ObserverFatal::new(
-                                FatalSite::PinCheck,
-                                anyhow::Error::msg(error),
-                            )
-                        })
-                    } else {
-                        Ok(())
-                    }
+                    check_pins_if_due(context.0.pinned(), &mut pin_gate, tick_frame.render)
                 },
             )?
         };
@@ -559,22 +482,8 @@ pub(super) fn capture_profile(
                 break Ok(CaptureEnd::Error);
             }
         }
-        request_profile_recovery_frame(
-            &mut last_frame,
-            drain,
-            engine.take_immediate_exec_recovery_frame()
-                | engine.take_learned_frame()
-                | engine.take_handles_freed_frame(),
-            crate::clock::now,
-        );
-        collect_sink_drops(
-            stdout,
-            &mut scheduling,
-            &mut last_sink_note,
-            crate::clock::now(),
-        );
-        scheduling.note_longrun_tick(ticks, crate::clock::elapsed(&tick_start));
-        scheduling.maybe_sample_resource_periodic();
+        request_engine_recovery_frame(engine, &mut last_frame, drain);
+        close_tick(stdout, &mut scheduling, &mut last_sink_note, ticks, tick_start);
         maybe_emit_memory_line(&mut mem_cadence, |elapsed| {
             crate::memory_counters::MemorySnapshot::for_profile(
                 elapsed,
@@ -583,24 +492,7 @@ pub(super) fn capture_profile(
                 None,
             )
         });
-        // Stage the discovery ring on every tick: discovery is applied once
-        // per drain interval, and a busy host overflows the ring in between
-        // (RB-2). Rounds drain the ring to empty-or-allowance in pinned
-        // quanta, so one tick absorbs a burst instead of one ninth of the
-        // ring. Staging applies nothing. The quanta and the readiness
-        // poll share one allowance with what the Engine still holds (H5).
-        // The session enforces the shared allowance structurally from
-        // the same Engine-held count the quanta were sized from.
-        drain_discovery_rounds(session, engine.discovery_held_len())
-            .map_err(|error| ObserverFatal::new(FatalSite::DrainRounds, error))?;
-        wait_until_ready(
-            &session.readiness_fds_with_held(engine.discovery_held_len()),
-            ready_sleep_duration(
-                paused,
-                scheduling.last_drain_had_backlog() || scheduling.last_discovery_backlog(),
-                drain.saturating_sub(crate::clock::elapsed(&last_frame)),
-            ),
-        );
+        stage_ring_and_wait(engine, session, paused, &scheduling, drain, last_frame)?;
     }
     })();
     let loop_result = look_before_the_end(engine, session, owned.is_some(), loop_result, |plan| {
@@ -821,19 +713,12 @@ pub(super) fn capture_profile(
                                 )
                             },
                         ),
-                        Some(q) => seal_terminal_discovery_or_gap(
-                            || terminal_gap_due = true,
-                            || {
-                                context.0.drain_discovery_terminal_to_position(
-                                    context.1,
-                                    q.discovery_q,
-                                    &mut post_q_discovery,
-                                )
-                            },
-                        ),
-                        None => seal_terminal_discovery_or_gap(
-                            || terminal_gap_due = true,
-                            || context.0.drain_discovery_terminal(context.1),
+                        _ => drain_terminal_discovery(
+                            context.0,
+                            context.1,
+                            quiesced,
+                            &mut post_q_discovery,
+                            &mut terminal_gap_due,
                         ),
                     };
                     let (plan_changed, fatal) = terminal_discovery_outcome(
@@ -893,28 +778,9 @@ pub(super) fn capture_profile(
                             consumers.state,
                             consumers.tracker,
                             consumers.scheduling,
-                            match quiesced {
-                                Some(q) => EventsDrainBound::Quiesced {
-                                    events_q: q.events_q,
-                                    post_q_record: &mut post_q_record,
-                                },
-                                None => EventsDrainBound::Terminal,
-                            },
+                            terminal_events_bound(quiesced, &mut post_q_record),
                         )?;
-                        note_post_q_record(
-                            &mut consumers.stop_quiescence.post_q_events,
-                            crate::bpf_maps::rings::events::LABEL,
-                            post_q_record,
-                        );
-                        // End-of-run reap: transfer+retire until nothing
-                        // is due — one budget would strand the rest with
-                        // no later drain to carry them.
-                        terminal_exit_reap(
-                            context.0,
-                            context.1,
-                            consumers.state,
-                            consumers.tracker,
-                        );
+                        close_terminal_events(context.0, context.1, consumers, post_q_record);
                     }
                     collect_sink_drops(
                         context.3,

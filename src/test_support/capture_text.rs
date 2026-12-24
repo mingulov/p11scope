@@ -7,7 +7,7 @@
 use super::split_sources::{item_body, item_inner};
 
 /// Steps spliced in where they are called.
-const STEPS: [&str; 15] = [
+const STEPS: [&str; 28] = [
     "open_stdout_or_settle",
     "load_mech_shapes_or_settle",
     "report_loader_readiness",
@@ -23,6 +23,19 @@ const STEPS: [&str; 15] = [
     "note_unsettled_child",
     "push_discovery_unavailable",
     "emit_seal_summaries",
+    "start_scheduling",
+    "report_target_caller",
+    "arm_for_the_loop",
+    "request_stop_on_signal",
+    "run_discovery_pass",
+    "decide_capture_end",
+    "check_pins_if_due",
+    "request_engine_recovery_frame",
+    "close_tick",
+    "stage_ring_and_wait",
+    "drain_terminal_discovery",
+    "terminal_events_bound",
+    "close_terminal_events",
 ];
 
 /// The text of `item` in `src/run.rs`. A capture loop comes with its steps;

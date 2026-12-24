@@ -2,8 +2,9 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! split-from: src/run.rs
 //! The steps the profile and trace capture loops share: opening the
-//! capture, the loader-readiness report, the loop end, the quiesce and
-//! detach helpers, and the terminal discovery and evidence steps.
+//! capture and naming its target, the initial arming, the steps of one tick,
+//! the loader-readiness report, the loop end, the quiesce and detach
+//! helpers, and the terminal drain and evidence steps.
 
 use super::*;
 
@@ -52,6 +53,268 @@ pub(super) fn load_mech_shapes_or_settle(
             interrupted,
         )
     })
+}
+
+/// The scheduling record of a capture, begun with what the run used before
+/// it and when the attach was done.
+pub(super) fn start_scheduling(
+    resource_start: crate::timing::ResourceSample,
+    session: &Session,
+) -> SchedulingAccumulator {
+    let mut scheduling = SchedulingAccumulator::default();
+    scheduling.note_resource(crate::timing::ResourcePoint::Start, resource_start);
+    scheduling.note_attach(session.attach_mono_ns());
+    scheduling
+}
+
+/// The pid-scope target, resolved once probes are attached (usually alive;
+/// an exit between attach and the read is named via the exit reason): stderr
+/// names it beside the readiness line. The read is bound to the target's
+/// retained pin (the owned child's when it names this pid, else the named
+/// view's), so a recycled pid never misattaches an unrelated program's exe.
+/// Other scopes name no target.
+pub(super) fn report_target_caller(
+    engine: &Engine,
+    scope: &Scope,
+    owned: Option<&Owned>,
+) -> Option<render::CaptureCaller> {
+    match scope {
+        Scope::Pid(pid) => {
+            let owned_pin = owned
+                .and_then(|owned| owned.child.as_ref())
+                .filter(|child| child.pid() == *pid)
+                .map(|child| child.pin());
+            let engine_pin = engine.pid_target_pin(*pid);
+            let pin = owned_pin.or(engine_pin.as_deref());
+            let caller = resolve_pid_caller(*pid, pin);
+            emit_capture_diagnostic(&target_caller_line(*pid, &caller));
+            Some(caller)
+        }
+        Scope::Cgroup { .. } | Scope::System => None,
+    }
+}
+
+/// The deferred initial arming, under the capture's own limits: a signal or
+/// the `--duration` deadline ends it early.
+pub(super) fn arm_for_the_loop(
+    engine: &mut Engine,
+    session: &mut Session,
+    interrupted: &SignalState,
+    duration: Option<Duration>,
+    clock: Instant,
+) -> Result<()> {
+    engine
+        .capture_ends_in(duration.map(|limit| limit.saturating_sub(crate::clock::elapsed(&clock))));
+    engine.complete_initial_arming(session, &|| {
+        interrupted.interrupted()
+            || duration.is_some_and(|limit| crate::clock::elapsed(&clock) >= limit)
+    })
+}
+
+/// A stop signal the loop saw: the stop is requested at once.
+pub(super) fn request_stop_on_signal(
+    session: &Session,
+    interrupted: &SignalState,
+    cancellation: &CaptureCancellation,
+    ticks: u64,
+) {
+    session.stop_gate().request_stop();
+    observe_capture_cancel(interrupted, cancellation, ticks, CancellationPhase::Capture);
+}
+
+/// One gated discovery pass of a tick: counted, run on the engine, its time
+/// accounted. Returns whether the plan changed and whether members are
+/// stopped for a pause.
+pub(super) fn run_discovery_pass(
+    engine: &mut Engine,
+    session: &mut Session,
+    owned: Option<&mut Owned>,
+    interrupted: &SignalState,
+    frame_tick: &mut u64,
+    pass: DiscoveryPass,
+    scheduling: &mut SchedulingAccumulator,
+) -> Result<(bool, bool), ObserverFatal> {
+    let phase_start = crate::clock::now();
+    let counted = count_discovery_pass(frame_tick, pass);
+    let (plan_changed, paused) = match counted.pass {
+        // Discovery passes drive the engine batch channel: a typed fatal
+        // rides through, anything else is an observer-side pass failure at
+        // this site.
+        DiscoveryPass::Frame => {
+            drain_discovery_tick(engine, session, owned, interrupted, counted.force_full)
+                .map_err(|error| ObserverFatal::lift_loop_error(FatalSite::DiscoveryPass, error))?
+        }
+        DiscoveryPass::PendingStop => service_pending_stop(engine, session, owned, interrupted)
+            .map_err(|error| ObserverFatal::lift_loop_error(FatalSite::DiscoveryPass, error))?,
+        DiscoveryPass::Backlog => {
+            // One bounded retained quantum, then yield: the outcome's
+            // dispatch flag is the same resync signal a frame carries. Only
+            // a pass that both progressed and left more work schedules a
+            // zero sleep; a stuck pass returns to the wait.
+            let outcome = engine
+                .service_backlog_quantum(session)
+                .map_err(|error| ObserverFatal::lift_loop_error(FatalSite::DiscoveryPass, error))?;
+            scheduling.note_discovery_backlog(outcome.pending && outcome.progressed);
+            (outcome.changed, false)
+        }
+    };
+    scheduling.add_phase(
+        SchedulingPhase::Discovery,
+        crate::clock::elapsed(&phase_start),
+    );
+    Ok((plan_changed, paused))
+}
+
+/// The end decision of a tick. A signalled end requests the stop at once.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn decide_capture_end(
+    engine: &Engine,
+    session: &Session,
+    owned: Option<&Owned>,
+    interrupted: &SignalState,
+    cancellation: &CaptureCancellation,
+    ticks: u64,
+    elapsed: Duration,
+    duration: Option<Duration>,
+) -> Result<Option<CaptureEnd>, ObserverFatal> {
+    let end = capture_end(engine, owned, interrupted, elapsed, duration)
+        .map_err(|error| ObserverFatal::new(FatalSite::EndDecision, error))?;
+    if end == Some(CaptureEnd::Signal) {
+        request_stop_on_signal(session, interrupted, cancellation, ticks);
+    }
+    Ok(end)
+}
+
+/// The pinned providers are checked for changes when the gate says so.
+pub(super) fn check_pins_if_due(
+    pinned: &crate::discovery::identity::PinnedObjects,
+    pin_gate: &mut crate::timing::PinSweepGate,
+    rendering: bool,
+) -> Result<(), ObserverFatal> {
+    if !pin_gate.should_sweep(pinned.revision(), rendering) {
+        return Ok(());
+    }
+    pinned
+        .check_unchanged()
+        .map(|_| ())
+        .map_err(|error| ObserverFatal::new(FatalSite::PinCheck, anyhow::Error::msg(error)))
+}
+
+/// Asks for a frame at once when the engine has work only a frame does.
+pub(super) fn request_engine_recovery_frame(
+    engine: &mut Engine,
+    last_frame: &mut Instant,
+    drain: Duration,
+) {
+    request_profile_recovery_frame(
+        last_frame,
+        drain,
+        engine.take_immediate_exec_recovery_frame()
+            | engine.take_learned_frame()
+            | engine.take_handles_freed_frame(),
+        crate::clock::now,
+    );
+}
+
+/// The accounting that closes a tick.
+pub(super) fn close_tick(
+    stdout: &mut crate::sink::SinkWriter<crate::sink::StdoutInner>,
+    scheduling: &mut SchedulingAccumulator,
+    last_sink_note: &mut Option<Instant>,
+    ticks: u64,
+    tick_start: Instant,
+) {
+    collect_sink_drops(stdout, scheduling, last_sink_note, crate::clock::now());
+    scheduling.note_longrun_tick(ticks, crate::clock::elapsed(&tick_start));
+    scheduling.maybe_sample_resource_periodic();
+}
+
+/// The end of a tick: stage the discovery ring, then wait for work.
+///
+/// Discovery is applied once per drain interval, and a busy host overflows
+/// the ring in between (RB-2), so every tick stages it. Rounds drain the ring
+/// to empty-or-allowance in pinned quanta, so one tick absorbs a burst
+/// instead of one ninth of the ring. Staging applies nothing. The quanta and
+/// the readiness poll share one allowance with what the Engine still holds
+/// (H5). The session enforces the shared allowance structurally from the same
+/// Engine-held count the quanta were sized from.
+pub(super) fn stage_ring_and_wait(
+    engine: &Engine,
+    session: &mut Session,
+    paused: bool,
+    scheduling: &SchedulingAccumulator,
+    drain: Duration,
+    last_frame: Instant,
+) -> Result<(), ObserverFatal> {
+    drain_discovery_rounds(session, engine.discovery_held_len())
+        .map_err(|error| ObserverFatal::new(FatalSite::DrainRounds, error))?;
+    wait_until_ready(
+        &session.readiness_fds_with_held(engine.discovery_held_len()),
+        ready_sleep_duration(
+            paused,
+            scheduling.last_drain_had_backlog() || scheduling.last_discovery_backlog(),
+            drain.saturating_sub(crate::clock::elapsed(&last_frame)),
+        ),
+    );
+    Ok(())
+}
+
+/// The terminal discovery drain: up to the quiesced position, or everything
+/// left when no quiescence was proven.
+pub(super) fn drain_terminal_discovery(
+    engine: &mut Engine,
+    session: &mut Session,
+    quiesced: Option<TerminalQuiescence>,
+    post_q_discovery: &mut bool,
+    terminal_gap_due: &mut bool,
+) -> Result<bool> {
+    match quiesced {
+        Some(q) => seal_terminal_discovery_or_gap(
+            || *terminal_gap_due = true,
+            || {
+                engine.drain_discovery_terminal_to_position(
+                    session,
+                    q.discovery_q,
+                    post_q_discovery,
+                )
+            },
+        ),
+        None => seal_terminal_discovery_or_gap(
+            || *terminal_gap_due = true,
+            || engine.drain_discovery_terminal(session),
+        ),
+    }
+}
+
+/// How far the terminal EVENTS drain reads.
+pub(super) fn terminal_events_bound(
+    quiesced: Option<TerminalQuiescence>,
+    post_q_record: &mut bool,
+) -> EventsDrainBound<'_> {
+    match quiesced {
+        Some(q) => EventsDrainBound::Quiesced {
+            events_q: q.events_q,
+            post_q_record,
+        },
+        None => EventsDrainBound::Terminal,
+    }
+}
+
+/// What follows the terminal EVENTS drain: the record past Q is named, and
+/// the exits are transferred and retired until nothing is due (one budget
+/// would strand the rest with no later drain to carry them).
+pub(super) fn close_terminal_events(
+    engine: &mut Engine,
+    session: &mut Session,
+    consumers: &mut CaptureConsumers<'_>,
+    post_q_record: bool,
+) {
+    note_post_q_record(
+        &mut consumers.stop_quiescence.post_q_events,
+        crate::bpf_maps::rings::events::LABEL,
+        post_q_record,
+    );
+    terminal_exit_reap(engine, session, consumers.state, consumers.tracker);
 }
 
 /// The loader-hook recount is gated on diagnostics and deferred past the

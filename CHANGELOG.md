@@ -136,8 +136,9 @@ versioned separately and are opaque, exact dispatch keys.
   and `--cgroup`. It waited for the slow round, up to 40 seconds or more,
   or was never watched, and nothing said so. A program whose mappings
   changed at each of up to 30 looks is a named gap.
-- A program that starts, calls its provider and exits between two scans
-  is tied to the provider by its first call.
+- With `inventory`, a program that starts, calls a provider p11scope
+  already watches, and exits between two scans is tied to the provider by
+  its first call.
 - Calls made before a process exits are kept, also when the capture
   stops, and keep their key details when the process ends while they are
   being processed.
@@ -149,11 +150,11 @@ versioned separately and are opaque, exact dispatch keys.
   second time, and when many processes end at once. They were
   left out with a gap. Calls are still left out, with their number, when
   records were lost and it is not proven whose they are.
-- Calls that the kernel counted and that no row takes are named with their
-  number, also when the process has no row at all. They were dropped
-  without a word when the provider was never found in the process: for a
-  provider that p11scope watches, the rows and the gaps now add up to the
-  kernel's count. The gap for a process that ended before a scan says how
+- For a provider that p11scope watches, calls that no row takes are
+  normally given with their number, in a gap or as "at least" so many calls
+  of an unidentified program. They were dropped without a word when the
+  provider was never found in the process, and an unidentified program kept
+  the number of its first reading: 44 calls could be told as one. The gap for a process that ended before a scan says how
   many of its calls have no key details, and no longer calls them
   unattributed, as they can be counted in a row.
 - On a machine that keeps starting and ending processes, one that ends
@@ -252,6 +253,9 @@ versioned separately and are opaque, exact dispatch keys.
   release. See [KI-52](docs/known-limitations.md#ki-52).
 - `inventory` does not notice that a process started another hard link of
   the program file it was already running.
+- `profile --system` can show only the getter calls of a tool that lives a
+  fraction of a second, when its provider exports only the getters. The
+  report says partial. See [KI-57](docs/known-limitations.md#ki-57).
 - `p11scope run` on a heavily overloaded machine still reaches a large,
   fast-growing process tree too slowly; the report names the deferred
   work. See [KI-50](docs/known-limitations.md#ki-50).

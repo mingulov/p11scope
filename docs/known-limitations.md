@@ -67,6 +67,24 @@ the counts are right, and all calls are shown under one of the two paths.
 
 Since: v0.8.1 behaves the same. Planned fix: a later release.
 
+<a id="ki-57"></a>
+### KI-57: `profile --system` can show only the getter calls of very short tools
+
+Some providers export only their getter functions (`C_GetFunctionList`,
+`C_GetInterface`) and hand out the other functions in a table. p11scope
+reads that table from a running program. A command-line tool that lives a
+fraction of a second ends before it is read, so `profile --system` counts
+only its getter calls, also in later runs of the tool in the same capture.
+Measured with Haskoki 0.7.0.0 and three runs of `pkcs11-tool`, each about
+0.15 seconds long: 3 calls shown of 36 made. The report says partial and
+names the file.
+
+`p11scope run` counted all 36 calls of the same three runs. With a file
+from `p11scope-discover` (`--manifest`), `profile --system` knows the
+functions before the first tool starts.
+
+Since: v0.8.1 behaves the same. Planned fix: 0.8.3.
+
 ## Known limitations in 0.8.1
 
 These limits were known in 0.8.1. They still apply wherever an entry
@@ -203,7 +221,7 @@ Since: v0.7.1 behaves the same. Fix: planned with the rework of discovery.
 ## Known limitations in 0.7.2
 
 <!-- p11scope-known-issues-v1
-{"schema":"p11scope/known-issues/v1","issues":[{"id":"KI-01","test":true},{"id":"KI-02","test":true},{"id":"KI-03","test":true},{"id":"KI-04","test":true},{"id":"KI-05","test":false},{"id":"KI-06","test":true},{"id":"KI-07","test":false},{"id":"KI-08","test":true},{"id":"KI-09","test":false},{"id":"KI-11","test":false},{"id":"KI-12","test":false},{"id":"KI-13","test":false},{"id":"KI-14","test":false},{"id":"KI-15","test":false},{"id":"KI-16","test":false},{"id":"KI-17","test":false},{"id":"KI-18","test":false},{"id":"KI-19","test":false},{"id":"KI-20","test":false},{"id":"KI-21","test":false},{"id":"KI-22","test":false},{"id":"KI-23","test":false},{"id":"KI-24","test":false},{"id":"KI-25","test":true},{"id":"KI-26","test":false},{"id":"KI-27","test":false},{"id":"KI-28","test":true},{"id":"KI-30","test":false},{"id":"KI-31","test":false},{"id":"KI-32","test":false},{"id":"KI-33","test":false},{"id":"KI-34","test":false},{"id":"KI-35","test":false},{"id":"KI-36","test":false},{"id":"KI-37","test":false},{"id":"KI-38","test":false},{"id":"KI-39","test":false},{"id":"KI-40","test":false},{"id":"KI-41","test":false},{"id":"KI-42","test":false},{"id":"KI-43","test":false},{"id":"KI-44","test":false},{"id":"KI-45","test":false},{"id":"KI-46","test":true},{"id":"KI-47","test":true},{"id":"KI-48","test":false},{"id":"KI-49","test":false},{"id":"KI-50","test":false},{"id":"KI-51","test":false},{"id":"KI-52","test":false},{"id":"KI-53","test":false},{"id":"KI-54","test":false},{"id":"KI-56","test":false}]}
+{"schema":"p11scope/known-issues/v1","issues":[{"id":"KI-01","test":true},{"id":"KI-02","test":true},{"id":"KI-03","test":true},{"id":"KI-04","test":true},{"id":"KI-05","test":false},{"id":"KI-06","test":true},{"id":"KI-07","test":false},{"id":"KI-08","test":true},{"id":"KI-09","test":false},{"id":"KI-11","test":false},{"id":"KI-12","test":false},{"id":"KI-13","test":false},{"id":"KI-14","test":false},{"id":"KI-15","test":false},{"id":"KI-16","test":false},{"id":"KI-17","test":false},{"id":"KI-18","test":false},{"id":"KI-19","test":false},{"id":"KI-20","test":false},{"id":"KI-21","test":false},{"id":"KI-22","test":false},{"id":"KI-23","test":false},{"id":"KI-24","test":false},{"id":"KI-25","test":true},{"id":"KI-26","test":false},{"id":"KI-27","test":false},{"id":"KI-28","test":true},{"id":"KI-30","test":false},{"id":"KI-31","test":false},{"id":"KI-32","test":false},{"id":"KI-33","test":false},{"id":"KI-34","test":false},{"id":"KI-35","test":false},{"id":"KI-36","test":false},{"id":"KI-37","test":false},{"id":"KI-38","test":false},{"id":"KI-39","test":false},{"id":"KI-40","test":false},{"id":"KI-41","test":false},{"id":"KI-42","test":false},{"id":"KI-43","test":false},{"id":"KI-44","test":false},{"id":"KI-45","test":false},{"id":"KI-46","test":true},{"id":"KI-47","test":true},{"id":"KI-48","test":false},{"id":"KI-49","test":false},{"id":"KI-50","test":false},{"id":"KI-51","test":false},{"id":"KI-52","test":false},{"id":"KI-53","test":false},{"id":"KI-54","test":false},{"id":"KI-56","test":false},{"id":"KI-57","test":false}]}
 -->
 
 The following limits are current for v0.7.2. Each entry says what you

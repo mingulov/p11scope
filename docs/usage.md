@@ -958,9 +958,11 @@ and later runs of one-shot tools whose provider no running program
 holds: file opens are watched, opened files are proved from their own
 held bytes, and provider files attach for all later processes. The
 learned provider is listed with its path and the program that first
-loaded it; that first use itself stays a named, missed interval, and
-learning being unavailable (no fanotify privilege) is a named gap,
-never a failed capture. Set `P11SCOPE_DISABLE_FILE_LEARNING=1` to turn
+loaded it; that first use itself stays a named, missed interval. For a
+provider that exports only its getter functions, later runs of a tool
+that lives a fraction of a second can show only the getter calls
+([KI-57](known-limitations.md#ki-57)). When learning is not available
+(no fanotify privilege), that is a named gap, never a failed capture. Set `P11SCOPE_DISABLE_FILE_LEARNING=1` to turn
 learning off (also a named gap); see
 [Environment (`P11SCOPE_*`)](#environment-p11scope_).
 File learning does not run under `--mode metrics`: without an explicit

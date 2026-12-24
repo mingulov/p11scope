@@ -152,17 +152,23 @@ pub(super) fn request_stop_on_signal(
 
 /// One gated discovery pass of a tick: counted, run on the engine, its time
 /// accounted. Returns whether the plan changed and whether members are
-/// stopped for a pause.
+/// stopped for a pause. `frame_clock` is for a loop whose frame is its
+/// discovery pass (trace); only a frame pass moves it.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn run_discovery_pass(
     engine: &mut Engine,
-    session: &mut Session,
+    session: &mut dyn EngineSession,
     owned: Option<&mut Owned>,
     interrupted: &SignalState,
     frame_tick: &mut u64,
+    frame_clock: Option<&mut Instant>,
     pass: DiscoveryPass,
     scheduling: &mut SchedulingAccumulator,
 ) -> Result<(bool, bool), ObserverFatal> {
     let phase_start = crate::clock::now();
+    if let Some(frame_clock) = frame_clock {
+        advance_trace_frame_clock(frame_clock, pass, phase_start);
+    }
     let counted = count_discovery_pass(frame_tick, pass);
     let (plan_changed, paused) = match counted.pass {
         // Discovery passes drive the engine batch channel: a typed fatal

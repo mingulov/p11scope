@@ -238,13 +238,13 @@ pub(super) fn capture_trace(
                     let Some(pass) = pass else {
                         return Ok((false, false, context.0.plan()));
                     };
-                    advance_trace_frame_clock(frame_clock, pass, crate::clock::now());
                     let (plan_changed, paused) = run_discovery_pass(
                         context.0,
                         context.1,
                         context.2.as_deref_mut(),
                         interrupted,
                         frame_tick,
+                        Some(frame_clock),
                         pass,
                         consumers.scheduling,
                     )?;

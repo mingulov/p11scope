@@ -60,7 +60,7 @@ fn longrun_findings_gate_the_stderr_warning() {
 #[test]
 fn capture_longrun_gap_and_loss_stop_at_capture_end() {
     let mut acc = SchedulingAccumulator::default();
-    let start = Instant::now();
+    let start = crate::clock::now();
     acc.note_longrun_first_loss(Some(2), 3, true);
     acc.note_longrun_first_loss(Some(99), 99, true);
     acc.note_longrun_tick(1, Duration::from_millis(50));
@@ -87,7 +87,7 @@ fn capture_longrun_gap_and_loss_stop_at_capture_end() {
 #[test]
 fn capture_longrun_exact_stall_bound_is_clean() {
     let mut acc = SchedulingAccumulator::default();
-    let start = Instant::now();
+    let start = crate::clock::now();
     acc.note_longrun_first_loss(Some(0), 0, true);
     acc.note_longrun_tick(1, Duration::from_millis(10));
     acc.sync_identity_health(&crate::metrics::KernelControl::default());
@@ -303,106 +303,86 @@ fn capture_loops_idle_on_readiness() {
     }
 }
 
-/// F-T4-2's loop wiring, which the BPF-free tick tests cannot reach. Both
-/// capture loops ask the one gate with the owned pending-stop check,
-/// count the gated pass through the shared cadence step, and send a
-/// pending stop to the between-frames service. The count lives in the
-/// shared step — the per-iteration body (the preamble plus the tick
-/// closure, sliced from the capture loop) names the counter alias
-/// exactly twice (the borrow plus the shared-step call), so no direct
-/// `*frame_tick` mutation outside the step can shift the cadence — and
-/// the backing counter exactly once (the borrow), so no `frames`
-/// mutation anywhere before the borrow, preamble included, can shift
-/// it either — and trace's frame clock advances through its own
-/// shared step, never directly, so a pending-stop pass leaves the
-/// frame and discovery cadence unchanged. Sliced like
-/// `capture_loops_idle_on_readiness`.
+/// A member a pause holds stopped is served between frames, not left stopped
+/// until the next one; that pass counts no frame and leaves the frame clock.
 #[test]
-fn capture_loops_service_a_pending_stop_between_frames() {
-    let tick_of = |body: &'static str| -> &'static str {
-        body.split_once("    loop {")
-            .unwrap()
-            .1
-            .split_once("let mut finish_context =")
-            .unwrap()
-            .0
-    };
-    let profile = tick_of(crate::test_support::capture_text::body("fn capture_profile"));
-    let trace = tick_of(crate::test_support::capture_text::body("fn capture_trace"));
-    for (function, tick) in [("capture_profile", profile), ("capture_trace", trace)] {
-        assert_eq!(
-            tick.matches("discovery_due(").count(),
-            1,
-            "{function} must gate discovery once per tick"
-        );
-        let pending_stop_check = if function == "capture_trace" {
-            "owned_stop_pending(engine, session, owned.as_deref(), interrupted)"
-        } else {
-            "owned_stop_pending(context.0, context.1, context.2.as_deref(), interrupted)"
+fn a_pending_stop_pass_serves_the_held_child_and_moves_no_frame() {
+    let fixture_dir = tempfile::tempdir().unwrap();
+    let sleeper = build_sleeper(fixture_dir.path());
+    let mut child = spawn(sleeper.to_str().unwrap(), &[]);
+    let signals = SignalState::new();
+    let mut held = HeldPause::default();
+    let coordinator = {
+        let mut io = HeldPauseIo {
+            child: &child,
+            held: &mut held,
+            signals: &signals,
         };
-        assert!(
-            tick.contains(pending_stop_check),
-            "{function} must ask the gate for a pending pause stop"
-        );
-        if function == "capture_trace" {
-            assert!(
-                tick.find(pending_stop_check).unwrap()
-                    < tick.find("with_trace_identity_frame(").unwrap(),
-                "trace must decide the pending-stop pass before granting frame proof work"
-            );
-        }
-        assert_eq!(
-            tick.matches("count_discovery_pass(frame_tick, pass)")
-                .count(),
-            1,
-            "{function} must count the gated pass through the shared cadence step"
-        );
-        assert_eq!(
-            tick.matches("frame_tick").count(),
-            2,
-            "{function} must touch the frame counter only through the shared step: \
-                 the borrow plus the shared-step call, no direct mutation"
-        );
-        assert_eq!(
-            tick.matches("frames").count(),
-            1,
-            "{function} must name the backing counter only for the borrow: \
-                 no direct mutation before it"
-        );
-        assert!(
-            tick.contains("match counted.pass {"),
-            "{function} must dispatch on the counted pass"
-        );
-        assert!(
-            tick.contains("DiscoveryPass::PendingStop => service_pending_stop("),
-            "{function} must service a pending stop between frames"
-        );
-        let frame = tick
-            .split_once("DiscoveryPass::Frame => ")
-            .and_then(|(_, rest)| rest.split_once("DiscoveryPass::PendingStop =>"))
-            .unwrap_or_else(|| panic!("{function} must match the frame pass first"))
-            .0;
-        assert!(
-            frame.contains("drain_discovery_tick(") && frame.contains("counted.force_full"),
-            "{function}: only a frame pass runs the full pass, with its counted sweep verdict"
-        );
-        assert_eq!(
-            tick.matches("drain_discovery_tick(").count(),
-            1,
-            "{function} must run the full pass from exactly one arm"
-        );
-    }
-    assert_eq!(
-        trace
-            .matches("advance_trace_frame_clock(frame_clock, pass, crate::clock::now())")
-            .count(),
-        1,
-        "trace must advance its frame clock through the shared step once per tick"
-    );
+        let mut coordinator =
+            PauseCoordinator::preflight(cli::PausePolicy::Auto, &child, &mut io).unwrap();
+        assert_eq!(coordinator.arm(&mut io).unwrap(), ArmResult::Armed);
+        coordinator
+    };
+    child.release().unwrap();
+    helper_stop(&child, &mut held);
+    let pid = child.pid();
+    let mut owned = Owned {
+        child: Some(child),
+        pending_handoff: None,
+        coordinator,
+        policy: cli::PausePolicy::Auto,
+        kill_on_timeout: true,
+        pid,
+        exit_code: None,
+        requested_kill: false,
+        still_running: false,
+        settlement_unknown: false,
+        handoff_note: None,
+        error_handoff: false,
+        prearm_scope_start_ns: None,
+        prearm_release_ns: None,
+        run_cgroup: None,
+        run_cgroup_retired: None,
+        member_stops: None,
+    };
+    let mut engine = Engine::empty_for_test();
+    let mut session = crate::discovery::engine::session_fixture::ScriptedSession::default();
+    let clock_before = crate::clock::now();
+    let (mut frames, mut frame_clock) = (4u64, clock_before);
+
+    run_discovery_pass(
+        &mut engine,
+        &mut session,
+        Some(&mut owned),
+        &signals,
+        &mut frames,
+        Some(&mut frame_clock),
+        DiscoveryPass::PendingStop,
+        &mut SchedulingAccumulator::default(),
+    )
+    .unwrap();
+
+    assert_eq!((frames, frame_clock), (4, clock_before), "no frame");
+    assert_eq!(owned.coordinator.counters().attempts, 1, "the stop was served");
+    let child = owned.child.as_ref().unwrap();
     assert!(
-        !trace.contains("*frame_clock ="),
-        "trace must not advance its frame clock outside the shared step"
+        !original_child_is_stopped(child.pin().pidfd().unwrap()),
+        "the child is not left stopped"
     );
+
+    run_discovery_pass(
+        &mut engine,
+        &mut session,
+        None,
+        &signals,
+        &mut frames,
+        Some(&mut frame_clock),
+        DiscoveryPass::Frame,
+        &mut SchedulingAccumulator::default(),
+    )
+    .unwrap();
+    assert_eq!(frames, 5, "a frame pass counts its frame");
+    assert!(frame_clock > clock_before, "and moves the frame clock");
 }
 
 /// View-collapse fix7 21:10 addendum (immediate round on release):
@@ -478,7 +458,7 @@ fn a_profile_tick_does_the_whole_frame_or_none_of_it() {
 #[test]
 fn immediate_exec_recovery_request_schedules_a_whole_profile_frame_once() {
     let drain = PROFILE_CADENCE;
-    let rendered = Instant::now();
+    let rendered = crate::clock::now();
     let mut last_frame = rendered;
     let after_long_tick = rendered + Duration::from_millis(500);
     request_profile_recovery_frame(&mut last_frame, drain, true, || after_long_tick);
@@ -522,7 +502,7 @@ fn immediate_exec_recovery_request_schedules_a_whole_profile_frame_once() {
 #[test]
 fn no_exec_recovery_request_preserves_profile_cadence_and_pending_stop() {
     let drain = PROFILE_CADENCE;
-    let rendered = Instant::now();
+    let rendered = crate::clock::now();
     let mut last_frame = rendered;
     request_profile_recovery_frame(&mut last_frame, drain, false, || {
         panic!("ordinary cadence reads no recovery clock")
@@ -795,7 +775,7 @@ fn run_trace_ticks_with_effects(
     drain: Duration,
     ticks: &[ScriptedTick],
 ) -> (Vec<TraceTickEffect>, TraceTickEffectTotals) {
-    let start = Instant::now();
+    let start = crate::clock::now();
     let mut last_frame = start;
     let mut frames = 0u64;
     let mut totals = TraceTickEffectTotals::default();

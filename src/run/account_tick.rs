@@ -202,16 +202,16 @@ pub(super) fn owned_stop_pending(
 /// data or timeout), which consumes nothing and adds no second reader.
 pub(super) fn drain_discovery_tick(
     engine: &mut Engine,
-    session: &mut Session,
+    session: &mut dyn EngineSession,
     owned: Option<&mut Owned>,
     interrupted: &SignalState,
     force_full: bool,
 ) -> Result<(bool, bool)> {
     let Some(owned) = owned else {
-        return Ok((engine.drain_discovery_shallow(session, force_full)?, false));
+        return Ok((engine.drain_discovery_shallow_from(session, force_full)?, false));
     };
     if owned.policy == cli::PausePolicy::Never {
-        return Ok((engine.drain_discovery_shallow(session, force_full)?, false));
+        return Ok((engine.drain_discovery_shallow_from(session, force_full)?, false));
     }
     let serviced = {
         let marker = marker_never_seen();
@@ -226,11 +226,11 @@ pub(super) fn drain_discovery_tick(
     };
     match serviced {
         Ok(Some(changed)) => Ok((changed, true)),
-        Ok(None) => Ok((engine.drain_discovery(session)?, false)),
+        Ok(None) => Ok((engine.drain_discovery_from(session)?, false)),
         Err(error) => {
             if hand_back_cancelled_cycle(&mut owned.coordinator, &error, interrupted.interrupted())
             {
-                return Ok((engine.drain_discovery(session)?, false));
+                return Ok((engine.drain_discovery_from(session)?, false));
             }
             let always = error.required() && !error.lifecycle();
             if error.lifecycle() {
@@ -242,7 +242,7 @@ pub(super) fn drain_discovery_tick(
             if always {
                 owned.coordinator.note_unavailable();
             }
-            Ok((engine.drain_discovery(session)?, false))
+            Ok((engine.drain_discovery_from(session)?, false))
         }
     }
 }
@@ -291,7 +291,7 @@ pub(super) fn pending_stop_pass(
 /// `pending_stop_pass` for the capture loops, through the session adapter.
 pub(super) fn service_pending_stop(
     engine: &mut Engine,
-    session: &mut Session,
+    session: &mut dyn EngineSession,
     owned: Option<&mut Owned>,
     interrupted: &SignalState,
 ) -> Result<(bool, bool)> {

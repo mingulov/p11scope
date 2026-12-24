@@ -306,6 +306,7 @@ pub(super) fn capture_profile(
                         context.2.as_deref_mut(),
                         interrupted,
                         frame_tick,
+                        None,
                         pass,
                         consumers.scheduling,
                     )?;

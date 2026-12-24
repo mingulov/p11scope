@@ -243,6 +243,8 @@ fn the_last_calls_of_many_processes_are_all_told_in_one_step() {
         let at = scene.native.stamps.tick();
         scene.native.scene.coordinator.end_capture_coverage(at);
         scene.drain();
+        let coordinator = &mut scene.native.scene.coordinator;
+        coordinator.disclose_settled_aggregates_for_final();
         scene.commit();
         let told = (calls_in_rows(&scene) - rows, calls_named_in_gaps(&scene));
         let right = if shared { (0, 9_000) } else { (9_000, 0) };

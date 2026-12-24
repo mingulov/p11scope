@@ -59,4 +59,34 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     .is_some_and(|(_, pin)| !self.adapter.source().still_the_same(pin))
         })
     }
+
+    /// Nothing is added to a row any more. Names the calls of every pair that
+    /// were read and stand in no row, whatever they waited for. The steps of a
+    /// stop visit few pairs each, so they cannot be relied on for this.
+    pub(in crate::discovery::engine::inventory_coordinator) fn name_open_calls(&mut self) -> bool {
+        let mut waiting: HashMap<PairKey, u64> = HashMap::new();
+        for pending in self.placement.pending() {
+            let through = waiting.entry(pending.key).or_default();
+            *through = (*through).max(pending.observation.count);
+        }
+        let mut open = Vec::new();
+        for (key, recovery) in &mut self.recovery.recoveries {
+            let held = self.pairs.pair_counts.get(key);
+            let read = held
+                .map_or(0, |held| held.count)
+                .max(recovery.withheld_through)
+                .max(recovery.discarded_through);
+            let told = waiting.get(key).copied().unwrap_or(0);
+            let told = told.max(recovery.watermark);
+            if read > told {
+                recovery.watermark = read;
+                open.push((recovery.caller, told, read));
+            }
+        }
+        for (caller, told, read) in &open {
+            let why = withheld_why(DiagnosticReason::CaptureStopped);
+            self.name_uncounted_calls(*caller, *told, *read, why);
+        }
+        !open.is_empty()
+    }
 }

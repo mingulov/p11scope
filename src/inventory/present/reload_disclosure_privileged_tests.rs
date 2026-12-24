@@ -203,7 +203,7 @@ fn observer_binary() -> Result<PathBuf> {
 /// A full-surface legacy manifest for one fixture provider file, built
 /// in-process like the manifest e2e tests: every exported legacy field
 /// resolves to its ELF offset, the rest are null pointers.
-fn manifest_for(module: &Path, out: &Path) -> Result<()> {
+pub(crate) fn manifest_for(module: &Path, out: &Path) -> Result<()> {
     use p11scope_manifest::identity::{inspect_file, mapping_file_key};
     use p11scope_manifest::manifest::*;
     use scopekit_heldfile::open_object;

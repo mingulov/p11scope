@@ -1,0 +1,409 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! What is PKCS#11 in the forced-fault cells: the library, the program that
+//! calls it, the capture, and what its report says.
+
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use super::disturb;
+
+/// A private copy of SoftHSM, so that no other process of the machine calls
+/// the file under test.
+pub(super) fn softhsm_copy(into: &Path, name: &str) -> PathBuf {
+    let installed = [
+        "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so",
+        "/usr/lib/softhsm/libsofthsm2.so",
+        "/usr/lib64/pkcs11/libsofthsm2.so",
+    ]
+    .iter()
+    .map(Path::new)
+    .find(|path| path.exists())
+    .expect("SoftHSM2 is installed");
+    let copy = into.join(name);
+    std::fs::copy(installed, &copy).expect("copy SoftHSM");
+    copy
+}
+
+/// The configuration SoftHSM asks for before C_Initialize.
+pub(super) fn softhsm_config(into: &Path) -> PathBuf {
+    let tokens = into.join("tokens");
+    std::fs::create_dir(&tokens).expect("token folder");
+    let config = into.join("softhsm2.conf");
+    std::fs::write(
+        &config,
+        format!(
+            "directories.tokendir = {}\nobjectstore.backend = file\nlog.level = ERROR\n",
+            tokens.display()
+        ),
+    )
+    .expect("write the SoftHSM configuration");
+    config
+}
+
+pub(super) fn client(into: &Path) -> PathBuf {
+    disturb::compile("client.c", into, "client", &["-pthread", "-ldl"])
+}
+
+/// A child whose lines, from one of its streams, can be waited for.
+pub(super) struct Lines {
+    child: Child,
+    lines: mpsc::Receiver<String>,
+    seen: Vec<String>,
+}
+
+impl Lines {
+    fn follow(mut child: Child, stream: impl std::io::Read + Send + 'static) -> Self {
+        let (sender, lines) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stream).lines() {
+                let Ok(line) = line else { break };
+                if sender.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        child.stdin.take();
+        Self {
+            child,
+            lines,
+            seen: Vec::new(),
+        }
+    }
+
+    pub(super) fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    /// The rest of the first line that holds `text`.
+    pub(super) fn wait_for(&mut self, text: &str, within: Duration) -> String {
+        let deadline = Instant::now() + within;
+        let mut next = 0;
+        loop {
+            while next < self.seen.len() {
+                if let Some((_, rest)) = self.seen[next].split_once(text) {
+                    return rest.trim().to_string();
+                }
+                next += 1;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.lines.recv_timeout(left) {
+                Ok(line) => self.seen.push(line),
+                Err(_) => panic!("no line with {text:?} within {within:?}: {}", self.tail()),
+            }
+        }
+    }
+
+    /// Whether a line waited past or seen at the end holds `text`.
+    pub(super) fn saw(&self, text: &str) -> bool {
+        self.seen.iter().any(|line| line.contains(text))
+    }
+
+    fn tail(&self) -> String {
+        let from = self.seen.len().saturating_sub(12);
+        self.seen[from..].join("\n")
+    }
+
+    /// Interrupt it, as Ctrl-C does, and wait for the clean end. A cell
+    /// stops its capture itself once the calls are made: how long a capture
+    /// takes to start differs widely between machines.
+    pub(super) fn stop(&mut self, within: Duration) {
+        self.interrupt();
+        self.finish(within);
+    }
+
+    /// Send what Ctrl-C sends to a child that still runs.
+    pub(super) fn interrupt(&mut self) {
+        assert!(
+            self.child.try_wait().expect("poll a child").is_none(),
+            "ended before it was stopped: {}",
+            self.tail()
+        );
+        // SAFETY: the child is ours and, not yet waited for, keeps its number.
+        let sent = unsafe { libc::kill(self.child.id() as libc::pid_t, libc::SIGINT) };
+        assert_eq!(sent, 0, "interrupt: {}", std::io::Error::last_os_error());
+    }
+
+    /// Wait for the end; it must be a clean one.
+    pub(super) fn finish(&mut self, within: Duration) {
+        let status = self.wait(within);
+        assert!(status.success(), "{status}: {}", self.tail());
+    }
+
+    /// Wait for the end, whatever it says.
+    pub(super) fn wait(&mut self, within: Duration) -> ExitStatus {
+        let deadline = Instant::now() + within;
+        loop {
+            while let Ok(line) = self.lines.try_recv() {
+                self.seen.push(line);
+            }
+            if let Some(status) = self.child.try_wait().expect("poll a child") {
+                while let Ok(line) = self.lines.recv_timeout(Duration::from_millis(200)) {
+                    self.seen.push(line);
+                }
+                return status;
+            }
+            assert!(Instant::now() < deadline, "still running: {}", self.tail());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+impl Drop for Lines {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        // A failed cell is judged from its log, often from another machine:
+        // everything the child said belongs in it.
+        if std::thread::panicking() {
+            self.seen.extend(self.lines.try_iter());
+            eprintln!("--- child {} said:", self.child.id());
+            for line in &self.seen {
+                eprintln!("{line}");
+            }
+        }
+    }
+}
+
+/// Start the client of `tests/fixtures/forced/client.c`.
+pub(super) fn call(client: &Path, config: &Path, arguments: &[&std::ffi::OsStr]) -> Lines {
+    let mut child = Command::new(client)
+        .args(arguments)
+        .env("SOFTHSM2_CONF", config)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn the client");
+    let stdout = child.stdout.take().expect("client stdout");
+    Lines::follow(child, stdout)
+}
+
+/// The observer under test: `P11SCOPE_E2E_OBSERVER`, else the `p11scope`
+/// built beside this test binary.
+fn observer_binary() -> PathBuf {
+    if let Some(path) = std::env::var_os("P11SCOPE_E2E_OBSERVER") {
+        let path = PathBuf::from(path);
+        assert!(path.exists(), "P11SCOPE_E2E_OBSERVER is missing");
+        return path;
+    }
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent()?.parent().map(|dir| dir.join("p11scope")))
+        .filter(|path| path.exists())
+        .expect("set P11SCOPE_E2E_OBSERVER or build p11scope beside the test binary")
+}
+
+/// The longest a capture runs if its cell never stops it.
+pub(super) const CAPTURE_LIMIT: &str = "120s";
+
+/// A capture, its lines those of stderr.
+pub(super) fn observe(arguments: &[&std::ffi::OsStr]) -> Lines {
+    let mut child = Command::new(observer_binary())
+        .args(arguments)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn p11scope");
+    let stderr = child.stderr.take().expect("observer stderr");
+    Lines::follow(child, stderr)
+}
+
+pub(super) fn report(path: &Path) -> serde_json::Value {
+    serde_json::from_slice(&std::fs::read(path).expect("read the report"))
+        .expect("the report is JSON")
+}
+
+fn number(value: &serde_json::Value, what: &str) -> u64 {
+    value
+        .as_u64()
+        .unwrap_or_else(|| panic!("{what} is no number: {value}"))
+}
+
+/// What a metrics report says of one library file.
+pub(super) struct Hooked {
+    /// Calls counted at any of its functions.
+    pub(super) counted: u64,
+    /// The first probe was being set, and the last one was set.
+    pub(super) began_ns: u64,
+    pub(super) attached_ns: u64,
+    /// The times named as not observed.
+    pub(super) unobserved: Vec<(u64, u64)>,
+}
+
+/// `None`: the report has no probes on `file`.
+pub(super) fn hooked(report: &serde_json::Value, file: &Path) -> Option<Hooked> {
+    let file = file.to_str().expect("a plain path");
+    let inode = report["capture"]["modules"]
+        .as_array()
+        .expect("capture.modules")
+        .iter()
+        .find(|module| module["path"] == file)?["ino"]
+        .clone();
+    let counted = report["functions"]
+        .as_array()
+        .expect("functions")
+        .iter()
+        .filter(|function| function["module"]["ino"] == inode)
+        .map(|function| number(&function["calls"], "calls"))
+        .sum();
+    let found = report["evidence"]["discovery"]
+        .as_array()
+        .expect("evidence.discovery")
+        .iter()
+        .find(|found| found["ino"] == inode)?;
+    Some(Hooked {
+        counted,
+        began_ns: found["first_attach_points"]
+            .as_array()
+            .expect("first_attach_points")
+            .iter()
+            .map(|point| number(&point["began_ns"], "began_ns"))
+            .min()?,
+        attached_ns: number(&found["attached_at_ns"], "attached_at_ns"),
+        unobserved: found["unobserved_windows"]
+            .as_array()
+            .map(|windows| {
+                windows
+                    .iter()
+                    .map(|window| {
+                        (
+                            number(&window["start_ns"], "start_ns"),
+                            number(&window["end_ns"], "end_ns"),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+    })
+}
+
+/// The provider of `tests/fixtures/forced/sign-provider.c`.
+pub(super) fn sign_provider(into: &Path) -> PathBuf {
+    disturb::compile("sign-provider.c", into, "libsign.so", &["-shared", "-fPIC"])
+}
+
+/// The calls an inventory report's rows hold for one library file.
+pub(super) struct Rows {
+    /// In the rows of programs it names, by their process.
+    pub(super) named: std::collections::BTreeMap<u32, u64>,
+    /// At the library only, no program named.
+    pub(super) unnamed: u64,
+}
+
+impl Rows {
+    pub(super) fn all(&self) -> u64 {
+        self.named.values().sum::<u64>() + self.unnamed
+    }
+}
+
+fn list<'a>(value: &'a serde_json::Value, key: &str) -> &'a [serde_json::Value] {
+    value[key]
+        .as_array()
+        .unwrap_or_else(|| panic!("the report has no list {key}"))
+}
+
+fn module(report: &serde_json::Value, inode: u64) -> &serde_json::Value {
+    list(report, "modules")
+        .iter()
+        .find(|module| module["identity"]["inode"] == inode)
+        .unwrap_or_else(|| panic!("no module with inode {inode}"))
+}
+
+fn process_of(report: &serde_json::Value, caller: &serde_json::Value) -> u32 {
+    let caller = list(report, "callers")
+        .iter()
+        .find(|row| row["id"] == *caller)
+        .unwrap_or_else(|| panic!("no caller {caller}"));
+    number(&caller["pid"], "pid") as u32
+}
+
+/// Edges, the departed callers folded into the library, and its use with no
+/// caller. A folded row does not say which of its processes called.
+pub(super) fn rows(report: &serde_json::Value, inode: u64) -> Rows {
+    let module = module(report, inode);
+    let mut named = std::collections::BTreeMap::new();
+    for edge in list(report, "edges") {
+        if edge["module"] != module["id"] {
+            continue;
+        }
+        let count = number(&edge["entries"]["count"], "entries.count");
+        *named
+            .entry(process_of(report, &edge["caller"]))
+            .or_insert(0) += count;
+    }
+    let departed = &module["departed_use"];
+    if !departed.is_null() {
+        let processes = list(departed, "identities");
+        assert_eq!(
+            processes.len(),
+            1,
+            "one program uses each library: {departed}"
+        );
+        let process = number(&processes[0]["pid"], "pid") as u32;
+        *named.entry(process).or_insert(0) +=
+            number(&departed["entries"]["count"], "departed_use count");
+    }
+    let unbound = &module["unbound_use"];
+    Rows {
+        named,
+        unnamed: if unbound.is_null() {
+            0
+        } else {
+            number(&unbound["entries"]["count"], "unbound_use count")
+        },
+    }
+}
+
+/// Calls the report refuses to put in a row and names in a gap. The number
+/// stands in the gap's text, as "N unattributed calls".
+pub(super) fn named_in_gaps(report: &serde_json::Value, processes: &[u32]) -> u64 {
+    use crate::discovery::caller_registry::REFUSED_COUNT_SUBJECTS;
+    list(report, "gaps")
+        .iter()
+        .filter(|gap| {
+            REFUSED_COUNT_SUBJECTS
+                .iter()
+                .any(|name| gap["subject"] == *name)
+        })
+        .filter(|gap| {
+            gap["pid"].is_null() || processes.iter().any(|process| gap["pid"] == *process)
+        })
+        .map(|gap| {
+            let reason = gap["reason"].as_str().expect("a gap has a reason");
+            let before = reason
+                .split_once(" unattributed calls")
+                .unwrap_or_else(|| panic!("a refused count without its number: {reason}"))
+                .0;
+            let digits = before
+                .rsplit(|c: char| !c.is_ascii_digit())
+                .next()
+                .unwrap_or_default();
+            let calls: u64 = digits
+                .parse()
+                .unwrap_or_else(|_| panic!("a refused count without its number: {reason}"));
+            calls * number(&gap["repeats"], "repeats")
+        })
+        .sum()
+}
+
+/// The processes the key-operation rows of one library file name, and when
+/// each last used a mechanism.
+pub(super) fn mechanism_use(report: &serde_json::Value, inode: u64) -> Vec<(u32, u64)> {
+    let module = module(report, inode);
+    list(report, "semantic_edges")
+        .iter()
+        .filter(|edge| edge["module"] == module["id"] && edge["mechanisms"].is_array())
+        .map(|edge| {
+            let last = list(edge, "mechanisms")
+                .iter()
+                .filter_map(|mechanism| mechanism["last_seen_ns"].as_u64())
+                .max()
+                .unwrap_or(0);
+            (process_of(report, &edge["caller"]), last)
+        })
+        .collect()
+}

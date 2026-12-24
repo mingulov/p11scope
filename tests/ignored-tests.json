@@ -2591,6 +2591,43 @@
       "path": "privileged_run_module_only_exact_counts",
       "reason": "privileged: module-only run cell (root BPF capture, runtime SoftHSM workload + token, ~7-15 s)",
       "cell": "live-kernel"
+    },
+    {
+      "file": "src/forced_cells/burst_at_end.rs",
+      "path": "forced_cells::burst_at_end::privileged_forced_burst_at_the_end_is_counted_in_the_programs_row",
+      "reason": "privileged: calls in a burst right before a program ends (root, BPF, SoftHSM, trace probes)",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/forced_cells/file_change.rs",
+      "path": "forced_cells::file_change::privileged_forced_file_change_keeps_every_call_accounted",
+      "reason": "privileged: changes a library file's metadata during a capture (root, BPF, SoftHSM)",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/forced_cells/file_change.rs",
+      "path": "forced_cells::file_change::privileged_forced_file_change_keeps_the_program_named",
+      "reason": "privileged: expected failure until a metadata change keeps the program named (root, BPF, SoftHSM)",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/forced_cells/moving_mapping.rs",
+      "path": "forced_cells::moving_mapping::privileged_forced_moving_mapping_is_hooked_soon_after_it_stops",
+      "reason": "privileged: a mapping that moves while its program is scanned (root, BPF, SoftHSM, trace probes)",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/forced_cells/skipped_hook.rs",
+      "path": "forced_cells::skipped_hook::privileged_forced_skipped_program_change_hook_does_not_end_the_recording",
+      "reason": "privileged: forces skipped hooks with real-time program starts (root, BPF, trace probes)",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/forced_cells/skipped_hook.rs",
+      "path": "forced_cells::skipped_hook::privileged_forced_skipped_program_change_hook_leaves_a_clean_stop",
+      "reason": "privileged: red at times until a capture stops cleanly after many skipped hooks (root, BPF, trace probes)",
+      "cell": "privileged",
+      "until": "0.9.0"
     }
   ]
 }

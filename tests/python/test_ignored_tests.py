@@ -181,6 +181,7 @@ XFAIL_EXPECTED = [
     "discovery::engine::tests::exit_loader_balanced_benign_transaction_needs_no_terminal_truncation",
     "inventory::privileged_tests::privileged_identity_kernel_sweep_cell_lp64",
     "inventory::privileged_tests::privileged_identity_kernel_multipass_reuse_lp64",
+    "forced_cells::file_change::privileged_forced_file_change_keeps_the_program_named",
 ]
 
 # The failure signatures and owners pinned beside each expected
@@ -192,12 +193,14 @@ XFAIL_SIGNATURE_EXPECTED = [
     "R57: balanced benign exit-time work needs a strong settlement receipt",
     "exactly one module for gate-k1.so",
     "exactly one module for gate-k2.so",
+    "decision 99: calls after a file metadata change lose their program",
 ]
 
 XFAIL_OWNER_EXPECTED = [
     "src/discovery/engine_tests.rs",
     "src/inventory/privileged_tests.rs",
     "src/inventory/privileged_tests.rs",
+    "src/forced_cells/file_change.rs",
 ]
 
 # Canned failing logs for the signature twins: real privileged-run
@@ -1981,7 +1984,7 @@ class IgnoredTestsTests(unittest.TestCase):
         self.assertIn(f"default ({len(lists['DEFAULT_TESTS']) + 1})", result.stdout)
         self.assertIn("btrfs (18, --include-btrfs only)", result.stdout)
         self.assertIn("overlay (14, --include-overlay only)", result.stdout)
-        self.assertIn("expected-failures (3, --include-expected-failures "
+        self.assertIn("expected-failures (4, --include-expected-failures "
                       "only)", result.stdout)
         self.assertIn(BTRFS_EXPECTED[0], result.stdout)
         self.assertIn(OVERLAY_EXPECTED[0], result.stdout)
@@ -2183,6 +2186,7 @@ class IgnoredTestsTests(unittest.TestCase):
              'attach::inventory::activation::privileged_tests::privileged_inventory_retirement_controlled_churn',
              'attach::tests::bpf_loop_probe_reports_helper_presence_on_live_kernel',
              'discovery::scan::tests::privileged_cross_device_same_inode_alias_is_refused_on_scan_path',
+             'forced_cells::skipped_hook::privileged_forced_skipped_program_change_hook_leaves_a_clean_stop',
              'metrics::counter_reader::tests::counter_bank_session_verifier_complexity_refuses_clean_lp64',
              'run::root_fence_runtime::actual_original_exit_delayed_first_admission_retires_pending'])
         for path, until in sorted(versioned.items()):
@@ -2296,8 +2300,8 @@ class IgnoredTestsTests(unittest.TestCase):
             "LONG_TESTS=7",
             "BTRFS_TESTS=18",
             "OVERLAY_TESTS=14",
-            "EXPECTED_FAILURE_TESTS=3",
-            "SKIP_TESTS=17",
+            "EXPECTED_FAILURE_TESTS=4",
+            "SKIP_TESTS=18",
             "COUNTER_FIXTURE_TESTS=29",
             "WRAP_FIXTURE_TESTS=2",
             "BTRFS_TMPDIR_XFAIL_TESTS=2",

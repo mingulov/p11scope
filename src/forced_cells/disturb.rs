@@ -1,0 +1,165 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! Faults forced on a running capture. Nothing here knows what the disturbed
+//! program calls. A moving mapping is part of the program itself:
+//! `tests/fixtures/forced/move-mapping.h`.
+
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use crate::attach::bpf_sys::{BPF_OBJ_GET_INFO_BY_FD, bpf_raw};
+
+/// Compile a fixture of `tests/fixtures/forced` into `into`.
+pub(super) fn compile(source: &str, into: &Path, name: &str, arguments: &[&str]) -> PathBuf {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/forced");
+    let output = into.join(name);
+    let built = Command::new("cc")
+        .args(["-O1", "-Wall", "-fno-ipa-icf"])
+        .arg("-I")
+        .arg(&fixtures)
+        .arg(fixtures.join(source))
+        .arg("-o")
+        .arg(&output)
+        .args(arguments)
+        .output()
+        .expect("run cc");
+    assert!(
+        built.status.success(),
+        "{source} did not compile: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    output
+}
+
+/// A change to a file's metadata, none of which touches its bytes.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Change {
+    /// A second name for the same file.
+    HardLink,
+    Chmod,
+    Touch,
+    /// The only name goes, as when a package update replaces the file; who
+    /// has it mapped keeps it.
+    RemoveName,
+}
+
+pub(super) fn change(path: &Path, change: Change) {
+    match change {
+        Change::HardLink => std::fs::hard_link(path, path.with_extension("second")),
+        Change::Chmod => std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)),
+        Change::Touch => std::fs::File::options()
+            .append(true)
+            .open(path)
+            .and_then(|file| file.set_modified(std::time::SystemTime::now())),
+        Change::RemoveName => std::fs::remove_file(path),
+    }
+    .unwrap_or_else(|error| panic!("{change:?} of {}: {error}", path.display()));
+}
+
+/// Short programs started over and over on two CPUs, some of them by
+/// real-time starters whose every wake interrupts a start in progress. A
+/// kernel hook on a program start is then entered again while it runs, and
+/// the kernel skips that run.
+pub(super) struct ProgramStarts {
+    starter: PathBuf,
+}
+
+impl ProgramStarts {
+    pub(super) fn compile(into: &Path) -> Self {
+        Self {
+            starter: compile("start-burst.c", into, "start-burst", &[]),
+        }
+    }
+
+    pub(super) fn burst(&self, milliseconds: u32) {
+        let starter = |number: u32, pause_us: &str, priority: &str| {
+            Command::new(&self.starter)
+                .arg("/bin/true")
+                .arg(milliseconds.to_string())
+                .arg(pause_us)
+                .arg((number % 2).to_string())
+                .arg(priority)
+                .spawn()
+                .expect("spawn a program starter")
+        };
+        let mut running: Vec<_> = (0..12).map(|number| starter(number, "0", "0")).collect();
+        running.extend((0..4).map(|number| starter(number, "300", "1")));
+        for mut child in running {
+            assert!(child.wait().expect("wait for a starter").success());
+        }
+    }
+}
+
+/// How often the kernel skipped a run of the loaded BPF programs whose name
+/// starts with `prefix`; `None` when none is loaded. The kernel keeps the
+/// first 15 characters of a name.
+pub(super) fn hook_skips(prefix: &str) -> Option<u64> {
+    #[repr(C)]
+    #[derive(Default)]
+    struct ById {
+        id: u32,
+        next_id: u32,
+        open_flags: u32,
+    }
+    #[repr(C)]
+    struct ByFd {
+        fd: u32,
+        info_len: u32,
+        info: u64,
+    }
+    const GET_NEXT_ID: u32 = 11;
+    const GET_FD_BY_ID: u32 = 13;
+    let call = |command: u32, attr: *mut u8, size: usize| {
+        // SAFETY: each attr below is the live prefix of its command.
+        unsafe { bpf_raw(command, attr.cast_const(), size) }
+    };
+    let mut ids = ById::default();
+    let mut skips = None;
+    while call(GET_NEXT_ID, (&raw mut ids).cast(), size_of::<ById>()) == 0 {
+        ids.id = ids.next_id;
+        // The kernel refuses this command unless all but the id is zero.
+        let mut wanted = ById {
+            id: ids.id,
+            ..ById::default()
+        };
+        let fd = call(GET_FD_BY_ID, (&raw mut wanted).cast(), size_of::<ById>());
+        if fd < 0 {
+            continue;
+        }
+        // SAFETY: the kernel has just handed this descriptor over.
+        let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
+        // `struct bpf_prog_info` up to `recursion_misses`, at byte 208; the
+        // name is at byte 64.
+        let mut info = [0_u64; 27];
+        let mut by_fd = ByFd {
+            fd: fd.as_raw_fd() as u32,
+            info_len: size_of_val(&info) as u32,
+            info: info.as_mut_ptr() as u64,
+        };
+        if call(
+            BPF_OBJ_GET_INFO_BY_FD,
+            (&raw mut by_fd).cast(),
+            size_of::<ByFd>(),
+        ) != 0
+        {
+            continue;
+        }
+        let name: Vec<u8> = info[8..10]
+            .iter()
+            .flat_map(|word| word.to_ne_bytes())
+            .collect();
+        if name.starts_with(prefix.as_bytes()) {
+            *skips.get_or_insert(0) += info[26];
+        }
+    }
+    skips
+}
+
+/// The fault could not be forced, so the cell has judged nothing. The runner
+/// records such a cell as not run, never as passed.
+pub(super) fn not_run(why: &str) -> ! {
+    println!("P11SCOPE_CELL_NOT_RUN=not-forced");
+    panic!("NOT RUN, the fault could not be forced: {why}");
+}

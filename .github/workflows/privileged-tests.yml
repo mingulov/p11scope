@@ -785,7 +785,8 @@ jobs:
           mkdir -m 700 "$out"
           rc=0
           mapfile -t cells <"$RUNNER_TEMP/xfail-cells.txt"
-          sudo -n env P11SCOPE_KNOWN_FAILING_RESULTS="$out/run/known-failing-results.json" \
+          sudo -n env P11SCOPE_E2E_OBSERVER="$in/bin/p11scope" \
+            P11SCOPE_KNOWN_FAILING_RESULTS="$out/run/known-failing-results.json" \
             P11SCOPE_KNOWN_FAILING_HOST=github \
             scripts/run-privileged-lib-tests.sh "$in/lib-tests" "$out/run" --include-btrfs --include-expected-failures --exact-selectors "${cells[@]}" || rc=$?
           sudo -n chown -R "$(id -un):$(id -gn)" "$out"

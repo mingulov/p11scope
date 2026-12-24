@@ -79,6 +79,8 @@ pub(crate) mod fanotify;
 pub(crate) mod fd_budget;
 #[cfg(test)]
 pub(crate) mod fixture_guard;
+#[cfg(test)]
+mod forced_cells;
 pub mod inspect;
 pub(crate) mod inspect_identity;
 pub mod inspect_system;

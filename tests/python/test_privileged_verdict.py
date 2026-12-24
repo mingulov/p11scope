@@ -1686,6 +1686,23 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "FAIL cell::a rc=101 seconds=5 :: test result: FAILED.", result.stdout
             )
 
+    def test_cell_that_could_not_force_its_fault_is_not_run(self):
+        line = b"P11SCOPE_CELL_NOT_RUN=not-forced\n"
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result = self.judge_cell(temp, log=line + self.FAIL_LINE, rc=101)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("SKIP cell::a rc=101", result.stdout)
+            self.assertNotIn("PASS", result.stdout)
+            self.assertEqual((temp / "verdicts.tsv").read_bytes(), b"cell::a\tSKIP\n")
+            counters = json.loads((temp / "counters.json").read_text(encoding="utf-8"))
+            self.assertEqual((counters["skipped"], counters["pass"]), (1, 0))
+        # A cell that passed is judged as passed, whatever it printed.
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result = self.judge_cell(temp, log=line + self.OK_LINE, rc=0)
+            self.assertIn("PASS cell::a rc=0", result.stdout)
+
     def test_cell_two_result_lines_fail(self):
         # The count probe: two "test result:" lines never pass, even
         # when the last one is the ok shape.

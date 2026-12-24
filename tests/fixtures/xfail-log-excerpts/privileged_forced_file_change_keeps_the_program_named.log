@@ -1,0 +1,17 @@
+# verbatim excerpt of the real failing log (privileged run 2026-12-24)
+
+running 1 test
+
+thread 'forced_cells::file_change::privileged_forced_file_change_keeps_the_program_named' (2262639) panicked at src/forced_cells/file_change.rs:142:9:
+assertion `left == right` failed: decision 99: calls after a file metadata change lose their program (Some(HardLink))
+  left: 501
+ right: 801
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test forced_cells::file_change::privileged_forced_file_change_keeps_the_program_named ... FAILED
+
+failures:
+
+failures:
+    forced_cells::file_change::privileged_forced_file_change_keeps_the_program_named
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16055 filtered out; finished in 27.10s

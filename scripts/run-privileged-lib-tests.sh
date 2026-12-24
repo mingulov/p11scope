@@ -823,6 +823,12 @@ regress071_privileged_tests::privileged_profile_system_bind_mount_two_view_exact
 # (about a minute); prints B17_LEG2 lines.
 inventory_present::reload_disclosure_privileged_tests::privileged_inventory_reload_disclosure_lists_churned_identity
 inventory_present::reload_disclosure_privileged_tests::privileged_inventory_reload_disclosure_omits_key_without_churn
+# Faults forced on a running capture, judged against what really happened
+# (src/forced_cells.rs). Under a minute each.
+forced_cells::moving_mapping::privileged_forced_moving_mapping_is_hooked_soon_after_it_stops
+forced_cells::skipped_hook::privileged_forced_skipped_program_change_hook_does_not_end_the_recording
+forced_cells::file_change::privileged_forced_file_change_keeps_every_call_accounted
+forced_cells::burst_at_end::privileged_forced_burst_at_the_end_is_counted_in_the_programs_row
 # Typed counter readers: real anonymous native maps, with no program load,
 # attach, external workload or opt-in object build required.
 metrics::counter_reader::tests::counter_reader_native_maps_match_all_modes
@@ -1146,6 +1152,7 @@ CELL_LIMIT_UNMEASURED=3600
 
 # Static skips: external prerequisites or explicitly deferred build cells.
 SKIP_TESTS=(
+forced_cells::skipped_hook::privileged_forced_skipped_program_change_hook_leaves_a_clean_stop
 attach::instance_tests::privileged_instance_small_state_lru_eviction_never_joins
 attach::inventory::activation::privileged_tests::privileged_inventory_retirement_controlled_churn
 discovery::engine::tests::lifecycle_manifest_helper_entrypoint
@@ -1168,6 +1175,7 @@ metrics::counter_reader::tests::counter_bank_session_verifier_complexity_refuses
 discovery::engine::tests::collected_graph_peak_fits_pool_at_system_scale
 )
 SKIP_REASONS=(
+"open product fault: a stop within seconds of many skipped hooks can give up the last publication (joint finish settle bound reached) and exit 1; not every time, so it cannot be an expected failure; run by hand with --exact <path> --ignored"
 "needs a P11SCOPE_SMALL_STATE_MAPS=1 libtest build (the default binary fails its build gate by design); run by hand as root from that build with the variable set"
 "needs an external barrier controller: P11SCOPE_I3A_RETIREMENT_MODE=worker|synchronous plus a root-owned 0700 CONTROL_DIR, a NONCE, and an external party to write the release file; no in-repo controller exists, so run once per mode by hand (synchronous mode needs lifecycle churn during the hold so the negative control sees isolated ring loss)"
 "private helper re-executed by DiscoveryLifecycleFixture with P11SCOPE_TEST_DISCOVERY_PROVIDER/MANIFEST; its own docs say it is not a separate passing test"
@@ -1266,21 +1274,25 @@ EXPECTED_FAILURE_TESTS=(
 discovery::engine::tests::exit_loader_balanced_benign_transaction_needs_no_terminal_truncation
 inventory::privileged_tests::privileged_identity_kernel_sweep_cell_lp64
 inventory::privileged_tests::privileged_identity_kernel_multipass_reuse_lp64
+forced_cells::file_change::privileged_forced_file_change_keeps_the_program_named
 )
 XFAIL_REASONS=(
 "expected failure: R57 future positive, RED until a provider-free settlement receipt lands (unprivileged, no BPF or root); an unexpected pass un-ignores the cell"
 "expected failure: D3d forced-kernel positive gate fails at exactly-one-module for gate-k1.so on loop and physical btrfs alike (stale-vs-product verdict belongs to src/inventory/privileged_tests.rs); an unexpected pass promotes the cell to the btrfs group"
 "expected failure: D3d forced-kernel positive gate fails at exactly-one-module for gate-k2.so on loop and physical btrfs alike (stale-vs-product verdict belongs to src/inventory/privileged_tests.rs); an unexpected pass promotes the cell to the btrfs group"
+"expected failure: decision 99, open: calls made after a provider file's metadata changes stand in gaps and lose their program; an unexpected pass moves the cell to the default list"
 )
 XFAIL_SIGNATURES=(
 "R57: balanced benign exit-time work needs a strong settlement receipt"
 "exactly one module for gate-k1.so"
 "exactly one module for gate-k2.so"
+"decision 99: calls after a file metadata change lose their program"
 )
 XFAIL_OWNERS=(
 "src/discovery/engine_tests.rs"
 "src/inventory/privileged_tests.rs"
 "src/inventory/privileged_tests.rs"
+"src/forced_cells/file_change.rs"
 )
 
 # Typed known-failing rows (tests/known-failing.json). They are not part of

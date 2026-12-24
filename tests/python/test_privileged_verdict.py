@@ -1550,6 +1550,17 @@ class PrivilegedVerdictTests(unittest.TestCase):
             stored = self.assertRecordSchema(record, "judge-cell", "PASS", 0)
             self.assertEqual(stored["data"], {"rc": 0, "seconds": 5})
 
+    def test_cell_at_its_limit_is_named_timed_out(self):
+        for rc, end, limit, named in ((124, b"280\n", "180", True), (137, b"290\n", "180", True),
+                                      (137, b"105\n", "180", False), (101, b"290\n", "180", False)):
+            with self.subTest(rc=rc, end=end), tempfile.TemporaryDirectory() as temporary:
+                temp = Path(temporary)
+                result = self.judge_cell(temp, log=b"running 1 test\n", rc=rc, end=end,
+                                         extra=("--limit", limit))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"FAIL cell::a rc={rc} seconds=", result.stdout)
+                self.assertEqual("timed out after 180 s" in result.stdout, named, result.stdout)
+
     def test_cell_counters_write_failure_refuses_typed(self):
         log = self.OK_LINE
 

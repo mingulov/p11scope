@@ -885,6 +885,10 @@ def judge_cell(args, judge):
             and OK_RESULT_RE.match(result_line) is not None
         ):
             verdict = "PASS"
+    # `timeout` ends a cell that reaches its limit with 124, or with 137 when it had to kill.
+    if args.limit is not None and rc in (124, 137) and seconds >= args.limit:
+        verdict = "FAIL"
+        result_line = f"timed out after {args.limit} s"
     typed_sidecar = ""
     try:
         if os.path.getsize(args.sidecar) > 0:
@@ -1363,6 +1367,7 @@ def build_parser():
     cell.add_argument("--xfail-sig", default=None)
     cell.add_argument("--xfail-reason", default="")
     cell.add_argument("--typed-known", action="store_true")
+    cell.add_argument("--limit", type=int, default=None)
     cell.add_argument("--sidecar", required=True)
     cell.add_argument("--counters", required=True)
     cell.add_argument("--verdicts", required=True)

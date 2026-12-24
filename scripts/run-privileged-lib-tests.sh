@@ -12,8 +12,12 @@
 # any SELECTORs): --include-long, --include-btrfs, --include-overlay,
 # --include-expected-failures.
 #
-# --quick leaves out the cells listed in SLOW_TESTS (over 60 s each) and ends
+# --quick leaves out the cells measured at over 60 s (MEASURED_CELLS) and ends
 # with the number of slow cells NOT run.
+#
+# Each cell runs under a limit (see MEASURED_CELLS); one that reaches it is killed
+# and reported as FAIL with "timed out after N s". (--foreground keeps the cell in
+# the runner's process group, so Ctrl-C still reaches it.)
 #
 # Run mode executes each selected ignored test once, one at a time, from the
 # repo root, as:
@@ -1084,42 +1088,49 @@ inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_s
 discovery::engine::pressure_native_tests::image_quota_262145_births_are_counted_identity_refusals
 )
 
-# Cells of the default campaign that took more than 60 s each on 2026-12-24 (Linux 7.3.4,
-# 5 CPUs), with the seconds measured. --quick leaves them out and says on the last line how
-# many were NOT run. Without --quick nothing changes: a candidate runs them once, and CI runs
-# everything as before.
-SLOW_TESTS=(
-    metrics::counter_reader::tests::loss_tests::counter_bank_session_rv_exhaustion_keeps_counting_timestamps_lp64 # 548
-    regress071_privileged_tests::privileged_profile_system_bind_mount_two_view_exact_lp64 # 546
-    metrics::counter_reader::tests::loss_tests::counter_bank_session_rv_exhaustion_keeps_counting_lp64 # 519
-    metrics::counter_reader::tests::counter_bank_session_useful_8192_counts_growth_lp64 # 501
-    metrics::counter_reader::tests::counter_singles_stop_prints_detach_estimate_lp64 # 458
-    regress071_privileged_tests::privileged_profile_system_bigchild_kills_exact_lp64 # 275
-    regress071_privileged_tests::privileged_profile_system_newcomer_flood_exact_lp64 # 275
-    regress071_privileged_tests::privileged_inventory_system_shortlived_stream_exact_lp64 # 235
-    metrics::counter_reader::tests::counter_singles_stop_second_signal_abandons_lp64 # 184
-    metrics::k0_live_cells::k0_live_exec_voids_detail_counts_lp64 # 155
-    attach::inventory::activation::privileged_tests::privileged_detailed_2112_stop_publishes_before_cleanup # 152
-    attach::inventory::activation::privileged_tests::privileged_task4_detailed_2112_lp64 # 149
-    attach::inventory::activation::privileged_tests::privileged_task4_detailed_n2049_lp64 # 147
-    attach::inventory::activation::privileged_tests::privileged_task4_detailed_n2048_lp64 # 146
-    attach::inventory::activation::privileged_tests::privileged_task4_highslot_2048_nonleader_exec # 140
-    discovery::engine::pressure_native_tests::pressure_live256_genuine_episode_admits_late_then_head # 135
-    inventory::joint_stop_races_privileged_tests::privileged_joint_stop_after_last_waiter_resolves_publishes_final_lp64 # 128
-    attach::inventory::activation::privileged_tests::privileged_task4_highslot_2048_worker_exit # 127
-    discovery::engine::flood_admission_tests::privileged_profile_system_flood_shortlived_exact_per_window # 127
-    manifest_getter_privileged_tests::privileged_getter_manifest_counts_a_dynamic_program_under_cgroup_exactly # 126
-    inventory::manifest_e2e_tests::privileged_inventory_pid_key_operations_attach_after_start_without_own_kernel_config # 121
-    attach::inventory::activation::privileged_tests::privileged_task4_inventory_2112_lp64 # 112
-    attach::inventory::activation::privileged_tests::privileged_task4_inventory_n2048_lp64 # 109
-    attach::inventory::activation::privileged_tests::privileged_task4_inventory_n2049_lp64 # 109
-    discovery::engine::pressure_native_tests::pressure_live256_unparked_head_control_admits # 109
-    discovery::engine::pressure_native_tests::pressure_live256_all_blocked_twin_refuses_once # 94
-    inventory::manifest_e2e_tests::privileged_inventory_system_key_operations_seat_through_provider_churn # 92
-    metrics::k0_live_cells::k0_live_detail_matches_ledger_counts_lp64 # 64
-    metrics::k0_live_cells::k0_live_run_detail_matches_ledger_counts_lp64 # 64
-    inventory::manifest_e2e_tests::privileged_inventory_pid_key_sizes_canary_no_payload_leak # 61
+# Seconds the longer cells of the default campaign took on 2026-12-24 (Linux 7.3.4, 5 CPUs), as
+# "seconds name": every cell over 45 s. --quick leaves out those over 60 s and says on the last
+# line how many were NOT run; without it nothing is left out. The same numbers set the limit of
+# each cell: four times the measured time and at least 3 minutes. A default cell not listed here
+# took 45 s or less, so its limit is 3 minutes. A cell outside the default campaign was not
+# measured and gets one hour.
+MEASURED_CELLS=(
+    "548 metrics::counter_reader::tests::loss_tests::counter_bank_session_rv_exhaustion_keeps_counting_timestamps_lp64"
+    "546 regress071_privileged_tests::privileged_profile_system_bind_mount_two_view_exact_lp64"
+    "519 metrics::counter_reader::tests::loss_tests::counter_bank_session_rv_exhaustion_keeps_counting_lp64"
+    "501 metrics::counter_reader::tests::counter_bank_session_useful_8192_counts_growth_lp64"
+    "458 metrics::counter_reader::tests::counter_singles_stop_prints_detach_estimate_lp64"
+    "275 regress071_privileged_tests::privileged_profile_system_bigchild_kills_exact_lp64"
+    "275 regress071_privileged_tests::privileged_profile_system_newcomer_flood_exact_lp64"
+    "235 regress071_privileged_tests::privileged_inventory_system_shortlived_stream_exact_lp64"
+    "184 metrics::counter_reader::tests::counter_singles_stop_second_signal_abandons_lp64"
+    "155 metrics::k0_live_cells::k0_live_exec_voids_detail_counts_lp64"
+    "152 attach::inventory::activation::privileged_tests::privileged_detailed_2112_stop_publishes_before_cleanup"
+    "149 attach::inventory::activation::privileged_tests::privileged_task4_detailed_2112_lp64"
+    "147 attach::inventory::activation::privileged_tests::privileged_task4_detailed_n2049_lp64"
+    "146 attach::inventory::activation::privileged_tests::privileged_task4_detailed_n2048_lp64"
+    "140 attach::inventory::activation::privileged_tests::privileged_task4_highslot_2048_nonleader_exec"
+    "135 discovery::engine::pressure_native_tests::pressure_live256_genuine_episode_admits_late_then_head"
+    "128 inventory::joint_stop_races_privileged_tests::privileged_joint_stop_after_last_waiter_resolves_publishes_final_lp64"
+    "127 attach::inventory::activation::privileged_tests::privileged_task4_highslot_2048_worker_exit"
+    "127 discovery::engine::flood_admission_tests::privileged_profile_system_flood_shortlived_exact_per_window"
+    "126 manifest_getter_privileged_tests::privileged_getter_manifest_counts_a_dynamic_program_under_cgroup_exactly"
+    "121 inventory::manifest_e2e_tests::privileged_inventory_pid_key_operations_attach_after_start_without_own_kernel_config"
+    "112 attach::inventory::activation::privileged_tests::privileged_task4_inventory_2112_lp64"
+    "109 attach::inventory::activation::privileged_tests::privileged_task4_inventory_n2048_lp64"
+    "109 attach::inventory::activation::privileged_tests::privileged_task4_inventory_n2049_lp64"
+    "109 discovery::engine::pressure_native_tests::pressure_live256_unparked_head_control_admits"
+    "94 discovery::engine::pressure_native_tests::pressure_live256_all_blocked_twin_refuses_once"
+    "92 inventory::manifest_e2e_tests::privileged_inventory_system_key_operations_seat_through_provider_churn"
+    "64 metrics::k0_live_cells::k0_live_detail_matches_ledger_counts_lp64"
+    "64 metrics::k0_live_cells::k0_live_run_detail_matches_ledger_counts_lp64"
+    "61 inventory::manifest_e2e_tests::privileged_inventory_pid_key_sizes_canary_no_payload_leak"
+    "60 discovery::unbound_exe::tests::privileged_shortlived_tool_run_names_its_executable"
+    "53 attach::inventory::activation::privileged_tests::privileged_t7_inventory_n1024_lp64"
+    "47 inventory::privileged_tests::privileged_native_lane_system_exec_churn_lp64"
 )
+CELL_LIMIT_MIN=180
+CELL_LIMIT_UNMEASURED=3600
 
 # Static skips: external prerequisites or explicitly deferred build cells.
 SKIP_TESTS=(
@@ -1406,7 +1417,7 @@ K1 deep-scan twins, which mount their own loop overlays; lane B only).
 --include-expected-failures additionally runs the known-failing
 reproducers with inverted judging (failures record XFAIL, passes fail
 the run as XPASS).
---quick leaves out the slow cells (SLOW_TESTS, over 60 s each) and ends with
+--quick leaves out the slow cells (measured at over 60 s each) and ends with
 their number as NOT run; nothing else changes.
 --wide-detailed-2112 is accepted as a no-op alias: 2,112 slots are the
 default profile since v0.7.0, so the wide-Detailed cells run in the
@@ -1901,7 +1912,8 @@ main() {
     local resolve_records bin_dir bin_base
     local -A counter_fixture_set=() wrap_fixture_set=() btrfs_set=() xfail_reason=() xfail_sig=() typed_known_set=()
     local -A owned_child_tmp_set=() getter_static_set=() btrfs_pair_set=()
-    local -A full_matrix_set=()
+    local -A full_matrix_set=() cell_limit=() default_set=()
+    local limit
     local -a cell_env=() matrix_env=()
 
     if [ $# -eq 0 ]; then
@@ -2078,11 +2090,23 @@ main() {
         done
     fi
     dedup_preserving_order selected_runnable
+    for name in "${DEFAULT_TESTS[@]}"; do
+        default_set[$name]=1
+    done
+    for arg in "${MEASURED_CELLS[@]}"; do
+        limit=$((4 * ${arg%% *}))
+        if [ "$limit" -lt "$CELL_LIMIT_MIN" ]; then
+            limit=$CELL_LIMIT_MIN
+        fi
+        cell_limit[${arg#* }]=$limit
+    done
     if [ "$quick" -eq 1 ]; then
         local -A slow_set=()
         local -a kept=()
-        for name in "${SLOW_TESTS[@]}"; do
-            slow_set[$name]=1
+        for arg in "${MEASURED_CELLS[@]}"; do
+            if [ "${arg%% *}" -gt 60 ]; then
+                slow_set[${arg#* }]=1
+            fi
         done
         for name in ${selected_runnable[@]+"${selected_runnable[@]}"}; do
             if [ -n "${slow_set[$name]+present}" ]; then
@@ -2563,12 +2587,20 @@ main() {
         if [ -n "${full_matrix_set[$name]+present}" ]; then
             matrix_env=(-u WP7_STOP_PREPS -u WP7_STOP_OFFSETS)
         fi
+        limit=${cell_limit[$name]-}
+        if [ -z "$limit" ]; then
+            if [ -n "${default_set[$name]+present}" ]; then
+                limit=$CELL_LIMIT_MIN
+            else
+                limit=$CELL_LIMIT_UNMEASURED
+            fi
+        fi
         record_tool_merged "$log" "$log.status" \
             env ${matrix_env[@]+"${matrix_env[@]}"} P11SCOPE_TASK4_EVIDENCE_DIR="$evdir" \
             P11SCOPE_TASK4_CASE_INDEX="$seq" TMPDIR="$cell_tmpdir" \
             P11SCOPE_TYPED_FAILURE_PATH="$evdir/typed-failure.json" \
             ${cell_env[@]+"${cell_env[@]}"} \
-            "$bin" --exact "$name" --ignored --test-threads=1 --nocapture
+            timeout --foreground -k 10 "$limit" "$bin" --exact "$name" --ignored --test-threads=1 --nocapture
         record_tool "$tmpdir/cell-end.stdout" "$tmpdir/cell-end.stderr" \
             "$tmpdir/cell-end.status" date +%s
         seq=$((seq + 1))
@@ -2594,7 +2626,7 @@ main() {
             --name "$name" --log "$log" --log-rc "$log.status" \
             --start-stdout "$tmpdir/cell-start.stdout" --start-rc "$tmpdir/cell-start.status" \
             --end-stdout "$tmpdir/cell-end.stdout" --end-rc "$tmpdir/cell-end.status" \
-            --sidecar "$evdir/typed-failure.json" \
+            --sidecar "$evdir/typed-failure.json" --limit "$limit" \
             --counters "$verdict_counters" --verdicts "$TYPED_VERDICTS" \
             --tee "$results" \
             ${mod_cell_args[@]+"${mod_cell_args[@]}"} || mod_rc=$?

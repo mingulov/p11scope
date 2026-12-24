@@ -213,6 +213,9 @@ if len(sys.argv) >= 3 and sys.argv[1] == "--exact":
             output.write("\\n")
         print("test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s")
         raise SystemExit(101)
+    if os.environ.get("FAKE_LIBTEST_MODE") == "hang":
+        import time
+        time.sleep(40)
     print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 123 filtered out; finished in 0.01s")
     raise SystemExit(0)
 raise SystemExit(64)
@@ -3551,6 +3554,19 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
             self.assertIn("exists and is not empty", second["run"].stderr)
             self.assertNotIn("RUN ", second["run"].stdout)
             self.assertNotIn("SUMMARY ", second["run"].stdout)
+
+    def test_run_ends_a_cell_at_its_limit_and_says_so(self):
+        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        self.assertIn("CELL_LIMIT_MIN=180\n", self.source)
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            outcome = run_privileged_runner_with_fake_binary(
+                temp, self.source.replace("CELL_LIMIT_MIN=180\n", "CELL_LIMIT_MIN=2\n"),
+                selector, "hang")
+            self.assertNotEqual(outcome["run"].returncode, 0)
+            self.assertRegex(
+                outcome["run"].stdout,
+                rf"FAIL {re.escape(selector)} rc=124 seconds=\d+ :: timed out after 2 s")
 
     def test_run_adopts_an_empty_outdir(self):
         selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"

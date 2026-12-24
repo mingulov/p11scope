@@ -11,4 +11,3 @@
 1139 src/inventory/semantics_tests/part_014.rs
 1095 src/key_operation_tests/part_013.rs
 1728 src/plan/merge.rs
-1060 src/test_support/split_sources/tests.rs

@@ -264,6 +264,12 @@
       "kind": "include",
       "detail": "maps_and_control_tests.rs",
       "reason": "test file cut by subject; included so the test paths stay"
+    },
+    {
+      "site": "src/test_support/split_sources/tests.rs",
+      "kind": "include",
+      "detail": "manual_cut_tests.rs",
+      "reason": "test file cut by subject; included so the test paths stay"
     }
   ]
 }

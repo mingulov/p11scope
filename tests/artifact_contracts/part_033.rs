@@ -547,6 +547,11 @@ const LICENSE_RUST_INCLUDE_FILES: &[(&str, &str, &str)] = &[
         "src/attach/image_query/scan_tests.rs",
         "include!(\"maps_and_control_tests.rs\");",
     ),
+    (
+        "src/test_support/split_sources/manual_cut_tests.rs",
+        "src/test_support/split_sources/tests.rs",
+        "include!(\"manual_cut_tests.rs\");",
+    ),
 ];
 
 // Pre-relicense markers. Spelled via concat! so this very file (which the

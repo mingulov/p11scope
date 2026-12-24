@@ -364,6 +364,7 @@ fn pin_omission_notes_propagate_through_evidence_for() {
         Default::default(),
         render::ObjectCaptureEvidence::for_build(cfg!(feature = "stub-object-attributes")),
         &[],
+        &Default::default(),
         &[],
         crate::metrics::KernelEvidence::default(),
         crate::process::TrackingEvidence::default(),

@@ -70,6 +70,7 @@ fn the_real_renderer_output_satisfies_the_extended_checker_contract() {
         active_slots: 0,
         attached_probes: 136,
         attach_failures: vec![],
+        kept_hooks: vec![],
         aliased: vec![],
         skipped: vec![],
         discovery_retry_classes: BTreeMap::new(),

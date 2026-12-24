@@ -325,6 +325,7 @@ pub(crate) fn evidence_for(
     attach_backend: render::AttachBackendEvidence,
     object_capture: render::ObjectCaptureEvidence,
     attach_failures: &[(u32, String)],
+    kept_hooks: &std::collections::BTreeMap<u32, String>,
     reports: &[metrics::SlotReport],
     kernel_evidence: metrics::KernelEvidence,
     tracking_evidence: process::TrackingEvidence,
@@ -384,6 +385,10 @@ pub(crate) fn evidence_for(
         attach_failures: attach_failures
             .iter()
             .map(|(_, msg)| render::escape_controls(msg).into_owned())
+            .collect(),
+        kept_hooks: kept_hooks
+            .values()
+            .map(|msg| render::escape_controls(msg).into_owned())
             .collect(),
         aliased: plan
             .slots
@@ -599,6 +604,7 @@ pub(crate) fn physical_gap_public_evidence_for_test(engine: &Engine) -> [serde_j
         Default::default(),
         render::ObjectCaptureEvidence::for_build(cfg!(feature = "stub-object-attributes")),
         &[],
+        &Default::default(),
         &[],
         metrics::KernelEvidence::default(),
         process::TrackingEvidence::default(),

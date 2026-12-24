@@ -25,6 +25,7 @@ fn every_gap_counter_files_its_cause_in_its_class() {
         reason: "r".into(),
     });
     ev.attach_failures.push("f".into());
+    ev.kept_hooks.push("k".into());
     ev.skipped.push(SkippedOut {
         name: "d".into(),
         reason: "not null".into(),
@@ -124,6 +125,7 @@ fn every_gap_counter_files_its_cause_in_its_class() {
             "scan_unavailable",
             "modules_skipped",
             "attach_failures",
+            "kept_hooks",
             "skipped",
             "in_flight_at_end",
             "surfaces",

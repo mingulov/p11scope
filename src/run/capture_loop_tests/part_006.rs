@@ -28,6 +28,7 @@ fn terminal_snapshot_without_last_good_seals_events_only() {
         Default::default(),
         crate::render::ObjectCaptureEvidence::for_build(cfg!(feature = "stub-object-attributes")),
         &[],
+        &Default::default(),
         snapshot.reports(),
         snapshot.kernel_evidence(),
         crate::process::TrackingEvidence::default(),

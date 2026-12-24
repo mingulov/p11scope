@@ -627,6 +627,7 @@ fn settlement_unknown_maps_to_absent_child_with_gap_and_partial() {
                 feature = "stub-object-attributes"
             )),
             &[],
+            &Default::default(),
             &[],
             crate::metrics::KernelEvidence::default(),
             crate::process::TrackingEvidence::default(),
@@ -728,6 +729,7 @@ fn snapshot_fallback_seals_with_gap_and_partial() {
         Default::default(),
         crate::render::ObjectCaptureEvidence::for_build(cfg!(feature = "stub-object-attributes")),
         &[],
+        &Default::default(),
         &[],
         crate::metrics::KernelEvidence::default(),
         crate::process::TrackingEvidence::default(),

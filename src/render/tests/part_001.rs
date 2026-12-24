@@ -431,6 +431,7 @@ pub(crate) fn evidence() -> Evidence {
         active_slots: 68,
         attached_probes: 136,
         attach_failures: vec![],
+        kept_hooks: vec![],
         aliased: vec![],
         skipped: vec![],
         discovery_retry_classes: BTreeMap::new(),

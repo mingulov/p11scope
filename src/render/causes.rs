@@ -195,6 +195,11 @@ pub(super) fn cause_fragments(
                 "function could not be watched",
                 "functions could not be watched",
             ),
+            "kept_hooks" => count(
+                ev.kept_hooks.len() as u64,
+                "function that should have left may still count",
+                "functions that should have left may still count",
+            ),
             "skipped" => {
                 // Discovery-subject entries are unavailable discovery
                 // steps, not skipped functions; only named function

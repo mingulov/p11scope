@@ -70,6 +70,7 @@ fn terminal_seal_carries_nesting_cells_with_untracked_gap() {
         Default::default(),
         crate::render::ObjectCaptureEvidence::for_build(cfg!(feature = "stub-object-attributes")),
         &[],
+        &Default::default(),
         &[],
         kernel,
         crate::process::TrackingEvidence::default(),

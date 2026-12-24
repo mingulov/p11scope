@@ -240,6 +240,12 @@ fn coverage_counts_use_singular_for_one() {
             "2 functions could not be watched",
         ),
         (
+            |ev| ev.kept_hooks.push("slot 3".into()),
+            |ev| ev.kept_hooks = vec!["slot 3".into(), "slot 4".into()],
+            "1 function that should have left may still count",
+            "2 functions that should have left may still count",
+        ),
+        (
             |ev| ev.in_flight_at_end = 1,
             |ev| ev.in_flight_at_end = 2,
             "1 call still running at capture end",

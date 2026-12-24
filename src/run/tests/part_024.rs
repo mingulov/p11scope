@@ -141,6 +141,7 @@ fn a_process_tracking_failure_is_reported_and_forces_partial() {
         Default::default(),
         render::ObjectCaptureEvidence::for_build(cfg!(feature = "stub-object-attributes")),
         &[],
+        &Default::default(),
         &[],
         metrics::KernelEvidence::default(),
         process::TrackingEvidence {

@@ -675,6 +675,7 @@ fn learned_proof_gaps_seal_into_terminal_evidence() {
         Default::default(),
         render::ObjectCaptureEvidence::for_build(cfg!(feature = "stub-object-attributes")),
         &[],
+        &Default::default(),
         &[],
         crate::metrics::KernelEvidence::default(),
         crate::process::TrackingEvidence::default(),

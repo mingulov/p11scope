@@ -328,6 +328,7 @@ fn empty_evidence() -> render::Evidence {
         active_slots: 0,
         attached_probes: 0,
         attach_failures: vec![],
+        kept_hooks: vec![],
         aliased: vec![],
         skipped: vec![],
         discovery_retry_classes: BTreeMap::new(),

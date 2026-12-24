@@ -173,6 +173,7 @@ pub(super) fn run_terminal(
         context.1.attach_backend_evidence(),
         context.1.object_capture_evidence(),
         context.1.attach_failures(),
+        context.1.kept_hooks(),
         reports,
         kernel_evidence,
         consumers.tracker.evidence(),

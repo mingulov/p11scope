@@ -26,6 +26,10 @@ owned_state! {
         /// The first recorded detach reason per quarantined unit, for the
         /// refusal the unit carries.
         quarantine_reasons: BTreeMap<DetachQuarantine, String>,
+        /// Slots that should have left but keep their hooks, because nothing
+        /// may come back in, each with the reason. They are watched, perhaps
+        /// for longer than wanted, so they are no attach failure.
+        kept_hooks: BTreeMap<u32, String>,
         /// Every producer detach succeeded without retained ownership uncertainty.
         /// This permits the existing best-effort terminal poll, not callback
         /// settlement or exact root retirement.
@@ -45,6 +49,7 @@ impl Teardown {
             detach_failures: Vec::new(),
             detach_quarantine: BTreeSet::new(),
             quarantine_reasons: BTreeMap::new(),
+            kept_hooks: BTreeMap::new(),
             producers_detached: false,
             detach_wall_ms: 0,
         }
@@ -138,6 +143,18 @@ impl Teardown {
             keys,
             reason,
         );
+    }
+
+    /// A slot keeps its hooks although it should have left. Asked again, the
+    /// first reason stands.
+    pub(super) fn keep_hooks(&mut self, slot: u32, why: &anyhow::Error) {
+        let reason = format!("slot {slot} keeps its hooks and may still count: {why:#}");
+        self.quarantine_units(vec![DetachQuarantine::Slot(slot)], &reason);
+        self.kept_hooks.entry(slot).or_insert(reason);
+    }
+
+    pub(super) fn kept_hooks(&self) -> &BTreeMap<u32, String> {
+        &self.kept_hooks
     }
 
     /// Records one detach failure's message and quarantines its attach

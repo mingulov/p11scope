@@ -479,6 +479,12 @@ impl Session {
         self.attach.list()
     }
 
+    /// Slots that should have left but keep their hooks, with the reason:
+    /// their counts may go on for too long.
+    pub(crate) fn kept_hooks(&self) -> &BTreeMap<u32, String> {
+        self.detach.kept_hooks()
+    }
+
     /// Slots the latest `attach_targets` call left unfinished by fd
     /// exhaustion: the engine withholds these for a next-tick retry.
     pub(crate) fn attach_exhausted_slots(&self) -> BTreeSet<u32> {

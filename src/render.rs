@@ -62,6 +62,10 @@ pub struct Evidence {
     /// Probes successfully attached (2 per fully-attached slot).
     pub attached_probes: usize,
     pub attach_failures: Vec<String>,
+    /// Slots that should have left the capture but kept their hooks, so they
+    /// may have counted for too long. Absent, never empty, when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept_hooks: Vec<String>,
     /// Slots whose counts belong to a name group, not a single name.
     pub aliased: Vec<Vec<String>>,
     /// Discovered entries with no attachable target, and why. Also published

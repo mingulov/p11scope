@@ -46,6 +46,7 @@ fn an_unpinned_entry_skip_is_bounded_in_every_capture_output() {
         active_slots: plan.active_slot_count(),
         attached_probes: 0,
         attach_failures: vec![],
+        kept_hooks: vec![],
         aliased: vec![],
         skipped: plan
             .skipped

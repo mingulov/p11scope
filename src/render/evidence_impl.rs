@@ -125,6 +125,7 @@ impl Evidence {
             !self.discovery.modules_skipped.is_empty(),
         );
         cause(o, "attach_failures", !self.attach_failures.is_empty());
+        cause(o, "kept_hooks", !self.kept_hooks.is_empty());
         cause(
             o,
             "skipped",

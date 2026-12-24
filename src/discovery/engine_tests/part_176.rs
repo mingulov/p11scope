@@ -268,6 +268,7 @@ fn deferred_memory_scan_files_the_gap_only_after_attempting() {
         Default::default(),
         render::ObjectCaptureEvidence::for_build(cfg!(feature = "stub-object-attributes")),
         &[],
+        &Default::default(),
         &[],
         crate::metrics::KernelEvidence::default(),
         crate::process::TrackingEvidence::default(),

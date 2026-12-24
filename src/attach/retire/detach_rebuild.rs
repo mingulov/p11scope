@@ -99,22 +99,20 @@ impl Session {
         // stopped session takes nothing in, so there nothing may leave: every
         // hook stays, those that should have gone too, and the report names
         // them, because they may still count. No detach was tried, so none
-        // failed: the end of the session still closes them as usual.
+        // failed: the end of the session still closes them as usual. A slot
+        // without a hook has none to keep.
         let may = match self.book.may_rebuild(self.mutation_stopped()) {
             Ok(may) => may,
             Err(refused) => {
-                for slot in requested {
-                    // The report shows the reason without its slot number, so
-                    // the reason says it; asking again adds nothing new.
-                    let unit = DetachQuarantine::Slot(*slot);
-                    if !self.detach.quarantine().contains(&unit) {
-                        let reason =
-                            format!("slot {slot} keeps its hooks and may still count: {refused:#}");
-                        self.quarantine_units(vec![unit], &reason);
-                        self.attach.push(*slot, reason);
-                    }
+                let kept: BTreeSet<u32> = requested
+                    .iter()
+                    .copied()
+                    .filter(|slot| self.has_slot_link(*slot))
+                    .collect();
+                for slot in &kept {
+                    self.detach.keep_hooks(*slot, &refused);
                 }
-                bail!("slots {requested:?} keep their hooks and may still count: {refused:#}");
+                bail!("slots {kept:?} keep their hooks and may still count: {refused:#}");
             }
         };
         let mut survivors = Vec::new();

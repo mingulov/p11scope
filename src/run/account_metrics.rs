@@ -76,6 +76,9 @@ pub(super) fn report_attach_failures(session: &Session) {
     for (idx, msg) in session.attach_failures() {
         emit_capture_diagnostic(&format_attach_failure(*idx, msg));
     }
+    for kept in session.kept_hooks().values() {
+        emit_capture_diagnostic(&format!("p11scope: {}", render::escape_controls(kept)));
+    }
     if session.attached_probes() == 0
         && let Some((_, first)) = session.attach_failures().first()
     {

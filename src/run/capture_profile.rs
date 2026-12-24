@@ -501,6 +501,7 @@ pub(super) fn capture_profile(
                 session.attach_backend_evidence(),
                 session.object_capture_evidence(),
                 session.attach_failures(),
+                session.kept_hooks(),
                 reports,
                 kernel_evidence,
                 process_tracker.evidence(),

@@ -3700,6 +3700,14 @@ def exact_evidence_keys(evidence, *, profile, terminal=False, child=False, histo
     if not historical and "pin_omission_notes" in evidence:
         wanted.add("pin_omission_notes")
         exact_pin_omission_notes(evidence["pin_omission_notes"])
+    # Slots that kept their hooks past their time: absent when there is none.
+    if not historical and "kept_hooks" in evidence:
+        wanted.add("kept_hooks")
+        kept = evidence["kept_hooks"]
+        require(
+            isinstance(kept, list) and kept and all(isinstance(text, str) and text for text in kept),
+            f"kept_hooks must be a nonempty list of texts: {kept!r}",
+        )
     # Module-only discovery disclosure (schema v3 `discovery_mode`):
     # present only on --module-only captures, which scan nothing.
     if not historical and "discovery_mode" in evidence:
@@ -5013,6 +5021,7 @@ def expected_gap_classes(evidence):
             ("scan_unavailable", evidence["scan_unavailable"] is not None),
             ("modules_skipped", bool(evidence["modules_skipped"])),
             ("attach_failures", bool(evidence["attach_failures"])),
+            ("kept_hooks", bool(evidence.get("kept_hooks"))),
             ("skipped", any(s["reason"] != NULL_POINTER_REASON for s in evidence["skipped"])),
             ("in_flight_at_end", evidence["in_flight_at_end"] > 0),
             (
@@ -9233,6 +9242,7 @@ def self_test():
     # after event_loss, ahead of every later cause.
     retired = copy.deepcopy(clean)
     retired["evidence"].update(
+        kept_hooks=["slot 0 keeps its hooks and may still count"],
         event_loss=1,
         coverage_retired_slots=3,
         start_insert_failures=1,
@@ -9247,6 +9257,7 @@ def self_test():
     require(
         retired["evidence"]["gap_classes"]["observation"]["causes"]
         == [
+            "kept_hooks",
             "event_loss",
             "coverage_retired_slots",
             "start_insert_failures",

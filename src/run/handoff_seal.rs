@@ -265,6 +265,7 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
         context.session.attach_backend_evidence(),
         context.session.object_capture_evidence(),
         context.session.attach_failures(),
+        context.session.kept_hooks(),
         reports,
         kernel_evidence,
         tracker.evidence(),

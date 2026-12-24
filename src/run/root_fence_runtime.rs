@@ -219,6 +219,7 @@ fn document(
         session.attach_backend_evidence(),
         session.object_capture_evidence(),
         session.attach_failures(),
+        session.kept_hooks(),
         &reports,
         kernel,
         tracker.evidence(),

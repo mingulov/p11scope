@@ -567,6 +567,7 @@ fn evidence_verdict(
         active_slots: plan.active_slot_count(),
         attached_probes: 0,
         attach_failures: Vec::new(),
+        kept_hooks: vec![],
         aliased: plan
             .slots
             .iter()

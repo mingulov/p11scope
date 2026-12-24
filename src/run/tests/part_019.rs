@@ -273,6 +273,7 @@ fn terminal_evidence_for(scheduling: render::SchedulingEvidence) -> render::Evid
         Default::default(),
         render::ObjectCaptureEvidence::for_build(cfg!(feature = "stub-object-attributes")),
         &[],
+        &Default::default(),
         &[],
         metrics::KernelEvidence::default(),
         process::TrackingEvidence::default(),

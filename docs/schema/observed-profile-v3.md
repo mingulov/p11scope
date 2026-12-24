@@ -667,6 +667,13 @@ forces `PARTIAL` through the `coverage_retired_slots` observation cause
 beside the `skipped` cause carried by the paired `counting coverage`
 row, whose intervals ride the affected records' `unobserved_windows`.
 
+`kept_hooks` is an optional list, absent when empty. It has one text per
+slot that should have left the capture but kept its hooks, because the
+session was already stopping and could not have put the other functions of
+the same attach group back. Such a function was watched, and its count may
+include calls made after it should have left. The list forces `PARTIAL`
+through the `kept_hooks` observation cause; it is not an attach failure.
+
 `abi_refusals` is a u64 count of scoped probe processing refused because the
 execution-mode selector is unsupported or does not match the target-width
 specialization selected from the retained pinned object. It counts refused probe invocations,

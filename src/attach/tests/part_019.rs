@@ -305,18 +305,25 @@ fn stopped_session_rebuilds_no_group_lp64() -> anyhow::Result<()> {
         refused.to_string().contains("keep their hooks"),
         "{refused:#}"
     );
-    anyhow::ensure!(session.detach_slots(&plan.slots[..1]).is_err());
+    // Asked again, with a slot that never had a hook: that one keeps none.
+    let mut linkless = plan.slots[0].clone();
+    linkless.index = 7;
+    let asked = [plan.slots[0].clone(), linkless];
+    anyhow::ensure!(session.detach_slots(&asked).is_err());
     anyhow::ensure!(
         session.book.links.len() == links
             && covering(&session, 0) == 2
             && covering(&session, 1) == 2,
         "no link of the group is gone"
     );
-    let named: Vec<_> = session.attach_failures().to_vec();
+    let kept: Vec<_> = session.kept_hooks().iter().collect();
     anyhow::ensure!(
-        matches!(&named[..], [(0, reason)] if reason.starts_with("slot 0 keeps its hooks")),
-        "{named:?}"
+        matches!(&kept[..], [(0, reason)] if reason.starts_with("slot 0 keeps its hooks")),
+        "{kept:?}"
     );
+    // The hooks are there and count: no attach failed.
+    let failed = session.attach_failures();
+    anyhow::ensure!(failed.is_empty(), "{failed:?}");
     // Nothing failed: the end closes every hook and says so.
     session.detach_producers()?;
     let failed = session.detach_failures();

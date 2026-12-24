@@ -159,7 +159,6 @@ impl EngineSession for ScriptedSession {
     }
 
     fn discovery_dequeue(&mut self) -> Result<Option<crate::events::DiscoveryItem>> {
-        self.call_order.push("read");
         if let Some(item) = self.staged.pop_front() {
             return Ok(Some(item));
         }
@@ -186,6 +185,7 @@ impl EngineSession for ScriptedSession {
         engine_held: usize,
     ) -> Result<crate::attach::DiscoveryStageOutcome> {
         self.stage_calls += 1;
+        self.call_order.push("stage");
         let shared_cap = crate::attach::DiscoveryStage::CAPACITY.saturating_sub(engine_held);
         let mut staged = 0;
         let mut capacity_blocked = false;

@@ -163,12 +163,35 @@ impl Consumed {
     }
 }
 
-fn discovery_gaps(engine: &Engine, subject: &str) -> usize {
+/// The reasons of the report's gaps about `subject`.
+fn gaps<'a>(engine: &'a Engine, subject: &str) -> Vec<&'a str> {
     engine
         .object_skips_for_test()
         .iter()
         .filter(|skip| skip.subject == subject)
-        .count()
+        .map(|skip| skip.reason.as_str())
+        .collect()
+}
+
+/// The last drain could not publish its batch, and the report says so once.
+fn assert_unfinished_drain(engine: &Engine) {
+    let reasons = gaps(engine, "terminal discovery drain");
+    assert!(
+        reasons
+            .iter()
+            .any(|reason| reason.contains("could not be published")),
+        "{reasons:?}"
+    );
+    assert_eq!(
+        engine.capture_facts().discovery_truncated,
+        1,
+        "counted once"
+    );
+}
+
+/// The engine of a capture whose target is the test process.
+fn capturing_engine() -> Engine {
+    Engine::watching_for_test(std::process::id(), 1)
 }
 
 fn drain(
@@ -200,7 +223,7 @@ fn the_last_drain_stops_at_the_quiesced_position_only_when_it_is_proven() {
         events_q: 3,
         discovery_q: 7,
     };
-    let mut engine = Engine::empty_for_test();
+    let mut engine = capturing_engine();
     let mut session = ScriptedSession::default();
     session.dequeues.extend([malformed(), malformed()]);
     let tail_records = RefCell::new(Vec::new());
@@ -213,12 +236,23 @@ fn the_last_drain_stops_at_the_quiesced_position_only_when_it_is_proven() {
     );
     assert_eq!(session.collected_to, [7]);
     assert_eq!(tail_malformed.get(), 2, "an open K0 window sees the tail");
+    assert_eq!(
+        gaps(&engine, "terminal discovery drain"),
+        [""; 0],
+        "it succeeded"
+    );
 
+    let mut engine = capturing_engine();
     let mut session = ScriptedSession::default();
     session.dequeues.extend([malformed(), malformed()]);
     drain(&mut engine, &mut session, None, None);
     assert!(session.collected_to.is_empty(), "no position bound");
     assert!(session.dequeues.is_empty(), "everything left was read");
+    assert_eq!(
+        gaps(&engine, "terminal discovery drain"),
+        [""; 0],
+        "it succeeded"
+    );
 }
 
 /// A last drain that fails does not take the report with it: the loss is named
@@ -232,14 +266,15 @@ fn a_failed_last_drain_is_a_named_gap_and_the_report_goes_on() {
             discovery_q: 0,
         }),
     ] {
-        let mut engine = Engine::empty_for_test();
+        let mut engine = capturing_engine();
         let mut session = ScriptedSession::default();
         session
             .dequeues
             .push_back(Err(anyhow::anyhow!("ring read failed")));
         let (changed, fatal) = drain(&mut engine, &mut session, quiesced, None);
         assert!(changed && fatal.is_none(), "{quiesced:?}");
-        assert_eq!(discovery_gaps(&engine, "terminal discovery drain"), 1);
+        assert!(session.dequeues.is_empty(), "the failing read was made");
+        assert_unfinished_drain(&engine);
     }
 }
 
@@ -260,13 +295,11 @@ fn a_fatal_last_drain_is_named_in_the_report_and_handed_back() {
     assert!(changed);
     let fatal = fatal.expect("the fatal reaches the exit status");
     assert!(format!("{fatal:#}").contains("drain probe"), "{fatal:#}");
-    assert_eq!(discovery_gaps(&engine, "terminal discovery drain"), 1);
+    assert_unfinished_drain(&engine);
+    let reasons = gaps(&engine, "terminal discovery drain");
     assert!(
-        engine
-            .object_skips_for_test()
-            .iter()
-            .any(|skip| skip.reason.contains("drain probe")),
-        "the report names the fatal"
+        reasons.iter().any(|reason| reason.contains("drain probe")),
+        "the report names the fatal: {reasons:?}"
     );
 }
 
@@ -291,7 +324,7 @@ fn a_failed_loop_is_a_named_gap_in_the_report_however_the_capture_ends() {
         },
     );
     assert!(result.is_err() && published, "the report is still written");
-    assert_eq!(discovery_gaps(&engine, "capture loop"), 1);
+    assert_eq!(gaps(&engine, "capture loop").len(), 1);
 
     let mut engine = Engine::empty_for_test();
     let mut published = false;
@@ -307,7 +340,7 @@ fn a_failed_loop_is_a_named_gap_in_the_report_however_the_capture_ends() {
         |_| Ok(()),
     );
     assert!(published, "the report is still written: {error:#}");
-    assert_eq!(discovery_gaps(&engine, "capture loop"), 1);
+    assert_eq!(gaps(&engine, "capture loop").len(), 1);
 }
 
 /// A K0 detail window claims a clean record only when nothing can be missing

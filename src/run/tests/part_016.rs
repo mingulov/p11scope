@@ -308,7 +308,7 @@ fn capture_loops_idle_on_readiness() {
 #[test]
 fn a_pending_stop_pass_serves_the_held_child_and_moves_no_frame() {
     let fixture_dir = tempfile::tempdir().unwrap();
-    let sleeper = build_sleeper(fixture_dir.path());
+    let sleeper = build_bounded_sleeper(fixture_dir.path(), 60);
     let mut child = spawn(sleeper.to_str().unwrap(), &[]);
     let signals = SignalState::new();
     let mut held = HeldPause::default();
@@ -345,7 +345,7 @@ fn a_pending_stop_pass_serves_the_held_child_and_moves_no_frame() {
         run_cgroup_retired: None,
         member_stops: None,
     };
-    let mut engine = Engine::empty_for_test();
+    let mut engine = Engine::watching_for_test(pid, 1);
     let mut session = crate::discovery::engine::session_fixture::ScriptedSession::default();
     let clock_before = crate::clock::now();
     let (mut frames, mut frame_clock) = (4u64, clock_before);
@@ -383,6 +383,9 @@ fn a_pending_stop_pass_serves_the_held_child_and_moves_no_frame() {
     .unwrap();
     assert_eq!(frames, 5, "a frame pass counts its frame");
     assert!(frame_clock > clock_before, "and moves the frame clock");
+    // Dropping a released command leaves it running.
+    let child = owned.child.as_mut().unwrap();
+    child.terminate_and_reap().unwrap();
 }
 
 /// View-collapse fix7 21:10 addendum (immediate round on release):

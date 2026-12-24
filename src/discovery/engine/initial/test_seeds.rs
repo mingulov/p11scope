@@ -50,16 +50,24 @@ impl Engine {
         Self::empty()
     }
 
-    /// A pid-scope engine whose start deferred the initial arming of
-    /// `views` views of the test process, over `plan`.
-    pub(crate) fn arming_pending_for_test(views: u32, plan: plan::AttachPlan) -> Self {
+    /// A pid-scope engine that holds `views` views of `pid`, as a running
+    /// capture holds its target. Without one, a pass over the records fails:
+    /// the named process is gone.
+    pub(crate) fn watching_for_test(pid: u32, views: u32) -> Self {
         let mut engine = Self::empty();
         for id in 0..views {
-            let view = ProcessView::open(ProcessViewId(id), std::process::id()).unwrap();
+            let view = ProcessView::open(ProcessViewId(id), pid).unwrap();
             engine.retain_view_id(view.id()).unwrap();
             engine.view_table.views.push(view);
         }
-        engine.inputs.scope = Scope::Pid(std::process::id());
+        engine.inputs.scope = Scope::Pid(pid);
+        engine
+    }
+
+    /// A pid-scope engine whose start deferred the initial arming of
+    /// `views` views of the test process, over `plan`.
+    pub(crate) fn arming_pending_for_test(views: u32, plan: plan::AttachPlan) -> Self {
+        let mut engine = Self::watching_for_test(std::process::id(), views);
         engine.loader.initial_arming_pending = true;
         engine.publish.plan = plan;
         engine

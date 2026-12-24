@@ -733,11 +733,10 @@ fn owned_session_prearms_while_exclusively_borrowing_the_unreleased_child() {
     );
 }
 
-/// Nothing goes live unarmed: the completion arms the loader, then hooks the
-/// provider's exports, and only then reads the records that collected.
-#[test]
-fn the_initial_arming_arms_the_loader_then_the_exports_then_reads_the_records() {
-    let (_fixture, view, mut module, pins) = loaded_seed_provider();
+/// A start that applied its provider and left the loader arming and the export
+/// hooks to the completion.
+fn pending_initial_arming() -> (LoadedSeedProvider, Engine, ScriptedSession) {
+    let (fixture, view, mut module, pins) = loaded_seed_provider();
     module.exports = vec!["C_GetFunctionList".into()];
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::Pid(view.pid());
@@ -753,15 +752,43 @@ fn the_initial_arming_arms_the_loader_then_the_exports_then_reads_the_records() 
     assert!(outcome.accepted());
     session.call_order.clear();
     engine.loader.initial_arming_pending = true;
-    session
-        .dequeues
-        .push_back(Ok(Some(crate::events::DiscoveryItem::Malformed)));
+    (fixture, engine, session)
+}
+
+/// Nothing goes live unarmed: the completion arms the loader, then hooks the
+/// provider's exports, and only then stages what collected meanwhile.
+#[test]
+fn the_initial_arming_arms_the_loader_then_the_exports_then_stages_the_records() {
+    let (_fixture, mut engine, mut session) = pending_initial_arming();
 
     engine
         .complete_initial_arming(&mut session, &|| false)
         .unwrap();
-    let order = session.call_order.clone();
-    assert_eq!(order, ["loader", "export", "read"]);
+
+    let order = &session.call_order;
+    assert_eq!(order.first(), Some(&"loader"), "{order:?}");
+    let last_export = order
+        .iter()
+        .rposition(|call| *call == "export")
+        .expect("the exports are hooked");
+    assert!(order[last_export..].contains(&"stage"), "{order:?}");
+}
+
+/// A process that ends while its exports are being hooked is retired by the
+/// arming itself, not kept until a tick that may never come.
+#[test]
+fn the_initial_arming_retires_a_process_lost_at_the_export_attach() {
+    let (_fixture, mut engine, mut session) = pending_initial_arming();
+    session.lose_generation_at_dynamic_attach(engine.view_table.views[0].pid());
+
+    engine
+        .complete_initial_arming(&mut session, &|| false)
+        .unwrap();
+
+    assert!(
+        engine.view_table.views.is_empty(),
+        "the lost process is retired"
+    );
 }
 fn prepared_loader_registry() -> (LoaderRegistry, LoaderContextId) {
     use scopekit_elf::SymbolFact;

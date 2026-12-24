@@ -112,7 +112,7 @@ pub(crate) struct ScriptedSession {
     pub(crate) dynamic_export_links: Vec<(LoaderContextId, PinnedObjectId, u64, u64, HookAbi)>,
     pub(crate) dynamic_attach_reports_added: bool,
     pub(crate) dynamic_loader_attach_calls: usize,
-    /// Loader attaches, export attaches and ring reads, in call order.
+    /// Loader attaches, export attaches and ring stagings, in call order.
     pub(crate) call_order: Vec<&'static str>,
     /// The position of every bounded collection, in call order.
     pub(crate) collected_to: Vec<usize>,

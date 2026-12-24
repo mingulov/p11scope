@@ -44,8 +44,19 @@ impl PairCounts {
             _ => refused.and_then(|(caller, _)| caller),
         };
         let held = self.pair_counts.get(&key).map(|held| held.count);
+        // A pair that got its row again may have told calls and hold none.
+        let told = match self.pair_targets.get(&key) {
+            Some(PairTarget::Bound { staged, .. } | PairTarget::Pending { staged, .. }) => {
+                Some(*staged)
+            }
+            Some(PairTarget::Dropped { base, .. } | PairTarget::Suspended { base, .. }) => {
+                Some(*base)
+            }
+            None => None,
+        };
         let before = held
             .or(refused.map(|(_, told)| told))
+            .or(told)
             .unwrap_or(u64::from(first_ns <= ended_ns));
         let later = self.after_end.entry(key).or_insert(CallsAfterEnd {
             caller,

@@ -418,6 +418,30 @@ fn refused_pairs_keep_one_entry_for_each_row_of_the_kernel() {
     assert_eq!(kept(&native), 0, "the domain has ended");
 }
 
+/// The counting ends before the first count of a pair that got its row late.
+/// What was told of it before is not told again.
+#[test]
+fn calls_after_the_end_start_where_the_pair_was_told() {
+    use Step::*;
+    let cases: [Case<(u64, u64)>; 3] = [
+        (&[&[Row(3)], &[Mapped, Row(3)], &[End], &[Count(8)]], (0, 8)),
+        (
+            &[
+                &[Row(3)],
+                &[Mapped, Row(3)],
+                &[End],
+                &[Count(8)],
+                &[Count(9)],
+            ],
+            (0, 9),
+        ),
+        (&[&[Mapped, Row(3)], &[End], &[Count(8)]], (3, 5)),
+    ];
+    for (groups, want) in cases {
+        assert_eq!(told(groups), want, "{groups:?}");
+    }
+}
+
 /// Several readings may wait for one publication. They start at the same
 /// calls, so when it refuses them only the last one names them.
 #[test]

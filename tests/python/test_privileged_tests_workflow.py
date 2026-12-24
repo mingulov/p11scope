@@ -3573,16 +3573,33 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
             self.assertRegex(log, r"hung-cell: +thread \d+ .* wchan \S*nanosleep")
 
     def test_the_record_of_a_hung_cell_names_its_children_and_their_pipes(self):
+        def living(*durations):
+            found = []
+            for entry in Path("/proc").iterdir():
+                if entry.name.isdigit():
+                    try:
+                        words = (entry / "cmdline").read_bytes().split(b"\0")
+                    except OSError:
+                        continue
+                    if words[0] == b"sleep" and words[1].decode(errors="replace") in durations:
+                        found.append(words[1].decode())
+            return sorted(found)
+
+        # Two children in a pipe, and one more that the shell starts while it is being ended.
+        # None holds this test's own pipes, so a child left behind cannot stall the test.
         run = subprocess.run(
-            [sys.executable, "-I", str(ROOT / "scripts/run_limited_cell.py"), "2",
-             "sh", "-c", "sleep 10 2>/dev/null | sleep 10 >/dev/null 2>&1"],
-            capture_output=True, text=True, timeout=20)
+            [sys.executable, "-I", str(ROOT / "scripts/run_limited_cell.py"), "2", "sh", "-c",
+             'trap "sleep 27.73 >/dev/null 2>&1 & exit 0" TERM; '
+             "sleep 27.71 2>/dev/null | sleep 27.72 >/dev/null 2>&1"],
+            capture_output=True, text=True, timeout=40)
+        self.assertEqual(living("27.71", "27.72", "27.73"), [], run.stderr)
         self.assertEqual(run.returncode, 124, run.stderr)
         self.assertEqual(
             len(re.findall(r"hung-cell: +thread \d+ sleep state S wchan \S*nanosleep", run.stderr)),
             2, run.stderr)
         self.assertRegex(run.stderr, r"hung-cell: +thread \d+ sh .* wchan \S*wait")
         self.assertRegex(run.stderr, r"hung-cell: +fd 1 pipe:\[\d+\] flags:")
+        self.assertNotIn("still there at the end", run.stderr)
 
     def test_run_adopts_an_empty_outdir(self):
         selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"

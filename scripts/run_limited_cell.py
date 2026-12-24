@@ -7,20 +7,24 @@ Usage: run_limited_cell.py SECONDS COMMAND [ARG...]
 
 The command stays in the caller's process group (Ctrl-C reaches it). The exit status is the
 command's own, 124 when it was ended at the limit, 137 when it had to be killed. At the limit
-one record per thread of the command and of its children goes to stderr, which the runner
+the command and everything it started are ended, so that nothing of it runs beside the next
+cell. Before that one record per thread of the command and of its children goes to stderr, which the runner
 keeps in the cell's log: name, state, kernel function it waits in, system call number, kernel
 stack (needs root), and each process's fanotify and pipe descriptors.
 
 stdlib only; run as ``python3 -I``.
 """
 
+import ctypes
 import os
 import select
 import signal
 import subprocess
 import sys
+import time
 
 KILL_AFTER = 10  # seconds between SIGTERM and SIGKILL
+PR_SET_CHILD_SUBREAPER = 36
 MARK = "hung-cell: "
 
 
@@ -80,12 +84,61 @@ def threads(pid):
             line.split("] ", 1)[-1] for line in read(base + "stack").split("\n")[:16])
 
 
-def record(root, limit):
+def record(pids, limit):
     yield "the cell reached its limit of %d s; where each of its threads waits:" % limit
-    for pid in process_tree(root):
+    for pid in pids:
         yield "process %d %s" % (pid, read("/proc/%d/comm" % pid))
         yield from threads(pid)
         yield from descriptors(pid)
+
+
+def say(line):
+    print(MARK + line, file=sys.stderr, flush=True)
+
+
+def below():
+    """The living processes under this one: the command and everything it started."""
+    return [pid for pid in process_tree(os.getpid())[1:]
+            if read("/proc/%d/stat" % pid).rsplit(")", 1)[-1].split()[:1] not in ([], ["Z"])]
+
+
+def handles(pids):
+    """A pidfd for each process, so that no signal can reach a later owner of its number."""
+    opened = {}
+    for pid in pids:
+        try:
+            opened[pid] = os.pidfd_open(pid)
+        except OSError:  # it has ended
+            pass
+    return opened
+
+
+def send(handle, number):
+    try:
+        signal.pidfd_send_signal(handle, number)
+    except ProcessLookupError:
+        pass
+
+
+def end(processes):
+    """SIGTERM to each, then SIGKILL to those that still live after KILL_AFTER; returns
+    the numbers of those that had to be killed."""
+    waiting = select.poll()
+    living = {handle: pid for pid, handle in processes.items()}
+    for handle in living:
+        waiting.register(handle, select.POLLIN)
+        send(handle, signal.SIGTERM)
+    deadline = time.monotonic() + KILL_AFTER
+    while living and time.monotonic() < deadline:
+        for handle, _events in waiting.poll((deadline - time.monotonic()) * 1000):
+            waiting.unregister(handle)
+            del living[handle]
+    for handle in living:
+        send(handle, signal.SIGKILL)
+    killed = set(living.values())
+    for handle in living:
+        select.select([handle], [], [], KILL_AFTER)
+    return killed
 
 
 def main():
@@ -98,16 +151,23 @@ def main():
     if ended.poll(limit * 1000):
         status = child.wait()
         return status if status >= 0 else 128 - status
+    # From here a process whose parent ends becomes a child of this one, not of init, so
+    # that what starts while the cell is being ended is still found.
+    ctypes.CDLL(None).prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)
+    pids = below()
+    processes = handles(pids)
     try:
-        for line in record(child.pid, limit):
-            print(MARK + line, file=sys.stderr, flush=True)
+        for line in record(pids, limit):
+            say(line)
     finally:
-        child.terminate()
-        killed = not ended.poll(KILL_AFTER * 1000)
-        if killed:
-            child.kill()
+        killed = end(processes)
+        killed |= end(handles(below()))  # what started after the record
+        left = below()
+        if left:
+            say("still there at the end: " +
+                ", ".join("%d %s" % (pid, read("/proc/%d/comm" % pid)) for pid in left))
         child.wait()
-    return 137 if killed else 124
+    return 137 if child.pid in killed else 124
 
 
 if __name__ == "__main__":

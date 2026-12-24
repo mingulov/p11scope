@@ -811,6 +811,17 @@ fn privileged_instance_mapping_controls_never_join_old_state() -> Result<()> {
 #[test]
 #[ignore = "privileged: same-address reload race against a second calling thread"]
 fn privileged_instance_reload_race_has_zero_false_joins() -> Result<()> {
+    reload_race(true)?;
+    reload_race(false)
+}
+
+/// Reloads the provider at the same address while another thread calls it.
+/// The kernel cannot say which process of a shared address space changed a
+/// mapping, so a reload is told apart only when a scan falls between the
+/// reload and the end of the page mapped after it. That scan can also be
+/// refused or late: an instance that then stands for two loads must be in the
+/// capture's own report of reloads it cannot exclude.
+fn reload_race(scan_between: bool) -> Result<()> {
     let reloads: u64 = std::env::var("P11SCOPE_T3A_RELOADS")
         .ok()
         .and_then(|value| value.parse().ok())
@@ -838,7 +849,9 @@ fn privileged_instance_reload_race_has_zero_false_joins() -> Result<()> {
         // Provider mutations without the call lock: epochs move while racing
         // calls are in flight, so some calls straddle and must be refused.
         target.command(b'p')?;
-        harness.pump(&target)?;
+        if scan_between {
+            harness.pump(&target)?;
+        }
         target.command(b'P')?;
     }
     let raced = target.command(b'S')?;
@@ -856,7 +869,10 @@ fn privileged_instance_reload_race_has_zero_false_joins() -> Result<()> {
         .iter()
         .filter(|r| r.tag & 0xff00_0000 == TAG_RACE)
         .count();
-    let false_joins = harness.false_joins();
+    let (reported, false_joins): (BTreeMap<_, _>, BTreeMap<_, _>) = harness
+        .false_joins()
+        .into_iter()
+        .partition(|(id, _)| harness.reported_reloads.contains(id));
     let joined = harness
         .routed
         .iter()
@@ -866,9 +882,10 @@ fn privileged_instance_reload_race_has_zero_false_joins() -> Result<()> {
     let ids = harness.joined_ids();
     let counters = harness.session.instance_maps().counters()?;
     eprintln!(
-        "T3A_RELOAD_RACE reloads={reloads} same_address={same_address} ledger_calls={ledger} \
+        "T3A_RELOAD_RACE scan_between={scan_between} reported={} reloads={reloads} same_address={same_address} ledger_calls={ledger} \
          observed={} raced_observed={raced_observed} joined={joined} unknown={unknown:?} ids={} false_joins={} pending={} \
          scans={:?} counters={counters:?} misses={}",
+        reported.len(),
         harness.events,
         ids.len(),
         false_joins.len(),
@@ -877,6 +894,10 @@ fn privileged_instance_reload_race_has_zero_false_joins() -> Result<()> {
         harness.misses
     );
     ensure!(false_joins.is_empty(), "false joins: {false_joins:?}");
+    ensure!(
+        scan_between || !reported.is_empty(),
+        "no reload went unseen, so its report was not tested"
+    );
     ensure!(
         harness.events == ledger,
         "observed {} calls, ledger {ledger}",

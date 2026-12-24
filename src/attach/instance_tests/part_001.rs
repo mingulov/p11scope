@@ -300,6 +300,8 @@ struct Harness {
     retired_images: Vec<p11scope_ebpf_common::ImageIdentity>,
     retired_instances: Vec<InstanceId>,
     retired_tasks: Vec<u64>,
+    /// Instances the capture reports as "reload not excluded".
+    reported_reloads: BTreeSet<InstanceId>,
     misses: u64,
     scan: ScanStats,
     events: u64,
@@ -429,6 +431,7 @@ impl Harness {
             retired_images: Vec::new(),
             retired_instances: Vec::new(),
             retired_tasks: Vec::new(),
+            reported_reloads: BTreeSet::new(),
             misses: 0,
             scan: ScanStats::default(),
             events: 0,
@@ -493,6 +496,7 @@ impl Harness {
             retired_images: Vec::new(),
             retired_instances: Vec::new(),
             retired_tasks: Vec::new(),
+            reported_reloads: BTreeSet::new(),
             misses: 0,
             scan: ScanStats::default(),
             events: 0,
@@ -549,6 +553,7 @@ impl Harness {
             retired_images: Vec::new(),
             retired_instances: Vec::new(),
             retired_tasks: Vec::new(),
+            reported_reloads: BTreeSet::new(),
             misses: 0,
             scan: ScanStats::default(),
             events: 0,
@@ -605,6 +610,7 @@ impl Harness {
             retired_images: Vec::new(),
             retired_instances: Vec::new(),
             retired_tasks: Vec::new(),
+            reported_reloads: BTreeSet::new(),
             misses: 0,
             scan: ScanStats::default(),
             events: 0,
@@ -638,6 +644,9 @@ impl Harness {
                 .outcomes
                 .entry(format!("{observation:?}"))
                 .or_default() += 1;
+        }
+        for reload in &report.reload_not_excluded {
+            self.reported_reloads.extend(&reload.ids);
         }
         let last = report.observations.last().cloned();
         for outcome in report.into_outcomes() {

@@ -10,6 +10,7 @@ fn evidence_with_every_field() -> Evidence {
         name: "x".into(),
         reason: "x".into(),
     });
+    ev.kept_hooks.push("x".into());
     ev.discovery_retry_classes.insert("x".into(), 1);
     ev.pin_omission_notes.push(PinOmissionNote {
         kind: PIN_OMISSION_NOTE_KIND,

@@ -457,7 +457,7 @@ pub(super) fn run_with_terminal_budget(
         semantic,
         seal_scope: engine_scope.clone(),
         scan_seal_pending: manifests.is_empty() && key_operations && native_available,
-        scan_seal_settle: ScanSealSettle::default(),
+        scan_seal_settle: ScanSealSettle::for_run(),
         semantic_staged: false,
         seated_summary: None,
         second_signal: Some(request.second_signal),

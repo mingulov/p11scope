@@ -104,7 +104,7 @@ pub(in crate::inventory) fn run_dashboard(
         semantic,
         seal_scope: engine_scope,
         scan_seal_pending: false,
-        scan_seal_settle: ScanSealSettle::default(),
+        scan_seal_settle: ScanSealSettle::for_run(),
         semantic_staged: false,
         seated_summary: None,
         second_signal: Some(second_signal),

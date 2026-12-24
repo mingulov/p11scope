@@ -347,6 +347,7 @@ fn scan_seal_settle_steps_are_exact_per_provider() {
             longest,
             arrived,
             departed,
+            time_left: std::time::Duration::ZERO,
         })
     };
     let mut settle = ScanSealSettle::default();
@@ -546,11 +547,29 @@ fn stable_peek_identities_ignore_shifting_mint_ids() {
 
 #[test]
 fn scan_seal_waiting_and_unseated_texts_are_exact() {
+    // Once only the time is missing, the line says so.
+    assert_eq!(
+        super::scan_seal_waiting_line(super::SettleProgress {
+            longest: 9,
+            arrived: 0,
+            departed: 0,
+            time_left: std::time::Duration::from_millis(3_200),
+        }),
+        "p11scope: key tracking: providers are stable; watching 4 s more for late ones"
+    );
+    assert_eq!(
+        super::unseated_scan_seal_reason(12, 9),
+        "the run ended while key tracking still waited for late providers (12 scans ran; a \
+         provider is watched for 20 s first), next: rerun with a longer --duration or pass \
+         --manifest <manifest.json> for per-key rows; broad inventory continues with S1 \
+         mechanisms and API results"
+    );
     assert_eq!(
         super::scan_seal_waiting_line(super::SettleProgress {
             longest: 3,
             arrived: 2,
             departed: 1,
+            time_left: std::time::Duration::ZERO,
         }),
         "p11scope: key tracking: waiting for stable scans 3/8 (providers changing: +2 -1)"
     );
@@ -561,6 +580,7 @@ fn scan_seal_waiting_and_unseated_texts_are_exact() {
             longest: 11,
             arrived: 0,
             departed: 0,
+            time_left: std::time::Duration::ZERO,
         }),
         "p11scope: key tracking: waiting for stable scans 8/8 (providers changing: +0 -0)"
     );

@@ -3,6 +3,7 @@
 //! split-from: src/inventory/semantics/joint/machine.rs
 
 use super::*;
+use crate::discovery::caller_registry::REFUSED_LINK_LIMIT;
 
 /// Scalar failure, H3 and active-result tags; no proof payload is copied.
 #[cfg(test)]
@@ -238,15 +239,19 @@ pub(super) fn collected_budgets(
         .checked_add(queued_refresh_interests)?
         .checked_add(crate::semantic_capture::REFRESH_POST_SNAPSHOT_HEADROOM)?;
     let allocation_limit = receipt_limit.checked_next_power_of_two()?;
+    // Beside its ids a receipt owns a watched-file copy and, for a program
+    // whose file is refused, the text of its link.
+    let copies_per_receipt =
+        watched_bound.checked_add(REFUSED_LINK_LIMIT + OWNED_ALLOCATION_PADDING)?;
     let nested_per_receipt =
-        array_bytes::<InstanceId>(MAX_INSTANCES)?.checked_add(watched_bound)?;
+        array_bytes::<InstanceId>(MAX_INSTANCES)?.checked_add(copies_per_receipt)?;
     // Nested bytes are bounded globally, not per receipt times the
     // count: every pass receipt names its own partition's current
     // instances from the router's shared minted pool, so the distinct
     // keys together name at most MAX_INSTANCES ids. Each id list is
     // collected with capacity at most twice its length plus one
     // minimal allocation (pinned-toolchain growth law), plus its own
-    // padding and one watched-file copy. The merge checks below
+    // padding, one watched-file copy and one link text. The merge checks below
     // enforce this cumulative limit before taking any batch.
     let tick_nested = (|| {
         MAX_INSTANCES
@@ -254,7 +259,7 @@ pub(super) fn collected_budgets(
             .checked_add(partitions.checked_mul(4)?)?
             .checked_mul(size_of::<InstanceId>())?
             .checked_add(partitions.checked_mul(OWNED_ALLOCATION_PADDING)?)?
-            .checked_add(partitions.checked_mul(watched_bound)?)
+            .checked_add(partitions.checked_mul(copies_per_receipt)?)
     })()?;
     // The binder runs after the reservation measured the stash and leaves
     // up to REFRESHES_PER_BIND receipts there, each within

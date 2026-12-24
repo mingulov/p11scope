@@ -253,9 +253,7 @@ fn refused_exe(path: &str, error: &std::io::Error) -> Option<ExeIdentity> {
         return None;
     }
     let link = std::fs::read_link(path).ok()?;
-    Some(ExeIdentity::of_refused_file(
-        link.to_string_lossy().into_owned(),
-    ))
+    ExeIdentity::of_refused_file(link.to_string_lossy().into_owned())
 }
 
 /// [`read_exe_identity`] without the link text where that is no part of the

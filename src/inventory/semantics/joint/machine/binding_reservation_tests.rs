@@ -4,6 +4,7 @@
 use super::*;
 use crate::attach::capture::NativeDomainId;
 use crate::attach::image_query::CompleteEpochs;
+use crate::discovery::caller_registry::{ExeIdentity, REFUSED_LINK_LIMIT};
 use crate::discovery::identity::RetainedInventoryTarget;
 use crate::discovery::identity::test_fixture::real_scan_pin;
 use crate::process::PidPin;
@@ -62,6 +63,18 @@ fn scripted_receipt(
         0,
         ids,
     )
+}
+
+/// Every process runs a program whose file is refused, under the longest link
+/// there is.
+fn with_longest_links(receipts: Vec<CurrentPartitionReceipt>) -> Vec<CurrentPartitionReceipt> {
+    let link = "x".repeat(REFUSED_LINK_LIMIT);
+    let program = ExeIdentity::of_refused_file(link.clone()).expect("the longest link");
+    assert!(ExeIdentity::of_refused_file(link + "x").is_none());
+    receipts
+        .into_iter()
+        .map(|receipt| receipt.with_program(program.clone()))
+        .collect()
 }
 
 fn scripted_invalidation(domain: NativeDomainId, cookie: u64, ids: Vec<InstanceId>) -> TickOutcome {
@@ -156,6 +169,11 @@ fn binding_nested_limit_covers_binder_receipts_at_saturation() {
         .sum();
     assert_eq!(binder_ids, MAX_INSTANCES);
 
+    let without: usize = receipts
+        .iter()
+        .map(|receipt| receipt.owned_storage_bytes().unwrap())
+        .sum();
+    let receipts = with_longest_links(receipts);
     let budgets = collected_budgets(PARTITIONS, 0, 0, watched_bound, 0).expect("saturated budgets");
     assert_eq!(
         budgets.receipt_limit,
@@ -182,6 +200,10 @@ fn binding_nested_limit_covers_binder_receipts_at_saturation() {
         "a saturated tick plus 4 binder receipts must fit the nested limit: \
              measured={measured} limit={}",
         budgets.nested_limit
+    );
+    assert_eq!(
+        measured - without,
+        receipts.len() * (REFUSED_LINK_LIMIT + OWNED_ALLOCATION_PADDING)
     );
     let mut reports = accumulator(domain, budgets);
     assert_eq!(
@@ -307,6 +329,7 @@ fn binding_nested_limit_covers_queued_refresh_at_saturation() {
         ));
     }
     assert_eq!(receipts.len(), PARTITIONS + QUEUED);
+    let receipts = with_longest_links(receipts);
     let budgets =
         collected_budgets(PARTITIONS, 0, 0, watched_bound, QUEUED).expect("queued budgets");
     assert_eq!(

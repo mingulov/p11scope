@@ -59,9 +59,9 @@ versioned separately and are opaque, exact dispatch keys.
 - Calls of a process that changed its program shortly after it was found could
   be counted under the program it ran before. The first proof of a process now
   reads its program together with its calls' identity, and counts nothing under
-  a name that differs. Where the program's file is refused even to root, as on
-  a user's own FUSE mount (every AppImage), the text of its link is compared
-  instead; reports do not show it.
+  a name that differs. For a program on a user's own FUSE mount that even root
+  cannot read, such as an AppImage, the text of its link is compared instead;
+  the inventory and inspect do not show it.
 - In NSS FIPS mode each application call counts once: a provider table
   entry that calls another probed entry of the same provider object
   (the FC_* wrapper calling its C_* implementation) no longer counts

@@ -47,6 +47,10 @@ pub(crate) struct ExeIdentity {
     pub path: Option<String>,
 }
 
+/// The longest link the kernel gives. Only a name that is no UTF-8 can be
+/// longer once it is text.
+pub(crate) const REFUSED_LINK_LIMIT: usize = libc::PATH_MAX as usize;
+
 impl ExeIdentity {
     /// Whether both were read from one executable image.
     pub(crate) fn same_image(&self, other: &Self) -> bool {
@@ -58,15 +62,16 @@ impl ExeIdentity {
     /// The image of a program whose file the kernel refuses even to root, as
     /// on a user's own FUSE mount: every AppImage. Only the link text tells
     /// two of them apart. It is compared here and shown nowhere, see
-    /// [`Self::shown`].
-    pub(crate) fn of_refused_file(link: String) -> Self {
-        Self {
+    /// [`Self::shown`]. A text over [`REFUSED_LINK_LIMIT`] proves nothing.
+    pub(crate) fn of_refused_file(link: String) -> Option<Self> {
+        let link = Self::display_path(link).into_boxed_str().into_string();
+        (link.len() <= REFUSED_LINK_LIMIT).then_some(Self {
             dev: 0,
             ino: 0,
             mtime_secs: 0,
             mtime_nanos: 0,
-            path: Some(Self::display_path(link)),
-        }
+            path: Some(link),
+        })
     }
 
     fn file_refused(&self) -> bool {

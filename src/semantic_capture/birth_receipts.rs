@@ -63,6 +63,15 @@ impl CurrentPartitionReceipt {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_program(
+        mut self,
+        program: crate::discovery::caller_registry::ExeIdentity,
+    ) -> Self {
+        self.program = Some(program);
+        self
+    }
+
     pub(crate) fn domain(&self) -> NativeDomainId {
         self.domain
     }

@@ -134,6 +134,7 @@ impl SemanticStopCounts {
         self.collected = self.collected.max(collected);
         self.joined = self.joined.max(joined);
         self.shed = self.shed.max(shed);
+        self.lost = self.lost.max(lane.events_ring_loss_disclosed());
     }
 }
 

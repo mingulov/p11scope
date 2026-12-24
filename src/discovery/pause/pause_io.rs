@@ -30,11 +30,16 @@ pub(crate) trait PauseIo {
     fn boot_now_ns(&mut self) -> Option<u64>;
     fn dequeue(&mut self) -> Result<Option<DiscoveryItem>, String>;
     /// Writes the authorization. An error means nothing was written.
-    fn arm(&mut self, authority: &PauseAuthority) -> Result<ArmOutcome, String>;
-    fn authorization(&mut self) -> Result<Authorization, String>;
+    fn arm(
+        &mut self,
+        cell: &mut HeldCell,
+        authority: &PauseAuthority,
+    ) -> Result<ArmOutcome, String>;
+    fn authorization(&mut self, cell: &HeldCell) -> Result<Authorization, String>;
     /// Deletes the authorization; exact only with the `quiet` proof.
     fn disarm(
         &mut self,
+        cell: &mut HeldCell,
         authority: &PauseAuthority,
         quiet: Option<HooksQuiet>,
     ) -> Result<Disarmed, String>;

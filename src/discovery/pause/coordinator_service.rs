@@ -31,7 +31,7 @@ impl PauseCoordinator {
                 return self.fail_cycle(io, "discovery record reservation loss", false);
             }
             if self.armed {
-                let authorization = match io.authorization() {
+                let authorization = match io.authorization(&self.cell) {
                     Ok(authorization) => authorization,
                     Err(error) => return self.fail_key(io, error),
                 };
@@ -158,7 +158,7 @@ impl PauseCoordinator {
 
         if !self.armed {
             if first.send_signal_rc == 0 {
-                match io.authorization() {
+                match io.authorization(&self.cell) {
                     Ok(Authorization::WonByHook) => {
                         self.may_be_stopped = true;
                         return self.fail_key(
@@ -173,7 +173,7 @@ impl PauseCoordinator {
             return self.apply_unowned(io, None);
         }
         if self.predates_arm(&first) {
-            let authorization = match io.authorization() {
+            let authorization = match io.authorization(&self.cell) {
                 Ok(authorization) => authorization,
                 Err(error) => return self.fail_key(io, error),
             };
@@ -184,7 +184,7 @@ impl PauseCoordinator {
                     if let Err(error) = self.apply_unowned_opening_on_error(io, deadline) {
                         return self.fail_cycle(io, error.to_string(), error.lifecycle());
                     }
-                    match io.authorization() {
+                    match io.authorization(&self.cell) {
                         Ok(Authorization::Armed) => {
                             self.failure_deadline = None;
                             return Ok(());
@@ -204,7 +204,7 @@ impl PauseCoordinator {
                 }
             }
         }
-        let state = match io.authorization() {
+        let state = match io.authorization(&self.cell) {
             Ok(state) => state,
             Err(error) => return self.fail_key(io, error),
         };

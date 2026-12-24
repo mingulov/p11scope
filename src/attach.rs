@@ -541,7 +541,8 @@ pub struct Session {
     /// fit (JK-22a): the official-first subset published, count gapped.
     unpublished_mechanisms: u64,
     uprobe_scope: UProbeScope,
-    pause_cell: PauseCell,
+    /// `None` once the pause coordinator took it (see [`PauseCell`]).
+    pause_cell: Option<PauseCell>,
     /// Exact reattach facts per statically attached slot, retained so a
     /// multi-group rebuild can reattach surviving siblings; pruned as the
     /// slot's last link detaches (see [`RetainedStaticTarget`]).

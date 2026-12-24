@@ -478,7 +478,7 @@ impl Session {
         let discovery_domain =
             prepared_discovery_domain.expect("preparation established the discovery domain");
         let image_coverage = image_query::CoverageControl::new(&ebpf)?;
-        let pause_cell = PauseCell::take(&mut ebpf, pause_key)?;
+        let pause_cell = Some(PauseCell::take(&mut ebpf, pause_key)?);
 
         let pid_lifecycle = pid_lifecycle_tap_for(
             uprobe_scope,

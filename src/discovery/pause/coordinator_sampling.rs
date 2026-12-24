@@ -235,7 +235,7 @@ impl PauseCoordinator {
             if !io.same_generation(self.pid, self.generation)? {
                 return Err("owned child generation changed after resume".into());
             }
-            let authorization = io.authorization().map_err(ResumeFault::Key)?;
+            let authorization = io.authorization(&self.cell).map_err(ResumeFault::Key)?;
             if install_successor && authorization == Authorization::WonByHook {
                 if io.now_ns()? > deadline {
                     return Err(MSG_PAUSE_RESUME_DEADLINE.into());

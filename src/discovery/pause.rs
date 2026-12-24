@@ -198,6 +198,8 @@ pub(crate) struct PauseCoordinator {
     /// Our own removal is why the key is absent; until the next arm that is
     /// no sign of a hook's win.
     key_withdrawn: bool,
+    /// The right to stop the child: dropping it removes a key left behind.
+    cell: HeldCell,
 }
 
 enum TimedDequeueError {
@@ -377,6 +379,7 @@ impl PauseCoordinator {
             release_failures: 0,
             key_issued: false,
             key_withdrawn: false,
+            cell: HeldCell::default(),
         }
     }
 
@@ -396,6 +399,11 @@ impl PauseCoordinator {
             .map(|tid| (*tid, 0))
             .collect();
         coordinator
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold_for_test(&mut self, cell: HeldCell) {
+        self.cell = cell;
     }
 
     #[cfg(test)]

@@ -12,6 +12,7 @@
 
 use crate::attach::HooksQuiet;
 use crate::bpf_maps::map_key;
+use crate::discovery::engine::EngineSession;
 use anyhow::Context as _;
 use aya::maps::{HashMap, Map, MapData, MapError};
 use p11scope_ebpf_common::{PAUSE_ARMED, PAUSE_REQUESTED, PauseKey};
@@ -129,10 +130,18 @@ impl PauseMap for HashMap<MapData, PauseKey, u64> {
     }
 }
 
-/// The session's pause cell. The session stores it but cannot use it.
+/// The one key that lets a hook stop the owned child. The session loads its
+/// map and gives it away once; the coordinator that arms it holds it.
+///
+/// Dropping it removes a key that is still written, whoever holds it and
+/// however the run ends, so no hook can stop the child after its holder is
+/// gone. The holder must therefore go before the child is resumed for the
+/// last time (see `run`'s `Owned`).
 pub(crate) struct PauseCell {
     map: Option<Box<dyn PauseMap + Send + Sync>>,
     key: Option<PauseKey>,
+    /// A key was written, or may have been, and is not known to be gone.
+    issued: bool,
     #[cfg(test)]
     map_id: Option<u32>,
 }
@@ -148,8 +157,41 @@ impl Default for PauseCell {
                 pad: 0,
                 generation_token: 1,
             }),
+            issued: false,
             map_id: None,
         }
+    }
+}
+
+/// A key whose removal runs `0` first: a hook that used it a moment before.
+#[cfg(test)]
+struct WonAtRemoval(Box<dyn Fn() + Send + Sync>);
+
+#[cfg(test)]
+impl PauseMap for WonAtRemoval {
+    fn get(&self, _: &PauseKey) -> Result<u64, MapError> {
+        Ok(PAUSE_ARMED)
+    }
+
+    fn insert_armed(&mut self, _: &PauseKey) -> Result<(), MapError> {
+        Ok(())
+    }
+
+    fn remove(&mut self, _: &PauseKey) -> Result<(), MapError> {
+        (self.0)();
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+impl HeldCell {
+    /// An armed cell; `at_removal` runs when its key is removed.
+    pub(crate) fn armed_for_test(at_removal: impl Fn() + Send + Sync + 'static) -> Self {
+        Self(Some(PauseCell {
+            map: Some(Box::new(WonAtRemoval(Box::new(at_removal)))),
+            issued: true,
+            ..PauseCell::default()
+        }))
     }
 }
 
@@ -192,6 +234,7 @@ impl PauseCell {
         Ok(Self {
             map,
             key,
+            issued: false,
             #[cfg(test)]
             map_id,
         })
@@ -210,10 +253,8 @@ impl PauseCell {
     }
 
     fn bound(&mut self) -> Result<(&mut (dyn PauseMap + Send + Sync), PauseKey), String> {
-        let key = self
-            .key
-            .ok_or("this session has no owned pause generation")?;
-        let map = self.map.as_deref_mut().ok_or("PAUSE_PIDS map is absent")?;
+        let key = self.key.ok_or(NO_GENERATION)?;
+        let map = self.map.as_deref_mut().ok_or(NO_MAP)?;
         Ok((map, key))
     }
 
@@ -231,6 +272,8 @@ impl PauseCell {
         }
         map.insert_armed(&key)
             .map_err(|error| describe("writing PAUSE_PIDS authorization", &error))?;
+        self.issued = true;
+        let (map, key) = self.bound()?;
         #[cfg(test)]
         race::hold_until_won(race::Point::Rearm, || map.get(&key));
         let outcome = ArmOutcome::of(read(map, &key));
@@ -241,9 +284,9 @@ impl PauseCell {
         Ok(outcome)
     }
 
-    pub(super) fn state(&mut self) -> Result<Authorization, String> {
-        let (map, key) = self.bound()?;
-        read(map, &key)
+    pub(super) fn state(&self) -> Result<Authorization, String> {
+        let key = self.key.ok_or(NO_GENERATION)?;
+        read(self.map.as_deref().ok_or(NO_MAP)?, &key)
     }
 
     /// Reads the key, then deletes it. No call does both at once, so an
@@ -264,9 +307,74 @@ impl PauseCell {
             map.remove(&key)
                 .map_err(|error| describe("removing PAUSE_PIDS authorization", &error))?;
         }
+        self.issued = false;
         Ok(Disarmed::of(state, quiet.as_ref()))
     }
 }
+
+/// The coordinator's place for the cell. It is empty until the first arm
+/// takes the cell from the session. An empty place proves that no key was
+/// ever written: only the holder can write one.
+#[derive(Default)]
+pub(crate) struct HeldCell(Option<PauseCell>);
+
+impl HeldCell {
+    /// The held cell, taken from `session` when this is the first arm.
+    pub(super) fn taken_from(
+        &mut self,
+        session: &mut dyn EngineSession,
+    ) -> anyhow::Result<&mut PauseCell> {
+        let cell = match self.0.take() {
+            Some(cell) => cell,
+            None => session.take_pause_cell()?,
+        };
+        Ok(self.0.insert(cell))
+    }
+
+    pub(super) fn state(&self) -> Result<Authorization, String> {
+        self.0
+            .as_ref()
+            .map_or(Ok(Authorization::Absent), PauseCell::state)
+    }
+
+    pub(super) fn disarm(
+        &mut self,
+        authority: &PauseAuthority,
+        quiet: Option<HooksQuiet>,
+    ) -> Result<Disarmed, String> {
+        match &mut self.0 {
+            Some(cell) => cell.disarm(authority, quiet),
+            None => Ok(Disarmed::of(Authorization::Absent, quiet.as_ref())),
+        }
+    }
+}
+
+impl Drop for PauseCell {
+    /// The last way out, for an end that did not clean up: an error that
+    /// skipped the cleanup, a cleanup that failed, or a panic. A hook that
+    /// used the key just before asks for its stop before it finishes, so the
+    /// wait lets that stop land before the child is resumed.
+    fn drop(&mut self) {
+        if !self.issued {
+            return;
+        }
+        if let Ok((map, key)) = self.bound() {
+            let removed = map.remove(&key);
+            if let Err(error) = removed
+                && !matches!(error, MapError::KeyNotFound)
+            {
+                let _ = crate::sink::try_stderr_line(&format!(
+                    "p11scope: {}",
+                    describe("removing PAUSE_PIDS authorization", &error)
+                ));
+            }
+        }
+        let _ = crate::attach::member_stop::rcu_grace_period();
+    }
+}
+
+const NO_GENERATION: &str = "this session has no owned pause generation";
+const NO_MAP: &str = "PAUSE_PIDS map is absent";
 
 fn read(map: &(dyn PauseMap + Send + Sync), key: &PauseKey) -> Result<Authorization, String> {
     match map.get(key) {

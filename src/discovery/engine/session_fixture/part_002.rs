@@ -694,12 +694,12 @@ impl EngineSession for ScriptedSession {
         (self.detach_exports.clone(), self.detach_failed)
     }
 
-    fn pause_filter_token(&self) -> Result<u64> {
+    fn pause_filter_token(&self, _: u32) -> Result<u64> {
         anyhow::bail!("a scripted session has no PID filter")
     }
 
-    fn pause_cell(&mut self) -> &mut crate::discovery::pause::PauseCell {
-        &mut self.pause_cell
+    fn take_pause_cell(&mut self) -> Result<crate::discovery::pause::PauseCell> {
+        Ok(Default::default())
     }
 
     fn hooks_quiet(&self) -> Option<crate::attach::HooksQuiet> {

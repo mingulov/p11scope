@@ -266,14 +266,14 @@
             item
         }
 
-        fn arm(&mut self, _: &PauseAuthority) -> Result<ArmOutcome, String> {
+        fn arm(&mut self, cell: &mut HeldCell, _: &PauseAuthority) -> Result<ArmOutcome, String> {
             self.events.push("arm");
             self.authorization = self.arm_leaves;
             // The cell reads back what it wrote.
-            Ok(ArmOutcome::of(self.authorization()))
+            Ok(ArmOutcome::of(self.authorization(cell)))
         }
 
-        fn authorization(&mut self) -> Result<Authorization, String> {
+        fn authorization(&mut self, _: &HeldCell) -> Result<Authorization, String> {
             self.events.push("read");
             let value = if let Some(result) = self.authorization_results.pop_front() {
                 result
@@ -287,6 +287,7 @@
 
         fn disarm(
             &mut self,
+            _: &mut HeldCell,
             _: &PauseAuthority,
             quiet: Option<HooksQuiet>,
         ) -> Result<Disarmed, String> {

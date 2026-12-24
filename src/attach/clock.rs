@@ -131,18 +131,16 @@ impl Session {
         self.attached_at.point(&key)
     }
 
-    /// The owned child's generation as `PID_FILTER` holds it now. The pause
-    /// cell refuses to arm when it no longer names that child.
-    pub(crate) fn pause_filter_token(&self) -> Result<u64> {
-        let tgid = self
-            .pause_cell
-            .owned_tgid()
-            .context("this session has no owned pause generation")?;
+    /// The generation of the owned child `tgid` as `PID_FILTER` holds it now.
+    /// The pause cell refuses to arm when it no longer names that child.
+    pub(crate) fn pause_filter_token(&self, tgid: u32) -> Result<u64> {
         crate::bpf_maps::scope_filter::pids::owned_token(&self.ebpf, tgid)
     }
 
-    /// The pause cell, for the pause owner: nobody else can use it.
-    pub(crate) fn pause_cell(&mut self) -> &mut PauseCell {
-        &mut self.pause_cell
+    /// Gives the pause cell away, once: who holds it can stop the owned child.
+    pub(crate) fn take_pause_cell(&mut self) -> Result<PauseCell> {
+        self.pause_cell
+            .take()
+            .context("the pause cell of this session has another holder")
     }
 }

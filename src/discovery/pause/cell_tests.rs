@@ -76,6 +76,7 @@ fn cell(script: Script) -> (PauseCell, ScriptedMap) {
             pad: 0,
             generation_token: TOKEN,
         }),
+        issued: false,
         map_id: None,
     };
     (cell, map)
@@ -211,9 +212,65 @@ fn a_cell_without_a_child_refuses() {
     let mut cell = PauseCell {
         map: None,
         key: None,
+        issued: false,
         map_id: None,
     };
     assert!(cell.arm(&AUTHORITY, TOKEN).is_err());
     assert!(cell.state().is_err());
     assert!(cell.disarm(&AUTHORITY, None).is_err());
+}
+
+/// Whoever holds the cell may go without cleaning up. The key goes with it,
+/// also when a hook has used it and when the arm could not read it back.
+#[test]
+fn a_dropped_cell_removes_the_key_it_wrote() {
+    for script in [
+        Script::default(),
+        Script {
+            exchange_before: [(1, PAUSE_REQUESTED)].into(),
+            ..Script::default()
+        },
+        Script {
+            fail: Some((1, true)),
+            ..Script::default()
+        },
+        Script {
+            fail: Some((1, false)),
+            ..Script::default()
+        },
+    ] {
+        let (mut cell, map) = cell(script);
+        let _ = cell.arm(&AUTHORITY, TOKEN).unwrap();
+        assert!(end(&map).0.is_some());
+        drop(cell);
+        assert_eq!(end(&map).0, None);
+    }
+}
+
+/// A removal that failed leaves the key to the drop.
+#[test]
+fn a_dropped_cell_repeats_a_removal_that_failed() {
+    let (mut cell, map) = cell(Script {
+        fail: Some((3, false)),
+        ..Script::default()
+    });
+    let _ = cell.arm(&AUTHORITY, TOKEN).unwrap();
+    assert!(cell.disarm(&AUTHORITY, None).is_err());
+    assert_eq!(end(&map).0, Some(PAUSE_ARMED));
+    drop(cell);
+    assert_eq!(end(&map).0, None);
+}
+
+#[test]
+fn a_cell_without_a_key_touches_nothing_when_dropped() {
+    let (unused, map) = cell(Script::default());
+    drop(unused);
+    assert_eq!(end(&map).1, vec![]);
+
+    let (mut cleaned, map) = cell(Script::default());
+    let _ = cleaned.arm(&AUTHORITY, TOKEN).unwrap();
+    let _ = cleaned.disarm(&AUTHORITY, None).unwrap();
+    let before = end(&map).1;
+    drop(cleaned);
+    assert_eq!(end(&map).1, before);
 }

@@ -127,7 +127,7 @@ impl PauseCoordinator {
 
     /// Writes the key. An error means that nothing was written.
     pub(super) fn issue_key(&mut self, io: &mut impl PauseIo) -> Result<ArmOutcome, String> {
-        let outcome = io.arm(&AUTHORITY)?;
+        let outcome = io.arm(&mut self.cell, &AUTHORITY)?;
         self.key_issued = true;
         self.key_withdrawn = false;
         Ok(outcome)
@@ -217,7 +217,7 @@ impl PauseCoordinator {
                 // and none can land after it (the key is gone and
                 // nothing re-arms).
                 if self.key_issued {
-                    match io.authorization() {
+                    match io.authorization(&self.cell) {
                         Ok(Authorization::Absent) => {}
                         _ => {
                             let _ = self.remove_key(io);
@@ -264,6 +264,6 @@ impl PauseCoordinator {
         self.policy != PausePolicy::Never
             && self.rearming_enabled
             && self.armed
-            && !matches!(io.authorization(), Ok(Authorization::Armed))
+            && !matches!(io.authorization(&self.cell), Ok(Authorization::Armed))
     }
 }

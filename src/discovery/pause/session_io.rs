@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::attach::HooksQuiet;
+use anyhow::Context as _;
 
 /// Fixed production adapter. It lends the coordinator the existing Session
 /// queue/map/link surface and the existing Engine application authority for
@@ -101,29 +102,35 @@ impl PauseIo for SessionPauseIo<'_> {
         Ok(item)
     }
 
-    fn arm(&mut self, authority: &PauseAuthority) -> Result<ArmOutcome, String> {
-        let armed = match self.session.pause_filter_token() {
-            Ok(token) => self.session.pause_cell().arm(authority, token),
-            Err(error) => Err(format!("{error:#}")),
-        };
-        armed.map_err(|error| format!("pause arm failed: {error}"))
+    fn arm(
+        &mut self,
+        cell: &mut HeldCell,
+        authority: &PauseAuthority,
+    ) -> Result<ArmOutcome, String> {
+        cell.taken_from(self.session)
+            .and_then(|cell| {
+                let tgid = cell
+                    .owned_tgid()
+                    .context("this session has no owned pause generation")?;
+                Ok((self.session.pause_filter_token(tgid)?, cell))
+            })
+            .map_err(|error| format!("{error:#}"))
+            .and_then(|(token, cell)| cell.arm(authority, token))
+            .map_err(|error| format!("pause arm failed: {error}"))
     }
 
-    fn authorization(&mut self) -> Result<Authorization, String> {
-        self.session
-            .pause_cell()
-            .state()
+    fn authorization(&mut self, cell: &HeldCell) -> Result<Authorization, String> {
+        cell.state()
             .map_err(|error| format!("pause authorization read failed: {error}"))
     }
 
     fn disarm(
         &mut self,
+        cell: &mut HeldCell,
         authority: &PauseAuthority,
         quiet: Option<HooksQuiet>,
     ) -> Result<Disarmed, String> {
-        self.session
-            .pause_cell()
-            .disarm(authority, quiet)
+        cell.disarm(authority, quiet)
             .map_err(|error| format!("pause authorization removal failed: {error}"))
     }
 

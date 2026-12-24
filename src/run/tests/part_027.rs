@@ -206,3 +206,67 @@ fn is_char_quote(bytes: &[u8], s: usize) -> bool {
     bytes.get(s + 2) == Some(&b'\'')
         || bytes.get(s + 1) == Some(&b'\\') && bytes.get(s + 3) == Some(&b'\'')
 }
+
+/// An end of `run` that skipped every cleanup, by an early return or by a
+/// panic, while a hook uses the pause key at the last moment: the key goes
+/// first, so the resume that follows also ends that stop. The other order
+/// leaves the command stopped for good.
+#[test]
+fn an_end_without_cleanup_never_leaves_the_command_stopped() {
+    use crate::discovery::pause::{HeldCell, read_task_states};
+    let dir = tempfile::tempdir().unwrap();
+    let sleeper = build_sleeper(dir.path());
+    for panics in [false, true] {
+        let mut child = spawn(sleeper.to_str().unwrap(), &[]);
+        let pid = child.pid();
+        child.release().unwrap();
+        let stopped = move || {
+            read_task_states(pid)
+                .is_ok_and(|tasks| !tasks.is_empty() && tasks.values().all(|state| *state == b'T'))
+        };
+        let won = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut coordinator =
+            PauseCoordinator::degraded_auto(pid, child.generation().get());
+        coordinator.hold_for_test(HeldCell::armed_for_test({
+            let won = won.clone();
+            move || {
+                // SAFETY: the test's own child, not reaped before the end.
+                assert_eq!(unsafe { libc::kill(pid as libc::pid_t, libc::SIGSTOP) }, 0);
+                wait_until(stopped, "the hook's stop never landed");
+                won.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }));
+        let owned = Owned {
+            coordinator,
+            child: Some(child),
+            pending_handoff: None,
+            policy: cli::PausePolicy::Auto,
+            kill_on_timeout: false,
+            pid,
+            exit_code: None,
+            requested_kill: false,
+            still_running: false,
+            settlement_unknown: false,
+            handoff_note: None,
+            error_handoff: false,
+            prearm_scope_start_ns: None,
+            prearm_release_ns: None,
+            run_cgroup: None,
+            run_cgroup_retired: None,
+            member_stops: None,
+        };
+        let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _owned = owned;
+            assert!(!panics, "scripted panic in the capture");
+        }));
+        let left_stopped = stopped();
+        // SAFETY: the same unreaped child; it is reaped here.
+        unsafe {
+            libc::kill(pid as libc::pid_t, libc::SIGKILL);
+            libc::waitpid(pid as libc::pid_t, std::ptr::null_mut(), 0);
+        }
+        assert_eq!(ended.is_err(), panics);
+        assert!(won.load(std::sync::atomic::Ordering::SeqCst), "the key was removed");
+        assert!(!left_stopped, "the command stays stopped (panic: {panics})");
+    }
+}

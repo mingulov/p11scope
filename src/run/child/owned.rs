@@ -7,10 +7,15 @@ use super::*;
 /// The owned child and the coordinator that protects its live windows, plus
 /// the settled child disposition the final evidence reports. Crate-private:
 /// nothing here is reachable from outside the library.
+///
+/// Fields drop in this order, and it matters for an end without cleanup (an
+/// early error, a panic): the coordinator goes first and removes a pause key
+/// it still holds, then the child's drop resumes the child. The other way
+/// round a hook could stop the child after its last resume.
 pub(in crate::run) struct Owned {
+    pub(in crate::run) coordinator: PauseCoordinator,
     pub(in crate::run) child: Option<OwnedChild>,
     pub(in crate::run) pending_handoff: Option<OwnedChild>,
-    pub(in crate::run) coordinator: PauseCoordinator,
     pub(in crate::run) policy: cli::PausePolicy,
     pub(in crate::run) kill_on_timeout: bool,
     pub(in crate::run) pid: u32,

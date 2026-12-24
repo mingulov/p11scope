@@ -268,6 +268,7 @@ impl crate::discovery::pause::PauseIo for HeldPauseIo<'_> {
 
     fn arm(
         &mut self,
+        _: &mut crate::discovery::pause::HeldCell,
         _: &crate::discovery::pause::PauseAuthority,
     ) -> std::result::Result<crate::discovery::pause::ArmOutcome, String> {
         if let Some(error) = self.held.arm_error.clone() {
@@ -277,13 +278,17 @@ impl crate::discovery::pause::PauseIo for HeldPauseIo<'_> {
         Ok(crate::discovery::pause::ArmOutcome::Armed)
     }
 
-    fn authorization(&mut self) -> std::result::Result<crate::discovery::pause::Authorization, String> {
+    fn authorization(
+        &mut self,
+        _: &crate::discovery::pause::HeldCell,
+    ) -> std::result::Result<crate::discovery::pause::Authorization, String> {
         self.held.authorization_reads += 1;
         Ok(crate::discovery::pause::Authorization::of_scripted(self.held.authorization))
     }
 
     fn disarm(
         &mut self,
+        _: &mut crate::discovery::pause::HeldCell,
         _: &crate::discovery::pause::PauseAuthority,
         quiet: Option<crate::attach::HooksQuiet>,
     ) -> std::result::Result<crate::discovery::pause::Disarmed, String> {

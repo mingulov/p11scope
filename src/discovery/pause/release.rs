@@ -19,7 +19,7 @@ impl PauseCoordinator {
     /// capture goes on (`key_error`).
     pub(super) fn withdraw_and_release(&mut self, io: &mut impl PauseIo, errors: &mut Vec<String>) {
         self.take_stop_candidate_seen(io);
-        match io.authorization() {
+        match io.authorization(&self.cell) {
             Ok(state) => {
                 if let Err(error) =
                     self.classify_authorization(io, state, AuthorizationSource::Observation)
@@ -83,7 +83,7 @@ impl PauseCoordinator {
     /// a later one succeeds.
     pub(super) fn remove_key(&mut self, io: &mut impl PauseIo) -> Result<Authorization, String> {
         let quiet = io.hooks_quiet();
-        match io.disarm(&AUTHORITY, quiet) {
+        match io.disarm(&mut self.cell, &AUTHORITY, quiet) {
             Ok(removed) => {
                 let counted = std::mem::take(&mut self.disarm_owed);
                 self.key_withdrawn |= removed.state != Authorization::Absent;

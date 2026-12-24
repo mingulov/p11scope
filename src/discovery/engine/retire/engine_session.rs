@@ -346,8 +346,8 @@ pub(crate) trait EngineSession {
         &mut self,
         context: LoaderContextId,
     ) -> (Vec<DynamicExportIdentity>, bool);
-    fn pause_filter_token(&self) -> Result<u64>;
-    fn pause_cell(&mut self) -> &mut crate::discovery::pause::PauseCell;
+    fn pause_filter_token(&self, tgid: u32) -> Result<u64>;
+    fn take_pause_cell(&mut self) -> Result<crate::discovery::pause::PauseCell>;
     fn hooks_quiet(&self) -> Option<crate::attach::HooksQuiet>;
 }
 
@@ -688,12 +688,12 @@ impl EngineSession for Session {
         Session::detach_dynamic_context(self, context)
     }
 
-    fn pause_filter_token(&self) -> Result<u64> {
-        Session::pause_filter_token(self)
+    fn pause_filter_token(&self, tgid: u32) -> Result<u64> {
+        Session::pause_filter_token(self, tgid)
     }
 
-    fn pause_cell(&mut self) -> &mut crate::discovery::pause::PauseCell {
-        Session::pause_cell(self)
+    fn take_pause_cell(&mut self) -> Result<crate::discovery::pause::PauseCell> {
+        Session::take_pause_cell(self)
     }
 
     fn hooks_quiet(&self) -> Option<crate::attach::HooksQuiet> {

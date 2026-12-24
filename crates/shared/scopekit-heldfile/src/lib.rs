@@ -8,7 +8,9 @@
 //! FIFO never blocks the open and a pathname swap cannot mix two files in
 //! one read), reading a held descriptor back positionally in bounded
 //! chunks, and hashing exactly the bytes read. It never maps the file and
-//! never follows a pathname twice.
+//! never follows a pathname twice. [`publish`] is the other direction: the
+//! rename that gives a finished temporary file its name in a held directory,
+//! shared by the observer's reports and the discover tool's manifest.
 //!
 //! The logic is ported from `p11scope-manifest`'s `identity` module
 //! (`open_object`, `open_regular`, the whole-file read core and `hex`) and
@@ -50,6 +52,7 @@ pub mod budget;
 pub mod capped;
 pub mod hash;
 pub mod open;
+pub mod publish;
 pub mod read;
 pub mod rooted;
 

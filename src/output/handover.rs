@@ -280,55 +280,6 @@ pub(super) fn metadata_at(
     })
 }
 
-pub(super) fn renameat(
-    old_directory: &std::fs::File,
-    old_name: &CString,
-    new_directory: &std::fs::File,
-    new_name: &CString,
-) -> std::io::Result<()> {
-    if unsafe {
-        libc::renameat(
-            old_directory.as_raw_fd(),
-            old_name.as_ptr(),
-            new_directory.as_raw_fd(),
-            new_name.as_ptr(),
-        )
-    } == -1
-    {
-        Err(std::io::Error::last_os_error())
-    } else {
-        Ok(())
-    }
-}
-
-/// `renameat2(..., RENAME_NOREPLACE)` through the raw syscall, so a libc
-/// without the wrapper (older musl) still links. EEXIST when the new name
-/// exists; EINVAL when the filesystem does not support the flag.
-pub(super) fn renameat_noreplace(
-    old_directory: &std::fs::File,
-    old_name: &CString,
-    new_directory: &std::fs::File,
-    new_name: &CString,
-) -> std::io::Result<()> {
-    // SAFETY: both names are NUL-terminated C strings that outlive the call,
-    // and both descriptors are open directories this process owns.
-    let result = unsafe {
-        libc::syscall(
-            libc::SYS_renameat2,
-            old_directory.as_raw_fd(),
-            old_name.as_ptr(),
-            new_directory.as_raw_fd(),
-            new_name.as_ptr(),
-            libc::RENAME_NOREPLACE,
-        )
-    };
-    if result == -1 {
-        Err(std::io::Error::last_os_error())
-    } else {
-        Ok(())
-    }
-}
-
 /// Whether the final name exists as a regular file (`Ok(true)`), is absent
 /// (`Ok(false)`), or is something `-o` must never replace (`Err`). Stated
 /// through the retained directory with `AT_SYMLINK_NOFOLLOW`, never by path.

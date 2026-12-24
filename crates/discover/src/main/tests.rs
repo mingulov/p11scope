@@ -616,3 +616,17 @@ fn non_enumeration_ebadf_fails_closed() {
     );
     assert_eq!(result.unwrap_err().raw_os_error(), Some(libc::EBADF));
 }
+
+/// The manifest's name survives a power loss only once its directory is
+/// synced.
+#[test]
+fn a_published_manifest_has_its_directory_synced() {
+    let directory = std::env::temp_dir().join(format!("discover-dir-sync-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let name = directory.join("manifest.json");
+    let published = write_private_atomically_with(&name, b"{}", || {}).unwrap();
+    assert!(published.directory_synced);
+    assert_eq!(std::fs::read(&name).unwrap(), b"{}");
+    std::fs::remove_file(&name).unwrap();
+    std::fs::remove_dir(&directory).unwrap();
+}

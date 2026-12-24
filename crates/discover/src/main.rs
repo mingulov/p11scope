@@ -4,6 +4,7 @@
 //! Design: v1 behavior when discovery fails is report-and-exit-nonzero;
 //! never silently proceed (design spec, Architecture).
 
+use scopekit_heldfile::publish::{PublishError, Published, publish};
 use std::fs::File;
 use std::io;
 use std::os::fd::RawFd;
@@ -413,7 +414,7 @@ fn drop_privileges_and_open_self_memory(target: DropTarget) -> Result<File, Stri
 /// file (device and inode) immediately before the rename, so a swapped
 /// entry fails closed with the final name untouched.
 fn write_private_atomically(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
-    write_private_atomically_with(path, bytes, || {})
+    write_private_atomically_with(path, bytes, || {}).map(|_| ())
 }
 
 /// `write_private_atomically` with a hook run once the temp file is
@@ -422,7 +423,7 @@ fn write_private_atomically_with(
     path: &std::path::Path,
     bytes: &[u8],
     before_publish: impl FnOnce(),
-) -> Result<(), String> {
+) -> Result<Published, String> {
     use std::ffi::CString;
     use std::io::Write as _;
     use std::os::fd::{AsRawFd as _, FromRawFd as _};
@@ -473,7 +474,7 @@ fn write_private_atomically_with(
             ));
         }
     }
-    let check_final = || -> Result<(), String> {
+    let check_final = || -> Result<bool, String> {
         let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
         if unsafe {
             libc::fstatat(
@@ -486,13 +487,13 @@ fn write_private_atomically_with(
         {
             let error = io::Error::last_os_error();
             return if error.kind() == io::ErrorKind::NotFound {
-                Ok(())
+                Ok(false)
             } else {
                 Err(error.to_string())
             };
         }
         let kind = match unsafe { stat.assume_init() }.st_mode & libc::S_IFMT {
-            libc::S_IFREG => return Ok(()),
+            libc::S_IFREG => return Ok(true),
             libc::S_IFLNK => "a symbolic link",
             libc::S_IFDIR => "a directory",
             libc::S_IFIFO => "a FIFO",
@@ -604,23 +605,15 @@ fn write_private_atomically_with(
         .map_err(|error| error.to_string())
         .and_then(|()| {
             before_publish();
-            check_final()?;
-            check_temp()
-        })
-        .and_then(|()| {
-            if unsafe {
-                libc::renameat(
-                    directory.as_raw_fd(),
-                    temp_name.as_ptr(),
-                    directory.as_raw_fd(),
-                    final_name.as_ptr(),
-                )
-            } == -1
-            {
-                Err(io::Error::last_os_error().to_string())
-            } else {
-                Ok(())
-            }
+            let check = || {
+                let present = check_final()?;
+                check_temp()?;
+                Ok::<_, String>(present)
+            };
+            publish(&directory, &temp_name, &final_name, check).map_err(|error| match error {
+                PublishError::Refused(refused) => refused,
+                PublishError::Rename(error) => error.to_string(),
+            })
         });
     if published.is_err() {
         unsafe {

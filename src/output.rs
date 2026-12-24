@@ -23,8 +23,7 @@ mod trusted_dir;
 pub(crate) use atomic_file::{commit_failure_for_recovery_save, save_report_file_to_recovery};
 use handover::{
     check_final_name, check_link_source, handover_new_file, linkat_unnamed, metadata_at,
-    openat_profile, openat_stream, probe_handover, renameat, renameat_noreplace, unlinkat,
-    unnamed_link_source,
+    openat_profile, openat_stream, probe_handover, unlinkat, unnamed_link_source,
 };
 pub(crate) use held_names::{entry_at, remove_at, rename_at, rename_at_no_replace};
 use private_stream::StreamOrigin;
@@ -43,6 +42,7 @@ use recovered_dir::{recovered_production_base, recovery_base_chain_with_tmpdir};
 use recovery_save::save_capture_at;
 pub(crate) use recovery_save::save_serialized_report;
 use recovery_save::{save_recovered_bytes, save_recovered_capture};
+use scopekit_heldfile::publish::{renameat, renameat_noreplace};
 #[cfg(test)]
 use staging::copy_journal_chunked;
 pub(crate) use staging::{RecoveryStaging, create_staging_over_chain, migrate_staging_over_chain};

@@ -3,6 +3,7 @@
 //! split-from: src/output.rs
 
 use super::*;
+use scopekit_heldfile::publish::PublishError;
 
 impl AtomicFile {
     /// Opens the parent directory, refuses a final name that exists and is
@@ -372,54 +373,32 @@ impl AtomicFile {
         }
         self.hand_over_at_commit().map_err(AttemptFailure::Failed)?;
         self.publish()?;
-        // The report is published at this point; a directory fsync that the
-        // filesystem cannot honour must not turn a complete run into a failure.
-        let _ = self.directory.sync_all();
         self.cleanup = false;
         Ok(())
     }
 
-    /// The rename itself, fail-closed on the final name: an absent name is
-    /// claimed with `RENAME_NOREPLACE`; anything that exists there is checked
-    /// to be a regular file first. A filesystem without `RENAME_NOREPLACE`
-    /// (EINVAL) falls back to the checked plain rename. A security refusal
-    /// (non-regular final name) is `Refused` (keep the temp, no fallback);
-    /// a rename errno is `Failed` (retry, then fall back).
+    /// The rename itself ([`scopekit_heldfile::publish`]), fail-closed on
+    /// the final name. A security refusal (non-regular final name) is
+    /// `Refused` (keep the temp, no fallback); a rename errno is `Failed`
+    /// (retry, then fall back).
     pub(super) fn publish(&self) -> Result<(), AttemptFailure> {
-        let failed = |error: std::io::Error| {
-            AttemptFailure::Failed(format!(
-                "publishing output {} failed: {error}",
-                self.final_path.display()
-            ))
+        let check = || {
+            check_final_name(&self.directory, &self.final_name, &self.final_path)
+                .map_err(AttemptFailure::Refused)
         };
-        let present = check_final_name(&self.directory, &self.final_name, &self.final_path)
-            .map_err(AttemptFailure::Refused)?;
-        if !present {
-            match renameat_noreplace(
-                &self.directory,
-                &self.temp_name,
-                &self.directory,
-                &self.final_name,
-            ) {
-                Ok(()) => return Ok(()),
-                // Something appeared at the name since the check (EEXIST), or
-                // the filesystem lacks RENAME_NOREPLACE (EINVAL): check what
-                // is there now before the plain rename below.
-                Err(error) if matches!(error.raw_os_error(), Some(code) if code == libc::EEXIST || code == libc::EINVAL) =>
-                {
-                    check_final_name(&self.directory, &self.final_name, &self.final_path)
-                        .map_err(AttemptFailure::Refused)?;
-                }
-                Err(error) => return Err(failed(error)),
-            }
-        }
-        renameat(
+        match scopekit_heldfile::publish::publish(
             &self.directory,
             &self.temp_name,
-            &self.directory,
             &self.final_name,
-        )
-        .map_err(failed)
+            check,
+        ) {
+            Ok(_) => Ok(()),
+            Err(PublishError::Refused(refused)) => Err(refused),
+            Err(PublishError::Rename(error)) => Err(AttemptFailure::Failed(format!(
+                "publishing output {} failed: {error}",
+                self.final_path.display()
+            ))),
+        }
     }
 
     /// The temp sibling's path beside the final name, for the kept-temp

@@ -2,6 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! split-from: src/output.rs
 
+use super::trusted_dir::validate_trusted_directory;
 use super::*;
 
 /// The trace `-o` sink between its fail-fast preflight and the start of the
@@ -191,6 +192,31 @@ pub(super) fn create_private_stream_with(
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     let directory = open_output_directory(directory_path)?;
+    private_stream_at(directory, final_path, unnamed)
+}
+
+/// [`create_private_stream`] for the file name of `path` inside a directory
+/// already held, whatever its path names by now. The directory is checked
+/// again.
+pub(crate) fn create_private_stream_in(
+    directory: &std::fs::File,
+    path: &Path,
+) -> Result<PrivateStream, String> {
+    validate_trusted_directory(directory, path).map_err(|error| error.to_string())?;
+    let directory = directory.try_clone().map_err(|error| {
+        format!(
+            "holding the directory of {} failed: {error}",
+            path.display()
+        )
+    })?;
+    private_stream_at(directory, path.to_path_buf(), true)
+}
+
+fn private_stream_at(
+    directory: std::fs::File,
+    final_path: PathBuf,
+    unnamed: bool,
+) -> Result<PrivateStream, String> {
     let final_name = final_path
         .file_name()
         .ok_or_else(|| format!("output {} has no file name", final_path.display()))?;

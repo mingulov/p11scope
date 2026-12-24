@@ -12,14 +12,35 @@ fn name_of(path: &Path) -> std::io::Result<CString> {
     })
 }
 
-/// Whether `directory` has anything at the file name of `path`; a symlink
-/// counts, whatever it points at.
-pub(crate) fn name_exists_at(directory: &std::fs::File, path: &Path) -> std::io::Result<bool> {
+/// What a name in a held directory is now; a symlink is itself, whatever
+/// it points at.
+pub(crate) struct HeldEntry {
+    pub(crate) mode: u32,
+    pub(crate) owner: u32,
+    /// Device and inode.
+    pub(crate) identity: (u64, u64),
+}
+
+/// The entry at the file name of `path` inside `directory`; `None` when
+/// there is none.
+pub(crate) fn entry_at(
+    directory: &std::fs::File,
+    path: &Path,
+) -> std::io::Result<Option<HeldEntry>> {
     match metadata_at(directory, &name_of(path)?) {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Ok(found) => Ok(Some(HeldEntry {
+            mode: found.mode,
+            owner: found.owner,
+            identity: (found.identity.device, found.identity.inode),
+        })),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+/// Removes the file name of `path` inside `directory`.
+pub(crate) fn remove_at(directory: &std::fs::File, path: &Path) -> std::io::Result<()> {
+    unlinkat(directory, &name_of(path)?)
 }
 
 /// Renames the file name of `from` to that of `to` inside `directory`, never

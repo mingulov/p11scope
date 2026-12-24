@@ -182,7 +182,8 @@ fn event_log_eviction_refuses_a_symlink_victim() {
     std::fs::write(&victim, b"do not touch").unwrap();
     let link = dir.path().join("events.jsonl.1");
     std::os::unix::fs::symlink(&victim, &link).unwrap();
-    let error = remove_retained_file(&link).unwrap_err();
+    let directory = std::fs::File::open(dir.path()).unwrap();
+    let error = remove_retained_file(&directory, &link, (0, 0)).unwrap_err();
     assert!(error.contains("refusing to remove"), "{error}");
     assert_eq!(std::fs::read(&victim).unwrap(), b"do not touch");
     assert!(
@@ -193,7 +194,72 @@ fn event_log_eviction_refuses_a_symlink_victim() {
         "the planted victim link is left as it was"
     );
     // A missing victim is already evicted.
-    remove_retained_file(&dir.path().join("events.jsonl.9")).unwrap();
+    remove_retained_file(&directory, &dir.path().join("events.jsonl.9"), (0, 0)).unwrap();
+}
+
+/// The stream stays in the directory it was opened in: a path that names
+/// another one by the next rotation touches nothing there.
+#[test]
+fn event_log_rotation_stays_in_the_directory_it_opened() {
+    let dir = private_tempdir();
+    let (live, moved, other) = (
+        dir.path().join("live"),
+        dir.path().join("moved"),
+        dir.path().join("other"),
+    );
+    for made in [&live, &other] {
+        std::fs::create_dir(made).unwrap();
+    }
+    let names = ["events.jsonl", "events.jsonl.1", "events.jsonl.2"];
+    for name in names {
+        std::fs::write(other.join(name), name).unwrap();
+    }
+    let mut writer = EventWriter::create(&live.join("events.jsonl"), 1, 2).unwrap();
+    for at in 1..=2 {
+        writer.append("first", serde_json::json!({}), at).unwrap();
+    }
+    std::fs::rename(&live, &moved).unwrap();
+    std::os::unix::fs::symlink(&other, &live).unwrap();
+    for at in 3..=5 {
+        writer.append("later", serde_json::json!({}), at).unwrap();
+    }
+    let listed = |at: &std::path::Path| {
+        let mut listed: Vec<String> = std::fs::read_dir(at)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        listed.sort();
+        listed
+    };
+    assert_eq!(listed(&other), names, "nothing created or removed there");
+    for name in names {
+        assert_eq!(std::fs::read(other.join(name)).unwrap(), name.as_bytes());
+    }
+    // The limit of two files still holds where the stream is.
+    let kept = listed(&moved);
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    assert_eq!(kept[0], "events.jsonl");
+    assert_ne!(kept[1], "events.jsonl.1", "the oldest rotation is gone");
+}
+
+/// Retention deletes only the file it rotated there.
+#[test]
+fn event_log_eviction_refuses_a_replaced_rotation() {
+    let dir = private_tempdir();
+    let path = dir.path().join("events.jsonl");
+    let mut writer = EventWriter::create(&path, 1, 2).unwrap();
+    for at in 1..=2 {
+        writer.append("first", serde_json::json!({}), at).unwrap();
+    }
+    let rotated = dir.path().join("events.jsonl.1");
+    let other = dir.path().join("other");
+    std::fs::write(&other, b"someone else's").unwrap();
+    std::fs::rename(&other, &rotated).unwrap();
+    let error = writer
+        .append("second", serde_json::json!({}), 3)
+        .unwrap_err();
+    assert!(error.contains("refusing to remove"), "{error}");
+    assert_eq!(std::fs::read(&rotated).unwrap(), b"someone else's");
 }
 
 /// A retained victim this run handed over — to the sudo invoker or to

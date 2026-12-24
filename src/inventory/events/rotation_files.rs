@@ -64,6 +64,17 @@ pub(super) fn open_event_live_file(path: &Path) -> Result<(File, File), String> 
     Ok((file, directory))
 }
 
+/// The same for the next live file, in the directory held since the first
+/// one: the stream stays there whatever its path names by now.
+pub(super) fn reopen_event_live_file(directory: &File, path: &Path) -> Result<File, String> {
+    let failed = |error: String| {
+        let found = crate::output::entry_at(directory, path).ok().flatten();
+        refusal(path, found.and_then(|entry| target_kind(entry.mode)), error)
+    };
+    let stream = crate::output::create_private_stream_in(directory, path).map_err(failed)?;
+    stream.begin().map_err(failed)
+}
+
 /// The refusal for a failed event-stream open. When the name holds a
 /// target the stream must never touch, the kind is named explicitly —
 /// a symlink, FIFO, socket, device or directory — instead of surfacing
@@ -71,7 +82,17 @@ pub(super) fn open_event_live_file(path: &Path) -> Result<(File, File), String> 
 /// Advisory only: the open itself is the enforcement, so a name that
 /// raced past this check is still refused by `O_NOFOLLOW`/ownership.
 pub(super) fn open_failed(path: &Path, error: String) -> String {
-    if let Some(kind) = existing_target_kind(path) {
+    use std::os::unix::fs::MetadataExt as _;
+    let found = std::fs::symlink_metadata(path).ok();
+    refusal(
+        path,
+        found.and_then(|found| target_kind(found.mode())),
+        error,
+    )
+}
+
+fn refusal(path: &Path, kind: Option<&str>, error: String) -> String {
+    if let Some(kind) = kind {
         format!(
             "refusing to open event stream {}: it is {kind}; leaving it as it was ({error})",
             path.display()
@@ -84,23 +105,15 @@ pub(super) fn open_failed(path: &Path, error: String) -> String {
 /// What the failed open found at the name, when it found a target the
 /// stream must never touch. Kind names match `-o`
 /// (`output::check_final_name`).
-pub(super) fn existing_target_kind(path: &Path) -> Option<&'static str> {
-    use std::os::unix::fs::FileTypeExt as _;
-    let kind = std::fs::symlink_metadata(path).ok()?.file_type();
-    if kind.is_symlink() {
-        Some("a symbolic link")
-    } else if kind.is_fifo() {
-        Some("a FIFO")
-    } else if kind.is_socket() {
-        Some("a socket")
-    } else if kind.is_char_device() {
-        Some("a character device")
-    } else if kind.is_block_device() {
-        Some("a block device")
-    } else if kind.is_dir() {
-        Some("a directory")
-    } else {
-        None
+fn target_kind(mode: u32) -> Option<&'static str> {
+    match mode & libc::S_IFMT {
+        libc::S_IFLNK => Some("a symbolic link"),
+        libc::S_IFIFO => Some("a FIFO"),
+        libc::S_IFSOCK => Some("a socket"),
+        libc::S_IFCHR => Some("a character device"),
+        libc::S_IFBLK => Some("a block device"),
+        libc::S_IFDIR => Some("a directory"),
+        _ => None,
     }
 }
 
@@ -115,9 +128,9 @@ pub(super) fn rename_live_to_rotated(
     live: &Path,
     rotated: &Path,
 ) -> Result<(), String> {
-    let refuse_existing = || match crate::output::name_exists_at(directory, rotated) {
-        Ok(false) => Ok(()),
-        Ok(true) => Err(format!(
+    let refuse_existing = || match crate::output::entry_at(directory, rotated) {
+        Ok(None) => Ok(()),
+        Ok(Some(_)) => Err(format!(
             "rotating event stream {} to {} failed: target exists; refusing to replace it",
             live.display(),
             rotated.display()
@@ -170,45 +183,46 @@ pub(super) fn eviction_handover_accepts(
 /// rotated there was — or, after a handover, by the handover target;
 /// otherwise it is refused and left as it was. A missing file is
 /// already evicted.
-pub(super) fn remove_retained_file(victim: &Path) -> Result<(), String> {
-    let metadata = match std::fs::symlink_metadata(victim) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => {
-            return Err(format!(
-                "evicting retained event file {} failed: {error}",
-                victim.display()
-            ));
-        }
-    };
-    if !metadata.is_file() {
-        return Err(format!(
-            "refusing to evict retained event file {}: not a regular file; refusing to remove it",
-            victim.display()
-        ));
-    }
-    {
-        use std::os::unix::fs::MetadataExt as _;
-        let owner = metadata.uid();
-        let current = unsafe { libc::geteuid() } as u32;
-        // Rotations this run handed over are evicted like the caller's
-        // own; anything else keeps the refusal. Victims are always this
-        // run's rotations, whose ownership follows the live file.
-        let sudo = crate::output::sudo_invoker().map(|(uid, _)| uid);
-        let named = crate::output::output_owner().map(|(uid, _)| uid);
-        if !eviction_handover_accepts(owner, current, sudo, named) {
-            return Err(format!(
-                "refusing to evict retained event file {}: owned by uid {owner}; refusing to remove it",
-                victim.display()
-            ));
-        }
-    }
-    match std::fs::remove_file(victim) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(format!(
+pub(super) fn remove_retained_file(
+    directory: &File,
+    victim: &Path,
+    rotated: (u64, u64),
+) -> Result<(), String> {
+    let failed = |error: std::io::Error| {
+        format!(
             "evicting retained event file {} failed: {error}",
             victim.display()
-        )),
+        )
+    };
+    let refused = |why: &str| {
+        Err(format!(
+            "refusing to evict retained event file {}: {why}; refusing to remove it",
+            victim.display()
+        ))
+    };
+    let Some(entry) = crate::output::entry_at(directory, victim).map_err(failed)? else {
+        return Ok(());
+    };
+    if entry.mode & libc::S_IFMT != libc::S_IFREG {
+        return refused("not a regular file");
+    }
+    let current = unsafe { libc::geteuid() } as u32;
+    // Rotations this run handed over are evicted like the caller's own;
+    // anything else keeps the refusal. Victims are always this run's
+    // rotations, whose ownership follows the live file.
+    let sudo = crate::output::sudo_invoker().map(|(uid, _)| uid);
+    let named = crate::output::output_owner().map(|(uid, _)| uid);
+    if !eviction_handover_accepts(entry.owner, current, sudo, named) {
+        return refused(&format!("owned by uid {}", entry.owner));
+    }
+    if entry.identity != rotated {
+        return refused("another file than the one rotated there");
+    }
+    // Check and unlink are two steps; in a held directory with the identity
+    // just compared that is enough.
+    match crate::output::remove_at(directory, victim) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(failed(error)),
     }
 }

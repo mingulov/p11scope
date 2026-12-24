@@ -428,6 +428,13 @@ impl EventWriter {
             .map_err(|error| format!("flushing event stream before rotation failed: {error}"))?;
         file.sync_all()
             .map_err(|error| format!("syncing event stream before rotation failed: {error}"))?;
+        let identity = {
+            use std::os::unix::fs::MetadataExt as _;
+            let metadata = file
+                .metadata()
+                .map_err(|error| format!("reading event stream before rotation failed: {error}"))?;
+            (metadata.dev(), metadata.ino())
+        };
         let seq = self.rotation_seq;
         self.rotation_seq = self.rotation_seq.saturating_add(1);
         let rotated_name = rotated_path(&self.path, seq);
@@ -441,18 +448,17 @@ impl EventWriter {
             bytes: self.current_bytes,
             covered_events: self.live_covered_events,
             covered_bytes: self.live_covered_bytes,
+            identity,
         });
         self.live_covered_events = 0;
         self.live_covered_bytes = 0;
         self.rotations = self.rotations.saturating_add(1);
-        let (reopened, directory) = open_event_live_file(&self.path).map_err(|error| {
+        *file = reopen_event_live_file(directory, &self.path).map_err(|error| {
             format!(
                 "opening rotated event stream {} failed: {error}",
                 self.path.display()
             )
         })?;
-        *file = reopened;
-        self.directory = Some(directory);
         self.current_bytes = 0;
         self.events_in_file = 0;
         // The rotation marker is the new file's first line: the
@@ -507,7 +513,10 @@ impl EventWriter {
                 break;
             };
             let victim = rotated_path(&self.path, oldest.seq);
-            remove_retained_file(&victim)?;
+            let Some(directory) = &self.directory else {
+                return Err("internal error: retention without a held directory".into());
+            };
+            remove_retained_file(directory, &victim, oldest.identity)?;
             let total_events = oldest.events.saturating_add(oldest.covered_events);
             let total_bytes = oldest.bytes.saturating_add(oldest.covered_bytes);
             self.evicted_events = self.evicted_events.saturating_add(oldest.events);

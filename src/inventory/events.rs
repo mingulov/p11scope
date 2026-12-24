@@ -92,6 +92,8 @@ struct RetainedFile {
     bytes: u64,
     covered_events: u64,
     covered_bytes: u64,
+    /// Device and inode of the file rotated there.
+    identity: (u64, u64),
 }
 
 /// Appendable JSONL event writer with rotation + bounded retention.

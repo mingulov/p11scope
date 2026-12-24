@@ -26,8 +26,9 @@ use handover::{
     openat_profile, openat_stream, probe_handover, renameat, renameat_noreplace, unlinkat,
     unnamed_link_source,
 };
-pub(crate) use held_names::{name_exists_at, rename_at, rename_at_no_replace};
+pub(crate) use held_names::{entry_at, remove_at, rename_at, rename_at_no_replace};
 use private_stream::StreamOrigin;
+pub(crate) use private_stream::create_private_stream_in;
 pub use private_stream::{PrivateStream, create_private_stream};
 #[cfg(test)]
 use private_stream::{check_stream_file, create_private_stream_with};

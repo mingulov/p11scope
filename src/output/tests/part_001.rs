@@ -556,7 +556,7 @@ fn an_unresolvable_link_source_fails_the_preflight_by_name() {
     // unnamed stream.
     let source = crate::test_support::split_sources::read("src/output.rs");
     let preflight = source
-        .split_once("fn create_private_stream_with(")
+        .split_once("fn private_stream_at(")
         .unwrap()
         .1
         .split_once("\n}\n")

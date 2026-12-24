@@ -43,6 +43,7 @@ fn privileged_getter_manifest_counts_a_later_dlopen_under_a_named_pid() -> Resul
         settle();
         // The startup getter slots already sit at the getter offsets.
         let baseline = getter_hook_probes(&child, &library, &getter_offsets)?.unwrap_or_default();
+        let links_before = multi_link_count(&child)?;
         app.gate(b'L')?;
         let ready = parse_fields(&app.expect("READY ")?);
         let getters: Vec<u64> = ["C_GetFunctionList", "C_GetInterface", "C_GetInterfaceList"]
@@ -55,7 +56,14 @@ fn privileged_getter_manifest_counts_a_later_dlopen_under_a_named_pid() -> Resul
             })
             .collect::<Result<_>>()?;
         wait_for_breakpoints(pid, &getters, &mut child, &log)?;
-        wait_for_getter_hooks_since(&mut child, &library, &getter_offsets, &baseline, &log)?;
+        wait_for_getter_hooks_since(
+            &mut child,
+            &library,
+            &getter_offsets,
+            &baseline,
+            Some(links_before),
+            &log,
+        )?;
         app.gate(b'G')?;
         let published = parse_fields(&app.expect("PUBLISHED ")?);
         let addresses: Vec<u64> = published
@@ -193,7 +201,15 @@ fn privileged_getter_manifest_counts_a_later_dlopen_in_a_run_child() -> Result<(
         // The loader hit's rescan attaches the getters in the newly
         // mapped object before the program calls one.
         wait_for_breakpoints(pid, &getters, &mut child, &log)?;
-        wait_for_getter_hooks_since(&mut child, &library, &getter_offsets, &baseline, &log)?;
+        // No link count: `run` holds the child until the hooks are attached.
+        wait_for_getter_hooks_since(
+            &mut child,
+            &library,
+            &getter_offsets,
+            &baseline,
+            None,
+            &log,
+        )?;
         gate(b'G')?;
         let published = parse_fields(&lines.expect("PUBLISHED ")?);
         let addresses: Vec<u64> = published

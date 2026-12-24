@@ -373,33 +373,67 @@ fn getter_hook_probes(
     Ok(listed.then_some(probes))
 }
 
+/// The observer's uprobe-multi links, entry and return. Every kernel with
+/// multi links names the link type in fdinfo, also one (6.6) whose fdinfo
+/// lists no probe offsets.
+fn multi_link_count(observer: &Child) -> Result<usize> {
+    let mut links = 0;
+    for entry in std::fs::read_dir(format!("/proc/{}/fdinfo", observer.id()))? {
+        let Ok(text) = std::fs::read_to_string(entry?.path()) else {
+            continue;
+        };
+        if text.contains("link_type:\tuprobe_multi") || text.contains("link_type:\turetprobe_multi") {
+            links += 1;
+        }
+    }
+    Ok(links)
+}
+
 /// Waits until the observer holds the getter hooks themselves: one more
 /// entry and one more return small-cookie probe at every getter offset
 /// than `baseline` held. A count-only static slot at a getter offset (a
 /// getter-only manifest's startup slot) also carries a small cookie, so a
 /// cell whose static slots exist before its getter hooks passes the
 /// count it took before the hooks could attach. A breakpoint byte alone
-/// does not prove the return is watched. A kernel whose fdinfo lists no
-/// probe offsets leaves the breakpoint wait as the only sync.
+/// does not prove the return is watched.
+///
+/// A kernel whose fdinfo lists no probe offsets cannot show which offsets
+/// are watched. There `links_before`, the [`multi_link_count`] taken before
+/// the dlopen, makes the wait end at one new entry and one new return link
+/// per getter. Without it, or with no multi link to start from (a kernel
+/// that attaches probe by probe), the breakpoint wait is the only sync.
 fn wait_for_getter_hooks_since(
     observer: &mut Child,
     object: &Path,
     offsets: &[u64],
     baseline: &BTreeMap<(bool, u64), usize>,
+    links_before: Option<usize>,
     log: &Path,
 ) -> Result<()> {
     let deadline = Instant::now() + STEP;
     loop {
-        let Some(probes) = getter_hook_probes(observer, object, offsets)? else {
-            return Ok(());
+        let missing = match getter_hook_probes(observer, object, offsets)? {
+            Some(probes) => offsets
+                .iter()
+                .flat_map(|offset| [(false, *offset), (true, *offset)])
+                .filter(|key| {
+                    probes.get(key).copied().unwrap_or(0) <= baseline.get(key).copied().unwrap_or(0)
+                })
+                .collect::<Vec<_>>(),
+            None => {
+                let Some(before) = links_before.filter(|links| *links > 0) else {
+                    return Ok(());
+                };
+                if multi_link_count(observer)? >= before + 2 * offsets.len() {
+                    return Ok(());
+                }
+                // Which offsets the links watch is unknown here: name all.
+                offsets
+                    .iter()
+                    .flat_map(|offset| [(false, *offset), (true, *offset)])
+                    .collect()
+            }
         };
-        let missing: Vec<_> = offsets
-            .iter()
-            .flat_map(|offset| [(false, *offset), (true, *offset)])
-            .filter(|key| {
-                probes.get(key).copied().unwrap_or(0) <= baseline.get(key).copied().unwrap_or(0)
-            })
-            .collect();
         if missing.is_empty() {
             return Ok(());
         }
@@ -424,7 +458,7 @@ fn wait_for_getter_hooks(
     offsets: &[u64],
     log: &Path,
 ) -> Result<()> {
-    wait_for_getter_hooks_since(observer, object, offsets, &BTreeMap::new(), log)
+    wait_for_getter_hooks_since(observer, object, offsets, &BTreeMap::new(), None, log)
 }
 
 pub(crate) fn parse_fields(line: &str) -> BTreeMap<String, String> {

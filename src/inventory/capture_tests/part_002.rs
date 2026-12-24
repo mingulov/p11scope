@@ -728,6 +728,10 @@ impl LaneHost<Pin> for Scene {
         self.coordinator.drain_stop_backlog()
     }
 
+    fn place_last_counts(&mut self, identity: &mut dyn NativeIdentity<Pin>) -> bool {
+        self.coordinator.place_last_counts(identity)
+    }
+
     fn capture_targets(&self) -> &dyn CaptureTargets {
         self.coordinator.attach_set()
     }

@@ -44,7 +44,8 @@ fn a_stop_refreshes_counts_after_begin_stop_until_exact() {
 }
 
 /// The count of a row is told complete through the last whole reading of all
-/// counters before the counting ends, so both stops read on until there is one.
+/// counters before the counting ends, so both stops read on until there is one,
+/// and then they place all the counts it brought.
 #[test]
 fn both_stops_read_all_counters_before_the_counting_ends() {
     for phased in [false, true] {
@@ -84,6 +85,7 @@ fn both_stops_read_all_counters_before_the_counting_ends() {
         let ended = log.iter().position(|entry| entry == "begin_stop").unwrap();
         let reads = log[..ended].iter().filter(|entry| *entry == "read").count();
         assert_eq!(reads, 3, "phased {phased}: {log:?}");
+        assert_eq!(host.last_counts, 0, "phased {phased}");
     }
 }
 
@@ -363,6 +365,8 @@ struct ContinuationHost {
     finishes: usize,
     refresh_losses: Vec<String>,
     scope_gaps: Vec<String>,
+    /// Steps the placing of the last counts still needs.
+    last_counts: usize,
 }
 
 impl ContinuationHost {
@@ -377,6 +381,7 @@ impl ContinuationHost {
             finishes: 0,
             refresh_losses: Vec::new(),
             scope_gaps: Vec::new(),
+            last_counts: 3,
         }
     }
 
@@ -390,6 +395,11 @@ impl LaneHost<Pin> for ContinuationHost {
     fn abandon_capture_coverage(&mut self) {}
     fn note_extend_receipt(&mut self, _receipt: &ExtendReceipt, _kind: ReceiptKind) {}
     fn note_capture_custody(&mut self, _custody: &ScopeCustody) {}
+    fn place_last_counts(&mut self, _identity: &mut dyn NativeIdentity<Pin>) -> bool {
+        assert!(!self.stopped, "nothing is placed after the counting ended");
+        self.last_counts = self.last_counts.saturating_sub(1);
+        self.last_counts > 0
+    }
     fn take_target_delta(&mut self) -> TargetDelta {
         std::mem::take(&mut self.delta)
     }

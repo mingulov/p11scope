@@ -456,7 +456,12 @@ impl<L> NativeStop<L> {
                 // The stop-backlog fold drains here, one credit per
                 // step, before the coverage ends: the stop summary must
                 // split every folded id. Empty backlogs advance at once.
-                if host.drain_stop_backlog() {
+                // Then every pair's last calls are placed, one step at a time,
+                // while the time for the last reading lasts.
+                let within = self.pre_witness_deadline.is_some_and(|end| now < end);
+                if host.drain_stop_backlog()
+                    || host.place_last_counts(&mut self.lane.capture) && within
+                {
                     self.phase = NativeStopPhase::EndCoverage;
                 } else {
                     self.phase = NativeStopPhase::BeginRetirement;

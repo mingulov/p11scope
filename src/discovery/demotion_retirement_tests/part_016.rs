@@ -1,0 +1,275 @@
+/// The calls that gaps leave out of the rows.
+fn calls_named_in_gaps(scene: &LiveOrder) -> u64 {
+    use crate::discovery::caller_registry::REFUSED_COUNT_SUBJECTS;
+    let gaps = scene.native.scene.coordinator.registry().gaps().iter();
+    gaps.filter(|gap| REFUSED_COUNT_SUBJECTS.contains(&&*gap.subject))
+        .map(|gap| gap.units.expect("a refused count has its number"))
+        .sum()
+}
+
+fn end_the_counting(scene: &mut LiveOrder, counts: Vec<(u64, u64, usize, u64)>) {
+    let at = scene.native.stamps.tick();
+    scene.native.scene.coordinator.end_capture_coverage(at);
+    for _ in 0..200 {
+        scene.drain();
+    }
+    scene.read(Vec::new(), counts);
+    let domain = scene.native.domain;
+    scene.native.stage(NativeBatch::Finish { domain });
+    scene.commit();
+}
+
+/// All processes, with one row each, as one look at them shows them.
+fn many_catalog(
+    scene: &LiveOrder,
+    pids: &[u32],
+    started: u64,
+    finished: u64,
+) -> crate::inspect_system::Catalog {
+    use crate::discovery::caller_registry::ProcessSource;
+    let mut catalog = scene.catalog(started, finished);
+    for pid in &pids[1..] {
+        let generation = crate::inspect_system::MemberGeneration {
+            start_time: scene.native.scene.source.start_time(*pid),
+            exe: scene.native.scene.source.exe_identity(*pid),
+        };
+        let extra = capture_catalog(&scene.pins, &[&scene.a], *pid, Some(generation.clone()));
+        for mut process in extra.processes {
+            process.complete_scan = Some(crate::inspect_system::CompleteMemberScan::scripted(
+                generation.clone(),
+                started,
+                finished,
+            ));
+            catalog.processes.push(process);
+        }
+        for (object, more) in catalog.objects.iter_mut().zip(extra.objects) {
+            object.observations.extend(more.observations);
+        }
+    }
+    catalog.enumerated = pids.len();
+    catalog.selected = pids.len();
+    catalog.scanned = pids.len();
+    catalog
+}
+
+fn many_pass(scene: &mut LiveOrder, pids: &[u32], row: bool, count: Option<u64>) {
+    let now = scene.native.stamps.tick();
+    let started = scene.native.stamps.tick();
+    let finished = scene.native.stamps.tick();
+    let held = scene.native.stamps.drain(scene.native.domain);
+    QUERY_CLOCK.with(|clock| clock.set(scene.native.stamps.tick()));
+    let catalog = many_catalog(scene, pids, started, finished);
+    scene.native.scene.coordinator.apply_catalog(
+        catalog,
+        &mut crate::discovery::engine::inventory::UnavailableImageGuard,
+        &mut scene.native.cookies,
+        now + 1_000_000,
+        now,
+    );
+    scene.native.stage(held);
+    scene.drain();
+    let mut rows = Vec::new();
+    if row {
+        for pid in pids {
+            let at = scene.native.stamps.tick();
+            let mut row = scene.native.row(u64::from(*pid) + 34, 1, *pid, at, 0);
+            row.entry_count = 2_000;
+            rows.push(row);
+        }
+    }
+    let counts = count.map_or_else(Vec::new, |count| many_counts(pids, count));
+    scene.read(rows, counts);
+    scene.commit();
+    for _ in 0..40 {
+        scene.drain();
+    }
+}
+
+fn many_counts(pids: &[u32], count: u64) -> Vec<(u64, u64, usize, u64)> {
+    pids.iter()
+        .map(|pid| (u64::from(*pid) + 34, 1, 0, count))
+        .collect()
+}
+
+/// Processes that end just before the stop, all with calls that only the last
+/// reading brings: every row gets them. When the time for it is over first,
+/// the rows that were not reached have a gap with the number.
+#[test]
+fn the_last_calls_of_many_processes_that_end_at_once_are_all_counted() {
+    for (processes, ended, steps) in [
+        (1, 1, None),
+        (2, 2, None),
+        (5, 5, None),
+        (30, 30, None),
+        (30, 1, None),
+        (30, 0, None),
+        (30, 30, Some(1)),
+        (30, 30, Some(7)),
+    ] {
+        let case = format!("{processes} processes, {ended} ended, steps {steps:?}");
+        let mut scene = LiveOrder::new();
+        let pids: Vec<u32> = (7..7 + processes).collect();
+        for pid in &pids[1..] {
+            scene.native.scene.source.spawn(*pid, 500);
+            scene.native.answer(*pid, 500, u64::from(*pid) + 34);
+        }
+        let coordinator = &mut scene.native.scene.coordinator;
+        coordinator.begin_capture_coverage(CaptureScopeCoverage::System);
+        many_pass(&mut scene, &pids, false, None);
+        scene.native.scene.attach_all(70, ScopeCustody::System);
+        many_pass(&mut scene, &pids, false, None);
+        many_pass(&mut scene, &pids, true, None);
+        for count in [2_100, 2_200, 2_300] {
+            many_pass(&mut scene, &pids, false, Some(count));
+        }
+        let callers: Vec<_> = pids
+            .iter()
+            .map(|pid| {
+                scene
+                    .native
+                    .scene
+                    .coordinator
+                    .adapter
+                    .live_id(*pid)
+                    .unwrap()
+            })
+            .collect();
+        for pid in &pids[pids.len() - ended..] {
+            scene.native.scene.source.kill(*pid);
+        }
+        scene.native.scene.coordinator.stop();
+        scene.drain();
+        scene.read(Vec::new(), many_counts(&pids, 2_400));
+        let mut left = steps.unwrap_or(usize::MAX);
+        while left > 0
+            && scene
+                .native
+                .scene
+                .coordinator
+                .place_last_counts(&mut scene.native.cookies)
+        {
+            left -= 1;
+        }
+        end_the_counting(&mut scene, many_counts(&pids, 2_400));
+        let registry = scene.native.scene.coordinator.registry();
+        let counts: Vec<u64> = callers
+            .iter()
+            .map(|caller| {
+                registry
+                    .edges_of(*caller)
+                    .map(|edge| edge.entry_count)
+                    .sum()
+            })
+            .collect();
+        let full = counts.iter().filter(|count| **count == 2_400).count();
+        if steps.is_none() {
+            assert_eq!(full, pids.len(), "{case}: {counts:?}");
+        } else {
+            assert!(0 < full && full < pids.len(), "{case}: {counts:?}");
+        }
+        assert_eq!(
+            counts.iter().sum::<u64>() + calls_named_in_gaps(&scene),
+            2_400 * pids.len() as u64,
+            "{case}: {counts:?}"
+        );
+    }
+}
+
+/// The counters report a count only when it has grown, so a last count that was
+/// read before the end of the process is known never comes again.
+#[test]
+fn the_last_calls_are_counted_also_when_read_before_the_end_was_known() {
+    use crate::discovery::caller_registry::ProcessSource;
+    let mut wrong = Vec::new();
+    for after in [After::Ends, After::RunsAnotherProgram] {
+        for confirmed in [true, false] {
+            for read_when in ["alive", "ended, not known", "known"] {
+                for stopped_first in [false, true] {
+                    let mut scene = LiveOrder::new();
+                    scene
+                        .native
+                        .scene
+                        .coordinator
+                        .begin_capture_coverage(CaptureScopeCoverage::System);
+                    scene.loaded = confirmed;
+                    scene.pass(false, None);
+                    scene.native.scene.attach_all(70, ScopeCustody::System);
+                    scene.loaded = true;
+                    scene.pass(false, None);
+                    scene.hooks_change = (!confirmed).then(|| {
+                        let budget = scene.native.scene.coordinator.attach_set.budget();
+                        InventoryAttachSet::new(budget).count_revision()
+                    });
+                    scene.pass(true, None);
+                    scene.pass(false, None);
+                    let old = scene.caller.unwrap();
+                    if read_when == "alive" {
+                        scene.read(Vec::new(), vec![(41, 1, 0, 2_100)]);
+                        scene.commit();
+                    }
+                    if after == After::Ends {
+                        scene.native.scene.source.kill(7);
+                    } else {
+                        scene.native.scene.source.exec(7, 500, "/bin/new-image");
+                        let at = scene.native.stamps.tick();
+                        let batch = DiscoveryBatch::scripted(
+                            scene.native.domain,
+                            vec![exec_of(7, at)],
+                            scene.native.stamps.tick(),
+                        );
+                        scene.native.stage(NativeBatch::Lifecycle(batch));
+                        scene.generation.exe = scene.native.scene.source.exe_identity(7);
+                    }
+                    if read_when == "ended, not known" {
+                        scene.read(Vec::new(), vec![(41, 1, 0, 2_100)]);
+                        scene.commit();
+                    }
+                    if !stopped_first {
+                        if after == After::Ends {
+                            scene.change_hooks();
+                            scene.native.scene.coordinator.observe_empty_pass(
+                                &mut crate::discovery::engine::inventory::UnavailableImageGuard,
+                                &mut scene.native.cookies,
+                                "cannot inventory pid 7: the process could not be read",
+                                2_000_000,
+                            );
+                        } else {
+                            scene.pass(false, None);
+                        }
+                    }
+                    if read_when == "known" {
+                        scene.read(Vec::new(), vec![(41, 1, 0, 2_100)]);
+                    }
+                    for _ in 0..20 {
+                        scene.drain();
+                    }
+                    scene.native.scene.coordinator.stop();
+                    for _ in 0..20 {
+                        scene.drain();
+                    }
+                    while scene
+                        .native
+                        .scene
+                        .coordinator
+                        .place_last_counts(&mut scene.native.cookies)
+                    {}
+                    end_the_counting(&mut scene, Vec::new());
+                    let registry = scene.native.scene.coordinator.registry();
+                    let count: u64 = registry.edges_of(old).map(|edge| edge.entry_count).sum();
+                    let case = format!(
+                        "{after:?}, confirmed {confirmed}, read {read_when}, end known before the stop {}",
+                        !stopped_first
+                    );
+                    // It still runs, so nothing shows that its row is over.
+                    let left_out =
+                        after == After::RunsAnotherProgram && !confirmed && stopped_first;
+                    let expected = if left_out { 2_000 } else { 2_100 };
+                    if (count, calls_named_in_gaps(&scene)) != (expected, 2_100 - expected) {
+                        wrong.push(format!("{case}: {count}, {:?}", registry.gaps()));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

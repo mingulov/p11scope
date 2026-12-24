@@ -1,4 +1,3 @@
-
 #[test]
 fn demote_then_reject_discloses_the_unattributed_growth() {
     // P3 demotion disclosure (round 3, F3-02): A commits count 1
@@ -874,4 +873,81 @@ fn same_owner_replace_accumulates_growth() {
         "nothing rejects: every advance places: {:?}",
         registry.gaps()
     );
+}
+
+/// A count that waits when the counting ends can still be refused by the last
+/// publication: the row then says that it is complete only through the
+/// reading before that count.
+#[test]
+fn a_row_whose_last_count_is_refused_is_complete_only_through_the_reading_before() {
+    let (mut native, caller) = NativeScene::new();
+    native.answer(7, 500, 41);
+    let row = native.row(41, 1, 7, 100, 0);
+    let key = PairKey::of(&row);
+    native.witness(vec![row]);
+    let coordinator = &mut native.scene.coordinator;
+    coordinator.begin_capture_coverage(CaptureScopeCoverage::System);
+    let Some(PairTarget::Bound {
+        module,
+        endpoint,
+        staged,
+        staged_ns,
+        ..
+    }) = coordinator.pairs.pair_targets.get(&key).cloned()
+    else {
+        panic!("the row is tied to its provider");
+    };
+    coordinator.pairs.pair_targets.insert(
+        key,
+        PairTarget::Pending {
+            caller,
+            modules: vec![module],
+            endpoint,
+            base: staged,
+            base_since: staged_ns,
+            staged: staged + 5,
+            staged_ns: staged_ns + 1_000,
+        },
+    );
+    let held = coordinator.pairs.pair_counts.get_mut(&key).unwrap();
+    held.read.count = staged + 5;
+    held.read.anchor_ns = staged_ns + 1_000;
+    let observation = held.read;
+    let until = |coordinator: &InventoryCoordinator<_>| {
+        let registry = coordinator.registry();
+        let edge = registry.edges_of(caller).next().unwrap();
+        registry.counted_until_ns(edge)
+    };
+    coordinator.end_capture_coverage(staged_ns + 5_000);
+    coordinator.commit_batch(false).unwrap();
+    assert!(until(coordinator) > Some(staged_ns));
+    // The registry refuses the waiting count: no provider takes it.
+    coordinator
+        .placement
+        .placement_generations
+        .insert(key, Some(0));
+    let refused = PendingCountObservation {
+        key,
+        caller,
+        endpoint,
+        observation,
+        generation: Some(0),
+        origin: PendingCountOrigin::Untracked,
+        diagnostic: None,
+    };
+    coordinator.placement.pending_ids.insert(9_000, refused);
+    let at = staged_ns + 1_000;
+    coordinator.registry.note_pending_count(
+        9_000,
+        (caller, None),
+        Vec::new(),
+        5,
+        at,
+        at,
+        staged_ns,
+        0,
+    );
+    coordinator.commit_batch(false).unwrap();
+    coordinator.commit_batch(false).unwrap();
+    assert_eq!(until(coordinator), Some(staged_ns));
 }

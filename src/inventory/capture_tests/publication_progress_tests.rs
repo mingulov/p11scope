@@ -202,6 +202,9 @@ impl LaneHost<Pin> for Driver {
     ) -> NativeReceipt {
         self.scene.stage_native(batch, identity, now_ns)
     }
+    fn place_last_counts(&mut self, identity: &mut dyn NativeIdentity<Pin>) -> bool {
+        self.scene.place_last_counts(identity)
+    }
     fn end_capture_coverage(&mut self, at_ns: u64) {
         self.scene.end_capture_coverage(at_ns);
     }

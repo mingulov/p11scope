@@ -6,6 +6,30 @@ use super::*;
 use std::collections::BTreeMap;
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
+    /// The publication refused the waiting count of a pair: its row is
+    /// complete only through the reading before it. Says so in the row, also
+    /// after the counting ended, and returns that instant.
+    pub(super) fn counted_until_without(&mut self, key: PairKey, caller: CallerId) -> Option<u64> {
+        let Some(PairTarget::Pending {
+            modules,
+            base_since,
+            ..
+        }) = self.pairs.pair_targets.get(&key)
+        else {
+            return None;
+        };
+        let before = *base_since;
+        if let [module] = &modules[..]
+            && let Some(id) = self.registry.module_id_for(module)
+            && let Some(edge) = self.registry.edge(caller, id)
+        {
+            let told = self.registry.counted_until_ns(edge).unwrap_or(before);
+            self.registry
+                .note_counted_until(caller, module, told.min(before));
+        }
+        Some(before)
+    }
+
     /// The counting ends: every counted row gets the instant through which
     /// its count is complete. That is the start of the last complete reading
     /// of all counters, or the row's own later reading; for a row with calls

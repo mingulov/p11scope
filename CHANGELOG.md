@@ -87,14 +87,18 @@ versioned separately and are opaque, exact dispatch keys.
   inventory capture are counted for it, and so are the calls a process made
   between the last look at it and its start of another program. This also
   holds for a process that ended before a second complete look at it, as
-  happens on a busy machine. They were left out with a gap. When records were lost and it is not proven whose the
-  calls are, they are still left out, with their number.
+  happens on a busy machine, and when many processes end at once. They were
+  left out with a gap. Calls are still left out, with their number, when
+  records were lost and it is not proven whose they are, and when a process
+  starts another program just before the end of the capture and no second
+  look had confirmed it.
 - Calls that the kernel counted and that no row takes are named with their
   number, also when the process has no row at all. They were dropped
-  without a word when the provider was never found in the process: the rows
-  and the gaps now add up to the kernel's count. The gap for a process that
-  ended before a scan says how many of its calls have no key details, and
-  no longer calls them unattributed, as they can be counted in a row.
+  without a word when the provider was never found in the process: for a
+  provider that p11scope watches, the rows and the gaps now add up to the
+  kernel's count. The gap for a process that ended before a scan says how
+  many of its calls have no key details, and no longer calls them
+  unattributed, as they can be counted in a row.
 - On a machine that keeps starting and ending processes, one that ends
   while p11scope adds hooks no longer discards the whole update, which
   could leave every new program without hooks.

@@ -113,6 +113,11 @@ pub(crate) trait LaneHost<Pin> {
     fn drain_stop_backlog(&mut self) -> bool {
         false
     }
+    /// One step of the last round over the counts the readings brought, before
+    /// the counting ends. True while pairs remain. Default: nothing to place.
+    fn place_last_counts(&mut self, _identity: &mut dyn NativeIdentity<Pin>) -> bool {
+        false
+    }
     fn note_capture_custody(&mut self, custody: &ScopeCustody);
     fn take_target_delta(&mut self) -> TargetDelta;
     /// Whether the host holds a pending target delta (pre-arm proved
@@ -192,6 +197,10 @@ impl<S: ProcessSource> LaneHost<S::Pin> for InventoryCoordinator<S> {
 
     fn drain_stop_backlog(&mut self) -> bool {
         InventoryCoordinator::drain_stop_backlog(self)
+    }
+
+    fn place_last_counts(&mut self, identity: &mut dyn NativeIdentity<S::Pin>) -> bool {
+        InventoryCoordinator::place_last_counts(self, identity)
     }
 
     fn note_capture_custody(&mut self, custody: &ScopeCustody) {

@@ -5,13 +5,41 @@
 use super::*;
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
+    /// One step of the last round: the last reading may bring calls for many
+    /// pairs, and [`Self::reconcile_count_eligibility`] visits only a few in
+    /// one call. True while pairs remain; both stops repeat it before the
+    /// counting ends, because nothing is added afterwards.
+    pub(crate) fn place_last_counts(
+        &mut self,
+        identity: &mut dyn NativeIdentity<Source::Pin>,
+    ) -> bool {
+        let left = self
+            .recovery
+            .last_round_left
+            .unwrap_or(self.recovery.recovery_order.len());
+        let visited = if left == 0 {
+            0
+        } else {
+            self.reconcile_count_eligibility(identity, &mut RecoveryWorkBudget::new())
+        };
+        let left = if visited == 0 {
+            0
+        } else {
+            left.saturating_sub(visited)
+        };
+        self.recovery.last_round_left = Some(left);
+        left > 0
+    }
+
+    /// Returns how many pairs it visited.
+    ///
     /// One top-level call shares a single visit/query allowance. Reserved proof
     /// work prevents a large observation/index rebuild from starving later pairs.
     pub(in crate::discovery::engine::inventory_coordinator) fn reconcile_count_eligibility(
         &mut self,
         identity: &mut dyn NativeIdentity<Source::Pin>,
         budget: &mut RecoveryWorkBudget,
-    ) {
+    ) -> usize {
         budget.limit_visits(64);
         self.pairs
             .count_ownership
@@ -174,8 +202,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 self.recovery.recoveries.insert(key, recovery);
                 continue;
             }
-            if classification_pending
-                && last_calls_own
+            // A process whose end is known counts the same way: its last calls
+            // may have been read before the end was known, and the counters
+            // report a count only once.
+            if (exit_clean || classification_pending && last_calls_own)
+                && held.is_some_and(|held| held.count > recovery.watermark)
                 && let Some(module) = self.sole_bound_module(key)
             {
                 self.resume_deferred_count(key, &mut recovery, &module, held);
@@ -633,5 +664,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 }
             }
         }
+        serviced
     }
 }

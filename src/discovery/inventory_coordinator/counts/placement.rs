@@ -433,7 +433,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     );
                 }
                 PendingCountOutcome::Rejected { .. } => {
+                    let before = self.counted_until_without(key, pending.caller);
                     if let Some(recovery) = self.recovery.recoveries.get_mut(&key) {
+                        if let Some(until_ns) = before {
+                            recovery.counted_until_ns = until_ns;
+                        }
                         recovery.blocked = true;
                         recovery.recovered = false;
                         recovery.watermark = recovery.watermark.max(pending.observation.count);

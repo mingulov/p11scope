@@ -154,6 +154,7 @@ impl<L> NativeLane<L> {
                 break;
             }
         }
+        while host.place_last_counts(&mut self.capture) && Instant::now() < sweep_deadline {}
         host.end_capture_coverage(now_ns());
         let counting_ended = Instant::now();
         self.capture.begin_stop();

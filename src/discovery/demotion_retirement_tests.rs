@@ -20,3 +20,4 @@ include!("demotion_retirement_tests/part_012.rs");
 include!("demotion_retirement_tests/part_013.rs");
 include!("demotion_retirement_tests/part_014.rs");
 include!("demotion_retirement_tests/part_015.rs");
+include!("demotion_retirement_tests/part_016.rs");

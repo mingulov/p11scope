@@ -109,6 +109,9 @@ owned_state! {
         recoveries: HashMap<PairKey, PairRecovery>,
         recovery_order: Vec<PairKey>,
         recovery_cursor: usize,
+        /// Pairs the last round before the end of the counting has still to
+        /// visit; `None` until that round begins.
+        last_round_left: Option<usize>,
         /// Recovery-order entries examined by order removals (test count;
         /// fold and servicing removals share it).
         #[cfg(test)]
@@ -122,6 +125,7 @@ impl PairRecoveries {
             recoveries: HashMap::new(),
             recovery_order: Vec::new(),
             recovery_cursor: 0,
+            last_round_left: None,
             #[cfg(test)]
             recovery_order_search_visits: 0,
         }

@@ -56,9 +56,17 @@ impl LinkBook {
     }
 
     /// Takes in links of no slot. They are up already and need an owner, so
-    /// this never refuses; what the slots' links are going through does not
-    /// concern them.
+    /// this asks for no permit; what the slots' links are going through does
+    /// not concern them. A link of a slot comes in through [`Self::register`]
+    /// only: here it would go around the permit.
     pub(super) fn adopt(&mut self, links: impl IntoIterator<Item = RegisteredLink>) {
+        let links = links.into_iter().inspect(|link| {
+            assert!(
+                link.slots().is_empty(),
+                "a link of slots {:?} needs a permit",
+                link.slots()
+            );
+        });
         self.links.change().extend(links);
     }
 
@@ -328,6 +336,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_link_of_a_slot_is_not_adopted() {
+        let mut book = LinkBook::new();
+        let adopted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            book.adopt([multi(None)]);
+        }));
+        assert!(adopted.is_err());
+        assert!(book.links().is_empty());
+    }
+
     /// A reader that stopped in the middle of the list starts again after
     /// every change, whichever decision made it, and only then.
     #[test]
@@ -340,10 +358,15 @@ mod tests {
             last = book.revision();
         };
 
-        let come_in = book.may_come_in(&[], false).unwrap();
+        let come_in = book.may_rebuild(false).unwrap().back;
         book.register(&come_in, multi);
         moved(&book, 1, "register");
-        book.adopt([multi(None)]);
+        book.adopt([RegisteredLink::MultiUProbe {
+            program: RETURN,
+            slots: Vec::new(),
+            fds: Vec::new(),
+            registration: None,
+        }]);
         moved(&book, 2, "adopt");
         book.publish_kept(
             &come_in,

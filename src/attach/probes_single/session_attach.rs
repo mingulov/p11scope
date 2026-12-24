@@ -153,6 +153,7 @@ impl Session {
             quarantined_failed.extend(switch_failed);
             return Ok((quarantined_failed, Vec::new()));
         }
+        let come_in = come_in.context("targets without leave to come in")?;
         let admitted_set: BTreeSet<u32> = admitted.into_iter().collect();
         let admitted_targets: Vec<Slot> = targets
             .iter()

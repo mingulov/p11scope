@@ -20,21 +20,23 @@ pub(in crate::attach) struct MayHandOver(());
 
 impl LinkBook {
     /// A hook that is still on its way out can count a call of the same slot
-    /// a second time, so nothing comes in before the last one is off.
+    /// a second time, so nothing comes in before the last one is off. A
+    /// request without targets is never refused, and it opens nothing.
     pub(in crate::attach) fn may_come_in(
         &self,
         targets: &[Slot],
         stopped: bool,
-    ) -> Result<MayComeIn> {
-        if !targets.is_empty() {
-            refuse_stopped(stopped)?;
-            anyhow::ensure!(
-                !self.native.blocking(),
-                "no hook comes in while a global retirement is pending or uncertain"
-            );
-            self.refuse_deferred()?;
+    ) -> Result<Option<MayComeIn>> {
+        if targets.is_empty() {
+            return Ok(None);
         }
-        Ok(MayComeIn(()))
+        refuse_stopped(stopped)?;
+        anyhow::ensure!(
+            !self.native.blocking(),
+            "no hook comes in while a global retirement is pending or uncertain"
+        );
+        self.refuse_deferred()?;
+        Ok(Some(MayComeIn(())))
     }
 
     /// An ordinary global retirement is no obstacle: its links have left the
@@ -174,9 +176,12 @@ mod tests {
     }
 
     #[test]
-    fn nothing_to_bring_in_is_never_refused() {
+    fn nothing_to_bring_in_is_never_refused_and_opens_nothing() {
         let mut book = LinkBook::new();
         book.native = native_retirement::NativeRetirement::pending_for_test();
-        assert!(book.may_come_in(&[], true).is_ok());
+        assert!(matches!(book.may_come_in(&[], true), Ok(None)));
+        let quiet = LinkBook::new();
+        assert!(matches!(quiet.may_come_in(&[], false), Ok(None)));
+        assert!(matches!(quiet.may_come_in(&[slot()], false), Ok(Some(_))));
     }
 }

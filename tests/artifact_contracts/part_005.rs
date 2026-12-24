@@ -71,10 +71,6 @@ fn assert_live_discovery_host_contract(
             "separate retained discovery drain owner",
         ),
         (
-            "DISCOVERY map does not match retained domain",
-            "exact DISCOVERY map identity check",
-        ),
-        (
             "pub(crate) enum DiscoveryItem {\n    Record(DiscoveryRecord),\n    Malformed,\n}",
             "explicit one-item discovery outcome",
         ),

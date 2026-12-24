@@ -210,8 +210,12 @@ impl ScanSealSettle {
     /// first scan reads every process, as each scan did without the skip:
     /// the run watches as long as the pauses and scans between eight such
     /// peeks take. There is no limit in seconds; the horizon of
-    /// [`SCAN_SEAL_MAX_SETTLE_PASSES`] still ends the wait. Only the first
-    /// call counts.
+    /// [`SCAN_SEAL_MAX_SETTLE_PASSES`] still ends the wait. On an overloaded
+    /// machine that can start later than without the skip. Measured once, with
+    /// a 25 s first scan: at the horizon, about 175 s in; without the skip,
+    /// where each later scan read everything, though faster than the first, at
+    /// pass 16, about 150 s in. It is kept: a limit would leave a late provider
+    /// out exactly there. Only the first call counts.
     pub(in crate::inventory) fn time_first_scan(&mut self, took: Duration) {
         if std::mem::take(&mut self.untimed) {
             self.watch = (took + POLL_INTERVAL) * (SCAN_SEAL_STABLE_PEEKS - 1);

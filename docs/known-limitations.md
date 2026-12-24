@@ -147,6 +147,10 @@ Measured: 4 calls reported for 2 made, and 160 for 80 when each call came
 from its own thread. `inventory` with both files named by `--manifest` lists
 each program's calls at both files.
 
+`inventory --key-operations` then loses most key details of these programs:
+with two containers that signed for three minutes, fewer than 2 of 100
+operations were tied to a key. The report says that key tracking lost calls.
+
 This can happen when the containers load the library after p11scope has
 started, or when the files are named in advance (`--prearm-module`,
 `--manifest`). When both containers run before a `--system` capture starts,

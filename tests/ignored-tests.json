@@ -1117,6 +1117,12 @@
       "cell": "privileged"
     },
     {
+      "file": "src/discovery/unbound_exe/tests.rs",
+      "path": "discovery::unbound_exe::tests::privileged_broken_overlay_hard_link_takes_no_other_name",
+      "reason": "privileged: mounts in a private mount namespace (root, no BPF)",
+      "cell": "privileged"
+    },
+    {
       "file": "src/fanotify/tests/live.rs",
       "path": "fanotify::tests::live::learn_live_drain_reports_opened_provider",
       "reason": "privileged: fanotify drain reports a child-opened provider file (root, CAP_SYS_ADMIN)",

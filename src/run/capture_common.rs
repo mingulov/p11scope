@@ -287,31 +287,56 @@ pub(super) fn stage_ring_and_wait(
     Ok(())
 }
 
-/// The terminal discovery drain: up to the quiesced position, or everything
-/// left when no quiescence was proven.
+/// Where the tail records and the malformed count of a terminal drain go while
+/// a K0 detail window is open.
+pub(super) type K0Tail<'a> = (
+    &'a std::cell::RefCell<Vec<p11scope_ebpf_common::DiscoveryRecord>>,
+    &'a std::cell::Cell<u64>,
+);
+
+/// The terminal discovery drain and its accounting. A proven quiescence reads
+/// only up to the quiesced position (and shows an open K0 window what it read);
+/// an unproven one reads everything left. A failed drain becomes a named gap and
+/// the report is still written; see [`terminal_discovery_outcome`].
 pub(super) fn drain_terminal_discovery(
     engine: &mut Engine,
-    session: &mut Session,
+    session: &mut dyn EngineSession,
     quiesced: Option<TerminalQuiescence>,
-    post_q_discovery: &mut bool,
-    terminal_gap_due: &mut bool,
-) -> Result<bool> {
-    match quiesced {
-        Some(q) => seal_terminal_discovery_or_gap(
-            || *terminal_gap_due = true,
-            || {
-                engine.drain_discovery_terminal_to_position(
+    k0_tail: Option<K0Tail<'_>>,
+    consumers: &mut CaptureConsumers<'_>,
+    phase_start: Instant,
+) -> Result<(bool, Option<ObserverFatal>)> {
+    let mut post_q_discovery = false;
+    let mut terminal_gap_due = false;
+    let drained = seal_terminal_discovery_or_gap(
+        || terminal_gap_due = true,
+        || match (quiesced, k0_tail) {
+            (Some(q), Some((records, malformed))) => engine
+                .drain_discovery_terminal_to_position_observed(
                     session,
                     q.discovery_q,
-                    post_q_discovery,
-                )
-            },
-        ),
-        None => seal_terminal_discovery_or_gap(
-            || *terminal_gap_due = true,
-            || engine.drain_discovery_terminal(session),
-        ),
-    }
+                    &mut post_q_discovery,
+                    &mut |record: &p11scope_ebpf_common::DiscoveryRecord| {
+                        records.borrow_mut().push(*record);
+                    },
+                    &mut |count: u64| malformed.set(malformed.get().saturating_add(count)),
+                ),
+            (Some(q), None) => engine.drain_discovery_terminal_to_position(
+                session,
+                q.discovery_q,
+                &mut post_q_discovery,
+            ),
+            (None, _) => engine.drain_discovery_terminal_from(session),
+        },
+    );
+    terminal_discovery_outcome(
+        engine,
+        drained,
+        terminal_gap_due,
+        post_q_discovery,
+        consumers,
+        phase_start,
+    )
 }
 
 /// How far the terminal EVENTS drain reads.

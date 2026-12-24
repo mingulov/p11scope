@@ -114,6 +114,8 @@ pub(crate) struct ScriptedSession {
     pub(crate) dynamic_loader_attach_calls: usize,
     /// Loader attaches, export attaches and ring reads, in call order.
     pub(crate) call_order: Vec<&'static str>,
+    /// The position of every bounded collection, in call order.
+    pub(crate) collected_to: Vec<usize>,
     pub(crate) dynamic_loader_reports_added: bool,
     pub(crate) dynamic_loader_links: Vec<(LoaderContextId, PinnedObjectId, u64, u64)>,
     /// Runs once during the loader-link query, after the engine's first pin check.

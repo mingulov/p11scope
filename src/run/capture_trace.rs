@@ -585,20 +585,11 @@ pub(super) fn capture_trace(
                          quiesced| {
                             poll_terminal_cancellation();
                             let phase_start = crate::clock::now();
-                            let mut post_q_discovery = false;
-                            let mut terminal_gap_due = false;
-                            let drained = drain_terminal_discovery(
+                            let (plan_changed, fatal) = drain_terminal_discovery(
                                 context.0,
                                 context.1,
                                 quiesced,
-                                &mut post_q_discovery,
-                                &mut terminal_gap_due,
-                            );
-                            let (plan_changed, fatal) = terminal_discovery_outcome(
-                                context.0,
-                                drained,
-                                terminal_gap_due,
-                                post_q_discovery,
+                                None,
                                 consumers,
                                 phase_start,
                             )?;

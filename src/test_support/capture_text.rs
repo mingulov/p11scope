@@ -7,7 +7,7 @@
 use super::split_sources::{item_body, item_inner};
 
 /// Steps spliced in where they are called.
-const STEPS: [&str; 28] = [
+const STEPS: [&str; 27] = [
     "open_stdout_or_settle",
     "load_mech_shapes_or_settle",
     "report_loader_readiness",
@@ -17,7 +17,6 @@ const STEPS: [&str; 28] = [
     "stage_quiesced_from_ring",
     "settle_after_quiesce_error",
     "detach_capture_producers",
-    "terminal_discovery_outcome",
     "seal_trace_terminal",
     "reap_staged_child_before_seal",
     "note_unsettled_child",

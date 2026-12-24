@@ -2,7 +2,9 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! The steps both capture loops run, driven over a scripted session.
 
-use super::capture_common::arm_around_ready;
+use super::capture_common::{
+    arm_around_ready, drain_terminal_discovery, terminal_discovery_outcome,
+};
 use super::*;
 use crate::discovery::engine::session_fixture::ScriptedSession;
 use std::cell::RefCell;
@@ -128,4 +130,141 @@ fn the_state_and_the_tracer_read_the_plan_again_after_the_arming() {
     let run = arm(&Scope::System, false, &SignalState::new(), None);
     assert!(run.state.knows_slot(0), "the decoder state");
     assert!(run.tracer.knows_slot(0), "the tracer");
+}
+
+/// The consumers a terminal step writes to.
+struct Consumed {
+    state: semantics::State,
+    tracker: process::Tracker,
+    malformed: u64,
+    scheduling: SchedulingAccumulator,
+}
+
+impl Consumed {
+    fn new() -> Self {
+        Self {
+            state: semantics::State::new(&one_slot_plan()),
+            tracker: process::Tracker::default(),
+            malformed: 0,
+            scheduling: SchedulingAccumulator::default(),
+        }
+    }
+
+    fn consumers(&mut self) -> CaptureConsumers<'_> {
+        CaptureConsumers {
+            state: &mut self.state,
+            tracker: &mut self.tracker,
+            tracer: None,
+            malformed_records: &mut self.malformed,
+            scheduling: &mut self.scheduling,
+            stop_quiescence: Default::default(),
+        }
+    }
+}
+
+fn discovery_gaps(engine: &Engine, subject: &str) -> usize {
+    engine
+        .object_skips_for_test()
+        .iter()
+        .filter(|skip| skip.subject == subject)
+        .count()
+}
+
+fn drain(
+    engine: &mut Engine,
+    session: &mut ScriptedSession,
+    quiesced: Option<TerminalQuiescence>,
+    k0_tail: Option<super::capture_common::K0Tail<'_>>,
+) -> (bool, Option<ObserverFatal>) {
+    drain_terminal_discovery(
+        engine,
+        session,
+        quiesced,
+        k0_tail,
+        &mut Consumed::new().consumers(),
+        crate::clock::now(),
+    )
+    .expect("the terminal discovery step")
+}
+
+fn malformed() -> Result<Option<crate::events::DiscoveryItem>> {
+    Ok(Some(crate::events::DiscoveryItem::Malformed))
+}
+
+/// A proven quiescence ends the last drain at the quiesced position, so calls
+/// after the stop are not reported; without the proof everything left is read.
+#[test]
+fn the_last_drain_stops_at_the_quiesced_position_only_when_it_is_proven() {
+    let quiesced = TerminalQuiescence {
+        events_q: 3,
+        discovery_q: 7,
+    };
+    let mut engine = Engine::empty_for_test();
+    let mut session = ScriptedSession::default();
+    session.dequeues.extend([malformed(), malformed()]);
+    let tail_records = RefCell::new(Vec::new());
+    let tail_malformed = std::cell::Cell::new(0);
+    drain(
+        &mut engine,
+        &mut session,
+        Some(quiesced),
+        Some((&tail_records, &tail_malformed)),
+    );
+    assert_eq!(session.collected_to, [7]);
+    assert_eq!(tail_malformed.get(), 2, "an open K0 window sees the tail");
+
+    let mut session = ScriptedSession::default();
+    session.dequeues.extend([malformed(), malformed()]);
+    drain(&mut engine, &mut session, None, None);
+    assert!(session.collected_to.is_empty(), "no position bound");
+    assert!(session.dequeues.is_empty(), "everything left was read");
+}
+
+/// A last drain that fails does not take the report with it: the loss is named
+/// in it and the drain counts as a plan change.
+#[test]
+fn a_failed_last_drain_is_a_named_gap_and_the_report_goes_on() {
+    for quiesced in [
+        None,
+        Some(TerminalQuiescence {
+            events_q: 0,
+            discovery_q: 0,
+        }),
+    ] {
+        let mut engine = Engine::empty_for_test();
+        let mut session = ScriptedSession::default();
+        session
+            .dequeues
+            .push_back(Err(anyhow::anyhow!("ring read failed")));
+        let (changed, fatal) = drain(&mut engine, &mut session, quiesced, None);
+        assert!(changed && fatal.is_none(), "{quiesced:?}");
+        assert_eq!(discovery_gaps(&engine, "terminal discovery drain"), 1);
+    }
+}
+
+/// An observer-wide failure in the last drain is named in the report and handed
+/// back, so the run writes the report and then exits nonzero.
+#[test]
+fn a_fatal_last_drain_is_named_in_the_report_and_handed_back() {
+    let mut engine = Engine::empty_for_test();
+    let (changed, fatal) = terminal_discovery_outcome(
+        &mut engine,
+        Err(ObserverFatal::for_test("drain probe".to_string()).into()),
+        true,
+        false,
+        &mut Consumed::new().consumers(),
+        crate::clock::now(),
+    )
+    .expect("a typed fatal is handed back, not raised");
+    assert!(changed);
+    let fatal = fatal.expect("the fatal reaches the exit status");
+    assert!(format!("{fatal:#}").contains("drain probe"), "{fatal:#}");
+    assert_eq!(discovery_gaps(&engine, "terminal discovery drain"), 1);
+    assert!(
+        engine
+            .object_skips_for_test()
+            .iter()
+            .any(|skip| skip.reason.contains("drain probe")),
+        "the report names the fatal"
+    );
 }

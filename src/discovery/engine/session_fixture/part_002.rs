@@ -218,9 +218,10 @@ impl EngineSession for ScriptedSession {
 
     fn collect_discovery_to_position(
         &mut self,
-        _stop: usize,
+        stop: usize,
         quantum: usize,
     ) -> Result<(Vec<DiscoveryRecord>, u64, bool, bool)> {
+        self.collected_to.push(stop);
         // The script is the Q-bounded content: staged items first
         // (ring order, like the session FIFO), then scripted
         // dequeues, up to one quantum. The scripted Q never moves,

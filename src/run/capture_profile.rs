@@ -679,39 +679,11 @@ pub(super) fn capture_profile(
                  quiesced| {
                     poll_terminal_cancellation();
                     let phase_start = crate::clock::now();
-                    let mut post_q_discovery = false;
-                    let mut terminal_gap_due = false;
-                    let drained = match quiesced {
-                        Some(q) if k0_terminal_active => seal_terminal_discovery_or_gap(
-                            || terminal_gap_due = true,
-                            || {
-                                context.0.drain_discovery_terminal_to_position_observed(
-                                    context.1,
-                                    q.discovery_q,
-                                    &mut post_q_discovery,
-                                    &mut |record: &p11scope_ebpf_common::DiscoveryRecord| {
-                                        k0_tail_records.borrow_mut().push(*record);
-                                    },
-                                    &mut |count: u64| {
-                                        k0_tail_malformed
-                                            .set(k0_tail_malformed.get().saturating_add(count));
-                                    },
-                                )
-                            },
-                        ),
-                        _ => drain_terminal_discovery(
-                            context.0,
-                            context.1,
-                            quiesced,
-                            &mut post_q_discovery,
-                            &mut terminal_gap_due,
-                        ),
-                    };
-                    let (plan_changed, fatal) = terminal_discovery_outcome(
+                    let (plan_changed, fatal) = drain_terminal_discovery(
                         context.0,
-                        drained,
-                        terminal_gap_due,
-                        post_q_discovery,
+                        context.1,
+                        quiesced,
+                        k0_terminal_active.then_some((&k0_tail_records, &k0_tail_malformed)),
                         consumers,
                         phase_start,
                     )?;

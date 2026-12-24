@@ -136,7 +136,8 @@ versioned separately and are opaque, exact dispatch keys.
   inventory capture are counted for it, and so are the calls a process made
   between the last look at it and its start of another program. This also
   holds for a process that ended before a second complete look at it, as
-  happens on a busy machine, and when many processes end at once. They were
+  happens on a busy machine, for one whose provider had to be proven a
+  second time, and when many processes end at once. They were
   left out with a gap. Calls are still left out, with their number, when
   records were lost and it is not proven whose they are.
 - Calls that the kernel counted and that no row takes are named with their

@@ -35,9 +35,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// on a sole-continuous owner, and the pair stays Bound so the
     /// ordinary confirmed arm can stage it. The same holds when it ran another
     /// program: the key of the count holds the exec number, so growth under
-    /// the old number is the old program's. Anything else (armed
-    /// retirement, a blocked recovery, a disagreeing carrier, reuse or loss)
-    /// keeps the conservative cancel path. Sticky lifetime deferral is not consulted: in the
+    /// the old number is the old program's. Anything else (a tie that
+    /// is not settled, a disagreeing carrier, reuse or loss) keeps the
+    /// conservative cancel path. Sticky lifetime deferral is not consulted: in the
     /// scan lane the candidate is always Unknown, so every lifetime
     /// advance defers.
     pub(in crate::discovery::engine::inventory_coordinator) fn retirement_exit_clean(
@@ -47,15 +47,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     ) -> bool {
         // Note: deferred_count is sticky from life (in the scan lane the
         // candidate is always Unknown, so every advance defers) and must
-        // not veto a clean exit. Genuine sharing still blocks through
-        // `blocked`, an armed transition still cancels through `armed`,
+        // not veto a clean exit. Genuine sharing and an armed transition
+        // still cancel, because the tie is not settled then,
         // a carrier disagreement still cancels below, and the terminal
         // read still needs the ordinary confirmed-arm proof (admitted ==
         // edged == cached) to place.
         // A second complete look at the process is not needed either: a pair
         // that is Bound was tied to one caller and one provider by the first,
         // and its key names the process, its exec number and the file.
-        if recovery.blocked || Self::retirement_armed(recovery) {
+        if !self.tie_is_settled(key, recovery) {
             return false;
         }
         let ownership = self

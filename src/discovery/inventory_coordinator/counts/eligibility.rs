@@ -183,8 +183,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             let last_calls_own = self.last_calls_are_its_own(key, &recovery);
             let classification_pending = live.is_none()
                 && (!self.stop.is_stopped() || last_calls_own)
-                && !recovery.blocked
-                && !Self::retirement_armed(&recovery)
+                && self.tie_is_settled(key, &recovery)
                 && self.adapter.record(recovery.caller).is_some_and(|record| {
                     !record.retired
                         && self.adapter.live_id(record.pid) == Some(recovery.caller)

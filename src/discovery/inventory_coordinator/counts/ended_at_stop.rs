@@ -5,6 +5,32 @@
 use super::*;
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
+    /// Whether nothing about the pair's caller and provider is open. A pair
+    /// that was proven a second time keeps the marks of that proof, because
+    /// the later calls of a living process count only through it. They are
+    /// history once the proof has succeeded and its first reading is told.
+    /// The row must know every placed reading, or it would count one twice.
+    pub(in crate::discovery::engine::inventory_coordinator) fn tie_is_settled(
+        &self,
+        key: PairKey,
+        recovery: &PairRecovery,
+    ) -> bool {
+        if !recovery.blocked && !Self::retirement_armed(recovery) {
+            return true;
+        }
+        let told = recovery.watermark;
+        (recovery.recovered || !recovery.blocked && recovery.epoch.is_none())
+            && !recovery.epoch_pending
+            && !recovery.receipt_refused
+            && recovery.fence.is_none_or(|fence| fence.count <= told)
+            && recovery.withheld_through <= told
+            && matches!(
+                self.pairs.pair_targets.get(&key),
+                Some(PairTarget::Bound { caller, staged, .. })
+                    if *caller == recovery.caller && *staged == told
+            )
+    }
+
     /// The kernel counts for one process and one program of it: the key of a
     /// count holds the process's ticket and its exec number. So calls of a
     /// pair that already counts for a caller are that caller's, also when it
@@ -16,8 +42,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// stop still runs, so its last calls wait for the ownership index.
     pub(super) fn last_calls_are_its_own(&self, key: PairKey, recovery: &PairRecovery) -> bool {
         if !self.stop.is_stopped()
-            || recovery.blocked
-            || Self::retirement_armed(recovery)
+            || !self.tie_is_settled(key, recovery)
             || !matches!(
                 self.pairs.pair_targets.get(&key),
                 Some(PairTarget::Bound { .. })

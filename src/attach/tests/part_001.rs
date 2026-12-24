@@ -108,7 +108,7 @@ fn count_only_switch_writes_narrow_only_while_a_link_is_live() {
         let Some(text) = body(source) else {
             return false;
         };
-        match (text.find("already set"), text.find(".set(")) {
+        match (text.find("already set"), text.find(".set_count_only(")) {
             (Some(read), Some(write)) => read < write,
             _ => false,
         }
@@ -119,7 +119,7 @@ fn count_only_switch_writes_narrow_only_while_a_link_is_live() {
         "downgrade_in_place must read the switch before its narrowing write"
     );
     let start = source.find("    pub fn downgrade_in_place(").unwrap();
-    for marker in ["already set", ".set("] {
+    for marker in ["already set", ".set_count_only("] {
         let tail = source[start..].replacen(marker, "REMOVED", 1);
         assert!(
             !contract(&format!("{}{}", &source[..start], tail)),
@@ -259,20 +259,24 @@ fn attach_refuses_a_set_switch_unless_the_slot_is_count_only() {
         let Some(text) = body(source) else {
             return false;
         };
-        text.contains("count_only::switches::map(")
+        text.contains("count_only::switches::gate(")
             && text.contains("count-only switch is set")
-            && text.contains(".and_then(|map| Array::try_from(map).ok())")
     }
     let source = crate::test_support::split_sources::read("src/attach.rs");
     assert!(
         contract(source),
         "attach_targets must refuse a set switch for a semantic slot"
     );
+    // The skip arm lives with the map's owner.
+    let owner = crate::test_support::split_sources::read("src/bpf_maps/count_only.rs");
+    assert!(
+        owner.contains(".and_then(|map| Array::try_from(map).ok())"),
+        "an absent or misshapen switch map must stay open"
+    );
     let start = source.find("    pub(crate) fn attach_targets(").unwrap();
     for marker in [
         "count_only::switches::",
         "count-only switch is set",
-        ".and_then(|map| Array::try_from(map).ok())",
     ] {
         let tail = source[start..].replacen(marker, "REMOVED", 1);
         assert!(

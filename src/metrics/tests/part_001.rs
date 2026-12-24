@@ -217,11 +217,15 @@ fn kernel_control_read_ignores_evidence_cells() {
         .split_once("pub fn kernel_control(session: &Session) -> Result<KernelControl> {")
         .expect("the independent control read")
         .1;
-    for cell in ["OWNER_CTL", "COOKIE_CTL", "ROOT_CTL"] {
-        assert!(body.contains(cell), "the control read maps {cell}");
+    for (cell, read) in [
+        ("OWNER_CTL", "identity_controls::thread_owner::report_cell("),
+        ("COOKIE_CTL", "identity_controls::cookie::report_cell("),
+        ("ROOT_CTL", "root_cell(session)"),
+    ] {
+        assert!(body.contains(read), "the control read maps {cell}");
     }
     assert!(
-        !body.contains("EVIDENCE"),
+        !body.contains("EVIDENCE") && !body.contains("evidence"),
         "the control read must not touch evidence cells"
     );
 }

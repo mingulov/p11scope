@@ -75,7 +75,7 @@ fn check_evidence_callers(profile: &str, trace: &str) -> Result<(), String> {
         }
         for call in calls {
             let args = call
-                .split_once("capture_tracking_degraded,")
+                .split_once(".snapshot(crate::events::TERMINAL_DRAIN_BOUND")
                 .ok_or("bounded evidence arguments")?
                 .0;
             for (marker, role) in [
@@ -865,7 +865,7 @@ fn evidence_callers_check_rejects_unprojected_call() {
     write_fixture_file(
         &dir,
         "src/fx.rs",
-        "fn capture_profile() {\n    evidence_for(a, capture_tracking_degraded, b);\n    evidence_for(c, capture_tracking_degraded, d);\n}\n\nfn capture_trace() {\n    evidence_for(e, capture_tracking_degraded, f);\n}\n",
+        "fn capture_profile() {\n    evidence_for(a, s.snapshot(crate::events::TERMINAL_DRAIN_BOUND), b);\n    evidence_for(c, s.snapshot(crate::events::TERMINAL_DRAIN_BOUND), d);\n}\n\nfn capture_trace() {\n    evidence_for(e, s.snapshot(crate::events::TERMINAL_DRAIN_BOUND), f);\n}\n",
     );
     let profile = split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn capture_profile");
     let trace = split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn capture_trace");

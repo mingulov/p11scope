@@ -352,7 +352,12 @@ fn compiled_birth_and_interface_name_contracts() {
 #[test]
 fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
     let attach = split_sources::read_ordered("src/attach.rs");
-    let scope = split_sources::read("src/scope.rs").to_owned();
+    // The scope owner: the publisher and the module that holds its maps.
+    let scope = [
+        split_sources::read("src/scope.rs"),
+        split_sources::read("src/bpf_maps/scope_filter.rs"),
+    ]
+    .concat();
     let events = split_sources::read("src/events.rs").to_owned();
     let hooks = read("src/discovery/hooks.rs");
     let engine = split_sources::read("src/discovery/engine.rs").to_owned();

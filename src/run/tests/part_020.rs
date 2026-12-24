@@ -429,6 +429,8 @@ fn quiesce_blocks_report_unproven_quiescence() {
 /// by `an_injected_post_q_write_keeps_the_terminal_document_partial`.
 #[test]
 fn terminal_paths_seal_the_verdict_from_the_stop_gate_outcome() {
+    assert_eq!(crate::bpf_maps::rings::discovery::LABEL, "DISCOVERY");
+    assert_eq!(crate::bpf_maps::rings::events::LABEL, "EVENTS");
     let profile = crate::test_support::capture_text::body("fn capture_profile");
     let trace = crate::test_support::capture_text::body("fn capture_trace");
     for (function, body) in [("capture_profile", profile), ("capture_trace", trace)] {
@@ -449,8 +451,8 @@ fn terminal_paths_seal_the_verdict_from_the_stop_gate_outcome() {
             .unwrap_or_else(|| panic!("{function} hands the outcome to the terminal consumers"));
         assert!(derived < handed, "{function}");
         for (field, ring) in [
-            ("post_q_discovery", "\"DISCOVERY\""),
-            ("post_q_events", "\"EVENTS\""),
+            ("post_q_discovery", "rings::discovery::LABEL"),
+            ("post_q_events", "rings::events::LABEL"),
         ] {
             let call = format!("&mut consumers.stop_quiescence.{field},");
             let at = body

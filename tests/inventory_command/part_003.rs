@@ -771,7 +771,10 @@ fn event_log_dash_stderr_move_cancelled_under_slow_reader() {
         },
         4096
     );
+    let (arrived, marker_arrived) = std::sync::mpsc::channel();
+    let awaited = marker.clone().into_bytes();
     let drainer = std::thread::spawn(move || {
+        let mut unseen = Some(arrived);
         let mut read = stderr_read;
         let mut collected = Vec::new();
         let mut chunk = [0u8; 2048];
@@ -780,6 +783,10 @@ fn event_log_dash_stderr_move_cancelled_under_slow_reader() {
                 Ok(0) => break,
                 Ok(n) => {
                     collected.extend_from_slice(&chunk[..n]);
+                    if unseen.is_some() && collected.windows(awaited.len()).any(|w| w == awaited) {
+                        // The test waits for this; it is gone only if it failed.
+                        let _ = unseen.take().expect("checked above").send(());
+                    }
                     std::thread::sleep(Duration::from_millis(100));
                 }
                 Err(_) => break,
@@ -824,11 +831,11 @@ fn event_log_dash_stderr_move_cancelled_under_slow_reader() {
         std::thread::sleep(Duration::from_millis(25));
     }
     assert!(ended, "ended reached the healthy event file");
-    // Mid-move: the paced move runs ~3 s, so a signal 0.5 s after `ended`
-    // always lands inside it (a slow harness only delays the signal
-    // further into the move, never past it, since the drainer paces the
-    // move too).
-    std::thread::sleep(Duration::from_millis(500));
+    // Mid-move: signal once the summary's first line has reached the reader.
+    // The drainer paces the rest, so the move is still running then.
+    marker_arrived
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the move started delivering");
     // SAFETY: the child was alive above; a signal to a live observer only
     // stops output, it never kills the process (the second-signal exit arms
     // after output attempts finish).

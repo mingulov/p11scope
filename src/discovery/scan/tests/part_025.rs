@@ -649,6 +649,7 @@ fn advancing_a_cursor_keeps_its_creation_order() {
                 word: 0,
             },
             None,
+            false,
             &None,
             &no_tables,
             &no_ifaces,

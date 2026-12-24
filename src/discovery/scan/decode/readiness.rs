@@ -42,6 +42,24 @@ pub(crate) fn names_unknown_tables(reason: &str) -> bool {
         || reason == refused_tables_reason()
 }
 
+/// The row for a file that gave no table: refused for its relocations, not
+/// finished by the loader, or read to the end without one.
+pub(in crate::discovery::scan) fn no_table_row(
+    path: &str,
+    hinted: bool,
+    refused: bool,
+    unfinished: bool,
+) -> Skipped {
+    let reason = if refused {
+        refused_tables_reason()
+    } else if unfinished {
+        unfinished_tables_reason()
+    } else {
+        no_table_found_reason(path, hinted)
+    };
+    scan_skip(path, reason)
+}
+
 /// The words of one file's data that the loader fills in, for one scan.
 #[derive(Debug, Default)]
 pub(in crate::discovery::scan) struct LoaderWork {
@@ -98,9 +116,9 @@ impl LoaderWork {
         work
     }
 
-    /// The row for a file whose relocations are more than a scan reads.
-    pub(in crate::discovery::scan) fn refusal(&self, path: &str) -> Option<Skipped> {
-        (self.too_much).then(|| scan_skip(path, refused_tables_reason()))
+    /// Whether the file has more relocations than a scan reads.
+    pub(in crate::discovery::scan) fn refused_for_good(&self) -> bool {
+        self.too_much
     }
 
     /// Drops each of `tables`, decoded from `snapshot`, that holds a word only

@@ -1112,10 +1112,8 @@ pub(super) fn scan_view_examined_mode(
                 // Proven empty on an earlier pass (validated unchanged
                 // since): the absence row stands, like a fresh complete
                 // scan's.
-                skipped.push(Skipped {
-                    subject: module.path.clone(),
-                    reason: no_table_found_reason(&module.path, hinted),
-                });
+                let refused = cursor.relocations_refused;
+                skipped.push(no_table_row(&module.path, hinted, refused, false));
             }
             // Fully decoded (validated), regardless of pass stops: the
             // re-emit is complete even when the pass stopped elsewhere.
@@ -1280,6 +1278,7 @@ pub(super) fn scan_view_examined_mode(
         let mut swept_tables = 0u64;
         let mut unfinished = false;
         let loader_work = LoaderWork::complete(&file, &group, layout, &mut snapshots, budget);
+        let refused = loader_work.refused_for_good();
         for shot in &snapshots {
             // Fully table-swept on earlier passes (read for the
             // interface sweep): skip without charges.
@@ -1459,6 +1458,7 @@ pub(super) fn scan_view_examined_mode(
                 tables: staged_tables,
                 ifaces: frontier_ifaces,
                 tables_reprove_below,
+                relocations_refused: refused,
                 anchors: resume_anchors.clone(),
                 decoded_tables: module.tables.clone(),
                 decoded_ifaces: module.interfaces.clone(),
@@ -1469,8 +1469,8 @@ pub(super) fn scan_view_examined_mode(
                 complete: false,
                 unlinked: stopped_unlinked,
             });
-            if let Some(refusal) = loader_work.refusal(&module.path) {
-                skipped.push(refusal);
+            if refused {
+                skipped.push(no_table_row(&module.path, hinted, refused, unfinished));
             } else if module_refused_undecoded(
                 &module,
                 refusals_before_module,
@@ -1639,6 +1639,9 @@ pub(super) fn scan_view_examined_mode(
         // later rescan (or the render backstop) names it instead.
         let snapshot_bytes: usize = snapshots.iter().map(|shot| shot.bytes.len()).sum();
         if module.tables.is_empty() {
+            if unfinished || refused {
+                module.interfaces.clear();
+            }
             if module_refused_undecoded(&module, refusals_before_module, budget.refusal_counts()) {
                 skipped.push(Skipped {
                     subject: module.path.clone(),
@@ -1654,15 +1657,7 @@ pub(super) fn scan_view_examined_mode(
                 // A getter manifest's program object with no file-backed
                 // table is no loss: its getter hooks publish a runtime
                 // table, and an unreturned getter names its own cause.
-                skipped.push(Skipped {
-                    subject: module.path.clone(),
-                    reason: if unfinished {
-                        module.interfaces.clear();
-                        unfinished_tables_reason()
-                    } else {
-                        no_table_found_reason(&module.path, hinted)
-                    },
-                });
+                skipped.push(no_table_row(&module.path, hinted, refused, unfinished));
             }
         } else if unfinished {
             skipped.push(scan_skip(&module.path, unfinished_tables_reason()));
@@ -1714,6 +1709,7 @@ pub(super) fn scan_view_examined_mode(
             tables: staged_tables,
             ifaces: frontier_ifaces,
             tables_reprove_below,
+            relocations_refused: refused,
             anchors: resume_anchors.clone(),
             decoded_tables: module.tables.clone(),
             decoded_ifaces: module.interfaces.clone(),

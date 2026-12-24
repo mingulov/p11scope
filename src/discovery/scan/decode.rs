@@ -11,7 +11,7 @@ mod table_identity;
 mod tables;
 pub(crate) use self::candidate::*;
 pub(in crate::discovery::scan) use self::interfaces::*;
-pub(in crate::discovery::scan) use self::readiness::LoaderWork;
+pub(in crate::discovery::scan) use self::readiness::{LoaderWork, no_table_row};
 pub(crate) use self::readiness::{
     names_unknown_tables, refused_tables_reason, unfinished_tables_reason, unread_tables_reason,
 };

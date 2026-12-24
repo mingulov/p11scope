@@ -183,12 +183,31 @@ fn a_file_with_too_many_relocations_is_refused_once_and_for_all() {
         hints: std::slice::from_ref(&files.provider),
         hooks: &hooks,
     };
-    let outcome = scan_process_view(&request, &view, &mut CaptureWorkBudget::default()).unwrap();
-    assert!(outcome.modules()[0].tables.is_empty());
-    let rows: Vec<_> = (outcome.skipped().iter())
-        .filter(|skip| names_unknown_tables(&skip.reason))
-        .collect();
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(rows[0].reason, refused_tables_reason());
-    assert!(!rows[0].reason.contains(NO_TABLE_FOUND_MARKER));
+    let rows = |budget: &mut CaptureWorkBudget| {
+        let outcome = scan_process_view(&request, &view, budget).unwrap();
+        assert!(outcome.modules()[0].tables.is_empty());
+        assert!(outcome.modules()[0].interfaces.is_empty());
+        (outcome.skipped().iter())
+            .filter(|skip| names_unknown_tables(&skip.reason))
+            .map(|skip| skip.reason.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        rows(&mut CaptureWorkBudget::default()),
+        [refused_tables_reason()]
+    );
+    // A capture that looks again proves the file on its second pass and only
+    // repeats the verdict from then on.
+    let mut facts = RetainedFileFacts::default();
+    let passes = [0; 4].map(|_| {
+        let kept = std::mem::take(&mut facts);
+        let mut budget = CaptureWorkBudget::default().with_retained_file_facts(kept);
+        let rows = rows(&mut budget);
+        facts = budget.take_retained_file_facts();
+        (rows, facts.cursor_counts().unfinished)
+    });
+    assert_eq!(passes[0], (vec![], 1));
+    for pass in &passes[1..] {
+        assert_eq!(*pass, (vec![refused_tables_reason()], 0));
+    }
 }

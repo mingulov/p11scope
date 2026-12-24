@@ -351,6 +351,7 @@ impl RetainedFileFacts {
                 word: 0,
             },
             tables_reprove_below: None,
+            relocations_refused: false,
             anchors: None,
             cached_tables: Vec::new(),
             cached_interfaces: Vec::new(),

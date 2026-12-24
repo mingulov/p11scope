@@ -161,6 +161,9 @@ pub(crate) struct DecodeCursor {
     /// `None` once proven (or when tables decoded). Never moves the
     /// staged frontier backward: the re-prove pass stages progress.
     pub(crate) tables_reprove_below: Option<SweepFrontier>,
+    /// The file has more relocations than one scan reads: an empty decode is
+    /// that refusal, not a proven absence.
+    pub(crate) relocations_refused: bool,
     /// Export anchor map (`address -> ordinals`) from the last prologue
     /// that ran for the frontier snapshot; `None` re-runs it.
     pub(crate) anchors: Option<BTreeMap<u64, Vec<usize>>>,

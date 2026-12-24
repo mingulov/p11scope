@@ -415,3 +415,25 @@ fn completion_minter_preserves_first_failure_bounded_and_take_once() {
         "the preserved failure stays bounded"
     );
 }
+
+#[test]
+fn completion_minter_names_a_session_of_another_domain() {
+    // The held Session is dropped rather than retire the wrong namespace,
+    // which then never gets its proof: that must not pass without a cause.
+    use crate::inventory_promotion::lifecycle::NativeCompletionSource as _;
+    let mut minter = super::NativeCompletionMinter::new();
+    let mint = || crate::attach::capture::NativeDomainId::try_mint().expect("mint domain");
+    let (filed, other) = (mint(), mint());
+    assert!(minter.check_pairing(filed, Some(filed)));
+    assert!(
+        minter.take_first_failure().is_none(),
+        "a match says nothing"
+    );
+    for own in [Some(other), None] {
+        assert!(!minter.check_pairing(filed, own));
+        assert_eq!(
+            minter.take_first_failure().as_deref(),
+            Some("the wound-down session belongs to another domain")
+        );
+    }
+}

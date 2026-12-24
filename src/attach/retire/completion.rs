@@ -224,6 +224,22 @@ impl NativeCompletionMinter {
         }
         self.first_failure = Some(failure);
     }
+
+    /// Whether the Session held for `filed` is that domain's by its own
+    /// account. One that is not is dropped, so the wrong namespace never
+    /// retires, and the cause is kept: the namespace now stays unproven.
+    pub(in crate::attach) fn check_pairing(
+        &mut self,
+        filed: capture::NativeDomainId,
+        own: Option<capture::NativeDomainId>,
+    ) -> bool {
+        if own == Some(filed) {
+            return true;
+        }
+        self.pending.remove(&filed);
+        self.record_first_failure("the wound-down session belongs to another domain".to_string());
+        false
+    }
 }
 
 impl crate::inventory_promotion::lifecycle::NativeCompletionSource for NativeCompletionMinter {
@@ -231,14 +247,11 @@ impl crate::inventory_promotion::lifecycle::NativeCompletionSource for NativeCom
         &mut self,
         domain: capture::NativeDomainId,
     ) -> Option<crate::inventory_promotion::lifecycle::SessionNativeCompletion> {
-        let session = self.pending.get_mut(&domain)?;
-        if session.native_domain() != Some(domain) {
-            // The driver mislabeled this pairing: drop the Session
-            // closed rather than retire the wrong namespace. The
-            // namespace holds, honestly unproven.
-            self.pending.remove(&domain);
+        let own = self.pending.get(&domain)?.native_domain();
+        if !self.check_pairing(domain, own) {
             return None;
         }
+        let session = self.pending.get_mut(&domain)?;
         if let Err(error) = session.mint_native_completion() {
             self.record_first_failure(format!("{error:#}"));
             return None;

@@ -5,7 +5,7 @@ fn native_service_schedules_baseline_for_viewed_pair() {
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     assert!(driver.enable_run_promotion(CaptureId::new(7)));
-    offer_and_tick(driver.display.as_mut().expect("display"), frame);
+    offer_and_tick(driver.display_mut().expect("display"), frame);
     let (inner, _) = crate::inventory_capture::tests::cgroup_runtime_lane();
     let (mut stub, calls, seen) = baseline_stub(inner, false);
     driver.on_native_service(Some(&mut stub));
@@ -13,8 +13,7 @@ fn native_service_schedules_baseline_for_viewed_pair() {
     assert_eq!(*seen.borrow(), vec![(CaptureId::new(7), caller)]);
     assert!(
         driver
-            .display
-            .as_ref()
+            .display()
             .expect("display")
             .baseline_demand()
             .is_none(),
@@ -24,11 +23,10 @@ fn native_service_schedules_baseline_for_viewed_pair() {
     // commits the staged batch with the draw's revision.
     driver.on_native_service(Some(&mut stub));
     assert_eq!(calls.get(), 1);
-    driver.display.as_mut().expect("display").repaint_for_test();
+    driver.display_mut().expect("display").repaint_for_test();
     assert!(
         driver
-            .display
-            .as_ref()
+            .display()
             .expect("display")
             .baseline_demand()
             .is_none(),
@@ -43,8 +41,8 @@ fn baseline_schedule_skips_while_disabled() {
     let (mut coordinator, frame, _) = demanded_frame();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.display.as_mut().expect("display").offer(frame);
-    driver.display.as_mut().expect("display").tick();
+    driver.display_mut().expect("display").offer(frame);
+    driver.display_mut().expect("display").tick();
     let (inner, _) = crate::inventory_capture::tests::cgroup_runtime_lane();
     let (mut stub, calls, _) = baseline_stub(inner, false);
     driver.on_native_service(Some(&mut stub));
@@ -57,12 +55,11 @@ fn baseline_schedule_skips_without_capture() {
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     assert!(driver.enable_run_promotion(CaptureId::new(7)));
-    offer_and_tick(driver.display.as_mut().expect("display"), frame);
+    offer_and_tick(driver.display_mut().expect("display"), frame);
     driver.on_native_service(None);
     assert!(
         driver
-            .display
-            .as_ref()
+            .display()
             .expect("display")
             .baseline_demand()
             .is_some(),
@@ -75,9 +72,9 @@ fn baseline_schedule_skips_cgroup_scope() {
     let (mut coordinator, frame, _) = demanded_frame();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scope = InventoryRunScope::Cgroup;
+    *driver.scope_mut() = InventoryRunScope::Cgroup;
     assert!(driver.enable_run_promotion(CaptureId::new(7)));
-    offer_and_tick(driver.display.as_mut().expect("display"), frame);
+    offer_and_tick(driver.display_mut().expect("display"), frame);
     let (inner, _) = crate::inventory_capture::tests::cgroup_runtime_lane();
     let (mut stub, calls, _) = baseline_stub(inner, false);
     driver.on_native_service(Some(&mut stub));
@@ -89,7 +86,7 @@ fn baseline_schedule_skips_headless() {
     let (mut coordinator, _, _) = demanded_frame();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.display = None;
+    driver.set_display(None);
     let (inner, _) = crate::inventory_capture::tests::cgroup_runtime_lane();
     let (mut stub, calls, _) = baseline_stub(inner, false);
     driver.on_native_service(Some(&mut stub));
@@ -104,15 +101,14 @@ fn baseline_schedule_skips_unknown_custody() {
     let headless = headless_display();
     let mut driver = driver_with_display(&mut fresh, headless.display);
     assert!(driver.enable_run_promotion(CaptureId::new(7)));
-    offer_and_tick(driver.display.as_mut().expect("display"), frame);
+    offer_and_tick(driver.display_mut().expect("display"), frame);
     let (inner, _) = crate::inventory_capture::tests::cgroup_runtime_lane();
     let (mut stub, calls, _) = baseline_stub(inner, false);
     driver.on_native_service(Some(&mut stub));
     assert_eq!(calls.get(), 0, "missing custody acquires nothing");
     assert!(
         driver
-            .display
-            .as_ref()
+            .display()
             .expect("display")
             .baseline_demand()
             .is_some(),
@@ -133,15 +129,14 @@ fn baseline_schedule_failure_retries_on_new_frame_only() {
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     assert!(driver.enable_run_promotion(CaptureId::new(7)));
-    offer_and_tick(driver.display.as_mut().expect("display"), frame);
+    offer_and_tick(driver.display_mut().expect("display"), frame);
     let (inner, _) = crate::inventory_capture::tests::cgroup_runtime_lane();
     let (mut stub, calls, _) = baseline_stub(inner, true);
     driver.on_native_service(Some(&mut stub));
     assert_eq!(calls.get(), 1, "the first attempt runs");
     assert!(
         driver
-            .display
-            .as_ref()
+            .display()
             .expect("display")
             .baseline_demand()
             .is_none(),
@@ -149,7 +144,7 @@ fn baseline_schedule_failure_retries_on_new_frame_only() {
     );
     driver.on_native_service(Some(&mut stub));
     assert_eq!(calls.get(), 1, "no retry for the same frame");
-    offer_and_tick(driver.display.as_mut().expect("display"), second);
+    offer_and_tick(driver.display_mut().expect("display"), second);
     driver.on_native_service(Some(&mut stub));
     assert_eq!(calls.get(), 2, "a new frame retries");
 }
@@ -162,10 +157,10 @@ fn take_refuses_unloaded_provider_and_records_gap() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    queue_request(driver.display.as_mut().expect("display"));
+    queue_request(driver.display_mut().expect("display"));
     driver.on_tick();
     assert_eq!(
-        driver.display.as_ref().expect("display").promotion_state(),
+        driver.display().expect("display").promotion_state(),
         PromotionState::Refused(PromotionRefusal::ProviderUnloaded),
         "takes refuse honestly behind the resolver seam"
     );
@@ -177,8 +172,8 @@ fn take_refuses_unloaded_provider_and_records_gap() {
         "terminal refusal records a gap: {:?}",
         gaps(&mut driver)
     );
-    assert!(driver.selected.is_idle());
-    assert!(!driver.selected.has_pending_install());
+    assert!(driver.selected().is_idle());
+    assert!(!driver.selected().has_pending_install());
 }
 
 #[test]
@@ -200,10 +195,10 @@ fn take_refuses_without_manifest_permission_and_records_gap() {
     );
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    queue_request(driver.display.as_mut().expect("display"));
+    queue_request(driver.display_mut().expect("display"));
     driver.on_tick();
     assert_eq!(
-        driver.display.as_ref().expect("display").promotion_state(),
+        driver.display().expect("display").promotion_state(),
         PromotionState::Refused(PromotionRefusal::ManifestUnavailable),
         "an uncovered pair refuses on the permission axis"
     );
@@ -215,8 +210,8 @@ fn take_refuses_without_manifest_permission_and_records_gap() {
         "terminal refusal records a gap: {:?}",
         gaps(&mut driver)
     );
-    assert!(driver.selected.is_idle());
-    assert!(!driver.selected.has_pending_install());
+    assert!(driver.selected().is_idle());
+    assert!(!driver.selected().has_pending_install());
 }
 
 #[test]
@@ -227,16 +222,16 @@ fn take_refuses_when_parent_scope_is_cgroup() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scope = InventoryRunScope::Cgroup;
-    queue_request(driver.display.as_mut().expect("display"));
+    *driver.scope_mut() = InventoryRunScope::Cgroup;
+    queue_request(driver.display_mut().expect("display"));
     driver.on_tick();
     assert_eq!(
-        driver.display.as_ref().expect("display").promotion_state(),
+        driver.display().expect("display").promotion_state(),
         PromotionState::Refused(PromotionRefusal::ScopeUnsupported),
         "an unqualified parent scope refuses"
     );
-    assert!(driver.selected.is_idle());
-    assert!(!driver.selected.has_pending_install());
+    assert!(driver.selected().is_idle());
+    assert!(!driver.selected().has_pending_install());
 }
 
 #[test]
@@ -246,16 +241,16 @@ fn take_refuses_when_run_deadline_passed() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.deadline = Some(Instant::now() - Duration::from_secs(1));
-    queue_request(driver.display.as_mut().expect("display"));
+    *driver.deadline_mut() = Some(Instant::now() - Duration::from_secs(1));
+    queue_request(driver.display_mut().expect("display"));
     driver.on_tick();
     assert_eq!(
-        driver.display.as_ref().expect("display").promotion_state(),
+        driver.display().expect("display").promotion_state(),
         PromotionState::Refused(PromotionRefusal::ScopeEnded),
         "an expired run refuses new preparation"
     );
-    assert!(driver.selected.is_idle());
-    assert!(!driver.selected.has_pending_install());
+    assert!(driver.selected().is_idle());
+    assert!(!driver.selected().has_pending_install());
 }
 
 #[test]
@@ -264,25 +259,24 @@ fn service_status_applies_to_display_and_gaps() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    queue_request(driver.display.as_mut().expect("display"));
+    queue_request(driver.display_mut().expect("display"));
     let request = driver
-        .display
-        .as_mut()
+        .display_mut()
         .expect("display")
         .take_promotion_request()
         .expect("mailbox holds it");
     let capacity = driver
-        .coordinator
+        .coordinator()
         .reserve_promotion_install()
         .expect("capacity reserves");
-    driver.selected
+    driver.selected_mut()
         .start(request, capacity, Box::new(StubActivationSource), || {
             PreparationOutcome::Failed(SelectedPreparationFailure::scripted_settled())
         })
         .expect("service starts");
     tick_until_idle(&mut driver);
     assert_eq!(
-        driver.display.as_ref().expect("display").promotion_state(),
+        driver.display().expect("display").promotion_state(),
         PromotionState::Refused(PromotionRefusal::PreparationFailed)
     );
     assert!(
@@ -300,19 +294,18 @@ fn stopping_cancels_service_work_and_confirms_cancelled() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    queue_request(driver.display.as_mut().expect("display"));
+    queue_request(driver.display_mut().expect("display"));
     let request = driver
-        .display
-        .as_mut()
+        .display_mut()
         .expect("display")
         .take_promotion_request()
         .expect("mailbox holds it");
     let capacity = driver
-        .coordinator
+        .coordinator()
         .reserve_promotion_install()
         .expect("capacity reserves");
     let (release, gate) = std::sync::mpsc::channel::<()>();
-    driver.selected
+    driver.selected_mut()
         .start(
             request,
             capacity,
@@ -324,18 +317,17 @@ fn stopping_cancels_service_work_and_confirms_cancelled() {
         )
         .expect("service starts");
     driver
-        .display
-        .as_mut()
+        .display_mut()
         .expect("display")
         .cancel_promotion_for_test();
     assert_eq!(
-        driver.display.as_ref().expect("display").promotion_state(),
+        driver.display().expect("display").promotion_state(),
         PromotionState::Stopping
     );
     release.send(()).expect("test releases the worker");
     tick_until_idle(&mut driver);
     assert_eq!(
-        driver.display.as_ref().expect("display").promotion_state(),
+        driver.display().expect("display").promotion_state(),
         PromotionState::Ended(PromotionEnd::Cancelled)
     );
     assert!(
@@ -358,10 +350,10 @@ fn eager_retire_polls_completion_source() {
     let domain = NativeDomainId::try_mint().expect("domain mints");
     // A live namespace, quiesced through the real drain path.
     driver
-        .coordinator
+        .coordinator_mut()
         .stage_semantic_batch(SemanticBatch::scripted(domain, Vec::new(), 1));
-    driver.coordinator.finalize_semantic_batches(None);
-    driver.selected.retire(RetiringDomain::wound_down(domain));
+    driver.coordinator_mut().finalize_semantic_batches(None);
+    driver.selected_mut().retire(RetiringDomain::wound_down(domain));
     // Without a minter the namespace holds, never forced.
     driver.on_tick();
     assert_eq!(driver.retiring_domain(), Some(domain));
@@ -372,7 +364,7 @@ fn eager_retire_polls_completion_source() {
     assert_eq!(driver.retiring_domain(), None, "proven completion retires");
     // The domain stays refused: staging it again is audited.
     driver
-        .coordinator
+        .coordinator_mut()
         .stage_semantic_batch(SemanticBatch::scripted(domain, Vec::new(), 2));
     assert!(
         gaps(&mut driver)
@@ -395,9 +387,9 @@ fn refused_retire_preserves_completion_across_attempts() {
     // delivers its proof once, so the retry must reuse the
     // retained completion, never a second delivery.
     driver
-        .coordinator
+        .coordinator_mut()
         .stage_semantic_batch(SemanticBatch::scripted(domain, Vec::new(), 1));
-    driver.selected.retire(RetiringDomain::wound_down(domain));
+    driver.selected_mut().retire(RetiringDomain::wound_down(domain));
     driver.set_completion_source(Box::new(StubCompletionSource(Some(
         SessionNativeCompletion::scripted(domain),
     ))));
@@ -409,7 +401,7 @@ fn refused_retire_preserves_completion_across_attempts() {
     );
     // Drain the pending work through the audited path; the empty
     // batch leaves no drop shadow, so the namespace quiesces.
-    driver.coordinator.finalize_semantic_batches(None);
+    driver.coordinator_mut().finalize_semantic_batches(None);
     driver.on_tick();
     assert_eq!(
         driver.retiring_domain(),
@@ -429,10 +421,10 @@ fn failed_completion_mint_reports_once_and_holds_retirement() {
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     let domain = NativeDomainId::try_mint().expect("domain mints");
     driver
-        .coordinator
+        .coordinator_mut()
         .stage_semantic_batch(SemanticBatch::scripted(domain, Vec::new(), 1));
-    driver.coordinator.finalize_semantic_batches(None);
-    driver.selected.retire(RetiringDomain::wound_down(domain));
+    driver.coordinator_mut().finalize_semantic_batches(None);
+    driver.selected_mut().retire(RetiringDomain::wound_down(domain));
     driver.set_completion_source(Box::new(FailingCompletionSource {
         failure: Some("detach never joined".to_owned()),
     }));
@@ -483,14 +475,14 @@ fn failed_completion_mint_of_a_joint_wind_down_reports_once() {
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     driver
-        .seat
+        .seat_mut()
         .install(joint_lane(WindDownIo::completing(), true));
     let domain = install_promotion_for_wind_down(&mut driver);
     driver.set_completion_source(Box::new(FailingCompletionSource {
         failure: Some("detach never joined".to_owned()),
     }));
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
-    driver.selected.winding_mut()
+    driver.selected_mut().winding_mut()
         .expect("winding").seat_mut().lane_mut()
         .expect("lane")
         .set_test_joint_frame(false);
@@ -520,7 +512,7 @@ fn failed_finish_publication_keeps_lane_until_published() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.seat.install(wind_down_lane(WindDownIo::completing()));
+    driver.seat_mut().install(wind_down_lane(WindDownIo::completing()));
     let domain = install_promotion_for_wind_down(&mut driver);
     FAIL_TERMINAL_PUBLICATION.with(|fail| fail.set(true));
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
@@ -529,15 +521,15 @@ fn failed_finish_publication_keeps_lane_until_published() {
         "the refusal hit the real terminal commit boundary"
     );
     assert!(
-        driver.seat.is_taken(),
+        driver.seat().is_taken(),
         "the validating lane stays until terminal publication completes"
     );
     assert!(
-        driver.selected.installed_promotion().is_some(),
+        driver.selected().installed_promotion().is_some(),
         "no end is confirmed before publication"
     );
     assert!(
-        driver.seat.staged(),
+        driver.seat().staged(),
         "the unpublished Finish stays staged"
     );
     assert_eq!(
@@ -549,16 +541,16 @@ fn failed_finish_publication_keeps_lane_until_published() {
     // completes: lane released, domain retiring, end confirmed,
     // and no evidence orphaned without its validator.
     driver
-        .seat
+        .seat_mut()
         .lane_mut()
         .expect("lane")
         .age_staged_for_test(Instant::now() - Duration::from_secs(5));
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
-    assert!(driver.seat.is_empty(), "publication releases the lane");
-    assert!(driver.selected.installed_promotion().is_none());
+    assert!(driver.seat().is_empty(), "publication releases the lane");
+    assert!(driver.selected().installed_promotion().is_none());
     assert_eq!(driver.retiring_domain(), Some(domain));
     assert_eq!(
-        driver.display.as_ref().expect("display").promotion_state(),
+        driver.display().expect("display").promotion_state(),
         PromotionState::Ended(PromotionEnd::Cancelled)
     );
     assert!(
@@ -582,16 +574,16 @@ fn failed_nonempty_finish_with_uncertainty_still_winds_down() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.seat.install(wind_down_lane(WindDownIo::nonempty_completing()));
+    driver.seat_mut().install(wind_down_lane(WindDownIo::nonempty_completing()));
     let domain = install_promotion_for_wind_down(&mut driver);
     FAIL_TERMINAL_PUBLICATION.with(|fail| fail.set(true));
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
     assert!(
-        driver.seat.is_taken() && driver.seat.staged(),
+        driver.seat().is_taken() && driver.seat().staged(),
         "the failed Finish stays staged behind its lane"
     );
     assert!(
-        driver.seat.lane().expect("lane").is_finished(),
+        driver.seat().lane().expect("lane").is_finished(),
         "H0 finished before the retry"
     );
     // Physical uncertainty arrives before the retry: a bound,
@@ -611,29 +603,29 @@ fn failed_nonempty_finish_with_uncertainty_still_winds_down() {
         "/lib/x.so",
     );
     driver
-        .coordinator
+        .coordinator_mut()
         .semantic_bindings_mut()
         .insert_for_test(SemanticCallerBinding::scripted(
             caller, module, domain, image, pin,
         ))
         .expect("uncertain caller binds");
-    driver.coordinator.reference_prove_image(domain, image);
-    driver.coordinator.reference_mark_tail(caller);
-    driver.seat.lane_mut().expect("lane").fail_cut_once();
+    driver.coordinator_mut().reference_prove_image(domain, image);
+    driver.coordinator_mut().reference_mark_tail(caller);
+    driver.seat_mut().lane_mut().expect("lane").fail_cut_once();
     driver
-        .seat
+        .seat_mut()
         .lane_mut()
         .expect("lane")
         .age_staged_for_test(Instant::now() - Duration::from_secs(5));
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
     assert!(
-        driver.seat.is_empty(),
+        driver.seat().is_empty(),
         "terminal loss disposes: the lane releases despite the refused cut"
     );
-    assert!(driver.selected.installed_promotion().is_none());
+    assert!(driver.selected().installed_promotion().is_none());
     assert_eq!(driver.retiring_domain(), Some(domain));
     assert_eq!(
-        driver.display.as_ref().expect("display").promotion_state(),
+        driver.display().expect("display").promotion_state(),
         PromotionState::Ended(PromotionEnd::Cancelled)
     );
     let subjects: Vec<String> = gaps(&mut driver)
@@ -664,7 +656,7 @@ fn failed_nonempty_finish_with_uncertainty_still_winds_down() {
         "the refused shadow retires instead of stranding"
     );
     driver
-        .coordinator
+        .coordinator_mut()
         .stage_semantic_batch(crate::inventory_semantics::SemanticBatch::scripted(
             domain,
             Vec::new(),
@@ -698,7 +690,7 @@ fn refused_finish_terminates_open_operations_before_shadow_disposal() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.seat.install(wind_down_lane(WindDownIo::nonempty_completing()));
+    driver.seat_mut().install(wind_down_lane(WindDownIo::nonempty_completing()));
     let domain = install_promotion_for_wind_down(&mut driver);
     // Admit one instance with an open operation before the
     // terminal sequence: mapping, binding, registration, then a
@@ -710,7 +702,7 @@ fn refused_finish_terminates_open_operations_before_shadow_disposal() {
     };
     let pid = std::process::id();
     let module = ModuleKey::physical(8, 1, 100, Some("sha-100".into()), "/lib/x.so");
-    driver.coordinator.registry_mut().note_mapping(
+    driver.coordinator_mut().registry_mut().note_mapping(
         caller,
         pid,
         ModuleInfo {
@@ -726,10 +718,10 @@ fn refused_finish_terminates_open_operations_before_shadow_disposal() {
         },
         60,
     );
-    driver.coordinator.registry_mut().publish();
+    driver.coordinator_mut().registry_mut().publish();
     let pin = std::sync::Arc::new(PidPin::test_proc_only(pid));
     driver
-        .coordinator
+        .coordinator_mut()
         .semantic_bindings_mut()
         .insert_for_test(SemanticCallerBinding::scripted(
             caller,
@@ -741,10 +733,10 @@ fn refused_finish_terminates_open_operations_before_shadow_disposal() {
         .expect("open-operation caller binds");
     let key = instance_key(domain, image, InstanceId::from_raw(1), module);
     driver
-        .coordinator
+        .coordinator_mut()
         .registry_mut()
         .note_instance(instance_registration(key.clone(), caller, 100, None));
-    driver.coordinator.registry_mut().publish();
+    driver.coordinator_mut().registry_mut().publish();
     let facts = crate::semantics_edge::SemanticCall {
         function: "C_SignInit".into(),
         session: 7,
@@ -755,7 +747,7 @@ fn refused_finish_terminates_open_operations_before_shadow_disposal() {
         ..Default::default()
     };
     driver
-        .coordinator
+        .coordinator_mut()
         .registry_mut()
         .observe_instance_semantic(instance_call(
             key,
@@ -764,9 +756,9 @@ fn refused_finish_terminates_open_operations_before_shadow_disposal() {
             facts,
             None,
         ));
-    driver.coordinator.registry_mut().publish();
+    driver.coordinator_mut().registry_mut().publish();
     let (lossy, started, completed, unknown, state) = {
-        let registry = driver.coordinator.registry();
+        let registry = driver.coordinator().registry();
         let edge = registry
             .instance_semantic_edges()
             .next()
@@ -790,20 +782,20 @@ fn refused_finish_terminates_open_operations_before_shadow_disposal() {
     FAIL_TERMINAL_PUBLICATION.with(|fail| fail.set(true));
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
     assert!(
-        driver.seat.is_taken() && driver.seat.staged(),
+        driver.seat().is_taken() && driver.seat().staged(),
         "the failed Finish stays staged behind its lane"
     );
-    driver.coordinator.reference_prove_image(domain, image);
-    driver.coordinator.reference_mark_tail(caller);
-    driver.seat.lane_mut().expect("lane").fail_cut_once();
+    driver.coordinator_mut().reference_prove_image(domain, image);
+    driver.coordinator_mut().reference_mark_tail(caller);
+    driver.seat_mut().lane_mut().expect("lane").fail_cut_once();
     driver
-        .seat
+        .seat_mut()
         .lane_mut()
         .expect("lane")
         .age_staged_for_test(Instant::now() - Duration::from_secs(5));
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
     assert!(
-        driver.seat.is_empty(),
+        driver.seat().is_empty(),
         "terminal loss disposes: the lane releases despite the refused cut"
     );
     // The refused Stopped still terminates existing claims: the
@@ -813,7 +805,7 @@ fn refused_finish_terminates_open_operations_before_shadow_disposal() {
     // publication order — never perform the publication whose
     // ordering it verifies.
     let (lossy, stopped, started, completed, unknown, state) = {
-        let registry = driver.coordinator.registry();
+        let registry = driver.coordinator().registry();
         let edge = registry
             .instance_semantic_edges()
             .next()
@@ -863,7 +855,7 @@ fn refused_finish_terminates_open_operations_before_shadow_disposal() {
         "the refused shadow retires instead of stranding"
     );
     let (lossy, unknown, state) = {
-        let registry = driver.coordinator.registry();
+        let registry = driver.coordinator().registry();
         let edge = registry
             .instance_semantic_edges()
             .next()
@@ -893,10 +885,10 @@ fn reclaim_without_handoff_records_no_take() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    assert!(!driver.selected.has_pending_install(), "no handoff held");
+    assert!(!driver.selected().has_pending_install(), "no handoff held");
     driver.on_stop_requested();
     assert_eq!(
-        driver.reclaim_calls,
+        driver.spies().reclaim_calls,
         Vec::<PromotionEnd>::new(),
         "no handoff means no take recorded"
     );

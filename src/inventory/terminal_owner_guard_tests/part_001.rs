@@ -746,7 +746,7 @@ const COMMIT_ROWS: &[(&str, Row, &str)] = &[
         "a refused live Joint commit: the lane is held (total abandon) before the commit",
     ),
     (
-        "src/inventory/pass.rs ClassicDriver::poll_commit_with_acquisition",
+        "src/inventory/driver.rs ClassicDriver::poll_commit_with_acquisition",
         Row::Wrapper {
             calls: 1,
             name: "poll_commit_with_acquisition",
@@ -754,7 +754,7 @@ const COMMIT_ROWS: &[(&str, Row, &str)] = &[
         "the pass driver's poll with an acquisition",
     ),
     (
-        "src/inventory/pass.rs ClassicDriver::on_tick_with_acquisition",
+        "src/inventory/driver.rs ClassicDriver::on_tick_with_acquisition",
         Row::Live { calls: 2 },
         "the live tick's staged commits between passes: a standing publication refuses them and the next tick retries",
     ),
@@ -777,7 +777,7 @@ const COMMIT_ROWS: &[(&str, Row, &str)] = &[
         "the semantic finish commit; its callers are rows",
     ),
     (
-        "src/inventory/pass.rs ClassicDriver::commit",
+        "src/inventory/driver.rs ClassicDriver::commit",
         Row::Wrapper {
             calls: 1,
             name: "commit",
@@ -785,7 +785,7 @@ const COMMIT_ROWS: &[(&str, Row, &str)] = &[
         "the pass driver's commit method",
     ),
     (
-        "src/inventory/pass.rs ClassicDriver::poll_commit",
+        "src/inventory/driver.rs ClassicDriver::poll_commit",
         Row::Wrapper {
             calls: 1,
             name: "poll_commit",
@@ -812,7 +812,7 @@ const COMMIT_ROWS: &[(&str, Row, &str)] = &[
         "src/inventory/capture.rs poll_retained_classic",
         Row::Dominated {
             calls: 5,
-            by: &["src/inventory/terminal.rs ClassicDriver::consume_retained_run_with_bound"],
+            by: &["src/inventory/driver.rs ClassicDriver::consume_retained_run_with_bound"],
         },
         "the retained drain: polled only by the retained entry, after its owner pass",
     ),
@@ -883,7 +883,7 @@ const PRIMITIVE_ROWS: &[(&str, &str)] = &[
         "the owner's winding hold",
     ),
     (
-        "src/inventory/terminal.rs ClassicDriver::hold_seated_lane_for_retained_stuck",
+        "src/inventory/driver.rs ClassicDriver::hold_seated_lane_for_retained_stuck",
         "the owner's retained stuck hold",
     ),
     (

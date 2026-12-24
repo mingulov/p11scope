@@ -251,7 +251,7 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
         // Every loop below is bounded.
         let mut driver = joint_finish_driver(&mut coordinator, lane);
         driver.begin_final_joint_finish();
-        let begin = match &driver.seat.finish() {
+        let begin = match &driver.seat().finish() {
             JointFinishDriver::Polling => "polling",
             JointFinishDriver::Published => "published-at-begin",
             JointFinishDriver::Abandoned => "abandoned-at-begin",
@@ -262,7 +262,7 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
             begin == "polling",
             "{tag}: SHED: the shed finish begins polling (got {begin}; \
              first_error={:?})",
-            driver.joint_first_error,
+            driver.joint_first_error(),
         );
         let mut finish_polls = 0u64;
         let finish = {
@@ -272,46 +272,42 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
                     break "unpublished".to_string();
                 }
                 {
-                    let (coordinator, seat, first_error) = (
-                        &mut *driver.coordinator,
-                        &mut driver.seat,
-                        &mut driver.joint_first_error,
-                    );
+                    let (seat, coordinator, first_error) = driver.step_parts();
                     let _step = ClassicDriver::step_begun_joint_finish(seat, coordinator, first_error);
                 }
                 finish_polls += 1;
                 {
-                    let seal = driver.coordinator.joint_seal_bootstrap_diagnosis();
+                    let seal = driver.coordinator().joint_seal_bootstrap_diagnosis();
                     let drive = driver
-                        .seat
+                        .seat()
                         .lane()
                         .map(|lane| format!("{:?}", lane.joint_drive_state_for_test()));
                     eprintln!(
                         "JOINT_STOP {tag}: SHED finish poll {finish_polls}: state={:?} \
                          drive={:?} takes_total={} shed={}",
-                        driver.seat.finish(),
+                        driver.seat().finish(),
                         drive,
                         seal.take_failed_total(),
                         driver
-                            .seat
+                            .seat()
                             .lane()
                             .map_or(u64::MAX, |lane| lane.shed_calls_disclosed()),
                     );
                 }
-                match &driver.seat.finish() {
+                match &driver.seat().finish() {
                     JointFinishDriver::Published => break "published".to_string(),
                     JointFinishDriver::Abandoned => break "abandoned".to_string(),
                     JointFinishDriver::Polling | JointFinishDriver::NotBegun => {}
                 }
             }
         };
-        let first_error = driver.joint_first_error.get().map(str::to_string);
+        let first_error = driver.joint_first_error().get().map(str::to_string);
         ensure!(
             finish == "published",
             "{tag}: SHED: partial, never stop: the shed finish publishes \
              (got {finish} after {finish_polls} polls; first_error={first_error:?})"
         );
-        let lane_ref = driver.seat.lane().expect("lane");
+        let lane_ref = driver.seat().lane().expect("lane");
         let latched = lane_ref.joint_finish_disposition_required();
         let latch_code = lane_ref
             .joint_disposition_reason()
@@ -328,8 +324,8 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
              finish_trip={finish_trip:?} audit_trip={audit_trip:?}"
         );
         let h0_stop = {
-            let coordinator = &mut *driver.coordinator;
-            let lane = driver.seat.lane_mut().expect("lane");
+            let (seat, coordinator, _) = driver.step_parts();
+            let lane = seat.lane_mut().expect("lane");
             match lane.finish_semantic_stop() {
                 Some(batch) => {
                     coordinator.stage_semantic_batch(batch);
@@ -360,8 +356,8 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
             if wound_polls >= 600 {
                 break "unwound".to_string();
             }
-            let coordinator = &mut *driver.coordinator;
-            let lane = driver.seat.lane_mut().expect("lane");
+            let (seat, coordinator, _) = driver.step_parts();
+            let lane = seat.lane_mut().expect("lane");
             match lane.poll_wound_down(coordinator, &mut std::io::sink()) {
                 Ok(true) => break "joined".to_string(),
                 Ok(false) => {}
@@ -370,9 +366,9 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
             wound_polls += 1;
             std::thread::sleep(Duration::from_millis(10));
         };
-        let domain = driver.seat.lane().expect("lane").domain();
+        let domain = driver.seat().lane().expect("lane").domain();
         let take = driver
-            .seat
+            .seat_mut()
             .lane_mut()
             .expect("lane")
             .take_joined_session();
@@ -407,9 +403,9 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
         // equation. Every entered call is attributed, slot-refused,
         // instance-refused, disclosed-shed, or pregrant-history-lost;
         // a silent drop breaks the equation.
-        let seal = driver.coordinator.joint_seal_bootstrap_diagnosis();
+        let seal = driver.coordinator().joint_seal_bootstrap_diagnosis();
         let lane_shed = driver
-            .seat
+            .seat()
             .lane()
             .expect("lane")
             .shed_calls_disclosed();
@@ -422,11 +418,11 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
             seal.pin_failed,
             seal.other_failed,
         );
-        let caller_a = caller_of(driver.coordinator, process_a.pid())?;
-        let caller_b = caller_of(driver.coordinator, process_b.pid())?;
+        let caller_a = caller_of(driver.coordinator(), process_a.pid())?;
+        let caller_b = caller_of(driver.coordinator(), process_b.pid())?;
         let edge_a =
-            joint_edge_snapshot(driver.coordinator, process_a.pid(), "live-joint-held.so")?;
-        let edge_b = joint_edge_snapshot(driver.coordinator, process_b.pid(), "soft-copy.so")?;
+            joint_edge_snapshot(driver.coordinator(), process_a.pid(), "live-joint-held.so")?;
+        let edge_b = joint_edge_snapshot(driver.coordinator(), process_b.pid(), "soft-copy.so")?;
         let (per_function_a, total_a, bad_a) = ledger_calls(&process_a.out)?;
         let (per_function_b, total_b, bad_b) = ledger_calls(&process_b.out)?;
         let (a_semantic, a_count_only) = ledger_semantic_split(&per_function_a);
@@ -441,42 +437,42 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
         // below. The lane finish + wound-down above publish the joint
         // commit but never reach the driver's terminal settle emitter,
         // so without this the unrouted accumulator stays silent here.
-        driver.coordinator.registry_mut().stage_settled_aggregates();
-        driver.coordinator.registry_mut().publish();
-        for gap in driver.coordinator.registry().gaps().iter() {
+        driver.coordinator_mut().registry_mut().stage_settled_aggregates();
+        driver.coordinator_mut().registry_mut().publish();
+        for gap in driver.coordinator().registry().gaps().iter() {
             eprintln!(
                 "JOINT_STOP {tag}: SHED end gap {:?} {:?} caller={:?}",
                 gap.subject, gap.reason, gap.caller
             );
         }
         let unrouted = driver
-            .coordinator
+            .coordinator()
             .registry()
             .settled_gaps_for_test()
             .iter()
             .cloned()
-            .chain(driver.coordinator.registry().staged_gaps_for_test())
+            .chain(driver.coordinator().registry().staged_gaps_for_test())
             .filter(|gap| gap.subject == "semantic calls unrouted")
             .collect::<Vec<_>>();
         let history_subject = crate::inventory_present::JOINT_RETAINED_S1_SUBJECT.to_string();
         let history = driver
-            .coordinator
+            .coordinator()
             .registry()
             .gaps()
             .iter()
             .cloned()
-            .chain(driver.coordinator.registry().staged_gaps_for_test())
+            .chain(driver.coordinator().registry().staged_gaps_for_test())
             .filter(|gap| gap.subject == history_subject)
             .collect::<Vec<_>>();
         // This cell runs no stop-join loop, so there is no join-end
         // feed count to consult: join_fed is false by construction and
         // the branch decides from installs, linkage, starvation and
         // shed alone.
-        let starved = receipt_starvation(driver.coordinator, caller_a);
-        let shed = lane_shed_split(driver.coordinator, lane_shed);
+        let starved = receipt_starvation(driver.coordinator(), caller_a);
+        let shed = lane_shed_split(driver.coordinator(), lane_shed);
         let branch = joint_branch_from(
-            driver.coordinator.registry().joint_feeds(),
-            driver.coordinator.registry().journal_linked(),
+            driver.coordinator().registry().joint_feeds(),
+            driver.coordinator().registry().journal_linked(),
             false,
             starved.no_receipt + starved.partition > 0,
             shed.unproven > 0,
@@ -484,8 +480,8 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
         eprintln!(
             "JOINT_STOP {tag}: SHED branch={branch:?} feeds={} linked={} no_receipt={} \
              partition={} unproven_shed={} foreign_shed={}",
-            driver.coordinator.registry().joint_feeds(),
-            driver.coordinator.registry().journal_linked(),
+            driver.coordinator().registry().joint_feeds(),
+            driver.coordinator().registry().journal_linked(),
             starved.no_receipt,
             starved.partition,
             shed.unproven,
@@ -590,23 +586,23 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
             history[0],
         );
         let slot_a = count_disclosed_gaps(
-            driver.coordinator,
+            driver.coordinator(),
             "semantic input refused",
             "slot",
             Some(caller_a),
         );
         let slot_b = count_disclosed_gaps(
-            driver.coordinator,
+            driver.coordinator(),
             "semantic input refused",
             "slot",
             Some(caller_b),
         );
         let inst_a = driver
-            .coordinator
+            .coordinator()
             .registry()
             .instance_calls_refused(caller_a);
         let inst_b = driver
-            .coordinator
+            .coordinator()
             .registry()
             .instance_calls_refused(caller_b);
         let api_a = edge_a.api_returns.unwrap_or(0);
@@ -628,10 +624,10 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
             "{tag}: SHED: b never over-refuses: slot {slot_b} <= count-only {b_count_only}"
         );
         let unrouted_entries =
-            count_callerless_gap_entries(driver.coordinator, "semantic calls unrouted");
+            count_callerless_gap_entries(driver.coordinator(), "semantic calls unrouted");
         let capacity_entries =
-            count_callerless_gap_entries(driver.coordinator, "semantic call outcome capacity");
-        let suppressed = driver.coordinator.registry().gaps_suppressed();
+            count_callerless_gap_entries(driver.coordinator(), "semantic call outcome capacity");
+        let suppressed = driver.coordinator().registry().gaps_suppressed();
         ensure!(
             capacity_entries == 0,
             "{tag}: SHED: no capacity shed without a counter: {capacity_entries} entries"
@@ -652,12 +648,12 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
             inst_a + inst_b,
         );
         let ended = driver
-            .coordinator
+            .coordinator()
             .registry()
             .gaps()
             .iter()
             .cloned()
-            .chain(driver.coordinator.registry().staged_gaps_for_test())
+            .chain(driver.coordinator().registry().staged_gaps_for_test())
             .filter(|gap| gap.subject == CAPTURE_ENDED_SUBJECT)
             .collect::<Vec<_>>();
         ensure!(
@@ -665,12 +661,12 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
             "{tag}: SHED: no capture-ended gap without a seal (got {ended:?})"
         );
         let unavailable = driver
-            .coordinator
+            .coordinator()
             .registry()
             .gaps()
             .iter()
             .cloned()
-            .chain(driver.coordinator.registry().staged_gaps_for_test())
+            .chain(driver.coordinator().registry().staged_gaps_for_test())
             .filter(|gap| gap.reason.contains("semantic_unavailable"))
             .collect::<Vec<_>>();
         ensure!(
@@ -678,7 +674,7 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
             "{tag}: SHED: no semantic_unavailable (got {unavailable:?})"
         );
         let abandon_gap = driver
-            .coordinator
+            .coordinator()
             .registry()
             .gaps()
             .iter()
@@ -762,7 +758,7 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
     // FinishStop). Every loop below is bounded.
     let mut driver = joint_finish_driver(&mut coordinator, lane);
     driver.begin_final_joint_finish();
-    let begin = match &driver.seat.finish() {
+    let begin = match &driver.seat().finish() {
         JointFinishDriver::Polling => "polling",
         JointFinishDriver::Published => "published-at-begin",
         JointFinishDriver::Abandoned => "abandoned-at-begin",
@@ -773,7 +769,7 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
         begin == "polling",
         "{tag}: the seal-pending finish begins polling (got {begin}; \
          first_error={:?})",
-        driver.joint_first_error,
+        driver.joint_first_error(),
     );
     // Held Finish polls: drive the begun Finish until its seal holds
     // (the first contention take), proving the seal is pending across
@@ -787,22 +783,18 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
         let mut held_polls = 0u64;
         loop {
             {
-                let (coordinator, seat, first_error) = (
-                    &mut *driver.coordinator,
-                    &mut driver.seat,
-                    &mut driver.joint_first_error,
-                );
+                let (seat, coordinator, first_error) = driver.step_parts();
                 let _step = ClassicDriver::step_begun_joint_finish(seat, coordinator, first_error);
             }
             held_polls += 1;
             ensure!(
-                matches!(driver.seat.finish(), JointFinishDriver::Polling),
+                matches!(driver.seat().finish(), JointFinishDriver::Polling),
                 "{tag}: the held finish stays polling (got {:?} after {held_polls} polls; \
                  first_error={:?})",
-                driver.seat.finish(),
-                driver.joint_first_error,
+                driver.seat().finish(),
+                driver.joint_first_error(),
             );
-            let counts = driver.coordinator.joint_seal_bootstrap_diagnosis();
+            let counts = driver.coordinator().joint_seal_bootstrap_diagnosis();
             if counts.take_failed[current] >= 1 {
                 eprintln!(
                     "JOINT_STOP {tag}: seal held after {held_polls} polls: current={} stopped={} \
@@ -816,7 +808,7 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
                 "{tag}: the seal never held after {held_polls} polls"
             );
         }
-        let counts = driver.coordinator.joint_seal_bootstrap_diagnosis();
+        let counts = driver.coordinator().joint_seal_bootstrap_diagnosis();
         ensure!(
             counts.take_failed[stopped] == 0,
             "{tag}: the hold masks the stop (got {:?})",
@@ -825,7 +817,7 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
         held_polls
     };
     driver
-        .seat
+        .seat_mut()
         .lane_mut()
         .expect("lane")
         .live_capture_mut()
@@ -836,8 +828,8 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
          the pending seal now hits Stopped"
     );
     let mut finish_polls = 0u64;
-    let finish = if !matches!(driver.seat.finish(), JointFinishDriver::Polling) {
-        match &driver.seat.finish() {
+    let finish = if !matches!(driver.seat().finish(), JointFinishDriver::Polling) {
+        match &driver.seat().finish() {
             JointFinishDriver::Published => "published".to_string(),
             JointFinishDriver::Abandoned => "abandoned".to_string(),
             JointFinishDriver::NotBegun => "not-begun".to_string(),
@@ -850,26 +842,22 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
                 break "unpublished".to_string();
             }
             {
-                let (coordinator, seat, first_error) = (
-                    &mut *driver.coordinator,
-                    &mut driver.seat,
-                    &mut driver.joint_first_error,
-                );
+                let (seat, coordinator, first_error) = driver.step_parts();
                 let _step = ClassicDriver::step_begun_joint_finish(seat, coordinator, first_error);
             }
             finish_polls += 1;
-            match &driver.seat.finish() {
+            match &driver.seat().finish() {
                 JointFinishDriver::Published => break "published".to_string(),
                 JointFinishDriver::Abandoned => break "abandoned".to_string(),
                 JointFinishDriver::Polling | JointFinishDriver::NotBegun => {}
             }
         }
     };
-    let first_error = driver.joint_first_error.get().map(str::to_string);
+    let first_error = driver.joint_first_error().get().map(str::to_string);
     // Abandon forensics, printed on every run so a red finish stays
     // diagnosable (the lane holds the lane shell for exit, hiding it).
     {
-        let seal = driver.coordinator.joint_seal_bootstrap_diagnosis();
+        let seal = driver.coordinator().joint_seal_bootstrap_diagnosis();
         eprintln!(
             "JOINT_STOP {tag}: FORENSIC finish={finish} polls={finish_polls} \
              first_error={first_error:?} takes={:?} reverify={:?} covers={} pin={} other={} \
@@ -880,15 +868,15 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
             seal.pin_failed,
             seal.other_failed,
             driver
-                .seat
+                .seat()
                 .lane()
                 .map_or(u64::MAX, |lane| lane.shed_calls_disclosed()),
             driver
-                .seat
+                .seat()
                 .lane()
                 .map_or(u64::MAX, |lane| lane.merge_refused_births()),
         );
-        if let Some(lane) = driver.seat.lane() {
+        if let Some(lane) = driver.seat().lane() {
             eprintln!(
                 "JOINT_STOP {tag}: FORENSIC latched={} latch={:?} audit={:?} stuck={:?} \
                  drive={:?} branch feeds={} linked={}",
@@ -897,22 +885,22 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
                 lane.joint_audit_diagnostic_for_test(),
                 lane.joint_stuck_diagnostic_for_test(),
                 lane.joint_drive_state_for_test(),
-                driver.coordinator.registry().joint_feeds(),
-                driver.coordinator.registry().journal_linked(),
+                driver.coordinator().registry().joint_feeds(),
+                driver.coordinator().registry().journal_linked(),
             );
         }
         // Map the forensic caller ids to the fixture processes, so
         // the finish's gap owners resolve.
         match (
-            caller_of(driver.coordinator, process_a.pid()),
-            caller_of(driver.coordinator, process_b.pid()),
+            caller_of(driver.coordinator(), process_a.pid()),
+            caller_of(driver.coordinator(), process_b.pid()),
         ) {
             (Ok(caller_a), Ok(caller_b)) => {
                 let edge_a =
-                    joint_edge_snapshot(driver.coordinator, process_a.pid(), "live-joint-held.so")
+                    joint_edge_snapshot(driver.coordinator(), process_a.pid(), "live-joint-held.so")
                         .map(|edge| (edge.joint, edge.reduced, edge.api_returns, edge.mechanisms));
                 let edge_b =
-                    joint_edge_snapshot(driver.coordinator, process_b.pid(), "soft-copy.so")
+                    joint_edge_snapshot(driver.coordinator(), process_b.pid(), "soft-copy.so")
                         .map(|edge| (edge.joint, edge.reduced, edge.api_returns, edge.mechanisms));
                 eprintln!(
                     "JOINT_STOP {tag}: FORENSIC callers a={caller_a:?} b={caller_b:?} \
@@ -923,13 +911,13 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
                 "JOINT_STOP {tag}: FORENSIC callers unresolved: {caller_a:?} {caller_b:?}"
             ),
         }
-        for gap in driver.coordinator.registry().gaps().iter() {
+        for gap in driver.coordinator().registry().gaps().iter() {
             eprintln!(
                 "JOINT_STOP {tag}: FORENSIC gap {:?} {:?} caller={:?}",
                 gap.subject, gap.reason, gap.caller
             );
         }
-        for gap in driver.coordinator.registry().staged_gaps_for_test() {
+        for gap in driver.coordinator().registry().staged_gaps_for_test() {
             eprintln!(
                 "JOINT_STOP {tag}: FORENSIC staged {:?} {:?} caller={:?}",
                 gap.subject, gap.reason, gap.caller
@@ -947,7 +935,7 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
     // it would mean the stop never sequenced).
     ensure!(
         driver
-            .seat
+            .seat_mut()
             .lane_mut()
             .expect("lane")
             .live_capture_mut()
@@ -955,7 +943,7 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
             .capture_stopped_for_test(),
         "{tag}: the finish ran the production stop"
     );
-    let lane_ref = driver.seat.lane().expect("lane");
+    let lane_ref = driver.seat().lane().expect("lane");
     let latched = lane_ref.joint_finish_disposition_required();
     let latch_code = lane_ref
         .joint_disposition_reason()
@@ -972,8 +960,8 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
          finish_trip={finish_trip:?} audit_trip={audit_trip:?}"
     );
     let h0_stop = {
-        let coordinator = &mut *driver.coordinator;
-        let lane = driver.seat.lane_mut().expect("lane");
+        let (seat, coordinator, _) = driver.step_parts();
+        let lane = seat.lane_mut().expect("lane");
         match lane.finish_semantic_stop() {
             Some(batch) => {
                 coordinator.stage_semantic_batch(batch);
@@ -1004,8 +992,8 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
         if wound_polls >= 600 {
             break "unwound".to_string();
         }
-        let coordinator = &mut *driver.coordinator;
-        let lane = driver.seat.lane_mut().expect("lane");
+        let (seat, coordinator, _) = driver.step_parts();
+        let lane = seat.lane_mut().expect("lane");
         match lane.poll_wound_down(coordinator, &mut std::io::sink()) {
             Ok(true) => break "joined".to_string(),
             Ok(false) => {}
@@ -1014,9 +1002,9 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
         wound_polls += 1;
         std::thread::sleep(Duration::from_millis(10));
     };
-    let domain = driver.seat.lane().expect("lane").domain();
+    let domain = driver.seat().lane().expect("lane").domain();
     let take = driver
-        .seat
+        .seat_mut()
         .lane_mut()
         .expect("lane")
         .take_joined_session();
@@ -1050,7 +1038,7 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
     // with its exact count, exit 0, no semantic_unavailable. The holds
     // above already counted as contention; the final Stopped is the
     // Finish's only new take after the hold clears.
-    let counts = driver.coordinator.joint_seal_bootstrap_diagnosis();
+    let counts = driver.coordinator().joint_seal_bootstrap_diagnosis();
     let stopped_index =
         SealBootstrapCounts::take_index(crate::attach::BirthObservationRefusal::Stopped);
     let current_index =
@@ -1063,16 +1051,16 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
          total={total_takes} all={:?}",
         counts.take_failed,
     );
-    let caller_a = caller_of(driver.coordinator, process_a.pid())?;
-    let caller_b = caller_of(driver.coordinator, process_b.pid())?;
-    let edge_a = joint_edge_snapshot(driver.coordinator, process_a.pid(), "live-joint-held.so")?;
-    let edge_b = joint_edge_snapshot(driver.coordinator, process_b.pid(), "soft-copy.so")?;
+    let caller_a = caller_of(driver.coordinator(), process_a.pid())?;
+    let caller_b = caller_of(driver.coordinator(), process_b.pid())?;
+    let edge_a = joint_edge_snapshot(driver.coordinator(), process_a.pid(), "live-joint-held.so")?;
+    let edge_b = joint_edge_snapshot(driver.coordinator(), process_b.pid(), "soft-copy.so")?;
     let (per_function_a, total_a, bad_a) = ledger_calls(&process_a.out)?;
     let (per_function_b, total_b, bad_b) = ledger_calls(&process_b.out)?;
     let (a_semantic, a_count_only) = ledger_semantic_split(&per_function_a);
     let (b_semantic, b_count_only) = ledger_semantic_split(&per_function_b);
     let lane_shed = driver
-        .seat
+        .seat()
         .lane()
         .expect("lane")
         .shed_calls_disclosed();
@@ -1084,28 +1072,28 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
     );
     let history_subject = crate::inventory_present::JOINT_RETAINED_S1_SUBJECT.to_string();
     let mut ended = driver
-        .coordinator
+        .coordinator()
         .registry()
         .gaps()
         .iter()
         .cloned()
-        .chain(driver.coordinator.registry().staged_gaps_for_test())
+        .chain(driver.coordinator().registry().staged_gaps_for_test())
         .filter(|gap| gap.subject == CAPTURE_ENDED_SUBJECT)
         .collect::<Vec<_>>();
     ended.sort_by_key(|gap| gap.caller);
     let mut feed_endings = driver
-        .coordinator
+        .coordinator()
         .registry()
         .gaps()
         .iter()
         .cloned()
-        .chain(driver.coordinator.registry().staged_gaps_for_test())
+        .chain(driver.coordinator().registry().staged_gaps_for_test())
         .filter(|gap| {
             gap.subject == history_subject && gap.reason == "joint_seal_bootstrap_mismatch_fallback"
         })
         .collect::<Vec<_>>();
     feed_endings.sort_by_key(|gap| gap.caller);
-    for gap in driver.coordinator.registry().gaps().iter() {
+    for gap in driver.coordinator().registry().gaps().iter() {
         eprintln!(
             "JOINT_STOP {tag}: gap {:?} {:?} caller={:?}",
             gap.subject, gap.reason, gap.caller
@@ -1116,11 +1104,11 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
     // back (q1's two installed feeds sealed across the stop, then
     // closed to S1Only at their Stopped takes; the link latch held).
     ensure!(
-        driver.coordinator.registry().joint_feeds() == 0
-            && driver.coordinator.registry().journal_linked(),
+        driver.coordinator().registry().joint_feeds() == 0
+            && driver.coordinator().registry().journal_linked(),
         "{tag}: the seal fell back after running linked (feeds={} journal_linked={})",
-        driver.coordinator.registry().joint_feeds(),
-        driver.coordinator.registry().journal_linked(),
+        driver.coordinator().registry().joint_feeds(),
+        driver.coordinator().registry().journal_linked(),
     );
     ensure!(
         finish == "published",
@@ -1222,12 +1210,12 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
     // A capture-ended close never fences (no successor can follow an
     // ended capture) and never names its loss twice.
     let fenced = driver
-        .coordinator
+        .coordinator()
         .registry()
         .gaps()
         .iter()
         .cloned()
-        .chain(driver.coordinator.registry().staged_gaps_for_test())
+        .chain(driver.coordinator().registry().staged_gaps_for_test())
         .filter(|gap| {
             gap.subject == crate::semantics_objects::journal::joint_audit::FALLBACK_FENCED_SUBJECT
         })
@@ -1241,23 +1229,23 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
     // the capture-ended gap (A: 1, pinned above; B lost nothing and
     // gets no row). A silent drop breaks the equation.
     let slot_a = count_disclosed_gaps(
-        driver.coordinator,
+        driver.coordinator(),
         "semantic input refused",
         "slot",
         Some(caller_a),
     );
     let slot_b = count_disclosed_gaps(
-        driver.coordinator,
+        driver.coordinator(),
         "semantic input refused",
         "slot",
         Some(caller_b),
     );
     let inst_a = driver
-        .coordinator
+        .coordinator()
         .registry()
         .instance_calls_refused(caller_a);
     let inst_b = driver
-        .coordinator
+        .coordinator()
         .registry()
         .instance_calls_refused(caller_b);
     let api_a = edge_a.api_returns.unwrap_or(0);
@@ -1291,12 +1279,12 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
     // No semantic_unavailable: the lane never stops with loss, and no
     // abandon gap appears without an abandonment.
     let unavailable = driver
-        .coordinator
+        .coordinator()
         .registry()
         .gaps()
         .iter()
         .cloned()
-        .chain(driver.coordinator.registry().staged_gaps_for_test())
+        .chain(driver.coordinator().registry().staged_gaps_for_test())
         .filter(|gap| gap.reason.contains("semantic_unavailable"))
         .collect::<Vec<_>>();
     ensure!(
@@ -1304,7 +1292,7 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
         "{tag}: no semantic_unavailable (got {unavailable:?})"
     );
     let abandon_gap = driver
-        .coordinator
+        .coordinator()
         .registry()
         .gaps()
         .iter()

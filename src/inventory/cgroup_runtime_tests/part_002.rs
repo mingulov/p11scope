@@ -49,11 +49,11 @@ fn cgroup_runtime_stop_after_return_survives_collection_ticks() {
 /// incomplete-transaction gap was recorded, and the stopped run never
 /// took the staged delta.
 fn assert_kept_completed_pass0(driver: &mut ObservedDriver<'_>) {
-    assert_eq!(driver.inner.coordinator.registry().caller_count(), 1);
+    assert_eq!(driver.inner.coordinator().registry().caller_count(), 1);
     assert!(
         !driver
             .inner
-            .coordinator
+            .coordinator()
             .registry()
             .gaps()
             .iter()
@@ -63,7 +63,7 @@ fn assert_kept_completed_pass0(driver: &mut ObservedDriver<'_>) {
     assert!(
         !driver
             .inner
-            .coordinator
+            .coordinator_mut()
             .take_target_delta()
             .endpoints
             .is_empty(),
@@ -160,9 +160,9 @@ fn cgroup_runtime_operator_stop_drain_attempts_no_new_seal() {
     let mut driver = ObservedDriver::new(&mut coordinator, control.clone());
     // One more stable peek seats: the settle state is primed, the
     // start itself must never run past the stop.
-    driver.inner.scan_seal.set_pending(true);
+    driver.inner.scan_seal_mut().set_pending(true);
     let one: BTreeSet<PinnedObjectId> = BTreeSet::from([PinnedObjectId(0)]);
-    *driver.inner.scan_seal.settle_mut() = super::ScanSealSettle::primed(one.clone(), super::SCAN_SEAL_STABLE_PEEKS - 1);
+    *driver.inner.scan_seal_mut().settle_mut() = super::ScanSealSettle::primed(one.clone(), super::SCAN_SEAL_STABLE_PEEKS - 1);
     let worker_source = Arc::clone(&source);
     driver.wrapper = Some(Box::new(move |job| {
         Box::new(move || {
@@ -192,7 +192,7 @@ fn cgroup_runtime_operator_stop_drain_attempts_no_new_seal() {
     assert_eq!(control.check(), Err(CollectionStop::OperatorStop));
     assert_kept_completed_pass0(&mut driver);
     assert!(
-        driver.inner.seat.is_empty(),
+        driver.inner.seat().is_empty(),
         "the stop drain seats no lane"
     );
     assert!(
@@ -232,11 +232,11 @@ fn cgroup_runtime_spawn_failure_never_runs_collection_inline() {
             .error
             .is_some_and(|error| error.to_string() == CgroupJobFailure::Spawn.reason())
     );
-    assert_eq!(driver.inner.coordinator.registry().caller_count(), 0);
+    assert_eq!(driver.inner.coordinator().registry().caller_count(), 0);
     assert!(
         driver
             .inner
-            .coordinator
+            .coordinator()
             .registry()
             .gaps()
             .iter()
@@ -256,7 +256,7 @@ fn cgroup_runtime_no_duration_consumes_delayed_events_and_continuation_once() {
         None,
         &mut |driver, publication| {
             if let Publish::Pass { report, .. } = publication {
-                assert!(driver.inner.coordinator.registry().edges().next().is_some());
+                assert!(driver.inner.coordinator().registry().edges().next().is_some());
                 published.push((
                     report.scan_callers,
                     report
@@ -280,9 +280,9 @@ fn cgroup_runtime_no_duration_consumes_delayed_events_and_continuation_once() {
         vec![(1, 1)],
         "report uses validated callers and delayed admission events"
     );
-    assert!(driver.inner.cgroup.as_ref().unwrap().continuation.is_some());
+    assert!(driver.inner.cgroup().as_ref().unwrap().continuation.is_some());
     assert!(
-        driver.inner.coordinator.take_cgroup_completion().is_none(),
+        driver.inner.coordinator_mut().take_cgroup_completion().is_none(),
         "original completion was consumed exactly once"
     );
 }
@@ -421,34 +421,34 @@ fn cgroup_runtime_snapshot_resumes_across_passes_until_converged() {
         "every resumed pass publishes: {publications} of {collections}"
     );
     assert!(
-        driver.inner.coordinator.registry().edges().next().is_some(),
+        driver.inner.coordinator().registry().edges().next().is_some(),
         "the resumed snapshot must find the provider"
     );
     assert!(
         !driver
             .inner
-            .coordinator
+            .coordinator()
             .registry()
             .gaps()
             .iter()
             .any(|gap| gap.subject == "cgroup scope transaction incomplete"
                 && gap.reason.contains("shared work allowance exhausted")),
         "no stale exhaustion verdict survives the converged snapshot: {:?}",
-        driver.inner.coordinator.registry().gaps()
+        driver.inner.coordinator().registry().gaps()
     );
     assert!(
         !driver
             .inner
-            .coordinator
+            .coordinator()
             .registry()
             .gaps()
             .iter()
             .any(|gap| gap.subject == "scan_in_progress"),
         "no stale in-progress row survives in terminal history: {:?}",
-        driver.inner.coordinator.registry().gaps()
+        driver.inner.coordinator().registry().gaps()
     );
     assert!(
-        driver.inner.coordinator.live_scan_progress_gap().is_none(),
+        driver.inner.coordinator().live_scan_progress_gap().is_none(),
         "the converged snapshot shows no in-progress gap"
     );
 }
@@ -517,7 +517,7 @@ fn resume_position(
 /// the cursor store (begin the pass, record every cursor), then hand the
 /// ledger the pass's observation exactly like `finish_pass`.
 fn observe_posed(driver: &mut ClassicDriver<'_>, position: &PosedResumePosition) {
-    let ledger = &mut driver.cgroup.as_mut().unwrap().resume;
+    let ledger = &mut driver.cgroup_mut().as_mut().unwrap().resume;
     ledger.posed.begin_pass();
     for (key, progress) in position {
         ledger.posed.record(key, progress);
@@ -539,7 +539,7 @@ fn pose_resume(
     last: PosedResumePosition,
     prev: PosedResumePosition,
 ) {
-    let cgroup = driver.cgroup.as_mut().unwrap();
+    let cgroup = driver.cgroup_mut().as_mut().unwrap();
     let settle_granted = cgroup.resume.settle_granted;
     cgroup.resume = SnapshotResumeLedger {
         settle_granted,
@@ -571,7 +571,7 @@ fn cgroup_snapshot_settle_grant_is_single_use_across_churn() {
     ));
     let (_fixture, _child, mut coordinator) = cgroup_provider_scene();
     let mut driver = ObservedDriver::new(&mut coordinator, CollectionControl::new(None));
-    driver.inner.cgroup.as_mut().unwrap().last_outcome = Some(work_limit);
+    driver.inner.cgroup_mut().as_mut().unwrap().last_outcome = Some(work_limit);
     let some = || {
         resume_position(vec![(
             resume_key(7, 9, 11),
@@ -614,7 +614,7 @@ fn cgroup_snapshot_resume_rule_answers_posed_states() {
     };
     let (_fixture, _child, mut coordinator) = cgroup_provider_scene();
     let mut driver = ObservedDriver::new(&mut coordinator, CollectionControl::new(None));
-    driver.inner.cgroup.as_mut().unwrap().last_outcome = Some(work_limit());
+    driver.inner.cgroup_mut().as_mut().unwrap().last_outcome = Some(work_limit());
     let k1 = resume_key(7, 9, 11);
     let k2 = resume_key(7, 9, 12);
     let base = resume_progress(100, (0, 360), (0, 0), 4, false);
@@ -758,8 +758,8 @@ fn cgroup_snapshot_resume_rule_answers_posed_states() {
     assert!(!driver.inner.snapshot_resume_pending());
     // A scan that fits pass zero with no bind budget left still
     // settles once (no previous position to compare against).
-    driver.inner.cgroup.as_mut().unwrap().resume.settle_granted = false;
-    let cgroup = driver.inner.cgroup.as_ref().unwrap();
+    driver.inner.cgroup_mut().as_mut().unwrap().resume.settle_granted = false;
+    let cgroup = driver.inner.cgroup().as_ref().unwrap();
     assert!(cgroup.resume.settle_pending(1));
     assert!(!cgroup.resume.settle_pending(2));
     // Only a work stop resumes: a complete transaction and any
@@ -773,23 +773,23 @@ fn cgroup_snapshot_resume_rule_answers_posed_states() {
         )]),
         resume_position(vec![(k1.clone(), base)]),
     );
-    driver.inner.cgroup.as_mut().unwrap().last_outcome = Some(ScopedCollectionOutcome::Complete);
+    driver.inner.cgroup_mut().as_mut().unwrap().last_outcome = Some(ScopedCollectionOutcome::Complete);
     assert!(!driver.inner.snapshot_resume_pending());
-    driver.inner.cgroup.as_mut().unwrap().last_outcome = Some(ScopedCollectionOutcome::Incomplete(
+    driver.inner.cgroup_mut().as_mut().unwrap().last_outcome = Some(ScopedCollectionOutcome::Incomplete(
         ScopedCollectionGap::ScanIncomplete,
     ));
     assert!(!driver.inner.snapshot_resume_pending());
     // Duration runs, stops and a latched control never resume.
-    driver.inner.cgroup.as_mut().unwrap().last_outcome = Some(work_limit());
+    driver.inner.cgroup_mut().as_mut().unwrap().last_outcome = Some(work_limit());
     assert!(driver.inner.snapshot_resume_pending());
-    driver.inner.deadline = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+    *driver.inner.deadline_mut() = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
     assert!(!driver.inner.snapshot_resume_pending());
-    driver.inner.deadline = None;
-    driver.inner.stop.request();
+    *driver.inner.deadline_mut() = None;
+    driver.inner.stop_mut().request();
     assert!(!driver.inner.snapshot_resume_pending());
-    driver.inner.stop.pose_requested(false);
+    driver.inner.stop_mut().pose_requested(false);
     assert!(driver.inner.snapshot_resume_pending());
-    driver.inner.cgroup.as_ref().unwrap().control.cancel();
+    driver.inner.cgroup().as_ref().unwrap().control.cancel();
     assert!(!driver.inner.snapshot_resume_pending());
 }
 
@@ -807,7 +807,7 @@ fn cgroup_snapshot_resume_refuses_overlapping_cursor_cycles() {
     for swapped in [false, true] {
         let (_fixture, _child, mut coordinator) = cgroup_provider_scene();
         let mut driver = ObservedDriver::new(&mut coordinator, CollectionControl::new(None));
-        driver.inner.cgroup.as_mut().unwrap().last_outcome = Some(work_limit);
+        driver.inner.cgroup_mut().as_mut().unwrap().last_outcome = Some(work_limit);
         let k1 = resume_key(7, 9, 11);
         let k2 = resume_key(7, 9, 12);
         let at = |w1: u64, w2: u64| {
@@ -852,7 +852,7 @@ fn cgroup_snapshot_resume_retains_high_water_across_disappearance() {
     ));
     let (_fixture, _child, mut coordinator) = cgroup_provider_scene();
     let mut driver = ObservedDriver::new(&mut coordinator, CollectionControl::new(None));
-    driver.inner.cgroup.as_mut().unwrap().last_outcome = Some(work_limit);
+    driver.inner.cgroup_mut().as_mut().unwrap().last_outcome = Some(work_limit);
     let k1 = resume_key(7, 9, 11);
     let k2 = resume_key(7, 9, 12);
     let at = |w1: Option<u64>, w2: u64| {

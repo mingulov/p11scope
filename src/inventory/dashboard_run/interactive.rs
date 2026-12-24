@@ -91,41 +91,21 @@ pub(in crate::inventory) fn run_dashboard(
     let deadline = cgroup
         .as_ref()
         .map_or_else(|| deadline_for_duration(duration), |state| state.deadline);
-    let mut driver = ClassicDriver {
+    let mut driver = ClassicDriver::new(DriverSetup {
         coordinator: &mut coordinator,
         inventory_scope,
         scope,
         cgroup,
         max_scan_pids,
-        guard: UnavailableImageGuard,
         deadline,
         attach_backend,
         display: Some(display),
-        seat: LaneSeat::new(semantic),
+        lane: semantic,
         scan_seal: ScanSeal::new(engine_scope, false, ScanSealSettle::for_run()),
-        stop: DriverStop::new(None, Some(second_signal)),
-        selected: SelectedLanes::new(),
-        joint_first_error: FirstJointError::default(),
-        #[cfg(test)]
-        terminal_seq_calls: 0,
-        #[cfg(test)]
-        reclaim_calls: Vec::new(),
-        #[cfg(test)]
-        joint_begin_calls: 0,
-        #[cfg(test)]
-        joint_step_calls: 0,
-        #[cfg(test)]
-        joint_commit_polls: 0,
-        #[cfg(test)]
-        take_promotion_work_calls: 0,
-        #[cfg(test)]
-        drive_pending_install_calls: 0,
-        #[cfg(test)]
-        service_caller_metadata_calls: 0,
-        #[cfg(test)]
-        commit_calls: 0,
+        stop_probe: None,
+        second_signal: Some(second_signal),
         identity: identity_shared.clone(),
-    };
+    });
     driver.set_completion_source(Box::new(crate::attach::NativeCompletionMinter::new()));
     driver.initialize_joint_lane();
     // The run's promotion capture: the dashboard's DR37 control binds
@@ -135,7 +115,7 @@ pub(in crate::inventory) fn run_dashboard(
         started_ns.max(1),
     ));
     let ending = || stop() || quit.get();
-    driver.stop.set_probe(Some(&ending));
+    driver.set_stop_probe(&ending);
     let clock = LoopClock {
         deadline: Some(deadline.unwrap_or_else(unbounded_dashboard_deadline)),
         stop: &ending,
@@ -158,8 +138,8 @@ pub(in crate::inventory) fn run_dashboard(
                 ) else {
                     return Ok(());
                 };
-                let coordinator = &*driver.coordinator;
-                if let Some(display) = driver.display.as_mut() {
+                let (display, coordinator) = driver.display_and_coordinator();
+                if let Some(display) = display {
                     if let Some(error) = event_error {
                         display.notice(&crate::render::escape_controls(&error));
                     }
@@ -180,17 +160,12 @@ pub(in crate::inventory) fn run_dashboard(
                     }
                     display.offer(display_view);
                 }
-                let subset = driver.seat.lane().map(|lane| lane.subset());
-                retire_rendered_callers(
-                    &mut *driver.coordinator,
-                    subset,
-                    &stream,
-                    &mut stream_state,
-                    now_ns,
-                );
+                let (seat, coordinator) = driver.seat_and_coordinator();
+                let subset = seat.lane().map(|lane| lane.subset());
+                retire_rendered_callers(coordinator, subset, &stream, &mut stream_state, now_ns);
                 // A0 periodic line: every loop pass publishes through
                 // this arm, so the 60 s check lives here.
-                driver.coordinator.maybe_emit_memory_line();
+                driver.coordinator_mut().maybe_emit_memory_line();
             }
             Publish::Retiring {
                 attached,
@@ -199,7 +174,7 @@ pub(in crate::inventory) fn run_dashboard(
             } => {
                 retiring_stdout(stdout, || {
                     // Termios and the bounded screen restore precede JSON.
-                    if let Some(display) = driver.display.as_mut() {
+                    if let Some(display) = driver.display_mut() {
                         display.restore();
                         display.notice(&format!(
                             "p11scope: stopping: detaching the native probes of {attached} \
@@ -210,7 +185,7 @@ pub(in crate::inventory) fn run_dashboard(
                 });
             }
             Publish::Stop { events, now_ns } => {
-                let coordinator = &*driver.coordinator;
+                let coordinator = driver.coordinator();
                 let Some(presentation) = stream_view_guarded(
                     driver,
                     &mut stream_state,
@@ -229,7 +204,7 @@ pub(in crate::inventory) fn run_dashboard(
                         &presentation,
                         now_ns,
                     )
-                }) && let Some(display) = driver.display.as_mut()
+                }) && let Some(display) = driver.display_mut()
                 {
                     display.notice(&crate::render::escape_controls(&error));
                 }
@@ -240,7 +215,7 @@ pub(in crate::inventory) fn run_dashboard(
     let running = run_classic_finalizing(&mut driver, lane, &clock, initial_error, &mut publish);
     let (stopped, capture_error, zero_pass) = driver.consume_outcome(running, &clock, &mut publish);
     // A0 end-of-run line: `-v` stderr only.
-    driver.coordinator.emit_memory_end_line();
+    driver.coordinator().emit_memory_end_line();
     // Terminal pre-arm close for the scan lane only, as on the classic
     // path (the dashboard quit flag is an operator-initiated end): the
     // native lane already closed before its final commit. Frozen probe
@@ -258,10 +233,9 @@ pub(in crate::inventory) fn run_dashboard(
         final_view_guarded(&driver, &stream_state, &scope_label, started_ns, now_ns());
     begin_scan_stdout(stdout, stopped.is_some());
     let mut display = driver
-        .display
-        .take()
+        .take_display()
         .expect("the dashboard driver keeps its display");
-    let semantic_lane = driver.seat.unseat();
+    let semantic_lane = driver.take_lane();
     drop(driver);
     display.restore();
     let failure = display.take_failure();

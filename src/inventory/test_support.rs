@@ -319,54 +319,19 @@ pub(crate) fn classic_semantic_ticks_for_test(
         bool,
     ),
 ) -> crate::inventory_semantics::AttestedSemanticLane {
-    let mut driver = ClassicDriver {
-        coordinator,
-        inventory_scope: None,
-        scope: InventoryRunScope::Pid(std::process::id()),
-        scan_seal: ScanSeal::new(
-            Scope::Pid(std::process::id()),
-            false,
-            ScanSealSettle::default(),
-        ),
-        cgroup: None,
-        max_scan_pids: None,
-        guard: UnavailableImageGuard,
-        deadline: None,
-        attach_backend: crate::attach::BackendSelection::Auto,
-        identity: None,
-        display: None,
-        seat: LaneSeat::new(Some(lane)),
-        stop: DriverStop::new(None, None),
-        selected: SelectedLanes::new(),
-        joint_first_error: FirstJointError::default(),
-        #[cfg(test)]
-        terminal_seq_calls: 0,
-        #[cfg(test)]
-        reclaim_calls: Vec::new(),
-        #[cfg(test)]
-        joint_begin_calls: 0,
-        #[cfg(test)]
-        joint_step_calls: 0,
-        #[cfg(test)]
-        joint_commit_polls: 0,
-        #[cfg(test)]
-        take_promotion_work_calls: 0,
-        #[cfg(test)]
-        drive_pending_install_calls: 0,
-        #[cfg(test)]
-        service_caller_metadata_calls: 0,
-        #[cfg(test)]
-        commit_calls: 0,
-    };
+    let mut driver = ClassicDriver::new(DriverSetup {
+        lane: Some(lane),
+        ..DriverSetup::for_test(coordinator)
+    });
     for _ in 0..ticks {
         driver.on_tick();
         inspect(
-            &*driver.coordinator,
-            driver.seat.lane().unwrap(),
-            driver.seat.staged(),
+            driver.coordinator(),
+            driver.seat().lane().unwrap(),
+            driver.seat().staged(),
         );
     }
-    driver.seat.unseat().unwrap()
+    driver.seat_mut().unseat().unwrap()
 }
 
 /// Drive the real apply/commit boundary without the native loop or a worker.
@@ -380,46 +345,17 @@ pub(crate) fn classic_semantic_pass_for_test(
     collected: CollectedPass,
     identity: &mut dyn NativeIdentity<PidPin>,
 ) -> crate::inventory_semantics::AttestedSemanticLane {
-    let mut driver = ClassicDriver {
-        coordinator,
-        inventory_scope: None,
+    let mut driver = ClassicDriver::new(DriverSetup {
         scope: scope.into(),
         scan_seal: ScanSeal::new(scope.clone(), false, ScanSealSettle::default()),
-        cgroup: None,
-        max_scan_pids: None,
-        guard: UnavailableImageGuard,
-        deadline: None,
-        attach_backend: crate::attach::BackendSelection::Auto,
-        identity: None,
-        display: None,
-        seat: LaneSeat::new(Some(lane)),
-        stop: DriverStop::new(None, None),
-        selected: SelectedLanes::new(),
-        joint_first_error: FirstJointError::default(),
-        #[cfg(test)]
-        terminal_seq_calls: 0,
-        #[cfg(test)]
-        reclaim_calls: Vec::new(),
-        #[cfg(test)]
-        joint_begin_calls: 0,
-        #[cfg(test)]
-        joint_step_calls: 0,
-        #[cfg(test)]
-        joint_commit_polls: 0,
-        #[cfg(test)]
-        take_promotion_work_calls: 0,
-        #[cfg(test)]
-        drive_pending_install_calls: 0,
-        #[cfg(test)]
-        service_caller_metadata_calls: 0,
-        #[cfg(test)]
-        commit_calls: 0,
-    };
+        lane: Some(lane),
+        ..DriverSetup::for_test(coordinator)
+    });
     let report = driver.apply(collected, identity, now_ns()).unwrap();
     driver.commit(report.engine_changed).unwrap();
     driver.on_tick();
     driver.commit(false).unwrap();
-    driver.seat.unseat().unwrap()
+    driver.seat_mut().unseat().unwrap()
 }
 
 #[cfg(test)]
@@ -540,49 +476,14 @@ pub(crate) fn classic_semantic_stop_for_test(
     coordinator: &mut InventoryCoordinator<OsProcessSource>,
     lane: crate::inventory_semantics::AttestedSemanticLane,
 ) -> crate::inventory_semantics::AttestedSemanticLane {
-    let mut driver = ClassicDriver {
-        coordinator,
-        inventory_scope: None,
-        scope: InventoryRunScope::Pid(std::process::id()),
-        scan_seal: ScanSeal::new(
-            Scope::Pid(std::process::id()),
-            false,
-            ScanSealSettle::default(),
-        ),
-        cgroup: None,
-        max_scan_pids: None,
-        guard: UnavailableImageGuard,
-        deadline: None,
-        attach_backend: crate::attach::BackendSelection::Auto,
-        identity: None,
-        display: None,
-        seat: LaneSeat::new(Some(lane)),
-        stop: DriverStop::new(None, None),
-        selected: SelectedLanes::new(),
-        joint_first_error: FirstJointError::default(),
-        #[cfg(test)]
-        terminal_seq_calls: 0,
-        #[cfg(test)]
-        reclaim_calls: Vec::new(),
-        #[cfg(test)]
-        joint_begin_calls: 0,
-        #[cfg(test)]
-        joint_step_calls: 0,
-        #[cfg(test)]
-        joint_commit_polls: 0,
-        #[cfg(test)]
-        take_promotion_work_calls: 0,
-        #[cfg(test)]
-        drive_pending_install_calls: 0,
-        #[cfg(test)]
-        service_caller_metadata_calls: 0,
-        #[cfg(test)]
-        commit_calls: 0,
-    };
+    let mut driver = ClassicDriver::new(DriverSetup {
+        lane: Some(lane),
+        ..DriverSetup::for_test(coordinator)
+    });
     driver.on_stop_requested();
     // Repeated stop hooks cannot submit the same native owners again.
     driver.on_lane_stopped();
-    driver.seat.unseat().unwrap()
+    driver.seat_mut().unseat().unwrap()
 }
 
 /// Drive one promotion request through the real driver loop to Active
@@ -627,46 +528,17 @@ pub(crate) fn classic_promotion_full_loop_for_test(
     display
         .queue_promotion_request_for_test(std::sync::Arc::new(view), caller, provider)
         .expect("the qualified pair queues");
-    let mut driver = ClassicDriver {
-        coordinator,
-        inventory_scope: None,
+    let mut driver = ClassicDriver::new(DriverSetup {
         scope: scope.into(),
         scan_seal: ScanSeal::new(scope.clone(), false, ScanSealSettle::default()),
-        cgroup: None,
-        max_scan_pids: None,
-        guard: UnavailableImageGuard,
-        deadline: None,
-        attach_backend: crate::attach::BackendSelection::Auto,
-        identity: None,
         display: Some(display),
-        seat: LaneSeat::new(None),
-        stop: DriverStop::new(None, None),
-        selected: SelectedLanes::new(),
-        joint_first_error: FirstJointError::default(),
-        #[cfg(test)]
-        terminal_seq_calls: 0,
-        #[cfg(test)]
-        reclaim_calls: Vec::new(),
-        #[cfg(test)]
-        joint_begin_calls: 0,
-        #[cfg(test)]
-        joint_step_calls: 0,
-        #[cfg(test)]
-        joint_commit_polls: 0,
-        #[cfg(test)]
-        take_promotion_work_calls: 0,
-        #[cfg(test)]
-        drive_pending_install_calls: 0,
-        #[cfg(test)]
-        service_caller_metadata_calls: 0,
-        #[cfg(test)]
-        commit_calls: 0,
-    };
+        ..DriverSetup::for_test(coordinator)
+    });
     driver.set_completion_source(Box::new(crate::attach::NativeCompletionMinter::new()));
     let started = Instant::now();
     loop {
         driver.on_tick();
-        match driver.display.as_ref().expect("display").promotion_state() {
+        match driver.display().expect("display").promotion_state() {
             PromotionState::Active => break,
             PromotionState::Refused(refusal) => panic!(
                 "live promotion refused: {refusal:?}; gaps: {:?}",
@@ -687,7 +559,7 @@ pub(crate) fn classic_promotion_full_loop_for_test(
         }
     }
     let pair = driver
-        .selected
+        .selected()
         .installed_promotion()
         .as_ref()
         .expect("an Active display has an installed promotion")
@@ -696,7 +568,7 @@ pub(crate) fn classic_promotion_full_loop_for_test(
     // can complete in the same tick the cancel lands, so inferring it
     // from the retiring slot afterwards races. Exit below implies the
     // wind-down recorded and retired exactly this domain.
-    let installed_domain = driver.seat.lane().map(|lane| lane.domain());
+    let installed_domain = driver.seat().lane().map(|lane| lane.domain());
     assert_eq!(
         pair.caller(),
         caller.0,
@@ -708,25 +580,24 @@ pub(crate) fn classic_promotion_full_loop_for_test(
         "the installed pair names the request"
     );
     driver
-        .display
-        .as_mut()
+        .display_mut()
         .expect("display")
         .cancel_promotion_for_test();
     let stopping = Instant::now();
     loop {
         driver.on_tick();
-        if driver.selected.installed_promotion().is_none()
-            && driver.selected.retiring_domain().is_none()
-            && driver.selected.is_idle()
+        if driver.selected().installed_promotion().is_none()
+            && driver.selected().retiring_domain().is_none()
+            && driver.selected().is_idle()
         {
             break;
         }
         assert!(
             stopping.elapsed() < retire_within,
             "live promotion stalled before retire: installed={:?} retiring={:?} idle={}; gaps: {:?}",
-            driver.selected.installed_promotion().is_some(),
-            driver.selected.retiring_domain(),
-            driver.selected.is_idle(),
+            driver.selected().installed_promotion().is_some(),
+            driver.selected().retiring_domain(),
+            driver.selected().is_idle(),
             scope_gaps_for_test(&mut driver),
         );
         std::thread::sleep(Duration::from_millis(10));
@@ -740,9 +611,9 @@ pub(crate) fn classic_promotion_full_loop_for_test(
 /// Drain the coordinator's scope gaps for a test failure message.
 #[cfg(test)]
 pub(super) fn scope_gaps_for_test(driver: &mut ClassicDriver<'_>) -> Vec<(String, String)> {
-    driver.coordinator.registry_mut().publish();
+    driver.coordinator_mut().registry_mut().publish();
     driver
-        .coordinator
+        .coordinator()
         .registry()
         .gaps()
         .iter()

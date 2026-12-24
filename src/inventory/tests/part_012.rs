@@ -73,11 +73,11 @@ fn presentation_guard_stream_keeps_prior_view() {
     );
     // The registry advances behind the pending publication...
     driver
-        .coordinator
+        .coordinator_mut()
         .note_scope_gap("staged behind pending".into(), "y".into());
-    driver.coordinator.commit_batch(false).unwrap();
-    driver.seat.install(joint_lane(WindDownIo::completing(), false));
-    driver.seat.set_commit_pending(true);
+    driver.coordinator_mut().commit_batch(false).unwrap();
+    driver.seat_mut().install(joint_lane(WindDownIo::completing(), false));
+    driver.seat_mut().set_commit_pending(true);
     assert!(driver.publication_pending(), "the harness driver pends");
     // ...but the guarded view is None, so nothing emits.
     assert!(
@@ -91,7 +91,7 @@ fn presentation_guard_stream_keeps_prior_view() {
     );
     // The skip left emitter baselines untouched: resolving the
     // publication streams the staged gap fresh.
-    driver.seat.set_commit_pending(false);
+    driver.seat_mut().set_commit_pending(false);
     assert!(!driver.publication_pending(), "the commit resolved");
     let view = stream_view_guarded(&driver, &mut state, "system", 1, 3)
         .expect("the resolved pass publishes");
@@ -117,7 +117,7 @@ fn presentation_guard_stream_advances_without_pending() {
     coordinator.note_scope_gap("baseline gap".into(), "x".into());
     coordinator.commit_batch(false).unwrap();
     let headless = headless_display();
-    let driver = driver_with_display(&mut coordinator, headless.display);
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
     assert!(
         !driver.publication_pending(),
         "the idle driver does not pend"
@@ -136,9 +136,9 @@ fn presentation_guard_stream_advances_without_pending() {
     );
     let baseline = stream_sink_records(&mut reader);
     driver
-        .coordinator
+        .coordinator_mut()
         .note_scope_gap("second gap".into(), "y".into());
-    driver.coordinator.commit_batch(false).unwrap();
+    driver.coordinator_mut().commit_batch(false).unwrap();
     let view = stream_view_guarded(&driver, &mut state, "system", 1, 3)
         .expect("the second pass publishes");
     assert_eq!(
@@ -193,11 +193,11 @@ fn presentation_guard_dashboard_helper_keeps_prior_view() {
     );
     // The registry advances behind the pending publication...
     driver
-        .coordinator
+        .coordinator_mut()
         .note_scope_gap("staged behind pending".into(), "y".into());
-    driver.coordinator.commit_batch(false).unwrap();
-    driver.seat.install(joint_lane(WindDownIo::completing(), false));
-    driver.seat.set_commit_pending(true);
+    driver.coordinator_mut().commit_batch(false).unwrap();
+    driver.seat_mut().install(joint_lane(WindDownIo::completing(), false));
+    driver.seat_mut().set_commit_pending(true);
     assert!(driver.publication_pending(), "the harness driver pends");
     // ...but the guarded helper yields no views: no emit, and no
     // display view for the caller to offer.
@@ -212,7 +212,7 @@ fn presentation_guard_dashboard_helper_keeps_prior_view() {
     );
     // The skip left emitter baselines untouched: resolving the
     // publication streams the staged gap fresh.
-    driver.seat.set_commit_pending(false);
+    driver.seat_mut().set_commit_pending(false);
     assert!(!driver.publication_pending(), "the commit resolved");
     let (display, error) =
         dashboard_pass_guarded(&driver, &mut stream, &mut state, &report, "system", 1, 3)
@@ -241,7 +241,7 @@ fn presentation_guard_dashboard_helper_advances_without_pending() {
     coordinator.note_scope_gap("baseline gap".into(), "x".into());
     coordinator.commit_batch(false).unwrap();
     let headless = headless_display();
-    let driver = driver_with_display(&mut coordinator, headless.display);
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
     assert!(
         !driver.publication_pending(),
         "the idle driver does not pend"
@@ -256,9 +256,9 @@ fn presentation_guard_dashboard_helper_advances_without_pending() {
     assert!(error.is_none());
     let baseline = stream_sink_records(&mut reader);
     driver
-        .coordinator
+        .coordinator_mut()
         .note_scope_gap("second gap".into(), "y".into());
-    driver.coordinator.commit_batch(false).unwrap();
+    driver.coordinator_mut().commit_batch(false).unwrap();
     let (display, error) =
         dashboard_pass_guarded(&driver, &mut stream, &mut state, &report, "system", 1, 3)
             .expect("the second pass publishes");
@@ -283,7 +283,7 @@ fn presentation_guard_classic_final_keeps_prior_view() {
     coordinator.commit_batch(false).unwrap();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.seat.install(joint_lane(WindDownIo::completing(), false));
+    driver.seat_mut().install(joint_lane(WindDownIo::completing(), false));
     let mut state = StreamState::new();
     // The last completed pass retains the prior (with the seated
     // lane's summary, which the reuse keeps).
@@ -291,10 +291,10 @@ fn presentation_guard_classic_final_keeps_prior_view() {
         .expect("the unpending pass publishes");
     // The registry advances behind the pending publication...
     driver
-        .coordinator
+        .coordinator_mut()
         .note_scope_gap("staged behind pending".into(), "y".into());
-    driver.coordinator.commit_batch(false).unwrap();
-    driver.seat.set_commit_pending(true);
+    driver.coordinator_mut().commit_batch(false).unwrap();
+    driver.seat_mut().set_commit_pending(true);
     assert!(driver.publication_pending(), "the harness driver pends");
     // ...but the final reuses the prior view.
     let final_view = final_view_guarded(&driver, &state, "system", 1, 9);
@@ -320,7 +320,7 @@ fn presentation_guard_classic_final_advances_without_pending() {
     coordinator.note_scope_gap("baseline gap".into(), "x".into());
     coordinator.commit_batch(false).unwrap();
     let headless = headless_display();
-    let driver = driver_with_display(&mut coordinator, headless.display);
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
     assert!(
         !driver.publication_pending(),
         "the idle driver does not pend"
@@ -329,9 +329,9 @@ fn presentation_guard_classic_final_advances_without_pending() {
     let prior = stream_view_guarded(&driver, &mut state, "system", 1, 2)
         .expect("the unpending pass publishes");
     driver
-        .coordinator
+        .coordinator_mut()
         .note_scope_gap("staged late gap".into(), "y".into());
-    driver.coordinator.commit_batch(false).unwrap();
+    driver.coordinator_mut().commit_batch(false).unwrap();
     let final_view = final_view_guarded(&driver, &state, "system", 1, 9);
     assert!(
         final_view
@@ -360,15 +360,15 @@ fn presentation_guard_dashboard_final_keeps_prior_view() {
     coordinator.commit_batch(false).unwrap();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.seat.install(joint_lane(WindDownIo::completing(), false));
+    driver.seat_mut().install(joint_lane(WindDownIo::completing(), false));
     let mut state = StreamState::new();
     let prior = stream_view_guarded(&driver, &mut state, "system", 1, 2)
         .expect("the unpending pass publishes");
     driver
-        .coordinator
+        .coordinator_mut()
         .note_scope_gap("staged behind pending".into(), "y".into());
-    driver.coordinator.commit_batch(false).unwrap();
-    driver.seat.set_commit_pending(true);
+    driver.coordinator_mut().commit_batch(false).unwrap();
+    driver.seat_mut().set_commit_pending(true);
     assert!(driver.publication_pending(), "the harness driver pends");
     let final_view = final_view_guarded(&driver, &state, "system", 1, 99);
     assert_eq!(
@@ -393,7 +393,7 @@ fn presentation_guard_dashboard_final_advances_without_pending() {
     coordinator.note_scope_gap("baseline gap".into(), "x".into());
     coordinator.commit_batch(false).unwrap();
     let headless = headless_display();
-    let driver = driver_with_display(&mut coordinator, headless.display);
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
     assert!(
         !driver.publication_pending(),
         "the idle driver does not pend"
@@ -401,9 +401,9 @@ fn presentation_guard_dashboard_final_advances_without_pending() {
     let mut state = StreamState::new();
     stream_view_guarded(&driver, &mut state, "system", 1, 2).expect("the unpending pass publishes");
     driver
-        .coordinator
+        .coordinator_mut()
         .note_scope_gap("staged late gap".into(), "y".into());
-    driver.coordinator.commit_batch(false).unwrap();
+    driver.coordinator_mut().commit_batch(false).unwrap();
     let final_view = final_view_guarded(&driver, &state, "system", 1, 99);
     assert!(
         final_view
@@ -586,17 +586,17 @@ fn presentation_guard_final_without_prior_falls_back_to_fresh_capture() {
     coordinator.commit_batch(false).unwrap();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.seat.install(joint_lane(WindDownIo::completing(), false));
-    driver.seat.set_commit_pending(true);
+    driver.seat_mut().install(joint_lane(WindDownIo::completing(), false));
+    driver.seat_mut().set_commit_pending(true);
     assert!(driver.publication_pending(), "the harness driver pends");
     let state = StreamState::new();
     let final_view = final_view_guarded(&driver, &state, "system", 1, 9);
     let fresh = Presentation::capture(
-        driver.coordinator,
+        driver.coordinator(),
         "system",
         1,
         9,
-        driver.coordinator.passes(),
+        driver.coordinator().passes(),
     );
     assert_eq!(final_view.passes, fresh.passes);
     assert_eq!(final_view.ended_ns, fresh.ended_ns);
@@ -704,11 +704,11 @@ fn lane_stopped_close_ends_stop_for_operator_stop() {
     let headless = headless_display();
     let stop = || true;
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.stop.set_probe(Some(&stop));
+    driver.stop_mut().set_probe(Some(&stop));
     driver.on_stop_requested();
-    assert_eq!(driver.stop.frozen(), Some(true));
+    assert_eq!(driver.stop().frozen(), Some(true));
     driver.on_lane_stopped();
-    let watch = *driver.coordinator.prearm_rows()[0].watch.as_ref().unwrap();
+    let watch = *driver.coordinator().prearm_rows()[0].watch.as_ref().unwrap();
     assert_eq!(watch.state, crate::render::PrearmWatchState::Ended);
     assert_eq!(watch.ended_by, Some(crate::render::PrearmWatchEnd::Stop));
     assert!(watch.until_ns.is_some());
@@ -726,11 +726,11 @@ fn lane_stopped_close_ends_scope_end_for_deadline() {
     let headless = headless_display();
     let stop = || false;
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.stop.set_probe(Some(&stop));
+    driver.stop_mut().set_probe(Some(&stop));
     driver.on_stop_requested();
-    assert_eq!(driver.stop.frozen(), Some(false));
+    assert_eq!(driver.stop().frozen(), Some(false));
     driver.on_lane_stopped();
-    let watch = *driver.coordinator.prearm_rows()[0].watch.as_ref().unwrap();
+    let watch = *driver.coordinator().prearm_rows()[0].watch.as_ref().unwrap();
     assert_eq!(watch.state, crate::render::PrearmWatchState::Ended);
     assert_eq!(
         watch.ended_by,
@@ -756,15 +756,15 @@ fn lane_stopped_keeps_first_prearm_probe_result() {
     let deadline = || false;
     let intruded = || true;
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.stop.set_probe(Some(&deadline));
-    driver.stop.pose_frozen(Some(false));
-    driver.coordinator.freeze_prearm_stop(Some(5_000));
+    driver.stop_mut().set_probe(Some(&deadline));
+    driver.stop_mut().pose_frozen(Some(false));
+    driver.coordinator_mut().freeze_prearm_stop(Some(5_000));
     // Ctrl-C during detach: the probe now reads stop, but the lane stop
     // keeps the entry freeze.
-    driver.stop.set_probe(Some(&intruded));
+    driver.stop_mut().set_probe(Some(&intruded));
     driver.on_lane_stopped();
-    assert_eq!(driver.stop.frozen(), Some(false));
-    let watch = *driver.coordinator.prearm_rows()[0].watch.as_ref().unwrap();
+    assert_eq!(driver.stop().frozen(), Some(false));
+    let watch = *driver.coordinator().prearm_rows()[0].watch.as_ref().unwrap();
     assert_eq!(
         watch.ended_by,
         Some(crate::render::PrearmWatchEnd::ScopeEnd)
@@ -785,7 +785,7 @@ fn presentation_guard_final_refreshes_terminal_prearm_rows() {
     coordinator.take_target_delta();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.seat.install(joint_lane(WindDownIo::completing(), false));
+    driver.seat_mut().install(joint_lane(WindDownIo::completing(), false));
     let mut state = StreamState::new();
     let prior = stream_view_guarded(&driver, &mut state, "system", 1, 2)
         .expect("the unpending pass publishes");
@@ -797,9 +797,9 @@ fn presentation_guard_final_refreshes_terminal_prearm_rows() {
     // The terminal close lands, then the publication pends behind
     // it: the hook's commit refuses and the final keeps the prior.
     driver
-        .coordinator
+        .coordinator_mut()
         .finish_prearm_watches(crate::render::PrearmWatchEnd::ScopeEnd, Some(9_000));
-    driver.seat.set_commit_pending(true);
+    driver.seat_mut().set_commit_pending(true);
     assert!(driver.publication_pending(), "the harness driver pends");
     let final_view = final_view_guarded(&driver, &state, "system", 1, 9);
     let watch = final_view.prearm[0].watch.as_ref().unwrap();

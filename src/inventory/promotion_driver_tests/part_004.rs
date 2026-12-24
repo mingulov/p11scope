@@ -17,17 +17,17 @@ fn settle_joint_finish_single_poll_completes() {
             registry_applied: 0,
         },
     ))));
-    driver.seat.install(lane);
-    driver.seat.set_finish(JointFinishDriver::Polling);
+    driver.seat_mut().install(lane);
+    driver.seat_mut().set_finish(JointFinishDriver::Polling);
     driver.settle_joint_finish();
     assert_eq!(
-        driver.seat.finish(),
+        driver.seat().finish(),
         JointFinishDriver::Published,
         "one poll publishes"
     );
     assert_eq!(
         driver
-            .seat
+            .seat()
             .lane()
             .expect("lane")
             .finish_poll_calls_for_test(),
@@ -45,16 +45,16 @@ fn settle_joint_finish_escalates_on_second_signal() {
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     let mut lane = joint_lane(WindDownIo::completing(), false);
     lane.set_scripted_finish_poll_for_test(Some(Ok(JointCommitProgress::Pending)));
-    driver.seat.install(lane);
-    driver.seat.set_finish(JointFinishDriver::Polling);
-    driver.stop.set_second_signal(Some(&|| true));
+    driver.seat_mut().install(lane);
+    driver.seat_mut().set_finish(JointFinishDriver::Polling);
+    driver.stop_mut().set_second_signal(Some(&|| true));
     driver.settle_joint_finish();
     assert_eq!(
-        driver.seat.finish(),
+        driver.seat().finish(),
         JointFinishDriver::Abandoned,
         "the second signal holds the finish for exit"
     );
-    assert!(driver.seat.is_empty(), "the held lane leaves the driver");
+    assert!(driver.seat().is_empty(), "the held lane leaves the driver");
 }
 
 #[test]
@@ -65,16 +65,16 @@ fn settle_joint_finish_ignores_unbegun_and_legacyless() {
         let mut coordinator = coordinator();
         let headless = headless_display();
         let mut driver = driver_with_display(&mut coordinator, headless.display);
-        driver.seat.install(joint_lane(WindDownIo::completing(), false));
-        driver.seat.set_finish(JointFinishDriver::NotBegun);
+        driver.seat_mut().install(joint_lane(WindDownIo::completing(), false));
+        driver.seat_mut().set_finish(JointFinishDriver::NotBegun);
         driver.settle_joint_finish();
         assert_eq!(
-            driver.seat.finish(),
+            driver.seat().finish(),
             JointFinishDriver::NotBegun,
             "an unbegun finish stays unbegun"
         );
         assert_eq!(
-            driver.joint_step_calls, 0,
+            driver.spies().joint_step_calls, 0,
             "nothing steps an unbegun finish"
         );
     }
@@ -82,15 +82,15 @@ fn settle_joint_finish_ignores_unbegun_and_legacyless() {
         let mut coordinator = coordinator();
         let headless = headless_display();
         let mut driver = driver_with_display(&mut coordinator, headless.display);
-        driver.seat.unseat();
-        driver.seat.set_finish(JointFinishDriver::Polling);
+        driver.seat_mut().unseat();
+        driver.seat_mut().set_finish(JointFinishDriver::Polling);
         driver.settle_joint_finish();
         assert_eq!(
-            driver.seat.finish(),
+            driver.seat().finish(),
             JointFinishDriver::Polling,
             "no lane means no finish to settle"
         );
-        assert_eq!(driver.joint_step_calls, 0, "nothing steps without a lane");
+        assert_eq!(driver.spies().joint_step_calls, 0, "nothing steps without a lane");
     }
 }
 
@@ -117,7 +117,7 @@ fn scan_stop_settles_begun_joint_finish() {
             registry_applied: 0,
         })),
     ]);
-    driver.seat.install(lane);
+    driver.seat_mut().install(lane);
     let outcome = super::tests::retain_with_cause(
         &mut driver,
         crate::inventory_capture::ZeroPassCause::OperatorStop,
@@ -127,13 +127,13 @@ fn scan_stop_settles_begun_joint_finish() {
     assert!(outcome.error.is_none(), "the stop carries no error");
     assert!(outcome.zero_pass.is_some(), "a zero-pass stop is reported");
     assert_eq!(
-        driver.seat.finish(),
+        driver.seat().finish(),
         JointFinishDriver::Published,
         "the scan path settles the begun finish"
     );
     assert_eq!(
         driver
-            .seat
+            .seat()
             .lane()
             .expect("lane")
             .finish_poll_calls_for_test(),
@@ -153,8 +153,8 @@ fn scan_stop_settle_escalation_publishes_held_gap() {
     let mut lane = joint_lane(WindDownIo::completing(), false);
     lane.set_scripted_finish_begin_for_test(Some(Ok(())));
     lane.set_scripted_finish_poll_for_test(Some(Ok(JointCommitProgress::Pending)));
-    driver.seat.install(lane);
-    driver.stop.set_second_signal(Some(&|| true));
+    driver.seat_mut().install(lane);
+    driver.stop_mut().set_second_signal(Some(&|| true));
     let outcome = super::tests::retain_with_cause(
         &mut driver,
         crate::inventory_capture::ZeroPassCause::OperatorStop,
@@ -162,11 +162,11 @@ fn scan_stop_settle_escalation_publishes_held_gap() {
     );
     assert!(outcome.retained.is_none(), "the stopped scan run finalizes");
     assert_eq!(
-        driver.seat.finish(),
+        driver.seat().finish(),
         JointFinishDriver::Abandoned,
         "the second signal holds the scan-path finish"
     );
-    assert!(driver.seat.is_empty(), "the held lane leaves the driver");
+    assert!(driver.seat().is_empty(), "the held lane leaves the driver");
     let held = committed_gaps_by_subject(&mut driver, "joint finish held for exit");
     assert_eq!(held.len(), 1, "the held gap publishes with the stop");
     assert_eq!(
@@ -189,8 +189,8 @@ fn settle_joint_finish_bound_abandons_never_latching_finish() {
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     let mut lane = joint_lane(WindDownIo::completing(), false);
     lane.set_scripted_finish_poll_for_test(Some(Ok(JointCommitProgress::Pending)));
-    driver.seat.install(lane);
-    driver.seat.set_finish(JointFinishDriver::Polling);
+    driver.seat_mut().install(lane);
+    driver.seat_mut().set_finish(JointFinishDriver::Polling);
     let started = Instant::now();
     driver.settle_joint_finish_with_bound(Duration::from_millis(120));
     assert!(
@@ -198,13 +198,13 @@ fn settle_joint_finish_bound_abandons_never_latching_finish() {
         "the settle ends within the bound"
     );
     assert_eq!(
-        driver.seat.finish(),
+        driver.seat().finish(),
         JointFinishDriver::Abandoned,
         "the bound abandons a never-latching finish"
     );
-    assert!(driver.seat.is_empty(), "the held lane leaves the driver");
+    assert!(driver.seat().is_empty(), "the held lane leaves the driver");
     assert_eq!(
-        driver.joint_first_error.get(),
+        driver.joint_first_error().get(),
         Some("joint finish settle bound reached"),
         "the bound keeps its own cause, not a second stop"
     );
@@ -246,22 +246,22 @@ fn settle_joint_finish_latch_mid_settle_abandons() {
         Ok(JointCommitProgress::Pending),
         Err(crate::inventory_semantics::SemanticRefusal::Unavailable),
     ]);
-    driver.seat.install(lane);
-    driver.seat.set_finish(JointFinishDriver::Polling);
+    driver.seat_mut().install(lane);
+    driver.seat_mut().set_finish(JointFinishDriver::Polling);
     driver.settle_joint_finish();
     assert_eq!(
-        driver.seat.finish(),
+        driver.seat().finish(),
         JointFinishDriver::Abandoned,
         "the mid-settle latch abandons the finish"
     );
-    assert!(driver.seat.is_empty(), "the held lane leaves the driver");
+    assert!(driver.seat().is_empty(), "the held lane leaves the driver");
     assert_eq!(
-        driver.joint_first_error.get(),
+        driver.joint_first_error().get(),
         Some("joint finish disposition required"),
         "the first error is kept"
     );
     assert_eq!(
-        driver.joint_step_calls, 3,
+        driver.spies().joint_step_calls, 3,
         "Pending, refusal, then the latch-observing step"
     );
 }
@@ -273,7 +273,7 @@ fn normal_first_stop_finish_refusal_returns_nonzero_without_retained_publication
         let headless = headless_display();
         let mut driver = driver_with_display(&mut coordinator, headless.display);
         if prior_winding_error {
-            driver.joint_first_error.pose("earlier promotion winding refusal");
+            driver.joint_first_error_mut().pose("earlier promotion winding refusal");
         }
         if refused {
             let mut lane = joint_lane(WindDownIo::completing(), false);
@@ -281,16 +281,16 @@ fn normal_first_stop_finish_refusal_returns_nonzero_without_retained_publication
             lane.set_scripted_finish_poll_queue_for_test(vec![Err(
                 crate::inventory_semantics::SemanticRefusal::Unavailable,
             )]);
-            driver.seat.install(lane);
-            driver.coordinator.note_scope_gap(
+            driver.seat_mut().install(lane);
+            driver.coordinator_mut().note_scope_gap(
                 "global native retirement".into(),
                 "original static ownership remains uncertain; replacement admission is blocked"
                     .into(),
             );
         }
-        driver.stop.set_second_signal(Some(&|| false));
-        assert!(!driver.stop.suspended());
-        assert_eq!(driver.seat.finish(), JointFinishDriver::NotBegun);
+        driver.stop_mut().set_second_signal(Some(&|| false));
+        assert!(!driver.stop().suspended());
+        assert_eq!(driver.seat().finish(), JointFinishDriver::NotBegun);
         let stop_now = || true;
         let clock = super::tests::consume_clock(&stop_now);
         let outcome: ClassicOutcome<FacadeLane> =
@@ -299,7 +299,7 @@ fn normal_first_stop_finish_refusal_returns_nonzero_without_retained_publication
             outcome.retained.is_none(),
             "the actual normal stop finalized"
         );
-        assert!(!driver.stop.suspended(), "no posed retained publication");
+        assert!(!driver.stop().suspended(), "no posed retained publication");
         let (stopped, error, zero_pass) =
             driver.consume_outcome(outcome, &clock, &mut |_, _| Ok(()));
         assert!(stopped.is_none(), "no native completion was manufactured");
@@ -308,13 +308,13 @@ fn normal_first_stop_finish_refusal_returns_nonzero_without_retained_publication
             "the informational pass-zero fact stays"
         );
         if refused {
-            assert_eq!(driver.seat.finish(), JointFinishDriver::Abandoned);
+            assert_eq!(driver.seat().finish(), JointFinishDriver::Abandoned);
             assert!(
-                driver.seat.is_empty(),
+                driver.seat().is_empty(),
                 "uncertain custody is held for exit"
             );
-            assert_eq!(driver.joint_begin_calls, 1);
-            assert_eq!(driver.joint_step_calls, 2, "no second signal or backstop");
+            assert_eq!(driver.spies().joint_begin_calls, 1);
+            assert_eq!(driver.spies().joint_step_calls, 2, "no second signal or backstop");
         }
         let terminal = combine_semantic_terminal_errors(error, Ok(()));
         assert_eq!(
@@ -327,7 +327,7 @@ fn normal_first_stop_finish_refusal_returns_nonzero_without_retained_publication
         }
         if prior_winding_error {
             assert_eq!(
-                driver.joint_first_error.get(),
+                driver.joint_first_error().get(),
                 Some("earlier promotion winding refusal"),
                 "a normal stop without terminal abandonment leaves the prior refusal alone"
             );
@@ -404,11 +404,11 @@ fn terminal_finish_refusal_completes_first_stop_without_second_signal_or_backsto
                     lane.set_scripted_finish_poll_queue_for_test(vec![Err(
                         crate::inventory_semantics::SemanticRefusal::Unavailable,
                     )]);
-                    driver.seat.install(lane);
+                    driver.seat_mut().install(lane);
                     if !normal {
-                        driver.seat.set_finish(JointFinishDriver::Polling);
+                        driver.seat_mut().set_finish(JointFinishDriver::Polling);
                     }
-                    driver.coordinator.note_scope_gap(
+                    driver.coordinator_mut().note_scope_gap(
                             "global native retirement".into(),
                             "original static ownership remains uncertain; replacement admission is blocked".into(),
                         );
@@ -416,7 +416,7 @@ fn terminal_finish_refusal_completes_first_stop_without_second_signal_or_backsto
                 } else {
                     None
                 };
-                driver.stop.set_second_signal(Some(&|| false));
+                driver.stop_mut().set_second_signal(Some(&|| false));
                 let stop_now = || normal;
                 let clock = super::tests::consume_clock(&stop_now);
                 let mut publish = |driver: &mut ClassicDriver<'_>, point: Publish<'_>| {
@@ -430,8 +430,8 @@ fn terminal_finish_refusal_completes_first_stop_without_second_signal_or_backsto
                     Ok(())
                 };
                 let mut outcome = if normal {
-                    assert!(!driver.stop.suspended());
-                    assert_eq!(driver.seat.finish(), JointFinishDriver::NotBegun);
+                    assert!(!driver.stop().suspended());
+                    assert_eq!(driver.seat().finish(), JointFinishDriver::NotBegun);
                     run_classic_finalizing(&mut driver, None, &clock, None, &mut publish)
                 } else {
                     super::tests::retain_with_cause(
@@ -442,7 +442,7 @@ fn terminal_finish_refusal_completes_first_stop_without_second_signal_or_backsto
                 };
                 if normal {
                     assert!(outcome.retained.is_none(), "real normal first stop: {case}");
-                    assert!(!driver.stop.suspended(), "no posed retained publication: {case}");
+                    assert!(!driver.stop().suspended(), "no posed retained publication: {case}");
                 }
                 if refused && !normal {
                     let run = outcome
@@ -471,9 +471,9 @@ fn terminal_finish_refusal_completes_first_stop_without_second_signal_or_backsto
                         .contains("stopped with 0 completed passes")
                 );
                 if refused {
-                    assert_eq!(driver.seat.finish(), JointFinishDriver::Abandoned);
-                    assert!(driver.seat.is_empty(), "the lane is held for exit");
-                    assert_eq!(driver.joint_step_calls, 2, "no signal or backstop: {case}");
+                    assert_eq!(driver.seat().finish(), JointFinishDriver::Abandoned);
+                    assert!(driver.seat().is_empty(), "the lane is held for exit");
+                    assert_eq!(driver.spies().joint_step_calls, 2, "no signal or backstop: {case}");
                     assert!(
                         error.as_ref().is_some_and(|error| error
                             .to_string()
@@ -757,22 +757,22 @@ fn final_dispatcher_drains_a_seated_lane_unarmed_tally() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.seat.install(joint_lane(WindDownIo::completing(), false));
+    driver.seat_mut().install(joint_lane(WindDownIo::completing(), false));
     driver.commit_terminal_disclosures_for_final(true, false);
-    assert_eq!(driver.commit_calls, 0, "nothing to drain commits nothing");
+    assert_eq!(driver.spies().commit_calls, 0, "nothing to drain commits nothing");
     driver
-        .seat
+        .seat_mut()
         .lane_mut()
         .expect("seated")
         .pose_retry_unarmed_for_test(9);
     driver.commit_terminal_disclosures_for_final(true, false);
-    assert_eq!(driver.commit_calls, 1, "the unarmed leg commits once");
+    assert_eq!(driver.spies().commit_calls, 1, "the unarmed leg commits once");
     assert_eq!(
-        driver.coordinator.joint_birth_funnel().retry_unarmed_at_cap,
+        driver.coordinator().joint_birth_funnel().retry_unarmed_at_cap,
         9
     );
     assert_eq!(
-        committed_unarmed_retry_rows(driver.coordinator),
+        committed_unarmed_retry_rows(driver.coordinator()),
         vec![9],
         "the final commit itself published the row"
     );
@@ -788,17 +788,17 @@ fn final_dispatcher_names_a_failed_unarmed_commit() {
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     let mut lane = joint_lane(WindDownIo::completing(), false);
     lane.pose_retry_unarmed_for_test(9);
-    driver.seat.install(lane);
+    driver.seat_mut().install(lane);
     fail_next_classic_commit_for_test("posed final commit failure");
     driver.commit_terminal_disclosures_for_final(true, false);
-    assert_eq!(driver.commit_calls, 1, "the unarmed leg tried once");
+    assert_eq!(driver.spies().commit_calls, 1, "the unarmed leg tried once");
     assert!(
-        committed_unarmed_retry_rows(driver.coordinator).is_empty(),
+        committed_unarmed_retry_rows(driver.coordinator()).is_empty(),
         "a failed commit published nothing"
     );
     assert_eq!(
         driver
-            .coordinator
+            .coordinator()
             .registry()
             .staged_scope_gaps_for_test()
             .into_iter()
@@ -809,7 +809,7 @@ fn final_dispatcher_names_a_failed_unarmed_commit() {
         "the failed commit is named with its error"
     );
     assert_eq!(
-        unarmed_retry_rows(driver.coordinator),
+        unarmed_retry_rows(driver.coordinator_mut()),
         vec![9],
         "the row stays staged for a later commit"
     );

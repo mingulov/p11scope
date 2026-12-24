@@ -1,6 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! split-from: src/inventory/terminal.rs
+//! split-from: src/inventory/driver.rs
 
 use super::*;
 
@@ -442,7 +442,7 @@ impl ClassicDriver<'_> {
     pub(in crate::inventory) fn step_final_joint_finish_once(&mut self) -> JointStepOutcome {
         #[cfg(test)]
         {
-            self.joint_step_calls += 1;
+            self.spies.joint_step_calls += 1;
         }
         self.seat.snapshot_summary();
         let mut warn = WarnSink {

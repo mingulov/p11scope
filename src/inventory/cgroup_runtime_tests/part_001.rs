@@ -27,9 +27,7 @@ impl<'a> ObservedDriver<'a> {
     ) -> Self {
         let seal_scope = coordinator.engine_scope_for_test();
         Self {
-            inner: ClassicDriver {
-coordinator,
-inventory_scope: None,
+            inner: ClassicDriver::new(DriverSetup {
 scope: InventoryRunScope::Cgroup,
 scan_seal: ScanSeal::new(seal_scope, false, super::ScanSealSettle::default()),
 cgroup: Some(CgroupDriverState {
@@ -41,35 +39,8 @@ cgroup: Some(CgroupDriverState {
                     last_outcome: None,
                     resume: SnapshotResumeLedger::default(),
                 }),
-max_scan_pids: None,
-guard: UnavailableImageGuard,
-deadline: None,
-attach_backend: crate::attach::BackendSelection::Auto,
-display: None,
-seat: LaneSeat::new(None),
-stop: DriverStop::new(None, None),
-selected: SelectedLanes::new(),
-identity: None,
-joint_first_error: FirstJointError::default(),
-#[cfg(test)]
-terminal_seq_calls: 0,
-#[cfg(test)]
-reclaim_calls: Vec::new(),
-#[cfg(test)]
-joint_begin_calls: 0,
-#[cfg(test)]
-joint_step_calls: 0,
-#[cfg(test)]
-joint_commit_polls: 0,
-#[cfg(test)]
-take_promotion_work_calls: 0,
-#[cfg(test)]
-drive_pending_install_calls: 0,
-#[cfg(test)]
-service_caller_metadata_calls: 0,
-#[cfg(test)]
-commit_calls: 0,
-},
+..DriverSetup::for_test(coordinator)
+}),
             wrapper: None,
             tick: None,
             collections: Arc::new(AtomicUsize::new(0)),
@@ -175,7 +146,7 @@ fn cgroup_runtime_stopped_startup_performs_no_collection() {
     );
     assert_eq!(publications, 0);
     assert_eq!(control.check(), Err(CollectionStop::OperatorStop));
-    assert_eq!(driver.inner.coordinator.registry().caller_count(), 0);
+    assert_eq!(driver.inner.coordinator().registry().caller_count(), 0);
 }
 
 /// The main tick acts only after an actual positive /proc maps read returned.
@@ -321,8 +292,8 @@ fn returning_read_control_gate(reason: GateStop, native: bool) {
     );
     if reason == GateStop::Healthy {
         assert_eq!(control.check(), Ok(()));
-        assert_eq!(driver.inner.coordinator.registry().caller_count(), 1);
-        assert!(driver.inner.coordinator.registry().edges().next().is_some());
+        assert_eq!(driver.inner.coordinator().registry().caller_count(), 1);
+        assert!(driver.inner.coordinator().registry().edges().next().is_some());
     } else if reason == GateStop::Deadline {
         // Owner rule 2026-11-09: pass 0 completes past the deadline,
         // so the run publishes the scanned caller like the healthy
@@ -330,12 +301,12 @@ fn returning_read_control_gate(reason: GateStop, native: bool) {
         // still latches, and the staged delta is never taken past
         // the stop.
         assert_eq!(control.check(), Err(CollectionStop::Deadline));
-        assert_eq!(driver.inner.coordinator.registry().caller_count(), 1);
-        assert!(driver.inner.coordinator.registry().edges().next().is_some());
+        assert_eq!(driver.inner.coordinator().registry().caller_count(), 1);
+        assert!(driver.inner.coordinator().registry().edges().next().is_some());
         assert!(
             !driver
                 .inner
-                .coordinator
+                .coordinator_mut()
                 .take_target_delta()
                 .endpoints
                 .is_empty(),
@@ -344,14 +315,14 @@ fn returning_read_control_gate(reason: GateStop, native: bool) {
     } else {
         assert_eq!(control.check(), Err(CollectionStop::OperatorStop));
         assert_eq!(
-            driver.inner.coordinator.registry().caller_count(),
+            driver.inner.coordinator().registry().caller_count(),
             0,
             "an operator stop still cancels the worker promptly"
         );
         assert!(
             driver
                 .inner
-                .coordinator
+                .coordinator_mut()
                 .take_target_delta()
                 .endpoints
                 .is_empty()
@@ -465,12 +436,12 @@ fn cgroup_short_timed_run_publishes_scanned_pass0() {
         "a publishing pass is not a zero-pass run"
     );
     assert_eq!(
-        driver.inner.coordinator.registry().caller_count(),
+        driver.inner.coordinator().registry().caller_count(),
         1,
         "the scanned caller publishes instead of discarding to 0"
     );
     assert!(
-        driver.inner.coordinator.registry().edges().next().is_some(),
+        driver.inner.coordinator().registry().edges().next().is_some(),
         "the scanned caller's module edge publishes"
     );
 }
@@ -568,7 +539,7 @@ fn cgroup_pass0_without_deadline_still_abandons_a_stalled_worker() {
                 seen: seen.lock().unwrap().clone(),
                 gaps: driver
                     .inner
-                    .coordinator
+                    .coordinator()
                     .registry()
                     .gaps()
                     .iter()
@@ -700,15 +671,15 @@ fn cgroup_short_timed_run_keeps_live_pass_with_attach_gap() {
         "a kept pass is not a zero-pass run"
     );
     assert_eq!(
-        driver.inner.coordinator.registry().caller_count(),
+        driver.inner.coordinator().registry().caller_count(),
         1,
         "the scanned caller publishes instead of discarding to 0"
     );
     assert!(
-        driver.inner.coordinator.registry().edges().next().is_some(),
+        driver.inner.coordinator().registry().edges().next().is_some(),
         "the scanned caller's module edge publishes"
     );
-    let gaps = driver.inner.coordinator.registry().gaps();
+    let gaps = driver.inner.coordinator().registry().gaps();
     assert!(
         gaps.iter()
             .any(|gap| gap.subject == crate::inventory_capture::STOPPED_BEFORE_ATTACH_SUBJECT),
@@ -751,7 +722,7 @@ fn cgroup_preexpired_deadline_stays_honest_empty() {
     );
     assert_eq!(pass_publications, 0, "no pass publishes");
     assert_eq!(
-        driver.inner.coordinator.registry().caller_count(),
+        driver.inner.coordinator().registry().caller_count(),
         0,
         "nothing was seen, so 0 callers is honest"
     );
@@ -761,7 +732,7 @@ fn cgroup_preexpired_deadline_stays_honest_empty() {
         crate::inventory_capture::ZeroPassCause::Deadline
     );
     assert_eq!(zero.discarded, 0, "no collection ran to discard");
-    let gaps = driver.inner.coordinator.registry().gaps();
+    let gaps = driver.inner.coordinator().registry().gaps();
     assert!(
         gaps.iter()
             .any(|gap| gap.subject == "cgroup collection cancelled before launch"),
@@ -810,7 +781,7 @@ fn cgroup_runtime_stopped_native_startup_finalizes_without_fabricating_pass() {
     );
     assert!(result.error.is_none(), "{:?}", result.error);
     assert_eq!(driver.collections.load(Ordering::SeqCst), 0);
-    assert_eq!(driver.inner.coordinator.passes(), 0);
+    assert_eq!(driver.inner.coordinator().passes(), 0);
     assert_eq!(pass_publications, 0);
     assert_eq!(stop_publications, 1);
     assert_eq!(control.check(), Err(CollectionStop::OperatorStop));
@@ -868,11 +839,11 @@ fn cgroup_runtime_fast_result_stop_is_checked_before_apply_commit() {
     // of discarding into 0 callers (the cgroup twin of the kept
     // pass-0). The run control still latches, and no second
     // collection starts.
-    assert_eq!(driver.inner.coordinator.registry().caller_count(), 1);
+    assert_eq!(driver.inner.coordinator().registry().caller_count(), 1);
     assert!(
         !driver
             .inner
-            .coordinator
+            .coordinator_mut()
             .take_target_delta()
             .endpoints
             .is_empty(),

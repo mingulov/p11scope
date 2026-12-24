@@ -10,8 +10,8 @@ fn consume_released_published_lane_completes_without_gap() {
     let polls = Rc::clone(&io.polls);
     let mut lane = joint_lane(io, true);
     lane.set_test_joint_frame(false);
-    driver.seat.install(lane);
-    driver.seat.set_finish(JointFinishDriver::Published);
+    driver.seat_mut().install(lane);
+    driver.seat_mut().set_finish(JointFinishDriver::Published);
     release_gate(&gate);
     let stop = std::cell::Cell::new(false);
     let stop_now = || stop.get();
@@ -24,12 +24,12 @@ fn consume_released_published_lane_completes_without_gap() {
     };
     let (_stopped, _error, _zero) = driver.consume_outcome(outcome, &clock, &mut |_, _| Ok(()));
     assert!(
-        driver.seat.is_empty(),
+        driver.seat().is_empty(),
         "the joined lane releases at the consume"
     );
     assert_eq!(polls.get(), 1, "one poll joins the detach");
     assert!(
-        driver.joint_first_error.get().is_none(),
+        driver.joint_first_error().get().is_none(),
         "no error on a clean join"
     );
     assert!(
@@ -49,24 +49,24 @@ fn repeated_stop_request_escalates_polling_finish() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.seat.install(joint_lane(WindDownIo::completing(), false));
-    driver.seat.set_finish(JointFinishDriver::Polling);
+    driver.seat_mut().install(joint_lane(WindDownIo::completing(), false));
+    driver.seat_mut().set_finish(JointFinishDriver::Polling);
     driver.on_stop_requested();
     assert_eq!(
-        driver.seat.finish(),
+        driver.seat().finish(),
         JointFinishDriver::Polling,
         "the first stop keeps a begun finish"
     );
-    assert!(driver.seat.is_taken(), "the first stop keeps the lane");
+    assert!(driver.seat().is_taken(), "the first stop keeps the lane");
     driver.on_stop_requested();
     assert_eq!(
-        driver.seat.finish(),
+        driver.seat().finish(),
         JointFinishDriver::Abandoned,
         "the second stop escalates the begun finish"
     );
-    assert!(driver.seat.is_empty(), "the escalation holds its lane");
+    assert!(driver.seat().is_empty(), "the escalation holds its lane");
     assert_eq!(
-        driver.joint_first_error.get(),
+        driver.joint_first_error().get(),
         Some("second stop during joint finish"),
         "the escalation keeps its cause"
     );
@@ -92,16 +92,16 @@ fn joint_abandon_commit_failure_is_kept_as_a_gap() {
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     let mut lane = joint_lane(WindDownIo::completing(), false);
     lane.note_joint_finish_failure(SemanticRefusal::Unavailable);
-    driver.seat.install(lane);
+    driver.seat_mut().install(lane);
     FAIL_TERMINAL_PUBLICATION.with(|fail| fail.set(true));
     driver.on_stop_requested();
     assert_eq!(
-        driver.seat.finish(),
+        driver.seat().finish(),
         JointFinishDriver::Abandoned,
         "the abandon proceeds past the commit failure"
     );
     assert_eq!(
-        driver.joint_first_error.get(),
+        driver.joint_first_error().get(),
         Some("joint finish disposition required"),
         "the abandon reason stays the first error"
     );
@@ -130,18 +130,17 @@ fn stop_drains_service_without_installing() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    queue_request(driver.display.as_mut().expect("display"));
+    queue_request(driver.display_mut().expect("display"));
     let request = driver
-        .display
-        .as_mut()
+        .display_mut()
         .expect("display")
         .take_promotion_request()
         .expect("mailbox holds it");
     let capacity = driver
-        .coordinator
+        .coordinator()
         .reserve_promotion_install()
         .expect("capacity reserves");
-    driver.selected
+    driver.selected_mut()
         .start(request, capacity, Box::new(StubActivationSource), || {
             PreparationOutcome::Failed(SelectedPreparationFailure::scripted_settled())
         })
@@ -149,11 +148,11 @@ fn stop_drains_service_without_installing() {
     driver.on_stop_requested();
     // The stop polls once; later hooks drain the service.
     tick_until_idle(&mut driver);
-    assert!(driver.selected.is_idle());
-    assert!(!driver.selected.has_pending_install());
-    assert!(driver.seat.is_empty(), "teardown never installs");
+    assert!(driver.selected().is_idle());
+    assert!(!driver.selected().has_pending_install());
+    assert!(driver.seat().is_empty(), "teardown never installs");
     assert_eq!(
-        driver.display.as_ref().expect("display").promotion_state(),
+        driver.display().expect("display").promotion_state(),
         PromotionState::Ended(PromotionEnd::RunStopped)
     );
 }
@@ -161,43 +160,11 @@ fn stop_drains_service_without_installing() {
 #[test]
 fn quiet_tick_without_display_is_noop() {
     let mut coordinator = coordinator();
-    let mut driver = ClassicDriver {
-coordinator: &mut coordinator,
-inventory_scope: None,
-scope: InventoryRunScope::Pid(std::process::id()),
-scan_seal: ScanSeal::new(Scope::Pid(std::process::id()), false, ScanSealSettle::default()),
-cgroup: None,
-max_scan_pids: None,
-guard: UnavailableImageGuard,
-deadline: None,
-attach_backend: crate::attach::BackendSelection::Auto,
-identity: None,
-display: None,
-seat: LaneSeat::new(None),
-stop: DriverStop::new(None, None),
-selected: SelectedLanes::new(),
-joint_first_error: FirstJointError::default(),
-#[cfg(test)]
-terminal_seq_calls: 0,
-#[cfg(test)]
-reclaim_calls: Vec::new(),
-#[cfg(test)]
-joint_begin_calls: 0,
-#[cfg(test)]
-joint_step_calls: 0,
-#[cfg(test)]
-joint_commit_polls: 0,
-#[cfg(test)]
-take_promotion_work_calls: 0,
-#[cfg(test)]
-drive_pending_install_calls: 0,
-#[cfg(test)]
-service_caller_metadata_calls: 0,
-#[cfg(test)]
-commit_calls: 0,
-};
+    let mut driver = ClassicDriver::new(DriverSetup {
+..DriverSetup::for_test(&mut coordinator)
+});
     driver.on_tick();
-    assert!(driver.selected.is_idle());
+    assert!(driver.selected().is_idle());
     assert!(gaps(&mut driver).is_empty(), "quiet tick records nothing");
 }
 

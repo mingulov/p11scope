@@ -35,7 +35,7 @@ impl ClassicDriver<'_> {
         }
         #[cfg(test)]
         {
-            self.terminal_seq_calls += 1;
+            self.spies.terminal_seq_calls += 1;
         }
         // Publish any pass-staged quantum first: the terminal drain
         // must never backpressure behind it.
@@ -194,7 +194,7 @@ impl ClassicDriver<'_> {
     pub(in crate::inventory) fn drive_pending_install(&mut self) {
         #[cfg(test)]
         {
-            self.drive_pending_install_calls += 1;
+            self.spies.drive_pending_install_calls += 1;
         }
         // After the stop nothing starts; teardown reclaims the handoff.
         if self.stop.requested() || !self.selected.has_pending_install() {
@@ -288,7 +288,7 @@ impl ClassicDriver<'_> {
     pub(in crate::inventory) fn take_promotion_work(&mut self) {
         #[cfg(test)]
         {
-            self.take_promotion_work_calls += 1;
+            self.spies.take_promotion_work_calls += 1;
         }
         use crate::inventory_promotion::PromotionRefusal;
         use crate::inventory_promotion::lifecycle::validate_subset_shape;
@@ -410,7 +410,7 @@ impl ClassicDriver<'_> {
         let taken = self.selected.reclaim_pending_install(end);
         #[cfg(test)]
         if taken {
-            self.reclaim_calls.push(end);
+            self.spies.reclaim_calls.push(end);
         }
         #[cfg(not(test))]
         let _ = taken;

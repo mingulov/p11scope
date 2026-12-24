@@ -347,68 +347,37 @@
         let mut scene = driver_scene(2);
         scene.stub.receipt_free = true;
         scene.lane.install_test_io(Box::new(scene.stub));
-        let mut driver = ClassicDriver {
-coordinator: &mut scene.coordinator,
-inventory_scope: None,
-scope: InventoryRunScope::Pid(std::process::id()),
-scan_seal: ScanSeal::new(Scope::Pid(std::process::id()), false, ScanSealSettle::default()),
-cgroup: None,
-max_scan_pids: None,
-guard: UnavailableImageGuard,
-deadline: None,
-attach_backend: crate::attach::BackendSelection::Auto,
-identity: None,
-display: None,
-seat: LaneSeat::new(Some(scene.lane)),
-stop: DriverStop::new(None, None),
-selected: SelectedLanes::new(),
-joint_first_error: FirstJointError::default(),
-#[cfg(test)]
-terminal_seq_calls: 0,
-#[cfg(test)]
-reclaim_calls: Vec::new(),
-#[cfg(test)]
-joint_begin_calls: 0,
-#[cfg(test)]
-joint_step_calls: 0,
-#[cfg(test)]
-joint_commit_polls: 0,
-#[cfg(test)]
-take_promotion_work_calls: 0,
-#[cfg(test)]
-drive_pending_install_calls: 0,
-#[cfg(test)]
-service_caller_metadata_calls: 0,
-#[cfg(test)]
-commit_calls: 0,
-};
+        let mut driver = ClassicDriver::new(DriverSetup {
+lane: Some(scene.lane),
+..DriverSetup::for_test(&mut scene.coordinator)
+});
         // The first tick stages; a fresh staged batch stays staged
         // across further ticks instead of committing early.
         driver.on_tick();
-        assert!(driver.seat.staged(), "the first tick stages");
-        assert!(driver.coordinator.registry().gaps().is_empty());
+        assert!(driver.seat().staged(), "the first tick stages");
+        assert!(driver.coordinator().registry().gaps().is_empty());
         driver.on_tick();
-        assert!(driver.seat.staged(), "a fresh staged batch stays staged");
+        assert!(driver.seat().staged(), "a fresh staged batch stays staged");
         assert_eq!(
-            driver.coordinator.registry().gaps().len(),
+            driver.coordinator().registry().gaps().len(),
             0,
             "nothing publishes before the staleness deadline"
         );
         // Age past the deadline: the next tick commits the stale
         // batch first, then stages fresh.
         driver
-            .seat
+            .seat_mut()
             .lane_mut()
             .unwrap()
             .age_staged_for_test(Instant::now() - STAGED_SEMANTIC_MAX_AGE - Duration::from_secs(1));
         driver.on_tick();
         assert!(
-            driver.seat.staged(),
+            driver.seat().staged(),
             "a fresh batch stages after the stale commit"
         );
         assert_eq!(
             driver
-                .coordinator
+                .coordinator()
                 .registry()
                 .gaps()
                 .iter()
@@ -419,7 +388,7 @@ commit_calls: 0,
         );
         assert!(
             driver
-                .seat
+                .seat()
                 .lane()
                 .unwrap()
                 .staged_semantic_age()
@@ -433,60 +402,29 @@ commit_calls: 0,
         let mut scene = driver_scene(2);
         scene.stub.saturated = true;
         scene.lane.install_test_io(Box::new(scene.stub));
-        let mut driver = ClassicDriver {
-coordinator: &mut scene.coordinator,
-inventory_scope: None,
-scope: InventoryRunScope::Pid(std::process::id()),
-scan_seal: ScanSeal::new(Scope::Pid(std::process::id()), false, ScanSealSettle::default()),
-cgroup: None,
-max_scan_pids: None,
-guard: UnavailableImageGuard,
-deadline: None,
-attach_backend: crate::attach::BackendSelection::Auto,
-identity: None,
-display: None,
-seat: LaneSeat::new(Some(scene.lane)),
-stop: DriverStop::new(None, None),
-selected: SelectedLanes::new(),
-joint_first_error: FirstJointError::default(),
-#[cfg(test)]
-terminal_seq_calls: 0,
-#[cfg(test)]
-reclaim_calls: Vec::new(),
-#[cfg(test)]
-joint_begin_calls: 0,
-#[cfg(test)]
-joint_step_calls: 0,
-#[cfg(test)]
-joint_commit_polls: 0,
-#[cfg(test)]
-take_promotion_work_calls: 0,
-#[cfg(test)]
-drive_pending_install_calls: 0,
-#[cfg(test)]
-service_caller_metadata_calls: 0,
-#[cfg(test)]
-commit_calls: 0,
-};
+        let mut driver = ClassicDriver::new(DriverSetup {
+lane: Some(scene.lane),
+..DriverSetup::for_test(&mut scene.coordinator)
+});
         // A saturated collection quantum means the EVENTS ring likely
         // still holds more: the tick commits promptly so the next
         // service drains again, instead of waiting for the next pass
         // or the staleness deadline.
         driver.on_tick();
         assert!(
-            !driver.seat.staged(),
+            !driver.seat().staged(),
             "a saturated batch commits on its own tick"
         );
         assert_eq!(
-            driver.commit_calls, 1,
+            driver.spies().commit_calls, 1,
             "one prompt commit per saturated tick"
         );
         driver.on_tick();
         assert!(
-            !driver.seat.staged(),
+            !driver.seat().staged(),
             "every saturated tick commits promptly"
         );
-        assert_eq!(driver.commit_calls, 2, "the drain loop commits every tick");
+        assert_eq!(driver.spies().commit_calls, 2, "the drain loop commits every tick");
     }
 
     #[test]
@@ -495,54 +433,23 @@ commit_calls: 0,
         scene.stub.receipt_free = true;
         scene.stub.ring_loss = std::collections::VecDeque::from([0, 7, 7, 12]);
         scene.lane.install_test_io(Box::new(scene.stub));
-        let mut driver = ClassicDriver {
-coordinator: &mut scene.coordinator,
-inventory_scope: None,
-scope: InventoryRunScope::Pid(std::process::id()),
-scan_seal: ScanSeal::new(Scope::Pid(std::process::id()), false, ScanSealSettle::default()),
-cgroup: None,
-max_scan_pids: None,
-guard: UnavailableImageGuard,
-deadline: None,
-attach_backend: crate::attach::BackendSelection::Auto,
-identity: None,
-display: None,
-seat: LaneSeat::new(Some(scene.lane)),
-stop: DriverStop::new(None, None),
-selected: SelectedLanes::new(),
-joint_first_error: FirstJointError::default(),
-#[cfg(test)]
-terminal_seq_calls: 0,
-#[cfg(test)]
-reclaim_calls: Vec::new(),
-#[cfg(test)]
-joint_begin_calls: 0,
-#[cfg(test)]
-joint_step_calls: 0,
-#[cfg(test)]
-joint_commit_polls: 0,
-#[cfg(test)]
-take_promotion_work_calls: 0,
-#[cfg(test)]
-drive_pending_install_calls: 0,
-#[cfg(test)]
-service_caller_metadata_calls: 0,
-#[cfg(test)]
-commit_calls: 0,
-};
+        let mut driver = ClassicDriver::new(DriverSetup {
+lane: Some(scene.lane),
+..DriverSetup::for_test(&mut scene.coordinator)
+});
         let ring_gaps = |driver: &ClassicDriver<'_>| {
             driver
-                .coordinator
+                .coordinator()
                 .registry()
                 .gaps()
                 .iter()
-                .zip(driver.coordinator.registry().gap_repeats().iter())
+                .zip(driver.coordinator().registry().gap_repeats().iter())
                 .filter(|(gap, _)| gap.subject == "native capture events lost")
                 .map(|(gap, repeats)| (gap.reason.clone(), *repeats))
                 .collect::<Vec<_>>()
         };
         let lane_counts = |driver: &ClassicDriver<'_>| {
-            let lane = driver.seat.lane().unwrap();
+            let lane = driver.seat().lane().unwrap();
             let summary = lane.semantic_summary();
             (
                 lane.shed_calls_disclosed(),
@@ -553,12 +460,12 @@ commit_calls: 0,
         };
         // The first tick stages without committing: nothing disclosed.
         driver.on_tick();
-        assert!(driver.seat.staged(), "the first tick stages");
+        assert!(driver.seat().staged(), "the first tick stages");
         assert!(ring_gaps(&driver).is_empty());
         assert_eq!(lane_counts(&driver), (0, 0, 0, 0));
         // First commit reads a zero counter: still quiet.
         driver
-            .seat
+            .seat_mut()
             .lane_mut()
             .unwrap()
             .age_staged_for_test(Instant::now() - STAGED_SEMANTIC_MAX_AGE - Duration::from_secs(1));
@@ -567,7 +474,7 @@ commit_calls: 0,
         assert_eq!(lane_counts(&driver), (0, 0, 0, 0));
         // The counter rises to 7: one named gap plus exact counts.
         driver
-            .seat
+            .seat_mut()
             .lane_mut()
             .unwrap()
             .age_staged_for_test(Instant::now() - STAGED_SEMANTIC_MAX_AGE - Duration::from_secs(1));
@@ -586,7 +493,7 @@ commit_calls: 0,
         assert_eq!(lane_counts(&driver), (0, 7, 0, 7));
         // A flat read discloses nothing new.
         driver
-            .seat
+            .seat_mut()
             .lane_mut()
             .unwrap()
             .age_staged_for_test(Instant::now() - STAGED_SEMANTIC_MAX_AGE - Duration::from_secs(1));
@@ -596,7 +503,7 @@ commit_calls: 0,
         assert_eq!(lane_counts(&driver), (0, 7, 0, 7));
         // The next rise accumulates onto the same gap row and counts.
         driver
-            .seat
+            .seat_mut()
             .lane_mut()
             .unwrap()
             .age_staged_for_test(Instant::now() - STAGED_SEMANTIC_MAX_AGE - Duration::from_secs(1));
@@ -620,60 +527,29 @@ commit_calls: 0,
         scene.stub.ring_loss_fail = std::collections::VecDeque::from([true, true, false]);
         scene.stub.ring_loss = std::collections::VecDeque::from([5]);
         scene.lane.install_test_io(Box::new(scene.stub));
-        let mut driver = ClassicDriver {
-coordinator: &mut scene.coordinator,
-inventory_scope: None,
-scope: InventoryRunScope::Pid(std::process::id()),
-scan_seal: ScanSeal::new(Scope::Pid(std::process::id()), false, ScanSealSettle::default()),
-cgroup: None,
-max_scan_pids: None,
-guard: UnavailableImageGuard,
-deadline: None,
-attach_backend: crate::attach::BackendSelection::Auto,
-identity: None,
-display: None,
-seat: LaneSeat::new(Some(scene.lane)),
-stop: DriverStop::new(None, None),
-selected: SelectedLanes::new(),
-joint_first_error: FirstJointError::default(),
-#[cfg(test)]
-terminal_seq_calls: 0,
-#[cfg(test)]
-reclaim_calls: Vec::new(),
-#[cfg(test)]
-joint_begin_calls: 0,
-#[cfg(test)]
-joint_step_calls: 0,
-#[cfg(test)]
-joint_commit_polls: 0,
-#[cfg(test)]
-take_promotion_work_calls: 0,
-#[cfg(test)]
-drive_pending_install_calls: 0,
-#[cfg(test)]
-service_caller_metadata_calls: 0,
-#[cfg(test)]
-commit_calls: 0,
-};
+        let mut driver = ClassicDriver::new(DriverSetup {
+lane: Some(scene.lane),
+..DriverSetup::for_test(&mut scene.coordinator)
+});
         let gaps_by_subject = |driver: &ClassicDriver<'_>, subject: &str| {
             driver
-                .coordinator
+                .coordinator()
                 .registry()
                 .gaps()
                 .iter()
-                .zip(driver.coordinator.registry().gap_repeats().iter())
+                .zip(driver.coordinator().registry().gap_repeats().iter())
                 .filter(|(gap, _)| gap.subject == subject)
                 .map(|(gap, repeats)| (gap.reason.clone(), *repeats))
                 .collect::<Vec<_>>()
         };
         // The first tick stages without committing: nothing disclosed.
         driver.on_tick();
-        assert!(driver.seat.staged(), "the first tick stages");
+        assert!(driver.seat().staged(), "the first tick stages");
         assert!(gaps_by_subject(&driver, "native capture events loss unknown").is_empty());
         // The first failed read discloses one unknown gap, and no
         // counted loss (the counter never answered).
         driver
-            .seat
+            .seat_mut()
             .lane_mut()
             .unwrap()
             .age_staged_for_test(Instant::now() - STAGED_SEMANTIC_MAX_AGE - Duration::from_secs(1));
@@ -690,7 +566,7 @@ commit_calls: 0,
         assert!(gaps_by_subject(&driver, "native capture events lost").is_empty());
         // A repeat failure discloses nothing new.
         driver
-            .seat
+            .seat_mut()
             .lane_mut()
             .unwrap()
             .age_staged_for_test(Instant::now() - STAGED_SEMANTIC_MAX_AGE - Duration::from_secs(1));
@@ -706,7 +582,7 @@ commit_calls: 0,
         );
         // The successful read discloses the usual named loss.
         driver
-            .seat
+            .seat_mut()
             .lane_mut()
             .unwrap()
             .age_staged_for_test(Instant::now() - STAGED_SEMANTIC_MAX_AGE - Duration::from_secs(1));
@@ -716,7 +592,7 @@ commit_calls: 0,
             1,
             "a later success still discloses its rise"
         );
-        let lane = driver.seat.lane().unwrap();
+        let lane = driver.seat().lane().unwrap();
         let summary = lane.semantic_summary();
         assert_eq!(
             (

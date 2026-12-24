@@ -23,16 +23,16 @@ pub(crate) fn run_terminal_path_for_test(
         let mut driver = driver_with_display(coordinator, headless.display);
         match seat {
             TerminalSeatForTest::Seated => {
-                driver.seat.install(lane);
-                driver.seat.set_finish(JointFinishDriver::Polling);
-                driver.seat.set_commit_pending(true);
+                driver.seat_mut().install(lane);
+                driver.seat_mut().set_finish(JointFinishDriver::Polling);
+                driver.seat_mut().set_commit_pending(true);
             }
             TerminalSeatForTest::Winding => {
                 let domain = lane.domain();
                 let mut seat = LaneSeat::new(Some(lane));
                 seat.set_finish(JointFinishDriver::Polling);
                 driver
-                    .selected
+                    .selected_mut()
                     .retire(RetiringDomain::pose(domain, WindingLane::new(seat, true)));
             }
             TerminalSeatForTest::Orphan => ExitRetention::hold(lane),
@@ -70,7 +70,7 @@ fn terminal_owner_backstop_resolves_a_skipped_arm() {
     driver.own_terminal_joint_publications(TerminalPath::FinalDispatch);
     SKIP_OWNER_ARM_FOR_TEST.with(|skip| skip.set(false));
     assert!(
-        !driver.coordinator.publication_pending(),
+        !driver.coordinator().publication_pending(),
         "the backstop resolved it"
     );
     let records = take_terminal_records_for_test();
@@ -78,7 +78,7 @@ fn terminal_owner_backstop_resolves_a_skipped_arm() {
     assert_eq!(records[0].owner, PublicationOwner::Orphan);
     assert_eq!(records[0].resolution, TerminalResolution::Abandoned);
     let named: Vec<String> = driver
-        .coordinator
+        .coordinator()
         .registry()
         .staged_scope_gaps_for_test()
         .into_iter()
@@ -105,7 +105,7 @@ fn drop_with_nothing_standing_warns_no_abandon_line() {
     let _ = take_warned_for_test();
     {
         let driver = driver_with_display(&mut coordinator, headless.display);
-        assert!(!driver.coordinator.publication_pending());
+        assert!(!driver.coordinator().publication_pending());
     }
     let records = take_terminal_records_for_test();
     let drops: Vec<_> = records
@@ -226,8 +226,8 @@ fn retained_path_resolves_a_winding_publication_before_its_commits() {
     let mut seated = joint_lane(WindDownIo::completing(), false);
     seated.set_scripted_joint_begin_for_test(Some(Ok(())));
     seated.set_scripted_commit_poll_for_test(Some(Ok(JointCommitProgress::Pending)));
-    driver.seat.install(seated);
-    driver.seat.set_commit_pending(true);
+    driver.seat_mut().install(seated);
+    driver.seat_mut().set_commit_pending(true);
     let outcome = super::tests::retain_with_cause(
         &mut driver,
         crate::inventory_capture::ZeroPassCause::OperatorStop,
@@ -236,10 +236,10 @@ fn retained_path_resolves_a_winding_publication_before_its_commits() {
     let (run, error) = super::tests::retained_run_of(outcome);
     // The lane that suspended the loop leaves; a winding whose
     // finish strands its publication stays beside the run.
-    if let Some(lane) = driver.seat.unseat() {
+    if let Some(lane) = driver.seat_mut().unseat() {
         ExitRetention::hold(lane);
     }
-    driver.seat.set_commit_pending(false);
+    driver.seat_mut().set_commit_pending(false);
     winding_with_pending_publication(&mut driver, None, true);
     let _ = take_terminal_records_for_test();
     pose_terminal_settle_bound_for_test(Some(Duration::from_millis(120)));
@@ -260,7 +260,7 @@ fn retained_path_resolves_a_winding_publication_before_its_commits() {
         Some("joint finish settle bound reached"),
         "the hold names its cause"
     );
-    assert!(!driver.coordinator.publication_pending(), "nothing pends");
+    assert!(!driver.coordinator().publication_pending(), "nothing pends");
     assert_eq!(
         winding_state(&driver),
         (JointFinishDriver::Abandoned, false)
@@ -273,9 +273,9 @@ fn retained_path_resolves_a_winding_publication_before_its_commits() {
     assert_eq!(entry.len(), 1, "{records:?}");
     assert_eq!(entry[0].owner, PublicationOwner::Winding);
     assert_eq!(entry[0].resolution, TerminalResolution::Abandoned);
-    assert_eq!(committed_unarmed_retry_rows(driver.coordinator), vec![5]);
+    assert_eq!(committed_unarmed_retry_rows(driver.coordinator()), vec![5]);
     assert_eq!(
-        committed_subject_count(driver.coordinator, "unfinished joint publication abandoned"),
+        committed_subject_count(driver.coordinator(), "unfinished joint publication abandoned"),
         1
     );
 }
@@ -339,7 +339,7 @@ fn winding_settle_completes_a_publishing_finish() {
             TerminalResolution::Finished,
             "{path:?}: the settle completed the winding's publication"
         );
-        assert!(!driver.coordinator.publication_pending(), "{path:?}");
+        assert!(!driver.coordinator().publication_pending(), "{path:?}");
         assert_eq!(
             winding_state(&driver),
             (JointFinishDriver::Published, true),
@@ -350,9 +350,9 @@ fn winding_settle_completes_a_publishing_finish() {
             3,
             "{path:?}: the settle stepped every scripted poll"
         );
-        assert_eq!(driver.joint_first_error.get(), None, "{path:?}");
+        assert_eq!(driver.joint_first_error().get(), None, "{path:?}");
         driver
-            .coordinator
+            .coordinator_mut()
             .commit_batch(false)
             .expect("the commit after the completed publication runs");
         for subject in [
@@ -361,7 +361,7 @@ fn winding_settle_completes_a_publishing_finish() {
             "joint finish held for exit",
         ] {
             assert_eq!(
-                committed_subject_count(driver.coordinator, subject),
+                committed_subject_count(driver.coordinator(), subject),
                 0,
                 "{path:?}: {subject}"
             );
@@ -371,7 +371,7 @@ fn winding_settle_completes_a_publishing_finish() {
 
 /// The winding lane's finish polls so far.
 fn winding_polls(driver: &ClassicDriver<'_>) -> usize {
-    driver.selected.winding()
+    driver.selected().winding()
         .and_then(|winding| winding.seat().lane())
         .expect("the winding holds its lane")
         .finish_poll_calls_for_test()
@@ -396,8 +396,8 @@ fn retained_drain_bounds_a_finish_that_never_completes() {
     let mut seated = joint_lane(WindDownIo::completing(), false);
     seated.set_scripted_joint_begin_for_test(Some(Ok(())));
     seated.set_scripted_commit_poll_for_test(Some(Ok(JointCommitProgress::Pending)));
-    driver.seat.install(seated);
-    driver.seat.set_commit_pending(true);
+    driver.seat_mut().install(seated);
+    driver.seat_mut().set_commit_pending(true);
     let outcome = super::tests::retain_with_cause(
         &mut driver,
         crate::inventory_capture::ZeroPassCause::OperatorStop,
@@ -406,15 +406,15 @@ fn retained_drain_bounds_a_finish_that_never_completes() {
     let (run, error) = super::tests::retained_run_of(outcome);
     // The seated finish is begun and never completes; its
     // publication stands.
-    driver.seat.set_commit_pending(false);
-    driver.seat.set_finish(JointFinishDriver::Polling);
+    driver.seat_mut().set_commit_pending(false);
+    driver.seat_mut().set_finish(JointFinishDriver::Polling);
     driver
-        .seat
+        .seat_mut()
         .lane_mut()
         .expect("the seated lane")
         .set_scripted_finish_poll_for_test(Some(Ok(JointCommitProgress::Pending)));
-    driver.coordinator.pose_pending_joint_publication_for_test();
-    driver.stop.set_second_signal(Some(&fail_safe));
+    driver.coordinator_mut().pose_pending_joint_publication_for_test();
+    driver.stop_mut().set_second_signal(Some(&fail_safe));
     let _ = take_terminal_records_for_test();
     pose_terminal_settle_bound_for_test(Some(Duration::from_millis(150)));
     let stop_now = || false;
@@ -436,16 +436,16 @@ fn retained_drain_bounds_a_finish_that_never_completes() {
         Some("joint finish settle bound reached"),
         "the bound names its cause"
     );
-    assert!(!driver.coordinator.publication_pending(), "nothing pends");
-    assert_eq!(driver.seat.finish(), JointFinishDriver::Abandoned);
-    assert!(driver.seat.is_empty(), "the lane is held for exit");
+    assert!(!driver.coordinator().publication_pending(), "nothing pends");
+    assert_eq!(driver.seat().finish(), JointFinishDriver::Abandoned);
+    assert!(driver.seat().is_empty(), "the lane is held for exit");
     for (subject, count) in [
         ("joint finish settle bound reached", 1),
         ("unfinished joint publication abandoned", 1),
         ("retained joint publication timed out", 0),
     ] {
         assert_eq!(
-            committed_subject_count(driver.coordinator, subject),
+            committed_subject_count(driver.coordinator(), subject),
             count,
             "{subject}"
         );
@@ -467,10 +467,10 @@ fn winding_with_pending_publication(
         None => lane.set_scripted_finish_poll_for_test(Some(Ok(JointCommitProgress::Pending))),
     }
     lane.pose_retry_unarmed_for_test(5);
-    driver.seat.install(lane);
+    driver.seat_mut().install(lane);
     install_promotion_for_wind_down(driver);
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
-    let winding = driver.selected.winding()
+    let winding = driver.selected().winding()
         .expect("the promotion winds down");
     assert_eq!(
         winding.seat().finish(),
@@ -478,14 +478,14 @@ fn winding_with_pending_publication(
         "the finish is begun"
     );
     if pending {
-        driver.coordinator.pose_pending_joint_publication_for_test();
+        driver.coordinator_mut().pose_pending_joint_publication_for_test();
     }
 }
 
 /// The winding's finish state and whether its lane is still held
 /// by the winding (not by the exit retention).
 fn winding_state(driver: &ClassicDriver<'_>) -> (JointFinishDriver, bool) {
-    let winding = driver.selected.winding()
+    let winding = driver.selected().winding()
         .expect("the winding stays retiring");
     (winding.seat().finish(), winding.seat().is_taken())
 }
@@ -511,7 +511,7 @@ fn stop_during_winding_pending_publication_publishes_the_unarmed_row() {
         "the settle ends at its bound"
     );
     assert!(
-        !driver.coordinator.publication_pending(),
+        !driver.coordinator().publication_pending(),
         "the hold abandoned the winding's publication"
     );
     assert_eq!(
@@ -520,26 +520,26 @@ fn stop_during_winding_pending_publication_publishes_the_unarmed_row() {
         "the winding lane is held for exit"
     );
     assert_eq!(
-        driver.joint_first_error.get(),
+        driver.joint_first_error().get(),
         Some("joint finish settle bound reached"),
         "the bound keeps its own cause"
     );
     driver
-        .coordinator
+        .coordinator_mut()
         .commit_batch(false)
         .expect("the stop's final commit runs past the abandoned publication");
     assert_eq!(
-        driver.coordinator.joint_birth_funnel().retry_unarmed_at_cap,
+        driver.coordinator().joint_birth_funnel().retry_unarmed_at_cap,
         5
     );
-    assert_eq!(committed_unarmed_retry_rows(driver.coordinator), vec![5]);
+    assert_eq!(committed_unarmed_retry_rows(driver.coordinator()), vec![5]);
     for subject in [
         "unfinished joint publication abandoned",
         "joint finish settle bound reached",
         "joint finish held for exit",
     ] {
         assert_eq!(
-            committed_subject_count(driver.coordinator, subject),
+            committed_subject_count(driver.coordinator(), subject),
             1,
             "{subject} publishes once"
         );
@@ -554,7 +554,7 @@ fn stop_during_winding_pending_publication_second_signal_holds_at_once() {
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     winding_with_pending_publication(&mut driver, None, true);
-    driver.stop.set_second_signal(Some(&|| true));
+    driver.stop_mut().set_second_signal(Some(&|| true));
     driver.on_stop_requested();
     driver.settle_joint_finish();
     assert_eq!(
@@ -562,20 +562,20 @@ fn stop_during_winding_pending_publication_second_signal_holds_at_once() {
         (JointFinishDriver::Abandoned, false)
     );
     assert_eq!(
-        driver.joint_first_error.get(),
+        driver.joint_first_error().get(),
         Some("second stop during joint finish")
     );
     driver
-        .coordinator
+        .coordinator_mut()
         .commit_batch(false)
         .expect("the final commit runs");
-    assert_eq!(committed_unarmed_retry_rows(driver.coordinator), vec![5]);
+    assert_eq!(committed_unarmed_retry_rows(driver.coordinator()), vec![5]);
     assert_eq!(
-        committed_subject_count(driver.coordinator, "unfinished joint publication abandoned"),
+        committed_subject_count(driver.coordinator(), "unfinished joint publication abandoned"),
         1
     );
     assert_eq!(
-        committed_subject_count(driver.coordinator, "joint finish settle bound reached"),
+        committed_subject_count(driver.coordinator(), "joint finish settle bound reached"),
         0,
         "no bound was reached"
     );
@@ -608,18 +608,18 @@ fn stop_during_winding_pending_publication_latched_step_abandons() {
         winding_state(&driver),
         (JointFinishDriver::Abandoned, false)
     );
-    assert!(!driver.coordinator.publication_pending());
+    assert!(!driver.coordinator().publication_pending());
     driver
-        .coordinator
+        .coordinator_mut()
         .commit_batch(false)
         .expect("the final commit runs");
-    assert_eq!(committed_unarmed_retry_rows(driver.coordinator), vec![5]);
+    assert_eq!(committed_unarmed_retry_rows(driver.coordinator()), vec![5]);
     assert_eq!(
-        committed_subject_count(driver.coordinator, "unfinished joint publication abandoned"),
+        committed_subject_count(driver.coordinator(), "unfinished joint publication abandoned"),
         1
     );
     assert_eq!(
-        committed_subject_count(driver.coordinator, "joint finish settle bound reached"),
+        committed_subject_count(driver.coordinator(), "joint finish settle bound reached"),
         0
     );
 }
@@ -641,22 +641,22 @@ fn stop_during_winding_without_publication_keeps_the_drop_hold() {
         (JointFinishDriver::Polling, true),
         "the winding stays for the drop hold"
     );
-    let polls = driver.selected.winding()
+    let polls = driver.selected().winding()
         .and_then(|winding| winding.seat().lane())
         .expect("winding lane")
         .finish_poll_calls_for_test();
     assert_eq!(polls, 0, "nothing steps a winding with no publication");
     driver
-        .coordinator
+        .coordinator_mut()
         .commit_batch(false)
         .expect("the final commit runs");
-    assert_eq!(committed_unarmed_retry_rows(driver.coordinator), vec![5]);
+    assert_eq!(committed_unarmed_retry_rows(driver.coordinator()), vec![5]);
     assert_eq!(
-        committed_subject_count(driver.coordinator, "promotion wind-down held for exit"),
+        committed_subject_count(driver.coordinator(), "promotion wind-down held for exit"),
         1
     );
     assert_eq!(
-        committed_subject_count(driver.coordinator, "unfinished joint publication abandoned"),
+        committed_subject_count(driver.coordinator(), "unfinished joint publication abandoned"),
         0
     );
 }
@@ -668,7 +668,7 @@ fn committed_gaps_by_subject(
     subject: &str,
 ) -> Vec<(String, String)> {
     driver
-        .coordinator
+        .coordinator()
         .registry()
         .gaps()
         .iter()
@@ -704,10 +704,10 @@ fn joint_stop_publish_discloses_before_final_commit() {
             registry_applied: 0,
         },
     ))));
-    driver.seat.install(lane);
+    driver.seat_mut().install(lane);
     driver.on_stop_requested();
     assert_eq!(
-        driver.seat.finish(),
+        driver.seat().finish(),
         JointFinishDriver::Polling,
         "begin Ok reaches Polling"
     );
@@ -717,7 +717,7 @@ fn joint_stop_publish_discloses_before_final_commit() {
     );
     driver.on_lane_stopped();
     assert_eq!(
-        driver.seat.finish(),
+        driver.seat().finish(),
         JointFinishDriver::Published,
         "the poll publishes"
     );
@@ -725,19 +725,19 @@ fn joint_stop_publish_discloses_before_final_commit() {
     // scripted poll only answers progress, so the scaffolding H0
     // stop runs here (its batch drops unstaged, as in joint_lane).
     let _ = driver
-        .seat
+        .seat_mut()
         .lane_mut()
         .expect("lane")
         .finish_semantic_stop();
     // The seal drains before the completion, as in production: a
     // framed take stays not-ready and the lane never completes.
     driver
-        .seat
+        .seat_mut()
         .lane_mut()
         .expect("lane")
         .set_test_joint_frame(false);
     driver.on_lane_stopped();
-    assert!(driver.seat.is_empty(), "the wound-down lane completes");
+    assert!(driver.seat().is_empty(), "the wound-down lane completes");
     assert_eq!(
         take_warned_for_test(),
         vec![expected_stop_line()],
@@ -745,7 +745,7 @@ fn joint_stop_publish_discloses_before_final_commit() {
     );
     // The final commit publishes the staged scan-refusal gap.
     driver
-        .coordinator
+        .coordinator_mut()
         .commit_batch(false)
         .expect("the final commit runs");
     let scans = committed_gaps_by_subject(&mut driver, "semantic scan refused");
@@ -773,11 +773,11 @@ fn legacy_stop_disclosure_is_unchanged() {
     let counts = scripted_nonzero_stop_counts();
     lane.set_scripted_stop_counts_for_test(Some(counts));
     lane.note_shed_calls(7);
-    driver.seat.install(lane);
+    driver.seat_mut().install(lane);
     driver.on_stop_requested();
     driver.on_lane_stopped();
     assert_eq!(
-        driver.terminal_seq_calls, 1,
+        driver.spies().terminal_seq_calls, 1,
         "the terminal sequence runs once; the safety-net hook discloses nothing further"
     );
     assert_eq!(
@@ -786,7 +786,7 @@ fn legacy_stop_disclosure_is_unchanged() {
         "exactly one legacy stop line"
     );
     driver
-        .coordinator
+        .coordinator_mut()
         .commit_batch(false)
         .expect("the final commit runs");
     let scans = committed_gaps_by_subject(&mut driver, "semantic scan refused");
@@ -815,7 +815,7 @@ fn legacy_stop_disclosure_names_unsettled_ledger_overflow() {
     counts.overflow_refusals = 3;
     lane.set_scripted_stop_counts_for_test(Some(counts));
     lane.note_shed_calls(7);
-    driver.seat.install(lane);
+    driver.seat_mut().install(lane);
     driver.on_stop_requested();
     driver.on_lane_stopped();
     assert_eq!(
@@ -824,7 +824,7 @@ fn legacy_stop_disclosure_names_unsettled_ledger_overflow() {
         "exactly one legacy stop line"
     );
     driver
-        .coordinator
+        .coordinator_mut()
         .commit_batch(false)
         .expect("the final commit runs");
     let scans = committed_gaps_by_subject(&mut driver, "semantic scan refused");

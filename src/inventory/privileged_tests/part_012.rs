@@ -201,21 +201,21 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
     let held_display = super::promotion_driver_tests::headless_display();
     let mut driver =
         super::promotion_driver_tests::driver_with_display(&mut coordinator, held_display.display);
-    driver.seat.install(lane_a);
+    driver.seat_mut().install(lane_a);
     driver.set_completion_source(Box::new(crate::attach::NativeCompletionMinter::new()));
-    let module_a = module_of(driver.coordinator, "soft-copy.so")?;
-    driver.selected.pose_installed(InstalledPromotion {
+    let module_a = module_of(driver.coordinator(), "soft-copy.so")?;
+    driver.selected_mut().pose_installed(InstalledPromotion {
         capture: CaptureId::new(41),
         request: RequestId::new(7),
         pair: PromotionPair::new(caller_a.0, module_a.0),
     });
-    let display = driver.display.as_mut().expect("headless display");
+    let caller_b = caller_of(driver.coordinator(), process_b.pid())?;
+    let module_b = module_of(driver.coordinator(), "soft-copy.so")?;
+    let display = driver.display_mut().expect("headless display");
     ensure!(
         display.promotion_enable(CaptureId::new(41)),
         "the promotion control enables"
     );
-    let caller_b = caller_of(driver.coordinator, process_b.pid())?;
-    let module_b = module_of(driver.coordinator, "soft-copy.so")?;
     display
         .queue_promotion_request_for_test(
             promotion_view_for_live_pair_for_test(CaptureId::new(41), caller_b, module_b),
@@ -229,23 +229,23 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
     // its domain with the promotion flag armed.
     driver.wind_down_installed_promotion(PromotionEnd::LaneClosed);
     ensure!(
-        driver.selected.installed_promotion().is_none(),
+        driver.selected().installed_promotion().is_none(),
         "the wind-down consumes the install"
     );
     ensure!(
-        driver.selected.winding().is_some(),
+        driver.selected().winding().is_some(),
         "A's whole lane winds in its retiring domain"
     );
     ensure!(
-        driver.coordinator.promotion_finish(),
+        driver.coordinator().promotion_finish(),
         "A's promotion finish arms"
     );
     ensure!(
-        has_gap_staged_or_committed(driver.coordinator, "selected promotion ended"),
+        has_gap_staged_or_committed(driver.coordinator(), "selected promotion ended"),
         "the wind-down discloses its end"
     );
     ensure!(
-        driver.selected.winding()
+        driver.selected().winding()
             .is_some_and(|winding| winding.seat().finish() == JointFinishDriver::Polling),
         "A's promotion finish begins polling"
     );
@@ -254,22 +254,22 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
     // takes nothing — no worker, no install, no refusal record.
     driver.take_promotion_work();
     ensure!(
-        driver.take_promotion_work_calls == 1,
+        driver.spies().take_promotion_work_calls == 1,
         "the held take runs once"
     );
-    ensure!(driver.selected.is_idle(), "no preparation starts for B");
-    ensure!(!driver.selected.has_pending_install(), "no install pends for B");
+    ensure!(driver.selected().is_idle(), "no preparation starts for B");
+    ensure!(!driver.selected().has_pending_install(), "no install pends for B");
     ensure!(
-        driver.selected.winding().is_some(),
+        driver.selected().winding().is_some(),
         "A still winds"
     );
     ensure!(
-        !has_gap_staged_or_committed(driver.coordinator, "selected promotion refused"),
+        !has_gap_staged_or_committed(driver.coordinator(), "selected promotion refused"),
         "a held B is not refused either"
     );
     ensure!(
         driver
-            .coordinator
+            .coordinator()
             .registry()
             .instance_semantic_edges()
             .all(|record| record.caller != caller_b),
@@ -290,14 +290,14 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
         );
         std::thread::sleep(Duration::from_millis(10));
     }
-    ensure!(driver.selected.retiring_domain().is_none(), "A's domain retires");
+    ensure!(driver.selected().retiring_domain().is_none(), "A's domain retires");
     ensure!(
-        !driver.coordinator.promotion_finish(),
+        !driver.coordinator().promotion_finish(),
         "the promotion flag clears on retire"
     );
     eprintln!("JOINT_R16 r16c-retire polls={retire_polls}");
     // Twin: A's namespace is gone — the same domain retires no more.
-    let twin = driver.coordinator.retire_joint_domain(
+    let twin = driver.coordinator_mut().retire_joint_domain(
         crate::inventory_promotion::lifecycle::SessionNativeCompletion::scripted(domain_a),
     );
     let Err((_, refusal)) = twin else {
@@ -318,24 +318,23 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
     // pass: fail loudly so it is investigated, never silently absorbed.
     driver.take_promotion_work();
     ensure!(
-        driver.take_promotion_work_calls == 2,
+        driver.spies().take_promotion_work_calls == 2,
         "the released take runs"
     );
     ensure!(
         driver
-            .display
-            .as_mut()
+            .display_mut()
             .expect("headless display")
             .take_promotion_request()
             .is_none(),
         "the released take consumes B's request"
     );
     ensure!(
-        has_gap_staged_or_committed(driver.coordinator, "selected promotion refused"),
+        has_gap_staged_or_committed(driver.coordinator(), "selected promotion refused"),
         "the rebound live-pair view refuses through the bounded path"
     );
     ensure!(
-        driver.selected.is_idle(),
+        driver.selected().is_idle(),
         "no worker starts from a rebound live-pair view"
     );
     eprintln!("JOINT_R16 r16c-take b_taken=ok");
@@ -345,7 +344,7 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
     // before B was admitted.
     ensure!(
         driver
-            .coordinator
+            .coordinator()
             .registry()
             .instance_semantic_edges()
             .all(|record| record.caller != caller_b),
@@ -358,7 +357,7 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
         "joint-r16-soft-b.dr37.json",
     )?;
     // The promotion driver drops here; the coordinator outlives it for B.
-    let coordinator = &mut *driver.coordinator;
+    let coordinator = driver.coordinator_mut();
     let mut lane_b = start_joint_lane(&mut *coordinator, vec![manifest_soft_b])?;
     std::fs::write(&go_b, b"")?;
     process_b.wait_for("DONE ", Duration::from_secs(60))?;

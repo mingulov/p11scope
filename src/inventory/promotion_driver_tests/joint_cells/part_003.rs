@@ -10,13 +10,13 @@
             state,
         } = scene;
         let mut driver = driver_with_display(&mut coordinator, display);
-        driver.seat.install(joint_lane(WindDownIo::completing(), true));
+        driver.seat_mut().install(joint_lane(WindDownIo::completing(), true));
         let (run, error) = retain_publication(&mut driver, state, event, true);
         // The pending commit publishes; the sink fails on the stop.
-        driver.seat.set_commit_pending(false);
+        driver.seat_mut().set_commit_pending(false);
         // The seal drains before the completion, as in production.
         driver
-            .seat
+            .seat_mut()
             .lane_mut()
             .expect("lane")
             .set_test_joint_frame(false);
@@ -69,32 +69,32 @@
         let mut io = WindDownIo::completing();
         let drops = Rc::new(Cell::new(0));
         io.drop_spy = Some(Rc::clone(&drops));
-        driver.seat.install(joint_lane(io, true));
-        let domain = driver.seat.lane().expect("lane").domain();
+        driver.seat_mut().install(joint_lane(io, true));
+        let domain = driver.seat().lane().expect("lane").domain();
         let (_, error) = retain_publication(&mut driver, state, event, false);
         install_promotion_active(&mut driver);
         plant_held_install(&mut driver);
         driver.on_stop_requested();
         assert_eq!(
-            driver.reclaim_calls,
+            driver.spies().reclaim_calls,
             vec![PromotionEnd::RunStopped],
             "H: the held install reclaims once with RunStopped"
         );
         assert!(
-            !driver.selected.has_pending_install(),
+            !driver.selected().has_pending_install(),
             "H: nothing installs after the stop"
         );
         assert!(
             driver
-                .seat
+                .seat()
                 .lane()
                 .is_some_and(|lane| lane.domain() == domain),
             "H: the live lane stays"
         );
         assert_eq!(drops.get(), 0, "O: the lane is kept until joined");
-        assert_eq!(driver.commit_calls, 0, "P: the stop commits nothing");
+        assert_eq!(driver.spies().commit_calls, 0, "P: the stop commits nothing");
         assert_eq!(
-            driver.terminal_seq_calls, 0,
+            driver.spies().terminal_seq_calls, 0,
             "the joint stop runs no terminal sequence"
         );
         if state == JointState::J13 {
@@ -124,18 +124,18 @@
         let drops = Rc::new(Cell::new(0));
         io.drop_spy = Some(Rc::clone(&drops));
         let polls = Rc::clone(&io.polls);
-        driver.seat.install(joint_lane(io, true));
+        driver.seat_mut().install(joint_lane(io, true));
         let (source, mint_polls, _) = CountingSource::scripted(None);
         driver.set_completion_source(Box::new(source));
         let (_, error) = retain_publication(&mut driver, state, event, false);
         driver.on_stop_requested();
         driver.on_stop_requested();
         assert_eq!(
-            driver.seat.finish(),
+            driver.seat().finish(),
             JointFinishDriver::Abandoned,
             "T: the second stop abandons"
         );
-        assert!(driver.seat.is_empty(), "T: the lane is held");
+        assert!(driver.seat().is_empty(), "T: the lane is held");
         assert_eq!(drops.get(), 0, "O: held means never dropped");
         assert_eq!(polls.get(), 0, "T: the typed exit never joins");
         assert_eq!(
@@ -144,7 +144,7 @@
             "T: the typed exit never mints"
         );
         assert_eq!(
-            driver.terminal_seq_calls, 0,
+            driver.spies().terminal_seq_calls, 0,
             "G: the stops run no terminal I/O"
         );
         let holds: Vec<(String, String)> = gaps(&mut driver)
@@ -704,8 +704,8 @@
             }
             plant_held_install(&mut driver);
             driver.on_tick();
-            assert_eq!(driver.seat.is_taken(), !stopped);
-            assert_eq!(driver.selected.has_pending_install(), stopped);
+            assert_eq!(driver.seat().is_taken(), !stopped);
+            assert_eq!(driver.selected().has_pending_install(), stopped);
         }
     }
 
@@ -721,7 +721,7 @@
             if stopped {
                 driver.on_stop_requested();
             }
-            let display = driver.display.as_mut().expect("display");
+            let display = driver.display_mut().expect("display");
             assert!(display.promotion_enable(CaptureId::new(11)));
             display
                 .queue_promotion_request_for_test(
@@ -731,7 +731,7 @@
                 )
                 .expect("exact pair queues");
             driver.on_tick();
-            let display = driver.display.as_mut().expect("display");
+            let display = driver.display_mut().expect("display");
             assert_eq!(display.take_promotion_request().is_some(), stopped);
         }
     }

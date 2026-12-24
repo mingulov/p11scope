@@ -202,11 +202,11 @@ fn terminal_owner_census_refuses_planted_bypasses() {
     );
     // mE: the owner call below the first retained poll, a comment
     // naming it above.
-    let entry = "src/inventory/terminal.rs ClassicDriver::consume_retained_run_with_bound";
+    let entry = "src/inventory/driver.rs ClassicDriver::consume_retained_run_with_bound";
     let moved = with(
         entry,
         planted(
-            "src/inventory/terminal.rs",
+            "src/inventory/driver.rs",
             entry,
             "fn consume_retained_run_with_bound(&mut self) {\n    // own_terminal_joint_publications(TerminalPath::RetainedEntry)\n    let note = \"own_terminal_joint_publications(TerminalPath::RetainedEntry)\";\n    outcome = poll_retained_classic(self, run, error, clock, &mut budget, publish);\n    self.own_terminal_joint_publications(TerminalPath::RetainedEntry);\n}",
         ),
@@ -345,7 +345,7 @@ fn every_terminal_path_variant_reaches_the_owner_once() {
     let expected: BTreeMap<&str, &str> = [
         (
             "DirectStop",
-            "src/inventory/pass.rs ClassicDriver::settle_joint_finish",
+            "src/inventory/driver.rs ClassicDriver::settle_joint_finish",
         ),
         ("Drop", "src/inventory/driver.rs ClassicDriver::drop"),
         (
@@ -354,15 +354,15 @@ fn every_terminal_path_variant_reaches_the_owner_once() {
         ),
         (
             "RetainedDispose",
-            "src/inventory/pass.rs ClassicDriver::dispose_retained",
+            "src/inventory/driver.rs ClassicDriver::dispose_retained",
         ),
         (
             "RetainedEntry",
-            "src/inventory/terminal.rs ClassicDriver::consume_retained_run_with_bound",
+            "src/inventory/driver.rs ClassicDriver::consume_retained_run_with_bound",
         ),
         (
             "RetainedStuck",
-            "src/inventory/terminal.rs ClassicDriver::hold_stuck_retained_joint_publication",
+            "src/inventory/driver.rs ClassicDriver::hold_stuck_retained_joint_publication",
         ),
     ]
     .into_iter()

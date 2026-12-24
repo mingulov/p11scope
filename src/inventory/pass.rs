@@ -9,6 +9,4 @@ mod reclaim;
 pub(crate) use reclaim::*;
 #[path = "pass/commit_events.rs"]
 mod commit_events;
-#[path = "pass/pass_driver.rs"]
-mod pass_driver;
 pub(crate) use commit_events::*;

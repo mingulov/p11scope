@@ -14,41 +14,13 @@ fn drive<L: CaptureLane<PidPin>>(
         InspectScope::System => InventoryScope::System,
     };
     let deadline = Some(Instant::now() + Duration::from_secs(120));
-    let mut driver = ClassicDriver {
-coordinator,
+    let mut driver = ClassicDriver::new(DriverSetup {
 inventory_scope: Some(inventory_scope),
 scope: scope.into(),
 scan_seal: ScanSeal::new(Scope::from(scope), false, ScanSealSettle::default()),
-cgroup: None,
-max_scan_pids: None,
-guard: UnavailableImageGuard,
 deadline,
-attach_backend: crate::attach::BackendSelection::Auto,
-display: None,
-seat: LaneSeat::new(None),
-stop: DriverStop::new(None, None),
-selected: SelectedLanes::new(),
-identity: None,
-joint_first_error: FirstJointError::default(),
-#[cfg(test)]
-terminal_seq_calls: 0,
-#[cfg(test)]
-reclaim_calls: Vec::new(),
-#[cfg(test)]
-joint_begin_calls: 0,
-#[cfg(test)]
-joint_step_calls: 0,
-#[cfg(test)]
-joint_commit_polls: 0,
-#[cfg(test)]
-take_promotion_work_calls: 0,
-#[cfg(test)]
-drive_pending_install_calls: 0,
-#[cfg(test)]
-service_caller_metadata_calls: 0,
-#[cfg(test)]
-commit_calls: 0,
-};
+..DriverSetup::for_test(coordinator)
+});
     let stop = Cell::new(false);
     let stop_now = || stop.get();
     let clock = LoopClock {
@@ -65,7 +37,7 @@ commit_calls: 0,
         &clock,
         &mut |driver: &mut ClassicDriver<'_>, point| {
             if let Publish::Pass { .. } = point {
-                stop.set(on_pass(driver.coordinator.passes())?);
+                stop.set(on_pass(driver.coordinator().passes())?);
             }
             Ok(())
         },
@@ -364,7 +336,7 @@ fn run_stop_offset(
     // Stop through the production finish driver; every loop is bounded.
     let mut driver = joint_finish_driver(&mut coordinator, lane);
     driver.begin_final_joint_finish();
-    let begin = match &driver.seat.finish() {
+    let begin = match &driver.seat().finish() {
         JointFinishDriver::Polling => "polling",
         JointFinishDriver::Published => "published-at-begin",
         JointFinishDriver::Abandoned => "abandoned-at-begin",
@@ -372,8 +344,8 @@ fn run_stop_offset(
     }
     .to_string();
     let mut finish_polls = 0u64;
-    let finish = if !matches!(driver.seat.finish(), JointFinishDriver::Polling) {
-        match &driver.seat.finish() {
+    let finish = if !matches!(driver.seat().finish(), JointFinishDriver::Polling) {
+        match &driver.seat().finish() {
             JointFinishDriver::Published => "published".to_string(),
             JointFinishDriver::Abandoned => "abandoned".to_string(),
             JointFinishDriver::NotBegun => "not-begun".to_string(),
@@ -386,23 +358,19 @@ fn run_stop_offset(
                 break "unpublished".to_string();
             }
             {
-                let (coordinator, seat, first_error) = (
-                    &mut *driver.coordinator,
-                    &mut driver.seat,
-                    &mut driver.joint_first_error,
-                );
+                let (seat, coordinator, first_error) = driver.step_parts();
                 let _step = ClassicDriver::step_begun_joint_finish(seat, coordinator, first_error);
             }
             finish_polls += 1;
-            match &driver.seat.finish() {
+            match &driver.seat().finish() {
                 JointFinishDriver::Published => break "published".to_string(),
                 JointFinishDriver::Abandoned => break "abandoned".to_string(),
                 JointFinishDriver::Polling | JointFinishDriver::NotBegun => {}
             }
         }
     };
-    let first_error = driver.joint_first_error.get().map(str::to_string);
-    let lane_ref = driver.seat.lane().expect("lane");
+    let first_error = driver.joint_first_error().get().map(str::to_string);
+    let lane_ref = driver.seat().lane().expect("lane");
     let latched = lane_ref.joint_finish_disposition_required();
     let latch_code = lane_ref
         .joint_disposition_reason()
@@ -412,8 +380,8 @@ fn run_stop_offset(
          first_error={first_error:?} latched={latched} latch={latch_code:?}"
     );
     let h0_stop = {
-        let coordinator = &mut *driver.coordinator;
-        let lane = driver.seat.lane_mut().expect("lane");
+        let (seat, coordinator, _) = driver.step_parts();
+        let lane = seat.lane_mut().expect("lane");
         match lane.finish_semantic_stop() {
             Some(batch) => {
                 coordinator.stage_semantic_batch(batch);
@@ -444,8 +412,8 @@ fn run_stop_offset(
         if wound_polls >= 600 {
             break "unwound".to_string();
         }
-        let coordinator = &mut *driver.coordinator;
-        let lane = driver.seat.lane_mut().expect("lane");
+        let (seat, coordinator, _) = driver.step_parts();
+        let lane = seat.lane_mut().expect("lane");
         match lane.poll_wound_down(coordinator, &mut std::io::sink()) {
             Ok(true) => break "joined".to_string(),
             Ok(false) => {}
@@ -454,9 +422,9 @@ fn run_stop_offset(
         wound_polls += 1;
         std::thread::sleep(Duration::from_millis(10));
     };
-    let domain = driver.seat.lane().expect("lane").domain();
+    let domain = driver.seat().lane().expect("lane").domain();
     let take = driver
-        .seat
+        .seat_mut()
         .lane_mut()
         .expect("lane")
         .take_joined_session();
@@ -479,12 +447,12 @@ fn run_stop_offset(
             std::thread::sleep(Duration::from_millis(10));
         }
     }
-    let lane_ref = driver.seat.lane().expect("lane");
+    let lane_ref = driver.seat().lane().expect("lane");
     let stash_floor = lane_ref.stash_pending_floor();
     let counts = lane_ref.semantic_stop_call_counts();
     let lane_shed = lane_ref.shed_calls_disclosed();
-    let edge_a = joint_edge_snapshot(driver.coordinator, process_a.pid(), "live-joint-held.so")?;
-    let edge_b = joint_edge_snapshot(driver.coordinator, process_b.pid(), "soft-copy.so")?;
+    let edge_a = joint_edge_snapshot(driver.coordinator(), process_a.pid(), "live-joint-held.so")?;
+    let edge_b = joint_edge_snapshot(driver.coordinator(), process_b.pid(), "soft-copy.so")?;
     for (name, edge) in [("a", &edge_a), ("b", &edge_b)] {
         eprintln!(
             "JOINT_STOP {tag}: edge_{name} joint={} reduced={} started={:?} completed={:?} \
@@ -500,33 +468,33 @@ fn run_stop_offset(
     let (a_semantic, a_count_only) = ledger_semantic_split(&per_function_a);
     let (per_function_b, _, _) = ledger_calls(&process_b.out)?;
     let (b_semantic, b_count_only) = ledger_semantic_split(&per_function_b);
-    let caller_a = caller_of(driver.coordinator, process_a.pid())?;
-    let caller_b = caller_of(driver.coordinator, process_b.pid())?;
-    let module_a = module_of(driver.coordinator, "live-joint-held.so")?;
-    let module_b = module_of(driver.coordinator, "soft-copy.so")?;
+    let caller_a = caller_of(driver.coordinator(), process_a.pid())?;
+    let caller_b = caller_of(driver.coordinator(), process_b.pid())?;
+    let module_a = module_of(driver.coordinator(), "live-joint-held.so")?;
+    let module_b = module_of(driver.coordinator(), "soft-copy.so")?;
     let api_b = edge_b.api_returns.unwrap_or(0);
     let slot_a = count_disclosed_gaps(
-        driver.coordinator,
+        driver.coordinator(),
         "semantic input refused",
         "slot",
         Some(caller_a),
     );
     let slot_b = count_disclosed_gaps(
-        driver.coordinator,
+        driver.coordinator(),
         "semantic input refused",
         "slot",
         Some(caller_b),
     );
     let inst_a = driver
-        .coordinator
+        .coordinator()
         .registry()
         .instance_calls_refused(caller_a);
     let inst_b = driver
-        .coordinator
+        .coordinator()
         .registry()
         .instance_calls_refused(caller_b);
     let reconcile = assert_semantic_reconciled(
-        &mut *driver.coordinator,
+        driver.coordinator_mut(),
         lane_shed,
         &format!("{tag}-stop"),
         &[
@@ -559,7 +527,7 @@ fn run_stop_offset(
         Err(error) => (false, format!("{error:?}")),
     };
     let abandon_gap = driver
-        .coordinator
+        .coordinator()
         .registry()
         .gaps()
         .iter()
@@ -569,7 +537,7 @@ fn run_stop_offset(
                 || gap.subject == "for lane stop"
         })
         .map(|gap| format!("{}: {}", gap.subject, gap.reason));
-    let branch = match joint_branch(driver.coordinator, lane_shed, caller_a, &join) {
+    let branch = match joint_branch(driver.coordinator(), lane_shed, caller_a, &join) {
         JointBranch::Linked => "linked",
         JointBranch::S1 => "s1",
         JointBranch::FellBack => "fell-back",
@@ -578,7 +546,7 @@ fn run_stop_offset(
         JointBranch::Unattributed => "unattributed",
     }
     .to_string();
-    for gap in driver.coordinator.registry().gaps().iter() {
+    for gap in driver.coordinator().registry().gaps().iter() {
         eprintln!(
             "JOINT_STOP {tag}: gap {:?} {:?} caller={:?}",
             gap.subject, gap.reason, gap.caller

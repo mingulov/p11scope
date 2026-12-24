@@ -73,50 +73,22 @@ fn privileged_joint_driver_live_finish_begin_poll_wound_down_lp64() -> Result<()
         );
         std::thread::sleep(Duration::from_millis(250));
     }
-    let mut driver = ClassicDriver {
-coordinator: &mut coordinator,
+    let mut driver = ClassicDriver::new(DriverSetup {
 inventory_scope: Some(InventoryScope::Pid(target.pid())),
 scope: InventoryRunScope::Pid(target.pid()),
 scan_seal: ScanSeal::new(Scope::Pid(target.pid()), false, super::ScanSealSettle::default()),
-cgroup: None,
-max_scan_pids: None,
-guard: UnavailableImageGuard,
-deadline: None,
-attach_backend: crate::attach::BackendSelection::Auto,
-display: None,
-seat: LaneSeat::new(Some(lane)),
-stop: DriverStop::new(None, None),
-selected: SelectedLanes::new(),
-identity: None,
-joint_first_error: FirstJointError::default(),
-#[cfg(test)]
-terminal_seq_calls: 0,
-#[cfg(test)]
-reclaim_calls: Vec::new(),
-#[cfg(test)]
-joint_begin_calls: 0,
-#[cfg(test)]
-joint_step_calls: 0,
-#[cfg(test)]
-joint_commit_polls: 0,
-#[cfg(test)]
-take_promotion_work_calls: 0,
-#[cfg(test)]
-drive_pending_install_calls: 0,
-#[cfg(test)]
-service_caller_metadata_calls: 0,
-#[cfg(test)]
-commit_calls: 0,
-};
+lane: Some(lane),
+..DriverSetup::for_test(&mut coordinator)
+});
     driver.begin_final_joint_finish();
     ensure!(
-        driver.seat.finish() == JointFinishDriver::Polling,
+        driver.seat().finish() == JointFinishDriver::Polling,
         "M1: the live begin returns Ok and polls, got {:?}",
-        driver.seat.finish()
+        driver.seat().finish()
     );
     ensure!(
         !driver
-            .seat
+            .seat()
             .lane()
             .expect("lane")
             .joint_finish_disposition_required(),
@@ -127,17 +99,13 @@ commit_calls: 0,
     let mut polls = 0;
     loop {
         let outcome = {
-            let (coordinator, seat, first_error) = (
-                &mut *driver.coordinator,
-                &mut driver.seat,
-                &mut driver.joint_first_error,
-            );
+            let (seat, coordinator, first_error) = driver.step_parts();
             ClassicDriver::step_begun_joint_finish(seat, coordinator, first_error)
         };
         polls += 1;
         // The publish lands in the driver state; the step outcome
         // only reports staying, wound-down or abandoned.
-        if driver.seat.finish() == JointFinishDriver::Published {
+        if driver.seat().finish() == JointFinishDriver::Published {
             break;
         }
         ensure!(
@@ -150,17 +118,17 @@ commit_calls: 0,
         );
     }
     ensure!(
-        driver.seat.finish() == JointFinishDriver::Published,
+        driver.seat().finish() == JointFinishDriver::Published,
         "M3: the live poll publishes, got {:?} after {polls} polls",
-        driver.seat.finish()
+        driver.seat().finish()
     );
     eprintln!("JOINT_LIVE published_after={polls}");
 
     // H0 stops through the production finish path, then the detach
     // joins and the session hands over.
     {
-        let coordinator = &mut *driver.coordinator;
-        let lane = driver.seat.lane_mut().expect("lane");
+        let (seat, coordinator, _) = driver.step_parts();
+        let lane = seat.lane_mut().expect("lane");
         if let Some(finish) = lane.finish_semantic_stop() {
             coordinator.stage_semantic_batch(finish);
             lane.note_semantic_staged();
@@ -171,8 +139,8 @@ commit_calls: 0,
     }
     let mut wound_polls = 0;
     loop {
-        let coordinator = &mut *driver.coordinator;
-        let lane = driver.seat.lane_mut().expect("lane");
+        let (seat, coordinator, _) = driver.step_parts();
+        let lane = seat.lane_mut().expect("lane");
         match lane.poll_wound_down(coordinator, &mut std::io::sink()) {
             Ok(true) => break,
             Ok(false) => {}
@@ -182,7 +150,7 @@ commit_calls: 0,
         ensure!(wound_polls < 600, "the live detach joins within 600 polls");
         std::thread::sleep(Duration::from_millis(10));
     }
-    let lane = driver.seat.lane_mut().expect("lane");
+    let lane = driver.seat_mut().lane_mut().expect("lane");
     let session = lane
         .take_joined_session()
         .map_err(|refusal| anyhow::anyhow!("the wound-down lane hands its session: {refusal}"))?;

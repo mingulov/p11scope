@@ -1,6 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! split-from: src/inventory/pass.rs
+//! split-from: src/inventory/driver.rs
 
 use super::*;
 
@@ -383,7 +383,7 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
         ) {
             #[cfg(test)]
             {
-                self.joint_step_calls += 1;
+                self.spies.joint_step_calls += 1;
             }
             self.seat.snapshot_summary();
             let mut warn = WarnSink {
@@ -509,7 +509,7 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
         }
         #[cfg(test)]
         {
-            self.service_caller_metadata_calls += 1;
+            self.spies.service_caller_metadata_calls += 1;
         }
         self.coordinator.service_caller_metadata(
             |original, window| match capture.as_mut() {

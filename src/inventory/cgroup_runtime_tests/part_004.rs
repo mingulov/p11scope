@@ -172,7 +172,7 @@ fn cgroup_runtime_precommit_exec_witness_invalidates_original_job_and_retires_ol
     assert_eq!(coordinator.adapter().live_id(child.id()), Some(original));
     log.borrow_mut().clear();
     let mut driver = ObservedDriver::new(&mut coordinator, CollectionControl::new(None));
-    driver.inner.cgroup.as_mut().unwrap().continuation = Some(initial.state);
+    driver.inner.cgroup_mut().as_mut().unwrap().continuation = Some(initial.state);
     driver.log = log.clone();
     let mut publications = 0;
     let result = run_classic_finalizing(
@@ -202,18 +202,18 @@ fn cgroup_runtime_precommit_exec_witness_invalidates_original_job_and_retires_ol
     );
     assert!(result.error.is_none(), "{:?}", result.error);
     assert_eq!(publications, 1);
-    assert_eq!(driver.inner.coordinator.adapter().live_id(child.id()), None);
+    assert_eq!(driver.inner.coordinator().adapter().live_id(child.id()), None);
     assert!(
         driver
             .inner
-            .coordinator
+            .coordinator()
             .adapter()
             .record(original)
             .unwrap()
             .retired
     );
     assert_eq!(
-        driver.inner.coordinator.registry().caller_count(),
+        driver.inner.coordinator().registry().caller_count(),
         1,
         "old history is retained without a successor"
     );

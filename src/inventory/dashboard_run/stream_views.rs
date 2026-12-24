@@ -99,7 +99,7 @@ pub(in crate::inventory) fn dashboard_stream_pass<S: ProcessSource>(
 /// view — so a stuck publication degrades the report instead of
 /// panicking past the stop.
 pub(in crate::inventory) fn publication_pending_for_view(driver: &ClassicDriver<'_>) -> bool {
-    driver.publication_pending() || driver.coordinator.publication_pending()
+    driver.publication_pending() || driver.coordinator().publication_pending()
 }
 
 /// The stream view for one pass or stop publication: `None` while
@@ -124,7 +124,8 @@ pub(in crate::inventory) fn stream_view_guarded(
     // heap then staircases up with each growing view).
     state.last_stream_view = None;
     trim_pass_heap();
-    let mut presentation = stream_presentation(driver.coordinator, scope_label, started_ns, now_ns);
+    let mut presentation =
+        stream_presentation(driver.coordinator(), scope_label, started_ns, now_ns);
     presentation.semantic_capture = driver.semantic_summary();
     let presentation = Arc::new(presentation);
     state.last_stream_view = Some(Arc::clone(&presentation));
@@ -418,7 +419,7 @@ pub(in crate::inventory) fn dashboard_pass_guarded(
         stream,
         state,
         report,
-        driver.coordinator,
+        driver.coordinator(),
         scope_label,
         started_ns,
         now_ns,
@@ -449,15 +450,15 @@ pub(in crate::inventory) fn final_view_guarded(
         // Terminal pre-arm rows are a pure coordinator read, not a
         // registry publication: the hook already ended the watches, so
         // the pending final shows them terminal, like every fresh final.
-        view.prearm = driver.coordinator.prearm_rows();
+        view.prearm = driver.coordinator().prearm_rows();
         return view;
     }
     let mut presentation = Presentation::capture(
-        driver.coordinator,
+        driver.coordinator(),
         scope_label,
         started_ns,
         ended_ns,
-        driver.coordinator.passes(),
+        driver.coordinator().passes(),
     );
     presentation.semantic_capture = driver.semantic_summary();
     presentation

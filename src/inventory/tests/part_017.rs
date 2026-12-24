@@ -143,7 +143,7 @@ fn dropped_winding_lane_retains_the_decoder_total_for_the_tail() {
         let mut driver = driver_with_display(&mut coordinator, headless.display);
         let mut lane = joint_lane(WindDownIo::completing(), false);
         lane.set_scripted_decoder_malformed_for_test(Some(5));
-        driver.selected.retire(RetiringDomain::winding(LaneSeat::new(Some(lane)), true));
+        driver.selected_mut().retire(RetiringDomain::winding(LaneSeat::new(Some(lane)), true));
     }
     assert_eq!(
         coordinator.joint_decoder_diagnosis(),
@@ -191,7 +191,7 @@ fn joint_poll_commit_legacy_lane_keeps_sync_commit() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.seat.install(wind_down_lane(WindDownIo::completing()));
+    driver.seat_mut().install(wind_down_lane(WindDownIo::completing()));
     let outcome = driver.poll_commit(true);
     assert!(
         matches!(
@@ -200,21 +200,21 @@ fn joint_poll_commit_legacy_lane_keeps_sync_commit() {
         ),
         "a legacy commit publishes at once"
     );
-    assert_eq!(driver.commit_calls, 1, "one sync commit runs");
+    assert_eq!(driver.spies().commit_calls, 1, "one sync commit runs");
     assert!(
-        !driver.seat.commit_pending(),
+        !driver.seat().commit_pending(),
         "a legacy commit pends nothing"
     );
     assert_eq!(
         driver
-            .seat
+            .seat()
             .lane()
             .expect("lane stays seated")
             .joint_commit_begin_calls_for_test(),
         0,
         "a legacy commit never begins"
     );
-    assert_eq!(driver.joint_commit_polls, 0, "a legacy commit never polls");
+    assert_eq!(driver.spies().joint_commit_polls, 0, "a legacy commit never polls");
 }
 
 #[test]
@@ -280,7 +280,7 @@ fn joint_poll_commit_pending_repolls_without_rebeginning() {
             registry_applied: 0,
         })),
     ]);
-    driver.seat.install(lane);
+    driver.seat_mut().install(lane);
     // The first call carries the engine change, begins once, and
     // polls Pending; the commit pends across the call.
     let first = driver.poll_commit(true);
@@ -292,19 +292,19 @@ fn joint_poll_commit_pending_repolls_without_rebeginning() {
         "a pending poll stays pending"
     );
     assert!(
-        driver.seat.commit_pending(),
+        driver.seat().commit_pending(),
         "a begun commit pends across hooks"
     );
     assert_eq!(
         driver
-            .seat
+            .seat()
             .lane()
             .expect("lane stays seated")
             .joint_commit_begin_calls_for_test(),
         1,
         "begin runs once per publication"
     );
-    assert_eq!(driver.joint_commit_polls, 1, "the first call polls once");
+    assert_eq!(driver.spies().joint_commit_polls, 1, "the first call polls once");
     // Retries pass false and resume polling without re-beginning.
     let second = driver.poll_commit(false);
     assert!(
@@ -315,19 +315,19 @@ fn joint_poll_commit_pending_repolls_without_rebeginning() {
         "the resumed poll still pends"
     );
     assert!(
-        driver.seat.commit_pending(),
+        driver.seat().commit_pending(),
         "the commit still pends between calls"
     );
     assert_eq!(
         driver
-            .seat
+            .seat()
             .lane()
             .expect("lane stays seated")
             .joint_commit_begin_calls_for_test(),
         1,
         "retries never re-begin"
     );
-    assert_eq!(driver.joint_commit_polls, 2, "every call polls");
+    assert_eq!(driver.spies().joint_commit_polls, 2, "every call polls");
     let third = driver.poll_commit(false);
     assert!(
         matches!(
@@ -337,20 +337,20 @@ fn joint_poll_commit_pending_repolls_without_rebeginning() {
         "the final poll publishes"
     );
     assert!(
-        !driver.seat.commit_pending(),
+        !driver.seat().commit_pending(),
         "a published commit pends nothing"
     );
     assert_eq!(
         driver
-            .seat
+            .seat()
             .lane()
             .expect("lane stays seated")
             .joint_commit_begin_calls_for_test(),
         1,
         "one publication begins exactly once"
     );
-    assert_eq!(driver.joint_commit_polls, 3, "all three calls polled");
-    assert_eq!(driver.commit_calls, 0, "no legacy commit on the Joint path");
+    assert_eq!(driver.spies().joint_commit_polls, 3, "all three calls polled");
+    assert_eq!(driver.spies().commit_calls, 0, "no legacy commit on the Joint path");
     assert!(
         gaps(&mut driver)
             .iter()
@@ -375,26 +375,26 @@ fn joint_service_runs_during_slow_scan_and_staged_retry() {
     io.ticks = Rc::clone(&ticks);
     let mut lane = joint_lane(io, false);
     lane.note_semantic_staged();
-    driver.seat.install(lane);
-    driver.seat.set_staged(true);
+    driver.seat_mut().install(lane);
+    driver.seat_mut().set_staged(true);
     // Thirty hooks is about 300 ms at the 10 ms service cadence:
     // the same hook body the loop runs while a collection blocks.
     for _ in 0..30 {
         driver.on_tick();
     }
-    let lane = driver.seat.lane().expect("lane stays seated");
+    let lane = driver.seat().lane().expect("lane stays seated");
     assert_eq!(
         lane.joint_service_calls_for_test(),
         30,
         "every hook services the Joint lane (contract: at least 20)"
     );
     assert_eq!(
-        driver.commit_calls, 0,
+        driver.spies().commit_calls, 0,
         "no staged-commit retry on the Joint path"
     );
     assert_eq!(ticks.get(), 0, "no legacy lane tick on the Joint path");
     assert!(
-        driver.seat.staged(),
+        driver.seat().staged(),
         "Joint service leaves the staged flag alone"
     );
     assert!(

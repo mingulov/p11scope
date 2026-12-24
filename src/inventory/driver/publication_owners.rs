@@ -117,7 +117,7 @@ impl ClassicDriver<'_> {
                 self.coordinator.set_promotion_finish(true);
                 #[cfg(test)]
                 {
-                    self.joint_begin_calls += 1;
+                    self.spies.joint_begin_calls += 1;
                 }
                 let (seat, disclosed) = retiring.winding_mut().expect("winding").stepping_parts();
                 let lane = seat.lane_mut().expect("winding lane");

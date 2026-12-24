@@ -99,17 +99,17 @@ fn escalate_hold_discloses_ring_loss_on_stop_line_and_summary() {
         !lane.joint_finish_disposition_required(),
         "the twin holds a not-latched lane"
     );
-    driver.seat.install(lane);
-    driver.seat.set_finish(JointFinishDriver::Polling);
+    driver.seat_mut().install(lane);
+    driver.seat_mut().set_finish(JointFinishDriver::Polling);
     driver.escalate_joint_finish("joint finish settle bound reached");
-    assert!(driver.seat.is_empty(), "the lane is held for exit");
+    assert!(driver.seat().is_empty(), "the lane is held for exit");
     assert_eq!(
-        driver.joint_first_error.get(),
+        driver.joint_first_error().get(),
         Some("joint finish settle bound reached"),
         "a not-latched hold keeps the trigger cause"
     );
     let staged: Vec<_> = driver
-        .coordinator
+        .coordinator()
         .registry()
         .staged_scope_gaps_for_test()
         .into_iter()
@@ -150,10 +150,10 @@ fn escalate_hold_finishes_an_unlatched_lane_with_a_named_gap() {
         !lane.joint_finish_disposition_required(),
         "the twin holds a not-latched lane"
     );
-    driver.seat.install(lane);
-    driver.seat.set_finish(JointFinishDriver::Polling);
+    driver.seat_mut().install(lane);
+    driver.seat_mut().set_finish(JointFinishDriver::Polling);
     driver.escalate_joint_finish("joint finish settle bound reached");
-    assert!(driver.seat.is_empty(), "the lane is held for exit");
+    assert!(driver.seat().is_empty(), "the lane is held for exit");
     let summary = driver.semantic_summary();
     assert_eq!(
         summary.status,
@@ -166,7 +166,7 @@ fn escalate_hold_finishes_an_unlatched_lane_with_a_named_gap() {
         "the held lane finished instead of stalling with null"
     );
     let gaps: Vec<_> = driver
-        .coordinator
+        .coordinator()
         .registry()
         .gaps()
         .iter()

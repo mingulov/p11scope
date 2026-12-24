@@ -470,19 +470,19 @@ fn complete_final_joint_lane_settles_a_pending_staged_disposal() {
     );
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.seat.install(lane);
+    driver.seat_mut().install(lane);
     driver.complete_final_joint_lane();
     assert!(
-        driver.seat.is_empty(),
+        driver.seat().is_empty(),
         "the handoff releases the lane shell"
     );
     assert!(
-        !driver.coordinator.registry().staged_disposal_pending(),
+        !driver.coordinator().registry().staged_disposal_pending(),
         "the release drains the pending disposal"
     );
     assert!(
         driver
-            .coordinator
+            .coordinator_mut()
             .registry_mut()
             .take_instance_for_fold(id)
             .is_some(),
@@ -603,14 +603,14 @@ fn complete_final_joint_lane_retains_the_decoder_total_for_the_tail() {
     lane.set_scripted_decoder_malformed_for_test(Some(0));
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.seat.install(lane);
+    driver.seat_mut().install(lane);
     driver.complete_final_joint_lane();
     assert!(
-        driver.seat.is_empty(),
+        driver.seat().is_empty(),
         "the handoff releases the lane shell"
     );
     assert_eq!(
-        driver.coordinator.joint_decoder_diagnosis(),
+        driver.coordinator().joint_decoder_diagnosis(),
         Some(0),
         "the release retains the posed healthy zero"
     );
@@ -630,10 +630,10 @@ fn complete_final_joint_lane_refused_take_keeps_the_old_decoder_total() {
     lane.set_scripted_decoder_malformed_for_test(Some(1));
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.seat.install(lane);
+    driver.seat_mut().install(lane);
     driver.complete_final_joint_lane();
     let held = driver
-        .seat
+        .seat()
         .lane()
         .expect("the refused lane stays seated");
     assert_eq!(
@@ -642,16 +642,15 @@ fn complete_final_joint_lane_refused_take_keeps_the_old_decoder_total() {
         "the posed total stays readable on the held lane"
     );
     assert_eq!(
-        driver.coordinator.joint_decoder_diagnosis(),
+        driver.coordinator().joint_decoder_diagnosis(),
         Some(7),
         "the refused take keeps the older snapshot"
     );
     {
-        let lane = driver
-            .seat
-            .lane_mut()
+        let (seat, coordinator, _) = driver.step_parts();
+let lane = seat.lane_mut()
             .expect("the refused lane stays seated");
-        let wound = lane.poll_wound_down(&mut *driver.coordinator, &mut std::io::sink());
+        let wound = lane.poll_wound_down(coordinator, &mut std::io::sink());
         assert!(
             matches!(wound, Ok(true)),
             "the completing detach joins on retry"
@@ -659,11 +658,11 @@ fn complete_final_joint_lane_refused_take_keeps_the_old_decoder_total() {
     }
     driver.complete_final_joint_lane();
     assert!(
-        driver.seat.is_empty(),
+        driver.seat().is_empty(),
         "the retry hands the session off and releases the lane"
     );
     assert_eq!(
-        driver.coordinator.joint_decoder_diagnosis(),
+        driver.coordinator().joint_decoder_diagnosis(),
         Some(1),
         "the retry stores the new total only after transfer"
     );
@@ -687,10 +686,10 @@ fn complete_final_joint_lane_not_ready_take_keeps_the_old_decoder_total() {
     lane.set_scripted_decoder_malformed_for_test(Some(2));
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.seat.install(lane);
+    driver.seat_mut().install(lane);
     driver.complete_final_joint_lane();
     let held = driver
-        .seat
+        .seat()
         .lane()
         .expect("the framed lane stays seated");
     assert!(
@@ -703,22 +702,22 @@ fn complete_final_joint_lane_not_ready_take_keeps_the_old_decoder_total() {
         "the posed total stays readable on the held lane"
     );
     assert_eq!(
-        driver.coordinator.joint_decoder_diagnosis(),
+        driver.coordinator().joint_decoder_diagnosis(),
         Some(7),
         "the not-ready take keeps the older snapshot"
     );
     driver
-        .seat
+        .seat_mut()
         .lane_mut()
         .expect("the framed lane stays seated")
         .set_test_joint_frame(false);
     driver.complete_final_joint_lane();
     assert!(
-        driver.seat.is_empty(),
+        driver.seat().is_empty(),
         "the retry hands the session off and releases the lane"
     );
     assert_eq!(
-        driver.coordinator.joint_decoder_diagnosis(),
+        driver.coordinator().joint_decoder_diagnosis(),
         Some(2),
         "the retry stores the new total only after transfer"
     );

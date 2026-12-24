@@ -269,14 +269,14 @@ impl ClassicDriver<'_> {
                         self.seat.set_commit_pending(false);
                         #[cfg(test)]
                         {
-                            self.joint_commit_polls += 1;
-                            self.joint_begin_calls += 1;
+                            self.spies.joint_commit_polls += 1;
+                            self.spies.joint_begin_calls += 1;
                         }
                     }
                     NotBegunStep::Stepped => {
                         #[cfg(test)]
                         {
-                            self.joint_commit_polls += 1;
+                            self.spies.joint_commit_polls += 1;
                         }
                     }
                     NotBegunStep::Idle => {}
@@ -291,7 +291,7 @@ impl ClassicDriver<'_> {
         }
         #[cfg(test)]
         {
-            self.joint_step_calls += 1;
+            self.spies.joint_step_calls += 1;
         }
         self.seat.snapshot_summary();
         let mut warn = WarnSink {

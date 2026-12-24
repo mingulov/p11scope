@@ -106,7 +106,7 @@ impl ClassicDriver<'_> {
     pub(in crate::inventory) fn poll_joint_winding(&mut self) -> bool {
         #[cfg(test)]
         {
-            self.joint_step_calls += 1;
+            self.spies.joint_step_calls += 1;
         }
         // No NotBegun arm: the wind-down always begins or transfers
         // (§8.3), so a production winding is never NotBegun here; a
@@ -295,7 +295,7 @@ impl ClassicDriver<'_> {
     ) -> Result<()> {
         #[cfg(test)]
         {
-            self.commit_calls += 1;
+            self.spies.commit_calls += 1;
             record_commit_acquisition_for_test(&acquisition);
             if let Some(text) = take_classic_commit_fault_for_test() {
                 return Err(anyhow::anyhow!(text));
@@ -357,7 +357,7 @@ impl ClassicDriver<'_> {
         }
         #[cfg(test)]
         {
-            self.joint_commit_polls += 1;
+            self.spies.joint_commit_polls += 1;
         }
         let mut budget = crate::inventory_semantics::JointWorkBudget {
             remaining_actions: 1024,

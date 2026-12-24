@@ -13,8 +13,8 @@ fn retained_stuck_joint_publication_holds_for_report_within_bound() {
     let mut lane = joint_lane(WindDownIo::completing(), false);
     lane.set_scripted_joint_begin_for_test(Some(Ok(())));
     lane.set_scripted_commit_poll_for_test(Some(Ok(JointCommitProgress::Pending)));
-    driver.seat.install(lane);
-    driver.seat.set_commit_pending(true);
+    driver.seat_mut().install(lane);
+    driver.seat_mut().set_commit_pending(true);
     let outcome = retain_with_cause(&mut driver, ZeroPassCause::Deadline, None);
     assert!(outcome.retained.is_some(), "the deadline retains the run");
     let (run, error) = retained_run_of(outcome);
@@ -37,13 +37,13 @@ fn retained_stuck_joint_publication_holds_for_report_within_bound() {
         "the retained run finalizes"
     );
     assert!(error.is_none(), "the bound hold folds no run error");
-    assert!(driver.seat.is_empty(), "the stuck lane is held for exit");
+    assert!(driver.seat().is_empty(), "the stuck lane is held for exit");
     assert!(
-        !driver.seat.commit_pending(),
+        !driver.seat().commit_pending(),
         "the held commit pends nothing"
     );
     assert!(
-        driver.joint_first_error.get().is_none(),
+        driver.joint_first_error().get().is_none(),
         "the bound hold keeps no run error"
     );
     assert_eq!(
@@ -71,7 +71,7 @@ fn joint_poll_commit_healthy_run_carries_no_semantic_stop_gap() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.seat.install(wind_down_lane(WindDownIo::completing()));
+    driver.seat_mut().install(wind_down_lane(WindDownIo::completing()));
     let legacy = driver.poll_commit(true);
     assert!(
         matches!(
@@ -80,8 +80,8 @@ fn joint_poll_commit_healthy_run_carries_no_semantic_stop_gap() {
         ),
         "a legacy commit publishes at once"
     );
-    driver.seat.unseat();
-    driver.seat.install(joint_lane(WindDownIo::completing(), false));
+    driver.seat_mut().unseat();
+    driver.seat_mut().install(joint_lane(WindDownIo::completing(), false));
     let fallback = driver.poll_commit(true);
     assert!(
         matches!(
@@ -110,7 +110,7 @@ fn joint_poll_commit_conversion_commit_failure_still_fails() {
     lane.set_scripted_joint_begin_for_test(Some(Err(
         crate::inventory_semantics::JointCommitRefusal::DispositionRequired,
     )));
-    driver.seat.install(lane);
+    driver.seat_mut().install(lane);
     fail_next_classic_commit_for_test("broad commit exploded");
     let outcome = driver.poll_commit(true);
     let error = outcome.expect_err("a broad commit failure still fails the call");
@@ -119,7 +119,7 @@ fn joint_poll_commit_conversion_commit_failure_still_fails() {
         "the broad failure surfaces, not the converted refusal: {error:#}"
     );
     assert!(
-        driver.seat.is_empty(),
+        driver.seat().is_empty(),
         "the lane is already held past the failure"
     );
     let stops: Vec<(String, String)> = gaps(&mut driver)
@@ -146,7 +146,7 @@ fn joint_poll_commit_wedged_publication_names_semantic_cause() {
     lane.set_scripted_joint_begin_for_test(Some(Err(
         crate::inventory_semantics::JointCommitRefusal::DispositionRequired,
     )));
-    driver.seat.install(lane);
+    driver.seat_mut().install(lane);
     driver.on_tick();
     fail_next_classic_commit_for_test(
         "an unfinished Joint publication must resume its original frame",
@@ -163,7 +163,7 @@ fn joint_poll_commit_wedged_publication_names_semantic_cause() {
         "never the internal message: {error:#}"
     );
     assert!(
-        driver.seat.is_empty(),
+        driver.seat().is_empty(),
         "the lane is already held past the failure"
     );
     let warned = super::take_warned_for_test();
@@ -190,7 +190,7 @@ fn joint_poll_commit_held_lane_wedge_names_cause() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    assert!(driver.seat.is_empty(), "the lane is already held");
+    assert!(driver.seat().is_empty(), "the lane is already held");
     fail_next_classic_commit_for_test(
         "an unfinished Joint publication must resume its original frame",
     );
@@ -222,7 +222,7 @@ fn joint_poll_commit_live_legacy_wedge_propagates_raw() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.seat.install(wind_down_lane(WindDownIo::completing()));
+    driver.seat_mut().install(wind_down_lane(WindDownIo::completing()));
     fail_next_classic_commit_for_test(
         "an unfinished Joint publication must resume its original frame",
     );
@@ -258,9 +258,9 @@ fn scan_terminal_prearm_commit_failure_stages_named_gap() {
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     fail_next_classic_commit_for_test("scripted tail commit failure");
     driver.commit_scan_terminal_disclosures(false);
-    assert_eq!(driver.commit_calls, 1, "exactly the pre-arm leg commits");
+    assert_eq!(driver.spies().commit_calls, 1, "exactly the pre-arm leg commits");
     let failures: Vec<(String, String)> = driver
-        .coordinator
+        .coordinator()
         .registry()
         .staged_scope_gaps_for_test()
         .into_iter()
@@ -293,12 +293,12 @@ fn scan_terminal_disclosure_commit_failure_stages_named_gap() {
     assert!(!coordinator.has_prearm(), "no pre-arm poses the leg");
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scan_seal.set_pending(true);
+    driver.scan_seal_mut().set_pending(true);
     fail_next_classic_commit_for_test("scripted tail commit failure");
     driver.commit_scan_terminal_disclosures(false);
-    assert_eq!(driver.commit_calls, 1, "exactly the disclosure leg commits");
+    assert_eq!(driver.spies().commit_calls, 1, "exactly the disclosure leg commits");
     let failures: Vec<(String, String)> = driver
-        .coordinator
+        .coordinator()
         .registry()
         .staged_scope_gaps_for_test()
         .into_iter()
@@ -337,7 +337,7 @@ fn tail_disclosure_guard_stages_each_subject_on_failure() {
         fail_next_classic_commit_for_test("scripted tail commit failure");
         driver.commit_tail_disclosure(subject);
         let failures: Vec<(String, String)> = driver
-            .coordinator
+            .coordinator()
             .registry()
             .staged_scope_gaps_for_test()
             .into_iter()
@@ -361,11 +361,11 @@ fn tail_disclosure_guard_healthy_commit_publishes_silently() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scan_seal.set_pending(true);
+    driver.scan_seal_mut().set_pending(true);
     driver.commit_scan_terminal_disclosures(false);
-    assert_eq!(driver.commit_calls, 1, "exactly the disclosure leg commits");
+    assert_eq!(driver.spies().commit_calls, 1, "exactly the disclosure leg commits");
     let failures: Vec<(String, String)> = driver
-        .coordinator
+        .coordinator()
         .registry()
         .staged_scope_gaps_for_test()
         .into_iter()
@@ -421,7 +421,7 @@ fn scan_tail_reclaim_stall_discloses_exactly() {
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     driver.commit_reclaim_stall_disclosure();
-    assert_eq!(driver.commit_calls, 1, "the stalled leg commits once");
+    assert_eq!(driver.spies().commit_calls, 1, "the stalled leg commits once");
     let disclosed: Vec<(String, String)> = gaps(&mut driver)
         .into_iter()
         .filter(|(subject, _)| subject == "pass-heap reclaim stalled")
@@ -446,9 +446,9 @@ fn scan_tail_reclaim_commit_failure_stages_named_gap() {
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     fail_next_classic_commit_for_test("scripted tail commit failure");
     driver.commit_reclaim_stall_disclosure();
-    assert_eq!(driver.commit_calls, 1, "the stalled leg commits once");
+    assert_eq!(driver.spies().commit_calls, 1, "the stalled leg commits once");
     let failures: Vec<(String, String)> = driver
-        .coordinator
+        .coordinator()
         .registry()
         .staged_scope_gaps_for_test()
         .into_iter()
@@ -490,7 +490,7 @@ fn scan_tail_reclaim_absent_commits_nothing() {
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     driver.commit_reclaim_stall_disclosure();
-    assert_eq!(driver.commit_calls, 0, "no stall means no commit");
+    assert_eq!(driver.spies().commit_calls, 0, "no stall means no commit");
     let reclaim: Vec<(String, String)> = gaps(&mut driver)
         .into_iter()
         .filter(|(subject, _)| {
@@ -538,9 +538,9 @@ fn final_dispatcher_stopped_shape_discloses_reclaim_only() {
     coordinator.pose_reclaim_stall_for_test();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scan_seal.set_pending(true);
+    driver.scan_seal_mut().set_pending(true);
     driver.commit_terminal_disclosures_for_final(true, false);
-    assert_eq!(driver.commit_calls, 1, "only the reclaim leg commits");
+    assert_eq!(driver.spies().commit_calls, 1, "only the reclaim leg commits");
     let published = gaps(&mut driver);
     let stall: Vec<(String, String)> = published
         .iter()
@@ -586,9 +586,9 @@ fn final_dispatcher_unstopped_shape_discloses_both() {
     coordinator.pose_reclaim_stall_for_test();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scan_seal.set_pending(true);
+    driver.scan_seal_mut().set_pending(true);
     driver.commit_terminal_disclosures_for_final(false, false);
-    assert_eq!(driver.commit_calls, 2, "one commit per leg group");
+    assert_eq!(driver.spies().commit_calls, 2, "one commit per leg group");
     let published = gaps(&mut driver);
     let stall: Vec<(String, String)> = published
         .iter()
@@ -622,7 +622,7 @@ fn final_dispatcher_stopped_shape_discloses_settled_aggregates() {
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     driver.commit_terminal_disclosures_for_final(true, false);
-    assert_eq!(driver.commit_calls, 1, "only the settle leg commits");
+    assert_eq!(driver.spies().commit_calls, 1, "only the settle leg commits");
     let published = gaps(&mut driver);
     let settled: Vec<(String, String)> = published
         .into_iter()
@@ -657,7 +657,7 @@ fn final_dispatcher_unstopped_shape_discloses_settled_aggregates() {
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     driver.commit_terminal_disclosures_for_final(false, false);
-    assert_eq!(driver.commit_calls, 1, "only the settle leg commits");
+    assert_eq!(driver.spies().commit_calls, 1, "only the settle leg commits");
     let published = gaps(&mut driver);
     let settled: Vec<(String, String)> = published
         .into_iter()
@@ -687,7 +687,7 @@ fn every_terminal_dispatcher_shape_discloses_pending_aggregates() {
         let mut driver = driver_with_display(&mut coordinator, headless.display);
         driver.commit_terminal_disclosures_for_final(stopped, capture_failed);
         assert_eq!(
-            driver.coordinator.registry().pending_aggregate_loss(),
+            driver.coordinator().registry().pending_aggregate_loss(),
             0,
             "the {shape} tail drains every pending aggregate"
         );
@@ -862,8 +862,8 @@ fn a_process_that_ended_after_the_last_pass_is_retired_in_the_final_view() {
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     driver.commit_terminal_disclosures_for_final(true, false);
-    assert_eq!(driver.commit_calls, 1, "the exit publishes once");
-    let adapter = driver.coordinator.adapter();
+    assert_eq!(driver.spies().commit_calls, 1, "the exit publishes once");
+    let adapter = driver.coordinator().adapter();
     let ended = adapter.record(ended).expect("the ended caller's record");
     assert!(ended.retired, "{ended:?}");
     assert_eq!(
@@ -874,7 +874,7 @@ fn a_process_that_ended_after_the_last_pass_is_retired_in_the_final_view() {
     assert!(!running.retired, "{running:?}");
     // Nothing else ended: the next final dispatch commits nothing.
     driver.commit_terminal_disclosures_for_final(true, false);
-    assert_eq!(driver.commit_calls, 1);
+    assert_eq!(driver.spies().commit_calls, 1);
 }
 
 #[test]
@@ -901,7 +901,7 @@ fn a_failed_identity_gap_commit_is_published_by_the_final_dispatcher() {
     driver.commit_terminal_disclosures_for_final(true, false);
     drop(held);
     // Read what is published, without publishing here.
-    let published = driver.coordinator.registry().gaps();
+    let published = driver.coordinator().registry().gaps();
     assert!(
         published
             .iter()

@@ -604,41 +604,13 @@ fn privileged_native_lane_sigint_during_extend_lp64() -> Result<()> {
     );
     let inventory_scope = InventoryScope::Pid(target.pid());
     let deadline = Some(Instant::now() + Duration::from_secs(120));
-    let mut driver = ClassicDriver {
-coordinator: &mut coordinator,
+    let mut driver = ClassicDriver::new(DriverSetup {
 inventory_scope: Some(inventory_scope),
 scope: InspectScope::Pid(target.pid()).into(),
 scan_seal: ScanSeal::new(Scope::Pid(target.pid()), false, super::ScanSealSettle::default()),
-cgroup: None,
-max_scan_pids: None,
-guard: UnavailableImageGuard,
 deadline,
-attach_backend: crate::attach::BackendSelection::Auto,
-display: None,
-seat: LaneSeat::new(None),
-stop: DriverStop::new(None, None),
-selected: SelectedLanes::new(),
-identity: None,
-joint_first_error: FirstJointError::default(),
-#[cfg(test)]
-terminal_seq_calls: 0,
-#[cfg(test)]
-reclaim_calls: Vec::new(),
-#[cfg(test)]
-joint_begin_calls: 0,
-#[cfg(test)]
-joint_step_calls: 0,
-#[cfg(test)]
-joint_commit_polls: 0,
-#[cfg(test)]
-take_promotion_work_calls: 0,
-#[cfg(test)]
-drive_pending_install_calls: 0,
-#[cfg(test)]
-service_caller_metadata_calls: 0,
-#[cfg(test)]
-commit_calls: 0,
-};
+..DriverSetup::for_test(&mut coordinator)
+});
     let stop = || flag.stopped();
     let clock = LoopClock {
         deadline,

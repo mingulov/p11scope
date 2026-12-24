@@ -12,7 +12,7 @@ fn cgroup_snapshot_resume_converges_across_healthy_multi_pass_advance() {
     ));
     let (_fixture, _child, mut coordinator) = cgroup_provider_scene();
     let mut driver = ObservedDriver::new(&mut coordinator, CollectionControl::new(None));
-    driver.inner.cgroup.as_mut().unwrap().last_outcome = Some(work_limit);
+    driver.inner.cgroup_mut().as_mut().unwrap().last_outcome = Some(work_limit);
     let k1 = resume_key(7, 9, 11);
     let k2 = resume_key(7, 9, 12);
     assert!(pass_resume(
@@ -92,7 +92,7 @@ fn cgroup_snapshot_resume_refuses_recurring_layout_cycles() {
     for swapped in [false, true] {
         let (_fixture, _child, mut coordinator) = cgroup_provider_scene();
         let mut driver = ObservedDriver::new(&mut coordinator, CollectionControl::new(None));
-        driver.inner.cgroup.as_mut().unwrap().last_outcome = Some(work_limit);
+        driver.inner.cgroup_mut().as_mut().unwrap().last_outcome = Some(work_limit);
         let k1 = resume_key(7, 9, 11);
         let k2 = resume_key(7, 9, 12);
         let at = |a: (u64, u64), b: (u64, u64)| {
@@ -147,7 +147,7 @@ fn cgroup_snapshot_resume_admits_advancing_work_past_completed_history() {
     // Layout churn of completed-only objects over 64 passes.
     let (_fixture, _child, mut coordinator) = cgroup_provider_scene();
     let mut driver = ObservedDriver::new(&mut coordinator, CollectionControl::new(None));
-    driver.inner.cgroup.as_mut().unwrap().last_outcome = Some(work_limit);
+    driver.inner.cgroup_mut().as_mut().unwrap().last_outcome = Some(work_limit);
     let fixed = resume_key(7, 9, 11);
     let newcomer = resume_key(7, 9, 12);
     let completed: Vec<_> = (0..128u64)
@@ -189,7 +189,7 @@ fn cgroup_snapshot_resume_admits_advancing_work_past_completed_history() {
         resume_position(entries)
     };
     assert_eq!(
-        driver.inner.cgroup.as_ref().unwrap().resume.posed.len(),
+        driver.inner.cgroup().as_ref().unwrap().resume.posed.len(),
         crate::discovery::scan_pass::MAX_DECODE_CURSORS,
         "the completed-only churn genuinely fills the history"
     );
@@ -204,7 +204,7 @@ fn cgroup_snapshot_resume_admits_advancing_work_past_completed_history() {
     // All-complete control: one converged pass fills the history.
     let (_fixture, _child, mut coordinator) = cgroup_provider_scene();
     let mut driver = ObservedDriver::new(&mut coordinator, CollectionControl::new(None));
-    driver.inner.cgroup.as_mut().unwrap().last_outcome = Some(work_limit);
+    driver.inner.cgroup_mut().as_mut().unwrap().last_outcome = Some(work_limit);
     let full: Vec<_> = (0..crate::discovery::scan_pass::MAX_DECODE_CURSORS as u64)
         .map(|index| {
             (
@@ -233,7 +233,7 @@ fn cgroup_snapshot_resume_admits_advancing_work_past_completed_history() {
     // progress earns no pass.
     let (_fixture, _child, mut coordinator) = cgroup_provider_scene();
     let mut driver = ObservedDriver::new(&mut coordinator, CollectionControl::new(None));
-    driver.inner.cgroup.as_mut().unwrap().last_outcome = Some(work_limit);
+    driver.inner.cgroup_mut().as_mut().unwrap().last_outcome = Some(work_limit);
     let busy = |word: u64| -> Vec<_> {
         (0..crate::discovery::scan_pass::MAX_DECODE_CURSORS as u64)
             .map(|index| {
@@ -258,7 +258,7 @@ fn cgroup_snapshot_resume_admits_advancing_work_past_completed_history() {
         !pass_resume(&mut driver.inner, crowded(950)),
         "an unadmitted pair's progress earns no pass"
     );
-    let resume = &driver.inner.cgroup.as_ref().unwrap().resume;
+    let resume = &driver.inner.cgroup().as_ref().unwrap().resume;
     assert_eq!(resume.posed.refused(), 2, "each refused record is counted");
     assert!(
         crate::discovery::scan_pass::scan_resume_history_full_reason(resume.posed.refused())
@@ -291,7 +291,7 @@ fn cgroup_snapshot_resume_keeps_evicted_completions_covered() {
     for (returning, expect_grant) in [(&victim, false), (&fresh, true)] {
         let (_fixture, _child, mut coordinator) = cgroup_provider_scene();
         let mut driver = ObservedDriver::new(&mut coordinator, CollectionControl::new(None));
-        driver.inner.cgroup.as_mut().unwrap().last_outcome = Some(work_limit);
+        driver.inner.cgroup_mut().as_mut().unwrap().last_outcome = Some(work_limit);
         let mut first = vec![
             (
                 victim.clone(),
@@ -309,7 +309,7 @@ fn cgroup_snapshot_resume_keeps_evicted_completions_covered() {
         );
         assert!(pass_resume(&mut driver.inner, resume_position(first)));
         assert_eq!(
-            driver.inner.cgroup.as_ref().unwrap().resume.posed.len(),
+            driver.inner.cgroup().as_ref().unwrap().resume.posed.len(),
             crate::discovery::scan_pass::MAX_DECODE_CURSORS,
             "the history is full"
         );
@@ -378,7 +378,7 @@ fn cgroup_snapshot_resume_keeps_direct_completion_arrivals_covered() {
     for (restart_layout, expect_grant) in [(300u64, false), (301u64, true)] {
         let (_fixture, _child, mut coordinator) = cgroup_provider_scene();
         let mut driver = ObservedDriver::new(&mut coordinator, CollectionControl::new(None));
-        driver.inner.cgroup.as_mut().unwrap().last_outcome = Some(work_limit);
+        driver.inner.cgroup_mut().as_mut().unwrap().last_outcome = Some(work_limit);
         let mut first = vec![(
             fixed.clone(),
             resume_progress(100, (0, 100), (0, 0), 4, false),
@@ -453,7 +453,7 @@ fn cgroup_snapshot_resume_refuses_admission_when_completions_cannot_be_kept() {
     let newcomer = resume_key(7, 9, 12);
     let (_fixture, _child, mut coordinator) = cgroup_provider_scene();
     let mut driver = ObservedDriver::new(&mut coordinator, CollectionControl::new(None));
-    driver.inner.cgroup.as_mut().unwrap().last_outcome = Some(work_limit);
+    driver.inner.cgroup_mut().as_mut().unwrap().last_outcome = Some(work_limit);
     let completed = |base: u64, count: u64| -> Vec<_> {
         (0..count)
             .map(|index| {
@@ -497,7 +497,7 @@ fn cgroup_snapshot_resume_refuses_admission_when_completions_cannot_be_kept() {
         "a refused newcomer's climb earns no pass"
     );
     assert_eq!(
-        driver.inner.cgroup.as_ref().unwrap().resume.posed.refused(),
+        driver.inner.cgroup().as_ref().unwrap().resume.posed.refused(),
         2,
         "each refused record is counted"
     );
@@ -517,7 +517,7 @@ fn cgroup_snapshot_resume_keeps_completed_sweeps_covered_across_settle() {
     ));
     let (_fixture, _child, mut coordinator) = cgroup_provider_scene();
     let mut driver = ObservedDriver::new(&mut coordinator, CollectionControl::new(None));
-    driver.inner.cgroup.as_mut().unwrap().last_outcome = Some(work_limit);
+    driver.inner.cgroup_mut().as_mut().unwrap().last_outcome = Some(work_limit);
     let k1 = resume_key(7, 9, 11);
     assert!(
         pass_resume(
@@ -571,7 +571,7 @@ fn cgroup_runtime_published_targets_extend_after_scoped_commit_then_receipt_comm
         &mut |driver, publication| {
             if let Publish::Pass { .. } = publication {
                 log.borrow_mut().push("publish".into());
-                assert!(driver.inner.coordinator.registry().edges().next().is_some());
+                assert!(driver.inner.coordinator().registry().edges().next().is_some());
                 published += 1;
             }
             Ok(())
@@ -627,11 +627,11 @@ fn cgroup_runtime_same_image_reentry_reports_validated_callers_without_new_ids()
         .unwrap();
     driver.commit(false).unwrap();
     driver.finish_pass(&mut first).unwrap();
-    assert_eq!(driver.inner.coordinator.registry().caller_count(), 1);
-    assert!(driver.inner.coordinator.registry().edges().next().is_some());
+    assert_eq!(driver.inner.coordinator().registry().caller_count(), 1);
+    assert!(driver.inner.coordinator().registry().edges().next().is_some());
     let original = driver
         .inner
-        .coordinator
+        .coordinator()
         .adapter()
         .live_id(child.id())
         .unwrap();
@@ -647,7 +647,7 @@ fn cgroup_runtime_same_image_reentry_reports_validated_callers_without_new_ids()
     driver.commit(false).unwrap();
     driver.finish_pass(&mut second).unwrap();
     assert_eq!(
-        driver.inner.coordinator.adapter().live_id(child.id()),
+        driver.inner.coordinator().adapter().live_id(child.id()),
         Some(original)
     );
     assert!(
@@ -661,7 +661,7 @@ fn cgroup_runtime_same_image_reentry_reports_validated_callers_without_new_ids()
         second.scan_callers, 1,
         "validated same-image caller remains useful in this pass's report"
     );
-    assert!(driver.inner.coordinator.take_cgroup_completion().is_none());
+    assert!(driver.inner.coordinator_mut().take_cgroup_completion().is_none());
 }
 
 fn run_public_selection(

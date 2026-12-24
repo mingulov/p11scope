@@ -4,9 +4,6 @@
 
 use super::*;
 
-#[path = "terminal/consume_run.rs"]
-mod consume_run;
-
 #[path = "terminal/cleanup.rs"]
 mod cleanup;
 pub(in crate::inventory) use cleanup::*;
@@ -444,55 +441,38 @@ pub(super) fn run_with_terminal_budget(
     if manifests.is_empty() && key_operations && native_available {
         coordinator.note_scan_mint_requested();
     }
-    let mut driver = ClassicDriver {
+    let mut driver = ClassicDriver::new(DriverSetup {
         coordinator: &mut coordinator,
         inventory_scope,
         scope,
         cgroup,
         max_scan_pids,
-        guard: UnavailableImageGuard,
         deadline,
         attach_backend,
         display: None,
-        seat: LaneSeat::new(semantic),
+        lane: semantic,
         scan_seal: ScanSeal::new(
             engine_scope.clone(),
             manifests.is_empty() && key_operations && native_available,
+            // Cgroup passes skip nothing, so eight peeks take what they took.
             if matches!(scope, InventoryRunScope::Cgroup) {
                 ScanSealSettle::default()
             } else {
                 ScanSealSettle::for_run()
             },
         ),
-        stop: DriverStop::new(Some(stop), Some(request.second_signal)),
-        selected: SelectedLanes::new(),
-        joint_first_error: FirstJointError::default(),
-        #[cfg(test)]
-        terminal_seq_calls: 0,
-        #[cfg(test)]
-        reclaim_calls: Vec::new(),
-        #[cfg(test)]
-        joint_begin_calls: 0,
-        #[cfg(test)]
-        joint_step_calls: 0,
-        #[cfg(test)]
-        joint_commit_polls: 0,
-        #[cfg(test)]
-        take_promotion_work_calls: 0,
-        #[cfg(test)]
-        drive_pending_install_calls: 0,
-        #[cfg(test)]
-        service_caller_metadata_calls: 0,
-        #[cfg(test)]
-        commit_calls: 0,
+        stop_probe: Some(stop),
+        second_signal: Some(request.second_signal),
         identity: identity_shared.clone(),
-    };
+    });
     driver.set_completion_source(Box::new(crate::attach::NativeCompletionMinter::new()));
     driver.initialize_joint_lane();
     // Diagnostic-only settlement latency: one env read per run;
     // unset (or anything but exactly `1`) records nothing.
     if crate::discovery::caller_registry::diagnostic_settlement_latency_by_env() {
-        driver.coordinator.set_diagnostic_settlement_latency(true);
+        driver
+            .coordinator_mut()
+            .set_diagnostic_settlement_latency(true);
     }
     let clock = LoopClock {
         deadline,
@@ -506,7 +486,7 @@ pub(super) fn run_with_terminal_budget(
         collection_tick: SERVICE_TICK,
     };
     let mut publish = |driver: &mut ClassicDriver<'_>, point: Publish<'_>| {
-        let coordinator = &*driver.coordinator;
+        let coordinator = driver.coordinator();
         match point {
             Publish::Pass { report, now_ns } => {
                 // Every loop pass publishes exactly once through this
@@ -546,21 +526,16 @@ pub(super) fn run_with_terminal_budget(
                     let _ = crate::sink::try_stderr_line(&crate::render::escape_controls(&error));
                 }
                 drop(presentation);
-                let subset = driver.seat.lane().map(|lane| lane.subset());
-                retire_rendered_callers(
-                    &mut *driver.coordinator,
-                    subset,
-                    &stream,
-                    &mut stream_state,
-                    now_ns,
-                );
+                let (seat, coordinator) = driver.seat_and_coordinator();
+                let subset = seat.lane().map(|lane| lane.subset());
+                retire_rendered_callers(coordinator, subset, &stream, &mut stream_state, now_ns);
                 // The pass freed its pin batch and transient view; hand
                 // the peak back now that both are dead (see
                 // `reclaim_pass_heap`).
                 reclaim_pass_heap();
                 // A0 periodic line: every loop pass publishes through
                 // this arm, so the 60 s check lives here.
-                driver.coordinator.maybe_emit_memory_line();
+                driver.coordinator_mut().maybe_emit_memory_line();
             }
             Publish::Retiring {
                 attached,
@@ -602,7 +577,7 @@ pub(super) fn run_with_terminal_budget(
     let running = run_classic_finalizing(&mut driver, lane, &clock, initial_error, &mut publish);
     let (stopped, capture_error, zero_pass) = driver.consume_outcome(running, &clock, &mut publish);
     // A0 end-of-run line: `-v` stderr only.
-    driver.coordinator.emit_memory_end_line();
+    driver.coordinator().emit_memory_end_line();
     // Terminal pre-arm close for the scan lane only (no `on_lane_stopped`):
     // the native lane already closed before its final commit. The scan
     // tail also discloses post-pass newcomers here (the native lane did
@@ -625,7 +600,7 @@ pub(super) fn run_with_terminal_budget(
     // Both owners stay alive through the final commit, the immutable
     // presentation and every sink attempt; the lane releases after
     // output, beside the native capture it never certified.
-    let semantic_lane = driver.seat.unseat();
+    let semantic_lane = driver.take_lane();
     drop(driver);
     begin_scan_stdout(stdout, stopped.is_some());
     if let Some(stopped) = &stopped {

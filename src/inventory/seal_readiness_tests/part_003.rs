@@ -15,15 +15,15 @@ fn cgroup_finish_pass_attempts_seal_and_seats_over_stable_set() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scope = InventoryRunScope::Cgroup;
-    driver.cgroup = Some(CgroupDriverState::new(None, None).expect("cgroup driver state builds"));
+    *driver.scope_mut() = InventoryRunScope::Cgroup;
+    *driver.cgroup_mut() = Some(CgroupDriverState::new(None, None).expect("cgroup driver state builds"));
     let root = tempfile::tempdir().expect("cgroup root");
-    driver.scan_seal.set_scope(Scope::Cgroup {
+    driver.scan_seal_mut().set_scope(Scope::Cgroup {
         id: 7,
         path: root.path().to_path_buf(),
         dir: std::sync::Arc::new(std::fs::File::open(root.path()).expect("cgroup dir")),
     });
-    driver.scan_seal.set_pending(true);
+    driver.scan_seal_mut().set_pending(true);
     let one: BTreeSet<PinnedObjectId> = BTreeSet::from([PinnedObjectId(0)]);
     let peeks = vec![Some(one); super::SCAN_SEAL_STABLE_PEEKS as usize];
     let attempts = peeks.len();
@@ -46,14 +46,14 @@ fn cgroup_finish_pass_attempts_seal_and_seats_over_stable_set() {
         Some(Ok(joint_lane(WindDownIo::completing(), false))),
         || {
             for n in 1..attempts {
-                driver.coordinator.pose_cgroup_completion_for_test(
+                driver.coordinator_mut().pose_cgroup_completion_for_test(
                     crate::inspect_system::inventory_cgroup::ScopedCollectionOutcome::Complete,
                 );
                 driver.finish_pass(&mut report).expect("finish consumes");
-                assert!(driver.seat.is_empty(), "attempt {n} still settles");
-                assert!(driver.scan_seal.pending(), "attempt {n} keeps pending");
+                assert!(driver.seat().is_empty(), "attempt {n} still settles");
+                assert!(driver.scan_seal().pending(), "attempt {n} keeps pending");
             }
-            driver.coordinator.pose_cgroup_completion_for_test(
+            driver.coordinator_mut().pose_cgroup_completion_for_test(
                 crate::inspect_system::inventory_cgroup::ScopedCollectionOutcome::Complete,
             );
             driver.finish_pass(&mut report).expect("finish consumes");
@@ -61,17 +61,17 @@ fn cgroup_finish_pass_attempts_seal_and_seats_over_stable_set() {
         },
     );
     assert!(
-        driver.seat.lane().is_some_and(|lane| lane.is_live()),
+        driver.seat().lane().is_some_and(|lane| lane.is_live()),
         "the stable cgroup set seats"
     );
-    assert!(!driver.scan_seal.pending(), "a seated lane clears the flag");
+    assert!(!driver.scan_seal().pending(), "a seated lane clears the flag");
     assert_eq!(
         take_sealed_for_test(),
         vec![SEAL_LINE_KEY_OPERATIONS.to_string()],
         "the seating notes the seal line once"
     );
     assert_eq!(
-        gaps_for_subject(&mut *driver.coordinator, "semantic subset scan-derived").len(),
+        gaps_for_subject(driver.coordinator_mut(), "semantic subset scan-derived").len(),
         1,
         "the seated scan-derived lane discloses its provenance once"
     );
@@ -91,7 +91,7 @@ fn legacy_finish_pass_attempts_no_seal() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scan_seal.set_pending(true);
+    driver.scan_seal_mut().set_pending(true);
     let mut report = PassReport {
         pass: 0,
         scanned: 0,
@@ -113,8 +113,8 @@ fn legacy_finish_pass_attempts_no_seal() {
         },
     );
     assert!(untouched, "legacy finish_pass mints and starts nothing");
-    assert!(driver.seat.is_empty());
-    assert!(driver.scan_seal.pending(), "legacy finish keeps pending");
+    assert!(driver.seat().is_empty());
+    assert!(driver.scan_seal().pending(), "legacy finish keeps pending");
 }
 
 /// Stop-boundary twin: a cancelled cgroup completion with a
@@ -133,19 +133,19 @@ fn cgroup_finish_pass_operator_stop_must_not_start_new_seal() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scope = InventoryRunScope::Cgroup;
+    *driver.scope_mut() = InventoryRunScope::Cgroup;
     let source = Arc::new(AtomicUsize::new(0));
-    driver.cgroup = Some(
+    *driver.cgroup_mut() = Some(
         CgroupDriverState::new(None, Some(Arc::clone(&source)))
             .expect("cgroup driver state builds"),
     );
     let root = tempfile::tempdir().expect("cgroup root");
-    driver.scan_seal.set_scope(Scope::Cgroup {
+    driver.scan_seal_mut().set_scope(Scope::Cgroup {
         id: 7,
         path: root.path().to_path_buf(),
         dir: std::sync::Arc::new(std::fs::File::open(root.path()).expect("cgroup dir")),
     });
-    driver.scan_seal.set_pending(true);
+    driver.scan_seal_mut().set_pending(true);
     let one: BTreeSet<PinnedObjectId> = BTreeSet::from([PinnedObjectId(0)]);
     let peeks = vec![Some(one); super::SCAN_SEAL_STABLE_PEEKS as usize];
     let attempts = peeks.len();
@@ -166,7 +166,7 @@ fn cgroup_finish_pass_operator_stop_must_not_start_new_seal() {
         Some(Ok(joint_lane(WindDownIo::completing(), false))),
         || {
             for _ in 1..attempts {
-                driver.coordinator.pose_cgroup_completion_for_test(
+                driver.coordinator_mut().pose_cgroup_completion_for_test(
                     crate::inspect_system::inventory_cgroup::ScopedCollectionOutcome::Cancelled(
                         scopekit_cgroup::walk::CollectionStop::OperatorStop,
                     ),
@@ -176,7 +176,7 @@ fn cgroup_finish_pass_operator_stop_must_not_start_new_seal() {
             // Ctrl-C lands after the seventh stable peek: the run
             // control latches the stop before the eighth finish.
             source.store(1, Ordering::SeqCst);
-            driver.coordinator.pose_cgroup_completion_for_test(
+            driver.coordinator_mut().pose_cgroup_completion_for_test(
                 crate::inspect_system::inventory_cgroup::ScopedCollectionOutcome::Cancelled(
                     scopekit_cgroup::walk::CollectionStop::OperatorStop,
                 ),
@@ -186,11 +186,11 @@ fn cgroup_finish_pass_operator_stop_must_not_start_new_seal() {
         },
     );
     assert!(
-        driver.seat.is_empty(),
+        driver.seat().is_empty(),
         "a stopped cgroup must not start a new lane"
     );
     assert!(
-        driver.scan_seal.pending(),
+        driver.scan_seal().pending(),
         "the unattempted seal stays pending for the terminal disclosure"
     );
     assert!(
@@ -202,7 +202,7 @@ fn cgroup_finish_pass_operator_stop_must_not_start_new_seal() {
         "a stopped cgroup must not start a new lane: {start_scopes:?}"
     );
     assert!(
-        driver.coordinator.take_cgroup_completion().is_none(),
+        driver.coordinator_mut().take_cgroup_completion().is_none(),
         "the owned completion is still consumed"
     );
 }
@@ -222,29 +222,27 @@ fn cgroup_finish_pass_stopped_completed_must_not_start_new_seal() {
         let mut coordinator = coordinator();
         let headless = headless_display();
         let mut driver = driver_with_display(&mut coordinator, headless.display);
-        driver.scope = InventoryRunScope::Cgroup;
+        *driver.scope_mut() = InventoryRunScope::Cgroup;
         if variant == "deadline" {
             let past = std::time::Instant::now()
                 .checked_sub(std::time::Duration::from_secs(60))
                 .expect("a past collection deadline");
-            driver.cgroup =
-                Some(CgroupDriverState::new(Some(past), None).expect("cgroup driver state builds"));
+            *driver.cgroup_mut() = Some(CgroupDriverState::new(Some(past), None).expect("cgroup driver state builds"));
         } else {
-            driver.cgroup =
-                Some(CgroupDriverState::new(None, None).expect("cgroup driver state builds"));
+            *driver.cgroup_mut() = Some(CgroupDriverState::new(None, None).expect("cgroup driver state builds"));
         }
         let root = tempfile::tempdir().expect("cgroup root");
-        driver.scan_seal.set_scope(Scope::Cgroup {
+        driver.scan_seal_mut().set_scope(Scope::Cgroup {
             id: 7,
             path: root.path().to_path_buf(),
             dir: std::sync::Arc::new(std::fs::File::open(root.path()).expect("cgroup dir")),
         });
-        driver.scan_seal.set_pending(true);
+        driver.scan_seal_mut().set_pending(true);
         if variant == "suspended" {
             driver.on_publication_suspended();
         }
         if variant == "stop_requested" {
-            driver.stop.request();
+            driver.stop_mut().request();
         }
         let one: BTreeSet<PinnedObjectId> = BTreeSet::from([PinnedObjectId(0)]);
         let peeks = vec![Some(one); super::SCAN_SEAL_STABLE_PEEKS as usize];
@@ -266,7 +264,7 @@ fn cgroup_finish_pass_stopped_completed_must_not_start_new_seal() {
             Some(Ok(joint_lane(WindDownIo::completing(), false))),
             || {
                 for _ in 0..attempts {
-                    driver.coordinator.pose_cgroup_completion_for_test(
+                    driver.coordinator_mut().pose_cgroup_completion_for_test(
                         crate::inspect_system::inventory_cgroup::ScopedCollectionOutcome::Complete,
                     );
                     driver.finish_pass(&mut report).expect("finish consumes");
@@ -275,11 +273,11 @@ fn cgroup_finish_pass_stopped_completed_must_not_start_new_seal() {
             },
         );
         assert!(
-            driver.seat.is_empty(),
+            driver.seat().is_empty(),
             "{variant}: a stopped cgroup must not start a new lane"
         );
         assert!(
-            driver.scan_seal.pending(),
+            driver.scan_seal().pending(),
             "{variant}: the unattempted seal stays pending for the terminal disclosure"
         );
         assert!(
@@ -291,7 +289,7 @@ fn cgroup_finish_pass_stopped_completed_must_not_start_new_seal() {
             "{variant}: a stopped cgroup must not start a new lane: {start_scopes:?}"
         );
         assert!(
-            driver.coordinator.take_cgroup_completion().is_none(),
+            driver.coordinator_mut().take_cgroup_completion().is_none(),
             "{variant}: the owned completion is still consumed"
         );
     }
@@ -314,19 +312,19 @@ fn review_stop_during_settle_must_not_start() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scope = InventoryRunScope::Cgroup;
+    *driver.scope_mut() = InventoryRunScope::Cgroup;
     let source = Arc::new(AtomicUsize::new(0));
-    driver.cgroup = Some(
+    *driver.cgroup_mut() = Some(
         CgroupDriverState::new(None, Some(Arc::clone(&source)))
             .expect("cgroup driver state builds"),
     );
     let root = tempfile::tempdir().expect("cgroup root");
-    driver.scan_seal.set_scope(Scope::Cgroup {
+    driver.scan_seal_mut().set_scope(Scope::Cgroup {
         id: 7,
         path: root.path().to_path_buf(),
         dir: std::sync::Arc::new(std::fs::File::open(root.path()).expect("cgroup dir")),
     });
-    driver.scan_seal.set_pending(true);
+    driver.scan_seal_mut().set_pending(true);
     let one: BTreeSet<PinnedObjectId> = BTreeSet::from([PinnedObjectId(0)]);
     let peeks = vec![Some(one); super::SCAN_SEAL_STABLE_PEEKS as usize];
     let attempts = peeks.len();
@@ -350,7 +348,7 @@ fn review_stop_during_settle_must_not_start() {
         ],
         || {
             for _ in 1..attempts {
-                driver.coordinator.pose_cgroup_completion_for_test(
+                driver.coordinator_mut().pose_cgroup_completion_for_test(
                     crate::inspect_system::inventory_cgroup::ScopedCollectionOutcome::Complete,
                 );
                 driver.finish_pass(&mut report).expect("finish consumes");
@@ -359,7 +357,7 @@ fn review_stop_during_settle_must_not_start() {
             // latches only while the eighth peek returns.
             assert_eq!(
                 driver
-                    .cgroup
+                    .cgroup()
                     .as_ref()
                     .expect("cgroup state")
                     .control
@@ -369,7 +367,7 @@ fn review_stop_during_settle_must_not_start() {
             );
             let hook_source = Arc::clone(&source);
             let hook_control = driver
-                .cgroup
+                .cgroup()
                 .as_ref()
                 .expect("cgroup state")
                 .control
@@ -382,7 +380,7 @@ fn review_stop_during_settle_must_not_start() {
                     "the eighth peek latches the operator stop"
                 );
             }));
-            driver.coordinator.pose_cgroup_completion_for_test(
+            driver.coordinator_mut().pose_cgroup_completion_for_test(
                 crate::inspect_system::inventory_cgroup::ScopedCollectionOutcome::Complete,
             );
             driver.finish_pass(&mut report).expect("finish consumes");
@@ -394,11 +392,11 @@ fn review_stop_during_settle_must_not_start() {
         "a stop during settle must not start a new seal: {start_scopes:?}"
     );
     assert!(
-        driver.seat.is_empty(),
+        driver.seat().is_empty(),
         "a stop during settle seats no lane"
     );
     assert!(
-        driver.scan_seal.pending(),
+        driver.scan_seal().pending(),
         "the unattempted seal stays pending for the terminal disclosure"
     );
     assert!(
@@ -406,7 +404,7 @@ fn review_stop_during_settle_must_not_start() {
         "no seal line without a start"
     );
     assert!(
-        driver.coordinator.take_cgroup_completion().is_none(),
+        driver.coordinator_mut().take_cgroup_completion().is_none(),
         "the owned completion is still consumed"
     );
 }
@@ -429,7 +427,7 @@ fn review_deadline_during_settle_must_not_start() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scope = InventoryRunScope::Cgroup;
+    *driver.scope_mut() = InventoryRunScope::Cgroup;
     let tick = Arc::new(Mutex::new(Instant::now()));
     let deadline = tick
         .lock()
@@ -440,7 +438,7 @@ fn review_deadline_during_settle_must_not_start() {
     let control = CollectionControl::with_clock(Some(deadline), move || {
         *clock_tick.lock().expect("test clock")
     });
-    driver.cgroup = Some(CgroupDriverState {
+    *driver.cgroup_mut() = Some(CgroupDriverState {
         continuation: Some(CgroupWalkState::default()),
         limits: CgroupWalkLimits::default(),
         control: control.clone(),
@@ -450,12 +448,12 @@ fn review_deadline_during_settle_must_not_start() {
         resume: SnapshotResumeLedger::default(),
     });
     let root = tempfile::tempdir().expect("cgroup root");
-    driver.scan_seal.set_scope(Scope::Cgroup {
+    driver.scan_seal_mut().set_scope(Scope::Cgroup {
         id: 7,
         path: root.path().to_path_buf(),
         dir: std::sync::Arc::new(std::fs::File::open(root.path()).expect("cgroup dir")),
     });
-    driver.scan_seal.set_pending(true);
+    driver.scan_seal_mut().set_pending(true);
     let one: BTreeSet<PinnedObjectId> = BTreeSet::from([PinnedObjectId(0)]);
     let peeks = vec![Some(one); super::SCAN_SEAL_STABLE_PEEKS as usize];
     let attempts = peeks.len();
@@ -479,7 +477,7 @@ fn review_deadline_during_settle_must_not_start() {
         ],
         || {
             for _ in 1..attempts {
-                driver.coordinator.pose_cgroup_completion_for_test(
+                driver.coordinator_mut().pose_cgroup_completion_for_test(
                     crate::inspect_system::inventory_cgroup::ScopedCollectionOutcome::Complete,
                 );
                 driver.finish_pass(&mut report).expect("finish consumes");
@@ -502,7 +500,7 @@ fn review_deadline_during_settle_must_not_start() {
                     "the eighth peek latches the collection deadline"
                 );
             }));
-            driver.coordinator.pose_cgroup_completion_for_test(
+            driver.coordinator_mut().pose_cgroup_completion_for_test(
                 crate::inspect_system::inventory_cgroup::ScopedCollectionOutcome::Complete,
             );
             driver.finish_pass(&mut report).expect("finish consumes");
@@ -514,11 +512,11 @@ fn review_deadline_during_settle_must_not_start() {
         "a deadline during settle must not start a new seal: {start_scopes:?}"
     );
     assert!(
-        driver.seat.is_empty(),
+        driver.seat().is_empty(),
         "a deadline during settle seats no lane"
     );
     assert!(
-        driver.scan_seal.pending(),
+        driver.scan_seal().pending(),
         "the unattempted seal stays pending for the terminal disclosure"
     );
     assert!(
@@ -526,7 +524,7 @@ fn review_deadline_during_settle_must_not_start() {
         "no seal line without a start"
     );
     assert!(
-        driver.coordinator.take_cgroup_completion().is_none(),
+        driver.coordinator_mut().take_cgroup_completion().is_none(),
         "the owned completion is still consumed"
     );
 }
@@ -548,19 +546,19 @@ fn review_stop_during_journal_start_must_not_retry() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scope = InventoryRunScope::Cgroup;
+    *driver.scope_mut() = InventoryRunScope::Cgroup;
     let source = Arc::new(AtomicUsize::new(0));
-    driver.cgroup = Some(
+    *driver.cgroup_mut() = Some(
         CgroupDriverState::new(None, Some(Arc::clone(&source)))
             .expect("cgroup driver state builds"),
     );
     let root = tempfile::tempdir().expect("cgroup root");
-    driver.scan_seal.set_scope(Scope::Cgroup {
+    driver.scan_seal_mut().set_scope(Scope::Cgroup {
         id: 7,
         path: root.path().to_path_buf(),
         dir: std::sync::Arc::new(std::fs::File::open(root.path()).expect("cgroup dir")),
     });
-    driver.scan_seal.set_pending(true);
+    driver.scan_seal_mut().set_pending(true);
     let one: BTreeSet<PinnedObjectId> = BTreeSet::from([PinnedObjectId(0)]);
     let peeks = vec![Some(one); super::SCAN_SEAL_STABLE_PEEKS as usize];
     let attempts = peeks.len();
@@ -584,14 +582,14 @@ fn review_stop_during_journal_start_must_not_retry() {
         ],
         || {
             for _ in 1..attempts {
-                driver.coordinator.pose_cgroup_completion_for_test(
+                driver.coordinator_mut().pose_cgroup_completion_for_test(
                     crate::inspect_system::inventory_cgroup::ScopedCollectionOutcome::Complete,
                 );
                 driver.finish_pass(&mut report).expect("finish consumes");
             }
             assert_eq!(
                 driver
-                    .cgroup
+                    .cgroup()
                     .as_ref()
                     .expect("cgroup state")
                     .control
@@ -601,7 +599,7 @@ fn review_stop_during_journal_start_must_not_retry() {
             );
             let hook_source = Arc::clone(&source);
             let hook_control = driver
-                .cgroup
+                .cgroup()
                 .as_ref()
                 .expect("cgroup state")
                 .control
@@ -614,7 +612,7 @@ fn review_stop_during_journal_start_must_not_retry() {
                     "the journal start latches the operator stop"
                 );
             }));
-            driver.coordinator.pose_cgroup_completion_for_test(
+            driver.coordinator_mut().pose_cgroup_completion_for_test(
                 crate::inspect_system::inventory_cgroup::ScopedCollectionOutcome::Complete,
             );
             driver.finish_pass(&mut report).expect("finish consumes");
@@ -627,11 +625,11 @@ fn review_stop_during_journal_start_must_not_retry() {
         "a stop during the journal start must not retry ordinary: {start_scopes:?}"
     );
     assert!(
-        driver.seat.is_empty(),
+        driver.seat().is_empty(),
         "a refused journal start seats no lane"
     );
     assert!(
-        driver.scan_seal.pending(),
+        driver.scan_seal().pending(),
         "the unseated seal stays pending for the terminal disclosure"
     );
     assert!(
@@ -639,7 +637,7 @@ fn review_stop_during_journal_start_must_not_retry() {
         "no seal line without a sealed start"
     );
     assert!(
-        driver.coordinator.take_cgroup_completion().is_none(),
+        driver.coordinator_mut().take_cgroup_completion().is_none(),
         "the owned completion is still consumed"
     );
 }
@@ -656,15 +654,15 @@ fn unseated_scan_seal_cgroup_attempts_like_system() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scan_seal.set_pending(true);
-    driver.scope = InventoryRunScope::Cgroup;
-    *driver.scan_seal.settle_mut() = super::ScanSealSettle::primed(BTreeSet::from([PinnedObjectId(0)]), 1);
-    let passes = driver.coordinator.passes();
+    driver.scan_seal_mut().set_pending(true);
+    *driver.scope_mut() = InventoryRunScope::Cgroup;
+    *driver.scan_seal_mut().settle_mut() = super::ScanSealSettle::primed(BTreeSet::from([PinnedObjectId(0)]), 1);
+    let passes = driver.coordinator().passes();
     assert!(
         driver.disclose_unseated_scan_seal(),
         "the terminal run discloses the unseated seal"
     );
-    let gaps = gaps_for_subject(&mut *driver.coordinator, "key operations unavailable");
+    let gaps = gaps_for_subject(driver.coordinator_mut(), "key operations unavailable");
     assert_eq!(gaps.len(), 1, "exactly one terminal gap: {gaps:?}");
     assert_eq!(gaps[0].1, super::unseated_scan_seal_reason(passes, 1));
 }
@@ -680,7 +678,7 @@ fn seated_scan_seal_discloses_nothing() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scan_seal.set_pending(true);
+    driver.scan_seal_mut().set_pending(true);
     let scope = InspectScope::Pid(std::process::id());
     let one: BTreeSet<PinnedObjectId> = BTreeSet::from([PinnedObjectId(0)]);
     let peeks = vec![Some(one); super::SCAN_SEAL_STABLE_PEEKS as usize];
@@ -695,7 +693,7 @@ fn seated_scan_seal_discloses_nothing() {
         },
     );
     assert!(
-        driver.seat.lane().is_some_and(|lane| lane.is_live()),
+        driver.seat().lane().is_some_and(|lane| lane.is_live()),
         "the confirmed set seats"
     );
     assert!(
@@ -703,7 +701,7 @@ fn seated_scan_seal_discloses_nothing() {
         "a seated seal discloses nothing"
     );
     assert!(
-        gaps_for_subject(&mut *driver.coordinator, "key operations unavailable").is_empty(),
+        gaps_for_subject(driver.coordinator_mut(), "key operations unavailable").is_empty(),
         "a seated seal leaves no terminal gap"
     );
 }
@@ -718,14 +716,14 @@ fn refused_scan_seal_keeps_its_own_gap() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scan_seal.set_pending(true);
-    driver.coordinator.note_scope_gap(
+    driver.scan_seal_mut().set_pending(true);
+    driver.coordinator_mut().note_scope_gap(
         "key operations unavailable".into(),
         "subset refused (incomplete_provider); rerun with --manifest <manifest.json>".into(),
     );
     // The refusal published with its pass commit, as in production.
     assert_eq!(
-        gaps_for_subject(&mut *driver.coordinator, "key operations unavailable").len(),
+        gaps_for_subject(driver.coordinator_mut(), "key operations unavailable").len(),
         1,
         "the refused mint disclosed its remedy"
     );
@@ -734,7 +732,7 @@ fn refused_scan_seal_keeps_its_own_gap() {
         "an already-disclosed seal discloses nothing new"
     );
     assert_eq!(
-        gaps_for_subject(&mut *driver.coordinator, "key operations unavailable").len(),
+        gaps_for_subject(driver.coordinator_mut(), "key operations unavailable").len(),
         1,
         "no second gap stacks beside the refusal"
     );

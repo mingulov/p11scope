@@ -343,7 +343,7 @@ impl ClassicDriver<'_> {
         };
         #[cfg(test)]
         {
-            self.joint_begin_calls += 1;
+            self.spies.joint_begin_calls += 1;
         }
         let mut warn = WarnSink {
             display: &mut self.display,

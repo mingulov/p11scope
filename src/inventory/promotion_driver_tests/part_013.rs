@@ -12,7 +12,7 @@ fn cancel_during_a_pending_commit_leaves_nothing_for_the_next_lane() {
     let mut first = joint_lane(WindDownIo::completing(), true);
     first.set_scripted_joint_begin_for_test(Some(Ok(())));
     first.set_scripted_commit_poll_for_test(Some(Ok(JointCommitProgress::Pending)));
-    driver.seat.install(first);
+    driver.seat_mut().install(first);
     assert!(matches!(
         driver.poll_commit(true),
         Ok(PassCommitProgress::Pending)
@@ -20,18 +20,18 @@ fn cancel_during_a_pending_commit_leaves_nothing_for_the_next_lane() {
     // No live machine here, so its service refuses: the first lane's own
     // refusal, which the driver keeps for that lane's stop.
     driver.on_tick();
-    assert!(driver.seat.tick_refusal().is_some());
+    assert!(driver.seat().tick_refusal().is_some());
     for _ in 0..7 {
-        assert!(driver.seat.retry_commit(SemanticRefusal::ProviderStorage));
+        assert!(driver.seat_mut().retry_commit(SemanticRefusal::ProviderStorage));
     }
 
     let domain = install_promotion_for_wind_down(&mut driver);
-    quiesce_domain_for_retire(&mut *driver.coordinator, domain);
+    quiesce_domain_for_retire(driver.coordinator_mut(), domain);
     let (source, _, _) = CountingSource::scripted(Some(SessionNativeCompletion::scripted(domain)));
     driver.set_completion_source(Box::new(source));
     driver.on_tick();
-    assert!(driver.seat.is_empty(), "the cancel took the lane out");
-    driver.selected.winding_mut()
+    assert!(driver.seat().is_empty(), "the cancel took the lane out");
+    driver.selected_mut().winding_mut()
         .and_then(|winding| winding.seat_mut().lane_mut())
         .expect("the first lane winds down")
         .set_test_joint_frame(false);
@@ -54,7 +54,7 @@ fn cancel_during_a_pending_commit_leaves_nothing_for_the_next_lane() {
             registry_applied: 0,
         },
     ))));
-    driver.seat.install(second);
+    driver.seat_mut().install(second);
     let published = (0..5)
         .filter(|_| {
             matches!(
@@ -64,12 +64,12 @@ fn cancel_during_a_pending_commit_leaves_nothing_for_the_next_lane() {
         })
         .count();
     assert_eq!(published, 5, "every pass beside the second lane publishes");
-    assert_eq!(driver.seat.commit_retries(), 0);
+    assert_eq!(driver.seat().commit_retries(), 0);
 
     // The second lane stops without a reason of its own: its gap does not
     // borrow the first lane's.
     driver
-        .seat
+        .seat_mut()
         .lane_mut()
         .expect("the second lane is seated")
         .set_scripted_joint_begin_for_test(Some(Err(JointCommitRefusal::DispositionRequired)));

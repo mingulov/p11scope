@@ -392,41 +392,13 @@ fn drive<L: CaptureLane<PidPin>>(
         InspectScope::System => InventoryScope::System,
     };
     let deadline = Some(Instant::now() + Duration::from_secs(120));
-    let mut driver = ClassicDriver {
-coordinator,
+    let mut driver = ClassicDriver::new(DriverSetup {
 inventory_scope: Some(inventory_scope),
 scope: scope.into(),
 scan_seal: ScanSeal::new(Scope::from(scope), false, super::ScanSealSettle::default()),
-cgroup: None,
-max_scan_pids: None,
-guard: UnavailableImageGuard,
 deadline,
-attach_backend: crate::attach::BackendSelection::Auto,
-display: None,
-seat: LaneSeat::new(None),
-stop: DriverStop::new(None, None),
-selected: SelectedLanes::new(),
-identity: None,
-joint_first_error: FirstJointError::default(),
-#[cfg(test)]
-terminal_seq_calls: 0,
-#[cfg(test)]
-reclaim_calls: Vec::new(),
-#[cfg(test)]
-joint_begin_calls: 0,
-#[cfg(test)]
-joint_step_calls: 0,
-#[cfg(test)]
-joint_commit_polls: 0,
-#[cfg(test)]
-take_promotion_work_calls: 0,
-#[cfg(test)]
-drive_pending_install_calls: 0,
-#[cfg(test)]
-service_caller_metadata_calls: 0,
-#[cfg(test)]
-commit_calls: 0,
-};
+..DriverSetup::for_test(coordinator)
+});
     let stop = Cell::new(false);
     let stop_now = || stop.get();
     let clock = LoopClock {
@@ -443,7 +415,7 @@ commit_calls: 0,
         &clock,
         &mut |driver: &mut ClassicDriver<'_>, point| {
             if let Publish::Pass { .. } = point {
-                stop.set(on_pass(driver.coordinator.passes())?);
+                stop.set(on_pass(driver.coordinator().passes())?);
             }
             Ok(())
         },

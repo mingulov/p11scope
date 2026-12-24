@@ -62,41 +62,10 @@ pub(crate) fn driver_with_display<'a>(
     coordinator: &'a mut InventoryCoordinator<OsProcessSource>,
     display: Display,
 ) -> ClassicDriver<'a> {
-    ClassicDriver {
-coordinator,
-inventory_scope: None,
-scope: InventoryRunScope::Pid(std::process::id()),
-scan_seal: ScanSeal::new(Scope::Pid(std::process::id()), false, ScanSealSettle::default()),
-cgroup: None,
-max_scan_pids: None,
-guard: UnavailableImageGuard,
-deadline: None,
-attach_backend: crate::attach::BackendSelection::Auto,
-identity: None,
+    ClassicDriver::new(DriverSetup {
 display: Some(display),
-seat: LaneSeat::new(None),
-stop: DriverStop::new(None, None),
-selected: SelectedLanes::new(),
-joint_first_error: FirstJointError::default(),
-#[cfg(test)]
-terminal_seq_calls: 0,
-#[cfg(test)]
-reclaim_calls: Vec::new(),
-#[cfg(test)]
-joint_begin_calls: 0,
-#[cfg(test)]
-joint_step_calls: 0,
-#[cfg(test)]
-joint_commit_polls: 0,
-#[cfg(test)]
-take_promotion_work_calls: 0,
-#[cfg(test)]
-drive_pending_install_calls: 0,
-#[cfg(test)]
-service_caller_metadata_calls: 0,
-#[cfg(test)]
-commit_calls: 0,
-}
+..DriverSetup::for_test(coordinator)
+})
 }
 
 pub(crate) fn queue_request(display: &mut Display) {
@@ -513,7 +482,7 @@ fn install_promotion_for_wind_down(
     driver: &mut ClassicDriver<'_>,
 ) -> crate::attach::capture::NativeDomainId {
     use crate::inventory_promotion::lifecycle::scripted_promotion_view_for_test;
-    let display = driver.display.as_mut().expect("display");
+    let display = driver.display_mut().expect("display");
     assert!(display.promotion_enable(CaptureId::new(11)));
     display
         .queue_promotion_request_for_test(
@@ -529,8 +498,8 @@ fn install_promotion_for_wind_down(
         PromotionState::Stopping,
         "cancel parks the control in Stopping"
     );
-    let domain = driver.seat.lane().expect("lane").domain();
-    driver.selected.pose_installed(InstalledPromotion {
+    let domain = driver.seat().lane().expect("lane").domain();
+    driver.selected_mut().pose_installed(InstalledPromotion {
         capture: CaptureId::new(11),
         request: taken.id(),
         pair: crate::inventory_promotion::PromotionPair::new(3, 5),
@@ -541,9 +510,9 @@ fn install_promotion_for_wind_down(
 /// Publish staged mutations, then read the committed gaps:
 /// gap records stage and apply at publication, like production.
 pub(crate) fn gaps(driver: &mut ClassicDriver<'_>) -> Vec<(String, String)> {
-    driver.coordinator.registry_mut().publish();
+    driver.coordinator_mut().registry_mut().publish();
     driver
-        .coordinator
+        .coordinator()
         .registry()
         .gaps()
         .iter()
@@ -555,7 +524,7 @@ fn tick_until_idle(driver: &mut ClassicDriver<'_>) {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         driver.on_tick();
-        if driver.selected.is_idle() {
+        if driver.selected().is_idle() {
             return;
         }
         assert!(
@@ -667,8 +636,7 @@ fn run_promotion_enable_binds_a_fresh_dashboard() {
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     assert!(
         !driver
-            .display
-            .as_ref()
+            .display()
             .expect("display")
             .promotion_enabled(),
         "a fresh dashboard starts unbound"
@@ -676,8 +644,7 @@ fn run_promotion_enable_binds_a_fresh_dashboard() {
     assert!(driver.enable_run_promotion(CaptureId::new(7)));
     assert!(
         driver
-            .display
-            .as_ref()
+            .display()
             .expect("display")
             .promotion_enabled(),
         "the ordinary enable binds the run capture"
@@ -691,7 +658,7 @@ fn run_promotion_enable_twins() {
     let mut bare = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut bare, headless.display);
-    driver.display = None;
+    driver.set_display(None);
     assert!(!driver.enable_run_promotion(CaptureId::new(7)));
 
     let mut rebound = coordinator();
@@ -701,8 +668,7 @@ fn run_promotion_enable_twins() {
     assert!(!driver.enable_run_promotion(CaptureId::new(9)));
     assert!(
         driver
-            .display
-            .as_ref()
+            .display()
             .expect("display")
             .promotion_enabled(),
         "the refused rebind keeps the first capture"

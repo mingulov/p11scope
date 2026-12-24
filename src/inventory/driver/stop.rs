@@ -77,8 +77,6 @@ impl<'a> DriverStop<'a> {
         self.second_signal = signal;
     }
 
-    /// The dashboard's probe also reads its quit key, which exists only
-    /// after the driver is built.
     pub(in crate::inventory) fn set_probe(&mut self, probe: Option<&'a dyn Fn() -> bool>) {
         self.probe = probe;
     }

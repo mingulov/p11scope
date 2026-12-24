@@ -655,41 +655,13 @@ fn joint_finish_driver<'a>(
     coordinator: &'a mut InventoryCoordinator<OsProcessSource>,
     lane: crate::inventory_semantics::AttestedSemanticLane,
 ) -> ClassicDriver<'a> {
-    ClassicDriver {
-coordinator,
+    ClassicDriver::new(DriverSetup {
 inventory_scope: Some(InventoryScope::System),
 scope: InspectScope::System.into(),
 scan_seal: ScanSeal::new(Scope::System, false, ScanSealSettle::default()),
-cgroup: None,
-max_scan_pids: None,
-guard: UnavailableImageGuard,
-deadline: None,
-attach_backend: crate::attach::BackendSelection::Auto,
-display: None,
-seat: LaneSeat::new(Some(lane)),
-stop: DriverStop::new(None, None),
-selected: SelectedLanes::new(),
-identity: None,
-joint_first_error: FirstJointError::default(),
-#[cfg(test)]
-terminal_seq_calls: 0,
-#[cfg(test)]
-reclaim_calls: Vec::new(),
-#[cfg(test)]
-joint_begin_calls: 0,
-#[cfg(test)]
-joint_step_calls: 0,
-#[cfg(test)]
-joint_commit_polls: 0,
-#[cfg(test)]
-take_promotion_work_calls: 0,
-#[cfg(test)]
-drive_pending_install_calls: 0,
-#[cfg(test)]
-service_caller_metadata_calls: 0,
-#[cfg(test)]
-commit_calls: 0,
-}
+lane: Some(lane),
+..DriverSetup::for_test(coordinator)
+})
 }
 
 // ---------------------------------------------------------------------------

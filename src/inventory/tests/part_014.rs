@@ -91,7 +91,7 @@ fn joint_poll_commit_spent_rearm_limit_names_the_limit_in_the_stop() {
     lane.set_scripted_joint_rearm_refusal_for_test(Some(
         crate::inventory_semantics::RunningRearmRefusal::BoundSpent,
     ));
-    driver.seat.install(lane);
+    driver.seat_mut().install(lane);
     let first = driver.poll_commit(true);
     assert!(
         matches!(
@@ -101,7 +101,7 @@ fn joint_poll_commit_spent_rearm_limit_names_the_limit_in_the_stop() {
         "a refused poll publishes the pass past the held lane"
     );
     assert!(
-        driver.seat.is_empty(),
+        driver.seat().is_empty(),
         "the refused lane is held for exit"
     );
     let stops: Vec<(String, String)> = gaps(&mut driver)
@@ -131,7 +131,7 @@ fn joint_poll_commit_refused_rearm_names_its_cause_in_the_stop() {
     lane.set_scripted_joint_rearm_refusal_for_test(Some(
         crate::inventory_semantics::RunningRearmRefusal::CannotResync,
     ));
-    driver.seat.install(lane);
+    driver.seat_mut().install(lane);
     let first = driver.poll_commit(true);
     assert!(
         matches!(
@@ -141,7 +141,7 @@ fn joint_poll_commit_refused_rearm_names_its_cause_in_the_stop() {
         "a refused poll publishes the pass past the held lane"
     );
     assert!(
-        driver.seat.is_empty(),
+        driver.seat().is_empty(),
         "the refused lane is held for exit"
     );
     let stops: Vec<(String, String)> = gaps(&mut driver)
@@ -165,7 +165,7 @@ fn joint_poll_commit_absent_machine_falls_back_to_legacy() {
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     let lane = joint_lane(WindDownIo::completing(), false);
-    driver.seat.install(lane);
+    driver.seat_mut().install(lane);
     let outcome = driver.poll_commit(true);
     assert!(
         matches!(
@@ -174,18 +174,18 @@ fn joint_poll_commit_absent_machine_falls_back_to_legacy() {
         ),
         "the fallback publishes at once"
     );
-    assert_eq!(driver.commit_calls, 1, "one legacy commit runs");
-    assert!(!driver.seat.commit_pending(), "the fallback pends nothing");
+    assert_eq!(driver.spies().commit_calls, 1, "one legacy commit runs");
+    assert!(!driver.seat().commit_pending(), "the fallback pends nothing");
     assert_eq!(
         driver
-            .seat
+            .seat()
             .lane()
             .expect("lane stays seated")
             .joint_commit_begin_calls_for_test(),
         1,
         "the begin is attempted once"
     );
-    assert_eq!(driver.joint_commit_polls, 0, "the fallback never polls");
+    assert_eq!(driver.spies().joint_commit_polls, 0, "the fallback never polls");
 }
 
 #[test]
@@ -205,7 +205,7 @@ fn joint_poll_commit_begin_refusal_holds_lane_and_publishes() {
     lane.set_scripted_joint_begin_for_test(Some(Err(
         crate::inventory_semantics::JointCommitRefusal::DispositionRequired,
     )));
-    driver.seat.install(lane);
+    driver.seat_mut().install(lane);
     // The latch lands on the tick first (production shape: the tick
     // service latches, the next begin refuses); the driver keeps
     // the reason instead of dropping it.
@@ -219,16 +219,16 @@ fn joint_poll_commit_begin_refusal_holds_lane_and_publishes() {
         "a refused begin publishes the pass past the held lane"
     );
     assert!(
-        driver.seat.is_empty(),
+        driver.seat().is_empty(),
         "the refused lane is held for exit"
     );
     assert!(
-        !driver.seat.commit_pending(),
+        !driver.seat().commit_pending(),
         "a refused begin pends nothing"
     );
-    assert_eq!(driver.joint_commit_polls, 0, "a refused begin never polls");
+    assert_eq!(driver.spies().joint_commit_polls, 0, "a refused begin never polls");
     assert_eq!(
-        driver.commit_calls, 1,
+        driver.spies().commit_calls, 1,
         "the pass commits past the held lane"
     );
     let stops: Vec<(String, String)> = gaps(&mut driver)
@@ -259,7 +259,7 @@ fn joint_poll_commit_latched_lane_abandons_for_lane_stop_and_continues() {
     lane.set_scripted_joint_begin_for_test(Some(Err(
         crate::inventory_semantics::JointCommitRefusal::DispositionRequired,
     )));
-    driver.seat.install(lane);
+    driver.seat_mut().install(lane);
     let outcome = driver.poll_commit(true);
     assert!(
         matches!(
@@ -269,15 +269,15 @@ fn joint_poll_commit_latched_lane_abandons_for_lane_stop_and_continues() {
         "a refused begin publishes the pass past the held lane"
     );
     assert!(
-        driver.seat.is_empty(),
+        driver.seat().is_empty(),
         "the refused lane is held for exit"
     );
     assert!(
-        !driver.seat.commit_pending(),
+        !driver.seat().commit_pending(),
         "a refused begin pends nothing"
     );
     assert_eq!(
-        driver.commit_calls, 1,
+        driver.spies().commit_calls, 1,
         "the pass commits past the held lane"
     );
     let abandons: Vec<(String, String)> = gaps(&mut driver)
@@ -306,7 +306,7 @@ fn joint_poll_commit_latched_lane_abandons_for_lane_stop_and_continues() {
         ),
         "later passes publish without the lane"
     );
-    assert_eq!(driver.commit_calls, 2, "every pass commits");
+    assert_eq!(driver.spies().commit_calls, 2, "every pass commits");
 }
 
 #[test]
@@ -321,7 +321,7 @@ fn converted_commit_hold_reports_partial_summary() {
     lane.set_scripted_joint_begin_for_test(Some(Err(
         crate::inventory_semantics::JointCommitRefusal::DispositionRequired,
     )));
-    driver.seat.install(lane);
+    driver.seat_mut().install(lane);
     driver.on_tick();
     let outcome = driver.poll_commit(true);
     assert!(
@@ -345,12 +345,12 @@ fn retained_tick_conversion_reports_partial_summary() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.seat.install(joint_lane(WindDownIo::completing(), false));
-    driver.stop.suspend();
-    driver.seat.set_commit_pending(true);
+    driver.seat_mut().install(joint_lane(WindDownIo::completing(), false));
+    driver.stop_mut().suspend();
+    driver.seat_mut().set_commit_pending(true);
     driver.on_tick();
     assert!(
-        driver.seat.is_empty(),
+        driver.seat().is_empty(),
         "the refused lane is held for exit"
     );
     assert_eq!(
@@ -375,7 +375,7 @@ fn joint_poll_commit_outstanding_begin_holds_lane_on_poll_refusal() {
     lane.set_scripted_joint_begin_for_test(Some(Err(
         crate::inventory_semantics::JointCommitRefusal::OutstandingRequest,
     )));
-    driver.seat.install(lane);
+    driver.seat_mut().install(lane);
     // An outstanding demand without the flag repairs the flag and
     // resumes polling; the resumed poll refuses without a live
     // machine, and the refusal holds the lane.
@@ -388,16 +388,16 @@ fn joint_poll_commit_outstanding_begin_holds_lane_on_poll_refusal() {
         "a refused resumed poll publishes past the held lane"
     );
     assert!(
-        driver.seat.is_empty(),
+        driver.seat().is_empty(),
         "the refused lane is held for exit"
     );
     assert!(
-        !driver.seat.commit_pending(),
+        !driver.seat().commit_pending(),
         "the held commit pends nothing"
     );
-    assert_eq!(driver.joint_commit_polls, 1, "the call polls once");
+    assert_eq!(driver.spies().joint_commit_polls, 1, "the call polls once");
     assert_eq!(
-        driver.commit_calls, 1,
+        driver.spies().commit_calls, 1,
         "the pass commits past the held lane"
     );
     let stops: Vec<(String, String)> = gaps(&mut driver)
@@ -423,7 +423,7 @@ fn joint_poll_commit_partway_latch_publishes_and_continues() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.seat.install(joint_lane(WindDownIo::completing(), false));
+    driver.seat_mut().install(joint_lane(WindDownIo::completing(), false));
     // Pass 1: a Joint lane with no live machine commits the legacy
     // way and publishes, with no stop gap.
     let first = driver.poll_commit(true);
@@ -434,7 +434,7 @@ fn joint_poll_commit_partway_latch_publishes_and_continues() {
         ),
         "the healthy pass publishes"
     );
-    assert_eq!(driver.commit_calls, 1, "the healthy pass commits");
+    assert_eq!(driver.spies().commit_calls, 1, "the healthy pass commits");
     assert!(
         gaps(&mut driver)
             .iter()
@@ -444,7 +444,7 @@ fn joint_poll_commit_partway_latch_publishes_and_continues() {
     // The latch lands mid-run: the tick refuses, then the next
     // pass's begin refuses DispositionRequired.
     driver
-        .seat
+        .seat_mut()
         .lane_mut()
         .expect("lane stays seated until the latch")
         .set_scripted_joint_begin_for_test(Some(Err(
@@ -460,12 +460,12 @@ fn joint_poll_commit_partway_latch_publishes_and_continues() {
         "the latched pass still publishes"
     );
     assert!(
-        driver.seat.is_empty(),
+        driver.seat().is_empty(),
         "the latched lane is held for exit"
     );
     assert!(!driver.publication_pending(), "nothing pends past the hold");
     assert_eq!(
-        driver.commit_calls, 2,
+        driver.spies().commit_calls, 2,
         "the latched pass commits its native evidence"
     );
     let stops: Vec<(String, String)> = gaps(&mut driver)
@@ -487,7 +487,7 @@ fn joint_poll_commit_partway_latch_publishes_and_continues() {
         ),
         "later passes publish without the lane"
     );
-    assert_eq!(driver.commit_calls, 3, "every pass commits");
+    assert_eq!(driver.spies().commit_calls, 3, "every pass commits");
 }
 
 #[test]
@@ -501,26 +501,26 @@ fn retained_tick_commit_refusal_converts_like_poll() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.seat.install(joint_lane(WindDownIo::completing(), false));
-    driver.stop.suspend();
-    driver.seat.set_commit_pending(true);
+    driver.seat_mut().install(joint_lane(WindDownIo::completing(), false));
+    driver.stop_mut().suspend();
+    driver.seat_mut().set_commit_pending(true);
     // The Tick cursor polls the pending commit first and refuses.
     driver.on_tick();
     assert!(
-        driver.seat.is_empty(),
+        driver.seat().is_empty(),
         "the refused lane is held for exit"
     );
     assert_eq!(
-        driver.seat.finish(),
+        driver.seat().finish(),
         JointFinishDriver::Abandoned,
         "the commit refusal abandons the unbegun finish"
     );
     assert!(
-        !driver.seat.commit_pending(),
+        !driver.seat().commit_pending(),
         "the held commit pends nothing"
     );
     assert!(
-        driver.joint_first_error.get().is_none(),
+        driver.joint_first_error().get().is_none(),
         "a converted commit refusal keeps no run error"
     );
     // The Poll cursor then commits the legacy way past the held
@@ -559,9 +559,9 @@ fn retained_poll_commit_refusal_converts_before_tick() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.seat.install(joint_lane(WindDownIo::completing(), false));
-    driver.stop.suspend();
-    driver.seat.set_commit_pending(true);
+    driver.seat_mut().install(joint_lane(WindDownIo::completing(), false));
+    driver.stop_mut().suspend();
+    driver.seat_mut().set_commit_pending(true);
     // The Poll cursor polls the pending commit first and refuses.
     let polled = driver.poll_commit(false);
     assert!(
@@ -572,17 +572,17 @@ fn retained_poll_commit_refusal_converts_before_tick() {
         "a refused poll publishes the pass past the held lane"
     );
     assert!(
-        driver.seat.is_empty(),
+        driver.seat().is_empty(),
         "the refused lane is held for exit"
     );
     assert!(
-        !driver.seat.commit_pending(),
+        !driver.seat().commit_pending(),
         "the held commit pends nothing"
     );
     // The suspended tick past the hold is a no-op.
     driver.on_tick();
     assert!(
-        driver.joint_first_error.get().is_none(),
+        driver.joint_first_error().get().is_none(),
         "a converted commit refusal keeps no run error"
     );
     let stops: Vec<(String, String)> = gaps(&mut driver)
@@ -646,15 +646,15 @@ fn joint_unavailable_fold_degrades_with_observed_s1() {
     coordinator.set_joint_first_overload(true);
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.stop.suspend();
-    driver.joint_first_error.pose(crate::inventory_semantics::SemanticRefusal::Unavailable
+    driver.stop_mut().suspend();
+    driver.joint_first_error_mut().pose(crate::inventory_semantics::SemanticRefusal::Unavailable
             .code());
     assert!(
         driver.fold_retained_joint_error(None).is_none(),
         "an Unavailable finish with observed S1 folds no run error"
     );
     assert!(
-        driver.joint_first_error.get().is_none(),
+        driver.joint_first_error().get().is_none(),
         "the degraded error is consumed, never revived later"
     );
 }
@@ -671,8 +671,8 @@ fn joint_unavailable_fold_refuses_without_observed_s1() {
     );
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.stop.suspend();
-    driver.joint_first_error.pose(crate::inventory_semantics::SemanticRefusal::Unavailable
+    driver.stop_mut().suspend();
+    driver.joint_first_error_mut().pose(crate::inventory_semantics::SemanticRefusal::Unavailable
             .code());
     let error = driver.fold_retained_joint_error(None);
     assert_eq!(
@@ -681,7 +681,7 @@ fn joint_unavailable_fold_refuses_without_observed_s1() {
         "an Unavailable finish with no S1 data still ends the run"
     );
     assert!(
-        driver.joint_first_error.get().is_none(),
+        driver.joint_first_error().get().is_none(),
         "the folded error is consumed"
     );
 }
@@ -696,8 +696,8 @@ fn joint_internal_unavailable_fold_still_fails_with_observed_s1() {
     assert!(!coordinator.joint_first_overload());
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.stop.suspend();
-    driver.joint_first_error.pose(crate::inventory_semantics::SemanticRefusal::Unavailable
+    driver.stop_mut().suspend();
+    driver.joint_first_error_mut().pose(crate::inventory_semantics::SemanticRefusal::Unavailable
             .code());
     let error = driver.fold_retained_joint_error(None);
     assert_eq!(
@@ -715,8 +715,8 @@ fn joint_other_fold_still_fails_with_observed_s1() {
     stage_observed_s1_edge(&mut coordinator);
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.stop.suspend();
-    driver.joint_first_error.pose("joint finish disposition required");
+    driver.stop_mut().suspend();
+    driver.joint_first_error_mut().pose("joint finish disposition required");
     let error = driver.fold_retained_joint_error(None);
     assert_eq!(
         error.as_ref().map(|error| error.to_string()).as_deref(),
@@ -736,9 +736,9 @@ fn joint_unavailable_fold_degrades_on_stop_requested_abandoned() {
     coordinator.set_joint_first_overload(true);
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.stop.request();
-    driver.seat.set_finish(JointFinishDriver::Abandoned);
-    driver.joint_first_error.pose(crate::inventory_semantics::SemanticRefusal::Unavailable
+    driver.stop_mut().request();
+    driver.seat_mut().set_finish(JointFinishDriver::Abandoned);
+    driver.joint_first_error_mut().pose(crate::inventory_semantics::SemanticRefusal::Unavailable
             .code());
     assert!(
         driver.fold_retained_joint_error(None).is_none(),
@@ -753,9 +753,9 @@ fn joint_unavailable_fold_refuses_on_stop_requested_abandoned_without_s1() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.stop.request();
-    driver.seat.set_finish(JointFinishDriver::Abandoned);
-    driver.joint_first_error.pose(crate::inventory_semantics::SemanticRefusal::Unavailable
+    driver.stop_mut().request();
+    driver.seat_mut().set_finish(JointFinishDriver::Abandoned);
+    driver.joint_first_error_mut().pose(crate::inventory_semantics::SemanticRefusal::Unavailable
             .code());
     let error = driver.fold_retained_joint_error(None);
     assert_eq!(
@@ -774,11 +774,11 @@ fn retained_deadline_with_pending_publication_names_the_retained_run() {
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.seat.install(joint_lane(WindDownIo::completing(), false));
-    driver.seat.set_commit_pending(true);
+    driver.seat_mut().install(joint_lane(WindDownIo::completing(), false));
+    driver.seat_mut().set_commit_pending(true);
     let outcome = retain_with_cause(&mut driver, ZeroPassCause::Deadline, None);
     assert!(outcome.retained.is_some(), "the deadline retains the run");
-    assert!(driver.stop.suspended(), "the run suspends beside the driver");
+    assert!(driver.stop().suspended(), "the run suspends beside the driver");
     super::take_warned_for_test();
     let stop_now = || false;
     let clock = consume_clock(&stop_now);
@@ -812,26 +812,26 @@ fn retained_operator_stop_freezes_prearm_probe_and_stop() {
     let headless = headless_display();
     let stop = || true;
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.stop.set_probe(Some(&stop));
-    driver.seat.install(joint_lane(WindDownIo::completing(), false));
-    driver.seat.set_commit_pending(true);
+    driver.stop_mut().set_probe(Some(&stop));
+    driver.seat_mut().install(joint_lane(WindDownIo::completing(), false));
+    driver.seat_mut().set_commit_pending(true);
     let outcome = retain_with_cause(&mut driver, ZeroPassCause::OperatorStop, None);
     assert!(outcome.retained.is_some(), "the stop retains the run");
     let stop_now = || false;
     let clock = consume_clock(&stop_now);
     let (stopped, error, _zero_pass) = driver.consume_outcome(outcome, &clock, &mut |_, _| Ok(()));
     assert!(error.is_none(), "the retained run finalizes");
-    assert_eq!(driver.stop.frozen(), Some(true));
+    assert_eq!(driver.stop().frozen(), Some(true));
     assert!(stopped.is_none(), "a scan lane stops nothing");
-    assert!(driver.coordinator.has_prearm());
-    let stop = driver.stop.frozen().unwrap_or(false) || driver.coordinator.capture_failed();
+    assert!(driver.coordinator().has_prearm());
+    let stop = driver.stop().frozen().unwrap_or(false) || driver.coordinator().capture_failed();
     let cause = if stop {
         crate::render::PrearmWatchEnd::Stop
     } else {
         crate::render::PrearmWatchEnd::ScopeEnd
     };
-    driver.coordinator.finish_prearm_watches(cause, None);
-    let watch = *driver.coordinator.prearm_rows()[0].watch.as_ref().unwrap();
+    driver.coordinator_mut().finish_prearm_watches(cause, None);
+    let watch = *driver.coordinator().prearm_rows()[0].watch.as_ref().unwrap();
     assert_eq!(watch.ended_by, Some(crate::render::PrearmWatchEnd::Stop));
     assert!(
         watch.until_ns.is_some(),

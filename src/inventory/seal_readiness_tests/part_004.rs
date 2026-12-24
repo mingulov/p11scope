@@ -468,7 +468,7 @@ fn b1_scan_path_stop_discloses_unavailability_without_false_never_seated() {
     coordinator.set_stop_source(Arc::clone(&source));
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
-    driver.scan_seal.set_pending(true);
+    driver.scan_seal_mut().set_pending(true);
     let scope = InspectScope::Pid(std::process::id());
     let one: BTreeSet<PinnedObjectId> = BTreeSet::from([PinnedObjectId(0)]);
     let peeks = vec![Some(one); super::SCAN_SEAL_STABLE_PEEKS as usize];
@@ -480,7 +480,7 @@ fn b1_scan_path_stop_discloses_unavailability_without_false_never_seated() {
         || {
             for n in 1..attempts {
                 driver.attempt_deferred_scan_seal(Scope::from(scope));
-                assert!(driver.seat.is_empty(), "attempt {n} still settles");
+                assert!(driver.seat().is_empty(), "attempt {n} still settles");
             }
             // Latch the stop while the journal start returns its
             // refusal: the retries must not run, but the refused
@@ -492,22 +492,22 @@ fn b1_scan_path_stop_discloses_unavailability_without_false_never_seated() {
             driver.attempt_deferred_scan_seal(Scope::from(scope));
         },
     );
-    assert!(driver.seat.is_empty(), "a refused start seats nothing");
-    assert!(driver.scan_seal.pending(), "a refused start keeps pending");
+    assert!(driver.seat().is_empty(), "a refused start seats nothing");
+    assert!(driver.scan_seal().pending(), "a refused start keeps pending");
     // Pass commits publish staged gaps during a real run; the twin
     // has no passes, so it publishes before the terminal hook.
-    driver.coordinator.registry_mut().publish();
+    driver.coordinator_mut().registry_mut().publish();
     assert!(
         !driver.disclose_unseated_scan_seal(),
         "the refused start disclosed unavailability: no never-seated gap"
     );
     assert_eq!(
-        gaps_for_subject(&mut *driver.coordinator, "key operations unavailable"),
+        gaps_for_subject(driver.coordinator_mut(), "key operations unavailable"),
         vec![key_operations_unavailable()],
         "the stop arm records the refusal, not the never-seated text"
     );
     assert_eq!(
-        gaps_for_subject(&mut *driver.coordinator, "key operations retry skipped").len(),
+        gaps_for_subject(driver.coordinator_mut(), "key operations retry skipped").len(),
         1,
         "the skipped retry is still named"
     );

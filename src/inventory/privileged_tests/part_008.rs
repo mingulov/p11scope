@@ -162,43 +162,14 @@ fn privileged_key_operations_linked_fault_fails_coverage_without_latching() -> R
     // on the sticky fault, the hook still services the machine, and
     // the fallback stop reason names Unavailable.
     let service_calls_before = lane.joint_service_calls_for_test();
-    let mut driver = ClassicDriver {
-coordinator: &mut coordinator,
-inventory_scope: None,
+    let mut driver = ClassicDriver::new(DriverSetup {
 scope: InventoryRunScope::System,
 scan_seal: ScanSeal::new(Scope::System, false, super::ScanSealSettle::default()),
-cgroup: None,
-max_scan_pids: None,
-guard: UnavailableImageGuard,
-deadline: None,
-attach_backend: crate::attach::BackendSelection::Auto,
-identity: None,
-display: None,
-seat: LaneSeat::new(Some(lane)),
-stop: DriverStop::new(None, None),
-selected: SelectedLanes::new(),
-joint_first_error: FirstJointError::default(),
-#[cfg(test)]
-terminal_seq_calls: 0,
-#[cfg(test)]
-reclaim_calls: Vec::new(),
-#[cfg(test)]
-joint_begin_calls: 0,
-#[cfg(test)]
-joint_step_calls: 0,
-#[cfg(test)]
-joint_commit_polls: 0,
-#[cfg(test)]
-take_promotion_work_calls: 0,
-#[cfg(test)]
-drive_pending_install_calls: 0,
-#[cfg(test)]
-service_caller_metadata_calls: 0,
-#[cfg(test)]
-commit_calls: 0,
-};
+lane: Some(lane),
+..DriverSetup::for_test(&mut coordinator)
+});
     driver.on_tick();
-    let lane = driver.seat.lane().expect("lane stays seated");
+    let lane = driver.seat().lane().expect("lane stays seated");
     ensure!(
         lane.joint_service_calls_for_test() == service_calls_before + 1,
         "the hook services the machine despite the pump fault"
@@ -209,12 +180,12 @@ commit_calls: 0,
         lane.joint_disposition_reason()
     );
     ensure!(
-        driver.seat.tick_refusal() == Some(crate::inventory_semantics::SemanticRefusal::Unavailable),
+        driver.seat().tick_refusal() == Some(crate::inventory_semantics::SemanticRefusal::Unavailable),
         "the fallback stop reason names Unavailable: {:?}",
-        driver.seat.tick_refusal()
+        driver.seat().tick_refusal()
     );
     let hook_order = driver
-        .seat
+        .seat()
         .lane()
         .expect("lane stays seated")
         .hook_order_for_test();
@@ -223,8 +194,8 @@ commit_calls: 0,
         hook_order.ends_with(&["pump", "machine"]),
         "the hook pumped before servicing the machine, so Unavailable names the pump: {hook_order:?}"
     );
-    let mut lane = driver.seat.unseat().expect("lane stays seated");
-    let coordinator = &mut *driver.coordinator;
+    let mut lane = driver.seat_mut().unseat().expect("lane stays seated");
+    let coordinator = driver.coordinator_mut();
     // The faulted transaction still publishes with coverage failed.
     // Poll first: the demand may already have published in the hook
     // above, and a service before its take would collect an unbound

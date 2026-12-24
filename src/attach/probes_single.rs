@@ -265,7 +265,9 @@ impl Session {
     }
 
     pub(super) fn pid_attach_baseline(&mut self) -> Option<pid_continuity::AttachBaseline> {
-        if !matches!(self.uprobe_scope, UProbeScope::OneProcess(_)) || self.mutation_stopped() {
+        if !matches!(self.setup.uprobe_scope(), UProbeScope::OneProcess(_))
+            || self.mutation_stopped()
+        {
             return None;
         }
         let loss = self.read_pid_health();
@@ -292,6 +294,6 @@ impl Session {
     /// The backend is fixed at load, so this is exact: every static
     /// endpoint in the session shares it.
     pub fn static_multi_attached(&self) -> bool {
-        self.backend == AttachBackend::Multi && !self.successful_static.is_empty()
+        self.setup.backend() == AttachBackend::Multi && !self.successful_static.is_empty()
     }
 }

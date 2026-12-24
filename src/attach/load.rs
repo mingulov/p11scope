@@ -253,19 +253,19 @@ impl Session {
     /// The profile lane's `evidence.attach_backend` (DR-CLASSIC-PID0).
     pub(crate) fn attach_backend_evidence(&self) -> crate::render::AttachBackendEvidence {
         crate::render::AttachBackendEvidence {
-            selection: match self.choice.selection() {
+            selection: match self.setup.selection() {
                 BackendSelection::Auto => "auto",
                 BackendSelection::Multi => "multi",
                 BackendSelection::Singles => "singles",
             },
-            fallback: self.choice.fallback().map(str::to_string),
+            fallback: self.setup.backend_fallback().map(str::to_string),
             scope_filter: self.scope_filter(),
         }
     }
 
     /// Why an `auto` session runs per-offset links, else `None`.
     pub(crate) fn backend_fallback(&self) -> Option<&str> {
-        self.choice.fallback()
+        self.setup.backend_fallback()
     }
 
     /// Object-attribute capture availability in the embedded bytes this
@@ -275,7 +275,7 @@ impl Session {
     pub(crate) fn object_capture_evidence(&self) -> crate::render::ObjectCaptureEvidence {
         // The bytes rule: report the embedded object's capture, not the
         // build feature, from the flavor checked at setup.
-        crate::render::ObjectCaptureEvidence::for_build(self.embedded_flavor.stubbed)
+        crate::render::ObjectCaptureEvidence::for_build(self.setup.flavor().stubbed)
     }
 
     /// Under PID scope, what keeps other processes out of the static
@@ -283,7 +283,7 @@ impl Session {
     /// links name the target) or `perf-task+bpf` (each per-offset link is
     /// bound to the target's task); `None` under cgroup and system scope.
     pub(crate) fn scope_filter(&self) -> Option<&'static str> {
-        match (self.uprobe_scope, self.backend) {
+        match (self.setup.uprobe_scope(), self.setup.backend()) {
             (UProbeScope::OneProcess(_), AttachBackend::Multi) => Some("kernel-pid+bpf"),
             (UProbeScope::OneProcess(_), AttachBackend::Singles) => Some("perf-task+bpf"),
             (UProbeScope::AllProcesses | UProbeScope::CallingProcess, _) => None,

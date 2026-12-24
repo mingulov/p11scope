@@ -378,8 +378,7 @@ impl Session {
             Err(error) => Err(error),
         };
         let (mut session, fallback) = started?;
-        session.choice.select(selection);
-        session.choice.set_fallback(fallback);
+        session.setup.chosen(selection, fallback);
         #[cfg(feature = "h6-reexec-diagnostic")]
         {
             session.reexec_diagnostic = reexec_diagnostic::Diagnostic::selected(
@@ -444,7 +443,7 @@ impl Session {
             &session.ebpf,
             subset,
             domain,
-            session.policy,
+            session.setup.policy(),
             session.semantic_descriptors(),
             &session.retained_static,
             &session.current_static_sides(),
@@ -475,7 +474,7 @@ impl Session {
         attached
             .validate_with(
                 domain,
-                self.policy,
+                self.setup.policy(),
                 self.semantic_descriptors(),
                 &self.retained_static,
                 &self.current_static_sides(),

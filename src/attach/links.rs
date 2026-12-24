@@ -667,7 +667,7 @@ impl Session {
             .and_then(|(owner, proof, slots)| {
                 proof.check(
                     &self.discovery_domain,
-                    self.uprobe_scope,
+                    self.setup.uprobe_scope(),
                     owner,
                     slots,
                     &self.links,
@@ -679,7 +679,7 @@ impl Session {
         // while the old complete entry/return pair can still be verified.
         let stopped = self.mutation_stopped();
         self.global_retirements.retire_selected(
-            self.uprobe_scope,
+            self.setup.uprobe_scope(),
             stopped,
             &self.links,
             &choices,
@@ -703,7 +703,7 @@ impl Session {
             .collect();
         // All fallible group/program preparation has finished; these exact
         // owned handles are about to enter the first actual detach attempt.
-        if matches!(self.uprobe_scope, UProbeScope::OneProcess(_)) {
+        if matches!(self.setup.uprobe_scope(), UProbeScope::OneProcess(_)) {
             ended_pid_retirement::begin_detach_gap(
                 &mut self.pid_pairs,
                 &affected,

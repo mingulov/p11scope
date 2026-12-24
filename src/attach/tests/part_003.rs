@@ -269,11 +269,11 @@ fn journal_naming_covers_rebuild_and_diagnostic_sites() {
         "pub fn detach_producers(",
     );
     assert!(
-        rebuild.contains("self.journal"),
+        rebuild.contains("self.setup.journal()"),
         "the rebuild regroups with the session's journal selection"
     );
     assert!(
-        rebuild.contains("self.key_sizes"),
+        rebuild.contains("self.setup.key_sizes()"),
         "the rebuild regroups with the session's length selection"
     );
     assert!(
@@ -311,7 +311,7 @@ fn journal_naming_covers_rebuild_and_diagnostic_sites() {
         (
             "fn rebuild_affected_groups(",
             "pub fn detach_producers(",
-            "self.journal",
+            "self.setup.journal()",
             "pub fn detach_producers(",
         ),
         (

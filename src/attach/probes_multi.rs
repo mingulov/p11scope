@@ -65,8 +65,8 @@ impl Session {
             .map(|banks| banks.geometry_mode());
         let groups = group_static_slots_with_roots(
             targets,
-            self.policy,
-            self.embedded_flavor.unsafe_present,
+            self.setup.policy(),
+            self.setup.flavor().unsafe_present,
             attach_targets,
             roots,
             counter_mode,
@@ -80,7 +80,7 @@ impl Session {
         for program in programs {
             prog_fds.insert(program, multi_prog_fd(&mut self.ebpf, program)?);
         }
-        let pid = multi_link_pid(self.uprobe_scope);
+        let pid = multi_link_pid(self.setup.uprobe_scope());
         if roots == StaticRoots::CounterBanks {
             // NativeIo checked the complete grouping/registry envelope before
             // the floor advanced. Its retained extent charge is already in

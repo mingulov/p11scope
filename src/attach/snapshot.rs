@@ -287,7 +287,7 @@ pub(super) fn publish_and_freeze_tail_calls(ebpf: &mut Ebpf, enabled: bool) -> R
 impl Session {
     #[allow(dead_code)] // Staged for the Session-bound complete counter reader.
     pub(crate) const fn counter_collection_generation(&self) -> NonZeroU64 {
-        self.counter_collection_generation
+        self.setup.counter_collection_generation()
     }
 
     pub(super) fn semantic_descriptors(&self) -> Result<Vec<SlotSemantics>> {
@@ -548,7 +548,7 @@ impl Session {
         let descriptors =
             crate::bpf_maps::descriptors::slots::view(&self.ebpf).ok_or(Refusal::Attachment)?;
         semantic_receipt_readback_range(
-            self.policy,
+            self.setup.policy(),
             descriptors.len() as usize,
             start,
             len,
@@ -673,6 +673,6 @@ impl Session {
     /// the official-first subset published instead (ruling JK-22a). Zero
     /// unless the approval union exceeded the map.
     pub(crate) fn unpublished_mechanisms(&self) -> u64 {
-        self.unpublished_mechanisms
+        self.setup.unpublished_mechanisms()
     }
 }

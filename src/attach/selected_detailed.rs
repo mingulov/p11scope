@@ -697,7 +697,7 @@ impl PreparedSelectedSession {
                 &session.ebpf,
                 subset,
                 domain,
-                session.policy,
+                session.setup.policy(),
                 session.semantic_descriptors(),
                 &session.retained_static,
                 &session.current_static_sides(),
@@ -791,7 +791,10 @@ fn start_selected(
     let preliminary =
         select_selected_backend(original, selection, &super::require_multi_capable_host)
             .map_err(SelectedPreparationFailure::before_links)?;
-    let super::SessionBackend { backend, fallback } = preliminary;
+    let super::SessionBackend {
+        backend,
+        mut fallback,
+    } = preliminary;
     let mut session = match start_selected_attempt(plan, objects, parent, original, backend) {
         Ok(session) => session,
         Err(mut failure)
@@ -812,25 +815,21 @@ fn start_selected(
             if settled != Some(true) {
                 return Err(failure);
             }
-            let mut session = start_selected_attempt(
+            fallback = Some(
+                "the uprobe-multi attach failed; its original cleanup settled before Singles"
+                    .into(),
+            );
+            start_selected_attempt(
                 plan,
                 objects,
                 parent,
                 original,
                 super::AttachBackend::Singles,
-            )?;
-            session.choice.set_fallback(Some(
-                "the uprobe-multi attach failed; its original cleanup settled before Singles"
-                    .into(),
-            ));
-            session
+            )?
         }
         Err(failure) => return Err(failure),
     };
-    session.choice.select(selection);
-    if session.choice.fallback().is_none() {
-        session.choice.set_fallback(fallback);
-    }
+    session.setup.chosen(selection, fallback);
     Ok(session)
 }
 

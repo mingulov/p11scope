@@ -15,7 +15,7 @@ impl Session {
         }
         EndedPidRetirement::prepare(
             &self.discovery_domain,
-            self.uprobe_scope,
+            self.setup.uprobe_scope(),
             view,
             slots,
             &self.links,
@@ -37,7 +37,7 @@ impl Session {
         slots: &[Slot],
     ) -> Result<Option<RetirementTicket>> {
         let stopped = self.mutation_stopped();
-        if !matches!(self.uprobe_scope, UProbeScope::AllProcesses) || stopped {
+        if !matches!(self.setup.uprobe_scope(), UProbeScope::AllProcesses) || stopped {
             return Ok(None);
         }
         if self.native_retirement.blocking() {
@@ -69,7 +69,7 @@ impl Session {
             .map(|banks| Arc::clone(&banks.keepalive));
         let ebpf = &mut self.ebpf;
         self.native_retirement.begin_with(
-            self.uprobe_scope,
+            self.setup.uprobe_scope(),
             stopped,
             false,
             false,
@@ -153,7 +153,7 @@ impl Session {
                 detach: &self.producer_detach,
             },
             q,
-            self.uprobe_scope,
+            self.setup.uprobe_scope(),
             input,
             reserver,
             &self.links,
@@ -207,7 +207,7 @@ impl Session {
                 detach: &self.producer_detach,
             },
             q,
-            self.uprobe_scope,
+            self.setup.uprobe_scope(),
             ticket,
             &mut self.links,
             &mut self.retained_static,
@@ -324,7 +324,7 @@ impl Session {
     /// Multi lanes close links natively; Singles lanes retire logically
     /// only and the terminal detach closes everything.
     pub(crate) fn collected_retirement_is_physical(&self) -> bool {
-        Self::collected_retirement_is_physical_for(self.backend)
+        Self::collected_retirement_is_physical_for(self.setup.backend())
     }
 
     pub(crate) fn collected_retirement_is_physical_for(backend: AttachBackend) -> bool {

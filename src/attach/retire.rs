@@ -324,7 +324,7 @@ impl Session {
     /// clears: it retires logically and closes links only at the
     /// terminal detach.
     pub(crate) fn revival_detached(&self, retired: &BTreeSet<usize>) -> BTreeSet<u32> {
-        let blocked = self.backend != AttachBackend::Multi
+        let blocked = self.setup.backend() != AttachBackend::Multi
             || self.native_retirement.blocking()
             || !self.deferred.is_empty();
         revival_detached_from(

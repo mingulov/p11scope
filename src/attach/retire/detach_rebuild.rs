@@ -46,9 +46,9 @@ impl Session {
         let requested: BTreeSet<_> = slots.iter().map(|slot| slot.index).collect();
         if let Some(banks) = &self.counter_banks {
             banks
-                .validate_backend(self.backend)
+                .validate_backend(self.setup.backend())
                 .map_err(|_| anyhow!("private counter retirement backend mismatch"))?;
-            if self.backend == AttachBackend::Multi {
+            if self.setup.backend() == AttachBackend::Multi {
                 // A Counts group's original cookies and published routes stay
                 // immutable. Whole fresh groups can roll back, but an existing
                 // group's surviving members must never be detached/rebuilt.
@@ -163,13 +163,13 @@ impl Session {
             .collect();
         let groups = group_static_slots_with_roots(
             &regrouped,
-            self.policy,
-            self.embedded_flavor.unsafe_present,
+            self.setup.policy(),
+            self.setup.flavor().unsafe_present,
             &targets,
             StaticRoots::Detailed,
             None,
-            self.journal,
-            self.key_sizes,
+            self.setup.journal(),
+            self.setup.key_sizes(),
         )
         .expect("every selected Detailed target has retained pinned facts");
         let rebuilt_groups = affected_group_count(&self.links, affected);
@@ -214,7 +214,7 @@ impl Session {
                 return Ok(report);
             }
         };
-        let pid = multi_link_pid(self.uprobe_scope);
+        let pid = multi_link_pid(self.setup.uprobe_scope());
         let (bundles, outcome) = reattach_rebuilt_groups_observed_with(
             &groups,
             |_| monotonic_ns(),

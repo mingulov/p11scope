@@ -176,7 +176,7 @@ impl super::super::Session {
     /// the fault era for new hook misses: a scan bracket closed by a raising
     /// audit read its epochs before the raise and must retry.
     pub(crate) fn audit_image_continuity_raised(&self) -> Result<bool, ImageQueryRefusal> {
-        if !self.policy.wants_instance_hooks() {
+        if !self.setup.policy().wants_instance_hooks() {
             return Err(ImageQueryRefusal::Policy);
         }
         // The ring first, the counters second: see `CheckedEvents`.
@@ -253,7 +253,7 @@ impl super::super::Session {
         &self,
         walk: &mut crate::semantic_capture::HealthWalk,
     ) -> crate::semantic_capture::HealthStep {
-        audit_step_forward(self.policy.wants_instance_hooks(), || {
+        audit_step_forward(self.setup.policy().wants_instance_hooks(), || {
             self.instance
                 .audit_step(&self.ebpf, &self.image_coverage, walk)
         })
@@ -282,7 +282,7 @@ impl super::super::Session {
         pins: &[&crate::process::PidPin],
         window: ReadWindow,
     ) -> Result<(ImageQueryBatch, bool), ImageQueryRefusal> {
-        if !self.policy.wants_instance_hooks() {
+        if !self.setup.policy().wants_instance_hooks() {
             return Err(ImageQueryRefusal::Policy);
         }
         bracketed_query(
@@ -312,7 +312,7 @@ impl super::super::Session {
         current_fence: impl Fn() -> u64,
     ) -> Result<ImageScanProof, ImageQueryRefusal> {
         let (proc, watched, domain, file_slot) = live_scan_prepare(
-            self.policy.wants_instance_hooks(),
+            self.setup.policy().wants_instance_hooks(),
             || check_deadline(window.deadline()),
             || self.instance.watched(object).cloned(),
             || self.native_domain(),
@@ -349,7 +349,7 @@ impl super::super::Session {
         current_fence: impl Fn() -> u64,
     ) -> Result<ImageAbsenceProof, ImageQueryRefusal> {
         let (proc, watched, domain, file_slot) = live_scan_prepare(
-            self.policy.wants_instance_hooks(),
+            self.setup.policy().wants_instance_hooks(),
             || check_deadline(window.deadline()),
             || self.instance.watched(object).cloned(),
             || self.native_domain(),

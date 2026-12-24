@@ -129,7 +129,7 @@ impl Session {
     }
 
     pub(crate) const fn capture_policy(&self) -> CapturePolicy {
-        self.policy
+        self.setup.policy()
     }
 
     /// The session's stop-gate mapping.
@@ -230,7 +230,7 @@ impl Session {
         // host verdict gates the session, never the pid-filter probe. A
         // refused link falls back to the perf single: today's behavior on
         // a host that proves link_create but refuses a pid-filtered link.
-        let multi = if self.backend == AttachBackend::Multi {
+        let multi = if self.setup.backend() == AttachBackend::Multi {
             multi_prog_fd(&mut self.ebpf, "p11_entry")
                 .and_then(|prog_fd| {
                     attach_group(
@@ -314,8 +314,8 @@ impl Session {
     /// second self-probe.
     pub(crate) fn drop_post_setup_capabilities(&mut self, owned: bool) -> std::io::Result<()> {
         drop_post_setup_capabilities_for(
-            self.backend,
-            self.dynamic_multi,
+            self.setup.backend(),
+            self.setup.dynamic_multi(),
             owned,
             self.cleanup_worker.as_ref(),
             &mut self.return_probe_admission,

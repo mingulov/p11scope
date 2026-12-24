@@ -146,8 +146,8 @@ impl NativeIo<'_> {
             .session
             .counter_banks
             .as_ref()
-            .is_some_and(|banks| banks.validate_backend(self.session.backend).is_ok());
-        let scope_admitted = counter_scope_admitted(self.session.uprobe_scope);
+            .is_some_and(|banks| banks.validate_backend(self.session.setup.backend()).is_ok());
+        let scope_admitted = counter_scope_admitted(self.session.setup.uprobe_scope());
         let unchanged_ok = fresh_files_unchanged(slots, fresh, self.objects);
         let cpus_now = aya::util::nr_cpus().ok();
         if let Err(check) = native_target_gate(
@@ -199,7 +199,7 @@ impl NativeIo<'_> {
         .map_err(|refusal| (refusal, None))?;
         check_counter_stage_reservation(self.reservation, (retained, transient, metadata, fds))
             .map_err(|refusal| (refusal, None))?;
-        if self.session.backend == crate::attach::AttachBackend::Multi {
+        if self.session.setup.backend() == crate::attach::AttachBackend::Multi {
             check_counter_multi_reservation(
                 self.reservation,
                 (retained, transient, metadata, fds),
@@ -384,12 +384,12 @@ impl BankIo for NativeIo<'_> {
         };
         if validate_maps(&self.session.ebpf, self.geometry).is_err()
             || self.session.mutation_stopped()
-            || self
-                .session
-                .counter_banks
-                .as_ref()
-                .is_none_or(|banks| banks.validate_backend(self.session.backend).is_err())
-            || !counter_scope_admitted(self.session.uprobe_scope)
+            || self.session.counter_banks.as_ref().is_none_or(|banks| {
+                banks
+                    .validate_backend(self.session.setup.backend())
+                    .is_err()
+            })
+            || !counter_scope_admitted(self.session.setup.uprobe_scope())
             || !fresh_files_unchanged(all_slots, fresh, self.objects)
         {
             return CandidateCheck::Contradictory;

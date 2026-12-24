@@ -12,7 +12,7 @@ impl Session {
         record: &p11scope_ebpf_common::DiscoveryRecord,
     ) -> Option<ExecBinding> {
         if self.mutation_stopped()
-            || !matches!(self.uprobe_scope, UProbeScope::OneProcess(pid) if pid.get() == view.pid())
+            || !matches!(self.setup.uprobe_scope(), UProbeScope::OneProcess(pid) if pid.get() == view.pid())
         {
             return None;
         }

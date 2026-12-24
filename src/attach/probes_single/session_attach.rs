@@ -233,7 +233,7 @@ impl Session {
         // failures stay userspace-side (see `write_slot_objects`).
         let failures = write_slot_objects(&mut self.ebpf, targets, objects);
         self.attach.add_slot_object_failures(failures);
-        let scope = self.uprobe_scope;
+        let scope = self.setup.uprobe_scope();
         let roots = if self.counter_banks.is_some() {
             StaticRoots::CounterBanks
         } else {
@@ -245,13 +245,13 @@ impl Session {
             .counter_banks
             .as_ref()
             .map(|banks| banks.geometry_mode());
-        let outcome = if self.backend == AttachBackend::Multi {
+        let outcome = if self.setup.backend() == AttachBackend::Multi {
             self.attach_targets_multi(
                 targets,
                 &attach_targets,
                 roots,
-                self.journal,
-                self.key_sizes,
+                self.setup.journal(),
+                self.setup.key_sizes(),
             )?
         } else {
             let ebpf = &mut self.ebpf;
@@ -327,15 +327,15 @@ impl Session {
                 })();
                 prepared.unwrap_or_else(pid_continuity::NativeAttempt::not_attempted)
             };
-            if self.journal {
+            if self.setup.journal() {
                 attach_targets_observed_with_roots_journal(
                     targets,
-                    self.policy,
-                    self.embedded_flavor.unsafe_present,
+                    self.setup.policy(),
+                    self.setup.flavor().unsafe_present,
                     roots,
                     counter_mode,
                     true,
-                    self.key_sizes,
+                    self.setup.key_sizes(),
                     abi_for,
                     attach,
                     |_| monotonic_ns(),
@@ -343,8 +343,8 @@ impl Session {
             } else {
                 attach_targets_observed_with_roots(
                     targets,
-                    self.policy,
-                    self.embedded_flavor.unsafe_present,
+                    self.setup.policy(),
+                    self.setup.flavor().unsafe_present,
                     roots,
                     counter_mode,
                     abi_for,
@@ -519,17 +519,17 @@ impl Session {
             // endpoint (or its journal twin) and the count-only slot
             // resolves to the same program. Template/ia32 roots refuse:
             // an unsafe-decoder build takes today's path.
-            if self.embedded_flavor.unsafe_present {
+            if self.setup.flavor().unsafe_present {
                 outcome
                     .refused
                     .push((slot.index, InPlaceDowngradeRefusal::UnsafeDecoderBuild));
                 continue;
             }
-            let expected_entry = if self.journal {
+            let expected_entry = if self.setup.journal() {
                 journal::journal_entry_program_for_names(
                     slot.descriptor_index,
                     &slot.names,
-                    self.key_sizes,
+                    self.setup.key_sizes(),
                 )
             } else {
                 "p11_entry"
@@ -561,14 +561,14 @@ impl Session {
                 continue;
             }
             let resolved = downgrade_entry_program(
-                self.journal,
+                self.setup.journal(),
                 &slot.semantics,
-                self.policy,
-                self.embedded_flavor.unsafe_present,
+                self.setup.policy(),
+                self.setup.flavor().unsafe_present,
                 retained.abi,
                 slot.descriptor_index,
                 &slot.names,
-                self.key_sizes,
+                self.setup.key_sizes(),
             );
             if resolved != expected_entry {
                 outcome.refused.push((

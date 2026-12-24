@@ -494,7 +494,7 @@ fn session_flavor_feeds_grouping_and_evidence() {
             if grouped.contains(follower) {
                 return Err(format!("{signature} window must end before {follower}"));
             }
-            if !grouped.contains("self.embedded_flavor.unsafe_present") {
+            if !grouped.contains("self.setup.flavor().unsafe_present") {
                 return Err(format!("{signature} must pass the session's flavor"));
             }
             if grouped.contains("probed_unsafe_for_grouping")
@@ -508,7 +508,7 @@ fn session_flavor_feeds_grouping_and_evidence() {
             "pub(crate) fn object_capture_evidence(",
             "pub(crate) fn scope_filter(",
         )?;
-        if !evidence.contains("self.embedded_flavor.stubbed") {
+        if !evidence.contains("self.setup.flavor().stubbed") {
             return Err("output evidence must read the session's flavor".to_string());
         }
         if evidence.contains("embedded_flavor()") || evidence.contains("unwrap_or") {
@@ -520,7 +520,7 @@ fn session_flavor_feeds_grouping_and_evidence() {
     let source = crate::test_support::split_sources::read("src/attach.rs");
     contract(source).unwrap();
     let mutant = source.replacen(
-        "self.embedded_flavor.unsafe_present",
+        "self.setup.flavor().unsafe_present",
         "probed_unsafe_for_grouping()",
         1,
     );
@@ -553,7 +553,7 @@ fn session_flavor_feeds_grouping_and_evidence() {
         let start = source.find(open).unwrap();
         let end = start + source[start..].find(close).unwrap();
         let window = &source[start..end];
-        let marker = "self.embedded_flavor.unsafe_present";
+        let marker = "self.setup.flavor().unsafe_present";
         let follower_at = source.find(follower).unwrap();
         assert!(
             follower_at >= end,

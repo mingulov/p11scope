@@ -143,7 +143,6 @@ pub mod identity_iter;
 mod apply_receipt;
 mod attach_failures;
 mod attach_times;
-mod backend_choice;
 mod count_only;
 mod deferred_slots;
 mod detach_record;
@@ -152,13 +151,13 @@ mod events_cursor;
 mod pid_owner;
 use attach_failures::AttachFailures;
 use attach_times::AttachTimes;
-use backend_choice::BackendChoice;
 use count_only::CountOnly;
 use deferred_slots::DeferredSlots;
 use detach_record::DetachRecord;
 use discovery_cursor::DiscoveryCursor;
 use events_cursor::EventsCursor;
 use pid_owner::PidOwner;
+use setup_facts::SetupFacts;
 mod clock;
 mod links;
 mod load;
@@ -166,6 +165,7 @@ mod probes_multi;
 mod probes_single;
 mod retire;
 mod session;
+mod setup_facts;
 mod snapshot;
 pub use cleanup_worker::CleanupInterrupted;
 /// Test seams for the freed-slot two-clock bound live here so the
@@ -472,8 +472,7 @@ pub(crate) fn classify_bpf_loop_probe(
 ///         detach: panic!("compile-only placeholder"),
 ///         successful_static: panic!("compile-only placeholder"),
 ///         dynamic_attach_evidence: panic!("compile-only placeholder"),
-///         policy: panic!("compile-only placeholder"),
-///         uprobe_scope: panic!("compile-only placeholder"),
+///         setup: panic!("compile-only placeholder"),
 ///         pause_cell: panic!("compile-only placeholder"),
 ///         retained_static: panic!("compile-only placeholder"),
 ///         links: panic!("compile-only placeholder"),
@@ -518,29 +517,9 @@ pub struct Session {
     attach: AttachFailures,
     detach: DetachRecord,
     attached_at: AttachTimes,
-    /// Reserved once before BPF preparation, in process-local allocation order.
-    /// Collection identity only; this grants no capture or lifetime authority.
-    counter_collection_generation: NonZeroU64,
     successful_static: BTreeSet<StaticEndpoint>,
     dynamic_attach_evidence: DynamicAttachEvidence,
-    policy: CapturePolicy,
-    /// The embedded flavor this session was set up with, checked at the
-    /// gate before anything loaded. Grouping and output evidence read
-    /// this, never a re-read of the global cache.
-    embedded_flavor: EmbeddedFlavor,
-    /// Load-time backend: static endpoint twins load with attach type 48
-    /// under multi, so the attach path must match the load decision.
-    backend: AttachBackend,
-    choice: BackendChoice,
-    /// Dynamic (loader/export) probes attach through uprobe-multi links.
-    /// Set at preparation from [`dynamic_multi_links`]: multi backend plus
-    /// a proven kernel pid filter. The load flags and every dynamic attach
-    /// read this one decision, so they cannot disagree.
-    dynamic_multi: bool,
-    /// Approved mechanism ids the `MECH_SHAPE` publication could not
-    /// fit (JK-22a): the official-first subset published, count gapped.
-    unpublished_mechanisms: u64,
-    uprobe_scope: UProbeScope,
+    setup: SetupFacts,
     /// `None` once the pause coordinator took it (see [`PauseCell`]).
     pause_cell: Option<PauseCell>,
     /// Exact reattach facts per statically attached slot, retained so a
@@ -580,16 +559,6 @@ pub struct Session {
     /// `Topology`, `None` otherwise. Lets an Engine counter start say which
     /// check failed; refusal values are unchanged.
     last_counter_stage_check: Option<&'static str>,
-    /// This session prepared with the production journal object (entry/return
-    /// roots swapped for the journal pair). Retained from the successful
-    /// preparation; attach naming resolves the journal pair for journal
-    /// sessions. Nothing selects journal yet, so this stays false until the
-    /// activation packet threads a journal selection.
-    journal: bool,
-    /// This journal session rides `--key-sizes` length capture: length
-    /// endpoints link the length pair. Retained beside `journal`;
-    /// meaningless (always false) without it.
-    key_sizes: bool,
     /// Linkage of the attachment the attested start sealed: `None` until a
     /// successful native seal retains its derived linkage. The producers
     /// drain derives its linkage from this retained sealed fact, never from

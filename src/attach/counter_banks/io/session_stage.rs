@@ -57,13 +57,13 @@ impl Session {
                     .as_ref()
                     .context("private counter owner")?;
                 banks
-                    .validate_unlinked_backend(session.backend, &session.links)
+                    .validate_unlinked_backend(session.setup.backend(), &session.links)
                     .map_err(|_| {
                         anyhow::anyhow!("private counter backend or active registry mismatch")
                     })?;
                 session
-                    .choice
-                    .select(crate::attach::BackendSelection::Multi);
+                    .setup
+                    .chosen(crate::attach::BackendSelection::Multi, None);
                 *session.links = crate::attach::activate_after_preparation_with(Ok(()), || {
                     crate::attach::attach_lifecycle_with(
                         &mut session.ebpf,
@@ -275,7 +275,7 @@ impl Session {
         let Some(provider_copies) = provider_copies else {
             return BankPublication::Refused(BankRefusal::Budget);
         };
-        let multi_links = (self.backend == crate::attach::AttachBackend::Multi)
+        let multi_links = (self.setup.backend() == crate::attach::AttachBackend::Multi)
             .then(|| (self.links.len(), self.links.capacity()));
         drop(custody);
         drop(directory);

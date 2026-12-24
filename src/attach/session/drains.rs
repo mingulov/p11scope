@@ -247,7 +247,7 @@ impl Session {
     pub(in crate::attach) fn ensure_events_consumer(&mut self) -> Result<()> {
         if self.events.get().is_none() {
             let transport = object_transport_rows_with(
-                self.policy,
+                self.setup.policy(),
                 self.object_decode.as_ref().map(|table| &table.rows),
                 || freeze_object_decode_table(&self.ebpf).map(|table| table.rows),
             )?;

@@ -721,7 +721,7 @@ impl Session {
             return Ok(());
         }
         if !matches!(
-            self.policy,
+            self.setup.policy(),
             CapturePolicy::Allowlisted | CapturePolicy::UnsafeUnvalidatedMetadata
         ) {
             return Err(TraceProofUnknown::Unreadable);

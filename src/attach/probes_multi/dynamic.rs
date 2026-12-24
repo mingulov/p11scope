@@ -221,7 +221,7 @@ impl Session {
         if pid == 0 {
             return Err(DynamicLoaderAttachFailure::InvalidPid);
         }
-        let id = if self.dynamic_multi {
+        let id = if self.setup.dynamic_multi() {
             let fd = record_dynamic_attach_with(
                 &mut self.ebpf,
                 &mut self.dynamic_attach_evidence,
@@ -318,7 +318,7 @@ impl Session {
         let scope = UProbeScope::OneProcess(
             std::num::NonZeroU32::new(pid).context("dynamic export PID must be non-zero")?,
         );
-        let dynamic_multi = self.dynamic_multi;
+        let dynamic_multi = self.setup.dynamic_multi();
         let mut partial_detach_failures = Vec::new();
         let outcome = attach_dynamic_export_with(
             &mut self.ebpf,

@@ -355,7 +355,7 @@ fn held_child_release_byte_ignores_unrelated_inheritors() {
 fn child_provider_modules_waits_for_exec_settle() {
     let mut child = spawn_held_sleep_child();
     let pid = child.pid();
-    let view = ProcessView::open(ProcessViewId(3), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(3), pid).unwrap();
     let modules = child_provider_modules_with_held_child(&view, &mut child);
     let test_image = std::env::current_exe().unwrap();
     assert!(
@@ -416,7 +416,7 @@ fn conservative_replays_under_churn_never_burn_capacity() {
             .unwrap(),
     );
     wait_sleep_child_settled(_reap.0.id());
-    let view = ProcessView::open(ProcessViewId(3), _reap.0.id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(3), _reap.0.id()).unwrap();
     let modules = child_provider_modules(&view);
     let busy = with_endpoints(modules[0].clone(), ceiling - 80);
     let late = with_endpoints(modules[1].clone(), 50);
@@ -442,7 +442,7 @@ fn conservative_replays_under_churn_never_burn_capacity() {
 
     // Churn: an ambient process with no modules exits, again and again.
     for exit in 0..8 {
-        engine.retire.pending_retirements.insert(ProcessViewId(100 + exit));
+        engine.retire.pending_retirements.insert(ProcessViewId::for_test(100 + exit));
         engine.replay_pending_conservative(
             &mut session,
             &mut true,
@@ -543,7 +543,7 @@ fn named_reserve_ignores_failed_attaches_across_conservative_replays() {
             .unwrap(),
     );
     wait_sleep_child_settled(_reap.0.id());
-    let view = ProcessView::open(ProcessViewId(3), _reap.0.id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(3), _reap.0.id()).unwrap();
     let modules = child_provider_modules(&view);
     let busy = with_endpoints(modules[0].clone(), capacity - 100);
     let late = with_endpoints(modules[1].clone(), 50);
@@ -576,7 +576,7 @@ fn named_reserve_ignores_failed_attaches_across_conservative_replays() {
     // failed attaches are still listed, so a replay with additions closed
     // allocates nothing.
     for exit in 0..8 {
-        engine.retire.pending_retirements.insert(ProcessViewId(100 + exit));
+        engine.retire.pending_retirements.insert(ProcessViewId::for_test(100 + exit));
         engine.replay_pending_conservative(
             &mut session,
             &mut true,

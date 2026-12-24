@@ -25,7 +25,7 @@ impl Fixture {
             .find(|&&(start, end)| end - start >= 1024)
             .expect("owned ELF has a bounded executable fixture range");
         assert!(end > offset + 576);
-        let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
         let module = ScannedModule {
             table_decode_attempted: false,
             key_is_identity: false,

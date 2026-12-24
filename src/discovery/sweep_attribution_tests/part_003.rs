@@ -725,7 +725,7 @@ fn pin_file_via_self_view(
     use crate::process::{ProcessView, ProcessViewId};
     use p11scope_manifest::identity::mapping_file_key;
 
-    let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let file = std::fs::File::open(path).unwrap();
     let mapping = mapping_file_key(&file).unwrap();
     let key = scopekit_procfs::maps::ObjectKey {

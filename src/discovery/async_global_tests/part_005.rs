@@ -690,7 +690,7 @@ fn async_global_pending_retirements_alone_skip_the_refresh() {
     let _scope = case.bounded_scope();
     case.engine
         .retire.pending_retirements
-        .insert(ProcessViewId(u32::MAX));
+        .insert(ProcessViewId::for_test(u32::MAX));
     case.engine.graph.collected_finish_actions = Some(0);
     assert!(
         case.engine.retire.pending_global_retirement.is_none(),

@@ -548,7 +548,7 @@ impl WarmZombieView {
         }
         let tgid = pid as u32;
         let view =
-            ProcessView::open(ProcessViewId(7501), tgid).expect("a warm view opens while alive");
+            ProcessView::open(ProcessViewId::for_test(7501), tgid).expect("a warm view opens while alive");
         // Release the child only after the view pins the live leader.
         let byte = [1u8; 1];
         // SAFETY: writing one byte to the owned pipe.

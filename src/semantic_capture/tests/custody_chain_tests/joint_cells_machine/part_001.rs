@@ -149,7 +149,7 @@ fn scene_for(state: CellState) -> MachineScene {
                 .real
                 .scene
                 .coordinator
-                .seed_collected_finish_work_for_test(crate::process::ProcessViewId(4242));
+                .seed_collected_finish_work_for_test(crate::process::ProcessViewId::for_test(4242));
             scene.begin_finish().expect("setup begins the finish");
             // Two single-credit polls: Q observed, then one engine
             // credit. Outstanding engine work, no verdict yet.

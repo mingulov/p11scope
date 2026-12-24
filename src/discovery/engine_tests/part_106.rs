@@ -639,7 +639,7 @@ fn collected_graph_reclaim_refusal_retains_and_finishes() {
             .expect("a spare child"),
     );
     wait_sleep_child_settled(_spare.pid());
-    let bare = ProcessViewId(engine.view_table.ids.next());
+    let bare = ProcessViewId::for_test(engine.view_table.ids.next());
     engine
         .view_table.views
         .push(ProcessView::open(bare, _spare.pid()).expect("a live process view"));

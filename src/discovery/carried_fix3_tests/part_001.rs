@@ -280,7 +280,7 @@ fn carried_fix3_normalize_keeps_redirected_table_link() {
     {
         let mut carrier = fix3_two_table_module(key, Some(0));
         carrier.view = Engine::CARRIED_VIEW_ID;
-        let live_view = ProcessViewId(710);
+        let live_view = ProcessViewId::for_test(710);
         let mut live = fix3_two_table_module(key, *link);
         live.view = live_view;
         let mut pins = overlay_view_pin(&live, 7100, OVERLAY_SHA, 1, false);
@@ -310,7 +310,7 @@ fn carried_fix3_normalize_keeps_redirected_table_link() {
     // A to index 1 still covers.
     let mut carrier = fix3_two_table_module(key, Some(0));
     carrier.view = Engine::CARRIED_VIEW_ID;
-    let live_view = ProcessViewId(711);
+    let live_view = ProcessViewId::for_test(711);
     let mut live = fix3_two_table_module(key, Some(1));
     live.tables.swap(0, 1);
     live.view = live_view;
@@ -612,7 +612,7 @@ fn carried_fix3_owned_learn_charges_naming_and_staging() {
     // here, the proving view is live.
     engine.owned_run.owned_run_pid = Some(424242);
     engine.view_table.ids.set_next(100);
-    let prover = ProcessView::open(ProcessViewId(0), me).expect("own view opens");
+    let prover = ProcessView::open(ProcessViewId::for_test(0), me).expect("own view opens");
     engine.view_table.views.push(prover);
     // Unnamed live proofs: naming must happen under credit, via the
     // committed proving view. Tableless modules isolate file-staging
@@ -622,9 +622,9 @@ fn carried_fix3_owned_learn_charges_naming_and_staging() {
     for (index, object) in objects.iter().enumerate() {
         let key = overlay_key(9300 + index as u64);
         let mut module = super::owned_proof_module_without_tables(key);
-        module.view = ProcessViewId(0);
+        module.view = ProcessViewId::for_test(0);
         proofs.push(OwnedLearnProof {
-            view: ProcessViewId(0),
+            view: ProcessViewId::for_test(0),
             path: dir
                 .path()
                 .join(format!("libprov{index}.so"))

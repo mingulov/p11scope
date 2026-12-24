@@ -43,7 +43,7 @@ impl ProofSession {
         self.register(
             entry,
             pid,
-            ProcessViewId(0),
+            ProcessViewId::for_test(0),
             ViewAdmission::test_new(),
             ExeIdentity {
                 dev: 1,

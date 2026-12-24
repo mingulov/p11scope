@@ -609,13 +609,13 @@ fn carried_fix4_defer_without_proving_file_refuses_loudly() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(me);
-    let view = ProcessView::open(ProcessViewId(61), me).expect("own view opens");
+    let view = ProcessView::open(ProcessViewId::for_test(61), me).expect("own view opens");
     let key = overlay_key(9991);
     let mut module = super::owned_proof_module_without_tables(key);
-    module.view = ProcessViewId(61);
+    module.view = ProcessViewId::for_test(61);
     let pins = PinnedObjects::empty();
     let proof = OwnedLearnProof {
-        view: ProcessViewId(61),
+        view: ProcessViewId::for_test(61),
         path: OVERLAY_PATH.into(),
         object: PinnedObjectId(4242),
         loader_exe: None,
@@ -660,16 +660,16 @@ fn carried_fix4_drain_without_proving_file_refuses_loudly() {
     };
     engine.owned_run.owned_run_pid = Some(424242);
     engine.view_table.ids.set_next(100);
-    let view = ProcessView::open(ProcessViewId(62), me).expect("own view opens");
+    let view = ProcessView::open(ProcessViewId::for_test(62), me).expect("own view opens");
     let key = overlay_key(9992);
     let mut module = super::owned_proof_module_without_tables(key);
-    module.view = ProcessViewId(62);
+    module.view = ProcessViewId::for_test(62);
     let pins = overlay_view_pin(&module, 8401, OVERLAY_SHA, 1, false);
     let object = pins
         .id_for_scanned(&module, module.key, &module.path)
         .expect("the fixture pin resolves");
     let proof = OwnedLearnProof {
-        view: ProcessViewId(62),
+        view: ProcessViewId::for_test(62),
         path: OVERLAY_PATH.into(),
         object,
         loader_exe: None,
@@ -728,16 +728,16 @@ fn carried_fix4_deferred_stage_without_file_refuses_loudly() {
     };
     engine.owned_run.owned_run_pid = Some(me);
     engine.view_table.ids.set_next(100);
-    let view = ProcessView::open(ProcessViewId(63), me).expect("own view opens");
+    let view = ProcessView::open(ProcessViewId::for_test(63), me).expect("own view opens");
     let key = overlay_key(9996);
     let mut module = super::owned_proof_module_without_tables(key);
-    module.view = ProcessViewId(63);
+    module.view = ProcessViewId::for_test(63);
     let pins = overlay_view_pin(&module, 8402, OVERLAY_SHA, 1, false);
     let object = pins
         .id_for_scanned(&module, module.key, &module.path)
         .expect("the fixture pin resolves");
     let proof = OwnedLearnProof {
-        view: ProcessViewId(63),
+        view: ProcessViewId::for_test(63),
         path: OVERLAY_PATH.into(),
         object,
         loader_exe: None,
@@ -786,7 +786,7 @@ fn carried_fix4_watch_producer_builds_unnamed_shells() {
     // modules resolving here build unnamed shells; modules with no
     // tables or interfaces, and unresolvable modules, build nothing.
     let key = overlay_key(9993);
-    let view = ProcessViewId(70);
+    let view = ProcessViewId::for_test(70);
     let mut module = overlay_module(key);
     module.view = view;
     let pins = overlay_view_pin(&module, 8403, OVERLAY_SHA, 1, false);
@@ -834,19 +834,19 @@ fn carried_fix4_watch_shells_name_under_credit() {
     engine.view_table.ids.set_next(100);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(0), me).expect("own view opens"));
     let mut modules = Vec::new();
     let mut pins = PinnedObjects::empty();
     for index in 0..3 {
         let key = overlay_key(9994 + index);
         let mut module = overlay_module(key);
-        module.view = ProcessViewId(0);
+        module.view = ProcessViewId::for_test(0);
         let mpins = overlay_view_pin(&module, 8410 + index, OVERLAY_SHA, 1, false);
         let skips = pins.absorb(mpins);
         assert!(skips.is_empty(), "{skips:?}");
         modules.push(module);
     }
-    let shells = super::build_owned_learn_proofs(&modules, &pins, ProcessViewId(0));
+    let shells = super::build_owned_learn_proofs(&modules, &pins, ProcessViewId::for_test(0));
     assert_eq!(shells.len(), 3, "three eligible modules build three shells");
     engine.learn_owned_proofs_with_views(&mut pins, &shells, &[], None);
     assert_eq!(

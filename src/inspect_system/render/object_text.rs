@@ -53,7 +53,7 @@ pub(in crate::inspect_system) fn render_object(
                 .map_or(&unknown, |process| &process.application);
             let label = application_label(application, *pid);
             match view {
-                Some(view) if verbose => format!("{label} (view {})", view.0),
+                Some(view) if verbose => format!("{label} (view {})", view.get()),
                 // Concise names the process; the internal view id stays
                 // verbose-only (JSON keeps every process).
                 Some(_) => label,

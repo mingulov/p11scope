@@ -309,9 +309,10 @@ pub(in crate::inspect_system) fn collect_members_identity(
         let Ok(view_index) = u32::try_from(index) else {
             break;
         };
+        #[allow(clippy::disallowed_methods)] // An inspection holds no view table.
         members.push(scan_member_identity(
             *pid,
-            ProcessViewId(view_index),
+            ProcessViewId::at_index(view_index),
             hints,
             hooks,
             &mut budget,

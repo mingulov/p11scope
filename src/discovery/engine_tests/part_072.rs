@@ -698,7 +698,7 @@ fn late_provider_loader_rescans_keep_stable_slots() {
 fn loader_rescan_with_a_stale_generation_refuses_without_mutation() {
     let mut child = SettledChild::spawn();
     let pid = child.id();
-    let view = ProcessView::open(ProcessViewId(0), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), pid).unwrap();
     let view_id = view.id();
     let mount_namespace = view.mount_namespace();
     unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
@@ -800,7 +800,7 @@ fn loader_rescan_with_a_stale_generation_refuses_without_mutation() {
 #[test]
 fn view_pin_revalidation_detects_replaced_files() {
     let pid = std::process::id();
-    let view = ProcessView::open(ProcessViewId(0), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), pid).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("provider.so");
     std::fs::copy("/bin/sh", &path).unwrap();

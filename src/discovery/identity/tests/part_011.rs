@@ -556,10 +556,10 @@
             inode: INODE,
         };
         let mut stable_module = module(key);
-        stable_module.view = ProcessViewId(1);
+        stable_module.view = ProcessViewId::for_test(1);
         stable_module.mount_namespace.inode = 1;
         let mut stale_module = stable_module.clone();
-        stale_module.view = ProcessViewId(2);
+        stale_module.view = ProcessViewId::for_test(2);
         stale_module.mount_namespace.inode = 2;
         // A stale view disagreeing on one key is a genuine collision: two files.
         let dir = tempfile::tempdir().unwrap();
@@ -606,7 +606,7 @@
         };
         let source = |view, mapping_mount_id| {
             let mut module = module(key);
-            module.view = ProcessViewId(view);
+            module.view = ProcessViewId::for_test(view);
             module.mount_namespace.inode = u64::from(view);
             view_pin(&module, mapping_mount_id, "aaaaaaaa", 1, false)
         };
@@ -708,7 +708,7 @@
             if unavailable_first {
                 record_scanned_candidate(
                     &mut pinned,
-                    ProcessViewId(0),
+                    ProcessViewId::for_test(0),
                     raw.clone(),
                     Err(PinOutcome::Unproven {
                         cause: UnprovenCause::IdentityUnreadable,
@@ -720,7 +720,7 @@
             }
             record_scanned_candidate(
                 &mut pinned,
-                ProcessViewId(0),
+                ProcessViewId::for_test(0),
                 raw.clone(),
                 Ok(entry),
                 &mut skipped,
@@ -729,7 +729,7 @@
             if !unavailable_first {
                 record_scanned_candidate(
                     &mut pinned,
-                    ProcessViewId(0),
+                    ProcessViewId::for_test(0),
                     raw,
                     Err(PinOutcome::Unproven {
                         cause: UnprovenCause::IdentityUnreadable,
@@ -777,7 +777,7 @@
             .spawn()
             .unwrap();
         let pid = child.id();
-        let view = ProcessView::open(ProcessViewId(7), pid).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(7), pid).unwrap();
         child.kill().unwrap();
         child.wait().unwrap();
         assert_eq!(
@@ -815,7 +815,7 @@
     /// is possible.
     #[test]
     fn live_view_pin_failure_still_refuses() {
-        let view = ProcessView::open(ProcessViewId(7), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(7), std::process::id()).unwrap();
         let key = ObjectKey {
             device: Device { major: 8, minor: 1 },
             inode: INODE,
@@ -851,7 +851,7 @@
     /// (fail fast, named) instead of waiting forever in limbo.
     #[test]
     fn futile_zero_cap_budget_refusal_still_refuses() {
-        let view = ProcessView::open(ProcessViewId(9), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(9), std::process::id()).unwrap();
         let (path, key) = maps_libc_line(std::process::id());
         let mut module = module(key);
         module.path = path;

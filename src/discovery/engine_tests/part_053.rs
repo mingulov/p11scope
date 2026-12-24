@@ -283,7 +283,7 @@ fn publish_deferral_matches_full_publication_step_for_step() {
     for engine in [&mut deferred, &mut full] {
         engine
             .view_table.views
-            .push(ProcessView::open(ProcessViewId(100), child.pid()).unwrap());
+            .push(ProcessView::open(ProcessViewId::for_test(100), child.pid()).unwrap());
     }
     child.close();
 
@@ -297,7 +297,7 @@ fn publish_deferral_matches_full_publication_step_for_step() {
         };
         let (candidate, _) = engine
             .loader_candidate(
-                ProcessViewId(100),
+                ProcessViewId::for_test(100),
                 &fixture.loader,
                 &fixture.loader_pins,
                 fixture.local_loader,
@@ -818,7 +818,7 @@ fn loader_pin_reuse_falls_back_for_unsettled_or_invalid_inputs() {
             "selection" => {
                 add_published_loader_planning_state(&mut engine);
                 let (mut key, table) = engine.selection.selection_tables.pop_first().unwrap();
-                key.view = ProcessViewId(u32::MAX);
+                key.view = ProcessViewId::for_test(u32::MAX);
                 engine.selection.selection_tables.insert(key, table);
                 engine.publish_current_capture_facts().unwrap();
             }

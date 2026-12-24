@@ -324,7 +324,7 @@ fn scenario(
         attach_backend: BackendSelection::default(),
         count_internal_calls: false,
     };
-    let view = ProcessView::open(ProcessViewId(0), pid).map_err(anyhow::Error::msg)?;
+    let view = ProcessView::open(ProcessViewId::for_test(0), pid).map_err(anyhow::Error::msg)?;
     let engine = Engine::discover(&args, &scope, Some(view))?;
     let plan = engine.plan();
     ensure!(

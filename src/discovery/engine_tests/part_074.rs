@@ -694,9 +694,9 @@ fn refresh_tick_cancellation_defers_new_work_with_evidence() {
         "no double release"
     );
     assert_eq!(released.len(), 1, "the unadmitted reservation returns once");
-    let retry_id = ProcessViewId(*released.first().unwrap());
+    let retry_id = ProcessViewId::for_test(*released.first().unwrap());
     assert!(!engine.view_table.views.iter().any(|view| view.id() == retry_id));
-    let active: BTreeSet<_> = engine.view_table.views.iter().map(|view| view.id().0).collect();
+    let active: BTreeSet<_> = engine.view_table.views.iter().map(|view| view.id().get()).collect();
     assert!(active.is_disjoint(&released));
     assert_eq!(active.len() + released.len(), next_view_id as usize);
 
@@ -728,7 +728,7 @@ fn refresh_tick_cancellation_defers_new_work_with_evidence() {
         "the original request completes"
     );
     assert_eq!(engine.view_table.ids.next(), next_view_id);
-    assert!(!engine.view_table.ids.retired().contains(&newcomer_view.0));
+    assert!(!engine.view_table.ids.retired().contains(&newcomer_view.get()));
     assert!(
         engine
             .publish.modules

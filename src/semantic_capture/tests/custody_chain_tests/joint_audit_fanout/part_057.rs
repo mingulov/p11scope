@@ -79,7 +79,7 @@ fn joint_machine_promotion_finish_ignores_shared_engine_backlog() {
         .real
         .scene
         .coordinator
-        .seed_collected_finish_work_for_test(crate::process::ProcessViewId(4243));
+        .seed_collected_finish_work_for_test(crate::process::ProcessViewId::for_test(4243));
     let (held_before, outstanding_before) = fixture
         .scene
         .real

@@ -19,7 +19,7 @@ fn a_derived_conflict_stays_counted_when_a_later_scan_agrees() {
     let (_, agreeing, agreeing_pins, agreeing_input) =
         same_object_scan_and_manifest(&fixture, 0x40);
     let agreed = discovered_from_inputs(
-        vec![ProcessView::open(ProcessViewId(0), std::process::id()).unwrap()],
+        vec![ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap()],
         agreeing,
         agreeing_pins,
         vec![agreeing_input],
@@ -785,21 +785,21 @@ fn a_live_frame_past_its_work_budget_defers_the_rest_in_order() {
 #[test]
 fn empty_churn_reuses_the_committed_candidate() {
     let retained: Vec<ProcessView> = (0..10)
-        .map(|id| ProcessView::open(ProcessViewId(id), std::process::id()).unwrap())
+        .map(|id| ProcessView::open(ProcessViewId::for_test(id), std::process::id()).unwrap())
         .collect();
     let mut engine = lifecycle_discovered(retained);
     engine.publish.plan_rebuild_stable = true;
     engine.apply_knobs.fail_full_candidate_rebuild_for_test = true;
     let removed: BTreeSet<ProcessViewId> =
-        [ProcessViewId(0), ProcessViewId(1)].into_iter().collect();
+        [ProcessViewId::for_test(0), ProcessViewId::for_test(1)].into_iter().collect();
     let refreshed: Vec<(ProcessViewId, Vec<ScannedModule>, PinnedObjects)> = [2, 3]
         .into_iter()
-        .map(|id| (ProcessViewId(id), Vec::new(), PinnedObjects::empty()))
+        .map(|id| (ProcessViewId::for_test(id), Vec::new(), PinnedObjects::empty()))
         .collect();
     let new_views: Vec<(ProcessView, Vec<ScannedModule>, PinnedObjects)> = (10..15)
         .map(|id| {
             (
-                ProcessView::open(ProcessViewId(id), std::process::id()).unwrap(),
+                ProcessView::open(ProcessViewId::for_test(id), std::process::id()).unwrap(),
                 Vec::new(),
                 PinnedObjects::empty(),
             )

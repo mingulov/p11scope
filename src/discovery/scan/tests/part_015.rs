@@ -141,7 +141,7 @@ impl ElfExportFactsFixture {
     }
 
     fn wrap(dir: tempfile::TempDir, path: PathBuf) -> Self {
-        let view = ProcessView::open(ProcessViewId(71), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(71), std::process::id()).unwrap();
         let file = File::open(&path).unwrap();
         let key = crate::discovery::identity::retained_object_key(
             &view,
@@ -170,7 +170,7 @@ impl ElfExportFactsFixture {
     fn scan(&mut self, budget: &mut CaptureWorkBudget) -> ScanOutcome {
         let id = self.next_view;
         self.next_view += 1;
-        let view = ProcessView::open(ProcessViewId(id), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(id), std::process::id()).unwrap();
         let hints = [self.path.clone()];
         let hooks = HookRegistry::builtin();
         scan_process_view_with_io(
@@ -764,7 +764,7 @@ fn e09_runtime_interface_repeats_are_view_scoped_and_content_sensitive() {
             &mut budget,
             &mut operation_bytes,
             std::slice::from_ref(&table),
-            ProcessViewId(0)
+            ProcessViewId::for_test(0)
         ),
         1
     );
@@ -773,7 +773,7 @@ fn e09_runtime_interface_repeats_are_view_scoped_and_content_sensitive() {
             &mut budget,
             &mut operation_bytes,
             std::slice::from_ref(&table),
-            ProcessViewId(0)
+            ProcessViewId::for_test(0)
         ),
         1,
         "an unchanged repeat in the same generation is free"
@@ -783,7 +783,7 @@ fn e09_runtime_interface_repeats_are_view_scoped_and_content_sensitive() {
             &mut budget,
             &mut operation_bytes,
             std::slice::from_ref(&table),
-            ProcessViewId(1)
+            ProcessViewId::for_test(1)
         ),
         2,
         "a new process generation is not a repeat"
@@ -793,7 +793,7 @@ fn e09_runtime_interface_repeats_are_view_scoped_and_content_sensitive() {
             &mut budget,
             &mut operation_bytes,
             &[changed],
-            ProcessViewId(1)
+            ProcessViewId::for_test(1)
         ),
         3,
         "changed entries at a reused address charge again"

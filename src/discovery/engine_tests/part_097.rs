@@ -288,7 +288,7 @@ fn automatic_exec_pid_continuity_cold_replaced_unknown_rearm() {
             .identities();
         assert_ne!(new, old);
         assert_eq!(new.len(), engine.publish.plan.active_slot_count());
-        assert!(!engine.view_table.exec_rearm_views.contains_key(&ProcessViewId(0)));
+        assert!(!engine.view_table.exec_rearm_views.contains_key(&ProcessViewId::for_test(0)));
     }
 }
 
@@ -721,7 +721,7 @@ fn automatic_exec_pid_continuity_renewal_and_settlement_keep_serviced_serial() {
         assert!(engine.request_refresh_consumed_for_view(
             FAKE_PID_FLOOR + offset,
             Some(1),
-            ProcessViewId(u32::MAX)
+            ProcessViewId::for_test(u32::MAX)
         ));
     }
     let record = observed_candidate_exec(&engine, &mut session);

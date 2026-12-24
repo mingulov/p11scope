@@ -367,7 +367,7 @@ fn blocked_tick_with_clean_tail_still_counts_toward_starvation() {
         fixture
             .engine
             .view_table.views
-            .push(ProcessView::open(ProcessViewId(next_id), *peer).unwrap());
+            .push(ProcessView::open(ProcessViewId::for_test(next_id), *peer).unwrap());
         next_id += 1;
     }
     fixture.engine.view_table.ids.set_next(next_id);
@@ -529,7 +529,7 @@ fn refresh_retry_preserves_newer_serial_and_first_seen() {
     // by late_holder_refresh_queues_past_departed_pending.
     for offset in 0..MAX_PENDING_REFRESH as u32 {
         if let Some(request) = engine.refresh_queue.get_mut(&(FAKE_PID_FLOOR + offset)) {
-            request.owner = Some(ProcessViewId(u32::MAX));
+            request.owner = Some(ProcessViewId::for_test(u32::MAX));
         }
     }
     let requested = engine.refresh_queue.snapshot_map_for_test();
@@ -647,7 +647,7 @@ fn refresh_retry_preserves_newer_serial_and_first_seen() {
     // by late_holder_refresh_queues_past_departed_pending.
     for offset in 0..MAX_PENDING_REFRESH as u32 {
         if let Some(request) = engine.refresh_queue.get_mut(&(FAKE_PID_FLOOR + offset)) {
-            request.owner = Some(ProcessViewId(u32::MAX));
+            request.owner = Some(ProcessViewId::for_test(u32::MAX));
         }
     }
     assert!(!engine.request_refresh(pid, Some(50)));
@@ -716,7 +716,7 @@ fn refresh_retry_rearm_defers_under_zero_tick_quantum_then_arms() {
     // by late_holder_refresh_queues_past_departed_pending.
     for offset in 0..MAX_PENDING_REFRESH as u32 {
         if let Some(request) = engine.refresh_queue.get_mut(&(FAKE_PID_FLOOR + offset)) {
-            request.owner = Some(ProcessViewId(u32::MAX));
+            request.owner = Some(ProcessViewId::for_test(u32::MAX));
         }
     }
     assert!(!engine.request_refresh(pid, Some(50)));
@@ -963,12 +963,12 @@ fn refresh_completion_preserves_same_pid_exec_during_apply() {
 fn retained_refresh_failures_rotate_with_one_scan_quantum() {
     let mut fixture = RefreshFairnessFixture::new();
     let mut failing = e06_spawn_sleeps(1);
-    let failed_view = ProcessView::open(ProcessViewId(0), failing[0].pid()).unwrap();
+    let failed_view = ProcessView::open(ProcessViewId::for_test(0), failing[0].pid()).unwrap();
     failing[0].reap().unwrap();
-    let successful_view = ProcessView::open(ProcessViewId(1), fixture.children[0].pid()).unwrap();
+    let successful_view = ProcessView::open(ProcessViewId::for_test(1), fixture.children[0].pid()).unwrap();
     fixture.engine.view_table.views = vec![failed_view, successful_view];
     fixture.engine.scheduler.set_tick_quantum_ns_for_test(1);
-    let views = BTreeSet::from([ProcessViewId(0), ProcessViewId(1)]);
+    let views = BTreeSet::from([ProcessViewId::for_test(0), ProcessViewId::for_test(1)]);
     let mut successful = Vec::new();
     let mut failures = BTreeSet::new();
     for _ in 0..2 {
@@ -990,7 +990,7 @@ fn retained_refresh_failures_rotate_with_one_scan_quantum() {
     );
     assert!(
         successful.iter().any(|(view, modules, pins)| {
-            *view == ProcessViewId(1)
+            *view == ProcessViewId::for_test(1)
                 && modules.iter().any(|module| !module.tables.is_empty())
                 && pins.pinned().next().is_some()
         }),

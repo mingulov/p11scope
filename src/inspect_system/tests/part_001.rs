@@ -192,7 +192,7 @@ fn empty_explanation_prefers_the_confinement_fix_to_sudo() {
             cap_hit: false,
             members: vec![super::MemberResult {
                 pid: 1001,
-                view: super::ProcessViewId(0),
+                view: super::ProcessViewId::for_test(0),
                 status: super::MemberStatus::Unreadable {
                     reason: "the process generation could not be pinned: Permission denied (os error 13)".into(),
                 },

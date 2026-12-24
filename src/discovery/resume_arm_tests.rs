@@ -13,7 +13,7 @@ use super::*;
 /// for real. The guard must outlive the engine's uses of the pid.
 fn retained_sleeper_view(engine: &mut Engine, id: u32) -> (SettledChild, ProcessViewId) {
     let child = SettledChild::spawn();
-    let view = ProcessViewId(id);
+    let view = ProcessViewId::for_test(id);
     engine
         .view_table
         .views
@@ -251,9 +251,9 @@ fn stride_cap_parks_the_remainder_for_the_next_pass() {
     let (_first, _) = retained_sleeper_view(&mut engine, 1);
     let (_second, _) = retained_sleeper_view(&mut engine, 2);
     let (_third, _) = retained_sleeper_view(&mut engine, 3);
-    engine.record_resume_arm(ProcessViewId(1));
-    engine.record_resume_arm(ProcessViewId(2));
-    engine.record_resume_arm(ProcessViewId(3));
+    engine.record_resume_arm(ProcessViewId::for_test(1));
+    engine.record_resume_arm(ProcessViewId::for_test(2));
+    engine.record_resume_arm(ProcessViewId::for_test(3));
 
     let arms_before = engine.arm_outcomes().len();
     serve_up_to(&mut engine, 2);
@@ -264,7 +264,10 @@ fn stride_cap_parks_the_remainder_for_the_next_pass() {
         1,
         "one intent parked"
     );
-    assert_eq!(engine.resume_arm.resume_arms.cursor, Some(ProcessViewId(2)));
+    assert_eq!(
+        engine.resume_arm.resume_arms.cursor,
+        Some(ProcessViewId::for_test(2))
+    );
     let order: Vec<ProcessViewId> = engine
         .arm_outcomes()
         .iter()
@@ -272,7 +275,7 @@ fn stride_cap_parks_the_remainder_for_the_next_pass() {
         .collect();
     assert_eq!(
         order,
-        vec![ProcessViewId(1), ProcessViewId(2)],
+        vec![ProcessViewId::for_test(1), ProcessViewId::for_test(2)],
         "rotation order from the start"
     );
 
@@ -328,8 +331,8 @@ fn spent_frame_stops_the_stride_and_parks_the_cursor() {
     let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
     let (_first, _) = retained_sleeper_view(&mut engine, 1);
     let (_second, _) = retained_sleeper_view(&mut engine, 2);
-    engine.record_resume_arm(ProcessViewId(1));
-    engine.record_resume_arm(ProcessViewId(2));
+    engine.record_resume_arm(ProcessViewId::for_test(1));
+    engine.record_resume_arm(ProcessViewId::for_test(2));
 
     engine.frame.frame_work_budget_ns = 0;
     let mut session = ScriptedSession::default();
@@ -393,7 +396,10 @@ fn spent_frame_stops_the_stride_and_parks_the_cursor() {
         .unwrap();
     assert_eq!(engine.arm_outcomes().len(), arms_before + 1);
     assert_eq!(engine.resume_arm.resume_arms.queue.len(), 1);
-    assert_eq!(engine.resume_arm.resume_arms.cursor, Some(ProcessViewId(1)));
+    assert_eq!(
+        engine.resume_arm.resume_arms.cursor,
+        Some(ProcessViewId::for_test(1))
+    );
 }
 
 /// End to end: a tick whose frame expires in the arm phase records an
@@ -410,7 +416,7 @@ fn h1_skip_records_an_intent_and_the_next_pass_arms_without_rescan() {
     engine
         .view_table
         .views
-        .push(ProcessView::open(ProcessViewId(0), pid).expect("sleeper view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(0), pid).expect("sleeper view opens"));
     engine.view_table.ids.set_next(1);
     assert!(engine.request_refresh(pid, crate::attach::monotonic_ns()));
 
@@ -454,7 +460,7 @@ fn h1_skip_records_an_intent_and_the_next_pass_arms_without_rescan() {
     assert!(
         engine
             .loader_registry
-            .ids_for_view(ProcessViewId(0))
+            .ids_for_view(ProcessViewId::for_test(0))
             .is_empty(),
         "tick 1 binds nothing"
     );
@@ -496,7 +502,7 @@ fn h1_skip_records_an_intent_and_the_next_pass_arms_without_rescan() {
         engine.arm_outcomes(),
         &[ArmOutcomeRecord {
             ordinal: 1,
-            view: ProcessViewId(0),
+            view: ProcessViewId::for_test(0),
             pid: Some(pid),
             kind: ArmOutcomeKind::Changed,
         }],
@@ -556,7 +562,7 @@ fn resume_after_exec_drops_and_rerequests() {
     let pid = child.pid();
     wait_sleep_child_settled(pid);
     let (_edir, mut engine) = owned_run_incomplete_scan_engine(true);
-    let view = ProcessViewId(42);
+    let view = ProcessViewId::for_test(42);
     engine
         .view_table
         .views

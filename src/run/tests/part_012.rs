@@ -800,7 +800,7 @@ fn prearm_terminal_freezes_watches_at_stop_not_publication() {
             attach_backend: BackendSelection::default(),
             count_internal_calls: false,
         };
-        let view = ProcessView::open(ProcessViewId(0), pid).expect("retain the self view");
+        let view = ProcessView::open(ProcessViewId::for_test(0), pid).expect("retain the self view");
         let mut engine =
             Engine::discover(&args, &Scope::Pid(pid), Some(view)).expect("pre-arm discover");
         assert!(engine.has_prearm_watches());

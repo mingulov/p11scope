@@ -403,7 +403,7 @@
             fresh.validate(&mut retry_work).unwrap();
         }
         let warm_view =
-            ProcessView::open_with_budget(ProcessViewId(310), warm.pid(), &mut retry_work).unwrap();
+            ProcessView::open_with_budget(ProcessViewId::for_test(310), warm.pid(), &mut retry_work).unwrap();
         warm_view
             .with_filesystem(&mut retry_work, |filesystem, budget| {
                 assert!(!filesystem.is_cold());

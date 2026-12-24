@@ -50,7 +50,7 @@ pub(crate) fn sole_complete_source(fixture: &ProviderFixture) -> ReconciledModul
     let object = fixture.pins.pinned().next().unwrap().id;
     let key = fixture.pins.raw_keys_for(object)[0];
     let view =
-        crate::process::ProcessView::open(crate::process::ProcessViewId(0), std::process::id())
+        crate::process::ProcessView::open(crate::process::ProcessViewId::for_test(0), std::process::id())
             .unwrap();
     let names: Vec<&'static str> = pkcs11_module::FUNCTION_LIST_FIELDS
         .iter()

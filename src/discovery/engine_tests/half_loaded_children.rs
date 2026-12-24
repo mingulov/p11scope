@@ -114,7 +114,7 @@ pub(super) fn module_without_tables(path: &str) -> ScannedModule {
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
-        view: ProcessViewId(9),
+        view: ProcessViewId::for_test(9),
         mount_namespace: crate::process::MountNamespaceId {
             device: 1,
             inode: 2,

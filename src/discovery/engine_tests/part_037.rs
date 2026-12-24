@@ -39,7 +39,7 @@ fn selection_binding_ids_never_reuse() {
     let ordinary = engine
         .selection_binding_candidate(
             context,
-            ProcessViewId(1),
+            ProcessViewId::for_test(1),
             PinnedObjectId(2),
             0x10,
             3,
@@ -58,7 +58,7 @@ fn selection_binding_ids_never_reuse() {
     let replacement = engine
         .selection_binding_candidate(
             context,
-            ProcessViewId(1),
+            ProcessViewId::for_test(1),
             PinnedObjectId(3),
             0x20,
             3,
@@ -75,7 +75,7 @@ fn selection_binding_ids_never_reuse() {
     let last = engine
         .selection_binding_candidate(
             context,
-            ProcessViewId(1),
+            ProcessViewId::for_test(1),
             PinnedObjectId(2),
             0x10,
             3,
@@ -88,7 +88,7 @@ fn selection_binding_ids_never_reuse() {
         engine
             .selection_binding_candidate(
                 context,
-                ProcessViewId(1),
+                ProcessViewId::for_test(1),
                 PinnedObjectId(2),
                 0x10,
                 3,
@@ -103,7 +103,7 @@ fn selection_binding_ids_never_reuse() {
         engine
             .selection_binding_candidate(
                 context,
-                ProcessViewId(1),
+                ProcessViewId::for_test(1),
                 PinnedObjectId(2),
                 0x20,
                 3,
@@ -121,7 +121,7 @@ fn selection_binding_start_failure_restores_capture_state() {
     let binding = engine
         .selection_binding_candidate(
             LoaderContextId::from_case_id(0),
-            ProcessViewId(1),
+            ProcessViewId::for_test(1),
             PinnedObjectId(2),
             0x10,
             3,
@@ -135,7 +135,7 @@ fn selection_binding_start_failure_restores_capture_state() {
     let attempted = engine
         .selection_binding_candidate(
             LoaderContextId::from_case_id(1),
-            ProcessViewId(4),
+            ProcessViewId::for_test(4),
             PinnedObjectId(5),
             0x20,
             3,

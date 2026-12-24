@@ -50,7 +50,7 @@ fn returned_table_key(engine: &Engine) -> SelectionTableKey {
 fn a_refused_table_of_another_process_stops_no_claim() {
     let (_fixture, mut engine, mut session, queued) = selection_candidate_route();
     let mut other = returned_table_key(&engine);
-    other.view = ProcessViewId(4_000);
+    other.view = ProcessViewId::for_test(4_000);
     engine.refuse_conflicting_selection(&other, "twin conflict in another process");
     assert!(claims_the_selection(&mut engine, &mut session, &queued));
     let slot = engine

@@ -134,7 +134,7 @@ fn map_files_fallback_stacks_after_a_failed_host_fallback_in_a_shared_namespace(
 #[test]
 fn a_scan_request_for_another_pid_than_its_view_is_refused() {
     let pid = std::process::id();
-    let view = ProcessView::open(crate::process::ProcessViewId(71), pid).unwrap();
+    let view = ProcessView::open(crate::process::ProcessViewId::for_test(71), pid).unwrap();
     let result = scan_process_view(
         &ScanRequest {
             pid: pid + 1,

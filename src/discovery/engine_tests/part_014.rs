@@ -365,12 +365,12 @@ fn exit_mappings_coalesced_exit_carries_no_split() {
 /// and no gap (and no split entry) is recorded.
 #[test]
 fn exit_mappings_matched_exit_retires_like_kind6() {
-    let first = ProcessView::open(ProcessViewId(51), std::process::id()).unwrap();
+    let first = ProcessView::open(ProcessViewId::for_test(51), std::process::id()).unwrap();
     let pid = first.pid();
     let admitted = first.admitted_ns();
     let mut engine = armed_cgroup_engine();
     engine.view_table.views.push(first);
-    engine.record_cgroup_view_admissions([ProcessViewId(51)]);
+    engine.record_cgroup_view_admissions([ProcessViewId::for_test(51)]);
     assert_eq!(engine.pid_descendant_gaps(), 1);
     let mut session = ScriptedSession::default();
     session.instance_hooks_live.set(true);
@@ -384,7 +384,7 @@ fn exit_mappings_matched_exit_retires_like_kind6() {
     assert!(
         engine
             .leader_exit.pending_leader_exit_views
-            .contains(&ProcessViewId(51))
+            .contains(&ProcessViewId::for_test(51))
     );
     assert_eq!(
         engine
@@ -399,11 +399,11 @@ fn exit_mappings_matched_exit_retires_like_kind6() {
 /// same cause as kind 6.
 #[test]
 fn exit_mappings_retirement_matches_kind6_cause() {
-    let view = ProcessView::open(ProcessViewId(52), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(52), std::process::id()).unwrap();
     let pid = view.pid();
     assert_eq!(
         lifecycle_retirement(&[view], pid, u64::MAX, DISCOVERY_KIND_LEADER_EXIT_MAPPINGS),
-        Some((ProcessViewId(52), RetirementCause::ExpectedRemoval))
+        Some((ProcessViewId::for_test(52), RetirementCause::ExpectedRemoval))
     );
 }
 

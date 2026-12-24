@@ -227,7 +227,7 @@ fn remap_provider(
     reattach: bool,
 ) -> ParkedSleep {
     let child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
-    let view = ProcessView::open(ProcessViewId(5), child.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(5), child.pid()).unwrap();
     let modules = child_provider_modules(&view);
     engine.view_table.ids.set_next(engine.view_table.ids.next().max(6));
     engine.view_table.views.push(view);
@@ -235,7 +235,7 @@ fn remap_provider(
     let view = engine
         .view_table.views
         .iter()
-        .find(|view| view.id() == ProcessViewId(5))
+        .find(|view| view.id() == ProcessViewId::for_test(5))
         .unwrap();
     let skipped = pins.absorb(pin_test_modules(view, &modules[..1]));
     let mut candidate = engine
@@ -340,7 +340,7 @@ fn system_mapper_seen_without_reattach_keeps_the_window_open() {
     let view = engine
         .view_table.views
         .iter()
-        .find(|view| view.id() == ProcessViewId(5))
+        .find(|view| view.id() == ProcessViewId::for_test(5))
         .unwrap();
     let modules = child_provider_modules(view);
     let skipped = pins.absorb(pin_test_modules(view, &modules[..1]));
@@ -694,7 +694,7 @@ fn shared_object_with_an_unproven_retiring_mapper_keeps_the_lossy_window() {
     let (child, mut engine, modules) = engine_with_one_accepted_provider();
     engine.inputs.scope = Scope::System;
     let second = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
-    let view = ProcessView::open(ProcessViewId(5), second.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(5), second.pid()).unwrap();
     let modules2 = child_provider_modules(&view);
     engine.view_table.ids.set_next(engine.view_table.ids.next().max(6));
     engine.view_table.views.push(view);
@@ -744,14 +744,14 @@ fn shared_object_with_an_unproven_retiring_mapper_keeps_the_lossy_window() {
 fn reallocated_view_id_drops_its_exit_proof() {
     let mut engine = Engine::empty();
     engine.view_table.ids.set_next(8);
-    engine.view_table.ids.retire_rowless(ProcessViewId(3));
-    engine.retire.exit_proven_views.insert(ProcessViewId(3));
-    engine.retire.exit_proven_views.insert(ProcessViewId(4));
+    engine.view_table.ids.retire_rowless(ProcessViewId::for_test(3));
+    engine.retire.exit_proven_views.insert(ProcessViewId::for_test(3));
+    engine.retire.exit_proven_views.insert(ProcessViewId::for_test(4));
     let id = engine.allocate_view_id().unwrap();
-    assert_eq!(id, ProcessViewId(3), "premise: the free id is reused");
+    assert_eq!(id, ProcessViewId::for_test(3), "premise: the free id is reused");
     assert!(!engine.retire.exit_proven_views.contains(&id));
     assert!(
-        engine.retire.exit_proven_views.contains(&ProcessViewId(4)),
+        engine.retire.exit_proven_views.contains(&ProcessViewId::for_test(4)),
         "other proofs stay"
     );
 }

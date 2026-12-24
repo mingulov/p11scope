@@ -13,7 +13,7 @@ fn scan(
     budget: &mut CaptureWorkBudget,
 ) -> (ScannedModule, bool) {
     let hooks = HookRegistry::builtin();
-    let view = ProcessView::open(ProcessViewId(0), process.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), process.pid()).unwrap();
     let request = ScanRequest {
         pid: process.pid(),
         hints: std::slice::from_ref(&files.provider),
@@ -177,7 +177,7 @@ fn a_file_with_too_many_relocations_is_refused_once_and_for_all() {
     let files = HalfLoadable::with_a_huge_relocation_table();
     let process = files.start();
     let hooks = HookRegistry::builtin();
-    let view = ProcessView::open(ProcessViewId(0), process.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), process.pid()).unwrap();
     let request = ScanRequest {
         pid: process.pid(),
         hints: std::slice::from_ref(&files.provider),

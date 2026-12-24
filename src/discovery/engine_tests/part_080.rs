@@ -169,7 +169,7 @@ fn intra_scan_budget_stop_defers_whole_view_for_retry() {
     // The fixture proves itself first: the hinted self-scan must yield
     // at least two pins, or the stop below would have nothing to trip.
     {
-        let view = ProcessView::open(ProcessViewId(999), live_pid).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(999), live_pid).unwrap();
         let mut budget = CaptureWorkBudget::default();
         let mut timings = crate::timing::StageTimings::new();
         let (scan, _) = Engine::scan_retained_view(
@@ -202,7 +202,7 @@ fn intra_scan_budget_stop_defers_whole_view_for_retry() {
         "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
     );
     engine.view_table.scan_inputs.insert(
-        ProcessViewId(1001),
+        ProcessViewId::for_test(1001),
         ScanInput {
             modules: Vec::new(),
             pins,
@@ -312,7 +312,7 @@ fn library_handle_deferral_marks_handles_first_and_retries() {
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         );
         engine.view_table.scan_inputs.insert(
-            ProcessViewId(id),
+            ProcessViewId::for_test(id),
             ScanInput {
                 modules: Vec::new(),
                 pins,
@@ -355,7 +355,7 @@ fn library_handle_deferral_marks_handles_first_and_retries() {
         "no retry yet: no delay measured"
     );
     // Release: drop one held input (2 held, cap 2 → 1 held, under cap).
-    engine.view_table.scan_inputs.remove(&ProcessViewId(1001));
+    engine.view_table.scan_inputs.remove(&ProcessViewId::for_test(1001));
     engine.scheduler.begin_deep_scan_tick(Some(tick_start));
     let mut tick_now = || Some(tick_start);
     let (new_views, failed, skipped) = engine.admit_inventory_new_views(
@@ -448,7 +448,7 @@ fn tick_handle_release_owes_an_immediate_round() {
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         );
         engine.view_table.scan_inputs.insert(
-            ProcessViewId(id),
+            ProcessViewId::for_test(id),
             ScanInput {
                 modules: Vec::new(),
                 pins,
@@ -460,7 +460,7 @@ fn tick_handle_release_owes_an_immediate_round() {
     // fixtures first (two distinct /dev/null opens, two rows), then
     // free one.
     engine.file_fixture_pins_for_test();
-    engine.view_table.scan_inputs.remove(&ProcessViewId(1001));
+    engine.view_table.scan_inputs.remove(&ProcessViewId::for_test(1001));
     engine.note_tick_handle_release(2, 0);
     assert!(
         engine.handles.handles_freed_frame_owed,
@@ -474,7 +474,7 @@ fn tick_handle_release_owes_an_immediate_round() {
     // Pending + a freed view (its pidfd, no pins) → owed as well.
     let mut engine = Engine::empty();
     engine.handles.handles_deferred.insert(4242, Some(7));
-    let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     engine.view_table.views.push(view);
     assert!(engine.view_table.views.pop().is_some(), "the view held, then freed");
     engine.note_tick_handle_release(0, 1);
@@ -492,7 +492,7 @@ fn tick_handle_release_owes_an_immediate_round() {
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         );
         engine.view_table.scan_inputs.insert(
-            ProcessViewId(id),
+            ProcessViewId::for_test(id),
             ScanInput {
                 modules: Vec::new(),
                 pins,
@@ -501,7 +501,7 @@ fn tick_handle_release_owes_an_immediate_round() {
         );
     }
     engine.file_fixture_pins_for_test();
-    engine.view_table.scan_inputs.remove(&ProcessViewId(1001));
+    engine.view_table.scan_inputs.remove(&ProcessViewId::for_test(1001));
     engine.note_tick_handle_release(2, 0);
     assert!(
         !engine.handles.handles_freed_frame_owed,
@@ -517,7 +517,7 @@ fn tick_handle_release_owes_an_immediate_round() {
         "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
     );
     engine.view_table.scan_inputs.insert(
-        ProcessViewId(1001),
+        ProcessViewId::for_test(1001),
         ScanInput {
             modules: Vec::new(),
             pins,
@@ -546,7 +546,7 @@ fn tick_with_release_and_pending_handles_owes_frame() {
     engine.view_table.ids.set_next(1);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), dead_pid).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(0), dead_pid).unwrap());
     dead.close();
 
     engine.request_refresh(live, None);
@@ -725,7 +725,7 @@ fn cold_and_warm_discovery_agree_on_catalog_attach_sets_and_call_counts() {
         let mut args = system_args(vec![fixture.provider.clone()], None);
         args.scope = crate::cli::ScopeArg::Pid(pid);
         args.manifests = vec![fixture.manifest.clone()];
-        let view = ProcessView::open(ProcessViewId(0), pid).expect("retain the owned generation");
+        let view = ProcessView::open(ProcessViewId::for_test(0), pid).expect("retain the owned generation");
         Engine::discover(&args, &Scope::Pid(pid), Some(view)).expect("discover loaded child")
     }
 

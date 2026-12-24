@@ -12,7 +12,7 @@ fn key(ino: u64) -> ObjectKey {
 
 fn record(pid: u32, admitted_ns: u64, proven: bool, mapped: Option<Vec<ObjectKey>>) -> ExitRescan {
     ExitRescan::new(
-        ProcessViewId(pid),
+        ProcessViewId::for_test(pid),
         pid,
         admitted_ns,
         Some(77),
@@ -172,14 +172,14 @@ fn pending_records_latch_until_retirement_decides() {
         ledger.owed()[0].reason,
         "memory re-scan failed and the process was not proven exited"
     );
-    ledger.settle_retired(ProcessViewId(51), 50, Some(77), true);
-    ledger.settle_retired(ProcessViewId(50), 51, Some(77), true);
-    ledger.settle_retired(ProcessViewId(50), 50, Some(78), true);
+    ledger.settle_retired(ProcessViewId::for_test(51), 50, Some(77), true);
+    ledger.settle_retired(ProcessViewId::for_test(50), 51, Some(77), true);
+    ledger.settle_retired(ProcessViewId::for_test(50), 50, Some(78), true);
     assert!(
         ledger.latches(),
         "another generation of the pid never decides it"
     );
-    ledger.settle_retired(ProcessViewId(50), 50, Some(77), true);
+    ledger.settle_retired(ProcessViewId::for_test(50), 50, Some(77), true);
     assert!(!ledger.latches());
     assert_eq!(ledger.records()[0].proof, ExitProof::Proven);
 
@@ -187,14 +187,14 @@ fn pending_records_latch_until_retirement_decides() {
     // process now; capture end decides by pid and start time.
     let mut released = ExitRescanLedger::default();
     released.hold(record(53, 100, false, Some(Vec::new())));
-    released.release_view(ProcessViewId(53));
-    released.settle_retired(ProcessViewId(53), 53, Some(77), true);
+    released.release_view(ProcessViewId::for_test(53));
+    released.settle_retired(ProcessViewId::for_test(53), 53, Some(77), true);
     assert_eq!(released.records()[0].proof, ExitProof::Pending);
     assert!(released.records()[0].view_released);
 
     let mut departed = ExitRescanLedger::default();
     departed.hold(record(52, 100, false, Some(Vec::new())));
-    departed.settle_retired(ProcessViewId(52), 52, Some(77), false);
+    departed.settle_retired(ProcessViewId::for_test(52), 52, Some(77), false);
     assert_eq!(departed.records()[0].proof, ExitProof::Unproven);
     assert!(departed.latches());
 }
@@ -286,7 +286,7 @@ fn capture_end_decides_pending_records_once() {
     ledger.hold(record(80, 100, false, Some(Vec::new())));
     ledger.hold(record(81, 100, false, Some(Vec::new())));
     ledger.hold(record(82, 100, true, Some(Vec::new())));
-    ledger.settle_retired(ProcessViewId(81), 81, Some(77), false);
+    ledger.settle_retired(ProcessViewId::for_test(81), 81, Some(77), false);
     assert!(ledger.latches());
     ledger.settle_unretired(|record| record.pid != 82);
     assert_eq!(ledger.records()[0].proof, ExitProof::Proven);

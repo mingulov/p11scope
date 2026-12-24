@@ -40,7 +40,7 @@ fn remap_match_yields_to_the_exact_live_match() {
             double_loaded: false,
             same_file_loads: 1,
             pre_copy_up: None,
-            view: ProcessViewId(0),
+            view: ProcessViewId::for_test(0),
             mount_namespace: crate::process::MountNamespaceId {
                 device: 1,
                 inode: 2,
@@ -139,7 +139,7 @@ fn same_table_redecode_refuses_version_walk_and_hole_mismatches() {
         double_loaded: false,
         same_file_loads: 1,
         pre_copy_up: None,
-        view: ProcessViewId(0),
+        view: ProcessViewId::for_test(0),
         mount_namespace: crate::process::MountNamespaceId {
             device: 1,
             inode: 2,
@@ -253,7 +253,7 @@ fn incomplete_rescan_preserves_highest_load_count() {
         double_loaded: same_file_loads >= 2,
         same_file_loads,
         pre_copy_up: None,
-        view: ProcessViewId(0),
+        view: ProcessViewId::for_test(0),
         mount_namespace: crate::process::MountNamespaceId {
             device: 1,
             inode: 2,
@@ -381,7 +381,7 @@ fn self_export_fixture(id: ProcessViewId) -> (ProcessView, Vec<MapEntry>, Discov
 /// the decode.
 #[test]
 fn a_stopped_capture_refuses_a_valid_live_export_record() {
-    let (view, maps, record) = self_export_fixture(ProcessViewId(42));
+    let (view, maps, record) = self_export_fixture(ProcessViewId::for_test(42));
     let hooks = HookRegistry::builtin();
     let index = MapIndex::new(&maps).expect("a kernel-ordered self snapshot");
 
@@ -434,7 +434,7 @@ fn a_stopped_capture_refuses_a_valid_live_export_record() {
 #[test]
 fn an_expired_batch_deadline_admits_no_live_export_record() {
     let refused = {
-        let (view, _maps, record) = self_export_fixture(ProcessViewId(0));
+        let (view, _maps, record) = self_export_fixture(ProcessViewId::for_test(0));
         let mut engine = Engine::empty();
         engine.view_table.ids.set_next(1);
         engine.view_table.views.push(view);
@@ -472,7 +472,7 @@ fn an_expired_batch_deadline_admits_no_live_export_record() {
 
     // The positive control: the same fixture through the same route with no
     // deadline is admitted, so the refusal above is the deadline's.
-    let (view, _maps, record) = self_export_fixture(ProcessViewId(0));
+    let (view, _maps, record) = self_export_fixture(ProcessViewId::for_test(0));
     let mut engine = Engine::empty();
     engine.view_table.ids.set_next(1);
     engine.view_table.views.push(view);
@@ -522,7 +522,7 @@ fn engine_lowers_export_table_owner_and_prefix() {
         DISCOVERY_KIND_INTERFACE_LIST_ELEMENT_RETURN, DISCOVERY_STATUS_READ_FAILURE,
     };
 
-    let (view, maps, mut record) = self_export_fixture(ProcessViewId(41));
+    let (view, maps, mut record) = self_export_fixture(ProcessViewId::for_test(41));
     let map_index = MapIndex::new(&maps).expect("the self maps snapshot is valid");
     let owner = map_index.containing(record.table_ptr).unwrap();
     let code = map_index.containing(record.pointers[0]).unwrap();
@@ -696,7 +696,7 @@ fn scope_refresh_uses_engine_owned_scope_and_monotonic_view_ids() {
     engine.inputs.scope = Scope::Pid(std::process::id());
     let first = engine.allocate_view_id().unwrap();
     let second = engine.allocate_view_id().unwrap();
-    assert_eq!((first, second), (ProcessViewId(0), ProcessViewId(1)));
+    assert_eq!((first, second), (ProcessViewId::for_test(0), ProcessViewId::for_test(1)));
     assert_eq!(scope_pids(&engine.inputs.scope).0, vec![std::process::id()]);
 
     engine.view_table.ids.set_next(MAX_SCAN_PIDS as u32);
@@ -709,9 +709,9 @@ fn retired_view_ids_are_reused_for_new_generations() {
     let mut engine = Engine::empty();
     engine.view_table.ids.set_next(MAX_SCAN_PIDS as u32);
     assert!(engine.allocate_view_id().is_err());
-    engine.release_view_id(ProcessViewId(7));
+    engine.release_view_id(ProcessViewId::for_test(7));
     let reused = engine.allocate_view_id().unwrap();
-    assert_eq!(reused, ProcessViewId(7));
+    assert_eq!(reused, ProcessViewId::for_test(7));
     assert!(engine.allocate_view_id().is_err());
 }
 
@@ -723,7 +723,7 @@ fn release_view_id_double_release_is_a_silent_noop() {
     let mut engine = Engine::empty();
     let first = engine.allocate_view_id().unwrap();
     let second = engine.allocate_view_id().unwrap();
-    assert_eq!((first, second), (ProcessViewId(0), ProcessViewId(1)));
+    assert_eq!((first, second), (ProcessViewId::for_test(0), ProcessViewId::for_test(1)));
     engine.release_view_id(first);
     engine.release_view_id(first);
     assert_eq!(
@@ -733,7 +733,7 @@ fn release_view_id_double_release_is_a_silent_noop() {
     );
     assert_eq!(
         engine.allocate_view_id().unwrap(),
-        ProcessViewId(2),
+        ProcessViewId::for_test(2),
         "no duplicate retired entry mints the ID to a second live view"
     );
 }
@@ -755,7 +755,7 @@ fn released_view_ids_are_reused_end_to_end() {
     engine
         .view_table.views
         .push(ProcessView::open(second, std::process::id()).unwrap());
-    assert_eq!((first, second), (ProcessViewId(0), ProcessViewId(1)));
+    assert_eq!((first, second), (ProcessViewId::for_test(0), ProcessViewId::for_test(1)));
 
     engine.release_view_id(first);
     engine.view_table.views.retain(|view| view.id() != first);
@@ -844,7 +844,7 @@ fn capture_start_releases_view_ids_for_members_that_ended_before_scan() {
     );
     assert_eq!(
         engine.allocate_view_id().unwrap(),
-        ProcessViewId(0),
+        ProcessViewId::for_test(0),
         "the next allocation reuses the released ID"
     );
 }

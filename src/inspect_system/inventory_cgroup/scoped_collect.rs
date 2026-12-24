@@ -74,7 +74,9 @@ pub(crate) fn collect_with(
         if !work.charge(6) {
             break;
         }
-        match ProcessView::open_with_budget(ProcessViewId(index as u32), pid, &mut budget) {
+        #[allow(clippy::disallowed_methods)] // An inspection holds no view table.
+        match ProcessView::open_with_budget(ProcessViewId::at_index(index as u32), pid, &mut budget)
+        {
             Ok(view) => {
                 let generation = MemberGeneration {
                     start_time: view.start_time(),

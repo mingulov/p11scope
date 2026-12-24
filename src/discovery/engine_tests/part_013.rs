@@ -6,18 +6,18 @@ fn terminal_drain_keeps_a_counted_loss_whose_group_lives() {
     // keeps its gap.
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     wait_sleep_child_settled(child.pid());
-    let view = ProcessView::open(ProcessViewId(62), child.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(62), child.pid()).unwrap();
     let view_exit_ns = view.admitted_ns();
     let mut engine = wide_system_engine();
     engine.view_table.views.push(view);
-    engine.queue_leader_exit_assessment(ProcessViewId(62), Some(view_exit_ns));
+    engine.queue_leader_exit_assessment(ProcessViewId::for_test(62), Some(view_exit_ns));
     let polled = engine.view_table.views[0].original_exited();
     assert_eq!(polled, Ok(false));
     let assessment = settle_leader_exit_view(
         &mut engine.leader_exit.pending_leader_exit_views,
         &mut engine.leader_exit.counted_leader_exit_views,
         &mut engine.leader_exit.task_uprobe_link_losses,
-        ProcessViewId(62),
+        ProcessViewId::for_test(62),
         polled,
     );
     assert_eq!(assessment, LeaderExitAssessment::LinkLoss);
@@ -29,7 +29,7 @@ fn terminal_drain_keeps_a_counted_loss_whose_group_lives() {
     assert!(
         engine
             .leader_exit.counted_leader_exit_views
-            .contains(&ProcessViewId(62)),
+            .contains(&ProcessViewId::for_test(62)),
         "a surviving group keeps its counted view"
     );
     child.close();
@@ -65,11 +65,11 @@ fn group_record_at(kind: u8, pid: u32, hook_ts_ns: u64) -> DiscoveryRecord {
 fn counted_leader_exit_loss(id: u32) -> (Engine, ParkedSleep, u64) {
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     wait_sleep_child_settled(child.pid());
-    let view = ProcessView::open(ProcessViewId(id), child.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(id), child.pid()).unwrap();
     let exit_ns = view.admitted_ns();
     let mut engine = wide_system_engine();
     engine.view_table.views.push(view);
-    engine.queue_leader_exit_assessment(ProcessViewId(id), Some(exit_ns));
+    engine.queue_leader_exit_assessment(ProcessViewId::for_test(id), Some(exit_ns));
     let polled = engine.view_table.views[0].original_exited();
     assert_eq!(polled, Ok(false));
     assert_eq!(
@@ -77,7 +77,7 @@ fn counted_leader_exit_loss(id: u32) -> (Engine, ParkedSleep, u64) {
             &mut engine.leader_exit.pending_leader_exit_views,
             &mut engine.leader_exit.counted_leader_exit_views,
             &mut engine.leader_exit.task_uprobe_link_losses,
-            ProcessViewId(id),
+            ProcessViewId::for_test(id),
             polled,
         ),
         LeaderExitAssessment::LinkLoss
@@ -115,7 +115,7 @@ fn terminal_drain_keeps_a_loss_whose_group_was_observed_after_the_leader_exit() 
     assert!(
         engine
             .leader_exit.counted_leader_exit_views
-            .contains(&ProcessViewId(63))
+            .contains(&ProcessViewId::for_test(63))
     );
 }
 
@@ -148,12 +148,12 @@ fn terminal_drain_keeps_a_pending_assessment_observed_after_the_exit() {
     // whose group ran after the exit hook still counts at capture end.
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     wait_sleep_child_settled(child.pid());
-    let view = ProcessView::open(ProcessViewId(65), child.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(65), child.pid()).unwrap();
     let exit_ns = view.admitted_ns();
     let pid = view.pid();
     let mut engine = wide_system_engine();
     engine.view_table.views.push(view);
-    engine.queue_leader_exit_assessment(ProcessViewId(65), Some(exit_ns));
+    engine.queue_leader_exit_assessment(ProcessViewId::for_test(65), Some(exit_ns));
     engine.note_group_record(&group_record_at(DISCOVERY_KIND_EXEC, pid, exit_ns + 5));
     child.close();
     engine.settle_terminal_drain();
@@ -166,16 +166,16 @@ fn terminal_drain_keeps_a_loss_whose_exit_order_is_unknown() {
     // window, so the count stays.
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     wait_sleep_child_settled(child.pid());
-    let view = ProcessView::open(ProcessViewId(66), child.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(66), child.pid()).unwrap();
     let mut engine = wide_system_engine();
     engine.view_table.views.push(view);
-    engine.queue_leader_exit_assessment(ProcessViewId(66), None);
+    engine.queue_leader_exit_assessment(ProcessViewId::for_test(66), None);
     let polled = engine.view_table.views[0].original_exited();
     settle_leader_exit_view(
         &mut engine.leader_exit.pending_leader_exit_views,
         &mut engine.leader_exit.counted_leader_exit_views,
         &mut engine.leader_exit.task_uprobe_link_losses,
-        ProcessViewId(66),
+        ProcessViewId::for_test(66),
         polled,
     );
     child.close();
@@ -198,7 +198,7 @@ fn terminal_drain_withdraws_a_loss_whose_exited_view_was_removed() {
     // withdraw the transient.
     let (mut engine, child, _) = counted_leader_exit_loss(67);
     child.close();
-    remove_view_like_retirement(&mut engine, ProcessViewId(67));
+    remove_view_like_retirement(&mut engine, ProcessViewId::for_test(67));
     assert!(engine.view_table.views.is_empty());
     engine.settle_terminal_drain();
     assert_eq!(engine.leader_exit.task_uprobe_link_losses, 0);
@@ -211,7 +211,7 @@ fn terminal_drain_keeps_a_removed_loss_whose_group_ran_after_the_exit() {
     let (mut engine, child, exit_ns) = counted_leader_exit_loss(68);
     let pid = engine.view_table.views[0].pid();
     child.close();
-    remove_view_like_retirement(&mut engine, ProcessViewId(68));
+    remove_view_like_retirement(&mut engine, ProcessViewId::for_test(68));
     engine.note_group_record(&group_record_at(
         DISCOVERY_KIND_FUNCTION_LIST_RETURN,
         pid,
@@ -229,7 +229,7 @@ fn terminal_drain_keeps_a_removed_loss_whose_group_ran_after_the_exit() {
 fn terminal_drain_keeps_a_loss_whose_view_was_removed_while_live() {
     // Removal of a still-live group proves nothing about exit.
     let (mut engine, child, _) = counted_leader_exit_loss(69);
-    remove_view_like_retirement(&mut engine, ProcessViewId(69));
+    remove_view_like_retirement(&mut engine, ProcessViewId::for_test(69));
     child.close();
     engine.settle_terminal_drain();
     assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
@@ -238,13 +238,13 @@ fn terminal_drain_keeps_a_loss_whose_view_was_removed_while_live() {
 /// A second `sleep` opened under `id` after the first process's id was
 /// released, with its own leader exit queued at `exit_ns`.
 fn reuse_id_for_new_process(engine: &mut Engine, id: u32, exit_ns: u64) -> ParkedSleep {
-    assert_eq!(engine.allocate_view_id().unwrap(), ProcessViewId(id));
+    assert_eq!(engine.allocate_view_id().unwrap(), ProcessViewId::for_test(id));
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     wait_sleep_child_settled(child.pid());
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(id), child.pid()).unwrap());
-    engine.queue_leader_exit_assessment(ProcessViewId(id), Some(exit_ns));
+        .push(ProcessView::open(ProcessViewId::for_test(id), child.pid()).unwrap());
+    engine.queue_leader_exit_assessment(ProcessViewId::for_test(id), Some(exit_ns));
     child
 }
 
@@ -261,7 +261,7 @@ fn a_later_process_on_a_reused_id_cannot_withdraw_an_earlier_real_loss() {
         exit_ns + 1,
     ));
     first.close();
-    remove_view_like_retirement(&mut engine, ProcessViewId(71));
+    remove_view_like_retirement(&mut engine, ProcessViewId::for_test(71));
     let second = reuse_id_for_new_process(&mut engine, 71, exit_ns + 100);
     second.close();
     let polled = engine.view_table.views[0].original_exited();
@@ -270,10 +270,10 @@ fn a_later_process_on_a_reused_id_cannot_withdraw_an_earlier_real_loss() {
         &mut engine.leader_exit.pending_leader_exit_views,
         &mut engine.leader_exit.counted_leader_exit_views,
         &mut engine.leader_exit.task_uprobe_link_losses,
-        ProcessViewId(71),
+        ProcessViewId::for_test(71),
         polled,
     );
-    remove_view_like_retirement(&mut engine, ProcessViewId(71));
+    remove_view_like_retirement(&mut engine, ProcessViewId::for_test(71));
     engine.settle_terminal_drain();
     assert_eq!(
         engine.leader_exit.task_uprobe_link_losses, 1,
@@ -288,7 +288,7 @@ fn a_reused_id_keeps_each_process_judged_on_its_own_proof() {
     // id, still live at capture end, keeps its own loss.
     let (mut engine, first, exit_ns) = counted_leader_exit_loss(72);
     first.close();
-    remove_view_like_retirement(&mut engine, ProcessViewId(72));
+    remove_view_like_retirement(&mut engine, ProcessViewId::for_test(72));
     assert_eq!(engine.leader_exit.released_leader_exit_proofs.len(), 1);
     assert!(engine.leader_exit.counted_leader_exit_views.is_empty());
 
@@ -299,7 +299,7 @@ fn a_reused_id_keeps_each_process_judged_on_its_own_proof() {
         &mut engine.leader_exit.pending_leader_exit_views,
         &mut engine.leader_exit.counted_leader_exit_views,
         &mut engine.leader_exit.task_uprobe_link_losses,
-        ProcessViewId(72),
+        ProcessViewId::for_test(72),
         polled,
     );
     assert_eq!(engine.leader_exit.task_uprobe_link_losses, 2);
@@ -318,7 +318,7 @@ fn a_reused_id_keeps_each_process_judged_on_its_own_proof() {
 fn release_view_id_clears_the_released_views_pin_records() {
     use crate::discovery::identity::test_fixture;
     let mut engine = Engine::empty();
-    let view = ProcessViewId(7);
+    let view = ProcessViewId::for_test(7);
     let key = ObjectKey {
         device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
         inode: 56_317_450,
@@ -368,8 +368,8 @@ fn a_pending_assessment_is_written_off_when_its_id_is_released() {
     // An unanswerable assessment must not be inherited by the next
     // process on the id: it is counted when the id is freed.
     let mut engine = wide_system_engine();
-    engine.queue_leader_exit_assessment(ProcessViewId(73), Some(10));
-    engine.release_view_id(ProcessViewId(73));
+    engine.queue_leader_exit_assessment(ProcessViewId::for_test(73), Some(10));
+    engine.release_view_id(ProcessViewId::for_test(73));
     assert!(engine.leader_exit.pending_leader_exit_views.is_empty());
     assert!(engine.leader_exit.counted_leader_exit_views.is_empty());
     assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
@@ -423,7 +423,7 @@ fn a_system_batch_record_after_removal_keeps_the_removed_loss() {
     let pid = engine.view_table.views[0].pid();
     child.close();
 
-    remove_view_like_retirement(&mut engine, ProcessViewId(77));
+    remove_view_like_retirement(&mut engine, ProcessViewId::for_test(77));
     engine
         .apply_discovery_batch(
             &mut wide_session(),
@@ -491,7 +491,7 @@ fn cgroup_exec_rejects_a_stale_retained_generation() {
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
     wait_sleep_child_settled(child.pid());
-    let view = ProcessView::open(ProcessViewId(35), child.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(35), child.pid()).unwrap();
     let admitted = view.admitted_ns();
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::Cgroup {
@@ -501,7 +501,7 @@ fn cgroup_exec_rejects_a_stale_retained_generation() {
     };
     engine.view_table.views.push(view);
     engine.seed_initial_cgroup_views();
-    engine.close_cgroup_admission(ProcessViewId(35), admitted);
+    engine.close_cgroup_admission(ProcessViewId::for_test(35), admitted);
     let pid = child.pid();
     child.close();
 
@@ -516,7 +516,7 @@ fn cgroup_exec_rejects_a_stale_retained_generation() {
     assert!(pending.is_empty());
     assert!(!engine.refresh_queue.contains_key(&pid));
     assert!(
-        engine.cgroup.admitted_cgroup_views[&ProcessViewId(35)]
+        engine.cgroup.admitted_cgroup_views[&ProcessViewId::for_test(35)]
             .closed_ns
             .is_some(),
         "a stale reused generation cannot reopen historical admission"
@@ -527,7 +527,7 @@ fn cgroup_exec_rejects_a_stale_retained_generation() {
 /// retains an unauthenticated open interval and rebuild erases its PARTIAL.
 #[test]
 fn missing_removal_clock_drops_open_admission_and_latches_one_gap() {
-    let view = ProcessView::open(ProcessViewId(36), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(36), std::process::id()).unwrap();
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::Cgroup {
         id: 1,
@@ -536,7 +536,7 @@ fn missing_removal_clock_drops_open_admission_and_latches_one_gap() {
     };
     engine.view_table.views.push(view);
     engine.seed_initial_cgroup_views();
-    let removed = [ProcessViewId(36)].into_iter().collect();
+    let removed = [ProcessViewId::for_test(36)].into_iter().collect();
 
     engine.update_cgroup_admissions_at_removal(&removed, None);
     engine.update_cgroup_admissions_at_removal(&removed, None);
@@ -544,7 +544,7 @@ fn missing_removal_clock_drops_open_admission_and_latches_one_gap() {
     assert!(
         !engine
             .cgroup.admitted_cgroup_views
-            .contains_key(&ProcessViewId(36))
+            .contains_key(&ProcessViewId::for_test(36))
     );
     assert_eq!(engine.pid_descendant_gaps(), 1);
     assert_eq!(
@@ -576,7 +576,7 @@ fn missing_removal_clock_drops_open_admission_and_latches_one_gap() {
 /// admission makes delayed exits indistinguishable from post-close exits.
 #[test]
 fn preattach_stale_removal_closes_admission_before_view_deletion() {
-    let view = ProcessView::open(ProcessViewId(37), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(37), std::process::id()).unwrap();
     let pid = view.pid();
     let admitted = view.admitted_ns();
     let mut engine = lifecycle_discovered(vec![view]);
@@ -587,9 +587,9 @@ fn preattach_stale_removal_closes_admission_before_view_deletion() {
     };
     engine.seed_initial_cgroup_views();
 
-    remove_stale_views(&mut engine, &[ProcessViewId(37)]).unwrap();
+    remove_stale_views(&mut engine, &[ProcessViewId::for_test(37)]).unwrap();
 
-    let closed = engine.cgroup.admitted_cgroup_views[&ProcessViewId(37)]
+    let closed = engine.cgroup.admitted_cgroup_views[&ProcessViewId::for_test(37)]
         .closed_ns
         .unwrap();
     let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };

@@ -346,7 +346,7 @@ fn one_object_under_two_paths_is_an_alias() {
             endpoints: 68,
         },
     );
-    aliased.mappings.push((200, Some(ProcessViewId(1))));
+    aliased.mappings.push((200, Some(ProcessViewId::for_test(1))));
     aliased.observations.push(Observation {
         pid: 200,
         path: "/opt/b.so".into(),

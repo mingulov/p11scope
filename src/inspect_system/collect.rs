@@ -743,7 +743,7 @@ pub(crate) fn collect_pid_with_count_manifests(
     let allowance_baseline = budget.consumption_snapshot();
     let member = scan_member(
         pid,
-        ProcessViewId(0),
+        ProcessViewId::ALONE,
         hints,
         hooks,
         &mut budget,

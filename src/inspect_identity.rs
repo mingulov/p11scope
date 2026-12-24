@@ -474,7 +474,7 @@ mod tests {
             pidfd_canary.pidfd().is_ok(),
             "this lane requires a usable pidfd"
         );
-        let view = ProcessView::open(crate::process::ProcessViewId(7), pid).unwrap();
+        let view = ProcessView::open(crate::process::ProcessViewId::for_test(7), pid).unwrap();
         assert!(view.still_the_same());
         view
     }

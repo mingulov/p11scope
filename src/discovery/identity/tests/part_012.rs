@@ -1,7 +1,7 @@
 
     #[test]
     fn budget_exhausted_pin_failure_waits_instead_of_refusing() {
-        let view = ProcessView::open(ProcessViewId(9), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(9), std::process::id()).unwrap();
         let (path, key) = maps_libc_line(std::process::id());
         let mut module = module(key);
         module.path = path;
@@ -35,7 +35,7 @@
     /// mount-table error.
     #[test]
     fn pre_copy_up_mountinfo_stop_waits_with_its_exact_cause() {
-        let view = ProcessView::open(ProcessViewId(21), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(21), std::process::id()).unwrap();
         let (path, key) = maps_libc_line(std::process::id());
         let spent_work = || {
             let mut budget = CaptureWorkBudget::with_work_ceiling(1);
@@ -154,7 +154,7 @@
     /// gate must not swallow it.
     #[test]
     fn pre_copy_up_mountinfo_collection_stop_keeps_the_fixed_text() {
-        let view = ProcessView::open(ProcessViewId(22), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(22), std::process::id()).unwrap();
         let (path, key) = maps_libc_line(std::process::id());
         let mut module = module(key);
         module.path = path;
@@ -193,7 +193,7 @@
     /// the actual stop instead of the fixed unreadable text.
     #[test]
     fn pre_copy_up_zero_cap_mountinfo_stop_names_its_stop() {
-        let view = ProcessView::open(ProcessViewId(23), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(23), std::process::id()).unwrap();
         let (path, key) = maps_libc_line(std::process::id());
         let mut module = module(key);
         module.path = path;
@@ -230,7 +230,7 @@
     /// text byte for byte.
     #[test]
     fn pre_copy_up_mountinfo_gate_keeps_exact_stop_text() {
-        let view = ProcessView::open(ProcessViewId(24), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(24), std::process::id()).unwrap();
         let wrapped = |detail: &str| {
             crate::discovery::scan::mount_table_read_reason(std::process::id(), detail)
         };
@@ -313,10 +313,10 @@
     /// preempts liveness, like handle exhaustion.
     #[test]
     fn view_error_park_refusal_waits_on_live_and_dead_views() {
-        let live = ProcessView::open(ProcessViewId(242), std::process::id()).unwrap();
+        let live = ProcessView::open(ProcessViewId::for_test(242), std::process::id()).unwrap();
         assert!(live.still_the_same());
         let dead =
-            crate::process::reused_process_view_for_test(ProcessViewId(243), std::process::id())
+            crate::process::reused_process_view_for_test(ProcessViewId::for_test(243), std::process::id())
                 .unwrap();
         assert!(!dead.still_the_same());
         let error = format!(
@@ -399,7 +399,7 @@
         let mut skipped = Vec::new();
         record_scanned_candidate(
             &mut pinned,
-            ProcessViewId(0),
+            ProcessViewId::for_test(0),
             raw.clone(),
             Ok(entry),
             &mut skipped,
@@ -408,7 +408,7 @@
         assert_eq!(pinned.pinned().count(), 1);
         record_scanned_candidate(
             &mut pinned,
-            ProcessViewId(1),
+            ProcessViewId::for_test(1),
             raw,
             Err(PinOutcome::Gone {
                 evidence: ExitEvidence::ProcessGenerationExited,
@@ -460,7 +460,7 @@
             let mut skipped = Vec::new();
             record_scanned_candidate(
                 &mut pinned,
-                ProcessViewId(0),
+                ProcessViewId::for_test(0),
                 raw.clone(),
                 Err(PinOutcome::Wait {
                     cause,
@@ -506,7 +506,7 @@
             });
             record_scanned_candidate(
                 &mut pins,
-                ProcessViewId(view as u32),
+                ProcessViewId::for_test(view as u32),
                 raw,
                 Err(PinOutcome::Unproven {
                     cause: UnprovenCause::IdentityUnreadable,
@@ -558,7 +558,7 @@
         let mut skipped = Vec::new();
         record_scanned_candidate(
             &mut pins,
-            ProcessViewId(1),
+            ProcessViewId::for_test(1),
             raw.clone(),
             Err(PinOutcome::Unproven {
                 cause: UnprovenCause::IdentityUnreadable,
@@ -569,7 +569,7 @@
         );
         record_scanned_candidate(
             &mut pins,
-            ProcessViewId(2),
+            ProcessViewId::for_test(2),
             raw.clone(),
             Err(PinOutcome::Unproven {
                 cause: UnprovenCause::OpenFailed,
@@ -580,7 +580,7 @@
         );
         assert_eq!(
             pins.refused_keys,
-            BTreeSet::from([(ProcessViewId(2), key)]),
+            BTreeSet::from([(ProcessViewId::for_test(2), key)]),
             "only the refused observation refuses: {:?}",
             pins.refused_keys
         );
@@ -607,7 +607,7 @@
         );
         record_scanned_candidate(
             &mut pins,
-            ProcessViewId(3),
+            ProcessViewId::for_test(3),
             raw,
             Ok(entry),
             &mut skipped,

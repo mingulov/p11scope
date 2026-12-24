@@ -12,7 +12,7 @@ fn fresh_registry() -> (LifetimeDomain, LifetimeRegistry) {
 
 fn binding(object: u64) -> ExportBinding {
     ExportBinding {
-        view: ProcessViewId(7),
+        view: ProcessViewId::for_test(7),
         object: PinnedObjectId(object as u32),
         file_offset: 0x2100,
         hook: SymbolFact {
@@ -730,7 +730,7 @@ fn loader_lifetime_binding_incarnation_scopes_real_tuples_per_token() {
     let token = registry.prepare_new(domain).unwrap();
     registry.activate(domain, token).unwrap();
     let base = ExportBinding {
-        view: ProcessViewId(7),
+        view: ProcessViewId::for_test(7),
         object: PinnedObjectId(9),
         file_offset: 0x2100,
         hook: SymbolFact {
@@ -746,7 +746,7 @@ fn loader_lifetime_binding_incarnation_scopes_real_tuples_per_token() {
     // one mints a new descriptor with the next ordinal.
     let variants = [
         ExportBinding {
-            view: ProcessViewId(8),
+            view: ProcessViewId::for_test(8),
             ..base
         },
         ExportBinding {

@@ -312,7 +312,7 @@ fn automatic_exec_invalidates_old_inventory_leases() {
     }
     let transitions = prover.binder.take_transitions();
     assert_eq!(transitions.len(), 1, "one proven transition captured");
-    let stale_owner = ProcessViewId(999_999);
+    let stale_owner = ProcessViewId::for_test(999_999);
     let before = coordinator.engine.inventory_owner_epochs(owner2).unwrap();
     assert!(
         coordinator

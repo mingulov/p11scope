@@ -702,7 +702,7 @@ fn two_views_share_one_per_object_union_preserving_pins_and_interfaces() {
     // View 1 links the last table; view 2 links nothing, proving linkage
     // observed from any view corroborates the distinct table.
     let mut view1 = template.clone();
-    view1.view = ProcessViewId(100);
+    view1.view = ProcessViewId::for_test(100);
     view1.tables = (0..TABLES)
         .map(|table| ScannedTable {
             version: (3, 2),
@@ -737,7 +737,7 @@ fn two_views_share_one_per_object_union_preserving_pins_and_interfaces() {
     }];
 
     let mut view2 = template.clone();
-    view2.view = ProcessViewId(101);
+    view2.view = ProcessViewId::for_test(101);
     view2.tables = (0..TABLES)
         .map(|table| ScannedTable {
             version: (3, 2),

@@ -515,7 +515,7 @@ fn automatic_exec_cold_leader_exit_immediate_frame_keeps_refusals_closed() {
                 engine.queue_leader_exit_assessment(view, Some(exec.hook_ts_ns));
             }
             "foreign" => {
-                engine.refresh_queue.get_mut(&pid).unwrap().owner = Some(ProcessViewId(view.0 + 1));
+                engine.refresh_queue.get_mut(&pid).unwrap().owner = Some(ProcessViewId::for_test(view.get() + 1));
             }
             _ => {}
         }

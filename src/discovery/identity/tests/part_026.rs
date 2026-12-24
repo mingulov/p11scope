@@ -5,7 +5,7 @@
         std::fs::copy("/bin/sh", &path).unwrap();
         let file = std::fs::File::open(&path).unwrap();
         let mapping = mapping_file_key(&file).unwrap();
-        let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
         let calibrated = MappedFile {
             identity: StatFileId::from_word(37, 9),
             fs_magic: Some(0x9123_683e),
@@ -85,7 +85,7 @@
     ) -> (PinnedObjects, PinnedObjectId, ScannedModule) {
         let file = std::fs::File::open(path).unwrap();
         let mapping = mapping_file_key(&file).unwrap();
-        let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
         let mut module = test_fixture::module(object_key(mapping));
         module.view = view.id();
         module.mount_namespace = view.mount_namespace();
@@ -134,7 +134,7 @@
             probes.set(probes.get() + 1);
             Ok(calibrated)
         };
-        let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
         let mut budget = CaptureWorkBudget::default()
             .with_retained_mapped_identities(RetainedMappedIdentities::from_targets([&target]));
         let (reused, skipped) = pin_scanned_view_objects_with(
@@ -210,7 +210,7 @@
         std::fs::copy("/bin/sh", &path).unwrap();
         let file = std::fs::File::open(&path).unwrap();
         let mapping = mapping_file_key(&file).unwrap();
-        let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
         let read = StatFileId::from_word(37, 9);
         let module = |mapped_identity| ScannedModule {
             table_decode_attempted: false,

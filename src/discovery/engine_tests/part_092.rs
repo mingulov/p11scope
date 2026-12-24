@@ -143,7 +143,7 @@ fn automatic_exec_cold_leader_exit_changed_request_refuses() {
             1 => engine.refresh_queue.get_mut(&pid).unwrap().exec_hook_ts_ns = None,
             2 => engine.refresh_queue.get_mut(&pid).unwrap().serial += 1,
             3 => {
-                engine.refresh_queue.get_mut(&pid).unwrap().owner = Some(ProcessViewId(view.0 + 1))
+                engine.refresh_queue.get_mut(&pid).unwrap().owner = Some(ProcessViewId::for_test(view.get() + 1))
             }
             4 => {
                 engine.view_table.exec_rearm_views.remove(&view);
@@ -726,11 +726,11 @@ fn loader_arm_catchup_repin_race_exit_between_revalidate_and_repin_is_silent_not
     let (peer_pid, _) = fixture.spawn_peer("tabled-sibling");
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), peer_pid).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(1), peer_pid).unwrap());
     let peer_position = engine
         .view_table.views
         .iter()
-        .position(|view| view.id() == ProcessViewId(1))
+        .position(|view| view.id() == ProcessViewId::for_test(1))
         .expect("peer view index");
     engine
         .arm_loader_for_view(
@@ -740,9 +740,9 @@ fn loader_arm_catchup_repin_race_exit_between_revalidate_and_repin_is_silent_not
             &mut PendingViewRetirements::new(),
         )
         .unwrap();
-    let peer_context = engine.loader_registry.ids_for_view(ProcessViewId(1))[0];
+    let peer_context = engine.loader_registry.ids_for_view(ProcessViewId::for_test(1))[0];
     let peer_key = PendingLoaderScanKey {
-        view: ProcessViewId(1),
+        view: ProcessViewId::for_test(1),
         context: peer_context,
     };
     engine.loader.pending_loader_arm_scans.insert(peer_key);
@@ -830,11 +830,11 @@ fn loader_arm_catchup_scan_kill_is_silent_not_fatal() {
     let (peer_pid, _) = fixture.spawn_peer("tabled-sibling");
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), peer_pid).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(1), peer_pid).unwrap());
     let peer_position = engine
         .view_table.views
         .iter()
-        .position(|view| view.id() == ProcessViewId(1))
+        .position(|view| view.id() == ProcessViewId::for_test(1))
         .expect("peer view index");
     engine
         .arm_loader_for_view(
@@ -844,9 +844,9 @@ fn loader_arm_catchup_scan_kill_is_silent_not_fatal() {
             &mut PendingViewRetirements::new(),
         )
         .unwrap();
-    let peer_context = engine.loader_registry.ids_for_view(ProcessViewId(1))[0];
+    let peer_context = engine.loader_registry.ids_for_view(ProcessViewId::for_test(1))[0];
     let peer_key = PendingLoaderScanKey {
-        view: ProcessViewId(1),
+        view: ProcessViewId::for_test(1),
         context: peer_context,
     };
     engine.loader.pending_loader_arm_scans.insert(peer_key);

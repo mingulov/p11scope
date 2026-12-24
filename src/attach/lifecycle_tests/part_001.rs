@@ -135,7 +135,7 @@ impl Fixture {
     }
 
     fn pin(&self, caller: &Caller) -> Result<(ProcessView, PinnedObjects, AttachPlan)> {
-        let view = ProcessView::open(ProcessViewId(0), caller.pid()).map_err(anyhow::Error::msg)?;
+        let view = ProcessView::open(ProcessViewId::for_test(0), caller.pid()).map_err(anyhow::Error::msg)?;
         let file = open_object(&self.provider).map_err(anyhow::Error::msg)?;
         let mapping = mapping_file_key(&file).map_err(anyhow::Error::msg)?;
         let elf = ElfSnapshot::read(&file).map_err(anyhow::Error::msg)?;

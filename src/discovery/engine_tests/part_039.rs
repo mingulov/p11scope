@@ -710,7 +710,7 @@ fn selection_inventory_keys_are_canonical_bounded_and_pruned() {
     assert_eq!(history.losses.len(), 1);
 
     let surface = history.selection_surfaces.iter().next().unwrap().clone();
-    for view in [ProcessViewId(1), ProcessViewId(2)] {
+    for view in [ProcessViewId::for_test(1), ProcessViewId::for_test(2)] {
         history.selection_inventory.insert(
             ExactSelectionTable {
                 view,
@@ -721,13 +721,13 @@ fn selection_inventory_keys_are_canonical_bounded_and_pruned() {
             vec![surface.clone()],
         );
     }
-    prune_selection_inventory(&mut history, &[ProcessViewId(2)].into_iter().collect());
+    prune_selection_inventory(&mut history, &[ProcessViewId::for_test(2)].into_iter().collect());
     assert_eq!(history.selection_inventory.len(), 1);
     assert!(
         history
             .selection_inventory
             .keys()
-            .all(|table| table.view == ProcessViewId(2))
+            .all(|table| table.view == ProcessViewId::for_test(2))
     );
 
     let before = parse_maps(b"00001000-00002000 r--p 00000000 08:01 9 /opt/provider.so\n").unwrap();
@@ -892,7 +892,7 @@ fn rt_add_deferral_authenticated_add_accounts_and_arms_without_memory_scan() {
             .copied()
             .collect::<Vec<_>>(),
         [PendingLoaderScanKey {
-            view: ProcessViewId(0),
+            view: ProcessViewId::for_test(0),
             context,
         }]
     );

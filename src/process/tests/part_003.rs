@@ -187,7 +187,7 @@
             );
 
             // Production code, not a substituted pin or reader.
-            let view = ProcessView::open(ProcessViewId(1), target)
+            let view = ProcessView::open(ProcessViewId::for_test(1), target)
                 .expect("the /proc fallback admits a live target without a pidfd");
             assert!(
                 view.pin.pidfd.is_none(),
@@ -535,7 +535,7 @@
     /// A self view whose owner keeps it across passes: parking granted on
     /// a default pool.
     fn parking_view() -> ProcessView {
-        let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
         view.grant_mount_table_parking(PARKING_POOL.with(|pool| pool.reserver()));
         view
     }
@@ -633,7 +633,7 @@
     /// whole table.
     #[test]
     fn an_ungranted_view_reads_one_shot_and_refuses_past_the_leg() {
-        let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
         let table = compact_mount_table();
         let _pinned = view_filesystem::pin_mountinfo_for_test(table.path());
         let content = std::fs::read_to_string(table.path()).unwrap();
@@ -667,7 +667,7 @@
         let leg = content.len() as u64 - 2;
 
         let pool = crate::semantics_edge::resources::SemanticResourcePool::default();
-        let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
         view.grant_mount_table_parking(pool.reserver());
         let before = pool.snapshot();
         let error = mount_pass(&view, leg, |_| false).unwrap_err();
@@ -700,7 +700,7 @@
         let full = crate::semantics_edge::resources::SemanticResourcePool::reference_limit(
             crate::semantics_edge::resources::SEMANTIC_TRANSITION_SCRATCH,
         );
-        let view = ProcessView::open(ProcessViewId(1), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(1), std::process::id()).unwrap();
         view.grant_mount_table_parking(full.reserver());
         let before = full.snapshot();
         let discards = mountinfo_discards_for_test();

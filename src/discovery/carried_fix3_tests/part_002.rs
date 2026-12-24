@@ -11,16 +11,16 @@ fn carried_fix3_watch_backlog_refuses_loudly_when_full() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(me);
-    let view = ProcessView::open(ProcessViewId(60), me).expect("own view opens");
+    let view = ProcessView::open(ProcessViewId::for_test(60), me).expect("own view opens");
     let key = overlay_key(9600);
     let mut module = super::owned_proof_module_without_tables(key);
-    module.view = ProcessViewId(60);
+    module.view = ProcessViewId::for_test(60);
     let pins = overlay_view_pin(&module, 9601, OVERLAY_SHA, 1, false);
     let object = pins
         .id_for_scanned(&module, module.key, &module.path)
         .expect("the fixture pin resolves");
     let proof = OwnedLearnProof {
-        view: ProcessViewId(60),
+        view: ProcessViewId::for_test(60),
         path: OVERLAY_PATH.into(),
         object,
         loader_exe: None,
@@ -292,7 +292,7 @@ fn carried_fix3_non_row_coowners_survive_carrier_detach() {
         SelectionBindingFact {
             id: 77,
             context,
-            view: ProcessViewId(id_v.0),
+            view: ProcessViewId::for_test(id_v.get()),
             object,
             file_offset: 0,
             hook_id: 0,
@@ -547,7 +547,7 @@ fn carried_fix4_normalize_keeps_unproven_table_identity() {
             carrier.tables[0].extension_impossible = true;
         }
         carrier.view = Engine::CARRIED_VIEW_ID;
-        let live_view = ProcessViewId(720 + (*shape as u32));
+        let live_view = ProcessViewId::for_test(720 + (*shape as u32));
         let mut live = fix3_two_table_module(key, Some(0));
         if *shape == 1 {
             live.tables[0].file_offset = Some(0x5000);

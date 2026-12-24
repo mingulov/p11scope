@@ -78,7 +78,7 @@ fn engine_initial_discovery_preserves_plan() {
         count_internal_calls: false,
     };
     let scope = Scope::Pid(pid);
-    let view = ProcessView::open(ProcessViewId(0), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), pid).unwrap();
 
     let engine = Engine::discover(&args, &scope, Some(view)).unwrap();
 

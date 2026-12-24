@@ -358,7 +358,7 @@ impl LateTableFixture {
     fn with_layout(data_len: u64, table_at: u64, with_triple: bool) -> Self {
         use std::os::unix::fs::FileExt as _;
         let dir = tempfile::tempdir().unwrap();
-        let view = ProcessView::open(ProcessViewId(73), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(73), std::process::id()).unwrap();
         let path = dir.path().join("late-provider.so");
         std::fs::write(&path, BracketFixture::minimal_provider_elf(8)).unwrap();
         let file = File::open(&path).unwrap();
@@ -688,7 +688,7 @@ fn bracket_fixture_on_pin(fallback: bool) -> BracketFixture {
     let mut fixture = BracketFixture::new(8, true);
     if fallback {
         fixture.view = crate::process::start_time_pinned_process_view_for_test(
-            ProcessViewId(71),
+            ProcessViewId::for_test(71),
             std::process::id(),
         )
         .unwrap();

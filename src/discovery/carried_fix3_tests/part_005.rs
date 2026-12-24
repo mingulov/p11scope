@@ -105,7 +105,7 @@ fn carried_fix5_conflicting_target_refuses_harvest_tables() {
     };
     engine.owned_run.owned_run_pid = Some(424242);
     engine.view_table.ids.set_next(100);
-    let view_id = ProcessViewId(64);
+    let view_id = ProcessViewId::for_test(64);
     let view = ProcessView::open(view_id, me).expect("own view opens");
     let key = overlay_key(9993);
     let mut module = overlay_module(key);

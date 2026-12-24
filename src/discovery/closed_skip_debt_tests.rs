@@ -374,8 +374,11 @@ fn batch_tail_requests_only_owed_live_views() {
     let live = SettledChild::spawn();
     let mut ended = SettledChild::spawn();
     let mut engine = Engine::empty();
-    let (live_view, ended_view, owner_view) =
-        (ProcessViewId(0), ProcessViewId(1), ProcessViewId(2));
+    let (live_view, ended_view, owner_view) = (
+        ProcessViewId::for_test(0),
+        ProcessViewId::for_test(1),
+        ProcessViewId::for_test(2),
+    );
     let owner = SettledChild::spawn();
     for (view, pid) in [
         (live_view, live.pid()),
@@ -532,7 +535,7 @@ fn batch_tail_requests_only_owed_live_views() {
     // A tail-only booking is moot: nothing to retry, so no entry.
     owe_skip_work(
         &mut engine,
-        ProcessViewId(99),
+        ProcessViewId::for_test(99),
         true,
         false,
         false,
@@ -543,7 +546,7 @@ fn batch_tail_requests_only_owed_live_views() {
         !engine
             .attach_debt
             .closed_skip_debt
-            .contains_key(&ProcessViewId(99)),
+            .contains_key(&ProcessViewId::for_test(99)),
         "workless bookings create no entry"
     );
     drop((live, owner));
@@ -556,7 +559,7 @@ fn batch_tail_requests_only_owed_live_views() {
 fn released_view_files_its_unpaid_skip_debt() {
     let child = SettledChild::spawn();
     let mut engine = Engine::empty();
-    let view = ProcessViewId(0);
+    let view = ProcessViewId::for_test(0);
     engine
         .view_table
         .views

@@ -656,7 +656,7 @@ fn handle_table_live_publication_defers_whole_on_budget_wait() {
     use crate::discovery::identity::open_view_object_cached;
     use crate::process::MountTableCache;
     let mut engine = Engine::empty();
-    let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     engine.view_table.views.push(view);
     // Cap 2, one live row: the first target fits, the second trips.
     engine.set_table_cap_for_test(2);

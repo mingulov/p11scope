@@ -147,7 +147,7 @@
     }
 
     fn rebind_claim_lengths(pins: &PinnedConservativeCursor) -> [(usize, usize, usize); 3] {
-        [ProcessViewId(1), ProcessViewId(2), ProcessViewId(3)].map(|view| {
+        [ProcessViewId::for_test(1), ProcessViewId::for_test(2), ProcessViewId::for_test(3)].map(|view| {
             pins.reference_rebind_claims_for_test(view)
                 .map_or((0, 0, 0), |claims| {
                     (claims.tables.len(), claims.targets.len(), claims.pins.len())
@@ -462,8 +462,8 @@
         // Shape view 1 as carried: its row rides (the shared provider-0
         // pin stays resolvable through view 2's co-ownership) but it owns
         // no claims — the terminal input shape for a retired view.
-        source.drop_view_claims(ProcessViewId(1));
-        assert!(source.view_claims(ProcessViewId(1)).is_none());
+        source.drop_view_claims(ProcessViewId::for_test(1));
+        assert!(source.view_claims(ProcessViewId::for_test(1)).is_none());
         let pool = SemanticResourcePool::default();
         let reserve = pool.reserver();
         let selection = conservative_selection(&pool, BTreeSet::new(), BTreeSet::new());
@@ -473,7 +473,7 @@
         let mut rebind = ScannedRebindCursor::new();
         // The terminal authority authorizes the live views only — the
         // carried view's row rides the rebind but files nothing.
-        let authority = ClaimAuthority::Views(BTreeSet::from([ProcessViewId(2), ProcessViewId(3)]));
+        let authority = ClaimAuthority::Views(BTreeSet::from([ProcessViewId::for_test(2), ProcessViewId::for_test(3)]));
         for _ in 0..4096 {
             if pins
                 .poll_scanned_rebind(&mut input, &mut rebind, &reserve, 1, &authority)
@@ -492,11 +492,11 @@
             "every row reconciles, carried included"
         );
         assert!(
-            pins.reference_rebind_claims_for_test(ProcessViewId(1))
+            pins.reference_rebind_claims_for_test(ProcessViewId::for_test(1))
                 .is_none(),
             "the carried view files no terminal claims"
         );
-        for view in [ProcessViewId(2), ProcessViewId(3)] {
+        for view in [ProcessViewId::for_test(2), ProcessViewId::for_test(3)] {
             let claims = pins
                 .reference_rebind_claims_for_test(view)
                 .unwrap_or_else(|| panic!("the live view keeps its terminal claims: {view:?}"));

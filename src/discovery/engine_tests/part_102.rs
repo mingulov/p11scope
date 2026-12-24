@@ -526,7 +526,7 @@ impl TwoViewProviderEngine {
         let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
         wait_sleep_child_settled(child.pid());
-        let view = ProcessView::open(ProcessViewId(4), child.pid()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(4), child.pid()).unwrap();
         let second = child_provider_modules(&view);
         engine.view_table.views.push(view);
         engine.view_table.ids.set_next(5);

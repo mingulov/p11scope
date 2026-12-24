@@ -235,7 +235,7 @@ fn explicit_userspace_deep_scan_witness_stays_off() {
     // production deep-scan witness refuses with its named reason,
     // spending neither budget nor query.
     use crate::discovery::overlay_witness::witness_stats_for_test;
-    let view = ProcessView::open(crate::process::ProcessViewId(1), std::process::id()).unwrap();
+    let view = ProcessView::open(crate::process::ProcessViewId::for_test(1), std::process::id()).unwrap();
     let file = std::fs::File::open("/dev/null").unwrap();
     let held = MappedFile {
         identity: k1_red_identity(),
@@ -291,7 +291,7 @@ fn auto_deep_scan_witness_attempts_a_query() {
     // spends its budget and runs a query (which fails at load in
     // an unprivileged unit test, but still counts).
     use crate::discovery::overlay_witness::witness_stats_for_test;
-    let view = ProcessView::open(crate::process::ProcessViewId(1), std::process::id()).unwrap();
+    let view = ProcessView::open(crate::process::ProcessViewId::for_test(1), std::process::id()).unwrap();
     let file = std::fs::File::open("/dev/null").unwrap();
     let held = MappedFile {
         identity: k1_red_identity(),
@@ -476,7 +476,7 @@ fn scan_overlay_provider(
     // opened-file guard validates against (on btrfs the stat
     // device differs from the mapped device).
     let view =
-        ProcessView::open(ProcessViewId(701), std::process::id()).expect("the test process opens");
+        ProcessView::open(ProcessViewId::for_test(701), std::process::id()).expect("the test process opens");
     let key_file = std::fs::File::open(&so_path).expect("the fixture provider opens");
     let mut mounts = MountTableCache::default();
     let mut key_budget = CaptureWorkBudget::default();

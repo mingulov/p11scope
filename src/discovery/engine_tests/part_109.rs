@@ -287,7 +287,7 @@ fn facts_inject_pair1_rows(
     engine.selection.selection_claims.insert(
         SelectionClaimKey {
             binding_id: 7,
-            view: ProcessViewId(999),
+            view: ProcessViewId::for_test(999),
             context: context.get(),
             hook_owner: survivor,
             provider: survivor_provider.clone(),
@@ -654,7 +654,7 @@ fn collected_graph_matches_conservative_reference() {
 /// T8 helper: the `engine_lowers_export_table_owner_and_prefix`
 /// lowered module for the test process itself.
 fn facts_lowered_self_export() -> (ProcessView, ScannedModule) {
-    let (view, maps, record) = self_export_fixture(ProcessViewId(41));
+    let (view, maps, record) = self_export_fixture(ProcessViewId::for_test(41));
     let hooks = crate::discovery::hooks::HookRegistry::builtin();
     let limits = ScanLimits {
         per_object_bytes: u64::MAX,
@@ -734,7 +734,7 @@ fn collected_finish_pressure_head_disposes_without_refresh() {
     assert!(head_pid != selected);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), head_pid).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(1), head_pid).unwrap());
     engine.view_table.ids.set_next(2);
     assert!(engine.request_refresh_consumed(selected, Some(1_200)));
     // Departed pressure: every filled request is ownerless and departed,

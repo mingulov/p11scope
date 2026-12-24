@@ -21,7 +21,7 @@ fn mid_scan_exit_race_with_live_leader_and_member_stays_loud() {
         "the leader is running"
     );
     assert!(proc_task_is_live(pid, member), "the member thread is live");
-    let view = ProcessView::open(ProcessViewId(720), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(720), pid).unwrap();
     assert!(
         !proc_tgid_maps_is_empty(pid),
         "a running leader holds its maps"
@@ -93,7 +93,7 @@ fn mid_scan_exit_proof_exhausted_budget_proves_nothing() {
 
     wait_sleep_child_settled(child.pid());
     let pid = child.pid();
-    let view = ProcessView::open(ProcessViewId(721), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(721), pid).unwrap();
     child.close();
 
     assert_eq!(
@@ -113,7 +113,7 @@ fn mid_scan_exit_proof_exhausted_budget_proves_nothing() {
     let live = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
     wait_sleep_child_settled(live.pid());
-    let live_view = ProcessView::open(ProcessViewId(722), live.pid()).unwrap();
+    let live_view = ProcessView::open(ProcessViewId::for_test(722), live.pid()).unwrap();
     assert!(
         !live_view.final_exit_in_progress_within(&mut LeaderExitReadBudget::for_test(0)),
         "an exhausted budget reads unproven on a live group"
@@ -141,7 +141,7 @@ fn mid_scan_exit_race_with_unreaped_exit_goes_silent_but_counted() {
 
     wait_sleep_child_settled(child.pid());
     let pid = child.pid();
-    let view = ProcessView::open(ProcessViewId(723), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(723), pid).unwrap();
     assert!(view.still_the_same(), "the group is live at scan start");
     let counters = scan_view_with_outcome_skips(
         &view,
@@ -301,7 +301,7 @@ fn stale_batch_shares_one_final_exit_budget() {
 
     wait_sleep_child_settled(second.pid());
     let first = engine.view_table.views[0].id();
-    let other = ProcessViewId(4);
+    let other = ProcessViewId::for_test(4);
     engine
         .view_table.views
         .push(ProcessView::open(other, second.pid()).unwrap());
@@ -345,7 +345,7 @@ fn postponement_check_shares_one_final_exit_budget() {
 
     wait_sleep_child_settled(second.pid());
     let first = engine.view_table.views[0].id();
-    let other = ProcessViewId(4);
+    let other = ProcessViewId::for_test(4);
     engine
         .view_table.views
         .push(ProcessView::open(other, second.pid()).unwrap());
@@ -510,7 +510,7 @@ fn ending_scan_that_set_a_capture_stop_excuses_nothing() {
         let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
         wait_sleep_child_settled(child.pid());
-        let view = ProcessView::open(ProcessViewId(714), child.pid()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(714), child.pid()).unwrap();
         let mut counters = DiscoveryCounters::default();
         let mut budget = CaptureWorkBudget::default();
         FORCE_ENDING_AT_SCAN_START.with(|force| force.set(true));

@@ -28,7 +28,7 @@ pub(crate) fn module(key: ObjectKey) -> ScannedModule {
         double_loaded: false,
         same_file_loads: 1,
         pre_copy_up: None,
-        view: ProcessViewId(key.device.minor as u32),
+        view: ProcessViewId::for_test(key.device.minor as u32),
         mount_namespace: MountNamespaceId {
             device: 1,
             inode: key.device.minor,
@@ -508,7 +508,7 @@ pub(crate) fn record_refusal(
 pub(crate) fn own_all_raws(pins: &mut PinnedObjects) {
     let raws: Vec<_> = pins.raw_to_id.keys().cloned().collect();
     for raw in raws {
-        let view = ProcessViewId(raw.key.device.minor as u32);
+        let view = ProcessViewId::for_test(raw.key.device.minor as u32);
         pins.raw_ownership.entry(view).or_default().file_fresh(raw);
     }
 }

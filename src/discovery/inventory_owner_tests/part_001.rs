@@ -93,7 +93,7 @@ fn unavailable_image_guard_releases_reservation_but_never_reuses_id() {
     );
     assert!(engine.view_table.views.is_empty());
     assert!(engine.inventory_state().unwrap().reservations.is_empty());
-    assert_eq!(open(&mut engine), ProcessViewId(1));
+    assert_eq!(open(&mut engine), ProcessViewId::for_test(1));
     assert!(
         engine.allocate_view_id().is_err(),
         "retained owner occupies the sole reservation"

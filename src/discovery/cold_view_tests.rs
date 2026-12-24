@@ -56,7 +56,7 @@ fn cold_group_deep_scan_keeps_sparse_provider_targets_useful() {
     for workers in [1, 2] {
         let mut group = ColdLeaderSubject::spawn(workers);
         group.leave_leader();
-        let view = ProcessView::open(ProcessViewId(81), group.pid())
+        let view = ProcessView::open(ProcessViewId::for_test(81), group.pid())
             .expect("the first deep-scan view opens after leader exit");
         let mut budget = CaptureWorkBudget::default();
         let mut timings = crate::timing::StageTimings::new();
@@ -147,7 +147,7 @@ fn cold_group_discovery_keeps_tgid_scope_and_actual_callback_target() {
             attach_backend: BackendSelection::default(),
             count_internal_calls: false,
         };
-        let view = ProcessView::open(ProcessViewId(0), group.pid()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), group.pid()).unwrap();
         let engine = Engine::discover(&args, &Scope::Pid(group.pid()), Some(view)).unwrap();
         assert!(
             engine

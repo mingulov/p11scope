@@ -777,7 +777,7 @@ int main(int argc, char **argv) {
     #[test]
     fn process_view_records_its_monotonic_admission_boundary() {
         let before = crate::attach::monotonic_ns().unwrap();
-        let view = ProcessView::open(ProcessViewId(7), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(7), std::process::id()).unwrap();
         let after = crate::attach::monotonic_ns().unwrap();
 
         assert!((before..=after).contains(&view.admitted_ns()));
@@ -785,7 +785,7 @@ int main(int argc, char **argv) {
 
     #[test]
     fn lifecycle_event_must_follow_this_exact_view_admission() {
-        let view = ProcessView::open(ProcessViewId(8), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(8), std::process::id()).unwrap();
 
         assert!(!view.matches_lifecycle_event(view.pid(), view.admitted_ns().saturating_sub(1),));
         assert!(!view.matches_lifecycle_event(view.pid().wrapping_add(1), u64::MAX));

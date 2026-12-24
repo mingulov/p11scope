@@ -33,7 +33,7 @@ impl PlainFileFixture {
 
     /// The key that the kernel shows for a mapping of the mapped file.
     fn key(&self) -> ObjectKey {
-        let view = ProcessView::open(ProcessViewId(71), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(71), std::process::id()).unwrap();
         crate::discovery::identity::retained_object_key(
             &view,
             &self.mapped,
@@ -84,7 +84,7 @@ impl PlainFileFixture {
         hints: &[PathBuf],
         budget: &mut CaptureWorkBudget,
     ) -> (usize, &'static str) {
-        let view = ProcessView::open(ProcessViewId(71), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(71), std::process::id()).unwrap();
         let hooks = HookRegistry::builtin();
         let request = ScanRequest {
             pid: view.pid(),

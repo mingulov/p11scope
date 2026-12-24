@@ -309,7 +309,7 @@
         let file = open_object(&path).unwrap();
         let mapping = mapping_file_key(&file).unwrap();
         let key = object_key(mapping);
-        let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
         let mut upper = test_fixture::module(key);
         upper.view = view.id();
         upper.mount_namespace = view.mount_namespace();

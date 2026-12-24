@@ -258,7 +258,7 @@ fn carried_fix2_reconcile_arm_deducts_held_ids() {
         for view in [MO_VIEW_R, MO_VIEW_L] {
             engine
                 .view_table.views
-                .push(ProcessView::open(ProcessViewId(view), std::process::id()).unwrap());
+                .push(ProcessView::open(ProcessViewId::for_test(view), std::process::id()).unwrap());
         }
         engine
     };
@@ -266,7 +266,7 @@ fn carried_fix2_reconcile_arm_deducts_held_ids() {
     // slot is held. Twin 2: the same state rebuilt so the row rides under
     // the reserved carrier and nothing numeric is held.
     let mut held = setup();
-    let view_r = ProcessViewId(MO_VIEW_R);
+    let view_r = ProcessViewId::for_test(MO_VIEW_R);
     held.view_table.views.retain(|view| view.id() != view_r);
     held.release_view_id(view_r);
     assert_eq!(
@@ -352,9 +352,9 @@ fn carried_fix2_restore_refreshes_held_ids() {
         for view in [MO_VIEW_R, MO_VIEW_L] {
             engine
                 .view_table.views
-                .push(ProcessView::open(ProcessViewId(view), std::process::id()).unwrap());
+                .push(ProcessView::open(ProcessViewId::for_test(view), std::process::id()).unwrap());
         }
-        let view_r = ProcessViewId(MO_VIEW_R);
+        let view_r = ProcessViewId::for_test(MO_VIEW_R);
         engine.view_table.views.retain(|view| view.id() != view_r);
         engine.release_view_id(view_r);
         assert_eq!(
@@ -378,7 +378,7 @@ fn carried_fix2_restore_refreshes_held_ids() {
         engine
             .publish.modules
             .iter()
-            .any(|module| module.scanned.view == ProcessViewId(MO_VIEW_R)),
+            .any(|module| module.scanned.view == ProcessViewId::for_test(MO_VIEW_R)),
         "the restore keeps R's naming row"
     );
     assert_eq!(
@@ -391,7 +391,7 @@ fn carried_fix2_restore_refreshes_held_ids() {
     let mut snapshot = engine.start_publication_snapshot();
     snapshot
         .modules
-        .retain(|module| module.scanned.view != ProcessViewId(MO_VIEW_R));
+        .retain(|module| module.scanned.view != ProcessViewId::for_test(MO_VIEW_R));
     assert_eq!(
         engine.held_view_id_count(),
         1,
@@ -402,7 +402,7 @@ fn carried_fix2_restore_refreshes_held_ids() {
         engine
             .publish.modules
             .iter()
-            .all(|module| module.scanned.view != ProcessViewId(MO_VIEW_R)),
+            .all(|module| module.scanned.view != ProcessViewId::for_test(MO_VIEW_R)),
         "the restore drops R's row"
     );
     assert_eq!(
@@ -424,7 +424,7 @@ fn carried_fix2_restore_refreshes_held_ids() {
         !engine.view_table.ids.named().contains(&999),
         "the restore rebuilds the named set"
     );
-    engine.release_view_id(ProcessViewId(999));
+    engine.release_view_id(ProcessViewId::for_test(999));
     assert!(
         engine.view_table.ids.retired().contains(&999),
         "the ghost still returns to the free list"
@@ -454,9 +454,9 @@ fn carried_fix2_reserved_identity_excludes_all_sentinels() {
         );
     }
     for numeric in [
-        ProcessViewId(0),
-        ProcessViewId(7),
-        ProcessViewId(u32::MAX - 3),
+        ProcessViewId::for_test(0),
+        ProcessViewId::for_test(7),
+        ProcessViewId::for_test(u32::MAX - 3),
     ] {
         assert!(
             Engine::is_process_generation_view(numeric),
@@ -465,7 +465,7 @@ fn carried_fix2_reserved_identity_excludes_all_sentinels() {
     }
     // The choke never compares a reserved owner as a generation, with or
     // without live views; the numeric control still reads stale when viewless.
-    let stray = ProcessViewId(4242);
+    let stray = ProcessViewId::for_test(4242);
     let all = BTreeSet::from([
         Engine::CARRIED_VIEW_ID,
         Engine::RUN_LEARNED_VIEW_ID,
@@ -478,7 +478,7 @@ fn carried_fix2_reserved_identity_excludes_all_sentinels() {
         "only the viewless numeric reads stale"
     );
     let me = std::process::id();
-    let id_r = ProcessViewId(4243);
+    let id_r = ProcessViewId::for_test(4243);
     let live = ProcessView::open(id_r, me).unwrap();
     let with_live = BTreeSet::from([
         Engine::CARRIED_VIEW_ID,
@@ -649,7 +649,7 @@ fn carried_fix2_owned_learn_rotates_past_unstageable_head() {
     engine.view_table.ids.set_next(100);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(0), me).expect("own view opens"));
     // First apply spends the whole stride on the failing head; the tail
     // defers with no file operation yet.
     engine.learn_owned_proofs(&mut pins, &proofs);
@@ -718,9 +718,9 @@ fn carried_fix2_release_holds_only_named_ids() {
     for view in [MO_VIEW_R, MO_VIEW_L] {
         engine
             .view_table.views
-            .push(ProcessView::open(ProcessViewId(view), std::process::id()).unwrap());
+            .push(ProcessView::open(ProcessViewId::for_test(view), std::process::id()).unwrap());
     }
-    let view_r = ProcessViewId(MO_VIEW_R);
+    let view_r = ProcessViewId::for_test(MO_VIEW_R);
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
     // R exits while its row still names it: the release holds the ID.
     engine.view_table.views.retain(|view| view.id() != view_r);
@@ -732,9 +732,9 @@ fn carried_fix2_release_holds_only_named_ids() {
     );
     // While the ID is held, allocation mints past it instead of reusing it.
     let skipped = engine.allocate_view_id().unwrap();
-    assert_eq!(skipped, ProcessViewId(100), "allocation skips the held ID");
+    assert_eq!(skipped, ProcessViewId::for_test(100), "allocation skips the held ID");
     assert!(
-        engine.view_table.ids.retired().contains(&view_r.0),
+        engine.view_table.ids.retired().contains(&view_r.get()),
         "the held ID waits on the free list"
     );
     // The rebuild re-owns the row under the carrier through a production
@@ -757,7 +757,7 @@ fn carried_fix2_release_holds_only_named_ids() {
     );
     assert_eq!(
         *engine.view_table.ids.named(),
-        BTreeSet::from([MO_VIEW_L, Engine::CARRIED_VIEW_ID.0]),
+        BTreeSet::from([MO_VIEW_L, Engine::CARRIED_VIEW_ID.get()]),
         "the commit refresh rebuilds the named set exactly"
     );
     // The freed ID recycles into a rowless view, which exits at once: the
@@ -777,7 +777,7 @@ fn carried_fix2_release_holds_only_named_ids() {
     engine.view_table.views.retain(|view| view.id() != recycled);
     engine.release_view_id(recycled);
     assert!(
-        engine.view_table.ids.retired().contains(&recycled.0),
+        engine.view_table.ids.retired().contains(&recycled.get()),
         "the released ID returns to the free list"
     );
     assert_eq!(
@@ -829,12 +829,12 @@ fn carried_fix2_release_holds_only_named_ids() {
     for view in [MO_VIEW_R, MO_VIEW_L] {
         engine2
             .view_table.views
-            .push(ProcessView::open(ProcessViewId(view), std::process::id()).unwrap());
+            .push(ProcessView::open(ProcessViewId::for_test(view), std::process::id()).unwrap());
     }
     engine2
         .view_table.views
-        .retain(|view| view.id() != ProcessViewId(MO_VIEW_R));
-    engine2.release_view_id(ProcessViewId(MO_VIEW_R));
+        .retain(|view| view.id() != ProcessViewId::for_test(MO_VIEW_R));
+    engine2.release_view_id(ProcessViewId::for_test(MO_VIEW_R));
     assert_eq!(
         engine2.held_view_id_count(),
         1,
@@ -846,8 +846,8 @@ fn carried_fix2_release_holds_only_named_ids() {
     );
     engine2
         .view_table.views
-        .retain(|view| view.id() != ProcessViewId(MO_VIEW_L));
-    engine2.release_view_id(ProcessViewId(MO_VIEW_L));
+        .retain(|view| view.id() != ProcessViewId::for_test(MO_VIEW_L));
+    engine2.release_view_id(ProcessViewId::for_test(MO_VIEW_L));
     assert_eq!(
         engine2.held_view_id_count(),
         2,
@@ -857,7 +857,7 @@ fn carried_fix2_release_holds_only_named_ids() {
     // no rows, no verdict can name anything.
     let mut bare = Engine::empty();
     bare.view_table.ids.insert_named(7);
-    bare.release_view_id(ProcessViewId(7));
+    bare.release_view_id(ProcessViewId::for_test(7));
     assert!(
         bare.view_table.ids.retired().contains(&7),
         "the rowless release still recycles its ID"

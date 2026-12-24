@@ -14,7 +14,7 @@ fn handle_table_loader_arming_defers_for_refresh_on_budget_wait() {
     engine
         .view_table
         .views
-        .push(ProcessView::open(ProcessViewId(1), pid).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(1), pid).unwrap());
     // Pid scope: the arming gate passes (the budget deferral is
     // scope-independent) and the refresh template below runs.
     engine.inputs.scope = Scope::Pid(engine.view_table.views[0].pid());
@@ -145,7 +145,7 @@ fn deferred_apply_denied_arm_traces_the_apply_denied_site() {
     let (mut sibling, mut engine, _modules) = engine_with_one_accepted_provider();
     let mut victim = SettledChild::spawn();
     let victim_pid = victim.id();
-    let victim_id = ProcessViewId(4);
+    let victim_id = ProcessViewId::for_test(4);
     engine
         .view_table
         .views

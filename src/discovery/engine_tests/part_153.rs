@@ -8,7 +8,7 @@ fn initial_exports_stride_deferral_skips_attach_without_loss() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
     let view_a = engine.view_table.views[0].id();
     let me_pid = std::process::id();
-    let view_b = ProcessViewId(4);
+    let view_b = ProcessViewId::for_test(4);
     engine
         .view_table.views
         .push(ProcessView::open(view_b, me_pid).unwrap());
@@ -62,7 +62,7 @@ fn initial_exports_stride_deferral_skips_attach_without_loss() {
 fn skipped_arm_stride_prices_fallback_pins_at_worst_case() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
     let view_a = engine.view_table.views[0].id();
-    let view_b = ProcessViewId(4);
+    let view_b = ProcessViewId::for_test(4);
     let fallback =
         crate::process::start_time_pinned_process_view_for_test(view_b, std::process::id())
             .expect("a fallback-pinned view on a live pid");
@@ -339,7 +339,7 @@ fn exit_rescan_records_count_name_and_latch_at_the_engine_seam() {
     let ledger = engine.budget.exit_rescans_mut();
     // The signer: open session + sign = 2 calls, proven exited.
     ledger.hold(ExitRescan::new(
-        ProcessViewId(1),
+        ProcessViewId::for_test(1),
         700,
         100,
         Some(5),
@@ -348,7 +348,7 @@ fn exit_rescan_records_count_name_and_latch_at_the_engine_seam() {
     ));
     // Zero-call twin, every provider file attached: silent.
     ledger.hold(ExitRescan::new(
-        ProcessViewId(2),
+        ProcessViewId::for_test(2),
         701,
         100,
         Some(6),
@@ -357,7 +357,7 @@ fn exit_rescan_records_count_name_and_latch_at_the_engine_seam() {
     ));
     // Zero-call twin with a provider file nothing attached: named.
     ledger.hold(ExitRescan::new(
-        ProcessViewId(3),
+        ProcessViewId::for_test(3),
         702,
         100,
         None,
@@ -408,7 +408,7 @@ fn exit_rescan_records_count_name_and_latch_at_the_engine_seam() {
 
     // A process not yet proven exited latches until its view retires.
     engine.budget.exit_rescans_mut().hold(ExitRescan::new(
-        ProcessViewId(4),
+        ProcessViewId::for_test(4),
         703,
         100,
         Some(7),
@@ -428,7 +428,7 @@ fn exit_rescan_records_count_name_and_latch_at_the_engine_seam() {
     engine
         .budget
         .exit_rescans_mut()
-        .settle_retired(ProcessViewId(4), 703, Some(7), true);
+        .settle_retired(ProcessViewId::for_test(4), 703, Some(7), true);
     assert_eq!(engine.capture_facts().discovery.scan_unavailable, None);
     engine.settle_exit_rescans(vec![exit_rescan_tally(703, 300, Some(0))]);
     assert_eq!(
@@ -446,7 +446,7 @@ fn exit_rescan_with_calls_is_named_even_when_fully_attached() {
     let mut engine = Engine::empty();
     engine.publish.plan = exit_rescan_plan_with_table(42);
     engine.budget.exit_rescans_mut().hold(ExitRescan::new(
-        ProcessViewId(1),
+        ProcessViewId::for_test(1),
         700,
         100,
         Some(5),
@@ -469,7 +469,7 @@ fn exit_rescan_tableless_planned_file_is_not_covered() {
     engine.publish.plan = exit_rescan_plan_with_table(42);
     engine.publish.plan.modules[0].tables.clear();
     engine.budget.exit_rescans_mut().hold(ExitRescan::new(
-        ProcessViewId(1),
+        ProcessViewId::for_test(1),
         700,
         100,
         Some(5),
@@ -493,7 +493,7 @@ fn exit_rescan_list_is_capped_and_counts_the_rest() {
     for index in 0..total {
         let pid = 900 - index;
         engine.budget.exit_rescans_mut().hold(ExitRescan::new(
-            ProcessViewId(index + 1),
+            ProcessViewId::for_test(index + 1),
             pid,
             100,
             Some(5),
@@ -526,7 +526,7 @@ fn exit_rescan_list_is_capped_and_counts_the_rest() {
 fn unreadable_mem_failure_keeps_its_record_and_latch() {
     let child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
     let pid = child.pid();
-    let view = ProcessView::open(ProcessViewId(9193), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(9193), pid).unwrap();
     let mut counters = DiscoveryCounters::default();
     let mut budget = CaptureWorkBudget::default();
     let result = scan_and_pin_with(
@@ -683,7 +683,7 @@ fn the_record_lists_the_first_read_not_the_cleared_outcome() {
         device: entry.device,
         inode: entry.inode,
     };
-    let view = ProcessView::open(ProcessViewId(9303), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(9303), pid).unwrap();
     let mut engine = Engine::empty();
     let _ = scan_and_pin_with(
         &view,
@@ -720,7 +720,7 @@ fn the_record_lists_the_first_read_not_the_cleared_outcome() {
 #[test]
 fn exit_cut_bracket_with_first_read_listing_is_silent() {
     let mut engine = Engine::empty();
-    let (pid, _) = exit_cut_live_shape(ProcessViewId(9301), &mut engine);
+    let (pid, _) = exit_cut_live_shape(ProcessViewId::for_test(9301), &mut engine);
     engine.settle_exit_rescans(vec![exit_rescan_tally(pid, u64::MAX / 2, Some(0))]);
     assert!(
         engine.exit_rescan_skips().is_empty(),
@@ -749,7 +749,7 @@ fn exit_cut_bracket_with_a_later_witnessed_load_is_emitted() {
         }
     };
     let mut engine = Engine::empty();
-    let (pid, scan_ns) = exit_cut_live_shape(ProcessViewId(9302), &mut engine);
+    let (pid, scan_ns) = exit_cut_live_shape(ProcessViewId::for_test(9302), &mut engine);
     engine
         .intake.pending_discovery_records
         .push(parked(pid, scan_ns - 1));
@@ -777,7 +777,7 @@ fn exit_cut_bracket_with_a_later_witnessed_load_is_emitted() {
 
     // RT_ADD (the mapping follows) is a witness.
     let mut added = Engine::empty();
-    let (added_pid, added_scan) = exit_cut_live_shape(ProcessViewId(9304), &mut added);
+    let (added_pid, added_scan) = exit_cut_live_shape(ProcessViewId::for_test(9304), &mut added);
     let mut adding = parked(added_pid, added_scan + 4);
     adding.record.announced_count = 1;
     added.intake.pending_discovery_records.push(adding);
@@ -796,7 +796,7 @@ fn exit_cut_bracket_with_a_later_witnessed_load_is_emitted() {
 
     // A lost loader record trusts no listing either.
     let mut lossy = Engine::empty();
-    let (pid, _) = exit_cut_live_shape(ProcessViewId(9303), &mut lossy);
+    let (pid, _) = exit_cut_live_shape(ProcessViewId::for_test(9303), &mut lossy);
     lossy.publish.counter_snapshot.ring_loss = 1;
     lossy.settle_exit_rescans(vec![exit_rescan_tally(pid, u64::MAX / 2, Some(0))]);
     assert_eq!(lossy.exit_rescan_evidence().processes, 1);
@@ -828,7 +828,7 @@ fn a_dispatched_loader_record_witnesses_a_later_load() {
         )
         .unwrap();
     let hold = |scan_ns| {
-        ExitRescan::new(ProcessViewId(77), pid, 1, Some(5), true, Some(Vec::new()))
+        ExitRescan::new(ProcessViewId::for_test(77), pid, 1, Some(5), true, Some(Vec::new()))
             .with_scan_ns(Some(scan_ns))
     };
     engine.budget.exit_rescans_mut().hold(hold(4_000));
@@ -860,7 +860,7 @@ fn a_dispatched_loader_record_witnesses_a_later_load() {
         )
         .unwrap();
     early.budget.exit_rescans_mut().hold(
-        ExitRescan::new(ProcessViewId(77), pid, 1, Some(5), true, Some(Vec::new()))
+        ExitRescan::new(ProcessViewId::for_test(77), pid, 1, Some(5), true, Some(Vec::new()))
             .with_scan_ns(Some(6_000)),
     );
     early.settle_exit_rescans(vec![exit_rescan_tally(pid, u64::MAX / 2, Some(0))]);

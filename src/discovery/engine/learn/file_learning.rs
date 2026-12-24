@@ -526,5 +526,5 @@ impl Engine {
     /// every live candidate rebinds them as scan inputs. No
     /// `ProcessView` ever carries this ID, and no engine path may
     /// open, retain, refresh or retire it.
-    pub(crate) const RUN_LEARNED_VIEW_ID: ProcessViewId = ProcessViewId(u32::MAX - 1);
+    pub(crate) const RUN_LEARNED_VIEW_ID: ProcessViewId = ProcessViewId::RUN_LEARNED;
 }

@@ -121,7 +121,7 @@ int main(int argc, char **argv) {
         peers: Vec::new(),
         _dir: dir,
     };
-    let view = ProcessView::open(ProcessViewId(0), fixture.child.id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), fixture.child.id()).unwrap();
     let mut mapped = None;
     for _ in 0..200 {
         let maps =
@@ -236,7 +236,7 @@ fn seed_route_provenance_setup() -> (LoadedSeedProvider, Engine, ScriptedSession
     assert_eq!(engine.view_table.views.len(), 1, "the route opens one view");
     let pid = engine.view_table.views[0].pid();
     session.counters.loader_hits = 2;
-    let context = engine.loader_registry.ids_for_view(ProcessViewId(0))[0];
+    let context = engine.loader_registry.ids_for_view(ProcessViewId::for_test(0))[0];
     let spec = engine
         .loader_registry
         .context(context)
@@ -427,12 +427,12 @@ fn e3_owned_pending_cleared_by_typed_live_return() {
 #[test]
 fn e4_owned_pending_live_return_in_other_view_only() {
     let (_fixture, mut engine, _session, pid) = seed_route_provenance_setup();
-    let other = ProcessView::open(ProcessViewId(32), std::process::id()).unwrap();
+    let other = ProcessView::open(ProcessViewId::for_test(32), std::process::id()).unwrap();
     let other_pid = other.pid();
     assert_ne!(other_pid, pid, "the twin view belongs to another pid");
     engine.view_table.views.push(other);
     let mut twin = engine.publish.modules[0].clone();
-    twin.scanned.view = ProcessViewId(32);
+    twin.scanned.view = ProcessViewId::for_test(32);
     twin.scanned.interfaces = vec![provenance_interface("exact_standard")];
     twin.scanned.tables[0].live_return = true;
     engine.publish.modules.push(twin);
@@ -678,11 +678,11 @@ fn e9_owned_pending_loader_scan_branch_unchanged() {
 #[test]
 fn e10_owned_pending_seed_object_only_in_foreign_view() {
     let (_fixture, mut engine, _session, pid) = seed_route_provenance_setup();
-    let other = ProcessView::open(ProcessViewId(33), std::process::id()).unwrap();
+    let other = ProcessView::open(ProcessViewId::for_test(33), std::process::id()).unwrap();
     assert_ne!(other.pid(), pid, "the twin view belongs to another pid");
     engine.view_table.views.push(other);
     for module in engine.publish.modules.iter_mut() {
-        module.scanned.view = ProcessViewId(33);
+        module.scanned.view = ProcessViewId::for_test(33);
     }
     assert_eq!(
         engine.publish.plan.provisional_objects().count(),
@@ -757,7 +757,7 @@ fn unheld_publishing_records_mark_their_views_unpaused() {
             Engine::note_record_protection,
             kind,
             name,
-            ProcessViewId(40 + index as u32),
+            ProcessViewId::for_test(40 + index as u32),
         );
     }
 }
@@ -789,7 +789,7 @@ fn terminal_drain_publishing_records_mark_their_views_unpaused() {
             Engine::note_terminal_record_unheld,
             kind,
             name,
-            ProcessViewId(50 + index as u32),
+            ProcessViewId::for_test(50 + index as u32),
         );
     }
 }

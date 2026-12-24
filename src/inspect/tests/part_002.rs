@@ -106,7 +106,7 @@ fn pid_inspect_same_path_distinct_provider_inodes_remain_separate() {
 
 #[test]
 fn pid_inspect_final_mapping_failure_with_stable_exe_withholds_identity() {
-    let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     for read_failure in [false, true] {
         let mut context = (
             ProcessViewImageReader::new(&view),
@@ -176,7 +176,7 @@ fn pid_inspect_final_mapping_failure_with_stable_exe_withholds_identity() {
 
 #[test]
 fn pid_inspect_completed_empty_scans_retain_observed_identity() {
-    let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     for outcome in [
         ScanOutcome::Scanned {
             modules: Vec::new(),
@@ -452,7 +452,7 @@ fn concise_module_without_tables_reads_unscanned() {
             double_loaded: false,
             same_file_loads: 1,
             pre_copy_up: None,
-            view: crate::process::ProcessViewId(0),
+            view: crate::process::ProcessViewId::for_test(0),
             mount_namespace: crate::process::MountNamespaceId {
                 device: 1,
                 inode: 1,

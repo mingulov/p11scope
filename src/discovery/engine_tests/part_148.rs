@@ -116,9 +116,9 @@ fn carried_fix2_churn_tick_drops_proven_unmapped_carrier() {
         for view in [MO_VIEW_R, MO_VIEW_L] {
             engine
                 .view_table.views
-                .push(ProcessView::open(ProcessViewId(view), std::process::id()).unwrap());
+                .push(ProcessView::open(ProcessViewId::for_test(view), std::process::id()).unwrap());
         }
-        let view_r = ProcessViewId(MO_VIEW_R);
+        let view_r = ProcessViewId::for_test(MO_VIEW_R);
         let object = parts.object;
         let exited = engine
             .inventory_candidate(&BTreeSet::from([view_r]), &[], &[], Vec::new(), &empty)
@@ -370,7 +370,7 @@ fn run_learned_harvest_refuses_heap_live_tables() {
     use crate::discovery::identity::test_fixture::module as fixture_module;
     let key = overlay_key(97);
     let mut module = fixture_module(key);
-    module.view = ProcessViewId(9);
+    module.view = ProcessViewId::for_test(9);
     module.path = "/usr/lib/heapprov.so".into();
     module.tables = vec![ScannedTable {
         version: (3, 0),
@@ -391,7 +391,7 @@ fn run_learned_harvest_refuses_heap_live_tables() {
     }];
     module.interfaces = vec![];
     let proof = OwnedLearnProof {
-        view: ProcessViewId(9),
+        view: ProcessViewId::for_test(9),
         path: module.path.clone(),
         object: PinnedObjectId(4242),
         loader_exe: None,
@@ -418,7 +418,7 @@ fn run_learned_harvest_keeps_file_tables_past_heap_tables() {
     use crate::discovery::identity::test_fixture::module as fixture_module;
     let key = overlay_key(97);
     let mut module = fixture_module(key);
-    module.view = ProcessViewId(9);
+    module.view = ProcessViewId::for_test(9);
     module.path = "/usr/lib/mixedprov.so".into();
     let entry = |name: &'static str| ScannedEntry {
         name,
@@ -462,7 +462,7 @@ fn run_learned_harvest_keeps_file_tables_past_heap_tables() {
     };
     module.interfaces = vec![interface(0, Some(0)), interface(1, Some(1))];
     let proof = OwnedLearnProof {
-        view: ProcessViewId(9),
+        view: ProcessViewId::for_test(9),
         path: module.path.clone(),
         object: PinnedObjectId(4242),
         loader_exe: None,
@@ -518,7 +518,7 @@ fn run_learned_harvest_persists_interfaces_only_proof() {
     use crate::discovery::identity::test_fixture::module as fixture_module;
     let key = overlay_key(97);
     let mut module = fixture_module(key);
-    module.view = ProcessViewId(9);
+    module.view = ProcessViewId::for_test(9);
     module.path = "/usr/lib/ifaceprov.so".into();
     module.tables = vec![];
     module.interfaces = vec![ScannedInterface {
@@ -530,7 +530,7 @@ fn run_learned_harvest_persists_interfaces_only_proof() {
         table: None,
     }];
     let proof = OwnedLearnProof {
-        view: ProcessViewId(9),
+        view: ProcessViewId::for_test(9),
         path: module.path.clone(),
         object: PinnedObjectId(4242),
         loader_exe: None,
@@ -564,7 +564,7 @@ fn run_learned_repeated_unaliasable_proof_does_not_duplicate_pins() {
     let badkey = overlay_key(99);
     assert_ne!(key, badkey, "the forwarded dependency names another file");
     let mut module = engine.learn.run_learned_modules[0].clone();
-    module.view = ProcessViewId(9);
+    module.view = ProcessViewId::for_test(9);
     module.tables[0].entries.push(ScannedEntry {
         name: "C_Login",
         object: badkey,
@@ -572,10 +572,10 @@ fn run_learned_repeated_unaliasable_proof_does_not_duplicate_pins() {
         file_offset: 0x2000,
     });
     let mut pins = real_scan_pin(std::path::Path::new(&path), None, 400, &"ef".repeat(32));
-    record_scan_ownership(&mut pins, ProcessViewId(9), key, &path);
+    record_scan_ownership(&mut pins, ProcessViewId::for_test(9), key, &path);
     let object = pins.pinned().next().expect("one pin").id;
     let proof = || OwnedLearnProof {
-        view: ProcessViewId(9),
+        view: ProcessViewId::for_test(9),
         path: path.clone(),
         object,
         loader_exe: None,
@@ -597,14 +597,14 @@ fn run_learned_repeated_unaliasable_proof_does_not_duplicate_pins() {
     );
     let claims_after_first = engine
         .publish.pinned
-        .view_claims(ProcessViewId(9))
+        .view_claims(ProcessViewId::for_test(9))
         .map(|claims| claims.pins.len())
         .unwrap_or(0);
     let mut pins2 = pins_before_second;
     engine.learn_owned_proofs(&mut pins2, &[proof()]);
     let claims_after_second = engine
         .publish.pinned
-        .view_claims(ProcessViewId(9))
+        .view_claims(ProcessViewId::for_test(9))
         .map(|claims| claims.pins.len())
         .unwrap_or(0);
     assert_eq!(
@@ -626,7 +626,7 @@ fn run_learned_repeated_proof_skips_its_absorb() {
     let badkey = overlay_key(99);
     assert_ne!(key, badkey, "the rejected key names another file");
     let mut pins = real_scan_pin(std::path::Path::new(&path), None, 400, &"ef".repeat(32));
-    record_scan_ownership(&mut pins, ProcessViewId(9), key, &path);
+    record_scan_ownership(&mut pins, ProcessViewId::for_test(9), key, &path);
     // Proven rejection via the production group-reject path: two proven
     // entries contradict under badkey (same digest, different kernel
     // files), so the key group-rejects with a proven mark that harvest
@@ -647,7 +647,7 @@ fn run_learned_repeated_proof_skips_its_absorb() {
     let object = pins.pinned().next().expect("one pin").id;
     let module = engine.learn.run_learned_modules[0].clone();
     let proof = || OwnedLearnProof {
-        view: ProcessViewId(9),
+        view: ProcessViewId::for_test(9),
         path: path.clone(),
         object,
         loader_exe: None,
@@ -666,7 +666,7 @@ fn run_learned_repeated_proof_skips_its_absorb() {
         file_offset: 0x2000,
     });
     let unaliasable_proof = || OwnedLearnProof {
-        view: ProcessViewId(9),
+        view: ProcessViewId::for_test(9),
         path: path.clone(),
         object,
         loader_exe: None,
@@ -716,11 +716,11 @@ fn run_learned_reproof_of_aliased_module_keeps_pinned_revision() {
     use crate::discovery::identity::test_fixture::real_scan_pin;
     let (_dir, sleeper, mut engine, key, path) = learned_tables_engine_with(None);
     let mut pins = real_scan_pin(std::path::Path::new(&path), None, 400, &"ef".repeat(32));
-    record_scan_ownership(&mut pins, ProcessViewId(9), key, &path);
+    record_scan_ownership(&mut pins, ProcessViewId::for_test(9), key, &path);
     let object = pins.pinned().next().expect("one pin").id;
     let module = engine.learn.run_learned_modules[0].clone();
     let proof = || OwnedLearnProof {
-        view: ProcessViewId(9),
+        view: ProcessViewId::for_test(9),
         path: path.clone(),
         object,
         loader_exe: None,

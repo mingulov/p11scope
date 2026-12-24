@@ -74,7 +74,7 @@ fn late_holder_relief_preserves_protected_requests_and_bound() {
     // Owner-bearing departed entry: protected by its retained owner.
     let owned = FAKE_PID_FLOOR;
     assert!(
-        engine.request_refresh_consumed_for_view(owned, Some(200), ProcessViewId(7)),
+        engine.request_refresh_consumed_for_view(owned, Some(200), ProcessViewId::for_test(7)),
         "the owner-bearing filler queues"
     );
     // View-bearing departed entry: a reaped pid whose retained view still
@@ -85,7 +85,7 @@ fn late_holder_relief_preserves_protected_requests_and_bound() {
     let reaped_pid = reaped.pid();
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), reaped_pid).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(1), reaped_pid).unwrap());
     engine.view_table.ids.set_next(2);
     reaped.close();
 
@@ -157,7 +157,7 @@ fn late_holder_relief_refuses_when_every_entry_is_protected() {
             engine.request_refresh_consumed_for_view(
                 FAKE_PID_FLOOR + offset,
                 Some(1_000 + u64::from(offset)),
-                ProcessViewId(u32::MAX)
+                ProcessViewId::for_test(u32::MAX)
             ),
             "the owner-bearing filler queues"
         );

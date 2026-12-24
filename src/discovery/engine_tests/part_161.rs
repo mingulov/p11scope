@@ -16,7 +16,7 @@ fn an_unconfirmed_stale_report_is_a_gap_only_while_it_is_open() {
         );
     };
     let child = SettledChild::spawn();
-    let view = ProcessViewId(0);
+    let view = ProcessViewId::for_test(0);
     let mut engine = Engine::empty();
     engine
         .view_table
@@ -40,7 +40,7 @@ fn an_unconfirmed_stale_report_is_a_gap_only_while_it_is_open() {
     assert!(has_row(&reused));
 
     // A view nobody retains can never answer.
-    report(&mut engine, ProcessViewId(77));
+    report(&mut engine, ProcessViewId::for_test(77));
     engine.withdraw_completed_quantum_deferrals();
     assert!(has_row(&engine));
 
@@ -62,7 +62,7 @@ fn an_unconfirmed_stale_report_is_a_gap_only_while_it_is_open() {
 #[test]
 fn a_stale_report_of_an_unpublished_new_process_leaves_no_row() {
     let child = SettledChild::spawn();
-    let view = ProcessViewId(5);
+    let view = ProcessViewId::for_test(5);
     let new_views = [(
         ProcessView::open(view, child.id()).unwrap(),
         Vec::new(),
@@ -86,7 +86,7 @@ fn a_stale_report_of_an_unpublished_new_process_leaves_no_row() {
 /// listed yet stay owed after it. A pass over the whole view lists them.
 #[test]
 fn only_a_whole_view_pass_settles_unlisted_hooks() {
-    let view = ProcessViewId(3);
+    let view = ProcessViewId::for_test(3);
     let kind = ExportKind::ModuleExport;
     let mut debts = AttachDebtState::empty();
     debts.owe_unlisted(view, kind);

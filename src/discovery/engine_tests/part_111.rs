@@ -180,7 +180,7 @@ int main(int argc, char **argv) {
         feasible.contains(&(pool % page)),
         "the experiment child missed the tuned window"
     );
-    let view = ProcessView::open(ProcessViewId(4302), child.0.id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(4302), child.0.id()).unwrap();
     let hooks = HookRegistry::builtin();
     let mut budget = CaptureWorkBudget::default();
     let outcome = crate::discovery::scan::scan_process_view(
@@ -266,7 +266,7 @@ int main(int argc, char **argv) {
     let mut line = String::new();
     lines.read_line(&mut line).unwrap();
     let pool = u64::from_str_radix(line.trim().trim_start_matches("0x"), 16).unwrap() as usize;
-    let view = ProcessView::open(ProcessViewId(4303), child.0.id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(4303), child.0.id()).unwrap();
     let mut budget = CaptureWorkBudget::default();
     let outcome = crate::discovery::scan::scan_process_view(
         &ScanRequest {
@@ -364,7 +364,7 @@ fn acquired_invalid_word_changes_still_fail_carried_content_coherence() {
     unsafe { *(address as *mut u64).add(6) = 1 };
     let record = compatibility_publication_record(address, 0x2802, 68);
     unsafe { *(address as *mut u64).add(6) = 2 };
-    let view = ProcessView::open(ProcessViewId(4302), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(4302), std::process::id()).unwrap();
     let maps = scopekit_procfs::maps_read::read_maps_file("/proc/self/maps").unwrap();
     let outcome = lower_heap_publication_record(
         &view,
@@ -406,7 +406,7 @@ fn empty_anonymous_publication_with_ambiguous_owner_is_handled_as_an_observation
     let address = mapping.0 as u64;
     unsafe { *(address as *mut u64) = 0x2802 };
     let record = compatibility_publication_record(address, 0x2802, 68);
-    let view = ProcessView::open(ProcessViewId(4303), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(4303), std::process::id()).unwrap();
     let id = view.id();
     let mut first = midfinal_res3_provider_module(id, &[]);
     first.scanned.tables.clear();
@@ -471,7 +471,7 @@ fn acquired_unreadable_header_keeps_the_complete_observed_body() {
     }
     let fixture = LegacyPrefixBoundaryFixture::new();
     let address = unsafe { fixture.base.cast::<u8>().add(fixture.page - 8) } as u64;
-    let target = self_export_fixture(ProcessViewId(4305)).2.pointers[0];
+    let target = self_export_fixture(ProcessViewId::for_test(4305)).2.pointers[0];
     let words = unsafe { std::slice::from_raw_parts_mut(address as *mut u64, 69) };
     words[0] = 0xe707;
     words[1..].fill(0);
@@ -498,7 +498,7 @@ fn acquired_unreadable_header_keeps_the_complete_observed_body() {
 
 #[test]
 fn failed_acquisition_keeps_targets_and_discloses_uncertain_metadata() {
-    let (view, _maps, mut record) = self_export_fixture(ProcessViewId(0));
+    let (view, _maps, mut record) = self_export_fixture(ProcessViewId::for_test(0));
     record.version_major = 0;
     record.version_minor = 0;
     record.status_flags = p11scope_ebpf_common::DISCOVERY_STATUS_READ_FAILURE;
@@ -552,7 +552,7 @@ fn address_only_header_availability_distinguishes_observed_zero_from_placeholder
     for unavailable in [false, true] {
         let fixture = LegacyPrefixBoundaryFixture::new();
         let address = unsafe { fixture.base.cast::<u8>().add(fixture.page - 8) } as u64;
-        let target = self_export_fixture(ProcessViewId(4306)).2.pointers[0];
+        let target = self_export_fixture(ProcessViewId::for_test(4306)).2.pointers[0];
         let words = unsafe { std::slice::from_raw_parts_mut(address as *mut u64, 69) };
         words.fill(0);
         words[68] = target;
@@ -570,7 +570,7 @@ fn address_only_header_availability_distinguishes_observed_zero_from_placeholder
         record.name_class = DISCOVERY_NAME_OTHER;
         record.announced_count = 1;
         assert!(valid_discovery_record(&record));
-        let view = ProcessView::open(ProcessViewId(4306), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(4306), std::process::id()).unwrap();
         let maps = scopekit_procfs::maps_read::read_maps_file("/proc/self/maps").unwrap();
         let mut engine = Engine::empty();
         let HeapLowerOutcome::Admitted(module, header_available) = lower_heap_publication_record(
@@ -610,7 +610,7 @@ fn address_only_header_availability_distinguishes_observed_zero_from_placeholder
 
 #[test]
 fn version_only_change_keeps_matching_words_but_pointer_changes_refuse() {
-    let (view, maps, mut record) = self_export_fixture(ProcessViewId(0));
+    let (view, maps, mut record) = self_export_fixture(ProcessViewId::for_test(0));
     record.version_major = 3;
     record.version_minor = 2;
     let mut changed_pointer = record;
@@ -872,7 +872,7 @@ fn acquired_ia32_sparse_table_uses_the_real_process_abi() {
     record.usable_n = 68;
     record.pointers[67] = values[1];
     assert!(valid_discovery_record(&record));
-    let view = ProcessView::open(ProcessViewId(4304), child.0.id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(4304), child.0.id()).unwrap();
     let maps = parse_maps(&std::fs::read(format!("/proc/{}/maps", child.0.id())).unwrap()).unwrap();
     let result = lower_heap_publication_record(
         &view,

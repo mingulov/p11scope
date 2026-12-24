@@ -3,8 +3,8 @@
 //! The process-view number and the one allocator of its values.
 //!
 //! The engine's view table holds one [`ViewIdAllocator`] and mints every
-//! number through it. The number's field stays public: it is constructed all
-//! over the application and its tests.
+//! number through it. The other ways to make one are the named ones on
+//! [`ProcessViewId`], for views that are in no table.
 
 use std::collections::BTreeSet;
 
@@ -13,7 +13,36 @@ use anyhow::{Result, anyhow, bail};
 /// Capture-local process-generation identity. It is deliberately unrelated to the
 /// numeric PID and is never serialized.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ProcessViewId(pub u32);
+pub struct ProcessViewId(u32);
+
+impl ProcessViewId {
+    /// A view opened on its own, outside any capture's table.
+    pub const ALONE: Self = Self(0);
+
+    /// Numbers no allocation reaches, for rows that no open view stands
+    /// behind.
+    pub const TOP: Self = Self(u32::MAX);
+    pub const RUN_LEARNED: Self = Self(u32::MAX - 1);
+    pub const CARRIED: Self = Self(u32::MAX - 2);
+
+    /// The view of the `index`th process of one inspection, which holds no
+    /// table. It can make any number, so clippy refuses it in the app
+    /// outside the inspections that hold no table (clippy.toml).
+    pub const fn at_index(index: u32) -> Self {
+        Self(index)
+    }
+
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+
+    /// Any number, for tests. No shipped build has it, and clippy refuses it
+    /// where `--all-targets` turns the feature on for the app (clippy.toml).
+    #[cfg(any(test, feature = "test-hook"))]
+    pub const fn for_test(number: u32) -> Self {
+        Self(number)
+    }
+}
 
 /// Process-view ID allocator: the four `Engine` fields as one state machine.
 ///

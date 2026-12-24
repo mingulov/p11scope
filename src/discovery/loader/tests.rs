@@ -20,7 +20,7 @@ fn mapping() -> MapEntry {
 
 fn spec(state_vaddr: Option<u64>) -> LoaderContextSpec {
     LoaderContextSpec {
-        view: ProcessViewId(7),
+        view: ProcessViewId::for_test(7),
         loader: PinnedObjectId(9),
         mapping: Some(mapping()),
         hook: SymbolFact {
@@ -84,7 +84,7 @@ fn loader_registry_reuses_freed_slots_and_retires_contexts() {
     registry
         .validate_hit(
             first.case_id(),
-            ProcessViewId(7),
+            ProcessViewId::for_test(7),
             PinnedObjectId(9),
             &mapping(),
             0x4000_0100,
@@ -94,7 +94,7 @@ fn loader_registry_reuses_freed_slots_and_retires_contexts() {
     registry
         .validate_hit(
             first.case_id(),
-            ProcessViewId(7),
+            ProcessViewId::for_test(7),
             PinnedObjectId(9),
             &mapping(),
             0x4000_0100,
@@ -113,7 +113,7 @@ fn loader_registry_reuses_freed_slots_and_retires_contexts() {
         registry
             .validate_hit(
                 first.case_id(),
-                ProcessViewId(7),
+                ProcessViewId::for_test(7),
                 PinnedObjectId(9),
                 &mapping(),
                 0x4000_0100,
@@ -211,7 +211,7 @@ fn loader_reused_slot_rejects_stale_records_at_the_hit_boundary() {
     registry
         .validate_hit(
             first.case_id(),
-            ProcessViewId(7),
+            ProcessViewId::for_test(7),
             PinnedObjectId(9),
             &mapping(),
             0x4000_0100,
@@ -231,7 +231,7 @@ fn loader_reused_slot_rejects_stale_records_at_the_hit_boundary() {
         registry
             .validate_hit(
                 reused.case_id(),
-                ProcessViewId(7),
+                ProcessViewId::for_test(7),
                 PinnedObjectId(9),
                 &mapping(),
                 0x4000_0100,
@@ -245,7 +245,7 @@ fn loader_reused_slot_rejects_stale_records_at_the_hit_boundary() {
     registry
         .validate_hit(
             reused.case_id(),
-            ProcessViewId(7),
+            ProcessViewId::for_test(7),
             PinnedObjectId(9),
             &mapping(),
             0x4000_0100,
@@ -276,7 +276,7 @@ fn loader_removed_slot_reuse_rejects_stale_records_at_the_hit_boundary() {
     registry
         .validate_hit(
             first.case_id(),
-            ProcessViewId(7),
+            ProcessViewId::for_test(7),
             PinnedObjectId(9),
             &mapping(),
             0x4000_0100,
@@ -305,7 +305,7 @@ fn loader_removed_slot_reuse_rejects_stale_records_at_the_hit_boundary() {
         registry
             .validate_hit(
                 reused.case_id(),
-                ProcessViewId(7),
+                ProcessViewId::for_test(7),
                 PinnedObjectId(9),
                 &mapping(),
                 0x4000_0100,
@@ -319,7 +319,7 @@ fn loader_removed_slot_reuse_rejects_stale_records_at_the_hit_boundary() {
     registry
         .validate_hit(
             reused.case_id(),
-            ProcessViewId(7),
+            ProcessViewId::for_test(7),
             PinnedObjectId(9),
             &mapping(),
             0x4000_0100,
@@ -502,7 +502,7 @@ fn loader_reuse_stamp_uses_the_host_timebase_under_a_timens_offset() {
         registry
             .validate_hit(
                 reused.case_id(),
-                ProcessViewId(7),
+                ProcessViewId::for_test(7),
                 PinnedObjectId(9),
                 &mapping(),
                 0x4000_0100,
@@ -514,7 +514,7 @@ fn loader_reuse_stamp_uses_the_host_timebase_under_a_timens_offset() {
     registry
         .validate_hit(
             reused.case_id(),
-            ProcessViewId(7),
+            ProcessViewId::for_test(7),
             PinnedObjectId(9),
             &mapping(),
             0x4000_0100,
@@ -579,15 +579,30 @@ fn loader_hit_requires_generation_mapping_identity_and_hook_ip() {
     let mut wrong_mapping = mapping();
     wrong_mapping.inode += 1;
     for (view, loader, map, hook_ip) in [
-        (ProcessViewId(8), PinnedObjectId(9), mapping(), 0x4000_0100),
-        (ProcessViewId(7), PinnedObjectId(10), mapping(), 0x4000_0100),
         (
-            ProcessViewId(7),
+            ProcessViewId::for_test(8),
+            PinnedObjectId(9),
+            mapping(),
+            0x4000_0100,
+        ),
+        (
+            ProcessViewId::for_test(7),
+            PinnedObjectId(10),
+            mapping(),
+            0x4000_0100,
+        ),
+        (
+            ProcessViewId::for_test(7),
             PinnedObjectId(9),
             wrong_mapping,
             0x4000_0100,
         ),
-        (ProcessViewId(7), PinnedObjectId(9), mapping(), 0x4000_0101),
+        (
+            ProcessViewId::for_test(7),
+            PinnedObjectId(9),
+            mapping(),
+            0x4000_0101,
+        ),
     ] {
         assert!(
             registry
@@ -608,7 +623,7 @@ fn loader_hit_requires_generation_mapping_identity_and_hook_ip() {
     registry
         .validate_hit(
             id.case_id(),
-            ProcessViewId(7),
+            ProcessViewId::for_test(7),
             PinnedObjectId(9),
             &mapping(),
             0x4000_0100,
@@ -618,7 +633,7 @@ fn loader_hit_requires_generation_mapping_identity_and_hook_ip() {
     registry
         .validate_hit(
             id.case_id(),
-            ProcessViewId(7),
+            ProcessViewId::for_test(7),
             PinnedObjectId(9),
             &mapping(),
             0x4000_0100,
@@ -642,7 +657,7 @@ fn preexec_context_validates_the_actual_future_mapping_without_a_load_base() {
     registry
         .validate_hit(
             id.case_id(),
-            ProcessViewId(7),
+            ProcessViewId::for_test(7),
             PinnedObjectId(9),
             &mapping(),
             0x4000_0100,
@@ -653,7 +668,7 @@ fn preexec_context_validates_the_actual_future_mapping_without_a_load_base() {
         registry
             .validate_hit(
                 id.case_id(),
-                ProcessViewId(7),
+                ProcessViewId::for_test(7),
                 PinnedObjectId(9),
                 &mapping(),
                 0x4000_0101,
@@ -907,9 +922,9 @@ fn loader_attempt_ledger_refuses_257th_owned_prepare_with_capacity_reason() {
 #[test]
 fn loader_attempt_ledger_derives_initial_rearm_readmit_per_pid() {
     let mut registry = LoaderRegistry::default();
-    let view_a = ProcessViewId(7);
-    let view_b = ProcessViewId(8);
-    let view_c = ProcessViewId(9);
+    let view_a = ProcessViewId::for_test(7);
+    let view_b = ProcessViewId::for_test(8);
+    let view_c = ProcessViewId::for_test(9);
     let cases = [
         (100u32, view_a, true),
         (100, view_a, true),

@@ -317,14 +317,14 @@ fn cgroup_native_owner_suspends_absent_member_and_keeps_other_owner() {
     );
     assert_eq!(
         scene.engine_module_views_for(&provider),
-        BTreeSet::from([second_owner.0]),
+        BTreeSet::from([second_owner.get()]),
         "only the resident owner's facts remain"
     );
     assert!(
         scene
             .engine_module_facts()
             .iter()
-            .all(|(view, _)| *view != first_owner.0),
+            .all(|(view, _)| *view != first_owner.get()),
         "the suspended owner retains no facts"
     );
     assert_eq!(staged_counts(&scene), (1, 0, 0), "capacity returns");

@@ -162,7 +162,7 @@
             let reserve = pool.reserver();
             let selection = conservative_selection(
                 &pool,
-                BTreeSet::from([ProcessViewId(2), ProcessViewId(3)]),
+                BTreeSet::from([ProcessViewId::for_test(2), ProcessViewId::for_test(3)]),
                 BTreeSet::new(),
             );
             let id_for = |provider: &str| {
@@ -227,7 +227,7 @@
             let reserve = pool.reserver();
             let selection = conservative_selection(
                 &pool,
-                BTreeSet::from([ProcessViewId(2), ProcessViewId(3)]),
+                BTreeSet::from([ProcessViewId::for_test(2), ProcessViewId::for_test(3)]),
                 BTreeSet::new(),
             );
             let id_r1 = source
@@ -321,13 +321,13 @@
             let pool = SemanticResourcePool::default();
             let reserve = pool.reserver();
             let selection =
-                conservative_selection(&pool, BTreeSet::from([ProcessViewId(3)]), BTreeSet::new());
+                conservative_selection(&pool, BTreeSet::from([ProcessViewId::for_test(3)]), BTreeSet::new());
             let mut pins = PinnedConservativeCursor::new();
             finish_conservative_copy(&source, &mut pins, &selection, &reserve);
             assert!(!pins.pinned().unwrap().by_id.contains_key(&id_r));
             let rows: Vec<ScannedModule> = modules
                 .iter()
-                .filter(|module| module.view != ProcessViewId(3))
+                .filter(|module| module.view != ProcessViewId::for_test(3))
                 .cloned()
                 .collect();
             assert_eq!(rows.len(), 3);
@@ -416,12 +416,12 @@
             let pool = SemanticResourcePool::default();
             let reserve = pool.reserver();
             let selection =
-                conservative_selection(&pool, BTreeSet::from([ProcessViewId(3)]), BTreeSet::new());
+                conservative_selection(&pool, BTreeSet::from([ProcessViewId::for_test(3)]), BTreeSet::new());
             let mut pins = PinnedConservativeCursor::new();
             finish_conservative_copy(&source, &mut pins, &selection, &reserve);
             let rows: Vec<ScannedModule> = modules
                 .iter()
-                .filter(|module| module.view != ProcessViewId(3))
+                .filter(|module| module.view != ProcessViewId::for_test(3))
                 .cloned()
                 .collect();
             let (mut input, _) = retained_rebind_inputs(&pool, &rows, false);
@@ -506,7 +506,7 @@
         for (index, key) in keys.iter().enumerate() {
             test_fixture::record_scan_ownership(
                 &mut pins,
-                ProcessViewId(index as u32),
+                ProcessViewId::for_test(index as u32),
                 *key,
                 &shared_path_text,
             );
@@ -514,7 +514,7 @@
         assert_eq!(pins.ownership.len(), 2);
         assert_eq!(pins.raw_ownership.len(), 2);
         for (index, key) in keys.iter().enumerate() {
-            let view = ProcessViewId(index as u32);
+            let view = ProcessViewId::for_test(index as u32);
             let claims = pins.ownership.get(&view).unwrap();
             assert_eq!(claims.pins.len(), 1);
             let raws = pins.raw_ownership.get(&view).unwrap();

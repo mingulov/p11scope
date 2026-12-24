@@ -28,7 +28,7 @@ fn run_learned_reserved_aliases_stop_at_thirty_two() {
         );
     }
     let mut module = fixture_module(keys[0]);
-    module.view = ProcessViewId(9);
+    module.view = ProcessViewId::for_test(9);
     module.path = paths[0].clone();
     module.tables = vec![ScannedTable {
         version: (2, 40),
@@ -58,7 +58,7 @@ fn run_learned_reserved_aliases_stop_at_thirty_two() {
         .id_for_scanned(&module, keys[0], &paths[0])
         .expect("the own file resolves in the incoming pins");
     let proof = || OwnedLearnProof {
-        view: ProcessViewId(9),
+        view: ProcessViewId::for_test(9),
         path: paths[0].clone(),
         object,
         loader_exe: None,
@@ -76,7 +76,7 @@ fn run_learned_reserved_aliases_stop_at_thirty_two() {
     engine.view_table.ids.set_next(8);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(0), me).expect("own view opens"));
     engine.learn_owned_proofs(&mut incoming.clone(), &[proof()]);
     assert_eq!(
         engine.learn.run_learned_modules.len(),
@@ -142,12 +142,12 @@ fn run_learned_reserved_aliases_stop_at_thirty_two() {
         engine.publish.counters.object_skips,
     );
     for (key, path) in keys.iter().zip(&paths) {
-        record_scan_ownership(&mut engine.publish.pinned, ProcessViewId(9), *key, path);
+        record_scan_ownership(&mut engine.publish.pinned, ProcessViewId::for_test(9), *key, path);
     }
     assert!(
         engine
             .publish.pinned
-            .retire_view_only_if_proven_gone(ProcessViewId(9), RetirementProof::OperatorRemoval)
+            .retire_view_only_if_proven_gone(ProcessViewId::for_test(9), RetirementProof::OperatorRemoval)
             .is_some(),
         "the proving view owned pins to retire"
     );
@@ -202,7 +202,7 @@ fn run_learned_harvest_charges_the_work_budget() {
     const WORK_CEILING: u64 = 16 * 1024 * 1024;
     let key = overlay_key(97);
     let mut module = fixture_module(key);
-    module.view = ProcessViewId(9);
+    module.view = ProcessViewId::for_test(9);
     module.path = "/usr/lib/chargedprov.so".into();
     module.tables = vec![ScannedTable {
         version: (3, 0),
@@ -223,7 +223,7 @@ fn run_learned_harvest_charges_the_work_budget() {
     }];
     module.interfaces = vec![];
     let proof = OwnedLearnProof {
-        view: ProcessViewId(9),
+        view: ProcessViewId::for_test(9),
         path: module.path.clone(),
         object: PinnedObjectId(4242),
         loader_exe: None,
@@ -270,7 +270,7 @@ fn run_learned_harvest_charges_exactly_its_decoded_size() {
     const UNITS: u64 = 1 + 4 + 2 + 2;
     let key = overlay_key(97);
     let mut module = fixture_module(key);
-    module.view = ProcessViewId(9);
+    module.view = ProcessViewId::for_test(9);
     module.path = "/usr/lib/sizedprov.so".into();
     let table = |names: &[&'static str]| ScannedTable {
         version: (3, 0),
@@ -316,7 +316,7 @@ fn run_learned_harvest_charges_exactly_its_decoded_size() {
         },
     ];
     let proof = OwnedLearnProof {
-        view: ProcessViewId(9),
+        view: ProcessViewId::for_test(9),
         path: module.path.clone(),
         object: PinnedObjectId(4242),
         loader_exe: None,
@@ -358,7 +358,7 @@ fn run_learned_refused_harvests_burn_no_work_budget() {
         let mut committed = real_scan_pin(&committed_path, None, 400, &"ef".repeat(32));
         let pin = committed.pinned().next().expect("one pin");
         let (key, path) = (pin.key, pin.path.to_string());
-        record_scan_ownership(&mut committed, ProcessViewId(9), key, &path);
+        record_scan_ownership(&mut committed, ProcessViewId::for_test(9), key, &path);
         let mut engine = Engine::empty();
         let skipped = engine.publish.pinned.absorb(committed);
         assert!(skipped.is_empty(), "the committed pin absorbs: {skipped:?}");
@@ -368,7 +368,7 @@ fn run_learned_refused_harvests_burn_no_work_budget() {
         let mut incoming = real_scan_pin(&incoming_path, None, 400, &"cd".repeat(32));
         let object = incoming.pinned().next().expect("one pin").id;
         let mut module = fixture_module(key);
-        module.view = ProcessViewId(9);
+        module.view = ProcessViewId::for_test(9);
         module.path = path.clone();
         module.tables = vec![ScannedTable {
             version: (2, 40),
@@ -389,7 +389,7 @@ fn run_learned_refused_harvests_burn_no_work_budget() {
         }];
         module.interfaces = vec![];
         let proof = OwnedLearnProof {
-            view: ProcessViewId(9),
+            view: ProcessViewId::for_test(9),
             path: path.clone(),
             object,
             loader_exe: None,
@@ -417,7 +417,7 @@ fn run_learned_refused_harvests_burn_no_work_budget() {
     {
         let key = overlay_key(97);
         let mut module = fixture_module(key);
-        module.view = ProcessViewId(9);
+        module.view = ProcessViewId::for_test(9);
         module.path = "/usr/lib/heaponly.so".into();
         module.tables = vec![ScannedTable {
             version: (2, 40),
@@ -438,7 +438,7 @@ fn run_learned_refused_harvests_burn_no_work_budget() {
         }];
         module.interfaces = vec![];
         let proof = OwnedLearnProof {
-            view: ProcessViewId(9),
+            view: ProcessViewId::for_test(9),
             path: module.path.clone(),
             object: PinnedObjectId(4242),
             loader_exe: None,
@@ -468,7 +468,7 @@ fn run_learned_refused_harvests_burn_no_work_budget() {
     {
         let key = overlay_key(97);
         let mut module = fixture_module(key);
-        module.view = ProcessViewId(9);
+        module.view = ProcessViewId::for_test(9);
         module.path = "/usr/lib/overcap.so".into();
         module.tables = vec![ScannedTable {
             version: (2, 40),
@@ -489,7 +489,7 @@ fn run_learned_refused_harvests_burn_no_work_budget() {
         }];
         module.interfaces = vec![];
         let proof = OwnedLearnProof {
-            view: ProcessViewId(9),
+            view: ProcessViewId::for_test(9),
             path: module.path.clone(),
             object: PinnedObjectId(4242),
             loader_exe: None,
@@ -523,12 +523,12 @@ fn run_learned_refused_harvests_burn_no_work_budget() {
     {
         let key = overlay_key(97);
         let mut module = fixture_module(key);
-        module.view = ProcessViewId(9);
+        module.view = ProcessViewId::for_test(9);
         module.path = "/usr/lib/emptyproof.so".into();
         module.tables = vec![];
         module.interfaces = vec![];
         let proof = OwnedLearnProof {
-            view: ProcessViewId(9),
+            view: ProcessViewId::for_test(9),
             path: module.path.clone(),
             object: PinnedObjectId(4242),
             loader_exe: None,
@@ -620,7 +620,7 @@ fn learned_staging_stops_requesting_refreshes_once_the_queue_is_full() {
     engine.view_table.ids.set_next(8);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(0), me).expect("own view opens"));
     // The queue is full of owned requests, so no fair-queue victim can
     // relieve it: every further request refuses.
     for offset in 0..MAX_PENDING_REFRESH as u32 {
@@ -628,7 +628,7 @@ fn learned_staging_stops_requesting_refreshes_once_the_queue_is_full() {
             engine.request_refresh_consumed_for_view(
                 FAKE_PID_FLOOR + offset,
                 None,
-                ProcessViewId(0),
+                ProcessViewId::for_test(0),
             ),
             "the queue fills without refusal"
         );
@@ -638,7 +638,7 @@ fn learned_staging_stops_requesting_refreshes_once_the_queue_is_full() {
     for id in 0..10u32 {
         let sleeper = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
         engine.view_table.views.push(
-            ProcessView::open(ProcessViewId(100 + id), sleeper.pid()).expect("retained view opens"),
+            ProcessView::open(ProcessViewId::for_test(100 + id), sleeper.pid()).expect("retained view opens"),
         );
         sleepers.push(sleeper);
     }
@@ -686,7 +686,7 @@ fn refresh_refusals_past_a_full_queue_burn_no_work_budget() {
             engine.request_refresh_consumed_for_view(
                 FAKE_PID_FLOOR + offset,
                 None,
-                ProcessViewId(0),
+                ProcessViewId::for_test(0),
             ),
             "the queue fills without refusal"
         );
@@ -698,7 +698,7 @@ fn refresh_refusals_past_a_full_queue_burn_no_work_budget() {
             !engine.request_refresh_consumed_for_view(
                 FAKE_PID_FLOOR + 1_000_000 + index,
                 None,
-                ProcessViewId(0),
+                ProcessViewId::for_test(0),
             ),
             "refusal {index} past a full queue refuses"
         );
@@ -723,7 +723,7 @@ fn refresh_refusals_past_a_full_queue_burn_no_work_budget() {
 #[test]
 fn s1_two_retired_views_with_unreadable_names_stay_distinct() {
     let mut older = overlay_module(overlay_key(89));
-    older.view = ProcessViewId(1);
+    older.view = ProcessViewId::for_test(1);
     older.interfaces.push(ScannedInterface {
         index: 0,
         name_class: "unreadable",
@@ -733,7 +733,7 @@ fn s1_two_retired_views_with_unreadable_names_stay_distinct() {
         table: Some(0),
     });
     let mut newer = overlay_module(overlay_key(90));
-    newer.view = ProcessViewId(2);
+    newer.view = ProcessViewId::for_test(2);
     newer.interfaces.push(ScannedInterface {
         index: 0,
         name_class: "unreadable",
@@ -746,12 +746,12 @@ fn s1_two_retired_views_with_unreadable_names_stay_distinct() {
         (overlay_key(89), OVERLAY_SHA, 1),
         (overlay_key(90), OVERLAY_SHA, 1),
     ]);
-    record_scan_ownership(&mut pins, ProcessViewId(1), overlay_key(89), OVERLAY_PATH);
-    record_scan_ownership(&mut pins, ProcessViewId(2), overlay_key(90), OVERLAY_PATH);
+    record_scan_ownership(&mut pins, ProcessViewId::for_test(1), overlay_key(89), OVERLAY_PATH);
+    record_scan_ownership(&mut pins, ProcessViewId::for_test(2), overlay_key(90), OVERLAY_PATH);
     // Retire both views: the carrier re-views and merges by file key,
     // so the two files must ride as two rows.
     let mut raws = vec![older, newer];
-    let removed: BTreeSet<ProcessViewId> = BTreeSet::from([ProcessViewId(1), ProcessViewId(2)]);
+    let removed: BTreeSet<ProcessViewId> = BTreeSet::from([ProcessViewId::for_test(1), ProcessViewId::for_test(2)]);
     let live: BTreeSet<ProcessViewId> = BTreeSet::new();
     normalize_carried_modules(&mut raws, &pins, &removed, &live, false);
     assert_eq!(raws.len(), 2, "both files ride the carrier");

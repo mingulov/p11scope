@@ -355,7 +355,7 @@ fn one_live_frame_applies_many_quanta_in_ring_order() {
 #[test]
 fn capture_start_stages_the_discovery_ring_between_armed_views() {
     let views: Vec<_> = (0..3)
-        .map(|id| ProcessView::open(ProcessViewId(id), std::process::id()).unwrap())
+        .map(|id| ProcessView::open(ProcessViewId::for_test(id), std::process::id()).unwrap())
         .collect();
     let mut engine = lifecycle_discovered(views);
     engine.inputs.scope = Scope::System;

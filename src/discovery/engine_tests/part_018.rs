@@ -79,10 +79,10 @@ impl Drop for SettledChild {
 #[test]
 fn sibling_silent_abort_defers_loader_arm_without_recording() {
     let (mut sibling, mut engine, _modules) = engine_with_one_accepted_provider();
-    let sibling_id = ProcessViewId(3);
+    let sibling_id = ProcessViewId::for_test(3);
     let mut victim = SettledChild::spawn();
     let victim_pid = victim.id();
-    let victim_id = ProcessViewId(4);
+    let victim_id = ProcessViewId::for_test(4);
     engine
         .view_table.views
         .push(ProcessView::open(victim_id, victim_pid).unwrap());
@@ -176,7 +176,7 @@ fn sibling_silent_abort_defers_loader_arm_without_recording() {
 fn bound_loader_arm_replaces_a_stale_unbound_entry() {
     use scopekit_elf::SymbolFact;
 
-    let view = ProcessViewId(6);
+    let view = ProcessViewId::for_test(6);
     let mut engine = Engine::empty();
     engine.record_loader_arm(view, false);
     assert_eq!(
@@ -229,13 +229,13 @@ fn bound_loader_arm_replaces_a_stale_unbound_entry() {
 #[test]
 fn sibling_loud_abort_still_records_the_loader_gap() {
     let (mut sibling, mut engine, _modules) = engine_with_one_accepted_provider();
-    let sibling_id = ProcessViewId(3);
+    let sibling_id = ProcessViewId::for_test(3);
     let sibling_pid = sibling.pid();
     engine.view_table.views[0] =
         crate::process::reused_process_view_for_test(sibling_id, sibling_pid).unwrap();
     let mut victim = SettledChild::spawn();
     let victim_pid = victim.id();
-    let victim_id = ProcessViewId(4);
+    let victim_id = ProcessViewId::for_test(4);
     engine
         .view_table.views
         .push(ProcessView::open(victim_id, victim_pid).unwrap());
@@ -411,7 +411,7 @@ fn replacement_detach_failure_still_records_loader_gap() {
     engine.publish.plan.validate_slot_index().unwrap();
     let mut victim = SettledChild::spawn();
     let victim_pid = victim.id();
-    let victim_id = ProcessViewId(4);
+    let victim_id = ProcessViewId::for_test(4);
     engine
         .view_table.views
         .push(ProcessView::open(victim_id, victim_pid).unwrap());
@@ -486,7 +486,7 @@ fn failed_replacement_with_detach_failure_still_records_loader_gap() {
     engine.publish.plan.validate_slot_index().unwrap();
     let mut victim = SettledChild::spawn();
     let victim_pid = victim.id();
-    let victim_id = ProcessViewId(4);
+    let victim_id = ProcessViewId::for_test(4);
     engine
         .view_table.views
         .push(ProcessView::open(victim_id, victim_pid).unwrap());
@@ -554,7 +554,7 @@ fn sibling_closed_tick_still_defers_loader_arm_without_recording() {
     let (sibling, mut engine, modules) = engine_with_one_accepted_provider();
     let mut victim = SettledChild::spawn();
     let victim_pid = victim.id();
-    let victim_id = ProcessViewId(4);
+    let victim_id = ProcessViewId::for_test(4);
     engine
         .view_table.views
         .push(ProcessView::open(victim_id, victim_pid).unwrap());
@@ -712,7 +712,7 @@ fn loader_budget_refusals_keep_named_causes_and_fail_closed_cleanup() {
     );
 
     let arm = |total_bytes| {
-        let view = ProcessView::open(ProcessViewId(0), pid).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), pid).unwrap();
         let mut engine = Engine::empty();
         engine.inputs.scope = Scope::Pid(pid);
         engine.view_table.views.push(view);
@@ -746,11 +746,11 @@ fn loader_budget_refusals_keep_named_causes_and_fail_closed_cleanup() {
     assert!(!pin_result.unwrap());
     assert_eq!(pin_session.dynamic_loader_attach_calls, 0);
     assert_eq!(pin_engine.budget.attempted_io_bytes(), pin_cut);
-    assert_eq!(pin_pending.get(&ProcessViewId(0)), None);
+    assert_eq!(pin_pending.get(&ProcessViewId::for_test(0)), None);
     assert!(
         pin_engine
             .loader_registry
-            .ids_for_view(ProcessViewId(0))
+            .ids_for_view(ProcessViewId::for_test(0))
             .is_empty()
     );
     // Healable budget pressure defers the pin (named cause, pending
@@ -775,11 +775,11 @@ fn loader_budget_refusals_keep_named_causes_and_fail_closed_cleanup() {
     assert!(!snapshot_result.unwrap());
     assert_eq!(snapshot_session.dynamic_loader_attach_calls, 0);
     assert_eq!(snapshot_engine.budget.attempted_io_bytes(), snapshot_cut);
-    assert_eq!(snapshot_pending.get(&ProcessViewId(0)), None);
+    assert_eq!(snapshot_pending.get(&ProcessViewId::for_test(0)), None);
     assert!(
         snapshot_engine
             .loader_registry
-            .ids_for_view(ProcessViewId(0))
+            .ids_for_view(ProcessViewId::for_test(0))
             .is_empty()
     );
     assert_named_io_cause(&snapshot_engine);
@@ -789,11 +789,11 @@ fn loader_budget_refusals_keep_named_causes_and_fail_closed_cleanup() {
     assert!(!hash_result.unwrap());
     assert_eq!(hash_session.dynamic_loader_attach_calls, 0);
     assert_eq!(hash_engine.budget.attempted_io_bytes(), hash_cut);
-    assert_eq!(hash_pending.get(&ProcessViewId(0)), None);
+    assert_eq!(hash_pending.get(&ProcessViewId::for_test(0)), None);
     assert!(
         hash_engine
             .loader_registry
-            .ids_for_view(ProcessViewId(0))
+            .ids_for_view(ProcessViewId::for_test(0))
             .is_empty()
     );
     assert_named_io_cause(&hash_engine);
@@ -804,13 +804,13 @@ fn loader_budget_refusals_keep_named_causes_and_fail_closed_cleanup() {
     assert_eq!(pre_engine.budget.attempted_io_bytes(), candidate_bytes);
     assert_named_io_cause(&pre_engine);
     assert_eq!(
-        pre_pending.get(&ProcessViewId(0)),
+        pre_pending.get(&ProcessViewId::for_test(0)),
         Some(&RetirementCause::ExecRefresh)
     );
     assert!(
         pre_engine
             .loader_registry
-            .ids_for_view(ProcessViewId(0))
+            .ids_for_view(ProcessViewId::for_test(0))
             .is_empty()
     );
 
@@ -823,10 +823,10 @@ fn loader_budget_refusals_keep_named_causes_and_fail_closed_cleanup() {
     assert_eq!(post_engine.budget.attempted_io_bytes(), postcheck_cut);
     assert_named_io_cause(&post_engine);
     assert_eq!(
-        post_pending.get(&ProcessViewId(0)),
+        post_pending.get(&ProcessViewId::for_test(0)),
         Some(&RetirementCause::ExecRefresh)
     );
-    let contexts = post_engine.loader_registry.ids_for_view(ProcessViewId(0));
+    let contexts = post_engine.loader_registry.ids_for_view(ProcessViewId::for_test(0));
     assert_eq!(
         contexts.len(),
         1,
@@ -854,7 +854,7 @@ fn loader_budget_refusals_keep_named_causes_and_fail_closed_cleanup() {
     let mut no_terminal_selection_handoffs = TerminalSelectionHandoffs::new();
     let (_, complete) = post_engine
         .retire_loader_contexts(
-            ProcessViewId(0),
+            ProcessViewId::for_test(0),
             &mut no_terminal_selection_handoffs,
             &mut post_session,
             &mut additions_allowed,

@@ -629,7 +629,7 @@ fn a_retargeted_path_is_skipped_as_an_identity_mismatch() {
         double_loaded: false,
         same_file_loads: 1,
         pre_copy_up: None,
-        view: ProcessViewId(0),
+        view: ProcessViewId::for_test(0),
         mount_namespace: current_mount_namespace(),
         key: ObjectKey {
             device: Device { major: 0, minor: 0 },
@@ -691,7 +691,7 @@ fn a_memfd_magic_link_is_refused_before_target_identity() {
         double_loaded: false,
         same_file_loads: 1,
         pre_copy_up: None,
-        view: ProcessViewId(0),
+        view: ProcessViewId::for_test(0),
         mount_namespace: current_mount_namespace(),
         key: ObjectKey {
             device: Device {
@@ -743,7 +743,7 @@ fn an_unlisted_retained_memfd_never_uses_inode_only_identity() {
         mapping_error.contains("missing from the mount table"),
         "{mapping_error}"
     );
-    let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let mut budget = CaptureWorkBudget::default();
     let error = p11scope::discovery::identity::retained_object_key(&view, &memfd, &mut budget)
         .expect_err("an actual retained inode cannot replace a missing mount identity");

@@ -47,7 +47,7 @@ fn suffix_head_arm_attempts_fail_regardless_of_kind() {
     let head_pid = head_peer.child.id();
     let owned: BTreeSet<u32> = BTreeSet::from([owned_pid]);
     let mut engine = Engine::empty();
-    let view_owned = ProcessViewId(0);
+    let view_owned = ProcessViewId::for_test(0);
     engine
         .view_table
         .views
@@ -70,7 +70,7 @@ fn suffix_head_arm_attempts_fail_regardless_of_kind() {
         .loader_registry
         .prepare(prepared)
         .expect("scripted prepare");
-    let view_head = ProcessViewId(1);
+    let view_head = ProcessViewId::for_test(1);
     engine
         .view_table
         .views

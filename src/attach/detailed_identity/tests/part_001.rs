@@ -7,7 +7,7 @@ fn cgroup_ready_fixture() -> (ProofSession, crate::process::ProcessView, CgroupC
     };
     let proof = ProofSession::test_scope(&scope, true);
     proof.test_set_time(100);
-    let view = crate::process::ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view = crate::process::ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let mut work = TraceWorkTicket::test_new(proof.clone(), 100, 5_000_100);
     let candidate = proof.register_cgroup(&view, &mut work).unwrap();
     proof.test_set_time(200);
@@ -799,7 +799,7 @@ fn cgroup_trace_bracket_poisoned_registration_returns_its_only_charge() {
     };
     let proof = ProofSession::test_scope(&scope, true);
     proof.test_set_time(100);
-    let view = crate::process::ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view = crate::process::ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let mut work = TraceWorkTicket::test_new(proof.clone(), 100, 5_000_100);
     let candidate = proof.register_cgroup(&view, &mut work).unwrap();
     assert_eq!(proof.usage(), (1, 0));
@@ -832,11 +832,11 @@ fn cgroup_trace_bracket_stale_owner_cannot_cancel_or_drop_successor() {
     };
     let proof = ProofSession::test_scope(&scope, true);
     proof.test_set_time(100);
-    let view = crate::process::ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view = crate::process::ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let mut work = TraceWorkTicket::test_new(proof.clone(), 100, 5_000_100);
     let old = proof.register_cgroup(&view, &mut work).unwrap();
     proof.cancel_cgroup_view(&old);
-    let next = crate::process::ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let next = crate::process::ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let successor = proof.register_cgroup(&next, &mut work).unwrap();
     assert_eq!(proof.usage(), (2, 0));
     proof.cancel_cgroup_view(&old);

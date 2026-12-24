@@ -563,7 +563,7 @@ fn copyup_production_join(
     use crate::discovery::scan::{ScanIo, candidate_groups, mapped_file_guard, witness_join_with_copyup};
     use scopekit_identity::file::guard::GuardOutcome;
     use crate::process::{ProcessView, ProcessViewId};
-    let view = ProcessView::open(ProcessViewId(pid), pid)
+    let view = ProcessView::open(ProcessViewId::for_test(pid), pid)
         .map_err(|error| format!("copyup join production view {pid}: {error}"))?;
     let file = std::fs::File::open(merged).map_err(|error| {
         format!(

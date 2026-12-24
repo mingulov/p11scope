@@ -75,7 +75,7 @@ pub(super) fn capture_with_host(
             // Never-stop: a named pid that exits before the view opens
             // reports an empty PARTIAL plan via discovery (which gaps the
             // race like a cgroup member) instead of aborting with no report.
-            match ProcessView::open(ProcessViewId(0), *p) {
+            match ProcessView::open(ProcessViewId::ALONE, *p) {
                 Ok(view) => (Scope::Pid(*p), Some(view)),
                 Err(error) => {
                     // A pid with no live process fails here with the one

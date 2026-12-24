@@ -372,8 +372,8 @@ fn retiring_one_shared_namespace_view_keeps_only_the_stable_views_claims() {
         }],
         interfaces: vec![],
     };
-    let a = module(ProcessViewId(10), "C_Sign", &target_a);
-    let b = module(ProcessViewId(11), "C_Verify", &target_b);
+    let a = module(ProcessViewId::for_test(10), "C_Sign", &target_a);
+    let b = module(ProcessViewId::for_test(11), "C_Verify", &target_b);
     let mut pinned = p11scope::discovery::identity::PinnedObjects::empty();
     for scanned in [&a, &b] {
         let view = ProcessView::open(scanned.view, std::process::id()).unwrap();
@@ -389,21 +389,21 @@ fn retiring_one_shared_namespace_view_keeps_only_the_stable_views_claims() {
     let modules = vec![a, b];
     let (mut reconciled, _, skipped) = reconcile_scanned_modules(&modules, &mut pinned);
     assert!(skipped.is_empty(), "{skipped:?}");
-    let stale_target = pinned.view_claims(ProcessViewId(10)).unwrap().targets[0].0;
-    let stable_target = pinned.view_claims(ProcessViewId(11)).unwrap().targets[0].0;
+    let stale_target = pinned.view_claims(ProcessViewId::for_test(10)).unwrap().targets[0].0;
+    let stable_target = pinned.view_claims(ProcessViewId::for_test(11)).unwrap().targets[0].0;
     assert_ne!(stale_target, stable_target);
 
     let removed = pinned
-        .retire_view_only_if_proven_gone(ProcessViewId(10), RetirementProof::Exited)
+        .retire_view_only_if_proven_gone(ProcessViewId::for_test(10), RetirementProof::Exited)
         .expect("the stale view owns precise claims");
-    reconciled.retain(|module| module.scanned.view != ProcessViewId(10));
+    reconciled.retain(|module| module.scanned.view != ProcessViewId::for_test(10));
     let plan = p11scope::plan::build_from_reconciled_modules(&reconciled);
 
     assert_eq!(
         removed.targets,
         vec![(stale_target, first_executable_offset(&target_a))]
     );
-    assert!(pinned.view_claims(ProcessViewId(10)).is_none());
+    assert!(pinned.view_claims(ProcessViewId::for_test(10)).is_none());
     assert!(pinned.attach_path_for(stale_target).is_err());
     assert!(pinned.attach_path_for(stable_target).is_ok());
     assert_eq!(plan.slots.len(), 1, "the stable view remains eligible");
@@ -425,7 +425,7 @@ fn retiring_a_rejected_provider_view_removes_its_unplanned_pins_and_raw_aliases(
     let provider = cc_so(&d, "rejected_provider", "int provider(void){return 1;}\n");
     let unique = cc_so(&d, "unique_target", "int unique(void){return 2;}\n");
     let shared = cc_so(&d, "shared_target", "int shared(void){return 3;}\n");
-    let view_id = ProcessViewId(23);
+    let view_id = ProcessViewId::for_test(23);
     let mut rejected_provider = manifest_key(&provider);
     rejected_provider.inode = rejected_provider.inode.wrapping_add(1);
     let module = ScannedModule {
@@ -608,7 +608,7 @@ fn proc_root_manifest_uses_its_exact_retained_process_view() {
     let pid = std::process::id();
     let locator = PathBuf::from(format!("/proc/{pid}/root{}", so.display()));
     let manifest = manifest_for(&locator);
-    let view = ProcessView::open(ProcessViewId(17), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(17), pid).unwrap();
 
     let pinning = pin_manifest_objects_deferred_in_views(&manifest, &[view]).unwrap();
     assert!(pinning.stale.is_empty());
@@ -624,7 +624,7 @@ fn proc_root_manifest_rejects_ambiguous_spellings() {
     let pid = std::process::id();
     let canonical = PathBuf::from(format!("/proc/{pid}/root{}", so.display()));
     let base = manifest_for(&canonical);
-    let view = ProcessView::open(ProcessViewId(18), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(18), pid).unwrap();
     let directory = so.parent().unwrap();
     let file = so.file_name().unwrap().to_str().unwrap();
     let spellings = [
@@ -711,7 +711,7 @@ fn proc_root_manifest_rejects_a_pid_not_in_the_retained_views() {
         .unwrap();
     let locator = PathBuf::from(format!("/proc/{}/root{}", child.id(), so.display()));
     let manifest = manifest_for(&locator);
-    let observer = ProcessView::open(ProcessViewId(19), std::process::id()).unwrap();
+    let observer = ProcessView::open(ProcessViewId::for_test(19), std::process::id()).unwrap();
 
     // Never-stop: an unauthorized locator gaps the object, siblings continue.
     let pinning = pin_manifest_objects_deferred_in_views(&manifest, &[observer])
@@ -742,7 +742,7 @@ fn proc_root_manifest_rejects_a_stale_retained_process_view() {
         .unwrap();
     let locator = PathBuf::from(format!("/proc/{}/root{}", child.id(), so.display()));
     let manifest = manifest_for(&locator);
-    let view = ProcessView::open(ProcessViewId(20), child.id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(20), child.id()).unwrap();
     child.kill().unwrap();
     child.wait().unwrap();
 
@@ -765,7 +765,7 @@ fn ordinary_host_manifest_behavior_is_unchanged_with_retained_views() {
     let d = tmpdir("manifest_pinning_host_with_views");
     let so = cc_so(&d, "provider", "int f(void){return 1;}\n");
     let manifest = manifest_for(&so);
-    let view = ProcessView::open(ProcessViewId(21), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(21), std::process::id()).unwrap();
 
     let pinning = pin_manifest_objects_deferred_in_views(&manifest, &[view]).unwrap();
     assert!(pinning.stale.is_empty());
@@ -805,7 +805,7 @@ fn retained_view_manifest_forwards_mountinfo_budget() {
     let pid = std::process::id();
     let locator = PathBuf::from(format!("/proc/{pid}/root{}", so.display()));
     let manifest = manifest_for(&locator);
-    let view = ProcessView::open(ProcessViewId(22), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(22), pid).unwrap();
     let mut budget = CaptureWorkBudget::new(ScanLimits {
         per_object_bytes: u64::MAX,
         total_bytes: 0,

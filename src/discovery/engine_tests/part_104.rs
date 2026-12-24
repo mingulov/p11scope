@@ -8,7 +8,7 @@ fn collected_finish_second_clean_pass_retires_restored_leader_exit() {
     let originals: Vec<_> = guards
         .iter()
         .enumerate()
-        .map(|(index, guard)| ProcessView::open(ProcessViewId(index as u32), guard.pid()).unwrap())
+        .map(|(index, guard)| ProcessView::open(ProcessViewId::for_test(index as u32), guard.pid()).unwrap())
         .collect();
     let views: Vec<_> = originals.iter().map(ProcessView::id).collect();
     let mut engine = lifecycle_discovered(originals);
@@ -111,8 +111,8 @@ fn collected_finish_sticky_counters_invalidate_once() {
 fn collected_finish_names_check_is_bounded() {
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::System;
-    let view = ProcessViewId(7);
-    let other = ProcessViewId(9);
+    let view = ProcessViewId::for_test(7);
+    let other = ProcessViewId::for_test(9);
     let generation = std::num::NonZeroU64::new(1).unwrap();
     for id in 1u64..=130 {
         assert!(
@@ -156,8 +156,8 @@ fn collected_finish_names_check_small_world_settles_without_graph() {
     // retirement unreferenced, and settles it in one credit with no graph.
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::System;
-    let view = ProcessViewId(7);
-    let other = ProcessViewId(9);
+    let view = ProcessViewId::for_test(7);
+    let other = ProcessViewId::for_test(9);
     let generation = std::num::NonZeroU64::new(1).unwrap();
     for id in 1u64..=3 {
         assert!(
@@ -287,7 +287,7 @@ fn graph_inputs_epoch_bumps_on_mutating_entry_points() {
     assert_eq!(engine.graph_inputs_epoch_for_test(), epoch);
     assert!(
         engine
-            .request_inventory_refresh(ProcessViewId(0), super::inventory::RefreshCause::Periodic)
+            .request_inventory_refresh(ProcessViewId::for_test(0), super::inventory::RefreshCause::Periodic)
             .is_err()
     );
     epoch += 1;
@@ -413,8 +413,8 @@ fn retry_breakdown_sums_across_consecutive_noise_flushes() {
 /// the same merge-then-clear helper, so one site pins both.
 #[test]
 fn retry_breakdown_sums_across_stale_view_and_end_of_capture_flushes() {
-    let stale = ProcessView::open(ProcessViewId(90), std::process::id()).unwrap();
-    let survivor = ProcessView::open(ProcessViewId(91), std::process::id()).unwrap();
+    let stale = ProcessView::open(ProcessViewId::for_test(90), std::process::id()).unwrap();
+    let survivor = ProcessView::open(ProcessViewId::for_test(91), std::process::id()).unwrap();
     let mut engine = lifecycle_discovered(vec![stale, survivor]);
     engine.cgroup.base_counters.noise.note_skip(
         "process view",
@@ -430,14 +430,14 @@ fn retry_breakdown_sums_across_stale_view_and_end_of_capture_flushes() {
         "memory scan refused: initial mapping validation unavailable: empty or truncated /proc maps snapshot",
     );
     engine.view_table.scan_inputs.insert(
-        ProcessViewId(91),
+        ProcessViewId::for_test(91),
         ScanInput {
             modules: Vec::new(),
             pins: PinnedObjects::empty(),
             counters: scan_counters,
         },
     );
-    remove_stale_views(&mut engine, &[ProcessViewId(90)]).unwrap();
+    remove_stale_views(&mut engine, &[ProcessViewId::for_test(90)]).unwrap();
     let classes = engine.discovery_retry_classes();
     assert_eq!(classes.get("process-view"), Some(&1));
     assert_eq!(classes.get("maps-snapshot"), Some(&2));

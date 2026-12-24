@@ -520,7 +520,7 @@ fn stand_still_scene(frame_work_budget_ns: u64) -> SettleReport {
     engine
         .view_table
         .views
-        .push(ProcessView::open(ProcessViewId(1), std::process::id()).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(1), std::process::id()).unwrap());
     // No process has this number: the owned one is gone by now.
     let pid = 5_000_000;
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };

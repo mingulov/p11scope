@@ -106,7 +106,7 @@ fn scan_refusal_on_a_group_ended_before_its_scan_files_no_gap() {
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
     wait_sleep_child_settled(child.pid());
-    let view = ProcessView::open(ProcessViewId(712), child.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(712), child.pid()).unwrap();
     child.close();
 
     let mut counters = DiscoveryCounters::default();
@@ -194,7 +194,7 @@ fn scan_child_with_forced_ending(
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
     wait_sleep_child_settled(child.pid());
-    let view = ProcessView::open(ProcessViewId(713), child.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(713), child.pid()).unwrap();
     let mut module = child_provider_modules(&view)[0].clone();
     module.tables.clear();
     edit(&mut module);
@@ -444,7 +444,7 @@ fn mid_scan_exit_race_goes_silent_but_counted() {
 
     wait_sleep_child_settled(child.pid());
     let pid = child.pid();
-    let view = ProcessView::open(ProcessViewId(714), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(714), pid).unwrap();
     assert!(view.still_the_same(), "the group is live at scan start");
     let counters = scan_view_with_outcome_skips(
         &view,
@@ -499,7 +499,7 @@ fn mid_scan_exit_race_with_live_group_stays_loud() {
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
     wait_sleep_child_settled(child.pid());
-    let view = ProcessView::open(ProcessViewId(715), child.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(715), child.pid()).unwrap();
     assert!(view.still_the_same(), "the group is live at scan start");
     let counters = scan_view_with_outcome_skips(&view, mid_scan_exit_race_skips(), || {}, true);
     assert_eq!(
@@ -541,7 +541,7 @@ fn mid_scan_exit_race_with_reused_pid_stays_loud() {
 
     wait_sleep_child_settled(child.pid());
     let pid = child.pid();
-    let view = crate::process::reused_process_view_for_test(ProcessViewId(716), pid).unwrap();
+    let view = crate::process::reused_process_view_for_test(ProcessViewId::for_test(716), pid).unwrap();
     assert!(
         !view.still_the_same(),
         "the stale pin reads the original gone"
@@ -588,7 +588,7 @@ fn mid_scan_proven_exit_keeps_non_exit_refusals_loud() {
 
     wait_sleep_child_settled(child.pid());
     let pid = child.pid();
-    let view = ProcessView::open(ProcessViewId(717), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(717), pid).unwrap();
     let reasons = vec![
         "memory scan refused: process generation changed during acquisition: proc acquisition crossed a process generation change"
             .to_string(),
@@ -678,7 +678,7 @@ fn mid_scan_exit_race_with_fallback_pinned_zombie_leader_stays_loud() {
     );
     group.call_three();
     let view =
-        crate::process::start_time_pinned_process_view_for_test(ProcessViewId(718), pid).unwrap();
+        crate::process::start_time_pinned_process_view_for_test(ProcessViewId::for_test(718), pid).unwrap();
     assert!(
         view.retained_pin().pidfd().is_err(),
         "the view carries a start-time fallback pin"
@@ -748,7 +748,7 @@ fn mid_scan_exit_race_with_pidfd_pinned_zombie_leader_stays_loud() {
         "the leader is a real zombie"
     );
     group.call_three();
-    let view = ProcessView::open(ProcessViewId(719), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(719), pid).unwrap();
     assert!(
         view.retained_pin().pidfd().is_ok(),
         "the view carries pidfd authority"

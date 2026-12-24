@@ -327,14 +327,14 @@ fn a_process_with_a_costly_proof_does_not_keep_the_others_waiting() {
     engine
         .view_table
         .views
-        .push(ProcessView::open(ProcessViewId(1), peer_pid).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(1), peer_pid).unwrap());
     let position = engine.view_table.views.len() - 1;
     engine
         .arm_loader_for_view(position, &mut session, &mut true, &mut PendingViewRetirements::new())
         .unwrap();
     let peer = PendingLoaderScanKey {
-        view: ProcessViewId(1),
-        context: engine.loader_registry.ids_for_view(ProcessViewId(1))[0],
+        view: ProcessViewId::for_test(1),
+        context: engine.loader_registry.ids_for_view(ProcessViewId::for_test(1))[0],
     };
     engine.loader.pending_loader_arm_scans.insert(peer);
     let owed = |engine: &Engine, key| engine.loader.pending_loader_arm_scans.contains(key);
@@ -371,7 +371,7 @@ fn looks_without_library_handles_wait_longer_and_take_turns() {
     let mut loader = Engine::empty().loader;
     let looks: Vec<_> = (0..3)
         .map(|view| PendingLoaderScanKey {
-            view: ProcessViewId(view),
+            view: ProcessViewId::for_test(view),
             context: LoaderContextId::from_case_id(view as u8),
         })
         .collect();

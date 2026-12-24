@@ -227,7 +227,7 @@
         let owned_id = store
             .id_for_scanned(&main, main.key, &main.path)
             .expect("the own file resolves");
-        let view = crate::process::ProcessViewId(90);
+        let view = crate::process::ProcessViewId::for_test(90);
         store
             .raw_ownership
             .entry(view)
@@ -276,7 +276,7 @@
         // One changed file, claimed by every choice of four owners, once
         // with a global raw: the answer is "unchanged" exactly when the
         // file leaves with the views that are not asked about.
-        let owners = [1, 2, 3, 4].map(crate::process::ProcessViewId);
+        let owners = [1, 2, 3, 4].map(crate::process::ProcessViewId::for_test);
         let without = BTreeSet::from([owners[0], owners[1]]);
         let main = module(overlay(895));
         let raw = RawObjectInstance::scanned(&main, main.key, &main.path).unwrap();

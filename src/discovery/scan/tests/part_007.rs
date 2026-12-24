@@ -394,7 +394,7 @@ fn observed_runtime_identity_distinguishes_invalid_words_from_null_and_each_othe
     .unwrap();
     let index = MapIndex::new(&maps).unwrap();
     let mut budget = CaptureWorkBudget::default();
-    let view = ProcessViewId(77);
+    let view = ProcessViewId::for_test(77);
     let mut words = vec![0x1500u64; 68];
     for invalid in [1u64, 2, 0] {
         words[5] = invalid;
@@ -610,7 +610,7 @@ fn runtime_fingerprint_is_not_reused_for_a_different_decoded_shape() {
     .unwrap();
     let index = MapIndex::new(&maps).unwrap();
     let mut budget = CaptureWorkBudget::default();
-    let view = ProcessViewId(78);
+    let view = ProcessViewId::for_test(78);
     let mut table = decode_observed_words(
         (2, 40),
         &[0x1500; 68],

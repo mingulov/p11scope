@@ -642,7 +642,7 @@ fn pin_and_plan_multi(
     pid: u32,
     providers: &[PathBuf],
 ) -> Result<(ProcessView, PinnedObjects, AttachPlan)> {
-    let view = ProcessView::open(ProcessViewId(0), pid).map_err(anyhow::Error::msg)?;
+    let view = ProcessView::open(ProcessViewId::for_test(0), pid).map_err(anyhow::Error::msg)?;
     let mut modules = Vec::new();
     let mut keyed = Vec::new();
     for provider in providers {

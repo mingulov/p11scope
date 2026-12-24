@@ -351,7 +351,7 @@
         let mut scratch_skips = Vec::new();
         record_scanned_candidate(
             &mut scratch,
-            ProcessViewId(211),
+            ProcessViewId::for_test(211),
             raw.clone(),
             Err(PinOutcome::Unproven {
                 cause: UnprovenCause::OpenFailed,
@@ -362,7 +362,7 @@
         );
         record_scanned_candidate(
             &mut scratch,
-            ProcessViewId(211),
+            ProcessViewId::for_test(211),
             raw,
             Ok(entry),
             &mut scratch_skips,
@@ -399,9 +399,9 @@
             device: Device { major: 8, minor: 1 },
             inode: INODE,
         };
-        let r = ProcessViewId(41);
-        let l = ProcessViewId(42);
-        let w = ProcessViewId(43);
+        let r = ProcessViewId::for_test(41);
+        let l = ProcessViewId::for_test(42);
+        let w = ProcessViewId::for_test(43);
         let module_for = |view| {
             let mut m = module(key);
             m.view = view;
@@ -459,8 +459,8 @@
             device: Device { major: 8, minor: 1 },
             inode: INODE,
         };
-        let v = ProcessViewId(51);
-        let w = ProcessViewId(52);
+        let v = ProcessViewId::for_test(51);
+        let w = ProcessViewId::for_test(52);
         let mut module_w = module(key);
         module_w.view = w;
         let mut pins = PinnedObjects::empty();

@@ -11,7 +11,7 @@ pub fn pin_scanned_objects(
 ) -> Result<(PinnedObjects, Vec<Skipped>), String> {
     let id = modules
         .first()
-        .map_or(ProcessViewId(0), |module| module.view);
+        .map_or(ProcessViewId::ALONE, |module| module.view);
     let view = ProcessView::open_with_budget(id, pid, budget)?;
     let (local, mut skipped) = pin_scanned_view_objects(&view, modules, budget)?;
     let mut aggregate = PinnedObjects::empty();

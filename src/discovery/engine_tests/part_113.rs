@@ -103,7 +103,7 @@ fn overflow_sentinel_drops_stash_and_exec_timing() {
 // PID would consume the dead image with no loss and no PARTIAL.
 #[test]
 fn admitted_member_removal_drops_stash_and_exec_timing_for_reused_pid() {
-    let first = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let first = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let pid = first.pid();
     let admitted = first.admitted_ns();
     let (mut engine, _scope) = engine_over_cgroup_naming(&[pid]);
@@ -124,10 +124,10 @@ fn admitted_member_removal_drops_stash_and_exec_timing_for_reused_pid() {
     // The member migrates out: a scan/apply removes its view, which
     // closes its admission. Its later exit outside the scope cgroup
     // produces no ring record at all, so nothing else drops this PID.
-    engine.close_cgroup_admission_at_removal(ProcessViewId(0));
-    engine.view_table.views.retain(|view| view.id() != ProcessViewId(0));
+    engine.close_cgroup_admission_at_removal(ProcessViewId::for_test(0));
+    engine.view_table.views.retain(|view| view.id() != ProcessViewId::for_test(0));
     assert_eq!(engine.extensive.stash_len_for_test(), 0);
-    let closed = engine.cgroup.admitted_cgroup_views[&ProcessViewId(0)]
+    let closed = engine.cgroup.admitted_cgroup_views[&ProcessViewId::for_test(0)]
         .closed_ns
         .expect("removal closes the admission");
     // A fork-only reused PID (no EXEC of its own): the gap exit reads
@@ -159,7 +159,7 @@ fn admitted_member_removal_drops_stash_and_exec_timing_for_reused_pid() {
 // exe identity and exec timing die with it too.
 #[test]
 fn missing_removal_clock_also_drops_short_lived_state() {
-    let first = ProcessView::open(ProcessViewId(36), std::process::id()).unwrap();
+    let first = ProcessView::open(ProcessViewId::for_test(36), std::process::id()).unwrap();
     let pid = first.pid();
     let admitted = first.admitted_ns();
     let mut engine = Engine::empty();
@@ -182,9 +182,9 @@ fn missing_removal_clock_also_drops_short_lived_state() {
         &mut pending,
     );
     assert_eq!(engine.extensive.stash_len_for_test(), 1);
-    let removed = [ProcessViewId(36)].into_iter().collect();
+    let removed = [ProcessViewId::for_test(36)].into_iter().collect();
     engine.update_cgroup_admissions_at_removal(&removed, None);
-    engine.view_table.views.retain(|view| view.id() != ProcessViewId(36));
+    engine.view_table.views.retain(|view| view.id() != ProcessViewId::for_test(36));
     assert_eq!(engine.extensive.stash_len_for_test(), 0);
     let reused = exit_mappings_record(pid, admitted + 30);
     engine.dispatch_lifecycle_record(&mut session, &reused, &mut pending);
@@ -215,7 +215,7 @@ fn missing_removal_clock_also_drops_short_lived_state() {
 // gap exit reads unknown instead of its valid hint.
 #[test]
 fn removal_after_matched_exit_keeps_reseeded_short_lived_state() {
-    let first = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let first = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let pid = first.pid();
     let admitted = first.admitted_ns();
     let (mut engine, _scope) = engine_over_cgroup_naming(&[pid]);
@@ -243,7 +243,7 @@ fn removal_after_matched_exit_keeps_reseeded_short_lived_state() {
     assert_eq!(engine.pid_descendant_gaps(), 0);
     assert_eq!(engine.extensive.stash_len_for_test(), 0);
     assert!(
-        engine.cgroup.admitted_cgroup_views[&ProcessViewId(0)]
+        engine.cgroup.admitted_cgroup_views[&ProcessViewId::for_test(0)]
             .closed_ns
             .is_some(),
         "matched exit closes the admission"
@@ -253,7 +253,7 @@ fn removal_after_matched_exit_keeps_reseeded_short_lived_state() {
     // excludes it; the test view pins the live test process, so it
     // leaves the ledger directly). The PID is reused and the new
     // generation execs, re-seeding both tables.
-    engine.view_table.views.retain(|view| view.id() != ProcessViewId(0));
+    engine.view_table.views.retain(|view| view.id() != ProcessViewId::for_test(0));
     engine.dispatch_lifecycle_record(
         &mut session,
         &gap_exe_exec_record(pid, admitted + 30, dev, ino, 7),
@@ -262,7 +262,7 @@ fn removal_after_matched_exit_keeps_reseeded_short_lived_state() {
     assert_eq!(engine.extensive.stash_len_for_test(), 1);
     // Retirement removes the old admitted view after the re-seed;
     // the admission is already closed, so the new entries survive.
-    engine.close_cgroup_admission_at_removal(ProcessViewId(0));
+    engine.close_cgroup_admission_at_removal(ProcessViewId::for_test(0));
     assert_eq!(engine.extensive.stash_len_for_test(), 1);
     // The reused generation's gap exit reads the kept entries: the
     // hint names the new image and the mapping reads timely.
@@ -298,7 +298,7 @@ fn pid_target_exec_learns_exe_at_validation_without_prelearn() {
     engine.arm_extensive(true, CapturePolicy::Allowlisted, None);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), pid).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(0), pid).unwrap());
     // The test process itself: its image links libc, and no scan ever
     // learned it here — only the validation-time learn may resolve it.
     let exe = std::fs::read_link(format!("/proc/{pid}/exe")).unwrap();
@@ -777,7 +777,7 @@ fn named_pid_scan_failure_after_exit_gaps_instead_of_aborting() {
 
     wait_sleep_child_settled(child.pid());
     let pid = child.pid();
-    let view = ProcessView::open(ProcessViewId(42), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(42), pid).unwrap();
     child.close();
     let args = CaptureArgs {
         track_short_lived: false,
@@ -840,7 +840,7 @@ fn named_pid_with_live_view_still_discovers() {
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     wait_sleep_child_settled(child.pid());
     let pid = child.pid();
-    let view = ProcessView::open(ProcessViewId(41), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(41), pid).unwrap();
     let args = CaptureArgs {
         track_short_lived: false,
         verbose: false,

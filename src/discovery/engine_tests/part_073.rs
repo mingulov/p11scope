@@ -355,7 +355,7 @@ fn missing_replacement_merges_identically_with_its_gap() {
 #[test]
 fn scan_and_pin_reports_completeness_for_the_candidate_boundary() {
     let pid = std::process::id();
-    let view = ProcessView::open(ProcessViewId(0), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), pid).unwrap();
     let hooks = HookRegistry::builtin();
     fn clean(
         _: &ScanRequest<'_>,

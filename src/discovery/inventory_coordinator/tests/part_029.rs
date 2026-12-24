@@ -540,7 +540,7 @@ fn automatic_exec_successor_keeps_original_custody() {
             .test_open_native_owner(pid, fixture_image(pid).unwrap(), &mut FixtureImages, now)
             .unwrap();
         let owner = stale_owner.owner_of(caller).unwrap();
-        stale_owner.native_owners.owners.insert(caller, ProcessViewId(999_999));
+        stale_owner.native_owners.owners.insert(caller, ProcessViewId::for_test(999_999));
         let domain = NativeDomainId::mint();
         let mut identity = OneTicket { domain, ticket: 41 };
         let object = crate::discovery::inventory_attach_set::AttachObjectId::scripted(0);

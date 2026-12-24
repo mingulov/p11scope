@@ -27,7 +27,7 @@ fn owned_loader_prearm_arms_beside_a_run_cgroup_naming_the_child() {
     engine.view_table.ids.set_next(1);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(0), child.pid()).unwrap());
     let mut session = ScriptedSession::default();
     session.dynamic_loader_reports_added = true;
     assert!(matches!(
@@ -64,7 +64,7 @@ fn module_only_owned_prearm_never_arms_loader() {
     engine.view_table.ids.set_next(1);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(0), child.pid()).unwrap());
     engine.inputs.module_only = vec![fixture._dir.path().join("seed-provider.so")];
     let mut session = ScriptedSession::default();
     session.dynamic_loader_reports_added = true;
@@ -83,7 +83,7 @@ fn module_only_owned_prearm_never_arms_loader() {
     assert!(
         engine
             .loader_registry
-            .ids_for_view(ProcessViewId(0))
+            .ids_for_view(ProcessViewId::for_test(0))
             .is_empty(),
         "no loader context armed"
     );
@@ -118,7 +118,7 @@ fn module_only_owned_revalidate_never_falls_back() {
     engine.view_table.ids.set_next(1);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(0), child.pid()).unwrap());
     engine.inputs.module_only = vec![fixture._dir.path().join("seed-provider.so")];
     let mut session = ScriptedSession::default();
     let outcome = engine
@@ -145,7 +145,7 @@ fn engine_retains_pid_reports_live_views_only() {
     engine.view_table.ids.set_next(1);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), std::process::id()).expect("own view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(0), std::process::id()).expect("own view opens"));
     assert!(
         engine.retains_pid(std::process::id()),
         "a live view for the pid retains it"
@@ -156,7 +156,7 @@ fn engine_retains_pid_reports_live_views_only() {
     let stale_pid = sleeper.pid();
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), stale_pid).expect("sleeper view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(1), stale_pid).expect("sleeper view opens"));
     assert!(engine.retains_pid(stale_pid), "a live view retains its pid");
     sleeper.close();
     assert!(
@@ -174,7 +174,7 @@ fn engine_pid_target_pin_returns_the_named_view_pin() {
     engine.view_table.ids.set_next(1);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), std::process::id()).expect("own view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(0), std::process::id()).expect("own view opens"));
     let pin = engine
         .pid_target_pin(std::process::id())
         .expect("the named view keeps its pin");
@@ -197,29 +197,29 @@ fn loader_arming_gate_spares_the_owned_run_child_under_tree_scope() {
     engine.view_table.ids.set_next(2);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), std::process::id()).expect("own view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(0), std::process::id()).expect("own view opens"));
     let mut sleeper = SettledChild::spawn();
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), sleeper.id()).expect("sleeper view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(1), sleeper.id()).expect("sleeper view opens"));
     // Provider-free under a generation-admitting scope: both gate.
-    assert!(engine.loader_arming_gated(ProcessViewId(0)));
-    assert!(engine.loader_arming_gated(ProcessViewId(1)));
+    assert!(engine.loader_arming_gated(ProcessViewId::for_test(0)));
+    assert!(engine.loader_arming_gated(ProcessViewId::for_test(1)));
     // Owned run tree (E1): every member arms so short-lived
     // descendants catch first use, not just the named child.
     engine.owned_run.owned_run_pid = Some(std::process::id());
-    assert!(!engine.loader_arming_gated(ProcessViewId(0)));
-    assert!(!engine.loader_arming_gated(ProcessViewId(1)));
+    assert!(!engine.loader_arming_gated(ProcessViewId::for_test(0)));
+    assert!(!engine.loader_arming_gated(ProcessViewId::for_test(1)));
     // Scopes the run does not own keep exploration: the same
     // provider-free members gate once ownership clears.
     engine.owned_run.owned_run_pid = None;
-    assert!(engine.loader_arming_gated(ProcessViewId(0)));
-    assert!(engine.loader_arming_gated(ProcessViewId(1)));
+    assert!(engine.loader_arming_gated(ProcessViewId::for_test(0)));
+    assert!(engine.loader_arming_gated(ProcessViewId::for_test(1)));
     // Exact-PID scope never gates (base behavior, unaffected).
     engine.inputs.scope = Scope::Pid(1);
     engine.owned_run.owned_run_pid = None;
-    assert!(!engine.loader_arming_gated(ProcessViewId(0)));
-    assert!(!engine.loader_arming_gated(ProcessViewId(1)));
+    assert!(!engine.loader_arming_gated(ProcessViewId::for_test(0)));
+    assert!(!engine.loader_arming_gated(ProcessViewId::for_test(1)));
     sleeper.kill().expect("kill sleeper");
     sleeper.wait().expect("reap sleeper");
 }
@@ -330,7 +330,7 @@ fn owned_tree_watch_skips_retained_prunes_exited_and_aged_members() {
     engine.view_table.ids.set_next(1);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(0), me).expect("own view opens"));
     engine.owned_tree_watch(Some(1_000));
     assert!(
         !engine.owned_watch.owned_watch_unproven.contains_key(&me),
@@ -389,7 +389,7 @@ fn owned_tree_watch_renotice_keeps_first_seen_time() {
     // every scan drops it from rotation, every watch re-notices it.
     let ghost: u32 = 424242;
     assert!(
-        ProcessView::open(ProcessViewId(99), ghost).is_err(),
+        ProcessView::open(ProcessViewId::for_test(99), ghost).is_err(),
         "the ghost pid must not open"
     );
     std::fs::write(dir.path().join("cgroup.procs"), format!("{me}\n{ghost}\n"))
@@ -404,7 +404,7 @@ fn owned_tree_watch_renotice_keeps_first_seen_time() {
     engine.view_table.ids.set_next(100);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(0), me).expect("own view opens"));
     let first = 1_000u64;
     engine.owned_tree_watch(Some(first));
     // The ghost was noticed (fail-closed user) then dropped from rotation

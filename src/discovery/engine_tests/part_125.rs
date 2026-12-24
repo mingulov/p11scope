@@ -91,7 +91,7 @@ fn handle_table_owned_loader_unavailable_on_budget_wait() {
     engine.view_table.ids.set_next(1);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(0), child.pid()).unwrap());
     let mut session = ScriptedSession::default();
     session.dynamic_loader_reports_added = true;
     let dir = tempfile::tempdir().unwrap();
@@ -132,7 +132,7 @@ fn handle_table_refresh_rescan_defers_on_budget_wait() {
     let (fixture, view, _module, _pins) = loaded_seed_provider();
     let pid = view.pid();
     let mut engine = lifecycle_discovered(vec![view]);
-    let views = BTreeSet::from([ProcessViewId(0)]);
+    let views = BTreeSet::from([ProcessViewId::for_test(0)]);
     let dir = tempfile::tempdir().unwrap();
     let live = fill_handle_table_to_cap_for_test(&mut engine, dir.path(), 1);
     let entries_before = engine.publish.pinned.pinned().count();
@@ -689,7 +689,7 @@ fn handle_table_learned_flush_under_full_table_holds_the_pending_bound() {
 fn handle_table_probe_pins_file_nothing() {
     let (_fixture, engine, _context, record, _session) = armed_seed_route(1);
     let pid = (record.pid_tgid >> 32) as u32;
-    let view = ProcessView::open(ProcessViewId(9), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(9), pid).unwrap();
     // The seed engine holds its own rows; the probe must add none.
     let rows_before = engine.handles.handle_table.len();
     let mut budget = CaptureWorkBudget::default();

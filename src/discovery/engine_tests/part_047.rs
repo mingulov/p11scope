@@ -70,7 +70,7 @@ fn closed_terminal_selection(
         SelectionBindingFact {
             id: identity.cookie,
             context: owner,
-            view: ProcessViewId(0),
+            view: ProcessViewId::for_test(0),
             object: identity.object,
             file_offset: identity.file_offset,
             hook_id: HookRegistry::builtin().id("C_GetInterface").unwrap(),
@@ -298,9 +298,9 @@ fn exited_selection_handoff_requires_every_ordinary_attribution_guard() {
                 engine.loader_registry.tombstone(binding.context).unwrap();
             }
             "context view disagreement" => {
-                let other = ProcessView::open(ProcessViewId(77), pid).unwrap();
+                let other = ProcessView::open(ProcessViewId::for_test(77), pid).unwrap();
                 engine.view_table.views.push(other);
-                engine.selection.selection_bindings.get_mut(&binding.id).unwrap().view = ProcessViewId(77);
+                engine.selection.selection_bindings.get_mut(&binding.id).unwrap().view = ProcessViewId::for_test(77);
             }
             "missing retained view" => engine.view_table.views.clear(),
             "wrong record pid" => record.pid_tgid = u64::from(std::process::id()) << 32,
@@ -476,7 +476,7 @@ fn start_failed_terminal_drain(
 
 #[test]
 fn terminal_drain_promotes_pending_leader_loss_with_retained_journal() {
-    let view = ProcessView::open(ProcessViewId(29), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(29), std::process::id()).unwrap();
     let mut engine = Engine::empty();
     engine.view_table.views.push(view);
     let generation = NonZeroU64::new(1).unwrap();
@@ -485,7 +485,7 @@ fn terminal_drain_promotes_pending_leader_loss_with_retained_journal() {
         SelectionBindingFact {
             id: 1,
             context: LoaderContextId::from_case_id(1),
-            view: ProcessViewId(29),
+            view: ProcessViewId::for_test(29),
             object: PinnedObjectId(1),
             file_offset: 0,
             hook_id: 0,
@@ -497,7 +497,7 @@ fn terminal_drain_promotes_pending_leader_loss_with_retained_journal() {
             coverage: SelectionCoverageState::OwnedOpen(generation),
         },
     );
-    engine.leader_exit.pending_leader_exit_views.insert(ProcessViewId(29));
+    engine.leader_exit.pending_leader_exit_views.insert(ProcessViewId::for_test(29));
     let owner = LoaderContextId::from_case_id(1);
     engine.terminal.terminal_journal = Some(TerminalJournal {
         owner,
@@ -513,7 +513,7 @@ fn terminal_drain_promotes_pending_leader_loss_with_retained_journal() {
         engine
             .view_table.views
             .iter()
-            .any(|candidate| candidate.id() == ProcessViewId(29))
+            .any(|candidate| candidate.id() == ProcessViewId::for_test(29))
     );
     assert_eq!(
         engine.selection.selection_bindings[&1].coverage,

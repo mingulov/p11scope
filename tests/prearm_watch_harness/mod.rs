@@ -92,7 +92,7 @@ pub(crate) fn capture_args(
 }
 
 pub(crate) fn discover_pid(args: &CaptureArgs, pid: u32) -> Engine {
-    let view = ProcessView::open(ProcessViewId(0), pid).expect("retain the pid view");
+    let view = ProcessView::open(ProcessViewId::for_test(0), pid).expect("retain the pid view");
     Engine::discover(args, &Scope::Pid(pid), Some(view)).expect("unprivileged pid discover")
 }
 

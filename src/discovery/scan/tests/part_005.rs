@@ -19,7 +19,7 @@ fn mem_eacces_on_dead_leader_with_fallback_pin_stays_unavailable() {
         crate::process::generation_dead(pid),
         "fixture precondition: leader-Z reads dead via the bare pid"
     );
-    let view = crate::process::start_time_pinned_process_view_for_test(ProcessViewId(78), pid)
+    let view = crate::process::start_time_pinned_process_view_for_test(ProcessViewId::for_test(78), pid)
         .expect("a cold view opens through the live survivor");
     assert_eq!(
         view.original_exited(),
@@ -80,7 +80,7 @@ fn mem_non_exit_cold_proof_failures_stay_loud() {
         crate::process::generation_dead(pid),
         "fixture precondition: leader-Z reads dead via the bare pid"
     );
-    let view = ProcessView::open(ProcessViewId(79), pid)
+    let view = ProcessView::open(ProcessViewId::for_test(79), pid)
         .expect("a cold view opens through the live survivor");
     assert_eq!(
         view.original_exited(),
@@ -175,7 +175,7 @@ fn mem_known_exit_churn_stays_silent() {
         crate::process::process_is_zombie(pid),
         "fixture precondition: the leader is Z"
     );
-    let view = ProcessView::open(ProcessViewId(80), pid)
+    let view = ProcessView::open(ProcessViewId::for_test(80), pid)
         .expect("a cold view opens through the live survivor");
     let maps = b"00400000-00401000 r--p 00000000 08:01 1234 /bin/true\n".to_vec();
     let churn: &[&str] = &[
@@ -232,7 +232,7 @@ fn mem_enoent_after_reap_takes_the_exited_path() {
         .spawn()
         .expect("a sleeper spawns");
     let pid = child.id();
-    let view = ProcessView::open(ProcessViewId(81), pid).expect("a view opens on the live child");
+    let view = ProcessView::open(ProcessViewId::for_test(81), pid).expect("a view opens on the live child");
     child.kill().expect("the child dies on demand");
     child.wait().expect("the child is reaped");
     assert!(
@@ -265,7 +265,7 @@ fn mem_enoent_on_a_fallback_pinned_reaped_pid_takes_the_exited_path() {
         .spawn()
         .expect("a sleeper spawns");
     let pid = child.id();
-    let view = crate::process::start_time_pinned_process_view_for_test(ProcessViewId(83), pid)
+    let view = crate::process::start_time_pinned_process_view_for_test(ProcessViewId::for_test(83), pid)
         .expect("a fallback view opens on the live child");
     child.kill().expect("the child dies on demand");
     child.wait().expect("the child is reaped");
@@ -289,7 +289,7 @@ fn mem_enoent_on_a_fallback_pinned_reaped_pid_takes_the_exited_path() {
 #[test]
 fn mem_enoent_on_a_fallback_pinned_live_process_stays_unavailable() {
     let pid = std::process::id();
-    let view = crate::process::start_time_pinned_process_view_for_test(ProcessViewId(84), pid)
+    let view = crate::process::start_time_pinned_process_view_for_test(ProcessViewId::for_test(84), pid)
         .expect("a fallback view opens on the live process");
     assert_eq!(
         view.original_exited(),
@@ -317,7 +317,7 @@ fn mem_eacces_on_a_fallback_pinned_reaped_pid_takes_the_exited_path() {
         .spawn()
         .expect("a sleeper spawns");
     let pid = child.id();
-    let view = crate::process::start_time_pinned_process_view_for_test(ProcessViewId(85), pid)
+    let view = crate::process::start_time_pinned_process_view_for_test(ProcessViewId::for_test(85), pid)
         .expect("a fallback view opens on the live child");
     child.kill().expect("the child dies on demand");
     child.wait().expect("the child is reaped");
@@ -336,7 +336,7 @@ fn mem_eacces_on_a_fallback_pinned_reaped_pid_takes_the_exited_path() {
 #[test]
 fn mem_enoent_on_a_reused_pid_stays_unavailable() {
     let pid = std::process::id();
-    let view = crate::process::reused_process_view_for_test(ProcessViewId(86), pid)
+    let view = crate::process::reused_process_view_for_test(ProcessViewId::for_test(86), pid)
         .expect("a reused view builds on the live process");
     assert_eq!(
         view.original_exited(),
@@ -371,7 +371,7 @@ fn mem_esrch_on_dead_leader_with_live_member_stays_unavailable() {
         std::fs::metadata(format!("/proc/{pid}/task/{worker}")).is_ok(),
         "the member is live"
     );
-    let view = ProcessView::open(ProcessViewId(87), pid)
+    let view = ProcessView::open(ProcessViewId::for_test(87), pid)
         .expect("a cold view opens through the live survivor");
     assert_eq!(
         view.original_exited(),

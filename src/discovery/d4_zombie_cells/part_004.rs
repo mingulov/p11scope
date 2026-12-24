@@ -473,7 +473,7 @@ fn retained_view_scans_survivor_maps_after_leader_exit() {
     use crate::process::{ProcessView, ProcessViewId};
     let blocked = BlockedChild::fork();
     let tgid = blocked.tgid;
-    let view = ProcessView::open(ProcessViewId(7499), tgid).expect("a warm view opens while alive");
+    let view = ProcessView::open(ProcessViewId::for_test(7499), tgid).expect("a warm view opens while alive");
     let group = blocked.release();
     assert_eq!(group.tgid, tgid);
     assert_ne!(group.survivor, tgid, "the survivor is a nonleader");

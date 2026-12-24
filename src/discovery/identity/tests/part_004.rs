@@ -71,7 +71,7 @@
                 }
                 4 => {
                     let mut m = pin_set(&refs, false);
-                    m.refused_keys.insert((ProcessViewId(90), refs[0].0));
+                    m.refused_keys.insert((ProcessViewId::for_test(90), refs[0].0));
                     m
                 }
                 _ => {
@@ -344,7 +344,7 @@
     #[test]
     fn preexec_loader_key_uses_the_exact_kernel_maps_identity_on_overlay() {
         let (_dir, file) = probe_tempfile();
-        let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
         let maps_key = ObjectKey {
             device: Device {
                 major: 0,
@@ -367,7 +367,7 @@
     #[test]
     fn preexec_loader_key_uses_the_exact_kernel_maps_identity_on_btrfs() {
         let (_dir, file) = probe_tempfile();
-        let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
         let maps_key = ObjectKey {
             device: Device {
                 major: 0,
@@ -388,7 +388,7 @@
     #[test]
     fn preexec_loader_key_refuses_an_inconclusive_overlay_probe() {
         let (_dir, file) = probe_tempfile();
-        let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
         let probe = FakeSelfMappingProbe::new(true, None);
         assert!(
             preexec_object_key_with(&view, &file, &mut CaptureWorkBudget::default(), &probe)
@@ -400,7 +400,7 @@
     #[test]
     fn preexec_loader_key_keeps_the_mount_identity_off_overlayfs() {
         let (_dir, file) = probe_tempfile();
-        let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
         let probe = FakeSelfMappingProbe::new(false, None);
         let mut budget = CaptureWorkBudget::default();
         let fd_key = retained_object_key(&view, &file, &mut budget).unwrap();
@@ -418,7 +418,7 @@
         // inconclusive probe refuses instead of proving a future
         // mapping — while a kernel answer is used when it answers.
         let (_dir, file) = probe_tempfile();
-        let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
         let probe = FakeSelfMappingProbe::failing_checks(None);
         assert!(
             preexec_object_key_with(&view, &file, &mut CaptureWorkBudget::default(), &probe)
@@ -449,7 +449,7 @@
     #[test]
     fn preexec_loader_key_refuses_an_exhausted_capture_budget() {
         let (_dir, file) = probe_tempfile();
-        let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
         let mut budget = CaptureWorkBudget::default();
         assert!(!budget.charge(u64::MAX));
         assert!(preexec_object_key(&view, &file, &mut budget).is_err());
@@ -482,7 +482,7 @@
     #[test]
     fn a_cached_mount_table_is_read_once_and_again_after_a_change() {
         let witness = crate::process::MountChangeWitness::new();
-        let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
         let files: Vec<_> = ["/proc/self/exe", "/bin/sh", "/proc/self/status"]
             .iter()
             .map(|path| std::fs::File::open(path).unwrap())
@@ -514,7 +514,7 @@
         }
         assert_eq!(crate::process::mountinfo_reads_for_test() - before, 3);
 
-        let other = ProcessView::open(ProcessViewId(1), std::process::id()).unwrap();
+        let other = ProcessView::open(ProcessViewId::for_test(1), std::process::id()).unwrap();
         let before = crate::process::mountinfo_reads_for_test();
         retained_object_key_cached(&other, &files[0], &mut unchanged, &mut budget).unwrap();
         retained_object_key_cached(&other, &files[1], &mut unchanged, &mut budget).unwrap();
@@ -566,7 +566,7 @@
         // A view nobody keeps across passes (no parking grant, controller
         // ruling N3) refuses one-shot with the refusal reason and parks
         // nothing: no resume is promised.
-        let transient = ProcessView::open(ProcessViewId(1), std::process::id()).unwrap();
+        let transient = ProcessView::open(ProcessViewId::for_test(1), std::process::id()).unwrap();
         let refused = open_view_object(&transient, path, &mut leg_budget())
             .expect_err("an incomplete table never yields a key");
         assert_eq!(
@@ -581,7 +581,7 @@
         // The retained view (its owner grants parking) parks instead, and
         // the next pass resumes from the parked bytes to the same object.
         let pool = crate::semantics_edge::resources::SemanticResourcePool::default();
-        let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
         view.grant_mount_table_parking(pool.reserver());
         let witness = crate::process::MountChangeWitness::new();
         let reads = crate::process::mountinfo_reads_for_test();

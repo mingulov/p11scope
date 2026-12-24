@@ -25,7 +25,7 @@ fn drive_decode_scan_line(
     };
     let mut fixture = BracketFixture::new(8, false);
     let _mounts = pin_compact_mountinfo(&[&fixture.path]);
-    let view = ProcessView::open(ProcessViewId(71), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(71), std::process::id()).unwrap();
     let hooks = HookRegistry::builtin();
     let mut budget = CaptureWorkBudget::new(ScanLimits {
         per_object_bytes: u64::MAX,

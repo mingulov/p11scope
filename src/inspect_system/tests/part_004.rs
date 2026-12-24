@@ -149,7 +149,7 @@
             complete_scan: None,
             hints_examined: true,
             pid,
-            view: ProcessViewId(view),
+            view: ProcessViewId::for_test(view),
             status: MemberStatus::Scanned,
             work_disposition: MemberWorkDisposition::NoBudgetStop,
             own_work: 0,
@@ -183,7 +183,7 @@
             }
         }
         let mut provider = module(PROVIDER);
-        provider.view = ProcessViewId(0);
+        provider.view = ProcessViewId::for_test(0);
         // These twins exercise admission/attribution over a bound
         // provider, not bind refusal: the entry offset is a genuine
         // STT_FUNC/FDE start from the large owned ELF (in a PF_X
@@ -305,7 +305,7 @@
             starts.len()
         );
         let mut provider = module(PROVIDER);
-        provider.view = ProcessViewId(0);
+        provider.view = ProcessViewId::for_test(0);
         provider.tables = (0..tables)
             .map(|table| ScannedTable {
                 version: (2, 40),
@@ -481,7 +481,7 @@
             "the member row binds without loss"
         );
         let (pid, view, module) = &bound.reconciled[0];
-        assert_eq!((*pid, *view), (10_000, ProcessViewId(0)));
+        assert_eq!((*pid, *view), (10_000, ProcessViewId::for_test(0)));
         let claims = bound
             .aggregate
             .view_claims(*view)

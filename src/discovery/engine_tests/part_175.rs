@@ -69,7 +69,7 @@ impl LearnedLoad {
         engine.turnover.max_scan_pids = 0;
         engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
         engine.view_table.ids.set_next(1);
-        let view = ProcessView::open(ProcessViewId(0), loader.pid()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), loader.pid()).unwrap();
         engine.view_table.views.push(view);
         let (learner, messages) = std::sync::mpsc::sync_channel(8);
         engine.set_learned_rx_for_test(messages);
@@ -272,7 +272,7 @@ fn look_for_a_table_on_the_heap(run: bool) {
     load.learned(pid);
     let start = crate::attach::monotonic_ns().unwrap() + 1_000_000_000_000;
     let mut scans = 0;
-    let view = ProcessViewId(0);
+    let view = ProcessViewId::for_test(0);
     let mut hooks = Vec::new();
     for second in 0..14 {
         load.opened_by(1_000_000_000 + second);
@@ -308,7 +308,7 @@ fn an_exec_during_a_look_takes_the_loader_hooks_off() {
         load.learned(pid);
         let quiet = |engine: &Engine| engine.refresh_queue.is_empty();
         ticks_until(&mut load.engine, &mut load.session, quiet);
-        let view = ProcessViewId(0);
+        let view = ProcessViewId::for_test(0);
         let hooks = load.engine.loader_registry.ids_for_view(view);
         assert_eq!(hooks.len(), 1);
         let loader = load.engine.loader_registry.context(hooks[0]).unwrap().spec.loader;
@@ -425,7 +425,7 @@ fn a_requested_scan_comes_before_the_polls_that_wait() {
     let mut pids: Vec<_> = children.iter().map(|child| child.pid()).collect();
     pids.sort_unstable();
     for (id, pid) in (0..).zip(&pids) {
-        let view = ProcessView::open(ProcessViewId(id), *pid).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(id), *pid).unwrap();
         engine.view_table.views.push(view);
     }
     let views: BTreeSet<_> = engine.view_table.views.iter().map(ProcessView::id).collect();
@@ -434,7 +434,7 @@ fn a_requested_scan_comes_before_the_polls_that_wait() {
     for last in [MAX_POLLING_RESCANS, 3] {
         assert!(engine.request_refresh(pids[last], Some(1)));
         let first = engine.rescan_order(&views)[..2].to_vec();
-        assert!(first.contains(&ProcessViewId(last as u32)), "{last}: {first:?}");
+        assert!(first.contains(&ProcessViewId::for_test(last as u32)), "{last}: {first:?}");
     }
 }
 
@@ -484,7 +484,7 @@ fn a_program_that_never_stops_loading_is_named_once() {
         reason: MAPPINGS_KEPT_CHANGING_REASON.into(),
     };
     let other = half_loaded_children::module_with_a_table("/opt/q.so");
-    let view = ProcessViewId(9);
+    let view = ProcessViewId::for_test(9);
     for modules in [&[][..], std::slice::from_ref(&other)] {
         let look = |engine: &mut Engine, tick: u32| {
             engine.tick.inventory_tick_serial = u64::from(tick);

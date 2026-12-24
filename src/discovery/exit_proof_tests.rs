@@ -10,7 +10,7 @@ use super::*;
 fn capture_end_proves_a_held_view_through_its_pin() {
     use crate::discovery::exit_rescan::{ExitProof, ExitRescan};
     let mut child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
-    let view = ProcessView::open(ProcessViewId(9801), child.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(9801), child.pid()).unwrap();
     let mut engine = Engine::empty();
     engine.budget.exit_rescans_mut().hold(ExitRescan::new(
         view.id(),
@@ -31,7 +31,7 @@ fn capture_end_proves_a_held_view_through_its_pin() {
     drop(child);
 
     let live_child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
-    let live = ProcessView::open(ProcessViewId(9802), live_child.pid()).unwrap();
+    let live = ProcessView::open(ProcessViewId::for_test(9802), live_child.pid()).unwrap();
     let mut held = Engine::empty();
     held.budget.exit_rescans_mut().hold(ExitRescan::new(
         live.id(),
@@ -61,7 +61,7 @@ fn capture_end_proves_a_held_view_through_its_pin() {
 fn a_released_view_id_never_decides_another_process_record() {
     use crate::discovery::exit_rescan::{ExitProof, ExitRescan};
     let mut child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
-    let id = ProcessViewId(9803);
+    let id = ProcessViewId::for_test(9803);
     let view = ProcessView::open(id, child.pid()).unwrap();
     let mut engine = Engine::empty();
     engine.budget.exit_rescans_mut().hold(ExitRescan::new(
@@ -116,7 +116,7 @@ fn capture_end_proves_an_unreaped_single_task_zombie() {
     }
     let mut engine = Engine::empty();
     engine.budget.exit_rescans_mut().hold(ExitRescan::new(
-        ProcessViewId(9901),
+        ProcessViewId::for_test(9901),
         pid,
         1,
         Some(start_time),
@@ -162,7 +162,7 @@ fn capture_end_keeps_a_zombie_leader_with_a_live_member_unproven() {
     assert!(!crate::process::leader_is_sole_task(pid));
     let mut engine = Engine::empty();
     engine.budget.exit_rescans_mut().hold(ExitRescan::new(
-        ProcessViewId(9902),
+        ProcessViewId::for_test(9902),
         pid,
         1,
         Some(start_time),
@@ -183,7 +183,7 @@ fn capture_end_keeps_a_zombie_leader_with_a_live_member_unproven() {
 #[test]
 fn an_exe_read_after_the_generation_ended_is_not_kept() {
     let mut child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
-    let view = ProcessView::open(ProcessViewId(9603), child.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(9603), child.pid()).unwrap();
     child.inner_mut().kill().unwrap();
     child.inner_mut().wait().unwrap();
     view.sample_exe_with(|_| Some("/usr/bin/reused".into()));

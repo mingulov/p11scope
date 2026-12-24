@@ -26,7 +26,7 @@ fn fully_examined_shape_covers_same_shape_sharing() {
             key_is_identity: true,
             module_hint: None,
             mapped_identity: None,
-            view: ProcessViewId(0),
+            view: ProcessViewId::for_test(0),
             mount_namespace: crate::process::MountNamespaceId {
                 device: 0,
                 inode: 0,
@@ -197,7 +197,7 @@ fn reviewed_unproved_provider_must_not_cover_key_collision() {
             module_hint: None,
             mapped_identity: None,
             key_is_identity: false,
-            view: ProcessViewId(0),
+            view: ProcessViewId::for_test(0),
             mount_namespace: crate::process::MountNamespaceId {
                 device: 0,
                 inode: 0,

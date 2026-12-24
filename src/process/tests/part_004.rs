@@ -83,7 +83,7 @@
         if !witness.changed() {
             assert_eq!(text, expected, "the resumed table is the whole table");
         }
-        let plain = ProcessView::open(ProcessViewId(3), std::process::id()).unwrap();
+        let plain = ProcessView::open(ProcessViewId::for_test(3), std::process::id()).unwrap();
         assert!(
             !plain.mount_table_parking_granted(),
             "an ungranted view reports no grant"

@@ -1,7 +1,7 @@
 
 #[test]
 fn mixed_refresh_batch_does_not_settle_new_leader_until_next_outer_batch() {
-    let view = ProcessView::open(ProcessViewId(30), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(30), std::process::id()).unwrap();
     let mut leader: DiscoveryRecord = unsafe { std::mem::zeroed() };
     leader.kind = DISCOVERY_KIND_LEADER_EXIT;
     leader.pid_tgid = u64::from(view.pid()) << 32;
@@ -18,7 +18,7 @@ fn mixed_refresh_batch_does_not_settle_new_leader_until_next_outer_batch() {
     assert!(
         engine
             .leader_exit.pending_leader_exit_views
-            .contains(&ProcessViewId(30))
+            .contains(&ProcessViewId::for_test(30))
     );
 
     apply_ordinary_batch(&mut engine, &mut session, Vec::new())
@@ -29,7 +29,7 @@ fn mixed_refresh_batch_does_not_settle_new_leader_until_next_outer_batch() {
 
 #[test]
 fn named_pid_link_loss_continues_with_retained_view_and_partial_evidence() {
-    let view = ProcessView::open(ProcessViewId(28), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(28), std::process::id()).unwrap();
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
     record.kind = DISCOVERY_KIND_LEADER_EXIT;
     record.pid_tgid = u64::from(view.pid()) << 32;
@@ -50,7 +50,7 @@ fn named_pid_link_loss_continues_with_retained_view_and_partial_evidence() {
         engine
             .view_table.views
             .iter()
-            .any(|candidate| candidate.id() == ProcessViewId(28))
+            .any(|candidate| candidate.id() == ProcessViewId::for_test(28))
     );
     assert!(engine.leader_exit.pending_leader_exit_views.is_empty());
 }
@@ -83,7 +83,7 @@ fn batch_exit_dominates_exec_before_dead_pin_promotion() {
     let child1 = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
     wait_sleep_child_settled(child1.pid());
-    let view = ProcessView::open(ProcessViewId(18), child1.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(18), child1.pid()).unwrap();
     let hook_ts_ns = view.admitted_ns();
     let mut engine = Engine::empty();
     engine.view_table.views.push(view);
@@ -101,7 +101,7 @@ fn batch_exit_dominates_exec_before_dead_pin_promotion() {
     engine.promote_stale_execs(&mut pending);
 
     assert_eq!(
-        pending.get(&ProcessViewId(18)),
+        pending.get(&ProcessViewId::for_test(18)),
         Some(&RetirementCause::ExpectedRemoval)
     );
     assert!(!engine.refresh_queue.contains_key(&pid));
@@ -121,7 +121,7 @@ fn batch_exit_dominates_exec_before_dead_pin_promotion() {
     let child2 = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
     wait_sleep_child_settled(child2.pid());
-    let view = ProcessView::open(ProcessViewId(19), child2.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(19), child2.pid()).unwrap();
     let exec = record(DISCOVERY_KIND_EXEC, child2.pid(), view.admitted_ns());
     let mut engine = Engine::empty();
     engine.view_table.views.push(view);
@@ -131,7 +131,7 @@ fn batch_exit_dominates_exec_before_dead_pin_promotion() {
     engine.dispatch_lifecycle_record(&mut ScriptedSession::default(), &exec, &mut pending);
     engine.promote_stale_execs(&mut pending);
     assert_eq!(
-        pending.get(&ProcessViewId(19)),
+        pending.get(&ProcessViewId::for_test(19)),
         Some(&RetirementCause::ExpectedRemoval),
         "a pin that proves the original exited names the leader-exit transition"
     );
@@ -151,11 +151,11 @@ fn batch_exit_dominates_exec_before_dead_pin_promotion() {
     let child3 = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
     wait_sleep_child_settled(child3.pid());
-    let view = ProcessView::open(ProcessViewId(20), child3.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(20), child3.pid()).unwrap();
     let mut engine = Engine::empty();
     engine.view_table.views.push(view);
     let mut pending = PendingViewRetirements::new();
-    engine.queue_stale_views(&[ProcessViewId(20)].into_iter().collect(), &mut pending);
+    engine.queue_stale_views(&[ProcessViewId::for_test(20)].into_iter().collect(), &mut pending);
     child3.close();
 
     assert!(
@@ -187,7 +187,7 @@ fn a_named_target_that_provably_exited_ends_the_capture_rather_than_failing_it()
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
     wait_sleep_child_settled(child.pid());
-    let view = ProcessView::open(ProcessViewId(0), child.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), child.pid()).unwrap();
     record.kind = DISCOVERY_KIND_EXEC;
     record.pid_tgid = u64::from(child.pid()) << 32;
     record.hook_ts_ns = view.admitted_ns();
@@ -226,7 +226,7 @@ fn a_named_target_that_provably_exited_ends_the_capture_rather_than_failing_it()
 #[test]
 fn armed_expected_exit_without_views_is_not_a_lost_generation() {
     let (mut engine, context) = Engine::retiring_loader_context(std::process::id());
-    let view = ProcessViewId(0);
+    let view = ProcessViewId::for_test(0);
     // Settle the ExpectedRemoval the way process_discovery_records does:
     // the view is gone and its intent consumed, the arm records the
     // proven exit — but the loader ids are still draining.
@@ -273,7 +273,7 @@ fn armed_expected_exit_without_views_is_not_a_lost_generation() {
 #[test]
 fn stuck_cleanup_after_target_exit_ends_with_named_partial() {
     let (mut engine, _context) = Engine::retiring_loader_context(std::process::id());
-    let view = ProcessViewId(0);
+    let view = ProcessViewId::for_test(0);
     // Settle the ExpectedRemoval the way process_discovery_records does:
     // the view is gone and its intent consumed, the arm records the
     // proven exit — but the loader ids stay queued past the bound.
@@ -369,7 +369,7 @@ fn cleanup_that_keeps_progress_past_the_bound_finishes_complete() {
     use scopekit_elf::SymbolFact;
 
     let (mut engine, first) = Engine::retiring_loader_context(std::process::id());
-    let view = ProcessViewId(0);
+    let view = ProcessViewId::for_test(0);
     // A second attached loader context on the same view: two drain steps,
     // so one tick can make progress while the wait stays blocked.
     let prepared = engine
@@ -477,7 +477,7 @@ fn cleanup_that_keeps_progress_past_the_bound_finishes_complete() {
 #[test]
 fn cleanup_that_clears_in_time_ends_without_partial() {
     let (mut engine, context) = Engine::retiring_loader_context(std::process::id());
-    let view = ProcessViewId(0);
+    let view = ProcessViewId::for_test(0);
     engine.view_table.views.clear();
     engine.release_view_id(view);
     engine.retire.retirement_intents.clear();
@@ -524,7 +524,7 @@ fn cleanup_that_clears_in_time_ends_without_partial() {
 #[test]
 fn owned_target_reaped_latches_despite_stuck_cleanup() {
     let (mut engine, _context) = Engine::retiring_loader_context(std::process::id());
-    let view = ProcessViewId(0);
+    let view = ProcessViewId::for_test(0);
     engine.view_table.views.clear();
     engine.release_view_id(view);
     engine.retire.retirement_intents.clear();
@@ -596,7 +596,7 @@ fn cleanup_that_progresses_then_stalls_still_trips() {
     use scopekit_elf::SymbolFact;
 
     let (mut engine, first) = Engine::retiring_loader_context(std::process::id());
-    let view = ProcessViewId(0);
+    let view = ProcessViewId::for_test(0);
     // A second attached loader context on the same view: two drain steps,
     // so one tick can make progress while the wait stays blocked.
     let prepared = engine
@@ -736,7 +736,7 @@ fn cleanup_cycle_without_net_drain_still_trips() {
     use scopekit_elf::SymbolFact;
 
     let (mut engine, _first) = Engine::retiring_loader_context(std::process::id());
-    let view = ProcessViewId(0);
+    let view = ProcessViewId::for_test(0);
     assert_eq!(
         engine.loader_registry.ids_for_view(view).len(),
         1,

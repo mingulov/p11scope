@@ -16,7 +16,7 @@ fn teardown_pre_latched_stop_skips_wait_and_stays_loud() {
         subject: "capture discovery".into(),
         reason: "memory scan refused: initial mapping validation unavailable: empty or truncated /proc maps snapshot".into(),
     };
-    let (mut holder, pid, view) = teardown_spawn_until_window_hit(ProcessViewId(9105));
+    let (mut holder, pid, view) = teardown_spawn_until_window_hit(ProcessViewId::for_test(9105));
     // Deterministic stop: latched before the scan, so the teardown wait
     // always observes the stop instead of racing the zombie against a
     // 10 ms sleeper thread.
@@ -602,9 +602,9 @@ struct MoSharedPin {
 fn mo_shared_pin_parts() -> MoSharedPin {
     let key = overlay_key(u64::from(MO_VIEW_R));
     let module_r = overlay_module(key);
-    assert_eq!(module_r.view, ProcessViewId(MO_VIEW_R));
+    assert_eq!(module_r.view, ProcessViewId::for_test(MO_VIEW_R));
     let mut module_l = overlay_module(key);
-    module_l.view = ProcessViewId(MO_VIEW_L);
+    module_l.view = ProcessViewId::for_test(MO_VIEW_L);
     module_l.mount_namespace = mo_mount_namespace(MO_VIEW_L);
     let mut pins = overlay_view_pin(&module_l, 1000, OVERLAY_SHA, 1, false);
     record_scan_ownership(&mut pins, module_l.view, key, &module_l.path);
@@ -670,9 +670,9 @@ fn mo_bind_and_carry(pins: &mut PinnedObjects, modules: &[ScannedModule]) -> Vec
     let (bound, skipped) = bind_scanned_modules(modules, pins);
     assert!(skipped.is_empty(), "{skipped:?}");
     assert_eq!(bound.len(), modules.len(), "every fixture module binds");
-    pins.drop_view_claims(ProcessViewId(MO_VIEW_R));
+    pins.drop_view_claims(ProcessViewId::for_test(MO_VIEW_R));
     assert!(
-        pins.view_claims(ProcessViewId(MO_VIEW_R)).is_none(),
+        pins.view_claims(ProcessViewId::for_test(MO_VIEW_R)).is_none(),
         "the fixture starts with R carried"
     );
     bound
@@ -700,7 +700,7 @@ fn mo_generation_markers(engine: &Engine) -> usize {
 /// The retired view owns no claims — the terminal-retirement oracle.
 fn mo_assert_retired_claimless(pinned: &PinnedObjects, what: &str) {
     assert!(
-        pinned.view_claims(ProcessViewId(MO_VIEW_R)).is_none(),
+        pinned.view_claims(ProcessViewId::for_test(MO_VIEW_R)).is_none(),
         "the retired view owns no claims ({what})"
     );
 }
@@ -801,7 +801,7 @@ fn mo_captured_carried_candidate(engine: &Engine) -> &CapturedCandidateForTest {
             captured
                 .modules
                 .iter()
-                .any(|module| module.scanned.view == ProcessViewId(MO_VIEW_R))
+                .any(|module| module.scanned.view == ProcessViewId::for_test(MO_VIEW_R))
         })
         .expect("one captured candidate rides the carried row")
 }
@@ -844,7 +844,7 @@ fn mo_assert_discarded_candidate_ownership(
         "exactly the expected owners hold discarded-candidate claims ({what})"
     );
     for module in &captured.modules {
-        if module.scanned.view == ProcessViewId(MO_VIEW_R) {
+        if module.scanned.view == ProcessViewId::for_test(MO_VIEW_R) {
             continue;
         }
         assert!(

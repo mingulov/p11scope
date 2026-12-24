@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 #
-# Runtime jobs with one owner each. (stdout is not listed: it is the report's
+# Jobs with one owner each. (stdout is not listed: it is the report's
 # own channel, written by each report writer; print!/println! are refused.) The shipped app (src/lib.rs, src/main.rs)
 # denies these lints outside `cfg(test)`; only the owner file carries the allow.
 # Cargo.toml allows them for every other target of the package, and
@@ -41,6 +41,9 @@ disallowed-methods = [
     { path = "std::env::vars_os", reason = "owner: src/env_switches.rs (env_switches::vars_os)" },
     { path = "std::env::set_var", reason = "owner: src/env_switches.rs" },
     { path = "std::env::remove_var", reason = "owner: src/env_switches.rs" },
+    { path = "p11scope_model::ProcessViewId::at_index", reason = "view numbers come from the engine's view table (crates/model/src/view.rs)" },
+    { path = "p11scope_model::ProcessViewId::for_test", reason = "any number, for tests only (crates/model/src/view.rs)" },
+    { path = "p11scope_model::ViewIdAllocator::new", reason = "a second allocator would repeat the numbers of the engine's view table" },
     { path = "std::io::stderr", reason = "owner: src/sink.rs; diagnostics go through eprintln! or run/diagnostics.rs" },
     { path = "aya::maps::MapData::from_fd", reason = "a BPF map is reached through its owner (src/bpf_maps)" },
     { path = "aya::maps::MapData::from_id", reason = "a BPF map is reached through its owner (src/bpf_maps)" },

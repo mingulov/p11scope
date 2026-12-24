@@ -175,11 +175,11 @@ fn loader_arm_ignores_unrelated_pinned_object_change() {
     let (peer_pid, _) = fixture.spawn_peer("tabled-sibling");
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), peer_pid).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(1), peer_pid).unwrap());
     let peer_position = engine
         .view_table.views
         .iter()
-        .position(|view| view.id() == ProcessViewId(1))
+        .position(|view| view.id() == ProcessViewId::for_test(1))
         .expect("peer view index");
     let _changed = change_unrelated_pinned_object(&mut engine);
     engine
@@ -190,7 +190,7 @@ fn loader_arm_ignores_unrelated_pinned_object_change() {
             &mut PendingViewRetirements::new(),
         )
         .unwrap();
-    let peer_context = engine.loader_registry.ids_for_view(ProcessViewId(1))[0];
+    let peer_context = engine.loader_registry.ids_for_view(ProcessViewId::for_test(1))[0];
     assert!(
         engine
             .loader_registry
@@ -222,7 +222,7 @@ fn owned_prearm_ignores_unrelated_pinned_object_change() {
     engine.view_table.ids.set_next(1);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(0), child.pid()).unwrap());
     let mut session = ScriptedSession::default();
     session.dynamic_loader_reports_added = true;
     let _changed = change_unrelated_pinned_object(&mut engine);
@@ -255,11 +255,11 @@ fn owned_initial_ack_ignores_unrelated_pinned_object_change() {
     );
     let _changed = change_unrelated_pinned_object(&mut engine);
     assert!(
-        engine.owned_initial_exec_would_acknowledge(ProcessViewId(0)),
+        engine.owned_initial_exec_would_acknowledge(ProcessViewId::for_test(0)),
         "the preview acknowledges"
     );
     assert!(
-        engine.acknowledge_owned_initial_exec(ProcessViewId(0)),
+        engine.acknowledge_owned_initial_exec(ProcessViewId::for_test(0)),
         "the acknowledgment consumes"
     );
 }

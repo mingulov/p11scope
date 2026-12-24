@@ -20,7 +20,7 @@ fn named_initial_pin_wait_pends_for_retry_instead_of_terminating_startup() {
     // table fills — exactly like the production startup order.
     let provider = E07Provider::dlopen();
     let live_pid = std::process::id();
-    let named_view = ProcessView::open(ProcessViewId(0), live_pid).expect("the named view opens");
+    let named_view = ProcessView::open(ProcessViewId::for_test(0), live_pid).expect("the named view opens");
     let current = crate::test_support::isolation::FdLimitGuard::current();
     assert!(
         current.rlim_max >= SOFT,
@@ -204,7 +204,7 @@ fn named_initial_reserve_deferral_pends_for_retry_instead_of_terminating_startup
     const SOFT: u64 = 256;
     let provider = E07Provider::dlopen();
     let live_pid = std::process::id();
-    let named_view = ProcessView::open(ProcessViewId(0), live_pid).expect("the named view opens");
+    let named_view = ProcessView::open(ProcessViewId::for_test(0), live_pid).expect("the named view opens");
     let current = crate::test_support::isolation::FdLimitGuard::current();
     assert!(
         current.rlim_max >= SOFT,
@@ -355,7 +355,7 @@ fn named_initial_reserve_deferral_pends_for_retry_instead_of_terminating_startup
 #[test]
 fn cgroup_retries_retire_one_original_view_each_time_and_publish_partial() {
     let views: Vec<_> = (0..3)
-        .map(|id| ProcessView::open(ProcessViewId(id), std::process::id()).unwrap())
+        .map(|id| ProcessView::open(ProcessViewId::for_test(id), std::process::id()).unwrap())
         .collect();
     let original: Vec<_> = views.iter().map(ProcessView::id).collect();
     let mut discovered = lifecycle_discovered(views);
@@ -426,7 +426,7 @@ fn cgroup_retries_retire_one_original_view_each_time_and_publish_partial() {
 #[test]
 fn counter_start_readmits_retained_plan_under_its_budget_after_stale_removal() {
     let views: Vec<_> = (0..2)
-        .map(|id| ProcessView::open(ProcessViewId(id), std::process::id()).unwrap())
+        .map(|id| ProcessView::open(ProcessViewId::for_test(id), std::process::id()).unwrap())
         .collect();
     let stale = views[0].id();
     let mut discovered = lifecycle_discovered(views);
@@ -495,10 +495,10 @@ fn multi_process_start_retires_views_that_went_stale_during_attach_live() {
     let exiting_pid = exiting.borrow().0.id();
     wait_sleep_child_settled(exiting_pid);
     let views = vec![
-        ProcessView::open(ProcessViewId(0), exiting_pid).unwrap(),
-        crate::process::unprovable_process_view_for_test(ProcessViewId(1), std::process::id())
+        ProcessView::open(ProcessViewId::for_test(0), exiting_pid).unwrap(),
+        crate::process::unprovable_process_view_for_test(ProcessViewId::for_test(1), std::process::id())
             .unwrap(),
-        ProcessView::open(ProcessViewId(2), std::process::id()).unwrap(),
+        ProcessView::open(ProcessViewId::for_test(2), std::process::id()).unwrap(),
     ];
     let (exited, unprovable, kept) = (views[0].id(), views[1].id(), views[2].id());
     let mut discovered = lifecycle_discovered(views);
@@ -647,7 +647,7 @@ fn stale_only_identity_mismatch_becomes_manifest_fallback_for_stable_scope() {
         double_loaded: false,
         same_file_loads: 1,
         pre_copy_up: None,
-        view: ProcessViewId(0),
+        view: ProcessViewId::for_test(0),
         mount_namespace: current_mount_namespace(),
         key,
         path: path.clone(),
@@ -684,8 +684,8 @@ fn stale_only_identity_mismatch_becomes_manifest_fallback_for_stable_scope() {
     // Synthetic entry uses a fake offset; prove it so the strict rebuild
     // keeps capture viable the way the test intends.
     scan_pins.prove_scanned_entries_for_test(std::slice::from_ref(&module));
-    let stale = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
-    let stable = ProcessView::open(ProcessViewId(1), std::process::id()).unwrap();
+    let stale = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
+    let stable = ProcessView::open(ProcessViewId::for_test(1), std::process::id()).unwrap();
     let stale_id = stale.id();
     let input = ManifestInput {
         path: PathBuf::from("stale-manifest.json"),
@@ -814,7 +814,7 @@ fn later_manifest_identity_collision_drops_stale_scan_ids_before_planning() {
     std::fs::copy("/bin/true", &dependency).unwrap();
     let input =
         manifest_input_from_pinning("later-collision.json", valid_manifest_for(&paths, &targets));
-    let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let stale = view.id();
     let mut discovered = lifecycle_discovered(vec![view]);
     discovered.view_table.scan_inputs.insert(

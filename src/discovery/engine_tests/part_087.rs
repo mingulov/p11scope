@@ -16,7 +16,7 @@ fn pressure_service_diverts_nested_terminal_pulls_behind_parked() {
     let pid2 = fixture.spawn_peer();
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), pid2).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(1), pid2).unwrap());
     engine.view_table.ids.set_next(2);
     // The foreign journal pends with an incomplete batch before the head
     // parks; the nested pull it triggers must divert, never dispatch.
@@ -199,7 +199,7 @@ fn pressure_diverted_exit_for_parked_head_files_the_refresh_loss() {
     let pid2 = fixture.spawn_peer();
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), pid2).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(1), pid2).unwrap());
     engine.view_table.ids.set_next(2);
     engine
         .begin_terminal_drain(armed, Vec::new(), || {
@@ -222,7 +222,7 @@ fn pressure_diverted_exit_for_parked_head_files_the_refresh_loss() {
         assert!(engine.request_refresh_consumed_for_view(
             FAKE_PID_FLOOR + offset,
             Some(2_000 + u64::from(offset)),
-            ProcessViewId(1000 + offset),
+            ProcessViewId::for_test(1000 + offset),
         ));
         std::fs::create_dir(proc_root.path().join((FAKE_PID_FLOOR + offset).to_string())).unwrap();
     }
@@ -317,7 +317,7 @@ fn pressure_diverted_stale_exit_for_parked_head_still_defers_unfinished() {
     let pid2 = fixture.spawn_peer();
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), pid2).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(1), pid2).unwrap());
     engine.view_table.ids.set_next(2);
     engine
         .begin_terminal_drain(armed, Vec::new(), || {
@@ -333,7 +333,7 @@ fn pressure_diverted_stale_exit_for_parked_head_still_defers_unfinished() {
         assert!(engine.request_refresh_consumed_for_view(
             FAKE_PID_FLOOR + offset,
             Some(2_000 + u64::from(offset)),
-            ProcessViewId(1000 + offset),
+            ProcessViewId::for_test(1000 + offset),
         ));
         std::fs::create_dir(proc_root.path().join((FAKE_PID_FLOOR + offset).to_string())).unwrap();
     }

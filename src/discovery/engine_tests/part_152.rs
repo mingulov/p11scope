@@ -354,7 +354,7 @@ fn initial_exports_for_newcomer_admitted_during_arming_retries_without_a_stale_g
     let (parent, mut engine, _modules) = engine_with_one_accepted_provider();
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     wait_sleep_child_settled(child.pid());
-    let child_view = ProcessViewId(4);
+    let child_view = ProcessViewId::for_test(4);
     engine.view_table.ids.set_next(5);
     engine
         .view_table.views
@@ -565,7 +565,7 @@ fn skipped_arm_stride_caps_probes_at_graph_stride() {
         engine.view_table.views[0].uses_pidfd_pin(),
     )];
     for index in 0..63u32 {
-        let view = ProcessViewId(4 + index);
+        let view = ProcessViewId::for_test(4 + index);
         engine.view_table.views.push(ProcessView::open(view, me_pid).unwrap());
         let mut module = engine.publish.modules[0].clone();
         module.scanned.view = view;
@@ -578,7 +578,7 @@ fn skipped_arm_stride_caps_probes_at_graph_stride() {
             .uses_pidfd_pin();
         candidates.push((view, me_pid, pidfd));
     }
-    let last = ProcessViewId(67);
+    let last = ProcessViewId::for_test(67);
     engine
         .view_table.views
         .push(ProcessView::open(last, last_pid).unwrap());
@@ -656,7 +656,7 @@ fn skipped_arm_stride_deferral_resumes_without_loss() {
     let child_c = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     wait_sleep_child_settled(child_c.pid());
     let view_a = engine.view_table.views[0].id();
-    for (view, child) in [(ProcessViewId(4), &child_b), (ProcessViewId(5), &child_c)] {
+    for (view, child) in [(ProcessViewId::for_test(4), &child_b), (ProcessViewId::for_test(5), &child_c)] {
         engine
             .view_table.views
             .push(ProcessView::open(view, child.pid()).unwrap());
@@ -669,7 +669,7 @@ fn skipped_arm_stride_deferral_resumes_without_loss() {
         assert!(engine.request_refresh(pid, crate::attach::monotonic_ns()));
     }
     // Pass one with a bound of one: only the first candidate stamps.
-    let pass_one: Vec<(ProcessViewId, u32, bool)> = [view_a, ProcessViewId(4), ProcessViewId(5)]
+    let pass_one: Vec<(ProcessViewId, u32, bool)> = [view_a, ProcessViewId::for_test(4), ProcessViewId::for_test(5)]
         .iter()
         .map(|id| {
             let view = engine
@@ -687,7 +687,7 @@ fn skipped_arm_stride_deferral_resumes_without_loss() {
     let deferred = engine.stamp_skipped_arm_marks(&pass_one, 1);
     assert_eq!(
         deferred,
-        BTreeSet::from([ProcessViewId(4), ProcessViewId(5)])
+        BTreeSet::from([ProcessViewId::for_test(4), ProcessViewId::for_test(5)])
     );
     assert_eq!(
         engine.getter.stamp_units_spent_for_test, 1,
@@ -701,8 +701,8 @@ fn skipped_arm_stride_deferral_resumes_without_loss() {
         "the stamped view holds its mark"
     );
     for (pid, view) in [
-        (child_b.pid(), ProcessViewId(4)),
-        (child_c.pid(), ProcessViewId(5)),
+        (child_b.pid(), ProcessViewId::for_test(4)),
+        (child_c.pid(), ProcessViewId::for_test(5)),
     ] {
         let entry = engine
             .refresh_queue
@@ -735,7 +735,7 @@ fn skipped_arm_stride_deferral_resumes_without_loss() {
         "one unit per examined candidate across both passes"
     );
     let mut session = ScriptedSession::default();
-    for view in [view_a, ProcessViewId(4), ProcessViewId(5)] {
+    for view in [view_a, ProcessViewId::for_test(4), ProcessViewId::for_test(5)] {
         let outcome = engine.attach_refreshed_exports(view, &mut session, &mut true);
         assert!(
             !outcome.0 && !outcome.1 && outcome.2,
@@ -770,7 +770,7 @@ fn skipped_arm_stamp_guards_matrix() {
     // Control first: it stamps and marks the shared pid entry, so a
     // dropped registry guard (stamping the prepared view after it)
     // observably overwrites the mark.
-    let control = ProcessViewId(4);
+    let control = ProcessViewId::for_test(4);
     engine
         .view_table.views
         .push(ProcessView::open(control, child.pid()).unwrap());
@@ -803,7 +803,7 @@ fn skipped_arm_stamp_guards_matrix() {
     let dead_child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     wait_sleep_child_settled(dead_child.pid());
     let dead_pid = dead_child.pid();
-    let dead = ProcessViewId(5);
+    let dead = ProcessViewId::for_test(5);
     engine
         .view_table.views
         .push(ProcessView::open(dead, dead_pid).unwrap());
@@ -819,7 +819,7 @@ fn skipped_arm_stamp_guards_matrix() {
         "premise: the dead view reads dead"
     );
     // Export-less live view on the test's own pid.
-    let bare = ProcessViewId(6);
+    let bare = ProcessViewId::for_test(6);
     engine.view_table.views.push(ProcessView::open(bare, me_pid).unwrap());
     let mut bare_module = engine.publish.modules[0].clone();
     bare_module.scanned.view = bare;

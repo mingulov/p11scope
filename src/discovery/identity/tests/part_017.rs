@@ -183,7 +183,7 @@
         assert_eq!(pins.revision(), 1);
         // A replace bumps twice (the replace plus the incoming merge).
         let _ = pins.replace_view_pins_proven(
-            ProcessViewId(3),
+            ProcessViewId::for_test(3),
             PinnedObjects::empty(),
             &[],
             RetirementProof::IdentityChanged,
@@ -191,7 +191,7 @@
         assert_eq!(pins.revision(), 3);
         // Removing a view that was never there changes nothing.
         assert!(
-            pins.retire_view_only_if_proven_gone(ProcessViewId(9), RetirementProof::Exited)
+            pins.retire_view_only_if_proven_gone(ProcessViewId::for_test(9), RetirementProof::Exited)
                 .is_none()
         );
         assert_eq!(pins.revision(), 3);
@@ -213,7 +213,7 @@
         for index in 0..3 {
             let path = dir.path().join(format!("provider-{index}.so"));
             std::fs::copy("/usr/bin/true", &path).unwrap();
-            let view = ProcessView::open(ProcessViewId(index + 1), std::process::id()).unwrap();
+            let view = ProcessView::open(ProcessViewId::for_test(index + 1), std::process::id()).unwrap();
             // Btrfs st_dev names the subvolume, unlike maps/mountinfo. Obtain
             // the actual comparable key through the SAME retained view before
             // sending the row through ordinary opened-file pin validation.
@@ -240,7 +240,7 @@
         // A second ACTUAL process-view pin shares the first opened provider.
         // The controlled table rows exercise value transformation only; they
         // do not constitute a bootstrap/attachment receipt.
-        let view = ProcessView::open(ProcessViewId(2), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(2), std::process::id()).unwrap();
         let mut shared = modules[0].clone();
         shared.view = view.id();
         let (pins, skipped) = pin_scanned_view_objects(
@@ -346,7 +346,7 @@
         // The refusing view's observation, then a peer view's proof.
         record_scanned_candidate(
             &mut pins,
-            ProcessViewId(1),
+            ProcessViewId::for_test(1),
             raw.clone(),
             Err(PinOutcome::Unproven {
                 cause: UnprovenCause::OpenFailed,
@@ -357,7 +357,7 @@
         );
         record_scanned_candidate(
             &mut pins,
-            ProcessViewId(2),
+            ProcessViewId::for_test(2),
             raw.clone(),
             Ok(entry),
             &mut skipped,
@@ -366,7 +366,7 @@
         assert_eq!(pins.pinned().count(), 1);
         assert_eq!(
             pins.refused_keys,
-            BTreeSet::from([(ProcessViewId(1), key)]),
+            BTreeSet::from([(ProcessViewId::for_test(1), key)]),
             "the source carries one refused pair"
         );
         let pool = SemanticResourcePool::default();
@@ -389,7 +389,7 @@
         let mut filed = Vec::new();
         record_scanned_candidate(
             &mut replayed,
-            ProcessViewId(1),
+            ProcessViewId::for_test(1),
             raw,
             Ok(entry),
             &mut filed,
@@ -415,12 +415,12 @@
         let pool = SemanticResourcePool::default();
         let selection = conservative_selection(
             &pool,
-            BTreeSet::from([ProcessViewId(1)]),
+            BTreeSet::from([ProcessViewId::for_test(1)]),
             BTreeSet::from([rejected]),
         );
         let reserve = pool.reserver();
         let mut expected = source.clone();
-        expected.retire_view_only_if_proven_gone(ProcessViewId(1), RetirementProof::Exited);
+        expected.retire_view_only_if_proven_gone(ProcessViewId::for_test(1), RetirementProof::Exited);
         let expected_skipped = expected.reapply_rejected_keys(&BTreeSet::from([rejected]));
         let source_revision = source.revision();
         let initial_charge = pool.snapshot().charged_bytes;
@@ -497,7 +497,7 @@
         let pool = SemanticResourcePool::default();
         let selection = conservative_selection(
             &pool,
-            BTreeSet::from([ProcessViewId(1)]),
+            BTreeSet::from([ProcessViewId::for_test(1)]),
             BTreeSet::from([modules[1].key]),
         );
         let reserve = pool.reserver();
@@ -535,7 +535,7 @@
             let pool = SemanticResourcePool::default();
             let selection = conservative_selection(
                 &pool,
-                BTreeSet::from([ProcessViewId(1)]),
+                BTreeSet::from([ProcessViewId::for_test(1)]),
                 BTreeSet::from([modules[1].key]),
             );
             let reserve = pool.reserver();
@@ -581,7 +581,7 @@
             let reserve = pool.reserver();
             let selection = conservative_selection(
                 &pool,
-                BTreeSet::from([ProcessViewId(1), ProcessViewId(9), ProcessViewId(20)]),
+                BTreeSet::from([ProcessViewId::for_test(1), ProcessViewId::for_test(9), ProcessViewId::for_test(20)]),
                 BTreeSet::new(),
             );
             let mut cursor = PinnedConservativeCursor::new();
@@ -594,7 +594,7 @@
             let foreign = source.clone();
             let other_selection = conservative_selection(
                 &pool,
-                BTreeSet::from([ProcessViewId(1), ProcessViewId(10), ProcessViewId(20)]),
+                BTreeSet::from([ProcessViewId::for_test(1), ProcessViewId::for_test(10), ProcessViewId::for_test(20)]),
                 BTreeSet::new(),
             );
             let other_pool = SemanticResourcePool::default();
@@ -655,7 +655,7 @@
         for foreign in [false, true] {
             let owner = SemanticResourcePool::default();
             let other = SemanticResourcePool::default();
-            let retired = BTreeSet::from([ProcessViewId(3)]);
+            let retired = BTreeSet::from([ProcessViewId::for_test(3)]);
             let rejected = BTreeSet::new();
             let required = ConservativePinSelection::storage_bound(1, 0).unwrap();
             let storage = owner
@@ -673,7 +673,7 @@
             .unwrap_err();
             assert_eq!(owner.snapshot().charged_bytes, charged);
             let (retired, rejected, storage) = refusal.into_originals();
-            assert_eq!(retired, BTreeSet::from([ProcessViewId(3)]));
+            assert_eq!(retired, BTreeSet::from([ProcessViewId::for_test(3)]));
             assert!(rejected.is_empty());
             assert!(owner.reserver().covers(&storage, required - 1));
             assert_eq!(owner.snapshot().charged_bytes, charged);

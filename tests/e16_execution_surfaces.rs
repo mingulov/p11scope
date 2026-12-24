@@ -463,7 +463,7 @@ fn args_for(pid: u32, hint: &Path) -> CaptureArgs {
 
 /// `--pid <held child> --module <hint>` discovery: plan only, no BPF.
 fn discover(pid: u32, hint: &Path) -> Engine {
-    let view = ProcessView::open(ProcessViewId(0), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), pid).unwrap();
     Engine::discover(&args_for(pid, hint), &Scope::Pid(pid), Some(view)).unwrap()
 }
 

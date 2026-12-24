@@ -113,7 +113,7 @@ fn loader_pin_reuse_keeps_generation_checks_at_apply() {
 #[test]
 fn exact_loader_pin_is_view_owned_but_not_a_provider_module() {
     let child = SettledChild::spawn();
-    let view = ProcessView::open(ProcessViewId(0), child.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), child.pid()).unwrap();
     let (raw_modules, mut provider_pins) = pinned_owned_fixture();
     let provider_modules = reconcile_for_test(&raw_modules, &mut provider_pins);
     let mut engine = Engine::empty();
@@ -266,7 +266,7 @@ fn loader_collision_candidate_keeps_provider_retirement_without_loader_id() {
         &path,
     )
     .unwrap();
-    let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -335,18 +335,18 @@ fn loader_collision_candidate_keeps_provider_retirement_without_loader_id() {
     };
     let prepared = engine
         .loader_registry
-        .preflight(context_spec(ProcessViewId(80)))
+        .preflight(context_spec(ProcessViewId::for_test(80)))
         .unwrap();
     let prepared = engine.loader_registry.prepare(prepared).unwrap();
     let attached = engine
         .loader_registry
-        .preflight(context_spec(ProcessViewId(81)))
+        .preflight(context_spec(ProcessViewId::for_test(81)))
         .unwrap();
     let attached = engine.loader_registry.prepare(attached).unwrap();
     engine.loader_registry.mark_attached(attached).unwrap();
     let tombstoned = engine
         .loader_registry
-        .preflight(context_spec(ProcessViewId(82)))
+        .preflight(context_spec(ProcessViewId::for_test(82)))
         .unwrap();
     let tombstoned = engine.loader_registry.prepare(tombstoned).unwrap();
     engine.loader_registry.mark_attached(tombstoned).unwrap();
@@ -502,7 +502,7 @@ fn conservative_intent_survives_refusal_until_current_candidate_commits() {
 
     let mut pending_views = PendingViewRetirements::new();
     let refused = ApplyOutcome {
-        stale_views: [ProcessViewId(91)].into_iter().collect(),
+        stale_views: [ProcessViewId::for_test(91)].into_iter().collect(),
         newly_rejected_keys: rejected_keys.clone(),
         ..ApplyOutcome::default()
     };
@@ -544,8 +544,8 @@ fn candidate_admission_keeps_exact_retained_and_local_stale_view_ids() {
         view
     }
 
-    let retained = exited_view(ProcessViewId(90));
-    let local_new = exited_view(ProcessViewId(91));
+    let retained = exited_view(ProcessViewId::for_test(90));
+    let local_new = exited_view(ProcessViewId::for_test(91));
     let candidate_views = [retained.id(), local_new.id()].into_iter().collect();
     let admission = candidate_admission(
         std::slice::from_ref(&retained),
@@ -613,7 +613,7 @@ fn every_pre_mutation_refusal_latches_shared_active_slot_provenance() {
         (
             "stale generation",
             CandidateAdmission {
-                stale_views: [ProcessViewId(91)].into_iter().collect(),
+                stale_views: [ProcessViewId::for_test(91)].into_iter().collect(),
                 targets_ok: true,
                 ..CandidateAdmission::default()
             },
@@ -656,13 +656,13 @@ fn every_pre_mutation_refusal_latches_shared_active_slot_provenance() {
 
 #[test]
 fn context_free_refresh_does_not_create_retirement_intent() {
-    let removed = [ProcessViewId(1)].into_iter().collect();
-    let context_views = [ProcessViewId(2)].into_iter().collect();
-    let failed = [ProcessViewId(3)].into_iter().collect();
+    let removed = [ProcessViewId::for_test(1)].into_iter().collect();
+    let context_views = [ProcessViewId::for_test(2)].into_iter().collect();
+    let failed = [ProcessViewId::for_test(3)].into_iter().collect();
 
     assert_eq!(
         completed_retirement_intent(&removed, &context_views, &failed),
-        [ProcessViewId(1), ProcessViewId(2)].into_iter().collect(),
+        [ProcessViewId::for_test(1), ProcessViewId::for_test(2)].into_iter().collect(),
         "removed views and successful context retirements persist; a context-free refresh does not"
     );
 }
@@ -670,7 +670,7 @@ fn context_free_refresh_does_not_create_retirement_intent() {
 #[test]
 fn post_retirement_local_new_stale_requires_conservative_apply() {
     let stale = CandidateAdmission {
-        stale_views: [ProcessViewId(91)].into_iter().collect(),
+        stale_views: [ProcessViewId::for_test(91)].into_iter().collect(),
         targets_ok: true,
         ..CandidateAdmission::default()
     };
@@ -687,7 +687,7 @@ fn post_retirement_local_new_stale_requires_conservative_apply() {
 
 #[test]
 fn post_attach_generation_loss_detaches_and_cannot_commit_stale_candidate() {
-    let view = ProcessView::open(ProcessViewId(91), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(91), std::process::id()).unwrap();
     let checks = Cell::new(0usize);
     let outcome = generation_checked_mutation(
         || {

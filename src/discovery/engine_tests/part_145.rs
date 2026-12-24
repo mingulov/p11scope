@@ -38,7 +38,7 @@ fn merge_ownership_direct_multi_row_link_drops_on_superseded_mapping() {
     // unlinked history — it must never point at another mapping's row.
     let key = mo_merge_key();
     let path = "/opt/p.so";
-    let view = ProcessViewId(0);
+    let view = ProcessViewId::for_test(0);
     let existing = mo_merge_module(view, key, path, vec![], vec![]);
     let incoming = mo_merge_module(
         view,
@@ -84,7 +84,7 @@ fn merge_ownership_direct_repeated_remap_coalesces_unlinked_history() {
     // association coalesces with its equivalent unlinked record.
     let key = mo_merge_key();
     let path = "/opt/p.so";
-    let view = ProcessViewId(0);
+    let view = ProcessViewId::for_test(0);
     let mut modules = vec![mo_merge_module(
         view,
         key,
@@ -132,7 +132,7 @@ fn merge_ownership_direct_multi_row_union_grants_no_linkage() {
     // stays count-only.
     let key = mo_merge_key();
     let path = "/opt/p.so";
-    let view = ProcessViewId(0);
+    let view = ProcessViewId::for_test(0);
     let existing = mo_merge_module(view, key, path, vec![], vec![]);
     let incoming = mo_merge_module(
         view,
@@ -229,7 +229,7 @@ fn merge_ownership_e1_refresh_multi_row_link_drops() {
     // mapping; its link survives and the first mapping's link drops.
     let key = mo_merge_key();
     let path = "/opt/p.so";
-    let view = ProcessViewId(7);
+    let view = ProcessViewId::for_test(7);
     // The retained row sits at a third address with live slots, so the
     // owned-run rescan carry rides it into the raw set as the union
     // target; both incoming rows remap onto it in turn.
@@ -291,7 +291,7 @@ fn merge_ownership_e1_repeated_refresh_coalesces_history() {
     // table keep one history row, not one per remap.
     let key = mo_merge_key();
     let path = "/opt/p.so";
-    let view = ProcessViewId(7);
+    let view = ProcessViewId::for_test(7);
     let mut engine = mo_merge_engine(
         view,
         key,
@@ -387,7 +387,7 @@ fn merge_ownership_e4_lowered_multi_row_link_drops() {
     // mapping; its link survives and the first mapping's link drops.
     let key = mo_merge_key();
     let path = "/opt/p.so";
-    let view = ProcessViewId(7);
+    let view = ProcessViewId::for_test(7);
     let mut engine = mo_merge_engine(view, key, path, vec![], vec![]);
     let lowered = mo_merge_module(
         view,
@@ -432,7 +432,7 @@ fn merge_ownership_e4_repeated_lowering_coalesces_history() {
     // table keep one history row, not one per remap.
     let key = mo_merge_key();
     let path = "/opt/p.so";
-    let view = ProcessViewId(7);
+    let view = ProcessViewId::for_test(7);
     let mut engine = mo_merge_engine(
         view,
         key,
@@ -558,7 +558,7 @@ fn admission_owner1_inventory_candidate_keeps_peer_and_binds_no_refused_module()
         // view, whose own pin failed — no fresh pin, no ownership
         // claim, one named skip. Mirrors the fresh per-scan set
         // production absorbs for the candidate.
-        let view2 = ProcessViewId(211);
+        let view2 = ProcessViewId::for_test(211);
         let mut newcomer = raw.clone();
         newcomer.view = view2;
         let (fresh, skips) = match leg {
@@ -631,7 +631,7 @@ fn admission_owner1_rebuild_keeps_peer_and_binds_no_refused_module() {
     for leg in ["carried", "clean"] {
         let (raw, pins) = admission_owner1_proven_peer(212, 4);
         let mut newcomer = raw.clone();
-        newcomer.view = ProcessViewId(213);
+        newcomer.view = ProcessViewId::for_test(213);
         let (fresh, skips) = match leg {
             "carried" => admission_owner1_failed_fresh(raw.key),
             _ => admission_owner1_unproven_fresh(),
@@ -688,7 +688,7 @@ fn admission_owner1_snapshot_binds_no_refused_module() {
     for leg in ["carried", "clean"] {
         let (raw, pins) = admission_owner1_proven_peer(214, 4);
         let mut newcomer = raw.clone();
-        newcomer.view = ProcessViewId(215);
+        newcomer.view = ProcessViewId::for_test(215);
         let (fresh, skips) = match leg {
             "carried" => admission_owner1_failed_fresh(raw.key),
             _ => admission_owner1_unproven_fresh(),

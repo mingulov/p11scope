@@ -286,7 +286,7 @@ fn a_generation_lost_before_replacement_leaves_the_detached_targets_inactive() {
     // reaped inside the apply's second detach. The test never waits on it.
     let _lost_guard = spawn_execed_sleep();
     let lost = _lost_guard.pid();
-    let lost_view = ProcessView::open(ProcessViewId(4), lost).unwrap();
+    let lost_view = ProcessView::open(ProcessViewId::for_test(4), lost).unwrap();
     engine.view_table.ids.set_next(5);
     let lost_module = child_provider_modules(&lost_view)[1].clone();
     let lost_pins = pin_test_modules(&lost_view, std::slice::from_ref(&lost_module));
@@ -377,7 +377,7 @@ fn u07_replay(
 #[test]
 fn a_refused_conservative_replay_closes_the_tick() {
     let (child, mut engine, _) = engine_with_one_accepted_provider();
-    let retired = ProcessViewId(9);
+    let retired = ProcessViewId::for_test(9);
     let mut session = ScriptedSession::default();
     session.refuse_preflights([true]);
 
@@ -408,7 +408,7 @@ fn a_retired_conservative_replay_closes_the_tick() {
     // seam kills and reaps it.
     session.lose_generations_at_detach([Some(child.pid())]);
 
-    let (outcome, additions) = u07_replay(&mut engine, &mut session, ProcessViewId(9));
+    let (outcome, additions) = u07_replay(&mut engine, &mut session, ProcessViewId::for_test(9));
 
     assert_eq!(
         outcome.disposition,
@@ -435,7 +435,7 @@ fn a_retired_conservative_replay_closes_the_tick() {
 #[test]
 fn a_conservative_replay_that_cannot_be_rebuilt_closes_the_tick() {
     let (child, mut engine, _) = engine_with_one_accepted_provider();
-    let retired = ProcessViewId(9);
+    let retired = ProcessViewId::for_test(9);
     // The capture-lifetime module registry no longer maps the accepted
     // provider bijectively, so no candidate over it can be rebuilt. Remove
     // its reverse mapping: another process's first mapped object can have
@@ -478,7 +478,7 @@ fn a_conservative_replay_that_cannot_be_rebuilt_closes_the_tick() {
 #[test]
 fn a_conservative_replay_that_cannot_be_applied_closes_the_tick() {
     let (child, mut engine, _) = engine_with_one_accepted_provider();
-    let retired = ProcessViewId(9);
+    let retired = ProcessViewId::for_test(9);
     // The accepted manifest history lost its source ordinals, so the replay's
     // publication preflight refuses before any link mutation.
     engine.inputs.manifest_ordinals.push(0);
@@ -525,10 +525,10 @@ fn view_id_ceiling_follows_max_scan_pids() {
 fn retain_view_id_advances_the_floor_and_names_the_ceiling() {
     let mut engine = Engine::empty();
     engine.turnover.max_scan_pids = 2;
-    engine.retain_view_id(ProcessViewId(1)).unwrap();
+    engine.retain_view_id(ProcessViewId::for_test(1)).unwrap();
     assert_eq!(engine.view_table.ids.next(), 2);
     assert!(engine.allocate_view_id().is_err());
-    let error = engine.retain_view_id(ProcessViewId(2)).unwrap_err();
+    let error = engine.retain_view_id(ProcessViewId::for_test(2)).unwrap_err();
     assert_eq!(
         error.to_string(),
         "capture process-view capacity 2 is exhausted"
@@ -713,7 +713,7 @@ fn same_object_scan_and_manifest(
     PinnedObjects,
     ManifestInput,
 ) {
-    let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let mut modules = vec![fixture.scanned_module(&view)];
     let mut pins = pin_test_module(&view, &modules[0]);
     assert_eq!(modules.len(), 1);

@@ -19,7 +19,7 @@ fn a_failed_hash_attempt_still_consumes_the_capture_budget() {
         double_loaded: false,
         same_file_loads: 1,
         pre_copy_up: None,
-        view: ProcessViewId(0),
+        view: ProcessViewId::for_test(0),
         mount_namespace: current_mount_namespace(),
         key: manifest_key(path),
         path: path.display().to_string(),

@@ -169,12 +169,14 @@ fn order_ledger_eviction_pins_only_pids_an_undecided_record_names() {
     engine.inputs.scope = Scope::System;
     let own = std::process::id();
     engine.view_table.views.push(
-        ProcessView::open(ProcessViewId(7001), own).expect("a view on the live test process"),
+        ProcessView::open(ProcessViewId::for_test(7001), own)
+            .expect("a view on the live test process"),
     );
     let mut dead_guard = e06_spawn_sleeps(1);
     let dead_pid = dead_guard[0].pid();
     engine.view_table.views.push(
-        ProcessView::open(ProcessViewId(7002), dead_pid).expect("a view on the soon-dead child"),
+        ProcessView::open(ProcessViewId::for_test(7002), dead_pid)
+            .expect("a view on the soon-dead child"),
     );
     let queued: Vec<u32> = [71_003, 71_004, 71_005]
         .into_iter()
@@ -591,7 +593,7 @@ fn order_ledger_pressure_fresh_divert_survives_later_pass_retirement() {
     engine
         .view_table
         .views
-        .push(ProcessView::open(ProcessViewId(1), pid2).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(1), pid2).unwrap());
     engine.view_table.ids.set_next(2);
     engine
         .begin_terminal_drain(armed, Vec::new(), || {
@@ -607,7 +609,7 @@ fn order_ledger_pressure_fresh_divert_survives_later_pass_retirement() {
         assert!(engine.request_refresh_consumed_for_view(
             FAKE_PID_FLOOR + offset,
             Some(2_000 + u64::from(offset)),
-            ProcessViewId(1000 + offset),
+            ProcessViewId::for_test(1000 + offset),
         ));
         std::fs::create_dir(proc_root.path().join((FAKE_PID_FLOOR + offset).to_string())).unwrap();
     }

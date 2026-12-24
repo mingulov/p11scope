@@ -152,7 +152,7 @@ fn scan_view_does_not_choose_the_first_byte_identical_ordinary_file() {
             double_loaded: false,
             same_file_loads: 1,
             pre_copy_up: None,
-            view: ProcessViewId(0),
+            view: ProcessViewId::for_test(0),
             mount_namespace: current_mount_namespace(),
             key: ObjectKey {
                 device: scopekit_procfs::maps::Device {
@@ -245,7 +245,7 @@ fn byte_identical_distinct_entry_objects_conflict_and_attach_the_union() {
         double_loaded: false,
         same_file_loads: 1,
         pre_copy_up: None,
-        view: ProcessViewId(0),
+        view: ProcessViewId::for_test(0),
         mount_namespace: current_mount_namespace(),
         key: key(module_mapping),
         path: module_path.display().to_string(),
@@ -433,7 +433,7 @@ fn retargeting_only_adopts_the_matched_scanned_object() {
         double_loaded: false,
         same_file_loads: 1,
         pre_copy_up: None,
-        view: ProcessViewId(0),
+        view: ProcessViewId::for_test(0),
         mount_namespace: current_mount_namespace(),
         key: ObjectKey {
             device: scopekit_procfs::maps::Device { major: 0, minor: 0 },

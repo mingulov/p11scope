@@ -9,7 +9,7 @@ use scopekit_procfs::maps_read::{MapsReadError, read_maps_file};
 pub(super) fn assess_target_readability(pid: u32) -> Result<usize, &'static str> {
     use scopekit_procfs::maps::{MapIndex, MappedPath, ObjectKey, Resolved};
 
-    let view = crate::process::ProcessView::open(crate::process::ProcessViewId(0), pid)
+    let view = crate::process::ProcessView::open(crate::process::ProcessViewId::ALONE, pid)
         .map_err(|_| "generation unavailable")?;
     let root = format!("/proc/{pid}/root");
     let maps_opened = view

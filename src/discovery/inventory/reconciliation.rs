@@ -116,10 +116,16 @@ impl Engine {
             ScanReceipt::Complete(VerifiedAbsence(facts)) => (facts, true),
             ScanReceipt::AdditionsOnly(facts) => (facts, false),
             ScanReceipt::Deferred { owner, reason } => {
-                bail!("inventory scan deferred for owner {}: {reason}", owner.0)
+                bail!(
+                    "inventory scan deferred for owner {}: {reason}",
+                    owner.get()
+                )
             }
             ScanReceipt::Unavailable { owner, reason } => {
-                bail!("inventory scan unavailable for owner {}: {reason}", owner.0)
+                bail!(
+                    "inventory scan unavailable for owner {}: {reason}",
+                    owner.get()
+                )
             }
         };
         self.check_inventory_image(&facts.identity, guard)?;

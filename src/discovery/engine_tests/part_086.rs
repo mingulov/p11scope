@@ -32,7 +32,7 @@ fn pressure_services_unprotected_request_before_original_head() {
         wait_peer_mapped(*peer, "seed-provider.so");
         oracle
             .view_table.views
-            .push(ProcessView::open(ProcessViewId(1 + index as u32), *peer).unwrap());
+            .push(ProcessView::open(ProcessViewId::for_test(1 + index as u32), *peer).unwrap());
     }
     oracle.view_table.ids.set_next(3);
     assert!(oracle.request_refresh_consumed(oracle_pid, Some(1_000)));
@@ -117,7 +117,7 @@ fn pressure_services_unprotected_request_before_original_head() {
     assert!(
         !oracle
             .loader_registry
-            .ids_for_view(ProcessViewId(2))
+            .ids_for_view(ProcessViewId::for_test(2))
             .is_empty(),
         "the oracle completion really rearmed"
     );
@@ -181,10 +181,10 @@ fn pressure_services_unprotected_request_before_original_head() {
     for (index, peer) in peers.iter().enumerate() {
         engine
             .view_table.views
-            .push(ProcessView::open(ProcessViewId(1 + index as u32), *peer).unwrap());
+            .push(ProcessView::open(ProcessViewId::for_test(1 + index as u32), *peer).unwrap());
     }
     engine.view_table.ids.set_next(3);
-    let unprotected_view = ProcessViewId(2);
+    let unprotected_view = ProcessViewId::for_test(2);
     assert!(engine.request_refresh_consumed(pid, Some(1_000)));
     assert!(engine.request_refresh_consumed(decoy, Some(1_100)));
     assert!(engine.request_refresh_consumed(unprotected, Some(1_200)));
@@ -205,7 +205,7 @@ fn pressure_services_unprotected_request_before_original_head() {
     assert!(
         engine
             .loader_registry
-            .ids_for_view(ProcessViewId(1))
+            .ids_for_view(ProcessViewId::for_test(1))
             .is_empty(),
         "the decoy request starts with settled old contexts"
     );

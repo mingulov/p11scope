@@ -144,7 +144,7 @@ fn discover_prearm_never_mapped(
         attach_backend: crate::attach::BackendSelection::default(),
         count_internal_calls: false,
     };
-    let view = crate::process::ProcessView::open(crate::process::ProcessViewId(0), pid)
+    let view = crate::process::ProcessView::open(crate::process::ProcessViewId::for_test(0), pid)
         .expect("retain the owned generation");
     let engine = Engine::discover(&args, &crate::attach::Scope::Pid(pid), Some(view))
         .expect("pre-arm discovery before load");

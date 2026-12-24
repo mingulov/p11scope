@@ -268,27 +268,27 @@ fn default_deep_scan_cap_is_1024_by_guard_round() {
 #[test]
 fn tick_arms_order_newcomers_before_the_backlog() {
     let views = vec![
-        ProcessViewId(1),
-        ProcessViewId(2),
-        ProcessViewId(3),
-        ProcessViewId(4),
+        ProcessViewId::for_test(1),
+        ProcessViewId::for_test(2),
+        ProcessViewId::for_test(3),
+        ProcessViewId::for_test(4),
     ];
     let refreshed: BTreeSet<ProcessViewId> = views.iter().copied().collect();
-    let newcomers: BTreeSet<ProcessViewId> = [ProcessViewId(3)].into_iter().collect();
+    let newcomers: BTreeSet<ProcessViewId> = [ProcessViewId::for_test(3)].into_iter().collect();
     assert_eq!(
         order_tick_arms_newcomers_first(&views, &refreshed, &newcomers),
         vec![2, 0, 1, 3]
     );
     let newcomers: BTreeSet<ProcessViewId> =
-        [ProcessViewId(2), ProcessViewId(4)].into_iter().collect();
+        [ProcessViewId::for_test(2), ProcessViewId::for_test(4)].into_iter().collect();
     assert_eq!(
         order_tick_arms_newcomers_first(&views, &refreshed, &newcomers),
         vec![1, 3, 0, 2]
     );
     // Views the tick did not refresh stay out of the arm list entirely.
     let refreshed: BTreeSet<ProcessViewId> =
-        [ProcessViewId(2), ProcessViewId(3)].into_iter().collect();
-    let newcomers: BTreeSet<ProcessViewId> = [ProcessViewId(3)].into_iter().collect();
+        [ProcessViewId::for_test(2), ProcessViewId::for_test(3)].into_iter().collect();
+    let newcomers: BTreeSet<ProcessViewId> = [ProcessViewId::for_test(3)].into_iter().collect();
     assert_eq!(
         order_tick_arms_newcomers_first(&views, &refreshed, &newcomers),
         vec![2, 1]
@@ -299,14 +299,14 @@ fn tick_arms_order_newcomers_before_the_backlog() {
 /// stale ids (admitted then retired before the tick) never index the views.
 #[test]
 fn tick_arms_order_without_newcomers_stays_fifo() {
-    let views = vec![ProcessViewId(1), ProcessViewId(2), ProcessViewId(3)];
+    let views = vec![ProcessViewId::for_test(1), ProcessViewId::for_test(2), ProcessViewId::for_test(3)];
     let refreshed: BTreeSet<ProcessViewId> = views.iter().copied().collect();
     assert_eq!(
         order_tick_arms_newcomers_first(&views, &refreshed, &BTreeSet::new()),
         vec![0, 1, 2]
     );
     let newcomers: BTreeSet<ProcessViewId> =
-        [ProcessViewId(2), ProcessViewId(99)].into_iter().collect();
+        [ProcessViewId::for_test(2), ProcessViewId::for_test(99)].into_iter().collect();
     assert_eq!(
         order_tick_arms_newcomers_first(&views, &refreshed, &newcomers),
         vec![1, 0, 2]

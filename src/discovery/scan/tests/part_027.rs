@@ -165,7 +165,7 @@ fn copyup_script_key() -> ObjectKey {
 }
 
 fn run_copyup_join(io: &mut CopyUpScriptIo, merged: &Path) -> Result<CopyUpJoin, String> {
-    let view = ProcessView::open(crate::process::ProcessViewId(1), std::process::id()).unwrap();
+    let view = ProcessView::open(crate::process::ProcessViewId::for_test(1), std::process::id()).unwrap();
     let mut budget = CaptureWorkBudget::default();
     let file = std::fs::File::open("/dev/null").unwrap();
     let held = MappedFile {
@@ -231,7 +231,7 @@ fn copyup_fallback_held_same_file_skips_candidates() {
 /// the scan as the stop it is, not as "no lower candidates".
 #[test]
 fn lower_candidates_propagates_a_mount_table_stop() {
-    let view = ProcessView::open(crate::process::ProcessViewId(31), std::process::id()).unwrap();
+    let view = ProcessView::open(crate::process::ProcessViewId::for_test(31), std::process::id()).unwrap();
     let mut io = ProcScanIo::new();
     let mut budget = CaptureWorkBudget::with_work_ceiling(1);
     assert!(budget.charge(1));
@@ -255,7 +255,7 @@ fn lower_candidates_propagates_a_mount_table_stop() {
 /// that reads anything at all.
 #[test]
 fn target_mountinfo_is_empty_keeps_the_guard_on_a_failed_read() {
-    let view = ProcessView::open(crate::process::ProcessViewId(33), std::process::id()).unwrap();
+    let view = ProcessView::open(crate::process::ProcessViewId::for_test(33), std::process::id()).unwrap();
     let mut io = ProcScanIo::new();
     let mut mounts = MountTableCache::default();
     let mut stopped = CaptureWorkBudget::with_work_ceiling(1);
@@ -676,7 +676,7 @@ fn run_k1_guard(
     held: scopekit_identity::file::keys::StatFileId,
     group: &[&MapEntry],
 ) -> Result<GuardOutcome, String> {
-    let view = ProcessView::open(crate::process::ProcessViewId(1), std::process::id()).unwrap();
+    let view = ProcessView::open(crate::process::ProcessViewId::for_test(1), std::process::id()).unwrap();
     let mut budget = CaptureWorkBudget::default();
     let held = MappedFile {
         identity: held,
@@ -696,7 +696,7 @@ fn run_k1_prove(
     let GuardOutcome::UnprovenOverlay { range } = outcome else {
         panic!("the prove step runs only for unproven outcomes, got {outcome:?}");
     };
-    let view = ProcessView::open(crate::process::ProcessViewId(1), std::process::id()).unwrap();
+    let view = ProcessView::open(crate::process::ProcessViewId::for_test(1), std::process::id()).unwrap();
     let mut budget = CaptureWorkBudget::default();
     let file = std::fs::File::open("/dev/null").unwrap();
     let held = MappedFile {
@@ -798,7 +798,7 @@ fn identity_verdict_key(
 /// or reordered range fails the comparison.
 #[test]
 fn production_batch_matches_sequential_range_reads() {
-    let view = ProcessView::open(crate::process::ProcessViewId(1), std::process::id()).unwrap();
+    let view = ProcessView::open(crate::process::ProcessViewId::for_test(1), std::process::id()).unwrap();
     // The test's own first file-backed mappings (its executable,
     // never unloaded mid-test) keep every range mapped for both
     // passes over the group.

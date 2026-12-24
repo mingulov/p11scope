@@ -134,7 +134,7 @@ fn module_hint_naming_a_replaced_copy_names_the_gap_not_a_miss() {
     let mut fixture = DeletedHintFixture {
         maps: maps.into_bytes(),
     };
-    let view = ProcessView::open(ProcessViewId(502), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(502), std::process::id()).unwrap();
     let mut budget = CaptureWorkBudget::default();
     let (outcome, _, hints_examined, _) = scan_view_with_examined(
         &ScanRequest {
@@ -191,7 +191,7 @@ fn non_utf8_hint_naming_a_replaced_copy_names_the_gap_not_a_miss() {
     maps.extend_from_slice(hint.as_os_str().as_bytes());
     maps.extend_from_slice(b" (deleted)\n");
     let mut fixture = DeletedHintFixture { maps };
-    let view = ProcessView::open(ProcessViewId(502), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(502), std::process::id()).unwrap();
     let mut budget = CaptureWorkBudget::default();
     let (outcome, _, hints_examined, _) = scan_view_with_examined(
         &ScanRequest {
@@ -686,7 +686,7 @@ fn inventory_runtime_interface_and_cache_bounds_are_independent_and_exact() {
     let scan = budget.checkpoint(token.clone()).unwrap();
 
     let runtime = |view| RuntimeTableIdentity {
-        view: ProcessViewId(view),
+        view: ProcessViewId::for_test(view),
         address: 0x1000,
         version_word: 0x2802,
         usable: 68,

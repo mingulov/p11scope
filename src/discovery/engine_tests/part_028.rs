@@ -107,7 +107,7 @@ int main(int argc, char **argv) {
         peers: Vec::new(),
         _dir: dir,
     };
-    let view = ProcessView::open(ProcessViewId(0), fixture.child.id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), fixture.child.id()).unwrap();
     let mut mapped = None;
     for _ in 0..200 {
         let maps =
@@ -196,7 +196,7 @@ fn nss_trampoline_twin_pending_until_paired_returns_dispatched() {
     // Seed via a production RT_ADD scan plus drain, as in the E-setup:
     // the route and the export attach place no seed by themselves.
     session.counters.loader_hits = 2;
-    let context = engine.loader_registry.ids_for_view(ProcessViewId(0))[0];
+    let context = engine.loader_registry.ids_for_view(ProcessViewId::for_test(0))[0];
     let spec = engine
         .loader_registry
         .context(context)

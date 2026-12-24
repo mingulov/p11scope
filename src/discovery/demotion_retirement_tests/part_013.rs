@@ -762,7 +762,7 @@ fn demotion_retirement_round6_fold_gate_owner_blocks_fold() {
         .scene
         .coordinator
         .native_owners.owners
-        .insert(caller, crate::process::ProcessViewId(1));
+        .insert(caller, crate::process::ProcessViewId::for_test(1));
     scene
         .native
         .scene

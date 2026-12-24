@@ -453,7 +453,7 @@ fn inventory_multi_provider_rebuild_crosses_512_without_duplicate_view_allocatio
     let mut duplicate_views = sources.clone();
     for source in &sources {
         let mut another_view = source.clone();
-        another_view.scanned.view = ProcessViewId(1);
+        another_view.scanned.view = ProcessViewId::for_test(1);
         duplicate_views.push(another_view);
     }
     let rebuilt = plan.rebuild_from_sources(&duplicate_views, &[], &PinnedObjects::empty());

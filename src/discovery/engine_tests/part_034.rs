@@ -15,7 +15,7 @@ fn run_learned_table_merge_cap_overflow_is_counted() {
     let object = pin.id;
     let path = backing.to_string_lossy().into_owned();
     let mut module = fixture_module(key);
-    module.view = ProcessViewId(99);
+    module.view = ProcessViewId::for_test(99);
     module.path = path.clone();
     module.tables = (0..MAX_MERGED_TABLES_PER_MODULE as u64 + 6)
         .map(|slot| ScannedTable {
@@ -32,7 +32,7 @@ fn run_learned_table_merge_cap_overflow_is_counted() {
         })
         .collect();
     let proofs = vec![OwnedLearnProof {
-        view: ProcessViewId(99),
+        view: ProcessViewId::for_test(99),
         path: path.clone(),
         object,
         loader_exe: None,
@@ -66,10 +66,10 @@ fn run_learned_harvest_dirties_flag_only_union_changes() {
     let mut pins = real_scan_pin(&backing, None, 400, &"ef".repeat(32));
     let object = pins.pinned().next().expect("one pin").id;
     let mut module = engine.learn.run_learned_modules[0].clone();
-    module.view = ProcessViewId(11);
+    module.view = ProcessViewId::for_test(11);
     module.decoder_abi = Some(scopekit_elf::ElfAbi::Lp64);
     let proofs = vec![OwnedLearnProof {
-        view: ProcessViewId(11),
+        view: ProcessViewId::for_test(11),
         path: path.clone(),
         object,
         loader_exe: None,
@@ -128,11 +128,11 @@ fn learned_staging_rescans_owned_members_and_views_promptly() {
     engine.view_table.ids.set_next(8);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(0), me).expect("own view opens"));
     let retained_pid = sleeper.pid();
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(5), retained_pid).expect("retained view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(5), retained_pid).expect("retained view opens"));
     const WATCH_PID: u32 = 424242;
     engine.owned_watch.owned_watch_unproven.insert(
         WATCH_PID,
@@ -188,7 +188,7 @@ fn owned_proof_loader_name_names_the_live_loader_through_its_pidfd() {
     let sleeper = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
     wait_sleep_child_settled(sleeper.pid());
-    let view = ProcessView::open(ProcessViewId(7), sleeper.pid()).expect("sleeper view opens");
+    let view = ProcessView::open(ProcessViewId::for_test(7), sleeper.pid()).expect("sleeper view opens");
     let (exe, reason) = loader_name_for_proving_view(&view);
     assert_eq!(reason, None, "a live loader names without a reason");
     assert!(
@@ -206,7 +206,7 @@ fn owned_proof_loader_name_is_unknown_once_the_loader_exits() {
     let sleeper = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
     wait_sleep_child_settled(sleeper.pid());
-    let view = ProcessView::open(ProcessViewId(7), sleeper.pid()).expect("sleeper view opens");
+    let view = ProcessView::open(ProcessViewId::for_test(7), sleeper.pid()).expect("sleeper view opens");
     sleeper.close();
 
     assert!(
@@ -315,7 +315,7 @@ fn owned_loader_prearm_refuses_a_run_cgroup_missing_the_child() {
     engine.view_table.ids.set_next(1);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(0), child.pid()).unwrap());
     let mut session = ScriptedSession::default();
     session.dynamic_loader_reports_added = true;
     let error = engine
@@ -376,7 +376,7 @@ fn owned_initial_exec_preserves_the_prearm_until_later_loader_discovery() {
             .any(|export| export.abi == HookAbi::FunctionList)
     );
     assert_eq!(engine.capture_facts().discovery_truncated, 0);
-    assert!(!engine.retire.retirement_intents.contains_key(&ProcessViewId(0)));
+    assert!(!engine.retire.retirement_intents.contains_key(&ProcessViewId::for_test(0)));
     assert!(
         !engine
             .refresh_queue
@@ -407,12 +407,12 @@ fn owned_prearm_at_256_contexts_names_the_capacity_gap() {
     engine.view_table.ids.set_next(1);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(0), child.pid()).unwrap());
     for _ in 0..crate::discovery::loader::MAX_LOADER_CONTEXTS {
         let prepared = engine
             .loader_registry
             .preflight(LoaderContextSpec {
-                view: ProcessViewId(0),
+                view: ProcessViewId::for_test(0),
                 loader: crate::discovery::identity::PinnedObjectId(9),
                 mapping: None,
                 hook: scopekit_elf::SymbolFact {
@@ -597,7 +597,7 @@ fn owned_initial_exec_cannot_preserve_a_replacement_context() {
         owned_prearmed_seed_route(true);
     engine
         .retire_loader_contexts(
-            ProcessViewId(0),
+            ProcessViewId::for_test(0),
             &mut TerminalSelectionHandoffs::new(),
             &mut session,
             &mut true,
@@ -614,7 +614,7 @@ fn owned_initial_exec_cannot_preserve_a_replacement_context() {
             &mut PendingViewRetirements::new(),
         )
         .unwrap();
-    let replacement = engine.loader_registry.ids_for_view(ProcessViewId(0))[0];
+    let replacement = engine.loader_registry.ids_for_view(ProcessViewId::for_test(0))[0];
     assert_ne!(original, replacement);
     engine
         .revalidate_owned_session_with(&child, &mut session, &mut Engine::collect_discovery_records)

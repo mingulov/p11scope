@@ -8,14 +8,14 @@
 fn module_churn_still_rebuilds() {
     let retained_views = || {
         (0..10)
-            .map(|id| ProcessView::open(ProcessViewId(id), std::process::id()).unwrap())
+            .map(|id| ProcessView::open(ProcessViewId::for_test(id), std::process::id()).unwrap())
             .collect::<Vec<_>>()
     };
     let admitted_views = || {
         (10..15)
             .map(|id| {
                 (
-                    ProcessView::open(ProcessViewId(id), std::process::id()).unwrap(),
+                    ProcessView::open(ProcessViewId::for_test(id), std::process::id()).unwrap(),
                     Vec::new(),
                     PinnedObjects::empty(),
                 )
@@ -28,12 +28,12 @@ fn module_churn_still_rebuilds() {
         engine.publish.plan_rebuild_stable = true;
         engine.apply_knobs.fail_full_candidate_rebuild_for_test = true;
         let removed: BTreeSet<ProcessViewId> =
-            [ProcessViewId(0), ProcessViewId(1)].into_iter().collect();
+            [ProcessViewId::for_test(0), ProcessViewId::for_test(1)].into_iter().collect();
         let mut module = overlay_module(overlay_key(90));
-        module.view = ProcessViewId(2);
+        module.view = ProcessViewId::for_test(2);
         let refreshed: Vec<(ProcessViewId, Vec<ScannedModule>, PinnedObjects)> = vec![
-            (ProcessViewId(2), vec![module], PinnedObjects::empty()),
-            (ProcessViewId(3), Vec::new(), PinnedObjects::empty()),
+            (ProcessViewId::for_test(2), vec![module], PinnedObjects::empty()),
+            (ProcessViewId::for_test(3), Vec::new(), PinnedObjects::empty()),
         ];
         let err = match engine.inventory_candidate(
             &removed,
@@ -56,14 +56,14 @@ fn module_churn_still_rebuilds() {
         engine.publish.plan_rebuild_stable = true;
         engine.apply_knobs.fail_full_candidate_rebuild_for_test = true;
         let removed: BTreeSet<ProcessViewId> =
-            [ProcessViewId(0), ProcessViewId(1)].into_iter().collect();
+            [ProcessViewId::for_test(0), ProcessViewId::for_test(1)].into_iter().collect();
         let refreshed: Vec<(ProcessViewId, Vec<ScannedModule>, PinnedObjects)> = [2, 3]
             .into_iter()
-            .map(|id| (ProcessViewId(id), Vec::new(), PinnedObjects::empty()))
+            .map(|id| (ProcessViewId::for_test(id), Vec::new(), PinnedObjects::empty()))
             .collect();
         let mut new_views = admitted_views();
         let mut module = overlay_module(overlay_key(91));
-        module.view = ProcessViewId(10);
+        module.view = ProcessViewId::for_test(10);
         new_views[0].1.push(module);
         let err = match engine.inventory_candidate(
             &removed,
@@ -131,7 +131,7 @@ struct PinnedChurnEngine {
 fn pinned_churn_engine(dir: &tempfile::TempDir) -> PinnedChurnEngine {
     let views: Vec<ProcessView> = [60, 62, 64]
         .into_iter()
-        .map(|id| ProcessView::open(ProcessViewId(id), std::process::id()).unwrap())
+        .map(|id| ProcessView::open(ProcessViewId::for_test(id), std::process::id()).unwrap())
         .collect();
     let mut engine = lifecycle_discovered(views);
     let pin_set = |name: &str, minor: u64| {
@@ -142,9 +142,9 @@ fn pinned_churn_engine(dir: &tempfile::TempDir) -> PinnedChurnEngine {
         (path, key, pins)
     };
     for (view, name, minor) in [
-        (ProcessViewId(60), "removed.so", 60),
-        (ProcessViewId(62), "refreshed.so", 62),
-        (ProcessViewId(64), "retained.so", 64),
+        (ProcessViewId::for_test(60), "removed.so", 60),
+        (ProcessViewId::for_test(62), "refreshed.so", 62),
+        (ProcessViewId::for_test(64), "retained.so", 64),
     ] {
         let (path, key, mut pins) = pin_set(name, minor);
         record_scan_ownership(&mut pins, view, key, path.to_str().unwrap());
@@ -171,14 +171,14 @@ fn pinned_churn_engine(dir: &tempfile::TempDir) -> PinnedChurnEngine {
     let (refresh_path, refresh_key, mut refresh_pins) = pin_set("refreshed-new.so", 66);
     record_scan_ownership(
         &mut refresh_pins,
-        ProcessViewId(62),
+        ProcessViewId::for_test(62),
         refresh_key,
         refresh_path.to_str().unwrap(),
     );
     let (new_path, new_key, mut new_pins) = pin_set("new-view.so", 68);
     record_scan_ownership(
         &mut new_pins,
-        ProcessViewId(70),
+        ProcessViewId::for_test(70),
         new_key,
         new_path.to_str().unwrap(),
     );
@@ -217,13 +217,13 @@ fn empty_churn_moves_pins_exactly() {
     let mut full = pinned_churn_engine(&dir);
     full.engine.set_disable_empty_tick_fast_path_for_test(true);
     fast.engine.apply_knobs.fail_full_candidate_rebuild_for_test = true;
-    let removed: BTreeSet<ProcessViewId> = [ProcessViewId(60)].into_iter().collect();
+    let removed: BTreeSet<ProcessViewId> = [ProcessViewId::for_test(60)].into_iter().collect();
     let fast_before = loader_planning_operation_counts(&fast.engine);
     let full_before = loader_planning_operation_counts(&full.engine);
     let run = |built: &mut PinnedChurnEngine| {
-        let refreshed = vec![(ProcessViewId(62), Vec::new(), built.refresh_pins.clone())];
+        let refreshed = vec![(ProcessViewId::for_test(62), Vec::new(), built.refresh_pins.clone())];
         let new_views = vec![(
-            ProcessView::open(ProcessViewId(70), std::process::id()).unwrap(),
+            ProcessView::open(ProcessViewId::for_test(70), std::process::id()).unwrap(),
             Vec::new(),
             built.new_pins.clone(),
         )];
@@ -330,11 +330,11 @@ fn pin_moves_force_a_full_rebuild_on_the_next_tick() {
     let dir = pinned_churn_dir();
     let mut built = pinned_churn_engine(&dir);
     built.engine.apply_knobs.fail_full_candidate_rebuild_for_test = true;
-    let removed: BTreeSet<ProcessViewId> = [ProcessViewId(60)].into_iter().collect();
-    let refreshed = vec![(ProcessViewId(62), Vec::new(), built.refresh_pins.clone())];
-    let admitted = ProcessView::open(ProcessViewId(70), std::process::id()).unwrap();
+    let removed: BTreeSet<ProcessViewId> = [ProcessViewId::for_test(60)].into_iter().collect();
+    let refreshed = vec![(ProcessViewId::for_test(62), Vec::new(), built.refresh_pins.clone())];
+    let admitted = ProcessView::open(ProcessViewId::for_test(70), std::process::id()).unwrap();
     let new_views = vec![(
-        ProcessView::open(ProcessViewId(70), std::process::id()).unwrap(),
+        ProcessView::open(ProcessViewId::for_test(70), std::process::id()).unwrap(),
         Vec::new(),
         built.new_pins.clone(),
     )];

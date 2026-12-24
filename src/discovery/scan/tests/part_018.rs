@@ -280,7 +280,7 @@ fn preopen_call_site_scan(
     hooks: &HookRegistry,
     budget: &mut CaptureWorkBudget,
 ) {
-    let view = ProcessView::open(ProcessViewId(0), pid).expect("the child view opens");
+    let view = ProcessView::open(ProcessViewId::for_test(0), pid).expect("the child view opens");
     let (outcome, _, _, _) =
         scan_process_view_examined(&ScanRequest { pid, hints, hooks }, &view, budget)
             .expect("the child scan runs");
@@ -429,7 +429,7 @@ fn preopen_call_site_custody_scan_skips_consult() {
     let mut custody = ExaminedCustody::new(owner.clone(), BTreeMap::new());
     let scan = custody.begin_scan();
     let held = || {
-        let view = ProcessView::open(ProcessViewId(0), pid).expect("the child view opens");
+        let view = ProcessView::open(ProcessViewId::for_test(0), pid).expect("the child view opens");
         scan_process_view_held(
             &ScanRequest {
                 pid,
@@ -760,7 +760,7 @@ fn preopen_roots_match_compares_directories_fail_closed() {
 /// common same-root case and only refuses genuinely chrooted views.
 #[test]
 fn preopen_same_root_matches_own_view() {
-    let view = ProcessView::open(ProcessViewId(1), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(1), std::process::id()).unwrap();
     assert!(preopen_same_root(&view), "the observer shares its own root");
 }
 
@@ -814,7 +814,7 @@ fn preopen_consult_skips_when_mount_namespace_differs() {
     let entries = [preopen_test_entry(path.as_os_str().as_bytes(), 0x1000)];
     let map_index = MapIndex::new(&entries).unwrap();
     let group: Vec<&MapEntry> = entries.iter().collect();
-    let view = ProcessView::open(ProcessViewId(1), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(1), std::process::id()).unwrap();
     let key = ObjectKey {
         device: Device { major: 8, minor: 1 },
         inode: 999,
@@ -852,7 +852,7 @@ fn preopen_consult_skips_when_root_differs() {
     let entries = [preopen_test_entry(path.as_os_str().as_bytes(), 0x1000)];
     let map_index = MapIndex::new(&entries).unwrap();
     let group: Vec<&MapEntry> = entries.iter().collect();
-    let view = ProcessView::open(ProcessViewId(1), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(1), std::process::id()).unwrap();
     let key = ObjectKey {
         device: Device { major: 8, minor: 1 },
         inode: 999,

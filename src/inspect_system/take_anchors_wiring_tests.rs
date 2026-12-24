@@ -80,7 +80,7 @@ fn zombie_member_not_scanned_reports_exited_not_unreadable() {
     let mut noise = DiscoveryNoiseAggregator::default();
     let result = super::member_not_scanned(
         pid,
-        ProcessViewId(0),
+        ProcessViewId::for_test(0),
         "zombie fixture",
         &mut noise,
         Vec::new(),

@@ -11,7 +11,7 @@ fn undecoded_cause_names_both_retained_budgets_when_both_are_exhausted() {
     let scan = budget.checkpoint(token.clone()).unwrap();
     assert!(budget.note_table_admitted(table_identity(1)));
     assert!(budget.note_runtime_table_admitted(RuntimeTableIdentity {
-        view: ProcessViewId(1),
+        view: ProcessViewId::for_test(1),
         address: 0x1000,
         version_word: 0x2802,
         usable: 68,
@@ -61,7 +61,7 @@ fn p2_bracket_independent_module_survives_refused_neighbor() {
     let mut table = [0; 69 * 8];
     neighbor.mem.read_exact_at(&mut table, 0x4800).unwrap();
     f.mem.write_all_at(&table, 0x14800).unwrap();
-    let view = ProcessView::open(ProcessViewId(71), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(71), std::process::id()).unwrap();
     let hints = [f.path.clone(), neighbor.path.clone()];
     let outcome = scan_process_view_with_io(
         &ScanRequest {
@@ -427,7 +427,7 @@ fn unproven_exit_findings_are_the_gone_class_and_other_wrapped_failures_stay_unr
 #[test]
 fn exit_findings_before_the_leader_reads_dead_scan_as_gone() {
     let pid = std::process::id();
-    let view = ProcessView::open(ProcessViewId(184), pid).expect("own view opens");
+    let view = ProcessView::open(ProcessViewId::for_test(184), pid).expect("own view opens");
     let vanished = [
         "cannot identify process mount namespace: No such file or directory (os error 2)",
         "opening retained proc member: No such file or directory (os error 2)",
@@ -502,7 +502,7 @@ fn exit_listing_scan(
     mut fixture: ExitListingFixture,
     hints: &[PathBuf],
 ) -> (ScanOutcome, Option<Vec<ObjectKey>>) {
-    let view = ProcessView::open(ProcessViewId(185), pid).expect("child view opens");
+    let view = ProcessView::open(ProcessViewId::for_test(185), pid).expect("child view opens");
     let mut budget = CaptureWorkBudget::default();
     let outcome = scan_process_view_with_io(
         &ScanRequest {
@@ -717,7 +717,7 @@ impl ScanIo for MemKillFixture {
 
 fn scan_own_view_with_mem_errno(mem_errno: i32) -> Result<ScanOutcome, String> {
     let pid = std::process::id();
-    let view = ProcessView::open(ProcessViewId(0), pid).expect("own view opens");
+    let view = ProcessView::open(ProcessViewId::for_test(0), pid).expect("own view opens");
     let maps = b"00400000-00401000 r--p 00000000 08:01 1234 /bin/true\n".to_vec();
     let mut io = MemErrnoFixture { maps, mem_errno };
     scan_process_view_with_io(
@@ -751,7 +751,7 @@ fn scan_own_view_with_mem_errno(mem_errno: i32) -> Result<ScanOutcome, String> {
 /// side, so the I1 fail-open stays closed.
 #[test]
 fn mem_esrch_mid_scan_takes_the_exited_path_not_unavailable() {
-    let (view, pid, _guard) = hold_traced_group_in_proven_final_exit(ProcessViewId(89));
+    let (view, pid, _guard) = hold_traced_group_in_proven_final_exit(ProcessViewId::for_test(89));
     let maps = b"00400000-00401000 r--p 00000000 08:01 1234 /bin/true\n".to_vec();
     let mut io = MemErrnoFixture {
         maps,
@@ -854,7 +854,7 @@ fn mem_eacces_on_dead_leader_with_live_member_stays_unavailable() {
         crate::process::generation_dead(pid),
         "fixture precondition: leader-Z reads dead via the bare pid"
     );
-    let view = ProcessView::open(ProcessViewId(77), pid)
+    let view = ProcessView::open(ProcessViewId::for_test(77), pid)
         .expect("a cold view opens through the live survivor");
     assert_eq!(
         view.original_exited(),

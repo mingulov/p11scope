@@ -33,7 +33,7 @@ fn owed_table_gap_retracts_only_its_own_absence_rows() {
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
-        view: ProcessViewId(9),
+        view: ProcessViewId::for_test(9),
         mount_namespace: crate::process::MountNamespaceId {
             device: 1,
             inode: 2,
@@ -96,7 +96,7 @@ fn table_gap_owes_a_bounded_rescan() {
         "the table gap shares the existing bound; the bound itself never rises for it"
     );
     let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
-    let view = ProcessViewId(9);
+    let view = ProcessViewId::for_test(9);
     for tick in 0..OWNED_INCOMPLETE_SCAN_RETRIES {
         engine.tick.inventory_tick_serial = u64::from(tick);
         assert!(
@@ -109,7 +109,7 @@ fn table_gap_owes_a_bounded_rescan() {
         !engine.owe_incomplete_owned_rescan(view, true, true, true, false),
         "past the shared bound the partial result stands"
     );
-    let fresh = ProcessViewId(10);
+    let fresh = ProcessViewId::for_test(10);
     assert!(
         !engine.owe_incomplete_owned_rescan(fresh, true, true, false, false),
         "without the gap a complete scan with modules owes nothing"
@@ -149,7 +149,7 @@ fn a_waiting_table_gap_is_named_unless_the_file_was_read_again() {
     for (first, rescan, complete, rows) in cases {
         let (_dir, mut engine) = owned_run_incomplete_scan_engine(false);
         engine.inputs.scope = Scope::System;
-        let view = ProcessViewId(9);
+        let view = ProcessViewId::for_test(9);
         let mut own = vec![gap("/opt/p.so")];
         assert!(engine.owe_table_rescan(
             view,
@@ -192,7 +192,7 @@ fn a_waiting_table_gap_is_named_unless_the_file_was_read_again() {
     }
     // An exec that is reported late: the scan saw the new program already.
     let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
-    let view = ProcessViewId(9);
+    let view = ProcessViewId::for_test(9);
     let mut own = vec![gap("/opt/p.so")];
     assert!(engine.owe_table_rescan(view, std::slice::from_ref(&open), false, &mut own, 0));
     engine.file_table_gaps_before(view, 1);
@@ -206,7 +206,7 @@ fn a_waiting_table_gap_is_named_unless_the_file_was_read_again() {
         engine.tick.inventory_tick_serial = tick;
         own = vec![gap("/opt/p.so")];
         engine.owe_table_rescan(
-            ProcessViewId(9),
+            ProcessViewId::for_test(9),
             std::slice::from_ref(&open),
             false,
             &mut own,
@@ -214,7 +214,7 @@ fn a_waiting_table_gap_is_named_unless_the_file_was_read_again() {
         );
     }
     assert_eq!(own, [gap("/opt/p.so")]);
-    engine.release_view_id(ProcessViewId(9));
+    engine.release_view_id(ProcessViewId::for_test(9));
     assert!(engine.publish.counters.object_skips.is_empty());
 }
 
@@ -227,7 +227,7 @@ fn a_waiting_table_gap_goes_only_when_the_file_was_hooked_before() {
     for (before, whole) in [(true, true), (false, true), (true, false)] {
         let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
         let mut known = half_loaded_children::module_with_a_table("/opt/p.so");
-        known.view = ProcessViewId(3);
+        known.view = ProcessViewId::for_test(3);
         known.tables_scan_finished = whole;
         let hook = |engine: &mut Engine| {
             engine.publish.modules = vec![ReconciledModule {
@@ -250,10 +250,10 @@ fn a_waiting_table_gap_goes_only_when_the_file_was_hooked_before() {
                 reason: unfinished_tables_reason(),
             }];
             let open = std::slice::from_ref(&open);
-            assert!(engine.owe_table_rescan(ProcessViewId(9), open, false, &mut own, 0));
+            assert!(engine.owe_table_rescan(ProcessViewId::for_test(9), open, false, &mut own, 0));
             hook(&mut engine);
         }
-        engine.release_view_id(ProcessViewId(9));
+        engine.release_view_id(ProcessViewId::for_test(9));
         let rows = &engine.publish.counters.object_skips;
         let reason = match before && whole {
             true => unfinished_tables_reason(),
@@ -274,7 +274,7 @@ fn a_refused_file_owes_no_rescan() {
     };
     let module = half_loaded_children::module_without_tables("/opt/p.so");
     let mut own = vec![refused.clone()];
-    assert!(!engine.owe_table_rescan(ProcessViewId(9), &[module], true, &mut own, 0));
+    assert!(!engine.owe_table_rescan(ProcessViewId::for_test(9), &[module], true, &mut own, 0));
     assert_eq!(own, [refused]);
 }
 
@@ -288,7 +288,7 @@ fn an_unfinished_table_is_read_again_in_every_scope() {
         if !owned {
             engine.inputs.scope = Scope::System;
         }
-        let view = ProcessViewId(9);
+        let view = ProcessViewId::for_test(9);
         let owed = (0..100u64)
             .take_while(|tick| {
                 engine.tick.inventory_tick_serial = *tick;
@@ -366,7 +366,7 @@ fn proven_empty_table_gap_still_owes_its_next_rescan() {
 #[test]
 fn table_gap_retries_leave_the_incomplete_scan_budget_untouched() {
     let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
-    let view = ProcessViewId(9);
+    let view = ProcessViewId::for_test(9);
     for tick in 0..OWNED_INCOMPLETE_SCAN_RETRIES {
         engine.tick.inventory_tick_serial = u64::from(tick);
         assert!(
@@ -387,7 +387,7 @@ fn table_gap_retries_leave_the_incomplete_scan_budget_untouched() {
 #[test]
 fn incomplete_scan_retries_leave_the_table_gap_budget_untouched() {
     let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
-    let view = ProcessViewId(9);
+    let view = ProcessViewId::for_test(9);
     for tick in 0..OWNED_INCOMPLETE_SCAN_RETRIES {
         engine.tick.inventory_tick_serial = u64::from(tick);
         assert!(
@@ -408,7 +408,7 @@ fn incomplete_scan_retries_leave_the_table_gap_budget_untouched() {
 #[test]
 fn gap_episode_forgets_the_incomplete_count() {
     let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
-    let view = ProcessViewId(9);
+    let view = ProcessViewId::for_test(9);
     for tick in 0..OWNED_INCOMPLETE_SCAN_RETRIES {
         engine.tick.inventory_tick_serial = u64::from(tick);
         assert!(
@@ -443,7 +443,7 @@ fn gap_episode_forgets_the_incomplete_count() {
 #[test]
 fn incomplete_episode_forgets_the_gap_count() {
     let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
-    let view = ProcessViewId(9);
+    let view = ProcessViewId::for_test(9);
     for tick in 0..OWNED_INCOMPLETE_SCAN_RETRIES {
         engine.tick.inventory_tick_serial = u64::from(tick);
         assert!(
@@ -475,7 +475,7 @@ fn incomplete_episode_forgets_the_gap_count() {
 #[test]
 fn clean_scan_forgets_the_gap_count() {
     let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
-    let view = ProcessViewId(9);
+    let view = ProcessViewId::for_test(9);
     for tick in 0..OWNED_INCOMPLETE_SCAN_RETRIES {
         engine.tick.inventory_tick_serial = u64::from(tick);
         assert!(
@@ -512,7 +512,7 @@ fn either_ground_owes_through_the_other_exhausted_budget() {
         ((false, false, false), (true, true, true)),
     ] {
         let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
-        let view = ProcessViewId(9);
+        let view = ProcessViewId::for_test(9);
         for tick in 0..OWNED_INCOMPLETE_SCAN_RETRIES {
             engine.tick.inventory_tick_serial = u64::from(tick);
             assert!(
@@ -533,7 +533,7 @@ fn either_ground_owes_through_the_other_exhausted_budget() {
 #[test]
 fn table_gap_rescans_spend_one_retry_per_tick() {
     let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
-    let view = ProcessViewId(9);
+    let view = ProcessViewId::for_test(9);
     engine.tick.inventory_tick_serial = 0;
     assert!(
         engine.owe_incomplete_owned_rescan(view, true, true, true, false),

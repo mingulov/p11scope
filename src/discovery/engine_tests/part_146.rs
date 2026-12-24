@@ -24,9 +24,9 @@ fn carried_fix1_reused_numeric_id_commits_exact_claims_beside_carrier() {
     for view in [MO_VIEW_R, MO_VIEW_B] {
         engine
             .view_table.views
-            .push(ProcessView::open(ProcessViewId(view), std::process::id()).unwrap());
+            .push(ProcessView::open(ProcessViewId::for_test(view), std::process::id()).unwrap());
     }
-    let view_r = ProcessViewId(MO_VIEW_R);
+    let view_r = ProcessViewId::for_test(MO_VIEW_R);
     let object_r = parts.object_r;
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
     engine.newcomer.newcomer_first_seen.insert(555001, None);
@@ -126,7 +126,7 @@ fn carried_fix1_exports_only_live_scan_keeps_carrier_tables() {
         for view in [MO_VIEW_R, MO_VIEW_L] {
             engine
                 .view_table.views
-                .push(ProcessView::open(ProcessViewId(view), std::process::id()).unwrap());
+                .push(ProcessView::open(ProcessViewId::for_test(view), std::process::id()).unwrap());
         }
         assert!(
             engine
@@ -140,7 +140,7 @@ fn carried_fix1_exports_only_live_scan_keeps_carrier_tables() {
     };
     for pending in [true, false] {
         let (mut engine, object) = setup();
-        let view_r = ProcessViewId(MO_VIEW_R);
+        let view_r = ProcessViewId::for_test(MO_VIEW_R);
         let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
         if pending {
             engine.newcomer.newcomer_first_seen.insert(777001, None);
@@ -354,13 +354,13 @@ fn carried_fix1_equivalent_coverage_drops_redundant_carrier() {
         for view in [MO_VIEW_R, MO_VIEW_L] {
             engine
                 .view_table.views
-                .push(ProcessView::open(ProcessViewId(view), std::process::id()).unwrap());
+                .push(ProcessView::open(ProcessViewId::for_test(view), std::process::id()).unwrap());
         }
         (engine, parts.object)
     };
     for pending in [true, false] {
         let (mut engine, object) = setup();
-        let view_r = ProcessViewId(MO_VIEW_R);
+        let view_r = ProcessViewId::for_test(MO_VIEW_R);
         let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
         if pending {
             engine.newcomer.newcomer_first_seen.insert(777002, None);
@@ -428,14 +428,14 @@ fn carried_fix1_held_ids_maintained_without_table_sweep() {
         for view in [MO_VIEW_R, MO_VIEW_L] {
             engine
                 .view_table.views
-                .push(ProcessView::open(ProcessViewId(view), std::process::id()).unwrap());
+                .push(ProcessView::open(ProcessViewId::for_test(view), std::process::id()).unwrap());
         }
         engine
     };
     // Twin 1: R's ID is released while its row still names it (a residual
     // numeric holder), so one free slot is held.
     let mut held = setup();
-    let view_r = ProcessViewId(MO_VIEW_R);
+    let view_r = ProcessViewId::for_test(MO_VIEW_R);
     held.view_table.views.retain(|view| view.id() != view_r);
     held.release_view_id(view_r);
     assert_eq!(
@@ -537,7 +537,7 @@ fn carried_fix1_owned_learn_paces_sixty_four_per_apply() {
     engine.view_table.ids.set_next(100);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(0), me).expect("own view opens"));
     // First apply paces at exactly one stride: 32 stage, 32 refuse at the
     // file cap, and the 65th defers (no file operation yet).
     engine.learn_owned_proofs(&mut pins, &proofs);
@@ -577,7 +577,7 @@ fn carried_fix1_owned_learn_paces_sixty_four_per_apply() {
     );
     // Unrelated work still advances beside the paced handoff.
     let id = engine.allocate_view_id().unwrap();
-    assert_eq!(id, ProcessViewId(100), "allocation mints past the pacing");
+    assert_eq!(id, ProcessViewId::for_test(100), "allocation mints past the pacing");
     let work_before = engine.budget.work_units_count();
     engine.charge_discovery_drain(10, 0);
     assert_eq!(
@@ -699,7 +699,7 @@ fn carried_fix1_exited_prover_stages_unknown_loader_as_transient() {
     engine.view_table.ids.set_next(8);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(0), me).expect("own view opens"));
     let proofs = vec![OwnedLearnProof {
         view: Engine::CARRIED_VIEW_ID,
         path: backing.to_string_lossy().into_owned(),
@@ -782,7 +782,7 @@ fn carried_fix1_owned_learn_never_restats_learned_carriers() {
     engine.view_table.ids.set_next(100);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(0), me).expect("own view opens"));
     engine.learn_owned_proofs(&mut pins, &proofs);
     assert_eq!(
         engine.learn.owned_learn_stage_attempts_for_test, 3,

@@ -149,7 +149,7 @@ fn module_only_arm_loader_never_attempts() {
         .spawn()
         .unwrap();
     let pid = child.id();
-    let view = ProcessView::open(ProcessViewId(0), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), pid).unwrap();
     let mut engine = module_only_engine();
     engine.inputs.scope = Scope::Pid(pid);
     engine.view_table.views.push(view);
@@ -169,7 +169,7 @@ fn module_only_arm_loader_never_attempts() {
     assert!(
         engine
             .loader_registry
-            .ids_for_view(ProcessViewId(0))
+            .ids_for_view(ProcessViewId::for_test(0))
             .is_empty()
     );
 }
@@ -199,7 +199,7 @@ fn module_only_named_target_exited_polls_the_view_pin() {
         .spawn()
         .unwrap();
     let pid = child.id();
-    let view = ProcessView::open(ProcessViewId(0), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), pid).unwrap();
     let mut engine = module_only_engine();
     engine.inputs.scope = Scope::Pid(pid);
     engine.view_table.views.push(view);
@@ -650,7 +650,7 @@ fn module_only_named_target_exited_guards_mode_scope_and_pid() {
             engine
                 .view_table
                 .views
-                .push(ProcessView::open(ProcessViewId(0), pid).unwrap());
+                .push(ProcessView::open(ProcessViewId::for_test(0), pid).unwrap());
             engine
         })
         .collect();
@@ -660,7 +660,7 @@ fn module_only_named_target_exited_guards_mode_scope_and_pid() {
     plain
         .view_table
         .views
-        .push(ProcessView::open(ProcessViewId(0), pid).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(0), pid).unwrap());
     assert!(!engines[0].named_target_exited(), "alive: no exit");
     child.kill().unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(5);

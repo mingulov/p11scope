@@ -131,7 +131,7 @@ mod application {
             mapping_scan_completed: true,
             hints_examined: true,
             pid,
-            view: ProcessViewId(0),
+            view: ProcessViewId::for_test(0),
             status: MemberStatus::Scanned,
             work_disposition: MemberWorkDisposition::NoBudgetStop,
             own_work: 0,
@@ -183,7 +183,7 @@ mod application {
         let pid = child.0.id();
         let pin = crate::process::PidPin::open(pid).unwrap();
         assert!(pin.pidfd().is_ok(), "live pidfd control is required");
-        let view = ProcessView::open(ProcessViewId(0), pid).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), pid).unwrap();
         let before = read_exe_identity(pid).unwrap();
         let birth = crate::process::process_start_time(pid).unwrap();
         let mut reader = OsReader {
@@ -262,7 +262,7 @@ mod application {
         let baseline = budget.consumption_snapshot();
         let result = scan_member(
             pid,
-            ProcessViewId(0),
+            ProcessViewId::for_test(0),
             &[],
             &HookRegistry::builtin(),
             &mut budget,
@@ -378,7 +378,7 @@ return 0;
         let baseline = budget.consumption_snapshot();
         let result = scan_member(
             pid,
-            ProcessViewId(0),
+            ProcessViewId::for_test(0),
             &[],
             &HookRegistry::builtin(),
             &mut budget,
@@ -417,7 +417,7 @@ return 0;
     }
     #[test]
     fn system_inspect_memory_unavailable_can_retain_a_valid_receipt() {
-        let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
         let result =
             scan_member_application_with(&mut ProcessViewImageReader::new(&view), |_| {
                 let mut row = member(view.pid());
@@ -438,7 +438,7 @@ return 0;
 
     #[test]
     fn system_inspect_final_mapping_failure_with_stable_exe_withholds_identity() {
-        let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
         for read_failure in [false, true] {
             let result = scan_member_application_with(
                 &mut ProcessViewImageReader::new(&view),
@@ -530,7 +530,7 @@ return 0;
     }
     #[test]
     fn system_inspect_failed_or_unexamined_rows_never_gain_names() {
-        let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
         for status in [
             MemberStatus::Exited,
             MemberStatus::Unreadable {
@@ -690,7 +690,7 @@ fn object(
         identity_source: sha256.map(|_| "mountinfo"),
         note: None,
         pre_copy_up: false,
-        mappings: vec![(pid, Some(ProcessViewId(0)))],
+        mappings: vec![(pid, Some(ProcessViewId::for_test(0)))],
         observations: vec![Observation {
             pid,
             path: path.into(),

@@ -244,7 +244,7 @@ pub(super) fn object_json(object: &CatalogObject) -> serde_json::Value {
         "mappings": object
             .mappings
             .iter()
-            .map(|(pid, view)| serde_json::json!({ "pid": pid, "view": view.map(|view| view.0) }))
+            .map(|(pid, view)| serde_json::json!({ "pid": pid, "view": view.map(|view| view.get()) }))
             .collect::<Vec<_>>(),
         "observations": observations,
         "admission": admission,

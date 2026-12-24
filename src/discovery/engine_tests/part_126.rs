@@ -133,7 +133,7 @@ int main(int argc, char **argv) {
         trusted.push(path);
     }
     let mut budget = CaptureWorkBudget::default();
-    let view = ProcessView::open(ProcessViewId(900), live_pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(900), live_pid).unwrap();
     let mut trusted_gaps = 0usize;
     for manifest in [
         valid_manifest_for(&trusted[..1], &[0; 67]),
@@ -501,8 +501,8 @@ fn export_attach_with_foreign_deferred_mark_files_the_gap() {
         engine.request_refresh(pid, crate::attach::monotonic_ns()),
         "a refresh queues"
     );
-    engine.refresh_queue.get_mut(&pid).unwrap().deferred_rearm = Some(ProcessViewId(999));
-    assert_ne!(view, ProcessViewId(999), "the mark names another view");
+    engine.refresh_queue.get_mut(&pid).unwrap().deferred_rearm = Some(ProcessViewId::for_test(999));
+    assert_ne!(view, ProcessViewId::for_test(999), "the mark names another view");
     let outcome = engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut true);
     child.close();
     assert_eq!(outcome, (false, false, false, false));

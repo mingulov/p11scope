@@ -479,7 +479,7 @@ fn loader_exhaustion_names_once_and_watch_still_stages() {
     engine.owned_run.owned_run_pid = Some(std::process::id());
     // Spend all 256 contexts through direct registry commits (pressure
     // precedent): each preflight+prepare mints one lifetime ID.
-    let view = ProcessViewId(0);
+    let view = ProcessViewId::for_test(0);
     for _ in 0..MAX_LOADER_CONTEXTS {
         let prepared = engine
             .loader_registry
@@ -525,7 +525,7 @@ fn loader_exhaustion_names_once_and_watch_still_stages() {
     wait_sleep_child_settled(sleeper.pid());
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), sleeper.pid()).expect("sleeper view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(1), sleeper.pid()).expect("sleeper view opens"));
     let mut session = ScriptedSession::default();
     let arms_before = engine.loader.loader_arms;
     for _ in 0..2 {
@@ -610,20 +610,20 @@ fn loader_reserve_holds_contexts_for_the_owned_child() {
     engine.view_table.ids.set_next(2);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(0), me).expect("own view opens"));
     let sleeper = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
     wait_sleep_child_settled(sleeper.pid());
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), sleeper.pid()).expect("sleeper view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(1), sleeper.pid()).expect("sleeper view opens"));
     let fill = |engine: &mut Engine, count: usize| {
         use crate::discovery::loader::LoaderContextSpec;
         for _ in 0..count {
             let prepared = engine
                 .loader_registry
                 .preflight(LoaderContextSpec {
-                    view: ProcessViewId(0),
+                    view: ProcessViewId::for_test(0),
                     loader: PinnedObjectId(9),
                     mapping: None,
                     hook: scopekit_elf::SymbolFact {
@@ -645,18 +645,18 @@ fn loader_reserve_holds_contexts_for_the_owned_child() {
         MAX_LOADER_CONTEXTS - OWNED_CHILD_CONTEXT_RESERVE - 1,
     );
     assert!(
-        engine.loader_reserve_refusal(ProcessViewId(1)).is_none(),
+        engine.loader_reserve_refusal(ProcessViewId::for_test(1)).is_none(),
         "a member below the reserve line draws normally"
     );
     assert!(
-        engine.loader_reserve_refusal(ProcessViewId(0)).is_none(),
+        engine.loader_reserve_refusal(ProcessViewId::for_test(0)).is_none(),
         "the child below the reserve line draws normally"
     );
     // At the line members refuse with the reserve reason (distinct
     // from total exhaustion) while the child still draws.
     fill(&mut engine, 1);
     assert_eq!(
-        engine.loader_reserve_refusal(ProcessViewId(1)).as_deref(),
+        engine.loader_reserve_refusal(ProcessViewId::for_test(1)).as_deref(),
         Some(LOADER_CHILD_RESERVE_REASON),
         "a member past the line refuses with the reserve reason"
     );
@@ -665,19 +665,19 @@ fn loader_reserve_holds_contexts_for_the_owned_child() {
         LOADER_CAPACITY_EXHAUSTED_REASON
     );
     assert!(
-        engine.loader_reserve_refusal(ProcessViewId(0)).is_none(),
+        engine.loader_reserve_refusal(ProcessViewId::for_test(0)).is_none(),
         "the child past the line still draws from the reserve"
     );
     // Outside owned runs nobody refuses, however full the registry.
     engine.owned_run.owned_run_pid = None;
     assert!(
-        engine.loader_reserve_refusal(ProcessViewId(1)).is_none(),
+        engine.loader_reserve_refusal(ProcessViewId::for_test(1)).is_none(),
         "an unowned scope draws to capacity"
     );
     engine.owned_run.owned_run_pid = Some(me);
     engine.inputs.scope = Scope::Pid(me);
     assert!(
-        engine.loader_reserve_refusal(ProcessViewId(1)).is_none(),
+        engine.loader_reserve_refusal(ProcessViewId::for_test(1)).is_none(),
         "a non-tree scope draws to capacity"
     );
     sleeper.close();
@@ -700,19 +700,19 @@ fn loader_reserve_refuses_member_arms_but_arms_the_child() {
     engine.view_table.ids.set_next(3);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(0), me).expect("own view opens"));
     let first_sleeper = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
     wait_sleep_child_settled(first_sleeper.pid());
     engine.view_table.views.push(
-        ProcessView::open(ProcessViewId(1), first_sleeper.pid()).expect("sleeper view opens"),
+        ProcessView::open(ProcessViewId::for_test(1), first_sleeper.pid()).expect("sleeper view opens"),
     );
     let second_sleeper =
         ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
     wait_sleep_child_settled(second_sleeper.pid());
     engine.view_table.views.push(
-        ProcessView::open(ProcessViewId(2), second_sleeper.pid()).expect("sleeper view opens"),
+        ProcessView::open(ProcessViewId::for_test(2), second_sleeper.pid()).expect("sleeper view opens"),
     );
     let mut session = ScriptedSession::default();
     // Bind one real context first: the fill below reuses its loader
@@ -742,7 +742,7 @@ fn loader_reserve_refuses_member_arms_but_arms_the_child() {
         let prepared = engine
             .loader_registry
             .preflight(crate::discovery::loader::LoaderContextSpec {
-                view: ProcessViewId(7),
+                view: ProcessViewId::for_test(7),
                 loader,
                 mapping: None,
                 hook: scopekit_elf::SymbolFact {
@@ -783,7 +783,7 @@ fn loader_reserve_refuses_member_arms_but_arms_the_child() {
     assert!(
         engine
             .loader_registry
-            .ids_for_view(ProcessViewId(2))
+            .ids_for_view(ProcessViewId::for_test(2))
             .is_empty(),
         "the refused member bound no context"
     );

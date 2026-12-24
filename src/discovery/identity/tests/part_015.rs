@@ -67,7 +67,7 @@
             .id;
         assert_eq!(
             first
-                .view_claims(ProcessViewId(17))
+                .view_claims(ProcessViewId::for_test(17))
                 .expect("incoming view claims survive")
                 .pins,
             vec![incoming_id, incoming_id],
@@ -91,7 +91,7 @@
         first.absorb(incoming.clone());
         let snapshot = |set: &PinnedObjects| {
             let claims = set
-                .view_claims(ProcessViewId(17))
+                .view_claims(ProcessViewId::for_test(17))
                 .expect("incoming view claims survive");
             (
                 claims.tables.clone(),
@@ -271,7 +271,7 @@
         let key = overlay(1);
         let view = |id: u32, mount: u64, overlay: bool| {
             let mut scanned = module(key);
-            scanned.view = ProcessViewId(id);
+            scanned.view = ProcessViewId::for_test(id);
             scanned.mount_namespace.inode = u64::from(id) + 100;
             view_pin(&scanned, mount, SHA, 1, overlay)
         };

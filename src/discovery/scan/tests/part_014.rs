@@ -697,7 +697,7 @@ fn scan_lower_proven_provider(
     use std::os::unix::fs::MetadataExt as _;
     let so_path = dir.path().join("libprov.so");
     let view =
-        ProcessView::open(ProcessViewId(702), std::process::id()).expect("the test process opens");
+        ProcessView::open(ProcessViewId::for_test(702), std::process::id()).expect("the test process opens");
     let key_file = std::fs::File::open(&so_path).expect("the fixture provider opens");
     let mut mounts = MountTableCache::default();
     let mut key_budget = CaptureWorkBudget::default();

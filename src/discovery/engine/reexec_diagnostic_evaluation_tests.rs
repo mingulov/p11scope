@@ -154,7 +154,7 @@ fn reexec_diagnostic_first_final_admission_surround_actual_preflight_refusals() 
                 .inventory_candidate(&removed, &[], &[], vec![], &BTreeSet::new())
                 .unwrap();
             if stale {
-                candidate.views.insert(ProcessViewId(77));
+                candidate.views.insert(ProcessViewId::for_test(77));
             }
             let control = engine.inventory_candidate_admission(
                 &control_session,

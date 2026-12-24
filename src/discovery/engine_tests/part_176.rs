@@ -38,7 +38,7 @@ pub(crate) fn table_gap_backstop_engine(
             key_is_identity: false,
             module_hint: hinted.then(|| PathBuf::from("/opt/p.so")),
             mapped_identity: None,
-            view: ProcessViewId(9),
+            view: ProcessViewId::for_test(9),
             mount_namespace: crate::process::MountNamespaceId {
                 device: 1,
                 inode: 2,
@@ -303,7 +303,7 @@ fn metadata_restoration_carries_decode_attempt_provenance() {
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
-        view: ProcessViewId(9),
+        view: ProcessViewId::for_test(9),
         mount_namespace: crate::process::MountNamespaceId {
             device: 1,
             inode: 2,
@@ -360,7 +360,7 @@ fn metadata_only_replacement_keeps_the_table_gap_backstop_row() {
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
-        view: ProcessViewId(9),
+        view: ProcessViewId::for_test(9),
         mount_namespace: crate::process::MountNamespaceId {
             device: 1,
             inode: 2,

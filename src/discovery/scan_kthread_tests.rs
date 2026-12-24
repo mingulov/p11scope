@@ -89,7 +89,7 @@ fn user_stat(start_time: u64) -> String {
 }
 
 fn self_view() -> ProcessView {
-    ProcessView::open(ProcessViewId(501), std::process::id()).unwrap()
+    ProcessView::open(ProcessViewId::for_test(501), std::process::id()).unwrap()
 }
 
 fn run_empty_maps(
@@ -496,7 +496,7 @@ fn scan_empty_maps_exited_view_is_never_absence() {
         .spawn()
         .expect("spawn a child that waits to be killed");
     let pid = child.id();
-    let view = ProcessView::open(ProcessViewId(503), pid).expect("pin the live child");
+    let view = ProcessView::open(ProcessViewId::for_test(503), pid).expect("pin the live child");
     let start_time = view.start_time().unwrap_or(0);
     child.kill().expect("kill the child");
     child.wait().expect("reap the child");
@@ -600,7 +600,7 @@ fn scan_real_kthreadd_is_verified_absence() {
         0,
         "kthreadd must carry PF_KTHREAD, got flags={flags}"
     );
-    let view = match ProcessView::open(ProcessViewId(502), 2) {
+    let view = match ProcessView::open(ProcessViewId::for_test(502), 2) {
         Ok(view) => view,
         Err(error) => {
             eprintln!(

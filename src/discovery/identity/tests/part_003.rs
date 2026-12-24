@@ -628,7 +628,7 @@
         let ids: Vec<PinnedObjectId> = base.by_id.keys().copied().collect();
         assert_eq!(ids.len(), 4);
         for (view, id) in [(1u32, ids[0]), (1, ids[1]), (2, ids[2]), (2, ids[3])] {
-            let claims = base.ownership.entry(ProcessViewId(view)).or_default();
+            let claims = base.ownership.entry(ProcessViewId::for_test(view)).or_default();
             claims.tables.push(id);
             claims.targets.push((id, 0x40));
             claims.pins.push(id);
@@ -637,7 +637,7 @@
         let raws: Vec<RawObjectInstance> = base.raw_to_id.keys().cloned().collect();
         for (n, raw) in raws.into_iter().enumerate() {
             base.raw_ownership
-                .entry(ProcessViewId(1 + (n as u32 % 2)))
+                .entry(ProcessViewId::for_test(1 + (n as u32 % 2)))
                 .or_default()
                 .file_fresh(raw);
         }
@@ -727,7 +727,7 @@
         let mut refused = pin_set(&[(overlay(102), SHA, 7), (overlay(104), SHA, 9)], false);
         refused
             .refused_keys
-            .insert((ProcessViewId(77), overlay(102)));
+            .insert((ProcessViewId::for_test(77), overlay(102)));
         assert!(
             !one.same_pin_content(&refused),
             "a refused view/key pair is content"
@@ -758,7 +758,7 @@
             let raw = raw_owned.raw_to_id.keys().next().unwrap().clone();
             raw_owned
                 .raw_ownership
-                .entry(ProcessViewId(77))
+                .entry(ProcessViewId::for_test(77))
                 .or_default()
                 .file_fresh(raw);
         }

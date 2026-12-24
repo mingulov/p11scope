@@ -20,7 +20,7 @@ fn pressure_attempt_rotation_is_finite_and_keeps_serials() {
     for (index, peer) in peers.iter().enumerate() {
         engine
             .view_table.views
-            .push(ProcessView::open(ProcessViewId(1 + index as u32), *peer).unwrap());
+            .push(ProcessView::open(ProcessViewId::for_test(1 + index as u32), *peer).unwrap());
     }
     engine.view_table.ids.set_next(5);
     assert!(engine.request_refresh_consumed(pid, Some(1_000)));
@@ -208,7 +208,7 @@ fn pressure_attempt_rotation_is_finite_and_keeps_serials() {
     assert!(
         !engine
             .loader_registry
-            .ids_for_view(ProcessViewId(4))
+            .ids_for_view(ProcessViewId::for_test(4))
             .is_empty(),
         "the successful provider really rearmed"
     );
@@ -382,11 +382,11 @@ fn pressure_service_pass_evicts_exploratory_view_to_admit_selected_at_capacity()
     let ambient = sleeper.pid();
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), ambient).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(1), ambient).unwrap());
     engine.view_table.ids.set_next(2);
     assert_eq!(engine.view_table.views.len(), engine.turnover.max_scan_pids);
     assert!(
-        engine.exploratory_evictable(ProcessViewId(1)),
+        engine.exploratory_evictable(ProcessViewId::for_test(1)),
         "the sleeper starts evictable"
     );
     // Full request map: the live selected request plus fabricated fillers
@@ -530,12 +530,12 @@ fn pressure_service_pass_without_evictable_view_rules_out_after_refusing_probe()
     let filler = sleeper.pid();
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), filler).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(1), filler).unwrap());
     engine.view_table.ids.set_next(2);
-    engine.turnover.exploratory_dirty.insert(ProcessViewId(1));
+    engine.turnover.exploratory_dirty.insert(ProcessViewId::for_test(1));
     assert_eq!(engine.view_table.views.len(), engine.turnover.max_scan_pids);
     assert!(
-        !engine.exploratory_evictable(ProcessViewId(1)),
+        !engine.exploratory_evictable(ProcessViewId::for_test(1)),
         "the evidence-holding filler is not evictable"
     );
     assert!(engine.request_refresh_consumed(selected, Some(1_200)));
@@ -628,10 +628,10 @@ fn pressure_service_pass_never_evicts_parked_head_view() {
     assert!(head_pid != selected);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), head_pid).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(1), head_pid).unwrap());
     engine.view_table.ids.set_next(2);
     assert!(
-        engine.exploratory_evictable(ProcessViewId(1)),
+        engine.exploratory_evictable(ProcessViewId::for_test(1)),
         "the classifier alone would evict the head view"
     );
     assert!(engine.request_refresh_consumed(selected, Some(1_200)));
@@ -717,9 +717,9 @@ fn probationary_probe_completes_provider_free_newcomer_at_capacity() {
     let filler = fixture.spawn_peer();
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), filler).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(1), filler).unwrap());
     engine.view_table.ids.set_next(2);
-    engine.turnover.exploratory_dirty.insert(ProcessViewId(1));
+    engine.turnover.exploratory_dirty.insert(ProcessViewId::for_test(1));
     let seed_pid = engine.view_table.views[0].pid();
     // Pin the wall tick quantum: the probe pins below measure admission
     // logic, not scheduler wall time under parallel load.
@@ -735,7 +735,7 @@ fn probationary_probe_completes_provider_free_newcomer_at_capacity() {
     engine.inputs.module_hints = vec![fixture._dir.path().join("seed-provider.so")];
     assert_eq!(engine.view_table.views.len(), engine.turnover.max_scan_pids);
     assert!(
-        !engine.exploratory_evictable(ProcessViewId(1)),
+        !engine.exploratory_evictable(ProcessViewId::for_test(1)),
         "no victim: the seed is armed, the filler holds evidence"
     );
     assert!(engine.request_refresh_consumed(head_pid, Some(1_200)));
@@ -776,9 +776,9 @@ fn probationary_probe_keeps_provider_bearing_newcomer_queued_at_capacity() {
     let filler = fixture.spawn_peer();
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), filler).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(1), filler).unwrap());
     engine.view_table.ids.set_next(2);
-    engine.turnover.exploratory_dirty.insert(ProcessViewId(1));
+    engine.turnover.exploratory_dirty.insert(ProcessViewId::for_test(1));
     let seed_pid = engine.view_table.views[0].pid();
     let provider = fixture.spawn_peer();
     wait_peer_mapped(provider, "seed-provider.so");
@@ -820,9 +820,9 @@ fn probationary_probe_refuses_without_a_complete_scan() {
     let filler = fixture.spawn_peer();
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), filler).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(1), filler).unwrap());
     engine.view_table.ids.set_next(2);
-    engine.turnover.exploratory_dirty.insert(ProcessViewId(1));
+    engine.turnover.exploratory_dirty.insert(ProcessViewId::for_test(1));
     let seed_pid = engine.view_table.views[0].pid();
     // Pin the wall tick quantum: the probe pins below measure admission
     // logic, not scheduler wall time under parallel load.

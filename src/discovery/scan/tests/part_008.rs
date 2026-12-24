@@ -408,7 +408,7 @@ fn private_capacity_tail_exposes_shared_reserve_without_api_name_proof() {
                 key_is_identity: false,
                 module_hint: None,
                 mapped_identity: None,
-                view: ProcessViewId(object),
+                view: ProcessViewId::for_test(object),
                 mount_namespace: MountNamespaceId {
                     device: 0,
                     inode: 1,

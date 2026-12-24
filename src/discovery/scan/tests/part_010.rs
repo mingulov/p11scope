@@ -204,7 +204,7 @@ fn privileged_cross_device_same_inode_alias_is_refused_on_scan_path() {
     assert_eq!(hardlink_metadata.dev(), target_metadata.dev());
     assert_eq!(hardlink_metadata.ino(), target_metadata.ino());
 
-    let view = ProcessView::open(ProcessViewId(0), pid).expect("retain fixture target");
+    let view = ProcessView::open(ProcessViewId::for_test(0), pid).expect("retain fixture target");
     let scan = |hint: PathBuf| {
         let hints = [hint];
         scan_process_view_without_memory(
@@ -525,7 +525,7 @@ fn privileged_chrooted_process_scan_resolves_host_mappings() {
         !subject.dir.path().join(relative).exists(),
         "the mapped executable must not exist under the chroot"
     );
-    let view = ProcessView::open(ProcessViewId(71), pid).expect("retain chrooted child");
+    let view = ProcessView::open(ProcessViewId::for_test(71), pid).expect("retain chrooted child");
     assert!(view.still_the_same());
     let mut budget = CaptureWorkBudget::default();
     // Primitive-level precondition, unchanged by the fix: opening a
@@ -641,7 +641,7 @@ fn privileged_foreign_mount_namespace_scan_collapses_unopenable_objects() {
         !maps.is_empty(),
         "the foreign-root child must have mappings to examine"
     );
-    let view = ProcessView::open(ProcessViewId(72), pid).expect("retain foreign-root child");
+    let view = ProcessView::open(ProcessViewId::for_test(72), pid).expect("retain foreign-root child");
     let hooks = HookRegistry::builtin();
     let request = ScanRequest {
         pid,
@@ -779,7 +779,7 @@ fn privileged_foreign_mount_namespace_scan_collapses_unopenable_objects() {
 /// it stays unchanged.
 #[test]
 fn one_scan_reads_its_mount_table_once() {
-    let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let maps = scopekit_procfs::maps_read::read_maps_file("/proc/self/maps").unwrap();
     let objects = candidate_groups(&maps).len();
     assert!(

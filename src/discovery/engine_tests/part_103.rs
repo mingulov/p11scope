@@ -17,7 +17,7 @@ fn engine_with_accepted_providers(count: usize) -> (Vec<SystemScopeChildGuard>, 
         );
         wait_sleep_child_settled(guard.pid());
         engine.inputs.scope = Scope::Pid(guard.pid());
-        let view = ProcessView::open(ProcessViewId(3 + index as u32), guard.pid()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(3 + index as u32), guard.pid()).unwrap();
         let modules = child_provider_modules(&view);
         engine.view_table.views.push(view);
         let pins = pin_test_modules(&engine.view_table.views[index], &modules[..1]);
@@ -107,8 +107,8 @@ fn collected_graph_barrier_fences_records_and_assessments() {
             .unwrap(),
     );
     wait_sleep_child_settled(u_guard.pid());
-    let w = ProcessView::open(ProcessViewId(4), w_guard.pid()).unwrap();
-    let u = ProcessView::open(ProcessViewId(5), u_guard.pid()).unwrap();
+    let w = ProcessView::open(ProcessViewId::for_test(4), w_guard.pid()).unwrap();
+    let u = ProcessView::open(ProcessViewId::for_test(5), u_guard.pid()).unwrap();
     let (w_id, u_id) = (w.id(), u.id());
     engine.view_table.views.push(w);
     engine.view_table.views.push(u);
@@ -199,8 +199,8 @@ fn collected_graph_barrier_fences_records_and_assessments() {
     let w_pid = w_guard.pid();
     let u_pid = u_guard.pid();
     let mut second = lifecycle_discovered(vec![
-        ProcessView::open(ProcessViewId(4), w_pid).unwrap(),
-        ProcessView::open(ProcessViewId(5), u_pid).unwrap(),
+        ProcessView::open(ProcessViewId::for_test(4), w_pid).unwrap(),
+        ProcessView::open(ProcessViewId::for_test(5), u_pid).unwrap(),
     ]);
     second.inputs.scope = Scope::System;
     let mut guards = vec![w_guard, u_guard];
@@ -607,7 +607,7 @@ fn collected_graph_unready_intent_is_disposed_once_at_q() {
     // disclosure and the drain stay on the real path.
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::System;
-    let probe = ProcessView::open(ProcessViewId(3), std::process::id()).unwrap();
+    let probe = ProcessView::open(ProcessViewId::for_test(3), std::process::id()).unwrap();
     let probe_id = probe.id();
     engine.view_table.views.push(probe);
     assert!(
@@ -717,7 +717,7 @@ fn collected_graph_one_graph_for_many_exit_records() {
             engine
                 .view_table.scan_inputs
                 .insert(
-                    ProcessViewId(3 + index),
+                    ProcessViewId::for_test(3 + index),
                     ScanInput {
                         modules: Vec::new(),
                         pins: PinnedObjects::empty(),
@@ -770,7 +770,7 @@ fn collected_finish_unproven_leader_exit_is_written_off_after_two_clean_passes()
     let originals: Vec<_> = guards
         .iter()
         .enumerate()
-        .map(|(index, guard)| ProcessView::open(ProcessViewId(index as u32), guard.pid()).unwrap())
+        .map(|(index, guard)| ProcessView::open(ProcessViewId::for_test(index as u32), guard.pid()).unwrap())
         .collect();
     let views: Vec<_> = originals.iter().map(ProcessView::id).collect();
     let mut engine = lifecycle_discovered(originals);
@@ -841,7 +841,7 @@ fn collected_finish_unproven_leader_exit_is_written_off_after_two_clean_passes()
 
     // Third check: with transport blocked no pass is clean.
     let guards = e06_spawn_sleeps(1);
-    let view = ProcessView::open(ProcessViewId(0), guards[0].pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), guards[0].pid()).unwrap();
     let mut engine = lifecycle_discovered(vec![view]);
     engine.inputs.scope = Scope::System;
     let mut session = ScriptedSession::default();

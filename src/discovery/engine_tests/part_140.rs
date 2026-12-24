@@ -212,7 +212,7 @@ fn teardown_large_child_scan_during_exit_holds_refusals_until_proven() {
     // with a fresh child (bounded, 3 attempts); only a span-proven
     // deferral may pass, so the silence is never vacuous.
     for attempt in 1..=3 {
-        let (mut holder, pid, view) = teardown_spawn_until_window_hit(ProcessViewId(9100));
+        let (mut holder, pid, view) = teardown_spawn_until_window_hit(ProcessViewId::for_test(9100));
         // Strict controls restored on the hit attempt (the helper already
         // verified them to select this attempt; re-assert the window shape
         // here so the test fails, not the helper, if the shape regresses).
@@ -339,7 +339,7 @@ fn teardown_large_child_scan_during_exit_holds_refusals_until_proven() {
 fn teardown_mem_gone_holds_latch_until_proven() {
     let mut holder = TeardownChild::spawn_1gib();
     let pid = holder.pid();
-    let view = ProcessView::open(ProcessViewId(9101), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(9101), pid).unwrap();
     assert!(view.still_the_same(), "the 1 GiB group is live at open");
     holder.child.inner_mut().kill().unwrap();
     // Observe the teardown in flight. The latch below must stay down
@@ -416,7 +416,7 @@ fn teardown_mem_gone_holds_latch_until_proven() {
 #[test]
 fn churn_mem_failure_on_a_group_that_then_exits_latches_nothing() {
     exit_finding_mem_failure_then_exit_latches_nothing(
-        ProcessViewId(9191),
+        ProcessViewId::for_test(9191),
         "cold process filesystem requires the original leader at Z",
     );
 }
@@ -426,7 +426,7 @@ fn churn_mem_failure_on_a_group_that_then_exits_latches_nothing() {
 #[test]
 fn released_namespace_mem_failure_on_a_group_that_then_exits_latches_nothing() {
     exit_finding_mem_failure_then_exit_latches_nothing(
-        ProcessViewId(9193),
+        ProcessViewId::for_test(9193),
         "cannot identify process mount namespace: No such file or directory (os error 2)",
     );
 }
@@ -436,7 +436,7 @@ fn released_namespace_mem_failure_on_a_group_that_then_exits_latches_nothing() {
 #[test]
 fn vanished_member_mem_failure_on_a_group_that_then_exits_latches_nothing() {
     exit_finding_mem_failure_then_exit_latches_nothing(
-        ProcessViewId(9194),
+        ProcessViewId::for_test(9194),
         "opening retained proc member: No such file or directory (os error 2)",
     );
 }
@@ -523,7 +523,7 @@ fn exit_finding_mem_failure_then_exit_latches_nothing(id: ProcessViewId, message
 fn churn_mem_failure_on_a_live_group_still_latches_gone() {
     let child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
     let pid = child.pid();
-    let view = ProcessView::open(ProcessViewId(9192), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(9192), pid).unwrap();
     let mut counters = DiscoveryCounters::default();
     let mut budget = CaptureWorkBudget::default();
     let mut stage = crate::timing::StageTimings::default();
@@ -566,7 +566,7 @@ fn churn_mem_failure_on_a_live_group_still_latches_gone() {
     // A retirement without an exit proof keeps the latch.
     let mut decided = std::mem::take(budget.exit_rescans_mut());
     let start_time = decided.records()[0].start_time;
-    decided.settle_retired(ProcessViewId(9192), pid, start_time, false);
+    decided.settle_retired(ProcessViewId::for_test(9192), pid, start_time, false);
     assert!(decided.latches(), "an unproven retirement keeps the latch");
     assert_eq!(
         teardown_wait_span_count(&stage),
@@ -595,7 +595,7 @@ fn teardown_deferral_keeps_zombie_leader_with_live_member_loud() {
         proc_tgid_maps_is_empty(pid),
         "a zombie leader shows empty TGID maps while alive"
     );
-    let view = ProcessView::open(ProcessViewId(9102), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(9102), pid).unwrap();
     assert_eq!(
         view.original_exited(),
         Ok(false),
@@ -707,7 +707,7 @@ fn teardown_shared_budget_caps_total_wait_and_keeps_later_loud() {
     // first scan that never waited. Loud is never a miss and fails below.
     let (mut holder1, pid1, counters1, stage1, first_elapsed) = 'first: {
         for attempt in 1..=3 {
-            let (mut holder, pid, view) = teardown_spawn_until_window_hit(ProcessViewId(9103));
+            let (mut holder, pid, view) = teardown_spawn_until_window_hit(ProcessViewId::for_test(9103));
             let mut counters = DiscoveryCounters::default();
             let mut stage = crate::timing::StageTimings::default();
             let first_start = Instant::now();
@@ -781,7 +781,7 @@ fn teardown_shared_budget_caps_total_wait_and_keeps_later_loud() {
     // 5 ms remainder.
     let (mut holder2, pid2, counters2, second_elapsed) = 'second: {
         for _ in 1..=3 {
-            let (mut holder, pid, view) = teardown_spawn_until_window_hit(ProcessViewId(9104));
+            let (mut holder, pid, view) = teardown_spawn_until_window_hit(ProcessViewId::for_test(9104));
             if !crate::process::leader_exiting_not_zombie(&view) || view.final_exit_in_progress(None) {
                 teardown_wait_zombie(pid);
                 holder.child.inner_mut().wait().unwrap();

@@ -182,7 +182,7 @@ fn an_unreadable_process_is_a_gap_only_while_it_is_unread() {
     }
 
     let child = SettledChild::spawn();
-    let view = ProcessViewId(0);
+    let view = ProcessViewId::for_test(0);
     let unread = |child: &SettledChild| {
         let mut engine = Engine::empty();
         engine

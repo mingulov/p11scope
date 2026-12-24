@@ -29,7 +29,7 @@ fn whole_module_demand_unions_later_tables_views_aliases_and_shared_targets() {
         ],
     );
     let mut repeated_view = refused.clone();
-    repeated_view.scanned.view = ProcessViewId(99);
+    repeated_view.scanned.view = ProcessViewId::for_test(99);
     let plan = scoped_plan(&[refused, repeated_view, existing], AdmissionScope::Shared);
 
     assert_eq!(plan.slots.len(), MAX_SLOTS as usize - 2);

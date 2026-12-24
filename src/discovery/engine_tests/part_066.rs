@@ -261,7 +261,7 @@ fn offline_helper_failure_alone_marks_exact_loss_and_partial() {
 /// with or without the fix. The export fixture below admits a real table.)
 #[test]
 fn identical_table_in_two_batches_burns_one_candidate() {
-    let (view, _maps, record) = self_export_fixture(ProcessViewId(0));
+    let (view, _maps, record) = self_export_fixture(ProcessViewId::for_test(0));
     let mut engine = Engine::empty();
     engine.view_table.ids.set_next(1);
     engine.view_table.views.push(view);

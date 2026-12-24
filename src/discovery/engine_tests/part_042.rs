@@ -81,11 +81,11 @@ fn rt_add_settle_consults_the_exit_predicate_in_order() {
     let peer_pid = fixture.spawn_peer();
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), peer_pid).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(1), peer_pid).unwrap());
     let peer_position = engine
         .view_table.views
         .iter()
-        .position(|view| view.id() == ProcessViewId(1))
+        .position(|view| view.id() == ProcessViewId::for_test(1))
         .expect("peer view index");
     engine
         .arm_loader_for_view(
@@ -95,7 +95,7 @@ fn rt_add_settle_consults_the_exit_predicate_in_order() {
             &mut PendingViewRetirements::new(),
         )
         .unwrap();
-    let context1 = engine.loader_registry.ids_for_view(ProcessViewId(1))[0];
+    let context1 = engine.loader_registry.ids_for_view(ProcessViewId::for_test(1))[0];
     let spec1 = engine
         .loader_registry
         .context(context1)
@@ -143,7 +143,7 @@ fn loader_scan_loss_routes_do_not_count_exit_only() {
         let mut pending_views = PendingViewRetirements::new();
         let before = engine.capture_facts().discovery_losses()[3];
         engine.queue_retirement(
-            ProcessViewId(0),
+            ProcessViewId::for_test(0),
             RetirementCause::ExecRefresh,
             &mut pending_views,
         );
@@ -182,7 +182,7 @@ fn loader_scan_loss_routes_do_not_count_exit_only() {
         for case in 0..crate::discovery::loader::MAX_LOADER_CONTEXTS {
             engine.loader.pending_loader_scans.insert(
                 PendingLoaderScanKey {
-                    view: ProcessViewId(0),
+                    view: ProcessViewId::for_test(0),
                     context: LoaderContextId::from_case_id(case as u8),
                 },
                 (0, 0),
@@ -191,7 +191,7 @@ fn loader_scan_loss_routes_do_not_count_exit_only() {
         let before = engine.capture_facts().discovery_losses()[3];
         engine.defer_loader_memory_scan(
             PendingLoaderScanKey {
-                view: ProcessViewId(1),
+                view: ProcessViewId::for_test(1),
                 context: LoaderContextId::from_case_id(0),
             },
             0,
@@ -646,11 +646,11 @@ fn zero_state_settlement_consults_the_exit_predicate() {
     let peer_pid = fixture.spawn_peer();
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), peer_pid).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(1), peer_pid).unwrap());
     let peer_position = engine
         .view_table.views
         .iter()
-        .position(|view| view.id() == ProcessViewId(1))
+        .position(|view| view.id() == ProcessViewId::for_test(1))
         .expect("peer view index");
     engine
         .arm_loader_for_view(
@@ -660,7 +660,7 @@ fn zero_state_settlement_consults_the_exit_predicate() {
             &mut PendingViewRetirements::new(),
         )
         .unwrap();
-    let context1 = engine.loader_registry.ids_for_view(ProcessViewId(1))[0];
+    let context1 = engine.loader_registry.ids_for_view(ProcessViewId::for_test(1))[0];
     let spec1 = engine
         .loader_registry
         .context(context1)

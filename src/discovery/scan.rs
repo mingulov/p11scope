@@ -487,7 +487,7 @@ pub fn scan_pid(
     budget: &mut CaptureWorkBudget,
 ) -> Result<ScanOutcome, String> {
     let started = crate::clock::now();
-    let view = match ProcessView::open_with_budget(ProcessViewId(0), request.pid, budget) {
+    let view = match ProcessView::open_with_budget(ProcessViewId::ALONE, request.pid, budget) {
         Ok(view) => view,
         Err(error) => {
             // Construction uses this scan's allowance too. Only the actual

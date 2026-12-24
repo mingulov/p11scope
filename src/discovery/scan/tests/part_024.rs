@@ -486,7 +486,7 @@ impl BigMappingFixture {
 
     fn new_empty() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let view = ProcessView::open(ProcessViewId(72), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(72), std::process::id()).unwrap();
         let path = dir.path().join("big-provider.so");
         std::fs::write(&path, BracketFixture::minimal_provider_elf(8)).unwrap();
         let file = File::open(&path).unwrap();

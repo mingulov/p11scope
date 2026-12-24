@@ -14,7 +14,7 @@ impl MapFilesFallbackFixture {
         elf[54..56].copy_from_slice(&56u16.to_le_bytes());
         elf[58..60].copy_from_slice(&64u16.to_le_bytes());
         std::fs::write(&path, elf).unwrap();
-        let view = ProcessView::open(ProcessViewId(72), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(72), std::process::id()).unwrap();
         let file = File::open(&path).unwrap();
         let key = crate::discovery::identity::retained_object_key(
             &view,

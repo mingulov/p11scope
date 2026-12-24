@@ -551,7 +551,7 @@ impl ScopedNativeScene {
             .engine
             .publish.modules
             .iter()
-            .map(|module| (module.scanned.view.0, module.scanned.path.clone()))
+            .map(|module| (module.scanned.view.get(), module.scanned.path.clone()))
             .collect()
     }
 
@@ -562,7 +562,7 @@ impl ScopedNativeScene {
             .publish.modules
             .iter()
             .filter(|module| Path::new(&module.scanned.path) == provider)
-            .map(|module| module.scanned.view.0)
+            .map(|module| module.scanned.view.get())
             .collect()
     }
 
@@ -588,7 +588,7 @@ impl ScopedNativeScene {
             .engine
             .publish.pinned
             .view_claims(owner)
-            .unwrap_or_else(|| panic!("owner {} retains pin claims", owner.0));
+            .unwrap_or_else(|| panic!("owner {} retains pin claims", owner.get()));
         let by_id: std::collections::BTreeMap<_, _> = self
             .coordinator
             .engine

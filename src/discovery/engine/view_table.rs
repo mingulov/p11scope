@@ -189,6 +189,7 @@ impl ViewTable {
             exec_rearm_views: BTreeMap::new(),
             #[cfg(test)]
             view_log: Vec::new(),
+            #[allow(clippy::disallowed_methods)] // The one allocator of a capture.
             ids: ViewIdAllocator::new(),
         }
     }
@@ -206,7 +207,7 @@ impl Engine {
             .publish
             .modules()
             .iter()
-            .map(|module| module.scanned.view.0)
+            .map(|module| module.scanned.view.get())
             .collect();
         self.view_table.ids.refresh(named);
         // A new commit epoch: committed modules/views changed, so the

@@ -511,7 +511,7 @@ fn owned_run_conservative_replay_keeps_carried_pins_claimless() {
     );
 }
 fn real_mount_provider_engine() -> (Engine, ScannedModule, PinnedObjectId) {
-    let view = ProcessView::open(ProcessViewId(90), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(90), std::process::id()).unwrap();
     let mut module = crate::discovery::identity::test_fixture::small_owned_module(&view);
     let key = module.key;
     let path = module.path.clone();
@@ -611,7 +611,7 @@ fn loader_rebind_keeps_carried_provider_claimless() {
     // path (a cached-plan shortcut would pass vacuously).
     let fixture = LoaderPlanningFixture::new();
     let mut engine = fixture.cold_engine();
-    let victim = ProcessViewId(220);
+    let victim = ProcessViewId::for_test(220);
     let object = engine
         .publish.modules
         .iter()

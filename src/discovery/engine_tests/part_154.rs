@@ -15,7 +15,7 @@ fn capture_end_gives_unretired_records_one_final_proof() {
     child.inner_mut().wait().unwrap();
     drop(child);
     engine.budget.exit_rescans_mut().hold(ExitRescan::new(
-        ProcessViewId(9401),
+        ProcessViewId::for_test(9401),
         gone_pid,
         1,
         Some(start_time),
@@ -38,7 +38,7 @@ fn capture_end_gives_unretired_records_one_final_proof() {
     let live_pid = child.pid();
     let live_start = crate::process::process_start_time(live_pid).unwrap();
     live.budget.exit_rescans_mut().hold(ExitRescan::new(
-        ProcessViewId(9402),
+        ProcessViewId::for_test(9402),
         live_pid,
         1,
         Some(live_start),
@@ -65,7 +65,7 @@ fn capture_end_gives_unretired_records_one_final_proof() {
     // the held one ended.
     let mut reused = Engine::empty();
     reused.budget.exit_rescans_mut().hold(ExitRescan::new(
-        ProcessViewId(9403),
+        ProcessViewId::for_test(9403),
         live_pid,
         1,
         Some(live_start.wrapping_add(1)),
@@ -80,7 +80,7 @@ fn capture_end_gives_unretired_records_one_final_proof() {
     // An unknown start time proves nothing.
     let mut untimed = Engine::empty();
     untimed.budget.exit_rescans_mut().hold(ExitRescan::new(
-        ProcessViewId(9404),
+        ProcessViewId::for_test(9404),
         gone_pid,
         1,
         None,
@@ -102,7 +102,7 @@ fn capture_end_gives_unretired_records_one_final_proof() {
 fn a_live_scan_samples_the_executable_for_its_exit_record() {
     let child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
     let pid = child.pid();
-    let view = ProcessView::open(ProcessViewId(9501), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(9501), pid).unwrap();
     assert_eq!(view.sampled_exe(), None);
     let mut engine = Engine::empty();
     let mut counters = DiscoveryCounters::default();
@@ -136,7 +136,7 @@ fn a_live_scan_samples_the_executable_for_its_exit_record() {
     assert_eq!(records.len(), 1, "a live group's failure is held pending");
     assert_eq!(records[0].executable, Some(Some(expected.clone())));
     engine.budget.exit_rescans_mut().settle_retired(
-        ProcessViewId(9501),
+        ProcessViewId::for_test(9501),
         pid,
         view.start_time(),
         true,
@@ -180,7 +180,7 @@ fn the_exit_record_never_publishes_the_command_name_value() {
         assert!(std::time::Instant::now() < deadline, "canary never set");
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
-    let view = ProcessView::open(ProcessViewId(9502), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(9502), pid).unwrap();
     let mut engine = Engine::empty();
     let _ = scan_and_pin_with(
         &view,
@@ -204,7 +204,7 @@ fn the_exit_record_never_publishes_the_command_name_value() {
         crate::discovery::handle_table::Filing::Untracked,
     );
     engine.budget.exit_rescans_mut().settle_retired(
-        ProcessViewId(9502),
+        ProcessViewId::for_test(9502),
         pid,
         view.start_time(),
         true,
@@ -234,7 +234,7 @@ fn metrics_startup_discovery_holds_no_exit_record() {
         let mut args = system_args(Vec::new(), None);
         args.scope = crate::cli::ScopeArg::Pid(pid);
         args.metrics = metrics;
-        let view = ProcessView::open(ProcessViewId(0), pid).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), pid).unwrap();
         FORCE_SCAN_MEM_GONE.with(|force| force.set(true));
         let engine = Engine::discover(&args, &Scope::Pid(pid), Some(view));
         FORCE_SCAN_MEM_GONE.with(|force| force.set(false));
@@ -290,7 +290,7 @@ fn metrics_keeps_the_v072_gone_rule_and_holds_no_record() {
     };
     // Exited by the decision: silent, as in v0.7.2.
     let mut exiting = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
-    let view = ProcessView::open(ProcessViewId(9503), exiting.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(9503), exiting.pid()).unwrap();
     let mut engine = Engine::empty();
     engine.disable_exit_taps();
     assert_eq!(scan(&mut engine, &view, Some(&mut exiting)), None);
@@ -301,7 +301,7 @@ fn metrics_keeps_the_v072_gone_rule_and_holds_no_record() {
     drop(exiting);
     // Live: latched under its old reason, no record.
     let live = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
-    let view = ProcessView::open(ProcessViewId(9504), live.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(9504), live.pid()).unwrap();
     let mut engine = Engine::empty();
     engine.disable_exit_taps();
     assert_eq!(scan(&mut engine, &view, None), Some("gone"));
@@ -317,7 +317,7 @@ fn metrics_keeps_the_v072_gone_rule_and_holds_no_record() {
 fn removal_settles_a_held_record_by_the_views_exit_proof() {
     use crate::discovery::exit_rescan::{ExitProof, ExitRescan};
     let mut child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
-    let view = ProcessView::open(ProcessViewId(9701), child.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(9701), child.pid()).unwrap();
     let mut engine = Engine::empty();
     engine.budget.exit_rescans_mut().hold(ExitRescan::new(
         view.id(),
@@ -338,7 +338,7 @@ fn removal_settles_a_held_record_by_the_views_exit_proof() {
     drop(child);
 
     let live_child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
-    let live = ProcessView::open(ProcessViewId(9702), live_child.pid()).unwrap();
+    let live = ProcessView::open(ProcessViewId::for_test(9702), live_child.pid()).unwrap();
     let mut alive = Engine::empty();
     alive.budget.exit_rescans_mut().hold(ExitRescan::new(
         live.id(),

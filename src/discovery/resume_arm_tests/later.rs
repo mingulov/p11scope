@@ -37,7 +37,7 @@ fn attach_test_context(engine: &mut Engine, view: ProcessViewId) {
 fn a_process_that_is_not_to_be_armed_is_owed_nothing_at_the_end() {
     let child = SettledChild::spawn();
     let (mut engine, _dir) = engine_over_cgroup_naming(&[child.id()]);
-    let view = ProcessViewId(0);
+    let view = ProcessViewId::for_test(0);
     engine
         .view_table
         .views

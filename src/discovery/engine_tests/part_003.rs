@@ -38,7 +38,7 @@ use std::path::PathBuf;
 #[test]
 fn live_maps_snapshot_charges_the_budget_and_honors_the_installed_deadline() {
     use crate::discovery::scan::SCAN_DEADLINE_REASON;
-    let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let mut budget = CaptureWorkBudget::default();
     assert!(!Engine::read_maps(&view, &mut budget).unwrap().is_empty());
     assert!(
@@ -61,7 +61,7 @@ fn live_maps_snapshot_charges_the_budget_and_honors_the_installed_deadline() {
 #[test]
 fn unvalidated_discovery_accounting_changes_only_bounded_loss_evidence() {
     let (mut engine, owner) = Engine::retiring_loader_context(std::process::id());
-    let view = ProcessViewId(0);
+    let view = ProcessViewId::for_test(0);
     let timing = timing_key(0);
     engine.timings.observe(&timing, 1_000_000);
     engine.timings.complete(&timing, 2_000_000);
@@ -140,7 +140,7 @@ fn dynamic_export_work(module: PinnedTimingKey, already_attached: bool) -> Dynam
 fn timing_key(index: usize) -> PinnedTimingKey {
     static KEYS: std::sync::OnceLock<Vec<PinnedTimingKey>> = std::sync::OnceLock::new();
     KEYS.get_or_init(|| {
-        let view = ProcessView::open(ProcessViewId(99), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(99), std::process::id()).unwrap();
         let mut keys = Vec::new();
         // First key: the small owned fixture. The test binary itself would be the natural first
         // executable object, but hashing hundreds of megabytes per key would stall the fixture
@@ -341,7 +341,7 @@ fn the_live_drain_applies_the_quantum_prefix_and_leaves_the_backlog_queued() {
 fn shallow_idle_predicate_covers_pending_refresh_staged_and_scope() {
     let (mut engine, _dir) = engine_over_cgroup_naming(&[]);
     assert!(engine.discovery_shallow_idle());
-    engine.retire.pending_retirements.insert(ProcessViewId(7));
+    engine.retire.pending_retirements.insert(ProcessViewId::for_test(7));
     assert!(!engine.discovery_shallow_idle());
     engine.retire.pending_retirements.clear();
     engine.request_refresh(std::process::id(), None);
@@ -430,7 +430,7 @@ fn terminal_drain_consumes_all_discovery_quanta_and_refreshes_counters() {
 
 #[test]
 fn terminal_drain_never_attaches_a_late_valid_export() {
-    let (view, _maps, record) = self_export_fixture(ProcessViewId(0));
+    let (view, _maps, record) = self_export_fixture(ProcessViewId::for_test(0));
     let mut engine = Engine::empty();
     engine.view_table.ids.set_next(1);
     engine.view_table.views.push(view);
@@ -461,7 +461,7 @@ fn terminal_drain_never_attaches_a_late_valid_export() {
 
 #[test]
 fn bounded_terminal_drain_rejects_late_export_and_leaves_one_quantum_backlog() {
-    let (view, _maps, record) = self_export_fixture(ProcessViewId(0));
+    let (view, _maps, record) = self_export_fixture(ProcessViewId::for_test(0));
     let mut engine = Engine::empty();
     engine.view_table.ids.set_next(1);
     engine.view_table.views.push(view);
@@ -777,7 +777,7 @@ fn prepared_loader_registry() -> (LoaderRegistry, LoaderContextId) {
     let mut registry = LoaderRegistry::default();
     let prepared = registry
         .preflight(LoaderContextSpec {
-            view: ProcessViewId(3),
+            view: ProcessViewId::for_test(3),
             loader: PinnedObjectId(9),
             mapping: None,
             hook: SymbolFact {

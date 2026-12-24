@@ -458,5 +458,5 @@ impl Engine {
     /// nothing, exactly as before), and it never enters currency,
     /// stale or admission checks. No `ProcessView` ever carries this
     /// ID, and no engine path may open, retain, refresh or retire it.
-    pub(crate) const CARRIED_VIEW_ID: ProcessViewId = ProcessViewId(u32::MAX - 2);
+    pub(crate) const CARRIED_VIEW_ID: ProcessViewId = ProcessViewId::CARRIED;
 }

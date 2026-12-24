@@ -32,7 +32,7 @@ fn kill_quantum_post_covers_kill_service() {
     let mut engine = Engine::empty();
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
+        .push(ProcessView::open(ProcessViewId::for_test(1), head_pid).expect("head view"));
     engine.view_table.ids.set_next(2);
     engine.publish.counters.object_skips.push(row());
     // Normal sighting below capacity latches clean.
@@ -57,7 +57,7 @@ fn kill_quantum_post_covers_kill_service() {
         let mut engine = Engine::empty();
         engine
             .view_table.views
-            .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
+            .push(ProcessView::open(ProcessViewId::for_test(1), head_pid).expect("head view"));
         engine.view_table.ids.set_next(2);
         engine.publish.counters.object_skips.push(row());
         fill_refresh_queue(&mut engine, head_pid, 256, false, 5_000_000);
@@ -84,7 +84,7 @@ fn kill_quantum_post_covers_kill_service() {
     let mut engine = Engine::empty();
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
+        .push(ProcessView::open(ProcessViewId::for_test(1), head_pid).expect("head view"));
     engine.view_table.ids.set_next(2);
     fill_refresh_queue(&mut engine, head_pid, 100, true, 5_000_000);
     let floor = 0;
@@ -220,10 +220,10 @@ fn head_request_slow_host_completes_late() {
     let mut engine = Engine::empty();
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), owned_pid).expect("owned view"));
+        .push(ProcessView::open(ProcessViewId::for_test(0), owned_pid).expect("owned view"));
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
+        .push(ProcessView::open(ProcessViewId::for_test(1), head_pid).expect("head view"));
     engine.view_table.ids.set_next(2);
     engine
         .publish.counters
@@ -300,10 +300,10 @@ fn head_request_fast_host_completes_early() {
     let mut engine = Engine::empty();
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), owned_pid).expect("owned view"));
+        .push(ProcessView::open(ProcessViewId::for_test(0), owned_pid).expect("owned view"));
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
+        .push(ProcessView::open(ProcessViewId::for_test(1), head_pid).expect("head view"));
     engine.view_table.ids.set_next(2);
     engine
         .publish.counters
@@ -367,10 +367,10 @@ fn head_request_foreign_generation_fails() {
     let mut engine = Engine::empty();
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), owned_pid).expect("owned view"));
+        .push(ProcessView::open(ProcessViewId::for_test(0), owned_pid).expect("owned view"));
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
+        .push(ProcessView::open(ProcessViewId::for_test(1), head_pid).expect("head view"));
     engine.view_table.ids.set_next(2);
     engine
         .publish.counters
@@ -403,10 +403,10 @@ fn head_request_foreign_generation_fails() {
     let mut engine = Engine::empty();
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), owned_pid).expect("owned view"));
+        .push(ProcessView::open(ProcessViewId::for_test(0), owned_pid).expect("owned view"));
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
+        .push(ProcessView::open(ProcessViewId::for_test(1), head_pid).expect("head view"));
     engine.view_table.ids.set_next(2);
     engine
         .publish.counters
@@ -468,7 +468,7 @@ fn head_service_state_pins_all_four_fields() {
     let mut engine = Engine::empty();
     // Viewless both ways: absent before the view joins, present after.
     assert!(head_viewless(&engine, head_pid));
-    let view_head = ProcessViewId(0);
+    let view_head = ProcessViewId::for_test(0);
     engine
         .view_table.views
         .push(ProcessView::open(view_head, head_pid).expect("head view"));

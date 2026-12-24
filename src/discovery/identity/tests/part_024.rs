@@ -72,10 +72,10 @@
         // Opens: handle exhaustion waits whatever the view's
         // liveness; any other open failure on a dead view is Gone,
         // on a live view Unproven — with identical reason text.
-        let live = ProcessView::open(ProcessViewId(240), std::process::id()).unwrap();
+        let live = ProcessView::open(ProcessViewId::for_test(240), std::process::id()).unwrap();
         assert!(live.still_the_same());
         let dead =
-            crate::process::reused_process_view_for_test(ProcessViewId(241), std::process::id())
+            crate::process::reused_process_view_for_test(ProcessViewId::for_test(241), std::process::id())
                 .unwrap();
         assert!(!dead.still_the_same());
         let mapped = |errno: Option<i32>| MappedOpenError {
@@ -352,7 +352,7 @@
     #[test]
     fn custody_retirement_tags_kept_rows_as_carry_by_their_proof() {
         let key = custody_key(31);
-        let (r, l) = (ProcessViewId(31), ProcessViewId(32));
+        let (r, l) = (ProcessViewId::for_test(31), ProcessViewId::for_test(32));
         let mut pins = PinnedObjects::empty();
         let raw = custody_file(&mut pins, r, key);
         custody_file(&mut pins, l, key);
@@ -394,7 +394,7 @@
     #[test]
     fn drop_view_claims_retag_moves_the_revision_once() {
         let key = custody_key(41);
-        let (v, w) = (ProcessViewId(41), ProcessViewId(42));
+        let (v, w) = (ProcessViewId::for_test(41), ProcessViewId::for_test(42));
         let mut pins = PinnedObjects::empty();
         let raw = custody_file(&mut pins, v, key);
         custody_file(&mut pins, w, key);
@@ -432,7 +432,7 @@
     #[test]
     fn claimless_custody_is_fresh_until_its_view_retires() {
         let key = custody_key(33);
-        let (v, w) = (ProcessViewId(33), ProcessViewId(34));
+        let (v, w) = (ProcessViewId::for_test(33), ProcessViewId::for_test(34));
         let filed = view_pin(&custody_module(key, v), 1, SHA, 1, false);
         let mut pins = filed.clone();
         own_all_raws_under(&mut pins, v);
@@ -483,7 +483,7 @@
     #[test]
     fn denied_view_custody_rides_as_typed_carry() {
         let key = custody_key(35);
-        let (v, w) = (ProcessViewId(35), ProcessViewId(36));
+        let (v, w) = (ProcessViewId::for_test(35), ProcessViewId::for_test(36));
         let mut pins = PinnedObjects::empty();
         let raw = custody_file(&mut pins, v, key);
         custody_file(&mut pins, w, key);
@@ -514,7 +514,7 @@
     #[test]
     fn only_fresh_custody_fences_a_peer() {
         let key = custody_key(37);
-        let (v, w, x) = (ProcessViewId(37), ProcessViewId(38), ProcessViewId(39));
+        let (v, w, x) = (ProcessViewId::for_test(37), ProcessViewId::for_test(38), ProcessViewId::for_test(39));
         let mut pins = PinnedObjects::empty();
         custody_file(&mut pins, v, key);
         let id = strict(&pins, key, v).unwrap();
@@ -536,7 +536,7 @@
     #[test]
     fn fresh_filing_into_carried_custody_starts_a_new_generation() {
         let (k1, k2) = (custody_key(41), custody_key(42));
-        let (v, l) = (ProcessViewId(41), ProcessViewId(43));
+        let (v, l) = (ProcessViewId::for_test(41), ProcessViewId::for_test(43));
         let mut pins = PinnedObjects::empty();
         custody_file(&mut pins, v, k1);
         custody_file(&mut pins, l, k1);
@@ -574,7 +574,7 @@
     #[test]
     fn absorb_merges_custody_under_its_generation_tag() {
         let (k1, k2) = (custody_key(44), custody_key(45));
-        let (v, l) = (ProcessViewId(44), ProcessViewId(46));
+        let (v, l) = (ProcessViewId::for_test(44), ProcessViewId::for_test(46));
         let carried_set = |key: ObjectKey| {
             let mut pins = PinnedObjects::empty();
             custody_file(&mut pins, v, key);
@@ -611,7 +611,7 @@
     #[test]
     fn replace_restores_preserved_rows_under_their_generation() {
         let key = custody_key(47);
-        let (v, l) = (ProcessViewId(47), ProcessViewId(48));
+        let (v, l) = (ProcessViewId::for_test(47), ProcessViewId::for_test(48));
         let mut pins = PinnedObjects::empty();
         let raw = custody_file(&mut pins, v, key);
         custody_file(&mut pins, l, key);
@@ -660,7 +660,7 @@
     #[test]
     fn carried_custody_does_not_count_as_this_generations_filing() {
         let key = custody_key(49);
-        let (v, l) = (ProcessViewId(49), ProcessViewId(50));
+        let (v, l) = (ProcessViewId::for_test(49), ProcessViewId::for_test(50));
         let mut pins = PinnedObjects::empty();
         custody_file(&mut pins, v, key);
         custody_file(&mut pins, l, key);
@@ -697,7 +697,7 @@
     #[test]
     fn custody_generation_is_content() {
         let key = custody_key(51);
-        let (v, l) = (ProcessViewId(51), ProcessViewId(52));
+        let (v, l) = (ProcessViewId::for_test(51), ProcessViewId::for_test(52));
         let mut pins = PinnedObjects::empty();
         custody_file(&mut pins, v, key);
         custody_file(&mut pins, l, key);
@@ -728,7 +728,7 @@
     fn conservative_copy_keeps_custody_tags_and_ends_retired_claimless_custody() {
         use crate::semantics_edge::resources::SemanticResourcePool;
         let (k1, k2) = (custody_key(53), custody_key(54));
-        let (v, l, c) = (ProcessViewId(53), ProcessViewId(55), ProcessViewId(56));
+        let (v, l, c) = (ProcessViewId::for_test(53), ProcessViewId::for_test(55), ProcessViewId::for_test(56));
         let mut pins = PinnedObjects::empty();
         let raw = custody_file(&mut pins, v, k1);
         custody_file(&mut pins, l, k1);
@@ -780,7 +780,7 @@
             let raw = entry.raw.clone();
             let mut pinned = PinnedObjects::empty();
             let mut skipped = Vec::new();
-            let (peer, refuser) = (ProcessViewId(0), ProcessViewId(1));
+            let (peer, refuser) = (ProcessViewId::for_test(0), ProcessViewId::for_test(1));
             if refused_first {
                 record_scanned_candidate(
                     &mut pinned,
@@ -857,7 +857,7 @@
         let raw = entry.raw.clone();
         let mut pinned = PinnedObjects::empty();
         let mut skipped = Vec::new();
-        let view = ProcessViewId(0);
+        let view = ProcessViewId::for_test(0);
         record_scanned_candidate(
             &mut pinned,
             view,

@@ -153,12 +153,12 @@ fn carried_fix4_staged_key_ignores_store_local_ids() {
     engine.view_table.ids.set_next(100);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(0), me).expect("own view opens"));
     let mut module = super::owned_proof_module_without_tables(pin_f.key);
-    module.view = ProcessViewId(0);
+    module.view = ProcessViewId::for_test(0);
     // Same file, store A id 0: stages.
     let proof_a = OwnedLearnProof {
-        view: ProcessViewId(0),
+        view: ProcessViewId::for_test(0),
         path: backing_f.to_string_lossy().into_owned(),
         object: PinnedObjectId(0),
         loader_exe: None,
@@ -178,7 +178,7 @@ fn carried_fix4_staged_key_ignores_store_local_ids() {
     // Same file, same observation, store B id 1: skips before any
     // file work (no duplicate dup/stat across stores).
     let proof_b = OwnedLearnProof {
-        view: ProcessViewId(0),
+        view: ProcessViewId::for_test(0),
         path: backing_f.to_string_lossy().into_owned(),
         object: id_f_in_b,
         loader_exe: None,
@@ -202,7 +202,7 @@ fn carried_fix4_staged_key_ignores_store_local_ids() {
     // Different file under the colliding id 0 with the same raw
     // observation (the overlay-alias shape): never falsely skips.
     let proof_c = OwnedLearnProof {
-        view: ProcessViewId(0),
+        view: ProcessViewId::for_test(0),
         path: backing_g.to_string_lossy().into_owned(),
         object: PinnedObjectId(0),
         loader_exe: None,
@@ -620,7 +620,7 @@ fn carried_fix4_paced_proof_without_prover_refuses_loudly() {
     for index in 0..PROOFS {
         let key = overlay_key(9870 + index as u64);
         let mut module = overlay_module(key);
-        module.view = ProcessViewId(300 + index as u32);
+        module.view = ProcessViewId::for_test(300 + index as u32);
         let mpins = overlay_view_pin(&module, 8310 + index as u64, OVERLAY_SHA, 1, false);
         let skips = pins.absorb(mpins);
         assert!(skips.is_empty(), "{skips:?}");
@@ -628,7 +628,7 @@ fn carried_fix4_paced_proof_without_prover_refuses_loudly() {
             .id_for_scanned(&module, module.key, &module.path)
             .expect("the scan resolves its own module");
         proofs.push(OwnedLearnProof {
-            view: ProcessViewId(300 + index as u32),
+            view: ProcessViewId::for_test(300 + index as u32),
             path: module.path.clone(),
             object,
             loader_exe: None,

@@ -329,7 +329,7 @@ impl Drop for E07Provider {
 
 fn e07_engine() -> Engine {
     let pid = std::process::id();
-    let view = ProcessView::open(ProcessViewId(0), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), pid).unwrap();
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::Pid(pid);
     engine.view_table.views.push(view);

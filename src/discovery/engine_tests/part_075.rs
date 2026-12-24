@@ -440,7 +440,7 @@ fn r2_full_queue_engine(scope: Scope) -> (Engine, tempfile::TempDir) {
         assert!(engine.request_refresh_consumed_for_view(
             FAKE_PID_FLOOR + offset,
             Some(1_000),
-            ProcessViewId(offset),
+            ProcessViewId::for_test(offset),
         ));
     }
     assert_eq!(engine.refresh_queue.len(), MAX_PENDING_REFRESH);
@@ -782,7 +782,7 @@ fn same_batch_inline_exit_for_weak_zombie_owner_counts_the_original_loss() {
     let mut child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     let pid = child.pid();
     wait_sleep_child_settled(pid);
-    let view = ProcessViewId(6_031);
+    let view = ProcessViewId::for_test(6_031);
     let weak =
         crate::process::start_time_pinned_process_view_for_test(view, pid).expect("weak view");
     let admitted = weak.admitted_ns();
@@ -834,7 +834,7 @@ fn same_batch_stale_inline_exit_for_weak_zombie_owner_still_defers_unfinished() 
     let mut child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     let pid = child.pid();
     wait_sleep_child_settled(pid);
-    let view = ProcessViewId(6_033);
+    let view = ProcessViewId::for_test(6_033);
     let weak =
         crate::process::start_time_pinned_process_view_for_test(view, pid).expect("weak view");
     let admitted = weak.admitted_ns();

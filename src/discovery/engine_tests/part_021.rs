@@ -626,7 +626,7 @@ fn loader_deferral_bound_drops_with_explicit_loss() {
     for index in 0..=(crate::discovery::loader::MAX_LOADER_CONTEXTS as u32) {
         engine.defer_loader_memory_scan(
             PendingLoaderScanKey {
-                view: ProcessViewId(index),
+                view: ProcessViewId::for_test(index),
                 context,
             },
             7,
@@ -663,7 +663,7 @@ fn loader_ledger_full_evicts_stalest_for_fresher_arrival() {
     for index in 0..crate::discovery::loader::MAX_LOADER_CONTEXTS as u32 {
         engine.defer_loader_memory_scan(
             PendingLoaderScanKey {
-                view: ProcessViewId(index),
+                view: ProcessViewId::for_test(index),
                 context,
             },
             100 + u64::from(index),
@@ -676,7 +676,7 @@ fn loader_ledger_full_evicts_stalest_for_fresher_arrival() {
     );
     engine.defer_loader_memory_scan(
         PendingLoaderScanKey {
-            view: ProcessViewId(1000),
+            view: ProcessViewId::for_test(1000),
             context,
         },
         10_000,
@@ -691,14 +691,14 @@ fn loader_ledger_full_evicts_stalest_for_fresher_arrival() {
         !engine
             .loader.pending_loader_scans
             .keys()
-            .any(|key| key.view == ProcessViewId(0)),
+            .any(|key| key.view == ProcessViewId::for_test(0)),
         "the stalest entry leaves for the fresher arrival"
     );
     assert!(
         engine
             .loader.pending_loader_scans
             .keys()
-            .any(|key| key.view == ProcessViewId(1000)),
+            .any(|key| key.view == ProcessViewId::for_test(1000)),
         "the fresher arrival is admitted"
     );
     assert_eq!(engine.intake.discovery_truncated, 1);
@@ -713,7 +713,7 @@ fn loader_service_orders_freshest_first() {
     let (mut engine, _dir) = engine_over_cgroup_naming(&[]);
     let context = crate::discovery::loader::LoaderContextId::from_case_id(0);
     let key = |view: u32| PendingLoaderScanKey {
-        view: ProcessViewId(view),
+        view: ProcessViewId::for_test(view),
         context,
     };
     engine.loader.pending_loader_scans.insert(key(1), (10, 1));
@@ -731,7 +731,7 @@ fn loader_service_orders_equal_timestamps_by_key() {
     let (mut engine, _dir) = engine_over_cgroup_naming(&[]);
     let context = crate::discovery::loader::LoaderContextId::from_case_id(0);
     let key = |view: u32| PendingLoaderScanKey {
-        view: ProcessViewId(view),
+        view: ProcessViewId::for_test(view),
         context,
     };
     engine.loader.pending_loader_scans.insert(key(3), (10, 1));
@@ -749,7 +749,7 @@ fn loader_service_sinks_stale_due_keys_last() {
     let (mut engine, _dir) = engine_over_cgroup_naming(&[]);
     let context = crate::discovery::loader::LoaderContextId::from_case_id(0);
     let key = |view: u32| PendingLoaderScanKey {
-        view: ProcessViewId(view),
+        view: ProcessViewId::for_test(view),
         context,
     };
     engine.loader.pending_loader_scans.insert(key(1), (10, 1));
@@ -770,7 +770,7 @@ fn loader_ledger_full_drops_older_arrival_unchanged() {
     for index in 0..crate::discovery::loader::MAX_LOADER_CONTEXTS as u32 {
         engine.defer_loader_memory_scan(
             PendingLoaderScanKey {
-                view: ProcessViewId(index),
+                view: ProcessViewId::for_test(index),
                 context,
             },
             100 + u64::from(index),
@@ -781,7 +781,7 @@ fn loader_ledger_full_drops_older_arrival_unchanged() {
         engine.loader.pending_loader_scans.keys().copied().collect();
     engine.defer_loader_memory_scan(
         PendingLoaderScanKey {
-            view: ProcessViewId(1000),
+            view: ProcessViewId::for_test(1000),
             context,
         },
         50,
@@ -818,7 +818,7 @@ fn loader_ledger_eviction_records_its_own_loss_reason() {
     for index in 0..crate::discovery::loader::MAX_LOADER_CONTEXTS as u32 {
         engine.defer_loader_memory_scan(
             PendingLoaderScanKey {
-                view: ProcessViewId(index),
+                view: ProcessViewId::for_test(index),
                 context,
             },
             100 + u64::from(index),
@@ -827,7 +827,7 @@ fn loader_ledger_eviction_records_its_own_loss_reason() {
     }
     engine.defer_loader_memory_scan(
         PendingLoaderScanKey {
-            view: ProcessViewId(1000),
+            view: ProcessViewId::for_test(1000),
             context,
         },
         10_000,

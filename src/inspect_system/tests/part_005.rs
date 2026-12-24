@@ -832,7 +832,7 @@
             complete_scan: None,
             hints_examined: false,
             pid,
-            view: ProcessViewId(view),
+            view: ProcessViewId::for_test(view),
             status: MemberStatus::Unreadable {
                 reason: detail.to_string(),
             },

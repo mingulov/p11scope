@@ -119,8 +119,8 @@ fn sole_table_module(
 fn candidate_carry_with_pin_loss_refuses() {
     let key_v = overlay_key(86);
     let key_h = overlay_key(87);
-    let view_v = ProcessViewId(86);
-    let view_h = ProcessViewId(87);
+    let view_v = ProcessViewId::for_test(86);
+    let view_h = ProcessViewId::for_test(87);
     let dir = tempfile::tempdir().expect("backing dir");
     let mut pins = overlay_pins(&[(key_v, OVERLAY_SHA, 1)]);
     overlay_reback(&mut pins, &overlay_backing_file(&dir, "a.so"));

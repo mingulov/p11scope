@@ -296,7 +296,7 @@ fn committed_pins_with_loader_context(
     let loader = ids.get(1).copied().expect("loader pin");
     engine.publish.pinned = committed.clone();
     let spec = crate::discovery::loader::LoaderContextSpec {
-        view: crate::process::ProcessViewId(7),
+        view: crate::process::ProcessViewId::for_test(7),
         loader,
         mapping: None,
         hook: scopekit_elf::SymbolFact {
@@ -564,7 +564,7 @@ fn owning_module_for_test(
             key_is_identity: false,
             module_hint: None,
             mapped_identity: None,
-            view: crate::process::ProcessViewId(0),
+            view: crate::process::ProcessViewId::for_test(0),
             mount_namespace,
             key,
             double_loaded: false,
@@ -609,7 +609,7 @@ fn counter_start_state_with_owning_modules_survives_loader_arming() {
     let mut engine = Engine::empty_for_test();
     let child = super::tests::SettledChild::spawn();
     let pid = child.pid();
-    let view = crate::process::ProcessView::open(crate::process::ProcessViewId(0), pid).unwrap();
+    let view = crate::process::ProcessView::open(crate::process::ProcessViewId::for_test(0), pid).unwrap();
     let exe = child.exe_path();
     let mut pins = fixture::real_scan_pin(&exe, None, 1, &"ab".repeat(32));
     let object = pins.pinned().next().expect("one pin").id;
@@ -618,7 +618,7 @@ fn counter_start_state_with_owning_modules_survives_loader_arming() {
     let key = pins.summary(object).unwrap().key;
     fixture::record_scan_ownership(
         &mut pins,
-        crate::process::ProcessViewId(0),
+        crate::process::ProcessViewId::for_test(0),
         key,
         &exe.display().to_string(),
     );

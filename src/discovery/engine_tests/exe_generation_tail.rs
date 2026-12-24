@@ -15,7 +15,7 @@ use super::{
 fn the_executable_sample_skips_ending_groups_and_keeps_a_good_path() {
     let child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
     let pid = child.pid();
-    let view = ProcessView::open(ProcessViewId(9601), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(9601), pid).unwrap();
     FORCE_ENDING_AT_SCAN_START.with(|force| force.set(true));
     let mut budget = CaptureWorkBudget::default();
     let _ = scan_and_pin_with(
@@ -62,7 +62,7 @@ fn the_executable_sample_skips_ending_groups_and_keeps_a_good_path() {
 
     // Never read successfully: the typed unreadable unknown.
     let mut late = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
-    let late_view = ProcessView::open(ProcessViewId(9602), late.pid()).unwrap();
+    let late_view = ProcessView::open(ProcessViewId::for_test(9602), late.pid()).unwrap();
     late.inner_mut().kill().unwrap();
     late.inner_mut().wait().unwrap();
     late_view.sample_exe();
@@ -82,7 +82,7 @@ fn exit_rescan_executable_states_publish_typed() {
         (803, None),
     ] {
         engine.budget.exit_rescans_mut().hold(
-            ExitRescan::new(ProcessViewId(pid), pid, 1, Some(5), true, None)
+            ExitRescan::new(ProcessViewId::for_test(pid), pid, 1, Some(5), true, None)
                 .with_executable(executable),
         );
     }

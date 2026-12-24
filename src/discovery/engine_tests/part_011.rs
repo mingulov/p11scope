@@ -1,7 +1,7 @@
 
 #[test]
 fn leader_exit_assessment_settles_once_and_terminalizes_pending_views() {
-    let view = ProcessViewId(22);
+    let view = ProcessViewId::for_test(22);
     let mut pending = [view].into_iter().collect();
     let mut counted = BTreeSet::new();
     let mut losses = 0;
@@ -15,7 +15,7 @@ fn leader_exit_assessment_settles_once_and_terminalizes_pending_views() {
         LeaderExitAssessment::AlreadySettled
     );
     assert_eq!(losses, 1, "repeated leader records cannot double count");
-    let clean = ProcessViewId(23);
+    let clean = ProcessViewId::for_test(23);
     pending.insert(clean);
     assert_eq!(
         settle_leader_exit_view(&mut pending, &mut counted, &mut losses, clean, Ok(true),),
@@ -29,7 +29,7 @@ fn leader_exit_assessment_settles_once_and_terminalizes_pending_views() {
         "a later definitive whole-group exit remains ordinary retirement"
     );
     assert_eq!(losses, 1);
-    let unresolved = ProcessViewId(24);
+    let unresolved = ProcessViewId::for_test(24);
     pending.insert(unresolved);
     assert_eq!(
         settle_leader_exit_view(
@@ -53,7 +53,7 @@ fn leader_exit_assessment_settles_once_and_terminalizes_pending_views() {
 
 #[test]
 fn leader_exit_dispatch_is_two_phase_and_uses_the_admitted_view() {
-    let view = ProcessView::open(ProcessViewId(26), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(26), std::process::id()).unwrap();
     let pid = view.pid();
     let admitted = view.admitted_ns();
     let mut engine = Engine::empty();
@@ -75,7 +75,7 @@ fn leader_exit_dispatch_is_two_phase_and_uses_the_admitted_view() {
     assert!(
         engine
             .leader_exit.pending_leader_exit_views
-            .contains(&ProcessViewId(26)),
+            .contains(&ProcessViewId::for_test(26)),
         "the matched event is assessed at the next settlement point"
     );
     assert_eq!(engine.leader_exit.task_uprobe_link_losses, 0);
@@ -84,7 +84,7 @@ fn leader_exit_dispatch_is_two_phase_and_uses_the_admitted_view() {
             &mut engine.leader_exit.pending_leader_exit_views,
             &mut engine.leader_exit.counted_leader_exit_views,
             &mut engine.leader_exit.task_uprobe_link_losses,
-            ProcessViewId(26),
+            ProcessViewId::for_test(26),
             engine.view_table.views[0].original_exited(),
         ),
         LeaderExitAssessment::LinkLoss
@@ -245,7 +245,7 @@ fn disarmed_engine_ignores_leader_exits() {
 
 #[test]
 fn cgroup_ingress_admission_and_delayed_exit_are_generation_bounded() {
-    let first = ProcessView::open(ProcessViewId(31), std::process::id()).unwrap();
+    let first = ProcessView::open(ProcessViewId::for_test(31), std::process::id()).unwrap();
     let pid = first.pid();
     let admitted = first.admitted_ns();
     let mut engine = Engine::empty();
@@ -257,13 +257,13 @@ fn cgroup_ingress_admission_and_delayed_exit_are_generation_bounded() {
     engine.view_table.views.push(first);
     engine.seed_initial_cgroup_views();
     assert_eq!(engine.pid_descendant_gaps(), 0);
-    let second = ProcessView::open(ProcessViewId(32), pid).unwrap();
+    let second = ProcessView::open(ProcessViewId::for_test(32), pid).unwrap();
     engine.view_table.views.push(second);
-    engine.record_cgroup_view_admissions([ProcessViewId(32)]);
+    engine.record_cgroup_view_admissions([ProcessViewId::for_test(32)]);
     assert_eq!(engine.pid_descendant_gaps(), 1);
     // A delayed exit for the first generation arrives after that view was
     // retired; its admission timestamp still authenticates it exactly once.
-    engine.view_table.views.retain(|view| view.id() != ProcessViewId(31));
+    engine.view_table.views.retain(|view| view.id() != ProcessViewId::for_test(31));
     let mut delayed: DiscoveryRecord = unsafe { std::mem::zeroed() };
     delayed.kind = DISCOVERY_KIND_LEADER_EXIT;
     delayed.pid_tgid = u64::from(pid) << 32;
@@ -349,7 +349,7 @@ fn cgroup_finish_sweep_counts_a_never_admitted_never_exited_newcomer() {
 /// the total never drops a gap.
 #[test]
 fn descendant_gap_admissions_split_from_never_observed() {
-    let first = ProcessView::open(ProcessViewId(31), std::process::id()).unwrap();
+    let first = ProcessView::open(ProcessViewId::for_test(31), std::process::id()).unwrap();
     let pid = first.pid();
     let admitted = first.admitted_ns();
     let mut engine = Engine::empty();
@@ -363,13 +363,13 @@ fn descendant_gap_admissions_split_from_never_observed() {
     assert_eq!(engine.pid_descendant_gaps(), 0);
     assert_eq!(engine.pid_descendant_gaps_admitted(), 0);
     // A fresh mid-run admission gaps admitted.
-    let second = ProcessView::open(ProcessViewId(32), pid).unwrap();
+    let second = ProcessView::open(ProcessViewId::for_test(32), pid).unwrap();
     engine.view_table.views.push(second);
-    engine.record_cgroup_view_admissions([ProcessViewId(32)]);
+    engine.record_cgroup_view_admissions([ProcessViewId::for_test(32)]);
     assert_eq!(engine.pid_descendant_gaps(), 1);
     assert_eq!(engine.pid_descendant_gaps_admitted(), 1);
     // Re-recording the same admission never double-counts either side.
-    engine.record_cgroup_view_admissions([ProcessViewId(32)]);
+    engine.record_cgroup_view_admissions([ProcessViewId::for_test(32)]);
     assert_eq!(engine.pid_descendant_gaps(), 1);
     assert_eq!(engine.pid_descendant_gaps_admitted(), 1);
     // An unmatched exit gaps the total alone: never observed.
@@ -666,7 +666,7 @@ fn tick_does_not_remark_lingering_zombie_of_tracked_generation() {
     wait_sleep_child_settled(child.pid());
     let pid = child.pid();
     let (mut engine, scope_dir) = engine_over_cgroup_naming(&[pid]);
-    let view = ProcessView::open(ProcessViewId(7001), pid).expect("track the sleeper");
+    let view = ProcessView::open(ProcessViewId::for_test(7001), pid).expect("track the sleeper");
     engine.view_table.views.push(view);
     engine.view_table.ids.set_next(7002);
     engine.seed_initial_cgroup_views();
@@ -701,7 +701,7 @@ fn tick_does_not_remark_unreadable_pid_with_pending_view() {
     wait_sleep_child_settled(child.pid());
     let pid = child.pid();
     let (mut engine, scope_dir) = engine_over_cgroup_naming(&[pid]);
-    let view = ProcessView::open(ProcessViewId(7003), pid).expect("track the sleeper");
+    let view = ProcessView::open(ProcessViewId::for_test(7003), pid).expect("track the sleeper");
     engine.view_table.views.push(view);
     engine.view_table.ids.set_next(7004);
     engine.seed_initial_cgroup_views();
@@ -781,7 +781,7 @@ fn tick_does_not_remark_unreadable_pid_with_settled_view() {
     wait_sleep_child_settled(child.pid());
     let pid = child.pid();
     let (mut engine, scope_dir) = engine_over_cgroup_naming(&[pid]);
-    let view = ProcessView::open(ProcessViewId(7007), pid).expect("track the sleeper");
+    let view = ProcessView::open(ProcessViewId::for_test(7007), pid).expect("track the sleeper");
     engine.view_table.views.push(view);
     engine.view_table.ids.set_next(7008);
     engine.seed_initial_cgroup_views();
@@ -789,8 +789,8 @@ fn tick_does_not_remark_unreadable_pid_with_settled_view() {
     wait_until_zombie(pid);
     // Settle the view as an earlier tick would after observing the exit:
     // the admission closes (retained), the view drops.
-    engine.close_cgroup_admissions_at_removal(&BTreeSet::from([ProcessViewId(7007)]));
-    engine.view_table.views.retain(|view| view.id() != ProcessViewId(7007));
+    engine.close_cgroup_admissions_at_removal(&BTreeSet::from([ProcessViewId::for_test(7007)]));
+    engine.view_table.views.retain(|view| view.id() != ProcessViewId::for_test(7007));
     // No fixture stat at all: reaped between enumeration and admission.
     let procdir = tempfile::tempdir().expect("fixture proc root");
     engine.inputs.proc_root = procdir.path().to_path_buf();
@@ -890,7 +890,7 @@ fn unseeded_unknown_exit_still_gaps() {
 /// admission, though the closed one is still on record.
 #[test]
 fn a_reused_view_id_counts_the_new_admission() {
-    let first = ProcessView::open(ProcessViewId(31), std::process::id()).unwrap();
+    let first = ProcessView::open(ProcessViewId::for_test(31), std::process::id()).unwrap();
     let pid = first.pid();
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::Cgroup {
@@ -900,11 +900,11 @@ fn a_reused_view_id_counts_the_new_admission() {
     };
     engine.view_table.views.push(first);
     engine.seed_initial_cgroup_views();
-    engine.close_cgroup_admission(ProcessViewId(31), 100);
+    engine.close_cgroup_admission(ProcessViewId::for_test(31), 100);
     engine.view_table.views.clear();
-    let later = ProcessView::open(ProcessViewId(31), pid).unwrap();
+    let later = ProcessView::open(ProcessViewId::for_test(31), pid).unwrap();
     engine.view_table.views.push(later);
-    engine.record_cgroup_view_admissions([ProcessViewId(31)]);
+    engine.record_cgroup_view_admissions([ProcessViewId::for_test(31)]);
     assert_eq!(engine.pid_descendant_gaps(), 1);
     assert_eq!(engine.pid_descendant_gaps_admitted(), 1);
 }

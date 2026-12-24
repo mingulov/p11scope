@@ -36,7 +36,7 @@ fn sample_fixture() -> (ProofSession, crate::process::ProcessView, TraceWorkTick
     let proof = ProofSession::test_session();
     proof.test_health(Ok(0), 7, 8).unwrap();
     proof.test_set_time(8);
-    let view = crate::process::ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view = crate::process::ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let work = TraceWorkTicket::test_new(proof.clone(), 8, 5_000_008);
     (proof, view, work)
 }

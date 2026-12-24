@@ -3,7 +3,7 @@ fn merge_ownership_e3_loader_shared_pin_stays_claimless() {
     // E3 × shared-pin: a loader assembly rides the carried module for
     // the shared pin; the scanned view keeps fresh claims, R keeps none.
     let (mut engine, object) = mo_shared_engine();
-    let scanned = ProcessViewId(MO_VIEW_FRESH);
+    let scanned = ProcessViewId::for_test(MO_VIEW_FRESH);
     engine
         .view_table.views
         .push(ProcessView::open(scanned, std::process::id()).unwrap());
@@ -32,7 +32,7 @@ fn merge_ownership_e3_loader_shared_pin_stays_claimless() {
         &candidate.pinned,
         &candidate.modules,
         &candidate.plan,
-        ProcessViewId(MO_VIEW_L),
+        ProcessViewId::for_test(MO_VIEW_L),
         object,
         "loader assembly",
     );
@@ -50,7 +50,7 @@ fn merge_ownership_e3_loader_carried_provider_stays_claimless() {
     // E3 × carried: the sole-carried provider rides the loader assembly
     // claimless while the live view keeps its claims.
     let (mut engine, object_r, object_b) = mo_sole_engine();
-    let scanned = ProcessViewId(MO_VIEW_FRESH);
+    let scanned = ProcessViewId::for_test(MO_VIEW_FRESH);
     engine
         .view_table.views
         .push(ProcessView::open(scanned, std::process::id()).unwrap());
@@ -79,7 +79,7 @@ fn merge_ownership_e3_loader_carried_provider_stays_claimless() {
         &candidate.pinned,
         &candidate.modules,
         &candidate.plan,
-        ProcessViewId(MO_VIEW_B),
+        ProcessViewId::for_test(MO_VIEW_B),
         object_b,
         "loader assembly",
     );
@@ -100,7 +100,7 @@ fn merge_ownership_e4_lowering_shared_pin_stays_claimless() {
     // the entry's tick events (fresh observed view), mirrored here
     // argument-for-argument (absorb + merge + keep-set).
     let (mut engine, object) = mo_shared_engine();
-    let observed = ProcessViewId(MO_VIEW_FRESH);
+    let observed = ProcessViewId::for_test(MO_VIEW_FRESH);
     engine
         .view_table.views
         .push(ProcessView::open(observed, std::process::id()).unwrap());
@@ -142,7 +142,7 @@ fn merge_ownership_e4_lowering_shared_pin_stays_claimless() {
         &candidate.pinned,
         &candidate.modules,
         &candidate.plan,
-        ProcessViewId(MO_VIEW_L),
+        ProcessViewId::for_test(MO_VIEW_L),
         object,
         "lowering rebuild",
     );
@@ -161,7 +161,7 @@ fn merge_ownership_e4_lowering_refuses_with_r_riding() {
     // candidate (generation_stale) and mutates nothing — Step 2 must
     // preserve this apply behavior while centralizing claim filing.
     let (mut engine, _object) = mo_shared_engine();
-    let observed = ProcessViewId(MO_VIEW_FRESH);
+    let observed = ProcessViewId::for_test(MO_VIEW_FRESH);
     engine
         .view_table.views
         .push(ProcessView::open(observed, std::process::id()).unwrap());
@@ -224,7 +224,7 @@ fn merge_ownership_e4_lowering_carried_provider_stays_claimless() {
     // shared twin for why the full entry is refusal-guarded, not
     // commit-asserted).
     let (mut engine, object_r, object_b) = mo_sole_engine();
-    let observed = ProcessViewId(MO_VIEW_FRESH);
+    let observed = ProcessViewId::for_test(MO_VIEW_FRESH);
     engine
         .view_table.views
         .push(ProcessView::open(observed, std::process::id()).unwrap());
@@ -266,7 +266,7 @@ fn merge_ownership_e4_lowering_carried_provider_stays_claimless() {
         &candidate.pinned,
         &candidate.modules,
         &candidate.plan,
-        ProcessViewId(MO_VIEW_B),
+        ProcessViewId::for_test(MO_VIEW_B),
         object_b,
         "lowering rebuild",
     );
@@ -303,9 +303,9 @@ fn merge_ownership_e5_loader_scan_shared_pin_stays_claimless() {
     );
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(MO_VIEW_L), std::process::id()).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(MO_VIEW_L), std::process::id()).unwrap());
     let object = parts.object;
-    let scanned = ProcessViewId(0);
+    let scanned = ProcessViewId::for_test(0);
     let raw_modules: Vec<_> = engine
         .publish.modules
         .iter()
@@ -330,7 +330,7 @@ fn merge_ownership_e5_loader_scan_shared_pin_stays_claimless() {
         &candidate.pinned,
         &candidate.modules,
         &candidate.plan,
-        ProcessViewId(MO_VIEW_L),
+        ProcessViewId::for_test(MO_VIEW_L),
         object,
         "loader scan rebuild",
     );
@@ -357,8 +357,8 @@ fn merge_ownership_e5_loader_scan_refuses_with_r_riding() {
     );
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(MO_VIEW_B), std::process::id()).unwrap());
-    let context = e07_loader_context(&mut engine, ProcessViewId(0));
+        .push(ProcessView::open(ProcessViewId::for_test(MO_VIEW_B), std::process::id()).unwrap());
+    let context = e07_loader_context(&mut engine, ProcessViewId::for_test(0));
     let mut session = ScriptedSession::with_records([], 0);
     let mut additions = true;
     let mut pending = PendingViewRetirements::new();
@@ -408,9 +408,9 @@ fn merge_ownership_e5_loader_scan_carried_provider_stays_claimless() {
     );
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(MO_VIEW_B), std::process::id()).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(MO_VIEW_B), std::process::id()).unwrap());
     let (object_r, object_b) = (parts.object_r, parts.object_b);
-    let scanned = ProcessViewId(0);
+    let scanned = ProcessViewId::for_test(0);
     let raw_modules: Vec<_> = engine
         .publish.modules
         .iter()
@@ -435,7 +435,7 @@ fn merge_ownership_e5_loader_scan_carried_provider_stays_claimless() {
         &candidate.pinned,
         &candidate.modules,
         &candidate.plan,
-        ProcessViewId(MO_VIEW_B),
+        ProcessViewId::for_test(MO_VIEW_B),
         object_b,
         "loader scan rebuild",
     );
@@ -478,7 +478,7 @@ fn merge_ownership_e6_learned_staging_shared_pin_stays_claimless() {
         &candidate.pinned,
         &candidate.modules,
         &candidate.plan,
-        ProcessViewId(MO_VIEW_L),
+        ProcessViewId::for_test(MO_VIEW_L),
         object,
         "learned staging rebuild",
     );
@@ -570,7 +570,7 @@ fn merge_ownership_e6_learned_staging_carried_provider_stays_claimless() {
         &candidate.pinned,
         &candidate.modules,
         &candidate.plan,
-        ProcessViewId(MO_VIEW_B),
+        ProcessViewId::for_test(MO_VIEW_B),
         object_b,
         "learned staging rebuild",
     );
@@ -604,13 +604,13 @@ fn merge_ownership_e7_selection_shared_pin_stays_claimless() {
     // pin from the bound modules, not from the standalone parts.
     let object = bound
         .iter()
-        .find(|module| module.scanned.view == ProcessViewId(MO_VIEW_L))
+        .find(|module| module.scanned.view == ProcessViewId::for_test(MO_VIEW_L))
         .expect("L's module bound")
         .object;
     assert_eq!(
         bound
             .iter()
-            .find(|module| module.scanned.view == ProcessViewId(MO_VIEW_R))
+            .find(|module| module.scanned.view == ProcessViewId::for_test(MO_VIEW_R))
             .expect("R's module bound")
             .object,
         object,
@@ -619,7 +619,7 @@ fn merge_ownership_e7_selection_shared_pin_stays_claimless() {
     engine.publish.modules.extend(bound);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(MO_VIEW_L), std::process::id()).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(MO_VIEW_L), std::process::id()).unwrap());
     let provider = engine
         .publish.pinned
         .owned_timing_key(first_binding.object)
@@ -664,7 +664,7 @@ fn merge_ownership_e7_selection_shared_pin_stays_claimless() {
         &candidate.pinned,
         &candidate.modules,
         &candidate.plan,
-        ProcessViewId(MO_VIEW_L),
+        ProcessViewId::for_test(MO_VIEW_L),
         object,
         "selection rebuild",
     );
@@ -693,19 +693,19 @@ fn merge_ownership_e7_selection_carried_provider_stays_claimless() {
     // Absorb into a non-empty pin set reassigns ids: resolve from bound.
     let object_r = bound
         .iter()
-        .find(|module| module.scanned.view == ProcessViewId(MO_VIEW_R))
+        .find(|module| module.scanned.view == ProcessViewId::for_test(MO_VIEW_R))
         .expect("R's module bound")
         .object;
     let object_b = bound
         .iter()
-        .find(|module| module.scanned.view == ProcessViewId(MO_VIEW_B))
+        .find(|module| module.scanned.view == ProcessViewId::for_test(MO_VIEW_B))
         .expect("B's module bound")
         .object;
     assert_ne!(object_r, object_b, "sole pins stay distinct after absorb");
     engine.publish.modules.extend(bound);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(MO_VIEW_B), std::process::id()).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(MO_VIEW_B), std::process::id()).unwrap());
     let provider = engine
         .publish.pinned
         .owned_timing_key(first_binding.object)
@@ -750,7 +750,7 @@ fn merge_ownership_e7_selection_carried_provider_stays_claimless() {
         &candidate.pinned,
         &candidate.modules,
         &candidate.plan,
-        ProcessViewId(MO_VIEW_B),
+        ProcessViewId::for_test(MO_VIEW_B),
         object_b,
         "selection rebuild",
     );
@@ -807,7 +807,7 @@ fn merge_ownership_e11_snapshot_binds_fresh_views_with_claims() {
     }
     let (modules, pinned) = engine.scan_reconciled_snapshot();
     assert_eq!(modules.len(), 2, "both fresh views bind");
-    for view in [ProcessViewId(11), ProcessViewId(12)] {
+    for view in [ProcessViewId::for_test(11), ProcessViewId::for_test(12)] {
         assert!(
             pinned.view_claims(view).is_some(),
             "the fresh view owns its snapshot claims: {view:?}"
@@ -819,7 +819,7 @@ fn merge_ownership_e11_snapshot_binds_fresh_views_with_claims() {
     // names the row's own key and path, so it resolves to the same
     // object). A deny-all mutation at the snapshot caller files none of
     // this while both rows still reconcile.
-    for view in [ProcessViewId(11), ProcessViewId(12)] {
+    for view in [ProcessViewId::for_test(11), ProcessViewId::for_test(12)] {
         let module = modules
             .iter()
             .find(|module| module.scanned.view == view)
@@ -858,7 +858,7 @@ fn mo_entry_e1_carried() -> MoEntryOutcome {
         candidate
             .modules
             .iter()
-            .any(|module| module.scanned.view == ProcessViewId(MO_VIEW_R)),
+            .any(|module| module.scanned.view == ProcessViewId::for_test(MO_VIEW_R)),
         "R's carried row rides the refresh"
     );
     let mut session = ScriptedSession::with_records([], 0);
@@ -880,7 +880,7 @@ fn mo_entry_e1_carried() -> MoEntryOutcome {
         &engine.publish.pinned,
         &engine.publish.modules,
         &engine.publish.plan,
-        ProcessViewId(MO_VIEW_L),
+        ProcessViewId::for_test(MO_VIEW_L),
         object,
         "refused refresh",
     );

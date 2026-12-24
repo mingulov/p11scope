@@ -172,7 +172,7 @@ fn admitted_inventory_views_carry_the_mount_park_grant() {
         let mut engine = Engine::empty();
         let sleep = e06_spawn_sleeps(1);
         let old =
-            crate::process::ProcessView::open(crate::process::ProcessViewId(501), sleep[0].pid())
+            crate::process::ProcessView::open(crate::process::ProcessViewId::for_test(501), sleep[0].pid())
                 .unwrap();
         engine.view_table.views.push(old);
         if granted {
@@ -250,7 +250,7 @@ fn scan_and_pin_with_proof_debits_a_newly_parked_mount_table() {
     );
     let leg = table_len / (4 * maps + 8);
     for (granted, legged) in [(false, true), (true, true), (true, false)] {
-        let view = ProcessView::open(ProcessViewId(503), sleep[0].pid()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(503), sleep[0].pid()).unwrap();
         if granted {
             let pool = crate::semantics_edge::resources::SemanticResourcePool::default();
             view.grant_mount_table_parking(pool.reserver());
@@ -323,7 +323,7 @@ fn scan_retained_view_debits_a_newly_parked_mount_table() {
     );
     let leg = table_len / (4 * maps + 8);
     for (granted, legged) in [(false, true), (true, true), (true, false)] {
-        let view = ProcessView::open(ProcessViewId(504), sleep[0].pid()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(504), sleep[0].pid()).unwrap();
         if granted {
             let pool = crate::semantics_edge::resources::SemanticResourcePool::default();
             view.grant_mount_table_parking(pool.reserver());
@@ -384,7 +384,7 @@ fn library_handle_budget_defers_newcomer_past_cap() {
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         );
         engine.view_table.scan_inputs.insert(
-            ProcessViewId(id),
+            ProcessViewId::for_test(id),
             ScanInput {
                 modules: Vec::new(),
                 pins,
@@ -440,7 +440,7 @@ fn library_handle_headroom_admits_newcomer() {
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         );
         engine.view_table.scan_inputs.insert(
-            ProcessViewId(id),
+            ProcessViewId::for_test(id),
             ScanInput {
                 modules: Vec::new(),
                 pins,
@@ -685,7 +685,7 @@ fn waited_member_outcome_keeps_the_budget_stop_record() {
 fn scan_channels_typed_pin_wait_causes() {
     use crate::discovery::identity::WaitCause;
     let pid = std::process::id();
-    let view = ProcessView::open(ProcessViewId(0), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), pid).unwrap();
     let hooks = HookRegistry::builtin();
     let key = ObjectKey {
         device: scopekit_procfs::maps::Device { major: 8, minor: 1 },

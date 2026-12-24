@@ -57,7 +57,7 @@
         std::fs::copy("/bin/sh", &path).unwrap();
         let file = open_object(&path).unwrap();
         let mapping = mapping_file_key(&file).unwrap();
-        let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
         let module = ScannedModule {
             table_decode_attempted: false,
             key_is_identity: false,
@@ -118,7 +118,7 @@
         std::fs::copy("/bin/sh", &path).unwrap();
         let file = open_object(&path).unwrap();
         let mapping = mapping_file_key(&file).unwrap();
-        let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
         let mut module = test_fixture::module(object_key(mapping));
         module.view = view.id();
         module.mount_namespace = view.mount_namespace();
@@ -184,7 +184,7 @@
         let file_len = file.metadata().unwrap().len();
         assert!(file_len > 0, "the fixture must have bytes worth caching");
         let mapping = mapping_file_key(&file).unwrap();
-        let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
         let module = ScannedModule {
             table_decode_attempted: false,
             key_is_identity: false,
@@ -265,7 +265,7 @@
         let file_len = file.metadata().unwrap().len();
         assert!(file_len > 0, "the fixture must have bytes worth caching");
         let mapping = mapping_file_key(&file).unwrap();
-        let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
         let module = ScannedModule {
             table_decode_attempted: false,
             key_is_identity: false,
@@ -412,7 +412,7 @@
         let fifo = dir.path().join("interpreter");
         let fifo_name = CString::new(fifo.as_os_str().as_bytes()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(fifo_name.as_ptr(), 0o600) }, 0);
-        let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
 
         let error = open_view_object(&view, &fifo, &mut CaptureWorkBudget::default())
             .expect_err("a FIFO is not a loader object");
@@ -855,7 +855,7 @@
             });
             record_scanned_candidate(
                 &mut pins,
-                ProcessViewId(*view as u32),
+                ProcessViewId::for_test(*view as u32),
                 raw.clone(),
                 Err(PinOutcome::Unproven {
                     cause: UnprovenCause::IdentityUnreadable,

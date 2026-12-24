@@ -20,10 +20,10 @@ fn mo_entry_e1_retirement() -> MoEntryOutcome {
     for view in [MO_VIEW_R, MO_VIEW_L] {
         engine
             .view_table.views
-            .push(ProcessView::open(ProcessViewId(view), std::process::id()).unwrap());
+            .push(ProcessView::open(ProcessViewId::for_test(view), std::process::id()).unwrap());
     }
-    let view_r = ProcessViewId(MO_VIEW_R);
-    let view_l = ProcessViewId(MO_VIEW_L);
+    let view_r = ProcessViewId::for_test(MO_VIEW_R);
+    let view_l = ProcessViewId::for_test(MO_VIEW_L);
     let object = parts.object;
     assert_eq!(mo_generation_markers(&engine), 0);
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
@@ -73,7 +73,7 @@ fn mo_entry_e2_engine() -> (tempfile::TempDir, Engine, PinnedObjectId, ProcessVi
         .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
     assert!(engine.publish.plan.is_active(0), "the fixture starts attached");
-    let view = ProcessViewId(89);
+    let view = ProcessViewId::for_test(89);
     engine
         .view_table.views
         .push(ProcessView::open(view, std::process::id()).unwrap());
@@ -195,7 +195,7 @@ fn mo_entry_e2_carried() -> MoEntryOutcome {
 /// currency check (the D2 guard shape, asserting the outcome bits).
 fn mo_entry_e4_carried() -> MoEntryOutcome {
     let (mut engine, _object) = mo_shared_engine();
-    let observed = ProcessViewId(MO_VIEW_FRESH);
+    let observed = ProcessViewId::for_test(MO_VIEW_FRESH);
     engine
         .view_table.views
         .push(ProcessView::open(observed, std::process::id()).unwrap());
@@ -219,7 +219,7 @@ fn mo_entry_e4_carried() -> MoEntryOutcome {
     let captured = mo_captured_carried_candidate(&engine);
     mo_assert_discarded_candidate_ownership(
         captured,
-        &BTreeSet::from([ProcessViewId(MO_VIEW_L), observed]),
+        &BTreeSet::from([ProcessViewId::for_test(MO_VIEW_L), observed]),
         &BTreeMap::new(),
         "discarded lowering",
     );
@@ -234,8 +234,8 @@ fn mo_entry_e4_healthy() -> MoEntryOutcome {
     let (mut engine, _object) = mo_shared_engine();
     engine
         .publish.modules
-        .retain(|module| module.scanned.view != ProcessViewId(MO_VIEW_R));
-    let observed = ProcessViewId(MO_VIEW_FRESH);
+        .retain(|module| module.scanned.view != ProcessViewId::for_test(MO_VIEW_R));
+    let observed = ProcessViewId::for_test(MO_VIEW_FRESH);
     engine
         .view_table.views
         .push(ProcessView::open(observed, std::process::id()).unwrap());
@@ -267,8 +267,8 @@ fn mo_entry_e5_carried() -> MoEntryOutcome {
     );
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(MO_VIEW_B), std::process::id()).unwrap());
-    let context = e07_loader_context(&mut engine, ProcessViewId(0));
+        .push(ProcessView::open(ProcessViewId::for_test(MO_VIEW_B), std::process::id()).unwrap());
+    let context = e07_loader_context(&mut engine, ProcessViewId::for_test(0));
     let mut session = ScriptedSession::with_records([], 0);
     let mut additions = true;
     let mut pending = PendingViewRetirements::new();
@@ -297,7 +297,7 @@ fn mo_entry_e5_carried() -> MoEntryOutcome {
     let captured = mo_captured_carried_candidate(&engine);
     mo_assert_discarded_candidate_ownership(
         captured,
-        &BTreeSet::from([ProcessViewId(0), ProcessViewId(MO_VIEW_B)]),
+        &BTreeSet::from([ProcessViewId::for_test(0), ProcessViewId::for_test(MO_VIEW_B)]),
         &BTreeMap::new(),
         "discarded rescan",
     );
@@ -311,7 +311,7 @@ fn mo_entry_e5_carried() -> MoEntryOutcome {
         .loader;
     let scan = captured
         .pinned
-        .view_claims(ProcessViewId(0))
+        .view_claims(ProcessViewId::for_test(0))
         .expect("the scanned view keeps its scan pins");
     assert!(
         scan.tables.is_empty() && scan.targets.is_empty(),
@@ -334,7 +334,7 @@ fn mo_entry_e5_carried() -> MoEntryOutcome {
 /// nothing to commit; the scan-attempt counter proves the entry ran).
 fn mo_entry_e5_healthy() -> MoEntryOutcome {
     let mut engine = e07_engine();
-    let context = e07_loader_context(&mut engine, ProcessViewId(0));
+    let context = e07_loader_context(&mut engine, ProcessViewId::for_test(0));
     let mut session = ScriptedSession::with_records([], 0);
     let mut additions = true;
     let mut pending = PendingViewRetirements::new();
@@ -391,7 +391,7 @@ fn mo_entry_e6_carried() -> MoEntryOutcome {
     let captured = mo_captured_carried_candidate(&engine);
     mo_assert_discarded_candidate_ownership(
         captured,
-        &BTreeSet::from([ProcessViewId(MO_VIEW_L)]),
+        &BTreeSet::from([ProcessViewId::for_test(MO_VIEW_L)]),
         &BTreeMap::new(),
         "discarded staging",
     );
@@ -407,7 +407,7 @@ fn mo_entry_e6_healthy() -> MoEntryOutcome {
     let (mut engine, _object) = mo_shared_engine();
     engine
         .publish.modules
-        .retain(|module| module.scanned.view != ProcessViewId(MO_VIEW_R));
+        .retain(|module| module.scanned.view != ProcessViewId::for_test(MO_VIEW_R));
     engine.learn.learned_unapplied = true;
     assert_eq!(mo_generation_markers(&engine), 0);
     let mut session = ScriptedSession::with_records([], 0);
@@ -471,7 +471,7 @@ fn mo_real_shared_pin_parts() -> (tempfile::TempDir, MoRealSharedPin) {
     let mut pins = PinnedObjects::empty();
     let mut modules = Vec::new();
     for view in [MO_VIEW_R, MO_VIEW_L] {
-        let retained = ProcessView::open(ProcessViewId(view), std::process::id()).unwrap();
+        let retained = ProcessView::open(ProcessViewId::for_test(view), std::process::id()).unwrap();
         let key = crate::discovery::identity::view_object_key(
             &retained,
             &path,
@@ -479,7 +479,7 @@ fn mo_real_shared_pin_parts() -> (tempfile::TempDir, MoRealSharedPin) {
         )
         .unwrap();
         let mut scanned = overlay_module(key);
-        scanned.view = ProcessViewId(view);
+        scanned.view = ProcessViewId::for_test(view);
         scanned.mount_namespace = retained.mount_namespace();
         scanned.path = path.to_str().unwrap().into();
         for table in &mut scanned.tables {
@@ -582,7 +582,7 @@ fn mo_entry_e7_carried() -> MoEntryOutcome {
     engine.publish.modules.extend(bound);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(MO_VIEW_L), std::process::id()).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(MO_VIEW_L), std::process::id()).unwrap());
     mo_entry_script_table_read(&engine, &mut session, first_binding);
     let record = mo_entry_selection_record(&engine, first_binding);
     let selection_view = engine.view_table.views[0].id();
@@ -632,14 +632,14 @@ fn mo_entry_e7_carried() -> MoEntryOutcome {
     assert!(
         engine
             .publish.pinned
-            .view_claims(ProcessViewId(MO_VIEW_L))
+            .view_claims(ProcessViewId::for_test(MO_VIEW_L))
             .is_some(),
         "the live co-owner keeps its claims"
     );
     let captured = mo_captured_carried_candidate(&engine);
     mo_assert_discarded_candidate_ownership(
         captured,
-        &BTreeSet::from([selection_view, ProcessViewId(MO_VIEW_L)]),
+        &BTreeSet::from([selection_view, ProcessViewId::for_test(MO_VIEW_L)]),
         &BTreeMap::from([(selection_view, selection_scan)]),
         "discarded selection",
     );
@@ -860,7 +860,7 @@ fn mo_merge_module(
         same_file_loads: 1,
         pre_copy_up: None,
         view,
-        mount_namespace: mo_mount_namespace(view.0),
+        mount_namespace: mo_mount_namespace(view.get()),
         key,
         path: path.into(),
         tables_scan_finished: true,

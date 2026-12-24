@@ -9,7 +9,7 @@ fn scanned_manifest_replacement(paths: &[PathBuf], targets: &[u32]) -> ScannedMo
         double_loaded: false,
         same_file_loads: 1,
         pre_copy_up: None,
-        view: ProcessViewId(0),
+        view: ProcessViewId::for_test(0),
         mount_namespace: current_mount_namespace(),
         key: facts[0].0,
         path: paths[0].display().to_string(),
@@ -81,7 +81,7 @@ fn discovery_open_stale_manifest_object_uses_only_the_exact_scanned_replacement(
     let input = manifest_input_from_pinning("open-stale.json", manifest);
     assert_eq!(input.stale[0].reason, ManifestStaleReason::OpenStale);
 
-    let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let stale_view = view.id();
     let mut discovered = discovered_from_inputs(vec![view], vec![scan], scan_pins, vec![input]);
 
@@ -151,7 +151,7 @@ fn discovery_open_stale_manifest_object_ignores_diverging_manifest_entries() {
     let input = manifest_input_from_pinning("open-stale-divergent.json", manifest);
     assert_eq!(input.stale[0].reason, ManifestStaleReason::OpenStale);
 
-    let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let discovered = discovered_from_inputs(vec![view], vec![scan], scan_pins, vec![input]);
 
     assert_eq!(discovered.publish.plan.modules[0].source, "scan");
@@ -215,10 +215,10 @@ fn discovery_complementary_partial_tables_do_not_cover_one_stale_surface() {
     let pins = pin_scan(&scan);
     let input = manifest_input_from_pinning("partial-tables.json", manifest);
     let mut discovered = lifecycle_discovered(vec![
-        ProcessView::open(ProcessViewId(0), std::process::id()).unwrap(),
+        ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap(),
     ]);
     discovered.view_table.scan_inputs.insert(
-        ProcessViewId(0),
+        ProcessViewId::for_test(0),
         ScanInput {
             modules: vec![scan],
             pins,
@@ -316,10 +316,10 @@ fn discovery_one_duplicate_table_cannot_prove_two_manifest_surfaces() {
     let pins = pin_scan(&scan);
     let input = manifest_input_from_pinning("duplicate-table.json", manifest);
     let mut discovered = lifecycle_discovered(vec![
-        ProcessView::open(ProcessViewId(0), std::process::id()).unwrap(),
+        ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap(),
     ]);
     discovered.view_table.scan_inputs.insert(
-        ProcessViewId(0),
+        ProcessViewId::for_test(0),
         ScanInput {
             modules: vec![scan],
             pins,
@@ -368,10 +368,10 @@ fn discovery_stale_module_requires_coverage_for_unresolved_claims() {
     let pins = pin_scan(&scan);
     let input = manifest_input_from_pinning("unresolved-claim.json", manifest);
     let mut discovered = lifecycle_discovered(vec![
-        ProcessView::open(ProcessViewId(0), std::process::id()).unwrap(),
+        ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap(),
     ]);
     discovered.view_table.scan_inputs.insert(
-        ProcessViewId(0),
+        ProcessViewId::for_test(0),
         ScanInput {
             modules: vec![scan],
             pins,
@@ -484,7 +484,7 @@ fn discovery_mixed_manifest_drops_only_the_stale_dependency_claims() {
     assert_eq!(input.stale.len(), 1);
     assert_eq!(input.stale[0].object, 1);
 
-    let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let discovered = discovered_from_inputs(vec![view], vec![scan], scan_pins, vec![input]);
 
     assert_eq!(discovered.publish.counters.manifest_fallbacks.len(), 1);
@@ -598,10 +598,10 @@ fn discovery_dependency_fallback_rejects_an_unrelated_modules_table() {
     assert_eq!(input.stale.len(), 1);
 
     let mut discovered = lifecycle_discovered(vec![
-        ProcessView::open(ProcessViewId(0), std::process::id()).unwrap(),
+        ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap(),
     ]);
     discovered.view_table.scan_inputs.insert(
-        ProcessViewId(0),
+        ProcessViewId::for_test(0),
         ScanInput {
             modules,
             pins,
@@ -673,10 +673,10 @@ fn discovery_fallback_fails_when_the_proof_module_is_refused_at_capacity() {
     pins.prove_scanned_entries_for_test(&modules);
     let input = manifest_input_from_pinning("capacity-proof.json", manifest);
     let mut discovered = lifecycle_discovered(vec![
-        ProcessView::open(ProcessViewId(0), std::process::id()).unwrap(),
+        ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap(),
     ]);
     discovered.view_table.scan_inputs.insert(
-        ProcessViewId(0),
+        ProcessViewId::for_test(0),
         ScanInput {
             modules,
             pins,
@@ -767,10 +767,10 @@ fn discovery_mixed_manifest_cannot_hide_a_stale_sole_source_object() {
     let input = manifest_input_from_pinning("mixed.json", manifest);
     assert_eq!(input.stale.len(), 2);
     let mut discovered = lifecycle_discovered(vec![
-        ProcessView::open(ProcessViewId(0), std::process::id()).unwrap(),
+        ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap(),
     ]);
     discovered.view_table.scan_inputs.insert(
-        ProcessViewId(0),
+        ProcessViewId::for_test(0),
         ScanInput {
             modules: vec![scan],
             pins: scan_pins,
@@ -801,7 +801,7 @@ impl Drop for FakeSession {
 /// potentially recycled named PID.
 #[test]
 fn named_generation_change_before_attach_never_starts_a_session() {
-    let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let stale = view.id();
     let mut discovered = lifecycle_discovered(vec![view]);
     let starts = Cell::new(0);
@@ -823,7 +823,7 @@ fn named_generation_change_before_attach_never_starts_a_session() {
 /// ring/maps consumable; failing without dropping it would leave its links live.
 #[test]
 fn named_generation_change_during_attach_drops_before_event_consumption() {
-    let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let stale = view.id();
     let mut discovered = lifecycle_discovered(vec![view]);
     let checks = Cell::new(0);

@@ -34,7 +34,7 @@ impl OwnedFixture {
         let elf = ElfSnapshot::read(&file).map_err(anyhow::Error::msg)?;
         ensure!(elf.abi() == if ia32 { ElfAbi::Ilp32 } else { ElfAbi::Lp64 });
         let view =
-            ProcessView::open(ProcessViewId(0), std::process::id()).map_err(anyhow::Error::msg)?;
+            ProcessView::open(ProcessViewId::for_test(0), std::process::id()).map_err(anyhow::Error::msg)?;
         let module = ScannedModule {
             table_decode_attempted: false,
             key_is_identity: false,
@@ -487,9 +487,9 @@ impl Task4IdentityFixture {
         let original_caller = OwnedCaller::spawn_inner(&path, true)?;
         let copy_caller = OwnedCaller::spawn_inner(&copy_path, true)?;
         let views = [
-            ProcessView::open(ProcessViewId(1), original_caller.child.id())
+            ProcessView::open(ProcessViewId::for_test(1), original_caller.child.id())
                 .map_err(anyhow::Error::msg)?,
-            ProcessView::open(ProcessViewId(2), copy_caller.child.id())
+            ProcessView::open(ProcessViewId::for_test(2), copy_caller.child.id())
                 .map_err(anyhow::Error::msg)?,
         ];
         let hooks = crate::discovery::hooks::HookRegistry::builtin();
@@ -627,7 +627,7 @@ impl Task4IdentityFixture {
         ensure!(point < 3);
         for (index, (view, caller)) in self.views.iter().zip(callers).enumerate() {
             ensure!(
-                view.id() == ProcessViewId(index as u32 + 1)
+                view.id() == ProcessViewId::for_test(index as u32 + 1)
                     && view.pid() == caller.child.id()
                     && view.still_the_same(),
                 "identity process view changed before checkpoint"
@@ -690,7 +690,7 @@ fn task4_physical_identity_real_alias_and_same_bytes_distinct_inode() -> Result<
     .into_iter()
     .enumerate()
     {
-        let view = ProcessView::open(ProcessViewId(ordinal as u32 + 1), caller.child.id())
+        let view = ProcessView::open(ProcessViewId::for_test(ordinal as u32 + 1), caller.child.id())
             .map_err(anyhow::Error::msg)?;
         let hint = [path.clone()];
         let scan = crate::discovery::scan::scan_process_view(

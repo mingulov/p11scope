@@ -123,7 +123,7 @@ pub(in crate::run) fn run_owned_inner_with_host(
         },
         None => (Scope::Pid(pid), None, None),
     };
-    let view = ProcessView::open(ProcessViewId(0), pid).map_err(|error| {
+    let view = ProcessView::open(ProcessViewId::ALONE, pid).map_err(|error| {
         combine_setup_failure(anyhow!("run: opening the owned child: {error}"), &mut child)
     })?;
     let capture_args = CaptureArgs {
@@ -184,7 +184,7 @@ pub(in crate::run) fn run_owned_inner_with_host(
         retired_cgroup = run_cgroup.take();
         scope = Scope::Pid(pid);
         run_tree_gap = Some(crate::render::RUN_TREE_DEGRADED.to_string());
-        let view = ProcessView::open(ProcessViewId(0), pid).map_err(|error| {
+        let view = ProcessView::open(ProcessViewId::ALONE, pid).map_err(|error| {
             combine_setup_failure(anyhow!("run: opening the owned child: {error}"), &mut child)
         })?;
         engine = Engine::discover_with_cancel(&capture_args, &scope, Some(view), &cancel)

@@ -31,7 +31,7 @@ fn fallback_scan_failure_without_exit_proof_stays_loss() {
         !engine
             .view_table.views
             .iter()
-            .any(|view| view.id() == ProcessViewId(0)),
+            .any(|view| view.id() == ProcessViewId::for_test(0)),
         "graceful completion retires the dead view after filing its loss (fatal abort stranded it retained)"
     );
     assert_eq!(engine.capture_facts().discovery_losses()[3], before + 1);
@@ -65,11 +65,11 @@ fn fallback_scan_failure_without_exit_proof_stays_loss() {
     let peer_pid = fixture.spawn_peer();
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), peer_pid).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(1), peer_pid).unwrap());
     let peer_position = engine
         .view_table.views
         .iter()
-        .position(|view| view.id() == ProcessViewId(1))
+        .position(|view| view.id() == ProcessViewId::for_test(1))
         .expect("peer view index");
     engine
         .arm_loader_for_view(
@@ -79,7 +79,7 @@ fn fallback_scan_failure_without_exit_proof_stays_loss() {
             &mut PendingViewRetirements::new(),
         )
         .unwrap();
-    let context1 = engine.loader_registry.ids_for_view(ProcessViewId(1))[0];
+    let context1 = engine.loader_registry.ids_for_view(ProcessViewId::for_test(1))[0];
     let spec1 = engine
         .loader_registry
         .context(context1)
@@ -113,7 +113,7 @@ fn fallback_scan_failure_without_exit_proof_stays_loss() {
         engine
             .publish.modules
             .iter()
-            .filter(|module| module.scanned.view == ProcessViewId(1))
+            .filter(|module| module.scanned.view == ProcessViewId::for_test(1))
             .count(),
         1,
         "the later process keeps its scanned module"
@@ -131,7 +131,7 @@ fn fallback_scan_failure_without_exit_proof_stays_loss() {
         engine
             .view_table.views
             .iter()
-            .any(|view| view.id() == ProcessViewId(1)),
+            .any(|view| view.id() == ProcessViewId::for_test(1)),
         "the later process stays retained"
     );
     assert!(
@@ -712,7 +712,7 @@ fn exit_ended_loader_scan_counts_exit_only_on_rt_add_settle_after_exit() {
     record.announced_count = 1;
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
     let key = PendingLoaderScanKey {
-        view: ProcessViewId(0),
+        view: ProcessViewId::for_test(0),
         context,
     };
     assert!(engine.loader.pending_loader_scans.contains_key(&key));
@@ -720,13 +720,13 @@ fn exit_ended_loader_scan_counts_exit_only_on_rt_add_settle_after_exit() {
     fixture.child.kill().unwrap();
     fixture.child.wait().unwrap();
     // Site 2's exact predicate, on the live pin.
-    assert!(engine.original_exited(ProcessViewId(0)));
+    assert!(engine.original_exited(ProcessViewId::for_test(0)));
 
     let before = engine.capture_facts().discovery_losses()[3];
     engine.settle_pending_loader_scan(
         key,
         "a deferred loader memory scan failed during export-hook preparation",
-        engine.original_exited(ProcessViewId(0)),
+        engine.original_exited(ProcessViewId::for_test(0)),
     );
 
     assert!(engine.loader.pending_loader_scans.is_empty());

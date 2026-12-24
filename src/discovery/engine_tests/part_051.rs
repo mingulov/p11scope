@@ -711,11 +711,11 @@ fn a_failed_orphan_getter_detach_leaves_the_pass_incomplete() {
     session.detach_failed = true;
     let mut additions_allowed = true;
     let outcome =
-        engine.attach_manifest_getters(ProcessViewId(9), &mut session, &mut additions_allowed);
+        engine.attach_manifest_getters(ProcessViewId::for_test(9), &mut session, &mut additions_allowed);
     assert_eq!(session.detached, vec![context]);
     assert!(!additions_allowed);
     assert!(!outcome.1, "the pass is incomplete");
-    assert!(!engine.getter.getter_sites_settled.contains(&ProcessViewId(9)));
+    assert!(!engine.getter.getter_sites_settled.contains(&ProcessViewId::for_test(9)));
 }
 
 /// The settled cache skips the per-tick maps read only until the view is

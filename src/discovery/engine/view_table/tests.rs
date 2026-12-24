@@ -19,7 +19,7 @@ fn row(view: u32) -> ReconciledModule {
         scanned: ScannedModule {
             mapped_identity: None,
             key_is_identity: false,
-            view: ProcessViewId(view),
+            view: ProcessViewId::for_test(view),
             mount_namespace: MountNamespaceId {
                 device: 0,
                 inode: 0,
@@ -62,12 +62,15 @@ fn scan_ceiling_is_the_pinned_one() {
 fn first_release_rebuilds_the_named_views() {
     let mut engine = Engine::empty();
     engine.publish.modules = vec![row(90)];
-    engine.release_view_id(ProcessViewId(90));
+    engine.release_view_id(ProcessViewId::for_test(90));
     assert_eq!(*engine.view_table.ids.named(), BTreeSet::from([90]));
     assert_eq!(*engine.view_table.ids.held(), BTreeSet::from([90]));
-    engine.release_view_id(ProcessViewId(5));
+    engine.release_view_id(ProcessViewId::for_test(5));
     assert_eq!(engine.view_table.ids.retired(), [90, 5]);
-    assert_eq!(engine.allocate_view_id().unwrap(), ProcessViewId(5));
+    assert_eq!(
+        engine.allocate_view_id().unwrap(),
+        ProcessViewId::for_test(5)
+    );
 }
 
 /// With no committed rows nothing is held, even by a stale named entry;
@@ -78,10 +81,10 @@ fn rowless_release_ignores_a_stale_named_view() {
     engine.publish.modules = vec![row(7)];
     engine.refresh_held_view_ids();
     engine.publish.modules = Vec::new();
-    engine.release_view_id(ProcessViewId(7));
+    engine.release_view_id(ProcessViewId::for_test(7));
     assert!(engine.view_table.ids.held().is_empty());
     engine.publish.modules = vec![row(7)];
-    engine.release_view_id(ProcessViewId(7));
+    engine.release_view_id(ProcessViewId::for_test(7));
     assert_eq!(*engine.view_table.ids.held(), BTreeSet::from([7]));
     assert_eq!(engine.view_table.ids.retired(), [7]);
 }

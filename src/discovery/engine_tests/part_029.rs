@@ -480,10 +480,10 @@ fn stale_manifest_selection_does_not_transfer_to_scan_replacement() {
     std::fs::remove_file(&provider).unwrap();
     let input = manifest_input_from_pinning("stale-selection.json", manifest);
     assert_eq!(input.stale[0].reason, ManifestStaleReason::OpenStale);
-    let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let mut discovered = lifecycle_discovered(vec![view]);
     discovered.view_table.scan_inputs.insert(
-        ProcessViewId(0),
+        ProcessViewId::for_test(0),
         ScanInput {
             modules: vec![scan],
             pins: scan_pins,
@@ -539,7 +539,7 @@ fn armed_seed_route_with_retained_provider(
     let (fixture, engine, mut session) = initial_export_route();
     session.counters.loader_hits = loader_hits;
     let pid = engine.view_table.views[0].pid();
-    let context = engine.loader_registry.ids_for_view(ProcessViewId(0))[0];
+    let context = engine.loader_registry.ids_for_view(ProcessViewId::for_test(0))[0];
     let spec = engine
         .loader_registry
         .context(context)
@@ -581,7 +581,7 @@ fn armed_seed_route(
             &mut PendingViewRetirements::new(),
         )
         .unwrap();
-    let context = engine.loader_registry.ids_for_view(ProcessViewId(0))[0];
+    let context = engine.loader_registry.ids_for_view(ProcessViewId::for_test(0))[0];
     let spec = engine
         .loader_registry
         .context(context)
@@ -707,7 +707,7 @@ fn loader_readiness_counts_two_independent_current_contexts() {
     let pid = fixture.spawn_peer();
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), pid).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(1), pid).unwrap());
     engine.inputs.scope = Scope::System;
     engine
         .arm_loader_for_view(
@@ -857,7 +857,7 @@ fn owned_prearmed_seed_route(
     engine.view_table.ids.set_next(1);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(0), child.pid()).unwrap());
     let mut session = ScriptedSession::default();
     session.dynamic_loader_reports_added = true;
     assert!(matches!(
@@ -871,8 +871,8 @@ fn owned_prearmed_seed_route(
             .unwrap(),
         OwnedLoaderPrearmOutcome::Armed
     ));
-    let context = engine.loader_registry.ids_for_view(ProcessViewId(0))[0];
-    engine.record_loader_arm(ProcessViewId(0), true);
+    let context = engine.loader_registry.ids_for_view(ProcessViewId::for_test(0))[0];
+    engine.record_loader_arm(ProcessViewId::for_test(0), true);
     child.release().unwrap();
     let exec = exec_record_for(child.pid());
     if revalidate {

@@ -445,7 +445,7 @@ fn loaded_tabled_provider() -> (TabledSeedProvider, ProcessView, PathBuf) {
         dir,
     };
     wait_tabled_ready(&mut fixture.child, &library).unwrap();
-    let view = ProcessView::open(ProcessViewId(0), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), pid).unwrap();
     let library = fixture.dir.path().join("tabled-provider.so");
     (fixture, view, library)
 }
@@ -492,7 +492,7 @@ fn exec_rearm_pid_route() -> (TabledSeedProvider, Engine, ScriptedSession) {
         "the real scan must attach static targets to rearm"
     );
     assert_eq!(
-        engine.loader_registry.ids_for_view(ProcessViewId(0)).len(),
+        engine.loader_registry.ids_for_view(ProcessViewId::for_test(0)).len(),
         1,
         "the initial tick arms the provider loader"
     );
@@ -526,7 +526,7 @@ fn exec_rearm_global_twin_route(
     } else {
         fixture.spawn_peer("tabled-sibling")
     };
-    let peer_view = ProcessView::open(ProcessViewId(1), pid1).unwrap();
+    let peer_view = ProcessView::open(ProcessViewId::for_test(1), pid1).unwrap();
     let (cgroup_engine, scope_dir) = engine_over_cgroup_naming(&[pid0, pid1]);
     let mut engine = Engine::empty();
     engine.inputs.scope = if system {
@@ -558,12 +558,12 @@ fn exec_rearm_global_twin_route(
         "the real scan must attach static targets to rearm"
     );
     assert_eq!(
-        engine.loader_registry.ids_for_view(ProcessViewId(0)).len(),
+        engine.loader_registry.ids_for_view(ProcessViewId::for_test(0)).len(),
         1,
         "the initial tick arms the first provider loader"
     );
     assert_eq!(
-        engine.loader_registry.ids_for_view(ProcessViewId(1)).len(),
+        engine.loader_registry.ids_for_view(ProcessViewId::for_test(1)).len(),
         1,
         "the initial tick arms the sibling provider loader"
     );
@@ -581,7 +581,7 @@ fn twin_route_setup_tick_arms_both_loaders_past_an_expired_quantum() {
     let (mut fixture, view, library0) = loaded_tabled_provider();
     let pid0 = view.pid();
     let (pid1, library1) = fixture.spawn_peer("tabled-sibling");
-    let peer_view = ProcessView::open(ProcessViewId(1), pid1).unwrap();
+    let peer_view = ProcessView::open(ProcessViewId::for_test(1), pid1).unwrap();
     let (cgroup_engine, _scope_dir) = engine_over_cgroup_naming(&[pid0, pid1]);
     let mut engine = Engine::empty();
     engine.inputs.scope = cgroup_engine.inputs.scope;
@@ -598,13 +598,13 @@ fn twin_route_setup_tick_arms_both_loaders_past_an_expired_quantum() {
     let outcome =
         apply_unpaced_setup_tick(&mut engine, &mut session).expect("the setup tick applies");
     assert_eq!(
-        engine.loader_registry.ids_for_view(ProcessViewId(0)).len(),
+        engine.loader_registry.ids_for_view(ProcessViewId::for_test(0)).len(),
         1,
         "the setup tick arms the first provider loader past the expired preset: {:?}",
         engine.publish.counters.object_skips
     );
     assert_eq!(
-        engine.loader_registry.ids_for_view(ProcessViewId(1)).len(),
+        engine.loader_registry.ids_for_view(ProcessViewId::for_test(1)).len(),
         1,
         "the setup tick arms the sibling provider loader past the expired preset: {:?}",
         engine.publish.counters.object_skips
@@ -632,7 +632,7 @@ fn automatic_exec_global_links_survive_caller_exec() {
             let original = engine.view_table.views[0].view_admission();
             let sibling = engine.view_table.views[1].view_admission();
             let context = engine.loader_registry.ids_for_view(view)[0];
-            let sibling_context = engine.loader_registry.ids_for_view(ProcessViewId(1))[0];
+            let sibling_context = engine.loader_registry.ids_for_view(ProcessViewId::for_test(1))[0];
             let slots = engine.publish.plan.slots.clone();
             let registered = engine.publish.capture_facts.module_keys.clone();
             let modules = engine.publish.capture_facts.history.modules.clone();
@@ -649,7 +649,7 @@ fn automatic_exec_global_links_survive_caller_exec() {
             let sibling_objects: BTreeSet<_> = engine
                 .publish.modules
                 .iter()
-                .filter(|module| module.scanned.view == ProcessViewId(1))
+                .filter(|module| module.scanned.view == ProcessViewId::for_test(1))
                 .map(|module| module.object)
                 .collect();
             assert_eq!(
@@ -679,7 +679,7 @@ fn automatic_exec_global_links_survive_caller_exec() {
             assert!(sibling.same_allocation(&engine.view_table.views[1].view_admission()));
             assert_ne!(engine.loader_registry.ids_for_view(view), [context]);
             assert_eq!(
-                engine.loader_registry.ids_for_view(ProcessViewId(1)),
+                engine.loader_registry.ids_for_view(ProcessViewId::for_test(1)),
                 [sibling_context]
             );
             assert_eq!(
@@ -727,7 +727,7 @@ fn automatic_exec_global_changed_plan_replaces_only_changed_targets() {
         let caller_objects: BTreeSet<_> = engine
             .publish.modules
             .iter()
-            .filter(|module| module.scanned.view == ProcessViewId(0))
+            .filter(|module| module.scanned.view == ProcessViewId::for_test(0))
             .map(|module| module.object)
             .collect();
         let old: BTreeSet<_> = engine
@@ -748,7 +748,7 @@ fn automatic_exec_global_changed_plan_replaces_only_changed_targets() {
         let attaches: usize = session.attached_slots.iter().sum();
         let original = engine.view_table.views[0].view_admission();
         let decoded = engine.publish.capture_facts.history.decoded.clone();
-        let sibling_context = engine.loader_registry.ids_for_view(ProcessViewId(1))[0];
+        let sibling_context = engine.loader_registry.ids_for_view(ProcessViewId::for_test(1))[0];
 
         // The child really unmaps its provider and maps another held file.
         // The ordinary new/retire delta replaces its physical targets;
@@ -799,11 +799,11 @@ fn automatic_exec_global_changed_plan_replaces_only_changed_targets() {
         );
         assert!(original.same_allocation(&engine.view_table.views[0].view_admission()));
         assert_eq!(
-            engine.loader_registry.ids_for_view(ProcessViewId(1)),
+            engine.loader_registry.ids_for_view(ProcessViewId::for_test(1)),
             [sibling_context]
         );
         assert!(engine.publish.capture_facts.history.decoded.is_superset(&decoded));
-        assert!(!engine.view_table.exec_rearm_views.contains_key(&ProcessViewId(0)));
+        assert!(!engine.view_table.exec_rearm_views.contains_key(&ProcessViewId::for_test(0)));
         assert!(!engine.refresh_queue.contains_key(&pid));
     }
 }
@@ -817,7 +817,7 @@ fn automatic_exec_global_aborted_refresh_retries_and_settles() {
         let view = engine.view_table.views[0].id();
         let slots = engine.publish.plan.slots.clone();
         let modules = engine.publish.capture_facts.history.modules.clone();
-        let sibling_context = engine.loader_registry.ids_for_view(ProcessViewId(1))[0];
+        let sibling_context = engine.loader_registry.ids_for_view(ProcessViewId::for_test(1))[0];
         let preflights = session.preflight_targets.borrow().len();
         session.refuse_preflights([false, true]);
         apply_ordinary_batch(&mut engine, &mut session, vec![exec_record_for(pid)]).unwrap();
@@ -835,7 +835,7 @@ fn automatic_exec_global_aborted_refresh_retries_and_settles() {
         assert!(slots.iter().all(|slot| engine.publish.plan.is_active(slot.index)));
         assert_eq!(engine.publish.capture_facts.history.modules, modules);
         assert_eq!(
-            engine.loader_registry.ids_for_view(ProcessViewId(1)),
+            engine.loader_registry.ids_for_view(ProcessViewId::for_test(1)),
             [sibling_context]
         );
         let refreshed = engine.loader_registry.ids_for_view(view);

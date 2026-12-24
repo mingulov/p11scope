@@ -7,7 +7,7 @@
         use std::os::unix::fs::MetadataExt;
         let dir = tempfile::tempdir().unwrap();
         let mut budget = CaptureWorkBudget::default();
-        let view = ProcessView::open_with_budget(ProcessViewId(7), std::process::id(), &mut budget)
+        let view = ProcessView::open_with_budget(ProcessViewId::for_test(7), std::process::id(), &mut budget)
             .unwrap();
         let modules = pin_wait_modules(&view, dir.path(), 1, &mut budget);
         let mut table = HandleTable::new(1);
@@ -73,7 +73,7 @@
         use std::os::unix::fs::MetadataExt;
         let dir = tempfile::tempdir().unwrap();
         let mut budget = CaptureWorkBudget::default();
-        let view = ProcessView::open_with_budget(ProcessViewId(7), std::process::id(), &mut budget)
+        let view = ProcessView::open_with_budget(ProcessViewId::for_test(7), std::process::id(), &mut budget)
             .unwrap();
         let modules = pin_wait_modules(&view, dir.path(), 1, &mut budget);
         let mut table = HandleTable::new(1);
@@ -135,7 +135,7 @@
         use std::os::unix::fs::MetadataExt;
         let dir = tempfile::tempdir().unwrap();
         let mut budget = CaptureWorkBudget::default();
-        let view = ProcessView::open_with_budget(ProcessViewId(7), std::process::id(), &mut budget)
+        let view = ProcessView::open_with_budget(ProcessViewId::for_test(7), std::process::id(), &mut budget)
             .unwrap();
         let modules = pin_wait_modules(&view, dir.path(), 1, &mut budget);
         let mut table = HandleTable::new(1);
@@ -410,7 +410,7 @@
     fn handle_table_reservation_holds_rows_for_trusted() {
         let dir = tempfile::tempdir().unwrap();
         let mut budget = CaptureWorkBudget::default();
-        let view = ProcessView::open_with_budget(ProcessViewId(7), std::process::id(), &mut budget)
+        let view = ProcessView::open_with_budget(ProcessViewId::for_test(7), std::process::id(), &mut budget)
             .unwrap();
         let bytes = std::fs::read("/bin/true").unwrap();
         let mut trusted_paths = Vec::new();
@@ -513,7 +513,7 @@
         );
         assert_eq!(reserved, 513);
         let mut budget = CaptureWorkBudget::default();
-        let view = ProcessView::open_with_budget(ProcessViewId(7), std::process::id(), &mut budget)
+        let view = ProcessView::open_with_budget(ProcessViewId::for_test(7), std::process::id(), &mut budget)
             .unwrap();
         let mut table = HandleTable::new(600);
         table.reserve_rows(reserved.min(table.cap()));
@@ -583,7 +583,7 @@
         }
         let manifest = manifest_for_files(&paths);
         let mut budget = CaptureWorkBudget::default();
-        let view = ProcessView::open_with_budget(ProcessViewId(7), std::process::id(), &mut budget)
+        let view = ProcessView::open_with_budget(ProcessViewId::for_test(7), std::process::id(), &mut budget)
             .unwrap();
         let mut table = HandleTable::new(4);
         let pinning = pin_manifest_objects_deferred_in_views_with_budget_and_filing(
@@ -667,7 +667,7 @@
         };
         let module_a = module(key);
         let mut module_b = module(key);
-        module_b.view = ProcessViewId(211);
+        module_b.view = ProcessViewId::for_test(211);
         // The exact-raw shape: same mount namespace, key and path —
         // only the view differs — so the aggregate lookup cannot tell
         // the views apart without per-view proof.

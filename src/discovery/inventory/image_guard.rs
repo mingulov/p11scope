@@ -428,7 +428,7 @@ mod tests {
     }
 
     fn self_view() -> ProcessView {
-        ProcessView::open_warm_only(ProcessViewId(0), std::process::id()).unwrap()
+        ProcessView::open_warm_only(ProcessViewId::for_test(0), std::process::id()).unwrap()
     }
 
     #[test]

@@ -310,7 +310,7 @@ fn deferred_rearm_mark_is_stamped_on_deferral_and_consumed_on_rearm() {
 fn deferred_rearm_mark_resets_on_consumed_requeue() {
     let mut engine = Engine::empty();
     let pid = 424242u32;
-    let view = ProcessViewId(7);
+    let view = ProcessViewId::for_test(7);
     assert!(engine.request_refresh(pid, None));
     engine.refresh_queue.get_mut(&pid).unwrap().deferred_rearm = Some(view);
     assert!(engine.request_refresh_consumed(pid, None));
@@ -330,7 +330,7 @@ fn deferred_rearm_mark_resets_on_consumed_requeue() {
 fn deferred_rearm_mark_cleared_on_view_release() {
     let mut engine = Engine::empty();
     let pid = 424243u32;
-    let view = ProcessViewId(8);
+    let view = ProcessViewId::for_test(8);
     assert!(engine.request_refresh(pid, None));
     engine.refresh_queue.get_mut(&pid).unwrap().deferred_rearm = Some(view);
     engine.release_view_id(view);
@@ -678,7 +678,7 @@ fn queued_retirement_postpones_only_ending_cleanup_exactly() {
         !engine.postpones_only_ending_cleanup(true, false),
         "a waiting refreshed view is postponed work"
     );
-    engine.retire.pending_retirements.insert(ProcessViewId(99));
+    engine.retire.pending_retirements.insert(ProcessViewId::for_test(99));
     assert!(
         engine.postpones_only_ending_cleanup(true, true),
         "a released view was queued only by a leaving retirement"
@@ -714,7 +714,7 @@ fn quantum_deferral_records_stand_only_while_a_rescan_is_owed() {
         engine.publish.plan.skipped.push(record.clone());
     };
     let mut owed = Engine::empty();
-    seed(&mut owed, &[ProcessViewId(41)]);
+    seed(&mut owed, &[ProcessViewId::for_test(41)]);
     owed.withdraw_completed_quantum_deferrals();
     assert!(owed.publish.counters.object_skips.contains(&record));
     assert!(owed.publish.plan.skipped.contains(&record));

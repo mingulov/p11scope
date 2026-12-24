@@ -448,7 +448,7 @@ fn async_global_owned_leader_with_descendant_pure_retire_opens_a_counted_coverag
     let (child, mut engine, modules) = engine_with_one_accepted_provider();
     engine.owned_run.owned_run_pid = Some(child.pid());
     let peers = e06_spawn_sleeps(1);
-    let descendant_view = ProcessView::open(ProcessViewId(4), peers[0].pid()).unwrap();
+    let descendant_view = ProcessView::open(ProcessViewId::for_test(4), peers[0].pid()).unwrap();
     engine.view_table.views.push(descendant_view);
     engine.view_table.ids.set_next(5);
     let peer = peer_candidate(&mut engine, &modules);
@@ -533,7 +533,7 @@ fn async_global_owned_leader_with_descendant_pure_retire_opens_a_counted_coverag
 #[test]
 fn async_global_owned_with_true_descendant_pure_retire_opens_a_counted_coverage_window() {
     let owned = std::process::id();
-    let owned_view = ProcessView::open(ProcessViewId(3), owned).unwrap();
+    let owned_view = ProcessView::open(ProcessViewId::for_test(3), owned).unwrap();
     let modules = snapshot_two_provider_modules(&owned_view);
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::Pid(owned);
@@ -577,7 +577,7 @@ fn async_global_owned_with_true_descendant_pure_retire_opens_a_counted_coverage_
         ppid, owned,
         "premise: the added view is a true descendant of the owned leader"
     );
-    let descendant_view = ProcessView::open(ProcessViewId(4), descendant_pid).unwrap();
+    let descendant_view = ProcessView::open(ProcessViewId::for_test(4), descendant_pid).unwrap();
     engine.view_table.views.push(descendant_view);
     engine.view_table.ids.set_next(5);
     let mut pins = engine.publish.pinned.clone();

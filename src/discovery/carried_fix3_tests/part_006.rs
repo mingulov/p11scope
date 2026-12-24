@@ -33,10 +33,10 @@ fn carried_fix5_unhashed_generations_never_skip_staging() {
     engine.owned_run.owned_run_pid = Some(me);
     let make_proof = |object: PinnedObjectId| {
         let mut module = super::owned_proof_module_without_tables(locus);
-        module.view = ProcessViewId(0);
+        module.view = ProcessViewId::for_test(0);
         module.path = "/locus/libgen.so".into();
         OwnedLearnProof {
-            view: ProcessViewId(0),
+            view: ProcessViewId::for_test(0),
             path: "/locus/libgen.so".into(),
             object,
             loader_exe: None,
@@ -165,7 +165,7 @@ fn carried_fix5_clone_failure_refuses_deferred_file() {
     };
     engine.owned_run.owned_run_pid = Some(424242);
     engine.view_table.ids.set_next(100);
-    let view = ProcessView::open(ProcessViewId(65), me).expect("own view opens");
+    let view = ProcessView::open(ProcessViewId::for_test(65), me).expect("own view opens");
     fix5_queue_deferred_proof_with_tables(&mut engine, &view, 9997, 8406);
     engine.learn.fail_learned_stage_clone_for_test = true;
     let loss_before = engine.learned_event_loss_for_test();
@@ -214,13 +214,13 @@ fn carried_fix5_fresh_failure_retries_silently() {
     engine.owned_run.owned_run_pid = Some(424242);
     let key = overlay_key(9999);
     let mut module = super::owned_proof_module_without_tables(key);
-    module.view = ProcessViewId(67);
+    module.view = ProcessViewId::for_test(67);
     let mut pins = overlay_view_pin(&module, 8408, OVERLAY_SHA, 1, false);
     let object = pins
         .id_for_scanned(&module, module.key, &module.path)
         .expect("the fixture pin resolves");
     let proof = OwnedLearnProof {
-        view: ProcessViewId(67),
+        view: ProcessViewId::for_test(67),
         path: OVERLAY_PATH.into(),
         object,
         loader_exe: None,
@@ -272,7 +272,7 @@ fn carried_fix5_stat_failure_refuses_deferred_file() {
     };
     engine.owned_run.owned_run_pid = Some(424242);
     engine.view_table.ids.set_next(100);
-    let view = ProcessView::open(ProcessViewId(66), me).expect("own view opens");
+    let view = ProcessView::open(ProcessViewId::for_test(66), me).expect("own view opens");
     fix5_queue_deferred_proof_with_tables(&mut engine, &view, 9998, 8407);
     engine.learn.fail_learned_stage_stat_for_test = true;
     let loss_before = engine.learned_event_loss_for_test();

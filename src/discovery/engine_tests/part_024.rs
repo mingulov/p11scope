@@ -149,7 +149,7 @@ impl DiscoveryLifecycleFixture {
         let mut args = system_args(vec![self.provider.clone()], None);
         args.scope = crate::cli::ScopeArg::Pid(pid);
         args.manifests = vec![self.manifest.clone()];
-        let view = ProcessView::open(ProcessViewId(0), pid).expect("retain the owned generation");
+        let view = ProcessView::open(ProcessViewId::for_test(0), pid).expect("retain the owned generation");
         let engine = Engine::discover(&args, &Scope::Pid(pid), Some(view))
             .expect("manifest-backed discovery before dlopen");
         assert_eq!(engine.publish.discovery.uncorroborated, 1);
@@ -175,7 +175,7 @@ impl DiscoveryLifecycleFixture {
         let pid = self.child.pid();
         let mut args = system_args(vec![self.provider.clone()], None);
         args.scope = crate::cli::ScopeArg::Pid(pid);
-        let view = ProcessView::open(ProcessViewId(0), pid).expect("retain the owned generation");
+        let view = ProcessView::open(ProcessViewId::for_test(0), pid).expect("retain the owned generation");
         let engine = Engine::discover(&args, &Scope::Pid(pid), Some(view))
             .expect("scan-only discovery before dlopen");
         assert!(
@@ -192,7 +192,7 @@ impl DiscoveryLifecycleFixture {
         let mut args = system_args(Vec::new(), None);
         args.scope = crate::cli::ScopeArg::Pid(pid);
         args.prearm_modules = vec![self.provider.clone()];
-        let view = ProcessView::open(ProcessViewId(0), pid).expect("retain the owned generation");
+        let view = ProcessView::open(ProcessViewId::for_test(0), pid).expect("retain the owned generation");
         let engine = Engine::discover(&args, &Scope::Pid(pid), Some(view))
             .expect("pre-arm discovery before dlopen");
         assert!(

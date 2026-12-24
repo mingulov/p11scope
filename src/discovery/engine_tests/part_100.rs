@@ -627,8 +627,8 @@ fn midfinal_res3_tableless_provider_peer_does_not_authorize_retry() {
     const E_OFF: u64 = 0x10;
     const F_OFF: u64 = 0x20;
     let object = PinnedObjectId(100);
-    let view_a = ProcessViewId(0);
-    let view_b = ProcessViewId(1);
+    let view_a = ProcessViewId::for_test(0);
+    let view_b = ProcessViewId::for_test(1);
     let module_a = midfinal_res3_provider_module(view_a, &[E_OFF, F_OFF]);
     let module_b = midfinal_res3_provider_module(view_b, &[F_OFF]);
     let mut baseline = plan::build_from_reconciled_modules(&[module_a.clone(), module_b.clone()]);
@@ -754,8 +754,8 @@ fn midfinal_res3_exact_target_contribution_from_healthy_peer_attaches() {
     const E_OFF: u64 = 0x10;
     const F_OFF: u64 = 0x20;
     let object = PinnedObjectId(100);
-    let view_a = ProcessViewId(0);
-    let view_b = ProcessViewId(1);
+    let view_a = ProcessViewId::for_test(0);
+    let view_b = ProcessViewId::for_test(1);
     let module_a = midfinal_res3_provider_module(view_a, &[E_OFF, F_OFF]);
     let module_b = midfinal_res3_provider_module(view_b, &[E_OFF, F_OFF]);
     let mut baseline = plan::build_from_reconciled_modules(&[module_a.clone(), module_b.clone()]);

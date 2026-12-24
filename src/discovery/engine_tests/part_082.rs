@@ -164,7 +164,7 @@
             ParkedSleep::spawn_unparked(std::process::Command::new("/bin/sleep").arg("600"));
         engine
             .view_table.views
-            .push(ProcessView::open(ProcessViewId(id), guard.pid()).unwrap());
+            .push(ProcessView::open(ProcessViewId::for_test(id), guard.pid()).unwrap());
         Children(vec![guard])
     }
     #[test]
@@ -172,7 +172,7 @@
         let (mut engine, mut io) = fixture();
         let children = add_child_view(&mut engine, 1);
         let good_pid = children.0[0].pid();
-        io.slow_sample.set(Some(ProcessViewId(0)));
+        io.slow_sample.set(Some(ProcessViewId::for_test(0)));
         for _ in 0..16 {
             service(&mut engine, &mut io);
             assert_eq!(
@@ -180,10 +180,10 @@
                 engine.trace.trace_seeds.len() * 14,
                 "every partial sample frees its entire charged scratch"
             );
-            assert!(!engine.trace.trace_by_view.contains_key(&ProcessViewId(0)));
+            assert!(!engine.trace.trace_by_view.contains_key(&ProcessViewId::for_test(0)));
         }
         assert!(
-            engine.trace.trace_by_view.contains_key(&ProcessViewId(1)),
+            engine.trace.trace_by_view.contains_key(&ProcessViewId::for_test(1)),
             "persistent mid-read deferral cannot pin the first sampling slot"
         );
         calls_pid(&io, good_pid, io.proof.test_time() + 1, 11, 0);
@@ -202,13 +202,13 @@
             "arming, later health and settlement remain fair"
         );
         assert_eq!(accepted[0].key().pid, good_pid);
-        assert!(!engine.trace.trace_by_view.contains_key(&ProcessViewId(0)));
+        assert!(!engine.trace.trace_by_view.contains_key(&ProcessViewId::for_test(0)));
         io.slow_sample.set(None);
         for _ in 0..16 {
             service(&mut engine, &mut io);
         }
         assert!(
-            engine.trace.trace_by_view.contains_key(&ProcessViewId(0)),
+            engine.trace.trace_by_view.contains_key(&ProcessViewId::for_test(0)),
             "a deferred view gets a later complete retry"
         );
         assert!(io.proof.usage().0 <= 16384 && io.proof.usage().1 <= 8 * 1024 * 1024);
@@ -240,7 +240,7 @@
             "an original-pin cookie read that always overruns cannot starve a healthy candidate"
         );
         assert_eq!(accepted[0].key().pid, good_pid);
-        assert!(engine.trace.trace_by_view.contains_key(&ProcessViewId(0)));
+        assert!(engine.trace.trace_by_view.contains_key(&ProcessViewId::for_test(0)));
         io.slow_cookie_pid.set(None);
         for _ in 0..16 {
             empty(&io);
@@ -278,7 +278,7 @@
             assert!(service(&mut engine, &mut io).is_empty());
         }
         assert_eq!(io.samples.get(), 1);
-        let id = *engine.trace.trace_by_view.get(&ProcessViewId(0)).unwrap();
+        let id = *engine.trace.trace_by_view.get(&ProcessViewId::for_test(0)).unwrap();
         assert!(
             io.proof
                 .test_cgroup_snapshot(id)
@@ -305,13 +305,13 @@
     }
     pub(crate) fn retire_original_view(engine: &mut Engine) {
         engine.view_table.views.clear();
-        engine.release_view_id(ProcessViewId(0));
+        engine.release_view_id(ProcessViewId::for_test(0));
     }
     pub(crate) fn reopen_original_view(engine: &mut Engine) {
         assert!(engine.view_table.views.is_empty());
         engine
             .view_table.views
-            .push(ProcessView::open(ProcessViewId(0), std::process::id()).unwrap());
+            .push(ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap());
     }
     fn no_cgroup_io(io: &Io) {
         assert_eq!(
@@ -386,7 +386,7 @@
         service(&mut engine, &mut io);
         calls(&io, 101, 11, 0);
         io.cookie.set(Some(11));
-        io.slow_sample.set(Some(ProcessViewId(0)));
+        io.slow_sample.set(Some(ProcessViewId::for_test(0)));
         for _ in 0..4 {
             service(&mut engine, &mut io);
         }
@@ -397,7 +397,7 @@
             "parked failure retains only its cooldown entry"
         );
         let deadline = io.proof.test_pending_times(std::process::id()).unwrap().2;
-        let id = *engine.trace.trace_by_view.get(&ProcessViewId(0)).unwrap();
+        let id = *engine.trace.trace_by_view.get(&ProcessViewId::for_test(0)).unwrap();
         let state = io.proof.test_cgroup_snapshot(id).unwrap();
         assert_eq!(state.starts, 2);
         assert!(state.parked && state.completed.is_none());
@@ -418,9 +418,9 @@
         service(&mut engine, &mut io);
         calls(&io, 101, 11, 0);
         io.cookie.set(Some(11));
-        io.slow_sample.set(Some(ProcessViewId(0)));
+        io.slow_sample.set(Some(ProcessViewId::for_test(0)));
         service(&mut engine, &mut io);
-        let id = *engine.trace.trace_by_view.get(&ProcessViewId(0)).unwrap();
+        let id = *engine.trace.trace_by_view.get(&ProcessViewId::for_test(0)).unwrap();
         let first = io.proof.test_cgroup_snapshot(id).unwrap().first_start;
         let deadline = io.proof.test_pending_times(std::process::id()).unwrap().2;
         assert_eq!(io.proof.usage(), (1, 0));
@@ -449,7 +449,7 @@
             service(&mut engine, &mut io);
             calls(&io, 101, 11, 0);
             io.cookie.set(Some(11));
-            io.slow_sample.set(Some(ProcessViewId(0)));
+            io.slow_sample.set(Some(ProcessViewId::for_test(0)));
             service(&mut engine, &mut io);
             assert_eq!(io.samples.get(), 1);
             let restore = io.proof.test_time() + 1;
@@ -552,13 +552,13 @@
             "old receipt drop preserves successor alias/path"
         );
         engine.view_table.views.clear();
-        engine.release_view_id(ProcessViewId(0));
+        engine.release_view_id(ProcessViewId::for_test(0));
         assert_eq!(io.proof.usage(), (0, 0));
     }
     #[test]
     fn cgroup_trace_bracket_accepted_interest_authenticates_admission_and_session_rewire() {
         let (mut engine, mut io, receipt) = cgroup_verified_engine();
-        let id = *engine.trace.trace_by_view.get(&ProcessViewId(0)).unwrap();
+        let id = *engine.trace.trace_by_view.get(&ProcessViewId::for_test(0)).unwrap();
         let TraceCandidateBody::Accepted(interest) = &engine.trace.trace_seeds[&id].body else {
             panic!("real accepted interest");
         };
@@ -571,7 +571,7 @@
             foreign.cgroup_interest_status(interest, &engine.view_table.views[0]),
             Err(TraceProofUnknown::TargetGone)
         );
-        let reused = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let reused = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
         assert_eq!(
             io.proof.cgroup_interest_status(interest, &reused),
             Err(TraceProofUnknown::TargetGone)
@@ -669,7 +669,7 @@
                 ParkedSleep::spawn_unparked(std::process::Command::new("/bin/sleep").arg("600"));
             engine
                 .view_table.views
-                .push(ProcessView::open(ProcessViewId(id), guard.pid()).unwrap());
+                .push(ProcessView::open(ProcessViewId::for_test(id), guard.pid()).unwrap());
             children.0.push(guard);
         }
         for _ in 0..3 {
@@ -681,7 +681,7 @@
             io.cookie_by_pid.borrow_mut().insert(view.pid(), cookie);
             calls_pid(&io, view.pid(), io.proof.test_time() + 1, cookie, 0);
         }
-        io.slow_sample.set(Some(ProcessViewId(0)));
+        io.slow_sample.set(Some(ProcessViewId::for_test(0)));
         for _ in 0..12 {
             engine
                 .with_trace_frame(&mut io, |engine, io, work| {
@@ -744,7 +744,7 @@
         calls(&io, io.proof.test_time() + 1, 11, 0);
         service(&mut engine, &mut io);
         engine.view_table.views.clear();
-        engine.release_view_id(ProcessViewId(0));
+        engine.release_view_id(ProcessViewId::for_test(0));
         assert_eq!(io.proof.usage(), (0, 0));
         let reads = (
             io.samples.get(),
@@ -765,7 +765,7 @@
         let (mut engine, mut io, receipt) = cgroup_verified_engine();
         let key = receipt.key();
         engine.view_table.views.clear();
-        engine.release_view_id(ProcessViewId(0));
+        engine.release_view_id(ProcessViewId::for_test(0));
         assert_eq!(io.proof.usage(), (1, 14));
         let reads = (
             io.samples.get(),
@@ -833,14 +833,14 @@
     #[test]
     fn cgroup_trace_bracket_redundant_key_preserves_original_receipt_and_interest() {
         let (mut engine, mut io, receipt) = cgroup_verified_engine();
-        let original = *engine.trace.trace_by_view.get(&ProcessViewId(0)).unwrap();
+        let original = *engine.trace.trace_by_view.get(&ProcessViewId::for_test(0)).unwrap();
         calls(&io, io.proof.test_time() + 1, 11, 1);
         io.proof.test_tick();
         for _ in 0..3 {
             service(&mut engine, &mut io);
         }
         assert_ne!(
-            *engine.trace.trace_by_view.get(&ProcessViewId(0)).unwrap(),
+            *engine.trace.trace_by_view.get(&ProcessViewId::for_test(0)).unwrap(),
             original
         );
         calls(&io, io.proof.test_time() + 1, 11, 0);
@@ -848,7 +848,7 @@
             service(&mut engine, &mut io);
         }
         assert_eq!(
-            *engine.trace.trace_by_view.get(&ProcessViewId(0)).unwrap(),
+            *engine.trace.trace_by_view.get(&ProcessViewId::for_test(0)).unwrap(),
             original
         );
         assert_eq!(io.samples.get(), 1);

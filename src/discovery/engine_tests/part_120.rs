@@ -854,7 +854,7 @@ fn drive_owe_incomplete_lines(
     };
     let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
     let (capture, _file) = LearnedPinStderrCapture::start(stderr_path);
-    let view = ProcessViewId(424_242);
+    let view = ProcessViewId::for_test(424_242);
     let owed = engine.owe_incomplete_owned_rescan(view, true, true, true, false);
     let clean = engine.owe_incomplete_owned_rescan(view, true, true, false, false);
     drop(capture);

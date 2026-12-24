@@ -63,7 +63,7 @@ fn spawned_view(id: u32, children: &mut Children) -> crate::process::ProcessView
         );
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
-    let view = crate::process::ProcessView::open(ProcessViewId(id), pid).unwrap();
+    let view = crate::process::ProcessView::open(ProcessViewId::for_test(id), pid).unwrap();
     children.0.push(child);
     view
 }
@@ -237,7 +237,8 @@ fn cgroup_budget_four_production_samplers_complete_without_park() {
 fn cgroup_budget_two_full_ticket_deferrals_still_park() {
     let proof = cgroup_proof();
     proof.test_health(Ok(0), 7, 8).unwrap();
-    let view = crate::process::ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view =
+        crate::process::ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let mut candidate = registered_candidate(&proof, &view);
     proof.test_set_time(300);
     witness_call(&proof, &view, 11, 201);
@@ -313,7 +314,8 @@ fn cgroup_budget_two_full_ticket_deferrals_still_park() {
 fn cgroup_budget_confirm_deferral_resumes_unparked() {
     let proof = cgroup_proof();
     proof.test_health(Ok(0), 7, 8).unwrap();
-    let view = crate::process::ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view =
+        crate::process::ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let mut candidate = registered_candidate(&proof, &view);
     proof.test_set_time(300);
     witness_call(&proof, &view, 11, 201);
@@ -362,7 +364,9 @@ fn cgroup_budget_oversize_path_parks_without_ticket_pressure() {
     for (len, fits) in [(4096, true), (4097, false)] {
         let proof = cgroup_proof();
         proof.test_health(Ok(0), 7, 8).unwrap();
-        let view = crate::process::ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let view =
+            crate::process::ProcessView::open(ProcessViewId::for_test(0), std::process::id())
+                .unwrap();
         let mut candidate = registered_candidate(&proof, &view);
         proof.test_set_time(300);
         witness_call(&proof, &view, 11, 201);
@@ -401,7 +405,8 @@ fn cgroup_budget_oversize_path_parks_without_ticket_pressure() {
 #[test]
 fn cgroup_budget_capacity_refusal_defers_without_park() {
     let proof = cgroup_proof();
-    let view = crate::process::ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view =
+        crate::process::ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let mut work = fresh_ticket(&proof);
     let mut candidate = proof.register_cgroup(&view, &mut work).unwrap();
     proof.test_set_time(300);

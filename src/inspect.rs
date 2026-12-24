@@ -709,7 +709,7 @@ fn run_with_writer(
         hooks,
         json,
         out,
-        ProcessView::open(ProcessViewId(0), pid),
+        ProcessView::open(ProcessViewId::ALONE, pid),
     )
 }
 

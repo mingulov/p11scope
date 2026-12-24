@@ -432,7 +432,10 @@ impl Engine {
             if crate::run::capture_diagnostics_env_on() {
                 let _ = crate::sink::try_stderr_line(&format!(
                     "p11scope: owe-incomplete view={} complete={} found={} gap={} owed=false",
-                    view.0, complete, found_modules, table_gap,
+                    view.get(),
+                    complete,
+                    found_modules,
+                    table_gap,
                 ));
             }
             return false;
@@ -486,7 +489,13 @@ impl Engine {
         if crate::run::capture_diagnostics_env_on() {
             let _ = crate::sink::try_stderr_line(&format!(
                 "p11scope: owe-incomplete view={} complete={} found={} gap={} retry={} gap_retry={} owed={}",
-                view.0, complete, found_modules, table_gap, retries.0, retries.1, owed,
+                view.get(),
+                complete,
+                found_modules,
+                table_gap,
+                retries.0,
+                retries.1,
+                owed,
             ));
         }
         owed

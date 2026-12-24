@@ -175,8 +175,15 @@ impl Engine {
     ) -> Vec<ProcessViewId> {
         let (polled, requested): (Vec<_>, Vec<_>) =
             views.iter().partition(|view| self.is_only_polled(**view));
-        let ids = |views: Vec<&ProcessViewId>| views.iter().map(|view| view.0).collect::<Vec<_>>();
+        let ids =
+            |views: Vec<&ProcessViewId>| views.iter().map(|view| view.get()).collect::<Vec<_>>();
         let order = self.scheduler.rescan_order(&ids(requested), &ids(polled));
-        order.into_iter().map(ProcessViewId).collect()
+        // The scheduler orders the bare numbers; hand back the views given.
+        let given: std::collections::BTreeMap<u32, ProcessViewId> =
+            views.iter().map(|view| (view.get(), *view)).collect();
+        order
+            .iter()
+            .filter_map(|number| given.get(number).copied())
+            .collect()
     }
 }

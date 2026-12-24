@@ -185,7 +185,7 @@ int main(int argc, char **argv) {
         }
     };
     wait_for(&mut fixture, "READY calls=0\n");
-    let view = ProcessView::open(ProcessViewId(0), fixture.child.id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), fixture.child.id()).unwrap();
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::Pid(fixture.child.id());
     engine.view_table.ids.set_next(1);
@@ -201,7 +201,7 @@ int main(int argc, char **argv) {
             &mut PendingViewRetirements::new(),
         )
         .unwrap();
-    let context = engine.loader_registry.ids_for_view(ProcessViewId(0))[0];
+    let context = engine.loader_registry.ids_for_view(ProcessViewId::for_test(0))[0];
     let spec = engine
         .loader_registry
         .context(context)
@@ -511,7 +511,7 @@ fn named_target_exit_during_inventory_preflight_ends_the_capture_not_fails_it() 
         engine.view_table.ids.set_next(1);
         engine
             .view_table.views
-            .push(ProcessView::open(ProcessViewId(0), pid).unwrap());
+            .push(ProcessView::open(ProcessViewId::for_test(0), pid).unwrap());
         engine.request_refresh(pid, None);
         engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
         let mut session = ScriptedSession::default();
@@ -550,7 +550,7 @@ fn rt_add_deferral_expected_exit_settles_pending_as_loss() {
     let mut pending_views = PendingViewRetirements::new();
 
     engine.queue_retirement(
-        ProcessViewId(0),
+        ProcessViewId::for_test(0),
         RetirementCause::ExpectedRemoval,
         &mut pending_views,
     );
@@ -572,7 +572,7 @@ fn rt_add_deferral_context_retirement_settles_pending_as_loss() {
     let mut pending_views = PendingViewRetirements::new();
 
     engine.queue_retirement(
-        ProcessViewId(0),
+        ProcessViewId::for_test(0),
         RetirementCause::ExecRefresh,
         &mut pending_views,
     );
@@ -619,18 +619,18 @@ fn unprovable_generation_keeps_pins_with_a_named_gap() {
     let mut engine = Engine::empty();
     // Pin while provable, then lose readability (hidepid-style): the
     // committed pins must survive the retirement attempt.
-    let view = ProcessView::open(ProcessViewId(7), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(7), std::process::id()).unwrap();
     engine.view_table.views.push(view);
     let module = crate::discovery::identity::test_fixture::small_owned_module(&engine.view_table.views[0]);
     let mut pins = pin_test_modules(&engine.view_table.views[0], std::slice::from_ref(&module));
-    assert!(pins.view_claims(ProcessViewId(7)).is_some());
+    assert!(pins.view_claims(ProcessViewId::for_test(7)).is_some());
     engine.view_table.views[0] =
-        crate::process::unprovable_process_view_for_test(ProcessViewId(7), std::process::id())
+        crate::process::unprovable_process_view_for_test(ProcessViewId::for_test(7), std::process::id())
             .unwrap();
-    assert_eq!(engine.retirement_proof_for(ProcessViewId(7)), None);
-    engine.retire_view_or_keep_with_gap(&mut pins, ProcessViewId(7), &BTreeSet::new());
+    assert_eq!(engine.retirement_proof_for(ProcessViewId::for_test(7)), None);
+    engine.retire_view_or_keep_with_gap(&mut pins, ProcessViewId::for_test(7), &BTreeSet::new());
     assert!(
-        pins.view_claims(ProcessViewId(7)).is_some(),
+        pins.view_claims(ProcessViewId::for_test(7)).is_some(),
         "unproven keeps its committed pins"
     );
     let row = engine
@@ -678,7 +678,7 @@ fn exit_ended_loader_scan_counts_exit_only_on_expected_removal() {
 
     let before = engine.capture_facts().discovery_losses()[3];
     engine.queue_retirement(
-        ProcessViewId(0),
+        ProcessViewId::for_test(0),
         RetirementCause::ExpectedRemoval,
         &mut pending_views,
     );
@@ -706,7 +706,7 @@ fn exit_ended_loader_scan_counts_exit_only_on_fallback_after_exit() {
 
     fixture.child.kill().unwrap();
     fixture.child.wait().unwrap();
-    assert!(engine.original_exited(ProcessViewId(0)));
+    assert!(engine.original_exited(ProcessViewId::for_test(0)));
 
     let before = engine.capture_facts().discovery_losses()[3];
     let due: BTreeSet<PendingLoaderScanKey> = engine.loader.pending_loader_scans.keys().copied().collect();
@@ -727,7 +727,7 @@ fn exit_ended_loader_scan_counts_exit_only_on_fallback_after_exit() {
         engine
             .view_table.views
             .iter()
-            .any(|view| view.id() == ProcessViewId(0)),
+            .any(|view| view.id() == ProcessViewId::for_test(0)),
         "site 1 keeps the view retained (no route-3 retirement)"
     );
     assert_eq!(engine.capture_facts().discovery_losses()[3], before + 1);

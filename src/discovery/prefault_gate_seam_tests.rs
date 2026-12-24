@@ -109,7 +109,7 @@ fn prefault_fixture_engine_len(
     let object = pins.pinned().next().expect("the fixture pin").id;
     let mut engine = Engine::empty();
     let view = ProcessView::open_with_budget(
-        ProcessViewId(987_001),
+        ProcessViewId::for_test(987_001),
         std::process::id(),
         &mut engine.budget,
     )

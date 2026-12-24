@@ -125,7 +125,7 @@ fn prearm_terminal_pause_hold_empties_windows() {
         attach_backend: BackendSelection::default(),
         count_internal_calls: false,
     };
-    let view = ProcessView::open(ProcessViewId(0), pid).expect("retain the self view");
+    let view = ProcessView::open(ProcessViewId::for_test(0), pid).expect("retain the self view");
     let mut engine =
         Engine::discover(&args, &Scope::Pid(pid), Some(view)).expect("pre-arm discover");
     assert!(engine.has_prearm_watches());
@@ -226,7 +226,7 @@ fn prearm_terminal_pause_hold_post_release_stamp_withholds_proof() {
         attach_backend: BackendSelection::default(),
         count_internal_calls: false,
     };
-    let view = ProcessView::open(ProcessViewId(0), pid).expect("retain the self view");
+    let view = ProcessView::open(ProcessViewId::for_test(0), pid).expect("retain the self view");
     let mut engine =
         Engine::discover(&args, &Scope::Pid(pid), Some(view)).expect("pre-arm discover");
     assert!(engine.has_prearm_watches());
@@ -320,7 +320,7 @@ fn prearm_terminal_pause_hold_missing_release_withholds_proof() {
         attach_backend: BackendSelection::default(),
         count_internal_calls: false,
     };
-    let view = ProcessView::open(ProcessViewId(0), pid).expect("retain the self view");
+    let view = ProcessView::open(ProcessViewId::for_test(0), pid).expect("retain the self view");
     let mut engine =
         Engine::discover(&args, &Scope::Pid(pid), Some(view)).expect("pre-arm discover");
     assert!(engine.has_prearm_watches());

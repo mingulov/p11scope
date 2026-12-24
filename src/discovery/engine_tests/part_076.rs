@@ -9,7 +9,7 @@ fn collected_finish_refusal_computes_no_waiter_proof() {
     let (mut engine, _proc) = r2_full_queue_engine(Scope::System);
     let child = spawn_execed_sleep();
     let pid = child.pid();
-    let view = ProcessViewId(6_041);
+    let view = ProcessViewId::for_test(6_041);
     engine
         .view_table.views
         .push(ProcessView::open(view, pid).expect("live view"));
@@ -87,7 +87,7 @@ fn refresh_queue_full_consumed_retained_view_defers_unfinished() {
     let me = std::process::id();
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(5_000), me).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(5_000), me).unwrap());
     let accepted = engine.request_refresh_consumed(me, Some(4_000_000));
     assert_eq!(
         r2_refusal(&engine, accepted),
@@ -115,7 +115,7 @@ fn refresh_queue_full_consumed_reused_pid_with_dead_view_files_live_loss() {
     wait_sleep_child_settled(pid);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(5_001), pid).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(5_001), pid).unwrap());
     assert!(
         engine.view_table.views[0].still_the_same(),
         "fixture precondition: the retained view is live"
@@ -243,7 +243,7 @@ fn refresh_queue_full_consumed_selection_record_with_exit_files_live_loss() {
         SelectionBindingFact {
             id: 7,
             context: LoaderContextId::from_case_id(1),
-            view: ProcessViewId(999),
+            view: ProcessViewId::for_test(999),
             object: PinnedObjectId(1),
             file_offset: 0,
             hook_id: HookRegistry::builtin().id("C_GetInterface").unwrap(),
@@ -438,7 +438,7 @@ fn relief_refuses_a_dead_view_waiter_and_files_loss() {
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     let pid = child.pid();
     wait_sleep_child_settled(pid);
-    let view = ProcessViewId(5_001);
+    let view = ProcessViewId::for_test(5_001);
     engine.view_table.views.push(ProcessView::open(view, pid).unwrap());
     assert!(
         engine.view_table.views[0].still_the_same(),
@@ -497,7 +497,7 @@ fn relief_refuses_a_reused_pid_waiter_and_files_loss() {
 fn relief_admits_a_live_view_waiter() {
     let (mut engine, _proc) = relief_full_queue_engine();
     let me = std::process::id();
-    let view = ProcessViewId(5_000);
+    let view = ProcessViewId::for_test(5_000);
     engine.view_table.views.push(ProcessView::open(view, me).unwrap());
     let victim = FAKE_PID_FLOOR;
     assert!(
@@ -730,7 +730,7 @@ fn relief_matched_exec_of_a_dead_view_files_loss() {
     wait_sleep_child_settled(pid);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(5_001), pid).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(5_001), pid).unwrap());
     child.close();
     assert!(
         !engine.view_table.views[0].still_the_same(),
@@ -768,12 +768,12 @@ fn mixed_generation_views() -> (ParkedSleep, ProcessView, ProcessView) {
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     let pid = child.pid();
     wait_sleep_child_settled(pid);
-    let dead = crate::process::reused_process_view_for_test(ProcessViewId(6_011), pid).unwrap();
+    let dead = crate::process::reused_process_view_for_test(ProcessViewId::for_test(6_011), pid).unwrap();
     assert!(
         !dead.still_the_same(),
         "fixture precondition: the original view is dead"
     );
-    let live = ProcessView::open(ProcessViewId(6_012), pid).unwrap();
+    let live = ProcessView::open(ProcessViewId::for_test(6_012), pid).unwrap();
     assert!(
         live.still_the_same(),
         "fixture precondition: the successor view is live"
@@ -792,7 +792,7 @@ fn mixed_dead_owner_is_not_rescued_by_live_sibling() {
     engine.view_table.views.push(dead);
     engine.view_table.views.push(live);
     let accepted =
-        engine.request_refresh_consumed_for_view(pid, Some(4_000_000), ProcessViewId(6_011));
+        engine.request_refresh_consumed_for_view(pid, Some(4_000_000), ProcessViewId::for_test(6_011));
     child.close();
     assert_eq!(
         r2_refusal(&engine, accepted),
@@ -818,7 +818,7 @@ fn mixed_dead_owner_skips_relief_despite_victims() {
     engine.view_table.views.push(live);
     let victim = FAKE_PID_FLOOR;
     let accepted =
-        engine.request_refresh_consumed_for_view(pid, Some(4_000_000), ProcessViewId(6_011));
+        engine.request_refresh_consumed_for_view(pid, Some(4_000_000), ProcessViewId::for_test(6_011));
     child.close();
     assert_eq!(
         r2_refusal(&engine, accepted),

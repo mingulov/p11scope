@@ -266,7 +266,7 @@ fn a_rebuild_equals_the_plan_built_from_every_scan_key_by_key() {
                 // memory, and now and then with one fact that differs.
                 for copy in 0..random.below(4) {
                     let mut other = module.clone();
-                    other.scanned.view = ProcessViewId(1000 + copy as u32);
+                    other.scanned.view = ProcessViewId::for_test(1000 + copy as u32);
                     for table in &mut other.scanned.tables {
                         table.address += 0x10_0000 * (copy + 1);
                     }
@@ -331,7 +331,7 @@ fn a_rebuild_visits_each_distinct_target_once_however_many_processes_map_it() {
         let modules: Vec<_> = (0..processes)
             .map(|process| {
                 let mut module = provider.clone();
-                module.scanned.view = ProcessViewId(process as u32 + 1);
+                module.scanned.view = ProcessViewId::for_test(process as u32 + 1);
                 module.scanned.tables[0].address += process as u64 * 0x10_0000;
                 module
             })

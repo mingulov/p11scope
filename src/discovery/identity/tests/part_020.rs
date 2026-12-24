@@ -156,7 +156,7 @@
         let reserve = pool.reserver();
         let selection = conservative_selection(
             &pool,
-            BTreeSet::from([ProcessViewId(2), ProcessViewId(3)]),
+            BTreeSet::from([ProcessViewId::for_test(2), ProcessViewId::for_test(3)]),
             BTreeSet::new(),
         );
         let id_for = |provider: &str| {
@@ -174,7 +174,7 @@
         let surviving: BTreeSet<PinnedObjectId> = source
             .ownership
             .iter()
-            .filter(|(view, _)| **view == ProcessViewId(1))
+            .filter(|(view, _)| **view == ProcessViewId::for_test(1))
             .flat_map(|(_, claims)| {
                 claims
                     .tables
@@ -189,7 +189,7 @@
         let retired_claims: BTreeSet<PinnedObjectId> = source
             .ownership
             .iter()
-            .filter(|(view, _)| **view != ProcessViewId(1))
+            .filter(|(view, _)| **view != ProcessViewId::for_test(1))
             .flat_map(|(_, claims)| {
                 claims
                     .tables
@@ -313,14 +313,14 @@
         let pool = SemanticResourcePool::default();
         let reserve = pool.reserver();
         let selection =
-            conservative_selection(&pool, BTreeSet::from([ProcessViewId(3)]), BTreeSet::new());
+            conservative_selection(&pool, BTreeSet::from([ProcessViewId::for_test(3)]), BTreeSet::new());
         let mut pins = PinnedConservativeCursor::new();
         finish_conservative_copy(&source, &mut pins, &selection, &reserve);
         assert!(!pins.pinned().unwrap().by_id.contains_key(&id_r));
         // Surviving rows only (retired view excluded, like the Engine filter).
         let rows: Vec<ScannedModule> = modules
             .iter()
-            .filter(|module| module.view != ProcessViewId(3))
+            .filter(|module| module.view != ProcessViewId::for_test(3))
             .cloned()
             .collect();
         assert_eq!(rows.len(), 3);
@@ -586,7 +586,7 @@
         // Round 1: retire view 1, reject view 2's key.
         let rows1: Vec<ScannedModule> = modules
             .iter()
-            .filter(|module| module.view != ProcessViewId(1) && module.key != modules[1].key)
+            .filter(|module| module.view != ProcessViewId::for_test(1) && module.key != modules[1].key)
             .cloned()
             .collect();
         assert_eq!(rows1.len(), 2);
@@ -595,13 +595,13 @@
             &mut canonical,
             &mut canonical_modules,
             &rows1,
-            BTreeSet::from([ProcessViewId(1)]),
+            BTreeSet::from([ProcessViewId::for_test(1)]),
             BTreeSet::from([modules[1].key]),
             1,
         );
         // Round 1 kept nothing but the live canonical's own leases.
         assert_eq!(pool.snapshot().charged_bytes, installed1 - sel1 - ho1);
-        assert!(!canonical.ownership.contains_key(&ProcessViewId(1)));
+        assert!(!canonical.ownership.contains_key(&ProcessViewId::for_test(1)));
         // Exact fit for one graph above the live canonical.
         let live1 = pool.snapshot().charged_bytes - baseline;
         let peak1 = pool.snapshot().peak_charged_bytes;
@@ -610,8 +610,8 @@
         let rows2: Vec<ScannedModule> = modules
             .iter()
             .filter(|module| {
-                module.view != ProcessViewId(1)
-                    && module.view != ProcessViewId(2)
+                module.view != ProcessViewId::for_test(1)
+                    && module.view != ProcessViewId::for_test(2)
                     && module.key != modules[1].key
             })
             .cloned()
@@ -622,7 +622,7 @@
             &mut canonical,
             &mut canonical_modules,
             &rows2,
-            BTreeSet::from([ProcessViewId(2)]),
+            BTreeSet::from([ProcessViewId::for_test(2)]),
             BTreeSet::new(),
             2,
         );
@@ -633,8 +633,8 @@
             pool.snapshot().charged_bytes,
             installed2 - sel2 - ho2 - live1
         );
-        assert!(!canonical.ownership.contains_key(&ProcessViewId(2)));
-        assert!(canonical.ownership.contains_key(&ProcessViewId(3)));
+        assert!(!canonical.ownership.contains_key(&ProcessViewId::for_test(2)));
+        assert!(canonical.ownership.contains_key(&ProcessViewId::for_test(3)));
         // Tidy: live canonical released while still paid, then the bill.
         drop(canonical);
         drop(canonical_modules);

@@ -401,7 +401,7 @@ impl Capture {
                     provider.driver.as_path()
                 });
             let (view, path) = open_spawned_view(
-                ProcessViewId(index as u32),
+                ProcessViewId::for_test(index as u32),
                 children.0.last_mut().unwrap(),
                 image,
                 |_| {},
@@ -638,13 +638,17 @@ fn late_provider_fixture_waits_for_driver_exec_before_original_view() {
     let pid = held.pid();
     let before = std::fs::read_link(format!("/proc/{pid}/exe")).unwrap();
     assert_ne!(before, provider.driver, "launcher exec'd before release");
-    let (view, expected) =
-        open_spawned_view(ProcessViewId(0), &mut held.0, &provider.driver, |child| {
+    let (view, expected) = open_spawned_view(
+        ProcessViewId::for_test(0),
+        &mut held.0,
+        &provider.driver,
+        |child| {
             child.stdin.as_mut().unwrap().write_all(b"!\n").unwrap();
             // SAFETY: OwnedMapper acknowledged and stopped this unreaped child.
             assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGCONT) }, 0);
             ProviderFixture::ready(child);
-        });
+        },
+    );
     let observed = std::fs::read_link(format!("/proc/{pid}/exe")).unwrap();
     assert_eq!(observed, provider.driver);
     assert!(view.still_the_same());
@@ -901,7 +905,8 @@ fn fresh_system_trace_provider_association_alone_cannot_grant_a_name() {
                 let pid = child.id();
                 capture._children.0.push(child);
                 ProviderFixture::ready(capture._children.0.last_mut().unwrap());
-                let foreign = ProcessView::open(ProcessViewId(id.0 + 1), pid).unwrap();
+                let foreign =
+                    ProcessView::open(ProcessViewId::for_test(id.get() + 1), pid).unwrap();
                 let (scan, _) = Engine::scan_retained_view(
                     &foreign,
                     &capture.engine.inputs.module_hints,

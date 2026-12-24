@@ -50,7 +50,7 @@
     /// first), never as the missing mount the retry was chasing.
     #[test]
     fn identity_in_cached_table_stop_during_reread_preempts() {
-        let view = ProcessView::open(ProcessViewId(25), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(25), std::process::id()).unwrap();
         let file = open_regular(Path::new("/bin/sh")).unwrap();
         let observer = mapping_file_key(&file).unwrap();
         assert_ne!(
@@ -79,7 +79,7 @@
     /// step trips first), never masked or defaulted.
     #[test]
     fn retained_object_key_cached_propagates_a_mount_table_stop() {
-        let view = ProcessView::open(ProcessViewId(26), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(26), std::process::id()).unwrap();
         let file = open_regular(Path::new("/bin/sh")).unwrap();
         let mut mounts = MountTableCache::default();
         let mut budget = CaptureWorkBudget::with_work_ceiling(1);

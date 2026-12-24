@@ -31,7 +31,7 @@ fn busy_retained_refreshes_share_one_scan_ticks_with_newcomers() {
         .find(|view| view.pid() == retained_pid)
         .expect("the retained view is present before the passes")
         .id()
-        .0;
+        .get();
     let probe = if retained_view == u32::MAX {
         vec![retained_view - 1, retained_view]
     } else {
@@ -241,10 +241,10 @@ fn backlog_quantum_runs_one_pressure_transaction_then_yields() {
     for (index, peer) in peers.iter().enumerate() {
         engine
             .view_table.views
-            .push(ProcessView::open(ProcessViewId(1 + index as u32), *peer).unwrap());
+            .push(ProcessView::open(ProcessViewId::for_test(1 + index as u32), *peer).unwrap());
     }
     engine.view_table.ids.set_next(3);
-    let unprotected_view = ProcessViewId(2);
+    let unprotected_view = ProcessViewId::for_test(2);
     assert!(engine.request_refresh_consumed(pid, Some(1_000)));
     assert!(engine.request_refresh_consumed(decoy, Some(1_100)));
     assert!(engine.request_refresh_consumed(unprotected, Some(1_200)));

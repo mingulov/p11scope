@@ -16,7 +16,7 @@ fn attached_context_is_processed_and_removed_before_same_view_rearm() {
     let mut registry = LoaderRegistry::default();
     let prepared = registry
         .preflight(LoaderContextSpec {
-            view: ProcessViewId(3),
+            view: ProcessViewId::for_test(3),
             loader: PinnedObjectId(9),
             mapping: Some(mapping.clone()),
             hook: SymbolFact {
@@ -69,7 +69,7 @@ fn attached_context_is_processed_and_removed_before_same_view_rearm() {
             &mut registry,
             ordinary.terminal_owner,
             &ordinary.record,
-            ProcessViewId(3),
+            ProcessViewId::for_test(3),
             PinnedObjectId(9),
             &mapping,
         )
@@ -84,7 +84,7 @@ fn attached_context_is_processed_and_removed_before_same_view_rearm() {
             &mut registry,
             wrong_owner,
             &queued,
-            ProcessViewId(3),
+            ProcessViewId::for_test(3),
             PinnedObjectId(9),
             &mapping,
         )
@@ -101,7 +101,7 @@ fn attached_context_is_processed_and_removed_before_same_view_rearm() {
         &mut registry,
         terminal.terminal_owner,
         &terminal.record,
-        ProcessViewId(3),
+        ProcessViewId::for_test(3),
         PinnedObjectId(9),
         &mapping,
     )
@@ -119,14 +119,14 @@ fn attached_context_is_processed_and_removed_before_same_view_rearm() {
     assert!(
         engine
             .loader_registry
-            .ids_for_view(ProcessViewId(3))
+            .ids_for_view(ProcessViewId::for_test(3))
             .is_empty(),
         "the tombstone cannot block same-view replacement arming"
     );
     let prepared = engine
         .loader_registry
         .preflight(LoaderContextSpec {
-            view: ProcessViewId(3),
+            view: ProcessViewId::for_test(3),
             loader: PinnedObjectId(9),
             mapping: Some(mapping),
             hook: SymbolFact {
@@ -177,8 +177,8 @@ fn serial_terminal_drain_never_claims_another_attached_context() {
         registry.mark_attached(context).unwrap();
         context
     };
-    let first = prepare(ProcessViewId(3), PinnedObjectId(9));
-    let second = prepare(ProcessViewId(4), PinnedObjectId(10));
+    let first = prepare(ProcessViewId::for_test(3), PinnedObjectId(9));
+    let second = prepare(ProcessViewId::for_test(4), PinnedObjectId(10));
 
     registry.tombstone(first).unwrap();
     let mut second_hit: DiscoveryRecord = unsafe { std::mem::zeroed() };
@@ -196,7 +196,7 @@ fn serial_terminal_drain_never_claims_another_attached_context() {
         &mut registry,
         queued.terminal_owner,
         &queued.record,
-        ProcessViewId(4),
+        ProcessViewId::for_test(4),
         PinnedObjectId(10),
         &mapping,
     )
@@ -211,14 +211,14 @@ fn serial_terminal_drain_never_claims_another_attached_context() {
         &mut registry,
         queued.terminal_owner,
         &queued.record,
-        ProcessViewId(4),
+        ProcessViewId::for_test(4),
         PinnedObjectId(10),
         &mapping,
     )
     .expect("B receives terminal authority only from B's own drain");
     registry.remove(second).unwrap();
-    assert!(registry.ids_for_view(ProcessViewId(3)).is_empty());
-    assert!(registry.ids_for_view(ProcessViewId(4)).is_empty());
+    assert!(registry.ids_for_view(ProcessViewId::for_test(3)).is_empty());
+    assert!(registry.ids_for_view(ProcessViewId::for_test(4)).is_empty());
 }
 
 #[test]
@@ -299,7 +299,7 @@ fn merge_scanned_modules_retains_names_and_exact_decoder_provenance() {
         double_loaded: false,
         same_file_loads: 1,
         pre_copy_up: None,
-        view: ProcessViewId(0),
+        view: ProcessViewId::for_test(0),
         mount_namespace: crate::process::MountNamespaceId {
             device: 1,
             inode: 2,
@@ -385,7 +385,7 @@ fn live_union_preserves_finished_scan_without_new_static_table() {
         double_loaded: false,
         same_file_loads: 1,
         pre_copy_up: None,
-        view: ProcessViewId(0),
+        view: ProcessViewId::for_test(0),
         mount_namespace: crate::process::MountNamespaceId {
             device: 1,
             inode: 2,
@@ -454,7 +454,7 @@ fn merge_scanned_module_caps_tables_per_module_with_counted_overflow() {
         double_loaded: false,
         same_file_loads: 1,
         pre_copy_up: None,
-        view: ProcessViewId(0),
+        view: ProcessViewId::for_test(0),
         mount_namespace: crate::process::MountNamespaceId {
             device: 1,
             inode: 2,
@@ -544,7 +544,7 @@ fn merge_scanned_module_unions_the_decode_attempt() {
         double_loaded: false,
         same_file_loads: 1,
         pre_copy_up: None,
-        view: ProcessViewId(0),
+        view: ProcessViewId::for_test(0),
         mount_namespace: crate::process::MountNamespaceId {
             device: 1,
             inode: 2,
@@ -591,7 +591,7 @@ fn merge_scanned_module_ors_the_decode_stopped() {
         double_loaded: false,
         same_file_loads: 1,
         pre_copy_up: None,
-        view: ProcessViewId(0),
+        view: ProcessViewId::for_test(0),
         mount_namespace: crate::process::MountNamespaceId {
             device: 1,
             inode: 2,
@@ -638,7 +638,7 @@ fn merge_with_an_unattempted_shell_keeps_the_decode_verdict() {
         double_loaded: false,
         same_file_loads: 1,
         pre_copy_up: None,
-        view: ProcessViewId(0),
+        view: ProcessViewId::for_test(0),
         mount_namespace: crate::process::MountNamespaceId {
             device: 1,
             inode: 2,
@@ -714,7 +714,7 @@ fn merge_scanned_module_keeps_live_tables_past_the_merge_cap() {
         double_loaded: false,
         same_file_loads: 1,
         pre_copy_up: None,
-        view: ProcessViewId(0),
+        view: ProcessViewId::for_test(0),
         mount_namespace: crate::process::MountNamespaceId {
             device: 1,
             inode: 2,
@@ -841,7 +841,7 @@ fn merge_scanned_module_bounds_live_tables_past_the_live_allowance() {
         double_loaded: false,
         same_file_loads: 1,
         pre_copy_up: None,
-        view: ProcessViewId(0),
+        view: ProcessViewId::for_test(0),
         mount_namespace: crate::process::MountNamespaceId {
             device: 1,
             inode: 2,

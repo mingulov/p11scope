@@ -129,7 +129,7 @@ fn stage_host_transport(
     use std::os::unix::process::CommandExt;
     let member =
         crate::inspect_system::demotion_retirement_producer_tests::OwnedStoppedChild::new();
-    let birth = ProcessView::open(ProcessViewId(0), member.id())
+    let birth = ProcessView::open(ProcessViewId::for_test(0), member.id())
         .unwrap()
         .start_time()
         .unwrap();
@@ -725,7 +725,7 @@ fn scripted_collection(work_units: usize) -> CgroupCollection {
     let (_fixture, root) = fixture(1);
     let member = MemberResult {
         pid: SCRIPTED_PID,
-        view: crate::process::ProcessViewId(0),
+        view: crate::process::ProcessViewId::for_test(0),
         status: MemberStatus::Scanned,
         work_disposition: MemberWorkDisposition::NoBudgetStop,
         own_work: 0,
@@ -760,7 +760,7 @@ fn scripted_collection(work_units: usize) -> CgroupCollection {
     let scanned = crate::discovery::scan::ScannedModule {
         mapped_identity: None,
         key_is_identity: false,
-        view: crate::process::ProcessViewId(0),
+        view: crate::process::ProcessViewId::for_test(0),
         mount_namespace: crate::process::MountNamespaceId {
             device: 0,
             inode: 0,
@@ -793,7 +793,7 @@ fn scripted_collection(work_units: usize) -> CgroupCollection {
     };
     let bound = Bound {
         aggregate: crate::discovery::identity::PinnedObjects::empty(),
-        reconciled: vec![(SCRIPTED_PID, crate::process::ProcessViewId(0), module)],
+        reconciled: vec![(SCRIPTED_PID, crate::process::ProcessViewId::for_test(0), module)],
         unresolved: Vec::new(),
         bind_gaps: Vec::new(),
         count_manifests: Vec::new(),

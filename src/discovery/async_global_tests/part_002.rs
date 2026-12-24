@@ -134,7 +134,7 @@ fn async_global_fix_round_fallback_first_scan_parks_other_held_view() {
     let mut case = Case::new();
     let _scope = case.bounded_scope();
     let peers = e06_spawn_sleeps(1);
-    let other = ProcessView::open(ProcessViewId(4), peers[0].pid()).unwrap();
+    let other = ProcessView::open(ProcessViewId::for_test(4), peers[0].pid()).unwrap();
     let other_id = other.id();
     case.engine.view_table.views.push(other);
     let first = case.scan_context(case.engine.view_table.views[0].id(), None);
@@ -183,9 +183,9 @@ fn churn_ledger_evicts_dead_scan_and_serves_live_freshest_first() {
     let mut case = Case::new();
     let _scope = case.bounded_scope();
     let mut peers = e06_spawn_sleeps(2);
-    let dead_view = ProcessView::open(ProcessViewId(4), peers[0].pid()).unwrap();
+    let dead_view = ProcessView::open(ProcessViewId::for_test(4), peers[0].pid()).unwrap();
     let dead_id = dead_view.id();
-    let live_view = ProcessView::open(ProcessViewId(5), peers[1].pid()).unwrap();
+    let live_view = ProcessView::open(ProcessViewId::for_test(5), peers[1].pid()).unwrap();
     let live_id = live_view.id();
     case.engine.view_table.views.push(dead_view);
     case.engine.view_table.views.push(live_view);
@@ -208,7 +208,7 @@ fn churn_ledger_evicts_dead_scan_and_serves_live_freshest_first() {
     for index in 0..(crate::discovery::loader::MAX_LOADER_CONTEXTS - 3) as u32 {
         case.engine.defer_loader_memory_scan(
             PendingLoaderScanKey {
-                view: ProcessViewId(100 + index),
+                view: ProcessViewId::for_test(100 + index),
                 context: ballast,
             },
             101 + u64::from(index),

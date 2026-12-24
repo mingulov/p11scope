@@ -19,7 +19,7 @@ fn queued_intent_keeps_a_quiet_scope_frame_awake_and_the_stride_arms_it() {
     // The sleeper is a scope member, so the full pass keeps its view.
     let child = SettledChild::spawn();
     let (mut engine, _dir) = engine_over_cgroup_naming(&[child.id()]);
-    let view = ProcessViewId(0);
+    let view = ProcessViewId::for_test(0);
     engine
         .view_table
         .views
@@ -100,7 +100,7 @@ fn stride_export_skipped_by_closed_additions_is_requested_on_an_early_return() {
     let pid = child.pid();
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::Pid(pid);
-    let view = ProcessViewId(0);
+    let view = ProcessViewId::for_test(0);
     engine
         .view_table
         .views
@@ -191,7 +191,7 @@ fn stride_export_skipped_is_requested_when_the_tick_drops() {
     let a = SettledChild::spawn();
     let b = SettledChild::spawn();
     let (mut engine, _dir) = engine_over_cgroup_naming(&[a.id(), b.id()]);
-    let (view_a, view_b) = (ProcessViewId(0), ProcessViewId(1));
+    let (view_a, view_b) = (ProcessViewId::for_test(0), ProcessViewId::for_test(1));
     engine
         .view_table
         .views
@@ -347,7 +347,7 @@ fn stride_export_skipped_is_requested_when_the_target_preflight_refuses() {
     let bound = SettledChild::spawn();
     let (mut engine, _dir) = engine_over_cgroup_naming(&[newcomer.pid(), bound.id()]);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    let view = ProcessViewId(0);
+    let view = ProcessViewId::for_test(0);
     engine
         .view_table
         .views
@@ -402,7 +402,7 @@ fn stride_export_skipped_is_requested_when_a_newcomer_goes_stale() {
     let bound = SettledChild::spawn();
     let (mut engine, _dir) = engine_over_cgroup_naming(&[newcomer.pid(), bound.id()]);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    let view = ProcessViewId(0);
+    let view = ProcessViewId::for_test(0);
     engine
         .view_table
         .views

@@ -12,7 +12,7 @@ fn a_refusal_beside_a_fresh_peer_drops_the_refusers_own_claim() {
     let mut source = image_pins(&[(key, "aaaaaaaa", 1)]);
     let entry = source.by_id.pop_first().unwrap().1;
     let raw = entry.raw.clone();
-    let (peer, refuser) = (ProcessViewId(0), ProcessViewId(1));
+    let (peer, refuser) = (ProcessViewId::for_test(0), ProcessViewId::for_test(1));
     let mut pinned = PinnedObjects::empty();
     let mut skipped = Vec::new();
     record_scanned_candidate(
@@ -95,7 +95,7 @@ fn a_carried_peer_row_does_not_shield_a_refused_raw() {
         let mut source = image_pins(&[(key, "aaaaaaaa", 1)]);
         let entry = source.by_id.pop_first().unwrap().1;
         let raw = entry.raw.clone();
-        let (peer, refuser) = (ProcessViewId(0), ProcessViewId(1));
+        let (peer, refuser) = (ProcessViewId::for_test(0), ProcessViewId::for_test(1));
         let mut pinned = PinnedObjects::empty();
         let mut skipped = Vec::new();
         record_scanned_candidate(

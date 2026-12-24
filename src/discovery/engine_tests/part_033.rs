@@ -31,7 +31,7 @@ fn learn_owned_proofs_persists_decoded_tables_for_live_candidates() {
     engine.view_table.ids.set_next(8);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(0), me).expect("own view opens"));
     // The prover is never admitted (no retained view): the
     // short-lived-worker shape whose tables must persist anyway.
     let path = backing.to_string_lossy().into_owned();
@@ -75,7 +75,7 @@ fn learn_owned_proofs_persists_decoded_tables_for_live_candidates() {
     // accepts the learned tables.
     pins.prove_scanned_entries_for_test(std::slice::from_ref(&module));
     let proofs = vec![OwnedLearnProof {
-        view: ProcessViewId(9),
+        view: ProcessViewId::for_test(9),
         path: path.clone(),
         object,
         loader_exe: None,
@@ -96,7 +96,7 @@ fn learn_owned_proofs_persists_decoded_tables_for_live_candidates() {
         table.address = 0x8000;
     }
     let second = vec![OwnedLearnProof {
-        view: ProcessViewId(11),
+        view: ProcessViewId::for_test(11),
         path: path.clone(),
         object,
         loader_exe: None,
@@ -169,7 +169,7 @@ fn learned_tables_engine_with(
     let key = pin.key;
     let object = pin.id;
     let path = backing.to_string_lossy().into_owned();
-    record_scan_ownership(&mut pins, ProcessViewId(9), key, &path);
+    record_scan_ownership(&mut pins, ProcessViewId::for_test(9), key, &path);
     let me = std::process::id();
     let sleeper = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     let mut engine = Engine::empty();
@@ -182,9 +182,9 @@ fn learned_tables_engine_with(
     engine.view_table.ids.set_next(8);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(0), me).expect("own view opens"));
     let mut module = fixture_module(key);
-    module.view = ProcessViewId(9);
+    module.view = ProcessViewId::for_test(9);
     module.decoder_abi = decoder_abi;
     module.path = path.clone();
     module.exports = vec![
@@ -225,7 +225,7 @@ fn learned_tables_engine_with(
     // accepts the learned tables.
     pins.prove_scanned_entries_for_test(std::slice::from_ref(&module));
     let proofs = vec![OwnedLearnProof {
-        view: ProcessViewId(9),
+        view: ProcessViewId::for_test(9),
         path: path.clone(),
         object,
         loader_exe: None,
@@ -275,7 +275,7 @@ fn learned_tables_survive_proving_view_retirement() {
     assert!(
         engine
             .publish.pinned
-            .retire_view_only_if_proven_gone(ProcessViewId(9), RetirementProof::Exited)
+            .retire_view_only_if_proven_gone(ProcessViewId::for_test(9), RetirementProof::Exited)
             .is_some(),
         "the proving view owned pins to retire"
     );
@@ -309,12 +309,12 @@ fn run_learned_harvest_aliases_survive_candidate_commit() {
     // A later prover re-proves the same file (same identity; the
     // generation-local addresses normalize away at harvest).
     let mut module = engine.learn.run_learned_modules[0].clone();
-    module.view = ProcessViewId(9);
+    module.view = ProcessViewId::for_test(9);
     let object = candidate_pins
         .id_for_scanned(&module, key, &path)
         .expect("the proving view still owns the file pre-gap");
     let proofs = vec![OwnedLearnProof {
-        view: ProcessViewId(9),
+        view: ProcessViewId::for_test(9),
         path: path.clone(),
         object,
         loader_exe: None,
@@ -335,7 +335,7 @@ fn run_learned_harvest_aliases_survive_candidate_commit() {
     assert!(
         engine
             .publish.pinned
-            .retire_view_only_if_proven_gone(ProcessViewId(9), RetirementProof::Exited)
+            .retire_view_only_if_proven_gone(ProcessViewId::for_test(9), RetirementProof::Exited)
             .is_some(),
         "the proving view owned pins to retire"
     );
@@ -365,12 +365,12 @@ fn learned_tables_survive_proving_view_reuse_and_retirement() {
     let mut pins = real_scan_pin(&other, None, 400, &"cd".repeat(32));
     let other_key = pins.pinned().next().expect("one pin").key;
     let other_path = other.to_string_lossy().into_owned();
-    record_scan_ownership(&mut pins, ProcessViewId(9), other_key, &other_path);
+    record_scan_ownership(&mut pins, ProcessViewId::for_test(9), other_key, &other_path);
     let _ = engine.publish.pinned.absorb(pins);
     assert!(
         engine
             .publish.pinned
-            .retire_view_only_if_proven_gone(ProcessViewId(9), RetirementProof::Exited)
+            .retire_view_only_if_proven_gone(ProcessViewId::for_test(9), RetirementProof::Exited)
             .is_some(),
         "the reused view owned pins to retire"
     );
@@ -395,7 +395,7 @@ fn learned_tables_survive_proving_view_refresh() {
         "baseline: the learned module binds before the refresh"
     );
     let _ = engine.publish.pinned.replace_view_pins_proven(
-        ProcessViewId(9),
+        ProcessViewId::for_test(9),
         PinnedObjects::empty(),
         &[],
         RetirementProof::IdentityChanged,
@@ -563,7 +563,7 @@ fn run_learned_table_harvest_cap_refusal_is_counted_and_named() {
     let object = pin.id;
     let path = backing.to_string_lossy().into_owned();
     let mut module = fixture_module(key);
-    module.view = ProcessViewId(99);
+    module.view = ProcessViewId::for_test(99);
     module.path = path.clone();
     module.tables = vec![ScannedTable {
         version: (2, 40),
@@ -583,7 +583,7 @@ fn run_learned_table_harvest_cap_refusal_is_counted_and_named() {
         extension_impossible: false,
     }];
     let proofs = vec![OwnedLearnProof {
-        view: ProcessViewId(99),
+        view: ProcessViewId::for_test(99),
         path: path.clone(),
         object,
         loader_exe: None,
@@ -650,7 +650,7 @@ fn live_candidate_refuses_unproven_learned_entries_before_attach_in_host_wide_sc
     engine.view_table.ids.set_next(8);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(0), me).expect("own view opens"));
     let path = backing.to_string_lossy().into_owned();
     let mut module = fixture_module(key);
     module.path = path.clone();
@@ -680,7 +680,7 @@ fn live_candidate_refuses_unproven_learned_entries_before_attach_in_host_wide_sc
     proven_only.tables[0].entries.truncate(1);
     pins.prove_scanned_entries_for_test(std::slice::from_ref(&proven_only));
     let proofs = vec![OwnedLearnProof {
-        view: ProcessViewId(9),
+        view: ProcessViewId::for_test(9),
         path: path.clone(),
         object,
         loader_exe: None,
@@ -785,11 +785,11 @@ fn run_learned_harvest_refuses_tables_from_a_new_file_generation() {
     let backing = dir.path().join("libgetteronly.so");
     let mut pins = real_scan_pin(&backing, None, 400, &"ab".repeat(32));
     // The new generation's scan owns its raw under the proving view.
-    own_all_raws_under(&mut pins, ProcessViewId(11));
+    own_all_raws_under(&mut pins, ProcessViewId::for_test(11));
     let pin = pins.pinned().next().expect("one pin");
     assert_eq!(pin.key, key, "the generations share the union key");
     let mut module = fixture_module(key);
-    module.view = ProcessViewId(11);
+    module.view = ProcessViewId::for_test(11);
     module.path = path.clone();
     module.decoder_abi = Some(scopekit_elf::ElfAbi::Lp64);
     module.tables = vec![ScannedTable {
@@ -810,7 +810,7 @@ fn run_learned_harvest_refuses_tables_from_a_new_file_generation() {
         extension_impossible: false,
     }];
     let proofs = vec![OwnedLearnProof {
-        view: ProcessViewId(11),
+        view: ProcessViewId::for_test(11),
         path: path.clone(),
         object: pin.id,
         loader_exe: None,

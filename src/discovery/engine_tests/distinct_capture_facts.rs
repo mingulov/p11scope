@@ -13,7 +13,7 @@ fn another_scan(
     pick: u64,
 ) -> ReconciledModule {
     let mut module = known.clone();
-    module.scanned.view = ProcessViewId(process);
+    module.scanned.view = ProcessViewId::for_test(process);
     for table in &mut module.scanned.tables {
         table.address += u64::from(process) * 0x10_0000;
     }

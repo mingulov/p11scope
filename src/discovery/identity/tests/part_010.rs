@@ -225,7 +225,7 @@
         assert!(acc.absorb(staged).is_empty());
         let kept = acc.pinned().next().unwrap().id;
         let kept_raw = acc.raw_to_id.iter().next().unwrap().0.clone();
-        let view = crate::process::ProcessViewId(7);
+        let view = crate::process::ProcessViewId::for_test(7);
         acc.raw_ownership
             .entry(view)
             .or_default()
@@ -348,8 +348,8 @@
             inode: INODE,
         };
         let file = backing_file(dir, "provider.so");
-        let view_a = crate::process::ProcessViewId(11);
-        let view_b = crate::process::ProcessViewId(12);
+        let view_a = crate::process::ProcessViewId::for_test(11);
+        let view_b = crate::process::ProcessViewId::for_test(12);
         let mut module_a = module(key);
         module_a.view = view_a;
         let mut module_b = module(key);
@@ -460,8 +460,8 @@
         };
         let dir = tempfile::tempdir().unwrap();
         let file = backing_file(&dir, "provider.so");
-        let view_a = crate::process::ProcessViewId(11);
-        let view_b = crate::process::ProcessViewId(12);
+        let view_a = crate::process::ProcessViewId::for_test(11);
+        let view_b = crate::process::ProcessViewId::for_test(12);
         let mut module_a = module(key);
         module_a.view = view_a;
         let mut module_b = module(key);
@@ -601,7 +601,7 @@
         };
         let dir = tempfile::tempdir().unwrap();
         let file = backing_file(&dir, "provider.so");
-        let view = crate::process::ProcessViewId(11);
+        let view = crate::process::ProcessViewId::for_test(11);
         let mut staged = plain_prearm_pin(key, "aaaaaaaa", 1);
         reback(&mut staged, &file);
         let mut acc = PinnedObjects::empty();
@@ -639,7 +639,7 @@
         };
         let dir = tempfile::tempdir().unwrap();
         let file = backing_file(&dir, "provider.so");
-        let view = crate::process::ProcessViewId(11);
+        let view = crate::process::ProcessViewId::for_test(11);
         let mut staged = manifest_pin(key, "aaaaaaaa", 1);
         reback(&mut staged, &file);
         let mut acc = PinnedObjects::empty();
@@ -678,8 +678,8 @@
         };
         let dir = tempfile::tempdir().unwrap();
         let file = backing_file(&dir, "provider.so");
-        let view_v = crate::process::ProcessViewId(11);
-        let view_w = crate::process::ProcessViewId(12);
+        let view_v = crate::process::ProcessViewId::for_test(11);
+        let view_w = crate::process::ProcessViewId::for_test(12);
         let mut module_v = module(key);
         module_v.view = view_v;
         let mut pins = view_pin(&module_v, key.device.minor + 1, "aaaaaaaa", 1, false);
@@ -720,7 +720,7 @@
         };
         let dir = tempfile::tempdir().unwrap();
         let file = backing_file(&dir, "provider.so");
-        let view = crate::process::ProcessViewId(11);
+        let view = crate::process::ProcessViewId::for_test(11);
         let mut module_v = module(key);
         module_v.view = view;
         let mut pins = view_pin(&module_v, key.device.minor + 1, "aaaaaaaa", 1, false);

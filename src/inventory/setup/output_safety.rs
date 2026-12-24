@@ -290,7 +290,7 @@ pub(in crate::inventory) fn pin_inventory_prearm(
     use crate::process::{ProcessView, ProcessViewId};
     let (views, named_pid) = match scope {
         InventoryRunScope::Pid(pid) => {
-            let view = ProcessView::open(ProcessViewId(u32::MAX), pid)
+            let view = ProcessView::open(ProcessViewId::TOP, pid)
                 .map_err(|error| anyhow::anyhow!("--prearm-module: {error}"))?;
             (vec![view], Some(pid))
         }

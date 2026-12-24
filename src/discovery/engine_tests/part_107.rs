@@ -147,7 +147,7 @@ fn collected_graph_reclaim_drains_removed_rows_and_selection() {
         assert!(absorbed.is_empty(), "distinct keys absorb cleanly");
         record_scan_ownership(
             &mut pins,
-            ProcessViewId(index as u32),
+            ProcessViewId::for_test(index as u32),
             *key,
             &shared_path_text,
         );
@@ -161,7 +161,7 @@ fn collected_graph_reclaim_drains_removed_rows_and_selection() {
         .enumerate()
         .map(|(index, key)| {
             let mut module = overlay_module(*key);
-            module.view = ProcessViewId(index as u32);
+            module.view = ProcessViewId::for_test(index as u32);
             module.path.clone_from(&shared_path_text);
             module.exports = (0..16)
                 .map(|slot| format!("export-{index}-{slot}"))
@@ -203,7 +203,7 @@ fn collected_graph_reclaim_drains_removed_rows_and_selection() {
         .reference_set_limit(COLLECTED_GRAPH_POOL_BYTES);
     engine
         .retire.pending_retirements
-        .extend((0..40u32).map(ProcessViewId));
+        .extend((0..40u32).map(ProcessViewId::for_test));
     drive_graph_until(&mut engine, &mut session, |engine, _, _| {
         engine
             .graph.collected_graph
@@ -413,7 +413,7 @@ fn slot_copy_is_exact() {
 fn insert_sizing_selection_rows(engine: &mut Engine, views: u32) {
     let generation = std::num::NonZeroU64::new(1).unwrap();
     for index in 0..views {
-        let view = ProcessViewId(index);
+        let view = ProcessViewId::for_test(index);
         let object = engine.publish.modules[index as usize].object;
         let provider = engine
             .publish.pinned
@@ -507,7 +507,7 @@ fn collected_finish_partial_multi_keeps_surviving_sibling() {
         assert!(absorbed.is_empty(), "distinct keys absorb cleanly");
         record_scan_ownership(
             &mut pins,
-            ProcessViewId(index as u32),
+            ProcessViewId::for_test(index as u32),
             *key,
             &shared_path_text,
         );
@@ -521,7 +521,7 @@ fn collected_finish_partial_multi_keeps_surviving_sibling() {
         .enumerate()
         .map(|(index, key)| {
             let mut module = overlay_module(*key);
-            module.view = ProcessViewId(index as u32);
+            module.view = ProcessViewId::for_test(index as u32);
             module.path.clone_from(&shared_path_text);
             module.tables[0].entries[0]
                 .object_path
@@ -590,14 +590,14 @@ fn collected_finish_partial_multi_keeps_surviving_sibling() {
         .publish.plan
         .slots
         .iter()
-        .filter(|slot| view_of[slot.index as usize].0 < VIEWS - 1)
+        .filter(|slot| view_of[slot.index as usize].get() < VIEWS - 1)
         .map(|slot| slot.index)
         .collect();
     let survivor = engine
         .publish.plan
         .slots
         .iter()
-        .find(|slot| view_of[slot.index as usize].0 == VIEWS - 1)
+        .find(|slot| view_of[slot.index as usize].get() == VIEWS - 1)
         .map(|slot| slot.index)
         .unwrap();
     assert_eq!(retired.len(), 3);
@@ -611,7 +611,7 @@ fn collected_finish_partial_multi_keeps_surviving_sibling() {
         .combine_slot_groups(&[&whole, &partial]);
     engine
         .retire.pending_retirements
-        .extend((0..VIEWS - 1).map(ProcessViewId));
+        .extend((0..VIEWS - 1).map(ProcessViewId::for_test));
     let original_plan = engine.publish.plan.clone();
     let original_pins = engine.publish.pinned.revision();
     drive_graph_until(&mut engine, &mut session, |engine, _, _| {

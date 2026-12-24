@@ -501,8 +501,8 @@ fn suffix_tick_census_accounts_ledger_events_on_a_scripted_engine() {
     let foreign_pid = foreign_peer.child.id();
     let owned: BTreeSet<u32> = BTreeSet::from([owned_pid]);
     let mut engine = Engine::empty();
-    let view_a = ProcessViewId(0);
-    let view_b = ProcessViewId(1);
+    let view_a = ProcessViewId::for_test(0);
+    let view_b = ProcessViewId::for_test(1);
     engine
         .view_table.views
         .push(ProcessView::open(view_a, owned_pid).expect("owned view"));
@@ -514,7 +514,7 @@ fn suffix_tick_census_accounts_ledger_events_on_a_scripted_engine() {
     // views, one context each): later rearms must recycle, never take
     // fresh ids.
     for _ in 0..(MAX_LOADER_CONTEXTS - 2) {
-        let view = ProcessViewId(engine.view_table.ids.next());
+        let view = ProcessViewId::for_test(engine.view_table.ids.next());
         engine.view_table.ids.set_next(engine.view_table.ids.next() + 1);
         engine
             .view_table.views
@@ -698,9 +698,9 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
     let owned_pid = peer.child.id();
     let owned: BTreeSet<u32> = BTreeSet::from([owned_pid]);
     let mut engine = Engine::empty();
-    let view_a = ProcessViewId(0);
-    let view_c = ProcessViewId(1);
-    let view_d = ProcessViewId(2);
+    let view_a = ProcessViewId::for_test(0);
+    let view_c = ProcessViewId::for_test(1);
+    let view_d = ProcessViewId::for_test(2);
     for view in [view_a, view_c, view_d] {
         engine
             .view_table.views
@@ -712,7 +712,7 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
     for ordinal in 0..(MAX_LOADER_CONTEXTS - 2) {
         let prepared = engine
             .loader_registry
-            .preflight(spec(ProcessViewId(1000 + ordinal as u32)))
+            .preflight(spec(ProcessViewId::for_test(1000 + ordinal as u32)))
             .expect("envelope fill must preflight");
         engine
             .loader_registry
@@ -769,7 +769,7 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
     let filler = crate::discovery::loader::LoaderContextId::from_case_id(6);
     engine.loader_registry.cancel_prepared(filler).unwrap();
     engine.loader_registry.remove(filler).unwrap();
-    let view_e = ProcessViewId(3);
+    let view_e = ProcessViewId::for_test(3);
     engine
         .view_table.views
         .push(ProcessView::open(view_e, owned_pid).expect("owned view"));

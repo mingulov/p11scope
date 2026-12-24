@@ -19,7 +19,7 @@ fn copyup_module(key: ObjectKey, pre: Option<u32>) -> ScannedModule {
         double_loaded: false,
         same_file_loads: 1,
         pre_copy_up: pre,
-        view: crate::process::ProcessViewId(0),
+        view: crate::process::ProcessViewId::for_test(0),
         mount_namespace: crate::process::MountNamespaceId {
             device: 1,
             inode: 1,
@@ -495,7 +495,7 @@ fn sample() -> ScanOutcome {
             double_loaded: false,
             same_file_loads: 1,
             pre_copy_up: None,
-            view: crate::process::ProcessViewId(0),
+            view: crate::process::ProcessViewId::for_test(0),
             mount_namespace: crate::process::MountNamespaceId {
                 device: 1,
                 inode: 1,
@@ -700,7 +700,7 @@ fn an_unavailable_scan_still_lists_the_modules_and_says_why() {
             double_loaded: false,
             same_file_loads: 1,
             pre_copy_up: None,
-            view: crate::process::ProcessViewId(0),
+            view: crate::process::ProcessViewId::for_test(0),
             mount_namespace: crate::process::MountNamespaceId {
                 device: 1,
                 inode: 1,

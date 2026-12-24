@@ -341,7 +341,7 @@ fn owned_run_under_cgroup_scope_arms_pid_consumer_for_direct_child() {
     let (mut engine, _scope) = engine_over_cgroup_naming(&[pid]);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), pid).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(0), pid).unwrap());
     engine.seed_initial_cgroup_views();
     engine.arm_extensive(true, CapturePolicy::Allowlisted, Some(pid));
     assert!(
@@ -397,10 +397,10 @@ fn owned_run_under_cgroup_scope_ignores_descendant_exec() {
     let (mut engine, _scope) = engine_over_cgroup_naming(&[owned, descendant]);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), owned).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(0), owned).unwrap());
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), descendant).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(1), descendant).unwrap());
     engine.seed_initial_cgroup_views();
     engine.arm_extensive(true, CapturePolicy::Allowlisted, Some(owned));
     let dir = tempfile::tempdir().unwrap();
@@ -444,7 +444,7 @@ fn pid_target_exec_validates_a_live_matched_exec_and_counts_one_hint() {
     engine.arm_extensive(true, CapturePolicy::Allowlisted, None);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), pid).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(0), pid).unwrap());
     let dir = tempfile::tempdir().unwrap();
     let (dev, ino) = gap_exe_hint_fixture(&mut engine, &dir, b"libgap.so.1", &[b"libgap.so.1"]);
     // Past every admission bracket, deterministically.
@@ -472,7 +472,7 @@ fn pid_target_exec_without_a_learned_path_counts_unknown() {
     engine.arm_extensive(true, CapturePolicy::Allowlisted, None);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), pid).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(0), pid).unwrap());
     // Past every admission bracket, deterministically.
     let ts = u64::MAX;
     let mut pending = PendingViewRetirements::new();
@@ -518,7 +518,7 @@ fn pid_target_exec_ignores_execs_against_a_dead_view() {
 
     wait_sleep_child_settled(child.pid());
     let pid = child.pid();
-    let view = ProcessView::open(ProcessViewId(0), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), pid).unwrap();
     child.close();
 
     assert!(!view.still_the_same());
@@ -551,7 +551,7 @@ fn pid_target_exec_with_absent_pair_counts_unknown_without_analysis() {
     engine.arm_extensive(true, CapturePolicy::Allowlisted, None);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), pid).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(0), pid).unwrap());
     // Past every admission bracket, deterministically.
     let ts = u64::MAX;
     let mut pending = PendingViewRetirements::new();
@@ -580,7 +580,7 @@ fn pid_target_exec_reexec_between_record_and_learn_counts_unknown() {
     engine.arm_extensive(true, CapturePolicy::Allowlisted, None);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), pid).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(0), pid).unwrap());
     let dir = tempfile::tempdir().unwrap();
     let provider = exf::write_elf(
         dir.path(),
@@ -696,7 +696,7 @@ fn aggregate_arm_classifies_ticketless_gap_hints_end_to_end() {
 // identity: the gap counts `unknown`, never the stale image's hint.
 #[test]
 fn opusrv_gap_stash_orphaned_by_matched_exit_never_binds_a_reused_pid() {
-    let first = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let first = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let pid = first.pid();
     let admitted = first.admitted_ns();
     let (mut engine, _scope) = engine_over_cgroup_naming(&[pid]);
@@ -735,7 +735,7 @@ fn opusrv_gap_stash_orphaned_by_matched_exit_never_binds_a_reused_pid() {
 // `UnknownLateWatch`, never timely on the dead generation's EXEC.
 #[test]
 fn matched_exit_drops_exec_timing_so_reused_pid_reads_late_watch() {
-    let first = ProcessView::open(ProcessViewId(1), std::process::id()).unwrap();
+    let first = ProcessView::open(ProcessViewId::for_test(1), std::process::id()).unwrap();
     let pid = first.pid();
     let admitted = first.admitted_ns();
     let (mut engine, _scope) = engine_over_cgroup_naming(&[pid]);
@@ -779,7 +779,7 @@ fn matched_exit_drops_exec_timing_so_reused_pid_reads_late_watch() {
 // stale read.
 #[test]
 fn covered_unmatched_exit_drops_stash_and_exec_timing_for_reused_pid() {
-    let first = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let first = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let pid = first.pid();
     let admitted = first.admitted_ns();
     let (mut engine, _scope) = engine_over_cgroup_naming(&[pid]);
@@ -799,8 +799,8 @@ fn covered_unmatched_exit_drops_stash_and_exec_timing_for_reused_pid() {
     assert_eq!(engine.extensive.stash_len_for_test(), 1);
     // A scan/apply retires the view before the ring EXIT arrives;
     // the admission stays open past the exit timestamp.
-    engine.close_cgroup_admission(ProcessViewId(0), admitted + 25);
-    engine.view_table.views.retain(|view| view.id() != ProcessViewId(0));
+    engine.close_cgroup_admission(ProcessViewId::for_test(0), admitted + 25);
+    engine.view_table.views.retain(|view| view.id() != ProcessViewId::for_test(0));
     engine.dispatch_lifecycle_record(
         &mut session,
         &gap_exe_exit_record(pid, admitted + 20),

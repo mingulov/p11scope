@@ -32,7 +32,7 @@
             (own_key.device.major, own_key.device.minor, own_key.inode),
             "the maps key must be the hosted file's mountinfo key"
         );
-        let own_view = ProcessView::open(ProcessViewId(0), own).unwrap();
+        let own_view = ProcessView::open(ProcessViewId::for_test(0), own).unwrap();
         let own_module = pin_jail_module(&own_view, own_key, &own_path);
         // Mode one: an empty directory root in a fresh mount namespace
         // (the chrooted-daemon shape: opens fail ENOENT, the host-root
@@ -83,7 +83,7 @@
             let (child_path, child_key) = maps_libc_line(pid);
             assert_eq!(child_path, own_path, "both views must map one libc path");
             assert_eq!(child_key, own_key, "both views must map one libc file");
-            let child_view = ProcessView::open(ProcessViewId(id), pid).unwrap();
+            let child_view = ProcessView::open(ProcessViewId::for_test(id), pid).unwrap();
             assert_ne!(
                 child_view.mount_namespace(),
                 own_view.mount_namespace(),

@@ -110,14 +110,14 @@ fn refresh_queue_round_trip() {
         30,
         Some(200),
         false,
-        Some(ProcessViewId(7)),
+        Some(ProcessViewId::for_test(7)),
         &views,
         false,
         None,
     );
-    queue.clear_for_view(ProcessViewId(8), 30);
+    queue.clear_for_view(ProcessViewId::for_test(8), 30);
     assert!(queue.get(&30).is_some(), "a foreign view clears nothing");
-    queue.clear_for_view(ProcessViewId(7), 30);
+    queue.clear_for_view(ProcessViewId::for_test(7), 30);
     assert!(queue.get(&30).is_none());
 }
 
@@ -138,7 +138,7 @@ fn refresh_queue_relief_and_serial_exhaustion() {
     // The waiter is live (its own view carries it); relief evicts
     // one departed entry and the waiter queues.
     let me = std::process::id();
-    let views = vec![ProcessView::open(ProcessViewId(0), me).unwrap()];
+    let views = vec![ProcessView::open(ProcessViewId::for_test(0), me).unwrap()];
     let intake = queue.request(
         me,
         Some(200),
@@ -237,7 +237,7 @@ fn admission_owner3a2_queue_invariants() {
         14,
         Some(100),
         false,
-        Some(ProcessViewId(7)),
+        Some(ProcessViewId::for_test(7)),
         &views,
         false,
         None,
@@ -336,7 +336,7 @@ fn relief_waiter_spend_mirrors_view_presence() {
                 pid,
                 Some(100),
                 false,
-                Some(ProcessViewId(offset as u32)),
+                Some(ProcessViewId::for_test(offset as u32)),
                 &views,
                 false,
                 None,

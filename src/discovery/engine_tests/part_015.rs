@@ -709,7 +709,7 @@ fn exit_mappings_exec_table_evicts_smallest_pid_when_full() {
 
 #[test]
 fn system_scope_admits_new_generations_and_counts_unmatched_exits() {
-    let first = ProcessView::open(ProcessViewId(41), std::process::id()).unwrap();
+    let first = ProcessView::open(ProcessViewId::for_test(41), std::process::id()).unwrap();
     let pid = first.pid();
     let admitted = first.admitted_ns();
     let mut engine = Engine::empty();
@@ -719,9 +719,9 @@ fn system_scope_admits_new_generations_and_counts_unmatched_exits() {
     assert_eq!(engine.pid_descendant_gaps(), 0);
 
     // A newly admitted generation counts exactly once, as in cgroup scope.
-    let second = ProcessView::open(ProcessViewId(42), pid).unwrap();
+    let second = ProcessView::open(ProcessViewId::for_test(42), pid).unwrap();
     engine.view_table.views.push(second);
-    engine.record_cgroup_view_admissions([ProcessViewId(42)]);
+    engine.record_cgroup_view_admissions([ProcessViewId::for_test(42)]);
     assert_eq!(engine.pid_descendant_gaps(), 1);
 
     // An exit that matches no admitted generation counts once however often
@@ -770,7 +770,7 @@ fn system_scope_ledger_overflow_latches_partial_with_system_subject() {
 
 #[test]
 fn leader_exit_loss_closes_only_the_owned_selection_view() {
-    let view = ProcessView::open(ProcessViewId(25), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(25), std::process::id()).unwrap();
     let mut engine = Engine::empty();
     engine.view_table.views.push(view);
     let generation = NonZeroU64::new(1).unwrap();
@@ -779,7 +779,7 @@ fn leader_exit_loss_closes_only_the_owned_selection_view() {
         SelectionBindingFact {
             id: 1,
             context: LoaderContextId::from_case_id(1),
-            view: ProcessViewId(25),
+            view: ProcessViewId::for_test(25),
             object: PinnedObjectId(1),
             file_offset: 0,
             hook_id: 0,
@@ -791,7 +791,7 @@ fn leader_exit_loss_closes_only_the_owned_selection_view() {
             coverage: SelectionCoverageState::OwnedOpen(generation),
         },
     );
-    engine.leader_exit.pending_leader_exit_views.insert(ProcessViewId(25));
+    engine.leader_exit.pending_leader_exit_views.insert(ProcessViewId::for_test(25));
     engine.request_refresh(std::process::id(), None);
     let mut pending_views = PendingViewRetirements::new();
     let mut additions_allowed = true;
@@ -814,7 +814,7 @@ fn leader_exit_loss_closes_only_the_owned_selection_view() {
         engine
             .view_table.views
             .iter()
-            .any(|candidate| candidate.id() == ProcessViewId(25)),
+            .any(|candidate| candidate.id() == ProcessViewId::for_test(25)),
         "the live ProcessView remains available for later whole-group exit evidence"
     );
     assert_eq!(
@@ -829,7 +829,7 @@ fn leader_exit_loss_closes_only_the_owned_selection_view() {
 
 #[test]
 fn leader_exit_batch_n_queues_and_batch_n_plus_1_settles() {
-    let view = ProcessView::open(ProcessViewId(27), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(27), std::process::id()).unwrap();
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
     record.kind = DISCOVERY_KIND_LEADER_EXIT;
     record.pid_tgid = u64::from(view.pid()) << 32;
@@ -844,7 +844,7 @@ fn leader_exit_batch_n_queues_and_batch_n_plus_1_settles() {
     assert!(
         engine
             .leader_exit.pending_leader_exit_views
-            .contains(&ProcessViewId(27))
+            .contains(&ProcessViewId::for_test(27))
     );
 
     let second = apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
@@ -858,7 +858,7 @@ fn leader_exit_batch_n_queues_and_batch_n_plus_1_settles() {
         engine
             .view_table.views
             .iter()
-            .any(|candidate| candidate.id() == ProcessViewId(27))
+            .any(|candidate| candidate.id() == ProcessViewId::for_test(27))
     );
 }
 
@@ -867,12 +867,12 @@ fn leader_exit_batch_n_queues_and_batch_n_plus_1_settles() {
 /// instead of panicking the whole capture.
 #[test]
 fn inventory_scan_skips_views_retired_before_their_refresh() {
-    let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let mut engine = lifecycle_discovered(vec![view]);
-    let views = BTreeSet::from([ProcessViewId(0), ProcessViewId(7)]);
+    let views = BTreeSet::from([ProcessViewId::for_test(0), ProcessViewId::for_test(7)]);
     let mut tick_now = crate::attach::monotonic_ns;
     let (scans, _, _, skipped) = engine.scan_inventory_views(&views, "test refresh", &mut tick_now);
-    let scanned: Vec<u32> = scans.iter().map(|(view, _, _)| view.0).collect();
+    let scanned: Vec<u32> = scans.iter().map(|(view, _, _)| view.get()).collect();
     assert!(
         scanned.iter().all(|id| *id == 0),
         "only the retained view is scanned: {scanned:?}"

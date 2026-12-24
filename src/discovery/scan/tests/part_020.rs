@@ -116,7 +116,7 @@ fn metered_primitives_issue_one_native_call_per_admitted_unit() {
     use scopekit_procfs::metered::{self, syscall_test};
     let pid = std::process::id();
     let file = File::open("/proc/self/exe").unwrap();
-    let pidfd = crate::process::ProcessView::open(ProcessViewId(91), pid).unwrap();
+    let pidfd = crate::process::ProcessView::open(ProcessViewId::for_test(91), pid).unwrap();
     let run = |what: &str, ample: u64, action: &mut dyn FnMut(&mut dyn FnMut() -> bool) -> bool| {
         for credits in (0..=8u64).chain([ample]) {
             let before = syscall_test::count();
@@ -179,19 +179,19 @@ fn metered_primitives_issue_one_native_call_per_admitted_unit() {
 #[test]
 fn generation_verdicts_distinguish_change_from_unknown() {
     let pid = std::process::id();
-    let reused = crate::process::reused_process_view_for_test(ProcessViewId(92), pid).unwrap();
+    let reused = crate::process::reused_process_view_for_test(ProcessViewId::for_test(92), pid).unwrap();
     assert_eq!(
         reused.metered_generation(&mut || true),
         Some(GenerationProof::Changed)
     );
     let unprovable =
-        crate::process::unprovable_process_view_for_test(ProcessViewId(93), pid).unwrap();
+        crate::process::unprovable_process_view_for_test(ProcessViewId::for_test(93), pid).unwrap();
     assert_eq!(
         unprovable.metered_generation(&mut || true),
         Some(GenerationProof::Unknown)
     );
     let current =
-        crate::process::start_time_pinned_process_view_for_test(ProcessViewId(94), pid).unwrap();
+        crate::process::start_time_pinned_process_view_for_test(ProcessViewId::for_test(94), pid).unwrap();
     assert_eq!(
         current.metered_generation(&mut || true),
         Some(GenerationProof::Current)
@@ -368,7 +368,7 @@ fn procfs_enoent_on_a_live_process_proves_nothing() {
     use scopekit_procfs::metered::{self, NativeOp, syscall_test};
     let pid = std::process::id();
     let pinned =
-        crate::process::start_time_pinned_process_view_for_test(ProcessViewId(95), pid).unwrap();
+        crate::process::start_time_pinned_process_view_for_test(ProcessViewId::for_test(95), pid).unwrap();
     syscall_test::fail_nth(NativeOp::Open, 0, libc::ENOENT);
     let verdict = pinned.metered_generation(&mut || true);
     syscall_test::disarm();
@@ -392,7 +392,7 @@ fn procfs_enoent_on_a_live_process_proves_nothing() {
         .spawn()
         .unwrap();
     let reaped =
-        crate::process::start_time_pinned_process_view_for_test(ProcessViewId(96), child.id())
+        crate::process::start_time_pinned_process_view_for_test(ProcessViewId::for_test(96), child.id())
             .unwrap();
     child.kill().unwrap();
     child.wait().unwrap();
@@ -447,7 +447,7 @@ fn procfs_enoent_on_a_live_process_proves_nothing() {
 fn production_closing_proof_issues_one_native_call_per_debit() {
     use scopekit_procfs::metered::{NativeOp, syscall_test};
     use std::sync::atomic::Ordering;
-    let view = ProcessView::open(ProcessViewId(97), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(97), std::process::id()).unwrap();
     for credits in 0..=4u64 {
         let (mut budget, admitted) = credited_resume_budget(credits);
         let before = syscall_test::count();
@@ -503,7 +503,7 @@ fn closing_namespace_enoent_takes_only_the_cold_proof() {
     use crate::process::cold_view_tests::ColdLeaderSubject;
     use scopekit_procfs::metered::{NativeOp, syscall_test};
     use std::sync::atomic::Ordering;
-    let view = ProcessView::open(ProcessViewId(99), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(99), std::process::id()).unwrap();
     for credits in [1u64, 4, 8, 64] {
         let (mut budget, admitted) = credited_resume_budget(credits);
         let before = syscall_test::count();
@@ -544,7 +544,7 @@ fn closing_namespace_enoent_takes_only_the_cold_proof() {
 
     // Positive: the leader exits after the warm view opened.
     let mut group = ColdLeaderSubject::spawn(1);
-    let warm = ProcessView::open(ProcessViewId(100), group.pid()).unwrap();
+    let warm = ProcessView::open(ProcessViewId::for_test(100), group.pid()).unwrap();
     assert!(!warm.cold_filesystem_observed());
     group.leave_leader();
     let mut budget = CaptureWorkBudget::default();
@@ -593,13 +593,13 @@ fn cold_closing_proof_issues_only_metered_calls_per_debit() {
     let fresh = |warm: bool| {
         let mut group = template.sibling(1);
         let view = if warm {
-            let view = ProcessView::open(ProcessViewId(101), group.pid()).unwrap();
+            let view = ProcessView::open(ProcessViewId::for_test(101), group.pid()).unwrap();
             assert!(!view.cold_filesystem_observed());
             group.leave_leader();
             view
         } else {
             group.leave_leader();
-            ProcessView::open(ProcessViewId(102), group.pid()).unwrap()
+            ProcessView::open(ProcessViewId::for_test(102), group.pid()).unwrap()
         };
         (group, view)
     };
@@ -731,11 +731,11 @@ fn every_metered_entry_point_issues_one_native_call_per_debit() {
     let pid = std::process::id();
     let file = File::open("/proc/self/exe").unwrap();
     let fd = std::os::fd::AsRawFd::as_raw_fd(&file);
-    let view = ProcessView::open(ProcessViewId(98), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(98), pid).unwrap();
     let start = crate::process::process_start_time(pid).unwrap();
     let mut group = crate::process::cold_view_tests::ColdLeaderSubject::spawn(1);
     group.leave_leader();
-    let cold = ProcessView::open(ProcessViewId(103), group.pid()).unwrap();
+    let cold = ProcessView::open(ProcessViewId::for_test(103), group.pid()).unwrap();
     type Entry<'a> = (&'a str, Box<dyn Fn(&mut dyn FnMut() -> bool) + 'a>);
     let entries: Vec<Entry<'_>> = vec![
         (

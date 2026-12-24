@@ -26,7 +26,7 @@ fn merge_scanned_module_entry_bounds_live_tables_with_counted_overflow() {
         double_loaded: false,
         same_file_loads: 1,
         pre_copy_up: None,
-        view: ProcessViewId(0),
+        view: ProcessViewId::for_test(0),
         mount_namespace: crate::process::MountNamespaceId {
             device: 1,
             inode: 2,
@@ -105,7 +105,7 @@ fn merge_scanned_module_keeps_the_proxy_live_table_in_arrival_order() {
         double_loaded: false,
         same_file_loads: 1,
         pre_copy_up: None,
-        view: ProcessViewId(0),
+        view: ProcessViewId::for_test(0),
         mount_namespace: crate::process::MountNamespaceId {
             device: 1,
             inode: 2,
@@ -183,7 +183,7 @@ fn merge_tables_marked_counts_live_overflow_with_a_named_gap() {
         double_loaded: false,
         same_file_loads: 1,
         pre_copy_up: None,
-        view: ProcessViewId(0),
+        view: ProcessViewId::for_test(0),
         mount_namespace: crate::process::MountNamespaceId {
             device: 1,
             inode: 2,
@@ -280,8 +280,8 @@ fn normalize_carried_modules_routes_live_overflow_through_the_choke() {
         interfaces: vec![],
     };
     let live_cap = MAX_LIVE_TABLES_PER_MODULE;
-    let first = ProcessViewId(910);
-    let second = ProcessViewId(911);
+    let first = ProcessViewId::for_test(910);
+    let second = ProcessViewId::for_test(911);
     let mut raw = vec![
         carrier(first, (0..live_cap as u64).map(live_table).collect()),
         carrier(second, vec![live_table(10_000)]),
@@ -399,7 +399,7 @@ fn rescan_same_table_new_address_unions_without_reopening_finished() {
         double_loaded: false,
         same_file_loads: 1,
         pre_copy_up: None,
-        view: ProcessViewId(0),
+        view: ProcessViewId::for_test(0),
         mount_namespace: crate::process::MountNamespaceId {
             device: 1,
             inode: 2,
@@ -486,7 +486,7 @@ fn incomplete_rescan_preserves_double_load_detection() {
         double_loaded,
         same_file_loads: u32::from(double_loaded) + 1,
         pre_copy_up: None,
-        view: ProcessViewId(0),
+        view: ProcessViewId::for_test(0),
         mount_namespace: crate::process::MountNamespaceId {
             device: 1,
             inode: 2,
@@ -536,7 +536,7 @@ fn incomplete_rescan_unions_the_extension_proof() {
         double_loaded: false,
         same_file_loads: 1,
         pre_copy_up: None,
-        view: ProcessViewId(0),
+        view: ProcessViewId::for_test(0),
         mount_namespace: crate::process::MountNamespaceId {
             device: 1,
             inode: 2,
@@ -643,7 +643,7 @@ fn remapped_legacy_prefix_carries_only_the_fresh_extension_proof() {
         double_loaded: false,
         same_file_loads: 1,
         pre_copy_up: None,
-        view: ProcessViewId(0),
+        view: ProcessViewId::for_test(0),
         mount_namespace: crate::process::MountNamespaceId {
             device: 1,
             inode: 2,

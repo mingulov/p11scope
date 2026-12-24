@@ -860,7 +860,7 @@ fn undecoded_cause_names_retained_runtime_keys_not_table_keys() {
     let token = budget.begin_window(WindowId::new(1), u64::MAX).unwrap();
     let scan = budget.checkpoint(token.clone()).unwrap();
     let runtime = |view| RuntimeTableIdentity {
-        view: ProcessViewId(view),
+        view: ProcessViewId::for_test(view),
         address: 0x1000,
         version_word: 0x2802,
         usable: 68,

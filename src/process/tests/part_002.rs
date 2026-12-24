@@ -310,12 +310,12 @@
     fn whole_group_proof_covers_reaped_but_not_live_reused_or_zombie_leader() {
         use crate::process::cold_view_tests::ColdLeaderSubject;
         let live = std::process::id();
-        let pidfd_live = ProcessView::open(ProcessViewId(90), live).unwrap();
+        let pidfd_live = ProcessView::open(ProcessViewId::for_test(90), live).unwrap();
         assert!(!whole_group_proven_exited(&pidfd_live, None));
         let fallback_live =
-            start_time_pinned_process_view_for_test(ProcessViewId(91), live).unwrap();
+            start_time_pinned_process_view_for_test(ProcessViewId::for_test(91), live).unwrap();
         assert!(!whole_group_proven_exited(&fallback_live, None));
-        let reused = reused_process_view_for_test(ProcessViewId(92), live).unwrap();
+        let reused = reused_process_view_for_test(ProcessViewId::for_test(92), live).unwrap();
         assert!(
             !whole_group_proven_exited(&reused, None),
             "pid reuse is not an exit"
@@ -325,13 +325,13 @@
         group.leave_leader();
         let zombie = group.pid();
         assert!(process_is_zombie(zombie));
-        let pidfd_zombie = ProcessView::open(ProcessViewId(93), zombie).unwrap();
+        let pidfd_zombie = ProcessView::open(ProcessViewId::for_test(93), zombie).unwrap();
         assert!(
             !whole_group_proven_exited(&pidfd_zombie, None),
             "a live member keeps the group unproven"
         );
         let fallback_zombie =
-            start_time_pinned_process_view_for_test(ProcessViewId(94), zombie).unwrap();
+            start_time_pinned_process_view_for_test(ProcessViewId::for_test(94), zombie).unwrap();
         assert!(
             !whole_group_proven_exited(&fallback_zombie, None),
             "a fallback pin cannot prove past a zombie leader"
@@ -346,9 +346,9 @@
                 .unwrap();
             let pid = child.id();
             let view = if weak {
-                start_time_pinned_process_view_for_test(ProcessViewId(95), pid).unwrap()
+                start_time_pinned_process_view_for_test(ProcessViewId::for_test(95), pid).unwrap()
             } else {
-                ProcessView::open(ProcessViewId(96), pid).unwrap()
+                ProcessView::open(ProcessViewId::for_test(96), pid).unwrap()
             };
             child.kill().unwrap();
             child.wait().unwrap();
@@ -377,7 +377,7 @@
         assert_eq!(tgid_of(group.pid()), Some(group.pid()));
         assert_eq!(tgid_of(tid), Some(group.pid()));
         assert!(
-            ProcessView::open(ProcessViewId(97), tid).is_err(),
+            ProcessView::open(ProcessViewId::for_test(97), tid).is_err(),
             "a non-leader TID view is refused"
         );
     }

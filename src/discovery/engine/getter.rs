@@ -366,7 +366,7 @@ impl Engine {
     pub(crate) fn armed_loader_context(pid: u32) -> (Self, LoaderContextId) {
         use scopekit_elf::SymbolFact;
 
-        let view = ProcessView::open(ProcessViewId(0), pid).expect("a live process view");
+        let view = ProcessView::open(ProcessViewId::for_test(0), pid).expect("a live process view");
         let view_id = view.id();
         let mut engine = Self::empty();
         engine.inputs.scope = Scope::Pid(pid);

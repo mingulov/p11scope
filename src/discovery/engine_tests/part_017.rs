@@ -163,7 +163,7 @@ fn expected_target_exit_drain_counts_shrink_only() {
 #[test]
 fn stalled_wait_with_cancellation_requested_does_not_trip() {
     let (mut engine, context) = Engine::retiring_loader_context(std::process::id());
-    let view = ProcessViewId(0);
+    let view = ProcessViewId::for_test(0);
     engine.view_table.views.clear();
     engine.release_view_id(view);
     engine.retire.retirement_intents.clear();
@@ -230,7 +230,7 @@ fn stalled_wait_with_cancellation_requested_does_not_trip() {
 #[test]
 fn stalled_wait_during_collected_finish_does_not_trip() {
     let (mut engine, context) = Engine::retiring_loader_context(std::process::id());
-    let view = ProcessViewId(0);
+    let view = ProcessViewId::for_test(0);
     engine.view_table.views.clear();
     engine.release_view_id(view);
     engine.retire.retirement_intents.clear();
@@ -297,7 +297,7 @@ fn stalled_wait_during_collected_finish_does_not_trip() {
 #[test]
 fn unarmed_empty_views_still_fail_as_no_longer_retained() {
     let (mut engine, _context) = Engine::retiring_loader_context(std::process::id());
-    let view = ProcessViewId(0);
+    let view = ProcessViewId::for_test(0);
     engine.view_table.views.clear();
     engine.release_view_id(view);
     engine.retire.retirement_intents.clear();
@@ -360,7 +360,7 @@ fn an_ordinary_dynamic_target_binds_its_live_loader_context() {
     let mut ready = [0_u8; 1];
     std::io::Read::read_exact(child.0.stdout.as_mut().unwrap(), &mut ready).unwrap();
     assert_eq!(ready, *b"R");
-    let view = ProcessView::open(ProcessViewId(0), child.0.id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), child.0.id()).unwrap();
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::Pid(child.0.id());
     engine.view_table.views.push(view);
@@ -372,7 +372,7 @@ fn an_ordinary_dynamic_target_binds_its_live_loader_context() {
         &mut true,
         &mut PendingViewRetirements::new(),
     );
-    let contexts = engine.loader_registry.ids_for_view(ProcessViewId(0));
+    let contexts = engine.loader_registry.ids_for_view(ProcessViewId::for_test(0));
     let again = engine.arm_loader_or_partial(
         0,
         &mut session,
@@ -385,7 +385,7 @@ fn an_ordinary_dynamic_target_binds_its_live_loader_context() {
     assert!(!again.unwrap(), "an armed view changes nothing");
     assert_eq!(engine.loader.loader_arms, 1, "and is no second attempt");
     assert_eq!(
-        engine.loader_registry.ids_for_view(ProcessViewId(0)),
+        engine.loader_registry.ids_for_view(ProcessViewId::for_test(0)),
         contexts
     );
 
@@ -436,9 +436,9 @@ fn assert_no_executable_loader_arm(start_time_only: bool) {
     wait_sleep_child_settled(child.0.id());
     let pid = child.0.id();
     let view = if start_time_only {
-        crate::process::start_time_pinned_process_view_for_test(ProcessViewId(0), pid).unwrap()
+        crate::process::start_time_pinned_process_view_for_test(ProcessViewId::for_test(0), pid).unwrap()
     } else {
-        ProcessView::open(ProcessViewId(0), pid).unwrap()
+        ProcessView::open(ProcessViewId::for_test(0), pid).unwrap()
     };
     if !start_time_only {
         assert!(
@@ -502,7 +502,7 @@ fn assert_no_executable_loader_arm(start_time_only: bool) {
         assert_eq!(
             engine.getter.loader_contexts,
             BTreeMap::from([(
-                (ProcessViewId(0), LoaderAggregateKey::Unbound, false),
+                (ProcessViewId::for_test(0), LoaderAggregateKey::Unbound, false),
                 LoaderContextClass {
                     bound: false,
                     initial_set: false,
@@ -512,7 +512,7 @@ fn assert_no_executable_loader_arm(start_time_only: bool) {
         assert!(
             engine
                 .loader_registry
-                .ids_for_view(ProcessViewId(0))
+                .ids_for_view(ProcessViewId::for_test(0))
                 .is_empty()
         );
         assert_eq!(engine.loader_discovery().strategies.unavailable, 1);
@@ -540,7 +540,7 @@ fn assert_no_executable_loader_arm(start_time_only: bool) {
     assert!(
         engine
             .loader_registry
-            .ids_for_view(ProcessViewId(0))
+            .ids_for_view(ProcessViewId::for_test(0))
             .is_empty()
     );
     assert_eq!(engine.loader_discovery().strategies.unavailable, 0);
@@ -695,7 +695,7 @@ fn arming_a_static_executable_is_not_armable_not_partial() {
         spins += 1;
         assert!(spins < 10_000, "busybox child never execed");
     }
-    let view = ProcessView::open(ProcessViewId(0), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), pid).unwrap();
 
     let mut engine = Engine::empty();
     engine.view_table.views.push(view);
@@ -730,7 +730,7 @@ fn arming_a_static_executable_is_not_armable_not_partial() {
     assert!(
         engine
             .loader_registry
-            .ids_for_view(ProcessViewId(0))
+            .ids_for_view(ProcessViewId::for_test(0))
             .is_empty()
     );
     let aggregate = engine.loader_discovery();
@@ -763,7 +763,7 @@ fn genuine_arm_failures_still_mark_partial() {
     std::io::Read::read_exact(child.0.stdout.as_mut().unwrap(), &mut ready).unwrap();
     assert_eq!(ready, *b"R");
     let pid = child.0.id();
-    let view = ProcessView::open(ProcessViewId(0), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), pid).unwrap();
     let mut engine = Engine::empty();
     engine.view_table.views.push(view);
     engine.budget = CaptureWorkBudget::new(ScanLimits {
@@ -829,7 +829,7 @@ fn arming_a_view_exited_mid_arm_is_silent_not_unavailable() {
     );
     wait_sleep_child_settled(child.0.id());
     let pid = child.0.id();
-    let view = crate::process::reused_process_view_for_test(ProcessViewId(0), pid).unwrap();
+    let view = crate::process::reused_process_view_for_test(ProcessViewId::for_test(0), pid).unwrap();
     assert!(
         !view.still_the_same(),
         "the reused view must lose the generation postcheck"
@@ -866,7 +866,7 @@ fn arming_a_view_exited_mid_arm_is_silent_not_unavailable() {
     assert!(
         engine
             .loader_registry
-            .ids_for_view(ProcessViewId(0))
+            .ids_for_view(ProcessViewId::for_test(0))
             .is_empty()
     );
     let aggregate = engine.loader_discovery();

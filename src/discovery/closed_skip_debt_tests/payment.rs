@@ -432,7 +432,7 @@ fn capture_end_names_final_exit_debtors_once() {
     for debtors in [1u32, 1025u32] {
         let mut engine = Engine::empty();
         for n in 0..debtors {
-            let view = ProcessViewId(n);
+            let view = ProcessViewId::for_test(n);
             owe_skip_work(
                 &mut engine,
                 view,

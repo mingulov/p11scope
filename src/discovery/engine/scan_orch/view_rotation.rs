@@ -51,7 +51,7 @@ impl Engine {
                 // built (stale loader context): skip it and disclose PARTIAL
                 // instead of aborting the whole capture.
                 let skip = Skipped {
-                    subject: format!("process view {}", view_id.0),
+                    subject: format!("process view {}", view_id.get()),
                     reason: format!("{failure}: inventory view is no longer retained"),
                 };
                 self.mark_partial(&skip.subject, &skip.reason);
@@ -59,9 +59,9 @@ impl Engine {
                 continue;
             };
             if self.is_only_polled(*view_id) {
-                self.scheduler.note_polled_view_attempt(view_id.0);
+                self.scheduler.note_polled_view_attempt(view_id.get());
             } else {
-                self.scheduler.note_retained_view_attempt(view_id.0);
+                self.scheduler.note_retained_view_attempt(view_id.get());
             }
             let broad_admit = self.selection.broad_admit();
             let cancel = self.inputs.cancel_flag().map(Arc::as_ref);
@@ -817,8 +817,7 @@ impl Engine {
     /// view consumes no capture slot and registers nowhere. Only its
     /// scan-result emptiness is ever read; modules, pins and the ID itself
     /// are discarded.
-    pub(in crate::discovery::engine) const PROBATIONARY_VIEW_ID: ProcessViewId =
-        ProcessViewId(u32::MAX);
+    pub(in crate::discovery::engine) const PROBATIONARY_VIEW_ID: ProcessViewId = ProcessViewId::TOP;
 
     /// Whether this ID names a real process generation. The reserved
     /// owners ([`Self::CARRIED_VIEW_ID`], [`Self::RUN_LEARNED_VIEW_ID`])

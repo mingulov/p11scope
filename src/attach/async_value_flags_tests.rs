@@ -180,7 +180,7 @@ fn pin_and_plan(
     functions: &[&str],
     abi: ElfAbi,
 ) -> Result<(ProcessView, PinnedObjects, AttachPlan, ObjectKey)> {
-    let view = ProcessView::open(ProcessViewId(0), pid).map_err(anyhow::Error::msg)?;
+    let view = ProcessView::open(ProcessViewId::for_test(0), pid).map_err(anyhow::Error::msg)?;
     let file = open_object(provider).map_err(anyhow::Error::msg)?;
     let mapping = mapping_file_key(&file).map_err(anyhow::Error::msg)?;
     let elf = ElfSnapshot::read(&file).map_err(anyhow::Error::msg)?;

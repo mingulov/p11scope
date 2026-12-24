@@ -142,7 +142,7 @@ fn privileged_copyup_candidate_opens_in_observer_namespace() {
         std::fs::File::open(&target_path).is_err(),
         "the tmpfs cover must hide the host file from the target, opened {target_path}"
     );
-    let view = ProcessView::open(ProcessViewId(leaf_pid), leaf_pid).expect("the leaf view opens");
+    let view = ProcessView::open(ProcessViewId::for_test(leaf_pid), leaf_pid).expect("the leaf view opens");
     let mut budget = CaptureWorkBudget::default();
     let mut io = ProcScanIo::new();
     let mut file = io

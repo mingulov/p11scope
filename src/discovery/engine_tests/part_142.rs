@@ -15,7 +15,7 @@ fn mo_shared_engine() -> (Engine, PinnedObjectId) {
         .unwrap();
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(MO_VIEW_L), std::process::id()).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(MO_VIEW_L), std::process::id()).unwrap());
     assert!(
         engine
             .publish.plan
@@ -43,7 +43,7 @@ fn mo_sole_engine() -> (Engine, PinnedObjectId, PinnedObjectId) {
         .unwrap();
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(MO_VIEW_B), std::process::id()).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(MO_VIEW_B), std::process::id()).unwrap());
     assert!(
         engine
             .publish.plan
@@ -88,11 +88,11 @@ fn merge_ownership_e1_inventory_shared_pin_stays_claimless() {
     for view in [MO_VIEW_L, MO_VIEW_B] {
         engine
             .view_table.views
-            .push(ProcessView::open(ProcessViewId(view), std::process::id()).unwrap());
+            .push(ProcessView::open(ProcessViewId::for_test(view), std::process::id()).unwrap());
     }
-    let view_r = ProcessViewId(MO_VIEW_R);
-    let view_l = ProcessViewId(MO_VIEW_L);
-    let view_b = ProcessViewId(MO_VIEW_B);
+    let view_r = ProcessViewId::for_test(MO_VIEW_R);
+    let view_l = ProcessViewId::for_test(MO_VIEW_L);
+    let view_b = ProcessViewId::for_test(MO_VIEW_B);
     let object = parts.object;
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
     let carried = engine
@@ -216,10 +216,10 @@ fn merge_ownership_e1_reused_view_id_releases_while_carried_row_rides() {
     for view in [MO_VIEW_R, MO_VIEW_L] {
         engine
             .view_table.views
-            .push(ProcessView::open(ProcessViewId(view), std::process::id()).unwrap());
+            .push(ProcessView::open(ProcessViewId::for_test(view), std::process::id()).unwrap());
     }
-    let view_r = ProcessViewId(MO_VIEW_R);
-    let view_l = ProcessViewId(MO_VIEW_L);
+    let view_r = ProcessViewId::for_test(MO_VIEW_R);
+    let view_l = ProcessViewId::for_test(MO_VIEW_L);
     let object = parts.object;
     assert!(
         engine.publish.pinned.view_claims(view_r).is_some(),
@@ -295,11 +295,11 @@ fn merge_ownership_e1_reused_view_id_releases_while_carried_row_rides() {
     let fresh = engine.allocate_view_id_for_newcomer(me).unwrap();
     assert_eq!(
         fresh,
-        ProcessViewId(100),
+        ProcessViewId::for_test(100),
         "allocation mints once the freed ID is taken"
     );
     let fresh_view = ProcessView::open(fresh, me).unwrap();
-    let module_n = overlay_module(overlay_key(u64::from(fresh.0)));
+    let module_n = overlay_module(overlay_key(u64::from(fresh.get())));
     assert_eq!(module_n.view, fresh);
     let mut pins_n = overlay_view_pin(&module_n, 1004, OVERLAY_SHA, 4, false);
     record_scan_ownership(&mut pins_n, fresh, module_n.key, &module_n.path);
@@ -492,7 +492,7 @@ fn carried_view_ids_system_sequential_views_recycle_ids_and_bound_modules() {
     let named_rows: BTreeSet<u32> = engine
         .publish.modules
         .iter()
-        .map(|module| module.scanned.view.0)
+        .map(|module| module.scanned.view.get())
         .collect();
     assert_eq!(
         *engine.view_table.ids.named(), named_rows,
@@ -663,10 +663,10 @@ fn carried_view_ids_owned_conservative_releases_and_bounds() {
     for view in [MO_VIEW_R, MO_VIEW_L] {
         engine
             .view_table.views
-            .push(ProcessView::open(ProcessViewId(view), std::process::id()).unwrap());
+            .push(ProcessView::open(ProcessViewId::for_test(view), std::process::id()).unwrap());
     }
-    let view_r = ProcessViewId(MO_VIEW_R);
-    let view_l = ProcessViewId(MO_VIEW_L);
+    let view_r = ProcessViewId::for_test(MO_VIEW_R);
+    let view_l = ProcessViewId::for_test(MO_VIEW_L);
     let object = parts.object;
     assert!(
         engine
@@ -736,11 +736,11 @@ fn merge_ownership_e1_inventory_shared_pin_empty_preserve_ends_carry() {
     for view in [MO_VIEW_L, MO_VIEW_B] {
         engine
             .view_table.views
-            .push(ProcessView::open(ProcessViewId(view), std::process::id()).unwrap());
+            .push(ProcessView::open(ProcessViewId::for_test(view), std::process::id()).unwrap());
     }
-    let view_r = ProcessViewId(MO_VIEW_R);
-    let view_l = ProcessViewId(MO_VIEW_L);
-    let view_b = ProcessViewId(MO_VIEW_B);
+    let view_r = ProcessViewId::for_test(MO_VIEW_R);
+    let view_l = ProcessViewId::for_test(MO_VIEW_L);
+    let view_b = ProcessViewId::for_test(MO_VIEW_B);
     let object = parts.object;
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
     let carried = engine
@@ -814,9 +814,9 @@ fn merge_ownership_e2_conservative_shared_pin_stays_claimless() {
         .unwrap();
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(MO_VIEW_L), std::process::id()).unwrap());
-    let view_r = ProcessViewId(MO_VIEW_R);
-    let view_l = ProcessViewId(MO_VIEW_L);
+        .push(ProcessView::open(ProcessViewId::for_test(MO_VIEW_L), std::process::id()).unwrap());
+    let view_r = ProcessViewId::for_test(MO_VIEW_R);
+    let view_l = ProcessViewId::for_test(MO_VIEW_L);
     let object = parts.object;
     let keys: BTreeSet<ObjectKey> = BTreeSet::new();
     let carried = engine

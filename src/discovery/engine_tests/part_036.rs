@@ -105,7 +105,7 @@ fn automatic_exec_unchanged_plan_rearms_pid_targets() {
     // --- Cgroup twin: both callers' unchanged global links stay installed. ---
     let (_twin, mut engine, mut session, _scope_dir) = exec_rearm_cgroup_twin_route();
     let pid0 = engine.view_table.views[0].pid();
-    let sibling_context = engine.loader_registry.ids_for_view(ProcessViewId(1))[0];
+    let sibling_context = engine.loader_registry.ids_for_view(ProcessViewId::for_test(1))[0];
     let slot_view = |engine: &Engine, object: PinnedObjectId| {
         engine
             .publish.modules
@@ -119,14 +119,14 @@ fn automatic_exec_unchanged_plan_rearms_pid_targets() {
         .publish.plan
         .slots
         .iter()
-        .filter(|slot| slot_view(&engine, slot.object) == ProcessViewId(0))
+        .filter(|slot| slot_view(&engine, slot.object) == ProcessViewId::for_test(0))
         .map(|slot| slot.index)
         .collect();
     let sibling_slots: BTreeSet<u32> = engine
         .publish.plan
         .slots
         .iter()
-        .filter(|slot| slot_view(&engine, slot.object) == ProcessViewId(1))
+        .filter(|slot| slot_view(&engine, slot.object) == ProcessViewId::for_test(1))
         .map(|slot| slot.index)
         .collect();
     assert!(
@@ -165,7 +165,7 @@ fn automatic_exec_unchanged_plan_rearms_pid_targets() {
         "neither caller's unchanged global links replace"
     );
     assert_eq!(
-        engine.loader_registry.ids_for_view(ProcessViewId(1)),
+        engine.loader_registry.ids_for_view(ProcessViewId::for_test(1)),
         [sibling_context],
         "the sibling caller stays live on its original context"
     );
@@ -587,7 +587,7 @@ fn two_view_selection_claims_retire_independently() {
     let (mut fixture, mut engine, mut session, first_binding) = attached_selection_route();
     let provider_path = PathBuf::from(&engine.publish.modules[0].scanned.path);
     let peer_pid = fixture.spawn_peer();
-    let second_view = ProcessView::open(ProcessViewId(1), peer_pid).unwrap();
+    let second_view = ProcessView::open(ProcessViewId::for_test(1), peer_pid).unwrap();
     let second_view_id = second_view.id();
     let (cgroup_engine, _scope_dir) = engine_over_cgroup_naming(&[engine.view_table.views[0].pid(), peer_pid]);
     engine.inputs.scope = cgroup_engine.inputs.scope;

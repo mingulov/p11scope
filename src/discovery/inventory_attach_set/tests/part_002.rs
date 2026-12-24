@@ -209,7 +209,7 @@ fn copyup_module_for(
             double_loaded: false,
             same_file_loads: 1,
             pre_copy_up: pre,
-            view: ProcessViewId(0),
+            view: ProcessViewId::for_test(0),
             mount_namespace: MountNamespaceId {
                 device: 1,
                 inode: 1,

@@ -150,7 +150,7 @@ fn genuine_104_slot_32_table_stays_full() {
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
-        view: ProcessViewId(0),
+        view: ProcessViewId::for_test(0),
         mount_namespace: MountNamespaceId {
             device: 1,
             inode: 1,

@@ -112,7 +112,7 @@ fn a_candidate_naming_only_live_views_marks_no_generation_gap() {
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
     wait_sleep_child_settled(child.pid());
-    let view = ProcessView::open(ProcessViewId(18), child.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(18), child.pid()).unwrap();
     let id = view.id();
     let mut engine = Engine::empty();
     engine.view_table.views.push(view);
@@ -158,7 +158,7 @@ fn a_candidate_stale_only_by_exited_views_marks_no_generation_gap() {
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
     wait_sleep_child_settled(child.pid());
-    let view = ProcessView::open(ProcessViewId(19), child.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(19), child.pid()).unwrap();
     let id = view.id();
     let mut engine = Engine::empty();
     engine.view_table.views.push(view);
@@ -300,7 +300,7 @@ fn a_dead_stale_view_beside_a_live_newcomer_target_stays_loud() {
     let dead = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
     wait_sleep_child_settled(dead.pid());
-    let dead_view = ProcessView::open(ProcessViewId(4400), dead.pid()).unwrap();
+    let dead_view = ProcessView::open(ProcessViewId::for_test(4400), dead.pid()).unwrap();
     let dead_id = dead_view.id();
     let mut engine = Engine::empty();
     engine.view_table.views.push(live_view);
@@ -383,17 +383,17 @@ fn stale_views_all_dead_fails_closed_on_any_live_or_unknown_view() {
     let live = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
     wait_sleep_child_settled(live.pid());
-    let live_view = ProcessView::open(ProcessViewId(20), live.pid()).unwrap();
+    let live_view = ProcessView::open(ProcessViewId::for_test(20), live.pid()).unwrap();
     let dead = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
     wait_sleep_child_settled(dead.pid());
-    let dead_view = ProcessView::open(ProcessViewId(21), dead.pid()).unwrap();
+    let dead_view = ProcessView::open(ProcessViewId::for_test(21), dead.pid()).unwrap();
     dead.close();
 
     // A pid reused by a live process: the original generation is gone
     // but the pid reads live.
     let reused_view =
-        crate::process::reused_process_view_for_test(ProcessViewId(23), live.pid()).unwrap();
+        crate::process::reused_process_view_for_test(ProcessViewId::for_test(23), live.pid()).unwrap();
     // An unanswerable pin on a zombie: the generation reads dead but
     // the pin verdict is an error, so the set stays loud. The zombie is
     // never waited until the end, so its pid cannot be reused mid-test.
@@ -402,7 +402,7 @@ fn stale_views_all_dead_fails_closed_on_any_live_or_unknown_view() {
     wait_sleep_child_settled(zombie.pid());
     let zombie_pid = zombie.pid();
     let zombie_view =
-        crate::process::unprovable_process_view_for_test(ProcessViewId(24), zombie_pid).unwrap();
+        crate::process::unprovable_process_view_for_test(ProcessViewId::for_test(24), zombie_pid).unwrap();
     zombie.inner_mut().kill().unwrap();
     for _ in 0..200 {
         if crate::process::generation_dead(zombie_pid) {
@@ -418,31 +418,31 @@ fn stale_views_all_dead_fails_closed_on_any_live_or_unknown_view() {
     let extra: [&ProcessView; 0] = [];
     let set = |ids: &[ProcessViewId]| ids.iter().copied().collect::<BTreeSet<_>>();
     assert!(
-        stale_views_all_dead(&set(&[ProcessViewId(21)]), &views, &extra),
+        stale_views_all_dead(&set(&[ProcessViewId::for_test(21)]), &views, &extra),
         "a reaped generation reads dead"
     );
     assert!(
-        !stale_views_all_dead(&set(&[ProcessViewId(20)]), &views, &extra),
+        !stale_views_all_dead(&set(&[ProcessViewId::for_test(20)]), &views, &extra),
         "a live generation reads live"
     );
     assert!(
-        !stale_views_all_dead(&set(&[ProcessViewId(23)]), &views, &extra),
+        !stale_views_all_dead(&set(&[ProcessViewId::for_test(23)]), &views, &extra),
         "a pid reused by a live process reads live"
     );
     assert!(
-        !stale_views_all_dead(&set(&[ProcessViewId(24)]), &views, &extra),
+        !stale_views_all_dead(&set(&[ProcessViewId::for_test(24)]), &views, &extra),
         "an unanswerable pin on a dead pid reads unproven"
     );
     assert!(
         !stale_views_all_dead(
-            &set(&[ProcessViewId(20), ProcessViewId(21)]),
+            &set(&[ProcessViewId::for_test(20), ProcessViewId::for_test(21)]),
             &views,
             &extra
         ),
         "one live generation keeps the set loud"
     );
     assert!(
-        !stale_views_all_dead(&set(&[ProcessViewId(22)]), &views, &extra),
+        !stale_views_all_dead(&set(&[ProcessViewId::for_test(22)]), &views, &extra),
         "an unknown view reads unproven"
     );
     live.close();

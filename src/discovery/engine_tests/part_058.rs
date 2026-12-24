@@ -384,15 +384,15 @@ fn refresh_releases_view_ids_at_the_post_retirement_preflight_exits() {
 fn unadmitted_view_ids_stay_allocated_while_engine_state_names_them() {
     let (mut engine, module, _, _) = engine_with_overlay(7);
     let claimed = module.view;
-    let listed = ProcessViewId(claimed.0 + 1);
-    let intended = ProcessViewId(claimed.0 + 2);
-    let free = ProcessViewId(claimed.0 + 3);
+    let listed = ProcessViewId::for_test(claimed.get() + 1);
+    let intended = ProcessViewId::for_test(claimed.get() + 2);
+    let free = ProcessViewId::for_test(claimed.get() + 3);
     // The committed module moves to `listed`; its pin claims stay on `claimed`.
     engine.publish.modules[0].scanned.view = listed;
     engine
         .retire.retirement_intents
         .insert(intended, RetirementCause::GenerationLost);
-    engine.view_table.ids.set_next(free.0 + 1);
+    engine.view_table.ids.set_next(free.get() + 1);
     assert!(engine.publish.pinned.view_claims(claimed).is_some());
     assert!(engine.publish.pinned.view_claims(listed).is_none());
 
@@ -411,7 +411,7 @@ fn unadmitted_view_ids_stay_allocated_while_engine_state_names_them() {
 
     assert_eq!(
         engine.view_table.ids.retired(),
-        vec![free.0],
+        vec![free.get()],
         "only the ID nothing names returns to the pool"
     );
 
@@ -436,7 +436,7 @@ fn unadmitted_view_ids_stay_allocated_while_engine_state_names_them() {
         "settlement drains the leftover intent"
     );
     assert!(
-        engine.view_table.ids.retired().contains(&intended.0),
+        engine.view_table.ids.retired().contains(&intended.get()),
         "the settled ID returns to the pool: {:?}",
         engine.view_table.ids.retired()
     );
@@ -686,7 +686,7 @@ fn a_closed_tick_leaves_a_newcomer_unpublished_and_requested() {
             .collect::<Vec<_>>()
     );
     assert!(
-        engine.publish.pinned.view_claims(ProcessViewId(0)).is_none(),
+        engine.publish.pinned.view_claims(ProcessViewId::for_test(0)).is_none(),
         "a closed tick commits no newcomer pin claim"
     );
     let (active, _) = u07_provider_slots(&engine, "u07-closed.so");

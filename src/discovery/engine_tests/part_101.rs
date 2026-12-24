@@ -5,7 +5,7 @@ fn collected_finish_services_matched_leader_exit_assessments() {
     let originals: Vec<_> = children
         .iter()
         .enumerate()
-        .map(|(index, child)| ProcessView::open(ProcessViewId(index as u32), child.pid()).unwrap())
+        .map(|(index, child)| ProcessView::open(ProcessViewId::for_test(index as u32), child.pid()).unwrap())
         .collect();
     let admissions: Vec<_> = originals.iter().map(ProcessView::view_admission).collect();
     let views: Vec<_> = originals.iter().map(ProcessView::id).collect();

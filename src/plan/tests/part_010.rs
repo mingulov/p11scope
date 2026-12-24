@@ -197,7 +197,7 @@ fn a_growth_seen_through_two_views_is_omitted_once() {
     let existing = PinnedObjectId(10);
     let (mut plan, grown) = grown_provider(existing, "/proc/self/fd/10", MAX_SLOTS - 1, 2);
     let mut other_view = grown.clone();
-    other_view.scanned.view = ProcessViewId(1);
+    other_view.scanned.view = ProcessViewId::for_test(1);
     let before = plan.clone();
 
     let rebuilt = plan.rebuild_from_sources(&[grown, other_view], &[], &PinnedObjects::empty());

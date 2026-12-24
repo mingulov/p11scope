@@ -141,7 +141,7 @@
         engine.frame.frame_work_budget_ns = 100_000_000;
         engine
             .view_table.views
-            .push(ProcessView::open(ProcessViewId(0), std::process::id()).unwrap());
+            .push(ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap());
         let proof = ProofSession::test_session();
         proof.test_set_time(6);
         (
@@ -179,7 +179,7 @@
         engine.view_table.views.clear();
         engine
             .view_table.views
-            .push(ProcessView::open(ProcessViewId(0), pid).unwrap());
+            .push(ProcessView::open(ProcessViewId::for_test(0), pid).unwrap());
         io.proof = ProofSession::test_scope(&engine.inputs.scope, true);
         io.proof.test_set_time(6);
         io.sample_os = true;
@@ -329,7 +329,7 @@
         engine.view_table.views.clear();
         engine
             .view_table.views
-            .push(ProcessView::open(ProcessViewId(0), child.0.id()).unwrap());
+            .push(ProcessView::open(ProcessViewId::for_test(0), child.0.id()).unwrap());
         seed(&mut engine, &mut io);
         assert_eq!(calls_pid(&io, child.0.id(), 20, 11, 0), 1);
         io.cookie.set(Some(11));
@@ -438,13 +438,13 @@
         engine.frame.frame_work_budget_ns = 100_000_000;
         seed(&mut engine, &mut io);
         engine.owned_run.owned_initial_exec = Some(OwnedInitialExec {
-            view: ProcessViewId(0),
+            view: ProcessViewId::for_test(0),
             context,
             revalidated: true,
         });
         exec(&io, 9, std::process::id());
         assert!(
-            engine.acknowledge_owned_initial_exec(ProcessViewId(0)),
+            engine.acknowledge_owned_initial_exec(ProcessViewId::for_test(0)),
             "ordinary owned handoff is accepted independently"
         );
         assert!(verify(&mut engine, &mut io).is_empty());
@@ -623,7 +623,7 @@
                 ParkedSleep::spawn_unparked(std::process::Command::new("/bin/sleep").arg("600"));
             engine
                 .view_table.views
-                .push(ProcessView::open(ProcessViewId(id), guard.pid()).unwrap());
+                .push(ProcessView::open(ProcessViewId::for_test(id), guard.pid()).unwrap());
             children.0.push(guard);
         }
         io.expire_on_sample.set(Some(1));
@@ -801,7 +801,7 @@
         let children = Children(vec![ParkedSleep::spawn_unparked(
             std::process::Command::new("/bin/sleep").arg("600"),
         )]);
-        let view = ProcessView::open(ProcessViewId(1), children.0[0].pid()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(1), children.0[0].pid()).unwrap();
         engine.view_table.views.insert(0, view);
         io.proof = ProofSession::test_scope(&Scope::Pid(std::process::id()), true);
         io.proof.test_set_time(6);
@@ -835,7 +835,7 @@
         let held: Vec<_> = (0..16383).map(|_| io.proof.reserve(0).unwrap()).collect();
         engine
             .view_table.views
-            .push(ProcessView::open(ProcessViewId(0), std::process::id()).unwrap());
+            .push(ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap());
         let before = io.health_reads.get();
         assert!(service(&mut engine, &mut io).is_empty());
         assert!(engine.trace.trace_seeds.is_empty());

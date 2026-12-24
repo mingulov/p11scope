@@ -48,8 +48,8 @@ fn corroboration_marks_the_exact_reconciled_object_not_the_raw_key_peer() {
             interfaces: vec![],
         },
     };
-    let first = module(ProcessViewId(0), PinnedObjectId(100), "/first.so", 0x10);
-    let second = module(ProcessViewId(0), PinnedObjectId(200), "/second.so", 0x20);
+    let first = module(ProcessViewId::for_test(0), PinnedObjectId(100), "/first.so", 0x10);
+    let second = module(ProcessViewId::for_test(0), PinnedObjectId(200), "/second.so", 0x20);
     let mut counters = DiscoveryCounters::default();
     let mut tombstones = BTreeSet::new();
     let plan = build_current_plan(
@@ -152,8 +152,8 @@ fn pending_fallback_outcome_follows_the_final_overlay_canonical_id_without_autho
             interfaces: vec![],
         },
     };
-    let first = module(ProcessViewId(0), "/overlay/first.so");
-    let second = module(ProcessViewId(1), "/overlay/second.so");
+    let first = module(ProcessViewId::for_test(0), "/overlay/first.so");
+    let second = module(ProcessViewId::for_test(1), "/overlay/second.so");
     let mut counters = DiscoveryCounters::default();
     let corroborated = bind_pending_corroboration(
         vec![PendingCorroboration {
@@ -203,7 +203,7 @@ fn pending_corroboration_rebuild_resolves_the_current_final_id() {
             double_loaded: false,
             same_file_loads: 1,
             pre_copy_up: None,
-            view: ProcessViewId(0),
+            view: ProcessViewId::for_test(0),
             mount_namespace: current_mount_namespace(),
             key,
             path: "/stable-view.so".into(),
@@ -319,7 +319,7 @@ fn manifest_deep_nesting_is_a_typed_refusal() {
 fn pinned_owned_fixture() -> (Vec<ScannedModule>, PinnedObjects) {
     let object = crate::discovery::identity::test_fixture::small_owned_object();
     let key = object_facts(object).0;
-    let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let modules = vec![ScannedModule {
         table_decode_attempted: false,
         key_is_identity: false,
@@ -416,7 +416,7 @@ fn scanned_module_for(view: &ProcessView, path: &std::path::Path) -> ScannedModu
 #[test]
 fn provider_pin_charges_hashing_to_the_window_not_the_object() {
     let (_dir, path) = large_pinnable_provider();
-    let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let modules = vec![scanned_module_for(&view, &path)];
     let mut budget = CaptureWorkBudget::new(ScanLimits {
         per_object_bytes: 1 << 20,
@@ -440,7 +440,7 @@ fn inventory_provider_pin_charges_hashing_to_the_window_not_the_object() {
         InventoryDiscoveryLimits, InventoryRetainedLimits, InventoryWindowLimits, WindowId,
     };
     let (_dir, path) = large_pinnable_provider();
-    let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let modules = vec![scanned_module_for(&view, &path)];
     let window = InventoryWindowLimits::new(8 << 20, 1 << 20, 4096, 32768, 4096).unwrap();
     let retained = InventoryRetainedLimits::new(512, 512, 512, 4, 4, 64 * 1024).unwrap();
@@ -523,7 +523,7 @@ fn coordinator_reuses_one_budget_across_process_scans_and_hashes() {
     let hints = vec![exe];
     let hooks = HookRegistry::builtin();
     let mut counters = DiscoveryCounters::default();
-    let first_view = ProcessView::open(ProcessViewId(0), pid).unwrap();
+    let first_view = ProcessView::open(ProcessViewId::for_test(0), pid).unwrap();
     let mut stage = crate::timing::StageTimings::new();
     let (_, first) = scan_and_pin(
         &first_view,
@@ -535,7 +535,7 @@ fn coordinator_reuses_one_budget_across_process_scans_and_hashes() {
         &mut stage,
     )
     .unwrap();
-    let second_view = ProcessView::open(ProcessViewId(1), pid).unwrap();
+    let second_view = ProcessView::open(ProcessViewId::for_test(1), pid).unwrap();
     let (_, second) = scan_and_pin(
         &second_view,
         &hints,
@@ -569,7 +569,7 @@ fn coordinator_reuses_one_budget_across_process_scans_and_hashes() {
     );
     let mut fresh_budget = CaptureWorkBudget::new(limits);
     let mut fresh_counters = DiscoveryCounters::default();
-    let fresh_view = ProcessView::open(ProcessViewId(2), pid).unwrap();
+    let fresh_view = ProcessView::open(ProcessViewId::for_test(2), pid).unwrap();
     let (_, fresh) = scan_and_pin(
         &fresh_view,
         &hints,

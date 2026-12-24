@@ -785,7 +785,7 @@
         assert!(pinned.attach_path_for(plan.modules[0].object).is_ok());
         assert_eq!(
             pinned
-                .view_claims(ProcessViewId(102))
+                .view_claims(ProcessViewId::for_test(102))
                 .expect("first view")
                 .targets
                 .len(),
@@ -793,7 +793,7 @@
         );
         assert_eq!(
             pinned
-                .view_claims(ProcessViewId(104))
+                .view_claims(ProcessViewId::for_test(104))
                 .expect("second view")
                 .targets
                 .len(),

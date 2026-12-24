@@ -226,7 +226,7 @@ fn p2_refuse_then_exit(
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null()),
     );
-    let view = ProcessView::open(ProcessViewId(711), child.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(711), child.pid()).unwrap();
     let result = scan_and_pin_with(
         &view,
         &[],
@@ -736,7 +736,7 @@ fn module_only_batch_drops_records_and_loader_work() {
     engine.inputs.scope = Scope::System;
     let context = crate::discovery::loader::LoaderContextId::from_case_id(0);
     let key = PendingLoaderScanKey {
-        view: ProcessViewId(7),
+        view: ProcessViewId::for_test(7),
         context,
     };
     engine.loader.pending_loader_scans.insert(key, (10, 1));
@@ -767,7 +767,7 @@ fn module_only_batch_drops_records_and_loader_work() {
 fn module_only_arm_initial_views_never_arms() {
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     wait_sleep_child_settled(child.pid());
-    let view = ProcessView::open(ProcessViewId(0), child.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), child.pid()).unwrap();
     let mut engine = Engine::empty();
     engine.inputs.module_only = vec![PathBuf::from("/opt/p.so")];
     engine.view_table.views.push(view);

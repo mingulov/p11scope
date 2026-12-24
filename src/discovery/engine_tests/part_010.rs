@@ -840,9 +840,9 @@ fn each_module_uses_its_own_immediate_attach_completion() {
 
 #[test]
 fn generation_precheck_reports_exact_missing_view_ids() {
-    let current = ProcessView::open(ProcessViewId(2), std::process::id()).unwrap();
-    let expected: BTreeSet<_> = [ProcessViewId(9)].into_iter().collect();
-    let requested: BTreeSet<_> = [current.id(), ProcessViewId(9)].into_iter().collect();
+    let current = ProcessView::open(ProcessViewId::for_test(2), std::process::id()).unwrap();
+    let expected: BTreeSet<_> = [ProcessViewId::for_test(9)].into_iter().collect();
+    let requested: BTreeSet<_> = [current.id(), ProcessViewId::for_test(9)].into_iter().collect();
     assert_eq!(
         stale_process_views(&[current], &[], &requested),
         expected,
@@ -852,7 +852,7 @@ fn generation_precheck_reports_exact_missing_view_ids() {
 
 #[test]
 fn lifecycle_records_bind_once_to_the_admitted_process_view() {
-    let view = ProcessView::open(ProcessViewId(12), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(12), std::process::id()).unwrap();
     let admitted = view.admitted_ns();
     let pid = view.pid();
     assert_eq!(
@@ -865,15 +865,15 @@ fn lifecycle_records_bind_once_to_the_admitted_process_view() {
         None,
         "a delayed record from before this retained generation cannot retire it"
     );
-    let view = ProcessView::open(ProcessViewId(13), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(13), std::process::id()).unwrap();
     assert_eq!(
         lifecycle_retirement(&[view], pid, u64::MAX, DISCOVERY_KIND_EXEC),
-        Some((ProcessViewId(13), RetirementCause::ExecRefresh))
+        Some((ProcessViewId::for_test(13), RetirementCause::ExecRefresh))
     );
-    let view = ProcessView::open(ProcessViewId(14), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(14), std::process::id()).unwrap();
     assert_eq!(
         lifecycle_retirement(&[view], pid, u64::MAX, DISCOVERY_KIND_LEADER_EXIT),
-        Some((ProcessViewId(14), RetirementCause::ExpectedRemoval))
+        Some((ProcessViewId::for_test(14), RetirementCause::ExpectedRemoval))
     );
 }
 
@@ -883,7 +883,7 @@ fn lifecycle_records_bind_once_to_the_admitted_process_view() {
 #[test]
 fn a_stronger_retirement_finding_replaces_the_queued_cause() {
     use RetirementCause::{ExecRefresh, ExpectedRemoval, GenerationLost};
-    let view = ProcessViewId(4);
+    let view = ProcessViewId::for_test(4);
     for (queued, found, kept) in [
         (ExpectedRemoval, GenerationLost, GenerationLost),
         (ExecRefresh, ExpectedRemoval, ExpectedRemoval),

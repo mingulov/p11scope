@@ -14,7 +14,7 @@ fn arm_shell_on_budget(shell: &StoppedShell, budget: &mut CaptureWorkBudget) -> 
     engine.inputs.scope = Scope::Pid(pid);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), pid).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(0), pid).unwrap());
     engine.budget = std::mem::take(budget);
     let before = engine.budget.attempted_io_bytes();
     let mut session = ScriptedSession::default();
@@ -52,7 +52,7 @@ fn arming_views_that_share_one_loader_reads_its_bytes_once() {
     let first = StoppedShell::spawn();
     let second = StoppedShell::spawn();
     let third = StoppedShell::spawn();
-    let probe = ProcessView::open(ProcessViewId(0), first.0.id()).unwrap();
+    let probe = ProcessView::open(ProcessViewId::for_test(0), first.0.id()).unwrap();
     let mut sizing = CaptureWorkBudget::default();
     let locator = Engine::loader_locator(&probe, &mut sizing)
         .unwrap()
@@ -99,7 +99,7 @@ fn arming_views_that_share_one_loader_reads_its_bytes_once() {
 fn loader_facts_reuse_only_the_unchanged_file() {
     use std::os::unix::fs::PermissionsExt as _;
     let shell = StoppedShell::spawn();
-    let view = ProcessView::open(ProcessViewId(0), shell.0.id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), shell.0.id()).unwrap();
     let locator = Engine::loader_locator(&view, &mut CaptureWorkBudget::default())
         .unwrap()
         .expect("/bin/sh is a dynamic executable with a PT_INTERP loader");
@@ -231,7 +231,7 @@ fn two_gib_dynamic_executable_arms_without_hashing_the_executable() {
         (fixture_executable.dev(), fixture_executable.ino()),
         "the stopped child must execute the enlarged fixture"
     );
-    let view = ProcessView::open(ProcessViewId(0), child.0.id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), child.0.id()).unwrap();
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::Pid(child.0.id());
     engine.view_table.views.push(view);
@@ -305,7 +305,7 @@ fn engine_with_exec_refreshed_loader_for(
 ) -> (Engine, LoaderContextId, ProcessViewId) {
     use scopekit_elf::SymbolFact;
 
-    let view = ProcessView::open(ProcessViewId(0), pid).expect("a live process view");
+    let view = ProcessView::open(ProcessViewId::for_test(0), pid).expect("a live process view");
     let view_id = view.id();
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::Pid(pid);
@@ -445,10 +445,10 @@ fn a_generation_change_a_pin_proves_was_an_exit_is_not_a_loss() {
     let mut engine = Engine::empty();
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(0), child.pid()).unwrap());
     engine.view_table.ids.set_next(1);
 
-    engine.mark_generation_change(ProcessViewId(0), "live loader arming", "scripted");
+    engine.mark_generation_change(ProcessViewId::for_test(0), "live loader arming", "scripted");
     assert_eq!(
         engine.publish.counters.object_skips.len(),
         1,
@@ -458,7 +458,7 @@ fn a_generation_change_a_pin_proves_was_an_exit_is_not_a_loss() {
     child.close();
 
     engine.publish.counters.object_skips.clear();
-    engine.mark_generation_change(ProcessViewId(0), "live loader arming", "scripted");
+    engine.mark_generation_change(ProcessViewId::for_test(0), "live loader arming", "scripted");
     assert!(
         engine.publish.counters.object_skips.is_empty(),
         "a generation the retained pin proves ended is not a lost one: {:?}",

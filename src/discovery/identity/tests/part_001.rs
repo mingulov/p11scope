@@ -141,36 +141,36 @@
         // Spec §3: ((live ∪ fresh) − retired) ∪ declined. Still-listed
         // retiring views lose; explicitly retained declined views win;
         // every other view owns nothing. All authorizes everything.
-        let live = BTreeSet::from([ProcessViewId(1), ProcessViewId(2)]);
-        let fresh = BTreeSet::from([ProcessViewId(3)]);
-        let declined = BTreeSet::from([ProcessViewId(4)]);
-        let retired = BTreeSet::from([ProcessViewId(2), ProcessViewId(5)]);
+        let live = BTreeSet::from([ProcessViewId::for_test(1), ProcessViewId::for_test(2)]);
+        let fresh = BTreeSet::from([ProcessViewId::for_test(3)]);
+        let declined = BTreeSet::from([ProcessViewId::for_test(4)]);
+        let retired = BTreeSet::from([ProcessViewId::for_test(2), ProcessViewId::for_test(5)]);
         let authority = ClaimAuthority::candidate(&live, &fresh, &declined, &retired);
         for view in [1, 3, 4] {
             assert!(
-                authority.authorizes(ProcessViewId(view)),
+                authority.authorizes(ProcessViewId::for_test(view)),
                 "live, fresh and declined views own claims: {view}"
             );
         }
         for view in [2, 5, 6] {
             assert!(
-                !authority.authorizes(ProcessViewId(view)),
+                !authority.authorizes(ProcessViewId::for_test(view)),
                 "retired-tick and unknown views own nothing: {view}"
             );
         }
         let all = ClaimAuthority::All;
         for view in [1, 2, 5, 6] {
             assert!(
-                all.authorizes(ProcessViewId(view)),
+                all.authorizes(ProcessViewId::for_test(view)),
                 "the fresh-scan authority authorizes every view: {view}"
             );
         }
         // The scrub set: ridden-but-unauthorized views plus views retired
         // by name this tick; nothing else is touched.
-        let ridden = BTreeSet::from([ProcessViewId(1), ProcessViewId(2), ProcessViewId(6)]);
+        let ridden = BTreeSet::from([ProcessViewId::for_test(1), ProcessViewId::for_test(2), ProcessViewId::for_test(6)]);
         assert_eq!(
             authority.denied(&ridden, &retired),
-            vec![ProcessViewId(2), ProcessViewId(5), ProcessViewId(6)],
+            vec![ProcessViewId::for_test(2), ProcessViewId::for_test(5), ProcessViewId::for_test(6)],
             "denied covers ridden-unauthorized plus retired-by-name"
         );
         assert!(
@@ -187,7 +187,7 @@
         let key = overlay(90);
         let module_r = module(key);
         let mut module_l = module(key);
-        module_l.view = ProcessViewId(91);
+        module_l.view = ProcessViewId::for_test(91);
         module_l.mount_namespace = crate::process::MountNamespaceId {
             device: 1,
             inode: 91,
@@ -198,10 +198,10 @@
                 .is_empty()
         );
         let authority = ClaimAuthority::candidate(
-            &BTreeSet::from([ProcessViewId(91)]),
+            &BTreeSet::from([ProcessViewId::for_test(91)]),
             &BTreeSet::new(),
             &BTreeSet::new(),
-            &BTreeSet::from([ProcessViewId(90)]),
+            &BTreeSet::from([ProcessViewId::for_test(90)]),
         );
         let (bound, skipped) =
             bind_scanned_modules_gated(&[module_r, module_l], &mut pins, &authority);
@@ -212,11 +212,11 @@
             "both views resolve one canonical pin"
         );
         assert!(
-            pins.view_claims(ProcessViewId(90)).is_none(),
+            pins.view_claims(ProcessViewId::for_test(90)).is_none(),
             "the unauthorized view files no claims"
         );
         assert!(
-            pins.view_claims(ProcessViewId(91)).is_some(),
+            pins.view_claims(ProcessViewId::for_test(91)).is_some(),
             "the authorized co-owner keeps its claims"
         );
     }
@@ -239,7 +239,7 @@
         );
         // A module over it pins through the real open/identity path under
         // the default budget.
-        let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
         let module = test_fixture::small_owned_module(&view);
         let mut budget = CaptureWorkBudget::default();
         let (pins, skipped) =
@@ -331,8 +331,8 @@
     /// probe is only required to agree with the mount-table key).
     #[test]
     fn one_file_two_domains_merges_without_ambiguity() {
-        let view_a = ProcessView::open(ProcessViewId(101), std::process::id()).unwrap();
-        let view_b = ProcessView::open(ProcessViewId(102), std::process::id()).unwrap();
+        let view_a = ProcessView::open(ProcessViewId::for_test(101), std::process::id()).unwrap();
+        let view_b = ProcessView::open(ProcessViewId::for_test(102), std::process::id()).unwrap();
         let module_a = test_fixture::small_owned_module(&view_a);
         let module_b = test_fixture::small_owned_module(&view_b);
         let mut budget = CaptureWorkBudget::default();
@@ -365,7 +365,7 @@
     /// the mount id is scripted on a clone of a real pin.
     #[test]
     fn same_file_across_mount_tables_compares_equal_on_proof() {
-        let view = ProcessView::open(ProcessViewId(111), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(111), std::process::id()).unwrap();
         let module = test_fixture::small_owned_module(&view);
         let mut budget = CaptureWorkBudget::default();
         let (pins, skipped) =
@@ -412,8 +412,8 @@
     /// real pin, so the escape is exercised on every filesystem.
     #[test]
     fn device_divergent_twin_of_one_file_merges_on_proof() {
-        let view_a = ProcessView::open(ProcessViewId(121), std::process::id()).unwrap();
-        let view_b = ProcessView::open(ProcessViewId(122), std::process::id()).unwrap();
+        let view_a = ProcessView::open(ProcessViewId::for_test(121), std::process::id()).unwrap();
+        let view_b = ProcessView::open(ProcessViewId::for_test(122), std::process::id()).unwrap();
         let module_a = test_fixture::small_owned_module(&view_a);
         let module_b = test_fixture::small_owned_module(&view_b);
         let mut budget = CaptureWorkBudget::default();
@@ -467,8 +467,8 @@
     /// still names the first file's bytes, and nothing merges.
     #[test]
     fn device_divergent_twin_of_a_different_file_is_refused_as_skew() {
-        let view_a = ProcessView::open(ProcessViewId(131), std::process::id()).unwrap();
-        let view_b = ProcessView::open(ProcessViewId(132), std::process::id()).unwrap();
+        let view_a = ProcessView::open(ProcessViewId::for_test(131), std::process::id()).unwrap();
+        let view_b = ProcessView::open(ProcessViewId::for_test(132), std::process::id()).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let other_path = second_owned_object(&dir);
         let module_a = test_fixture::small_owned_module(&view_a);
@@ -608,8 +608,8 @@
             first_dev, second_dev,
             "the live pair needs two btrfs subvolumes, got one device ({first_dev}) for {first:?} and {second:?}"
         );
-        assert_two_domain_merge_for(first, ProcessViewId(301), ProcessViewId(302));
-        assert_two_domain_merge_for(second, ProcessViewId(303), ProcessViewId(304));
+        assert_two_domain_merge_for(first, ProcessViewId::for_test(301), ProcessViewId::for_test(302));
+        assert_two_domain_merge_for(second, ProcessViewId::for_test(303), ProcessViewId::for_test(304));
     }
 
     /// Pin one ELF twice (two views) and assert the twin-domain merge.
@@ -752,7 +752,7 @@
             .unwrap()
             .set_len(300 * 1024 * 1024)
             .unwrap();
-        let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
         let file = open_object(&path).unwrap();
         let mapping = mapping_file_key(&file).unwrap();
         let key = ObjectKey {

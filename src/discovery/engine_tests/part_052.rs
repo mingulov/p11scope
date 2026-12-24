@@ -29,10 +29,10 @@ fn unchanged_tick_fast_path_matches_full_rebuilds_tick_for_tick() {
         engine.turnover.max_scan_pids = 2;
         engine
             .view_table.views
-            .push(ProcessView::open(ProcessViewId(0), p1).unwrap());
+            .push(ProcessView::open(ProcessViewId::for_test(0), p1).unwrap());
         engine
             .view_table.views
-            .push(ProcessView::open(ProcessViewId(1), p2).unwrap());
+            .push(ProcessView::open(ProcessViewId::for_test(1), p2).unwrap());
         engine.view_table.ids.set_next(2);
         assert!(engine.request_refresh_consumed(p3, Some(1_000)));
         engine
@@ -210,10 +210,10 @@ fn unchanged_tick_builder_matches_full_build_over_recorded_inputs() {
     recorder.turnover.max_scan_pids = 2;
     recorder
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), p1).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(0), p1).unwrap());
     recorder
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), p2).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(1), p2).unwrap());
     recorder.view_table.ids.set_next(2);
     assert!(recorder.request_refresh_consumed(p3, Some(1_000)));
     refresh_inventory_once(&mut recorder);
@@ -517,7 +517,7 @@ fn loader_pin_reuse_adds_a_view_to_an_existing_exact_loader() {
         })
         .collect();
     let mut loader_module = fixture.loader.clone();
-    loader_module.view = ProcessViewId(225);
+    loader_module.view = ProcessViewId::for_test(225);
     for paired in [&mut engine, &mut reference] {
         paired
             .view_table.views

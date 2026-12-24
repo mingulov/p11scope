@@ -508,7 +508,7 @@ fn an_exec_refresh_never_queues_its_live_view_for_conservative_retirement() {
     engine
         .view_table.views
         .push(ProcessView::open(module.view, pid).unwrap());
-    engine.view_table.ids.set_next(module.view.0 + 1);
+    engine.view_table.ids.set_next(module.view.get() + 1);
     engine
         .retire.retirement_intents
         .insert(module.view, RetirementCause::ExecRefresh);
@@ -567,7 +567,7 @@ fn a_capture_refresh_ends_on_a_proven_exit_instead_of_failing() {
 
     wait_sleep_child_settled(child.pid());
     let pid = child.pid();
-    let view = ProcessView::open(ProcessViewId(0), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), pid).unwrap();
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::Pid(pid);
     engine.view_table.views.push(view);

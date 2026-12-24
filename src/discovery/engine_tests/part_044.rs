@@ -514,9 +514,9 @@ fn assert_owned_child_reaped(view: &ProcessView) {
 fn owned_mapper_cleanup_oracle_rejects_an_exited_unreaped_child() {
     let mut child = OwnedMapper::ready();
     let pid = child.pid();
-    let view = ProcessView::open(ProcessViewId(0), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), pid).unwrap();
     let fallback =
-        crate::process::start_time_pinned_process_view_for_test(ProcessViewId(0), pid).unwrap();
+        crate::process::start_time_pinned_process_view_for_test(ProcessViewId::for_test(0), pid).unwrap();
     child.0.kill().unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
@@ -573,7 +573,7 @@ fn owned_mapper_rejects_bad_readiness_and_reaps_the_child() {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped()),
     );
-    let view = ProcessView::open(ProcessViewId(0), owned.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), owned.pid()).unwrap();
     let error = OwnedMapper::from_child(owned.into_inner(), std::time::Duration::from_secs(5))
         .err()
         .expect("a foreign acknowledgement must be rejected");
@@ -591,7 +591,7 @@ fn owned_mapper_bounds_partial_readiness_and_reaps_the_child() {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped()),
     );
-    let view = ProcessView::open(ProcessViewId(0), owned.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), owned.pid()).unwrap();
     let error = OwnedMapper::from_child(owned.into_inner(), std::time::Duration::from_millis(50))
         .err()
         .expect("an incomplete acknowledgement must reach its deadline");
@@ -815,7 +815,7 @@ fn pin_test_modules(view: &ProcessView, modules: &[ScannedModule]) -> PinnedObje
 fn engine_with_one_accepted_provider() -> (ParkedSleep, Engine, Vec<ScannedModule>) {
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     wait_sleep_child_settled(child.pid());
-    let view = ProcessView::open(ProcessViewId(3), child.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(3), child.pid()).unwrap();
     let modules = child_provider_modules(&view);
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::Pid(child.pid());

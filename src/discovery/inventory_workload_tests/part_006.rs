@@ -71,7 +71,7 @@ mod c1b {
             pre_copy_up: false,
             mappings: callers
                 .iter()
-                .map(|pid| (*pid, (*pid == REP).then_some(ProcessViewId(0))))
+                .map(|pid| (*pid, (*pid == REP).then_some(ProcessViewId::for_test(0))))
                 .collect(),
             observations: callers
                 .iter()

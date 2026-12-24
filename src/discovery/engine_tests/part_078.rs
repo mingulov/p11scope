@@ -892,14 +892,14 @@ fn maps_sweep_refusal_does_not_retire_a_retained_generation() {
     let pid = std::process::id();
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(7), pid).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(7), pid).unwrap());
     assert!(
         engine
             .reconcile_slice(&[pid], &[pid].into_iter().collect(), 0)
             .is_empty()
     );
     assert_eq!(engine.view_table.views.len(), 1);
-    assert_eq!(engine.view_table.views[0].id(), ProcessViewId(7));
+    assert_eq!(engine.view_table.views[0].id(), ProcessViewId::for_test(7));
     assert!(engine.view_table.views[0].still_the_same());
     assert!(engine.retire.pending_retirements.is_empty());
     assert!(engine.retire.retirement_intents.is_empty());

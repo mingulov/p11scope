@@ -27,7 +27,7 @@
         service(&mut engine, &mut io);
         calls(&io, 101, 11, 0);
         io.cookie.set(Some(11));
-        io.slow_sample.set(Some(ProcessViewId(0)));
+        io.slow_sample.set(Some(ProcessViewId::for_test(0)));
         service(&mut engine, &mut io);
         assert_eq!(io.samples.get(), 1);
         io.slow_sample.set(None);
@@ -186,7 +186,7 @@
         );
         no_cgroup_io(&io);
         drop(full_path);
-        engine.view_table.views[0] = ProcessView::open(ProcessViewId(0), pid).unwrap();
+        engine.view_table.views[0] = ProcessView::open(ProcessViewId::for_test(0), pid).unwrap();
         assert!(service(&mut engine, &mut io).is_empty());
         assert!(
             !engine.trace.trace_seeds.contains_key(&id),
@@ -195,7 +195,7 @@
         assert!(io.proof.usage().0 <= 1);
         no_cgroup_io(&io);
         engine.view_table.views.clear();
-        engine.release_view_id(ProcessViewId(0));
+        engine.release_view_id(ProcessViewId::for_test(0));
         assert_eq!(io.proof.usage(), (0, 0));
         assert_eq!(io.proof.test_pending_times(pid), None);
     }
@@ -273,7 +273,7 @@
         calls(&io, 101, 11, 0);
         assert!(service(&mut engine, &mut io).is_empty());
         no_cgroup_io(&io);
-        engine.release_view_id(ProcessViewId(0));
+        engine.release_view_id(ProcessViewId::for_test(0));
         assert_eq!(io.proof.usage(), (1, 8_388_608));
         drop(full_path);
         assert_eq!(io.proof.usage(), (0, 0));
@@ -300,7 +300,7 @@
                 ParkedSleep::spawn_unparked(std::process::Command::new("/bin/sleep").arg("600"));
             engine
                 .view_table.views
-                .push(ProcessView::open(ProcessViewId(id), guard.pid()).unwrap());
+                .push(ProcessView::open(ProcessViewId::for_test(id), guard.pid()).unwrap());
             children.0.push(guard);
         }
         assert!(service(&mut engine, &mut io).is_empty());

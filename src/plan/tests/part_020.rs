@@ -509,7 +509,7 @@ fn observed_publication_survives_a_stronger_unobserved_view_of_the_same_table() 
     });
     let mut raw = opaque_fifth_publication();
     raw.scanned.tables[4].live_return = false;
-    raw.scanned.view = ProcessViewId(7);
+    raw.scanned.view = ProcessViewId::for_test(7);
     for modules in [[observed.clone(), raw.clone()], [raw, observed]] {
         let pieces: Vec<_> = modules.iter().map(lower_scanned).collect();
         let (class, lookalikes) = admission_class(&pieces);

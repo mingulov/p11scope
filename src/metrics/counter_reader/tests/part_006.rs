@@ -36,7 +36,7 @@ fn counter_module_for_slots(
             key_is_identity: false,
             module_hint: None,
             mapped_identity: None,
-            view: crate::process::ProcessViewId(0),
+            view: crate::process::ProcessViewId::for_test(0),
             mount_namespace,
             key,
             double_loaded: false,
@@ -86,7 +86,7 @@ fn engine_over_counter_fixture_with_scope(
     let mut engine = crate::discovery::engine::Engine::empty_for_test();
     let pid = parts.fixture.child.id();
     let view =
-        crate::process::ProcessView::open(crate::process::ProcessViewId(0), pid).unwrap();
+        crate::process::ProcessView::open(crate::process::ProcessViewId::for_test(0), pid).unwrap();
     let modules = vec![counter_module_for_slots(
         &parts.provider,
         &parts.pins,

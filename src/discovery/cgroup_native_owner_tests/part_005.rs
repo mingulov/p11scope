@@ -704,7 +704,7 @@ fn cgroup_native_owner_refresh_replay_mismatch_refuses_without_publication() {
         "the refused refresh publishes no new facts: {facts_after:?}"
     );
     assert!(
-        facts_after.iter().all(|(view, _)| *view != owner.0),
+        facts_after.iter().all(|(view, _)| *view != owner.get()),
         "the released owner retains no engine facts"
     );
     assert_eq!(staged_counts(&scene), (0, 0, 0));
@@ -883,10 +883,10 @@ fn cgroup_native_owner_activation_precedes_refresh_in_one_transaction() {
     };
     assert_eq!(
         scene.engine_module_views_for(early_provider),
-        BTreeSet::from([early_owner.0])
+        BTreeSet::from([early_owner.get()])
     );
     assert_eq!(
         scene.engine_module_views_for(late_provider),
-        BTreeSet::from([late_owner.0])
+        BTreeSet::from([late_owner.get()])
     );
 }

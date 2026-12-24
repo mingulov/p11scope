@@ -249,7 +249,7 @@ fn inventory_partial_third_provider_keeps_both_existing_claims() {
     for old in retained_slots {
         assert_eq!(candidate.plan.slots[old.index as usize], old);
     }
-    let claims = candidate.pinned.view_claims(ProcessViewId(0)).unwrap();
+    let claims = candidate.pinned.view_claims(ProcessViewId::for_test(0)).unwrap();
     assert_eq!(
         claims.pins.iter().collect::<BTreeSet<_>>().len(),
         3,
@@ -270,7 +270,7 @@ fn inventory_owner_ids_do_not_treat_scan_capacity_as_lifetime_ceiling() {
         let owner = engine
             .allocate_view_id()
             .unwrap_or_else(|error| panic!("owner {expected}: {error:#}"));
-        assert_eq!(owner, ProcessViewId(expected));
+        assert_eq!(owner, ProcessViewId::for_test(expected));
         owners.push(owner);
     }
     let first = engine.acquire_inventory_scan(owners[0]).unwrap();
@@ -291,7 +291,7 @@ fn retired_inventory_owner_ids_never_reappear() {
     engine.release_view_id(first);
     let next = engine.allocate_view_id().unwrap();
     assert!(
-        next.0 > second.0,
+        next.get() > second.get(),
         "retirement cannot recycle an owner identity"
     );
 }
@@ -320,7 +320,7 @@ fn inventory_generic_refresh_is_not_exec_authority() {
 fn owned_mapper_waits_for_a_stopped_image_and_reaps_on_drop() {
     let child = OwnedMapper::ready();
     let pid = child.0.id();
-    let view = ProcessView::open(ProcessViewId(0), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), pid).unwrap();
     let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
     let state = status
         .lines()
@@ -342,7 +342,7 @@ fn owned_mapper_waits_for_a_stopped_image_and_reaps_on_drop() {
 #[should_panic(expected = "mapping view must belong to the owned fixture")]
 fn owned_mapper_rejects_an_unowned_mapping_view() {
     let child = OwnedMapper::ready();
-    let parent = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let parent = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let _ = mapped_provider_candidates(&child, &parent);
 }
 
@@ -430,16 +430,16 @@ fn inventory_one_mapper_removal_preserves_other_mapper_and_physical_slot() {
         .unwrap();
     let candidate = prepared.candidate();
     assert_eq!(candidate.modules.len(), 1);
-    assert_eq!(candidate.modules[0].scanned.view, ProcessViewId(1));
+    assert_eq!(candidate.modules[0].scanned.view, ProcessViewId::for_test(1));
     assert!(
         candidate
             .pinned
-            .view_claims(ProcessViewId(0))
+            .view_claims(ProcessViewId::for_test(0))
             .is_none_or(|claims| claims.pins.is_empty()
                 && claims.tables.is_empty()
                 && claims.targets.is_empty())
     );
-    assert!(candidate.pinned.view_claims(ProcessViewId(1)).is_some());
+    assert!(candidate.pinned.view_claims(ProcessViewId::for_test(1)).is_some());
     assert!(candidate.delta.retire.is_empty());
     assert_eq!(candidate.plan.slots[endpoint as usize].index, endpoint);
 }

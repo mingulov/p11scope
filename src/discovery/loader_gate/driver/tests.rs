@@ -15,7 +15,7 @@ fn driver() -> LoaderAckDriver {
 
 fn binding(object: u64) -> ExportBinding {
     ExportBinding {
-        view: ProcessViewId(7),
+        view: ProcessViewId::for_test(7),
         object: PinnedObjectId(object as u32),
         file_offset: 0x2100,
         hook: SymbolFact {
@@ -638,7 +638,7 @@ fn t_l3_context_token_bridge_resolves_allocated_storage_only() {
 
     let mut registry = LoaderRegistry::default();
     let spec = LoaderContextSpec {
-        view: ProcessViewId(7),
+        view: ProcessViewId::for_test(7),
         loader: PinnedObjectId(9),
         mapping: Some(MapEntry {
             start: 0x4000_0000,

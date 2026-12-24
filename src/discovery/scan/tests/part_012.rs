@@ -22,7 +22,7 @@ fn zero_byte_snapshot_of_a_live_group_with_an_exited_member_keeps_the_read_wordi
         "a zombie-leader group shows empty TGID maps while alive"
     );
     let view =
-        ProcessView::open(ProcessViewId(76), pid).expect("a cold view opens on the live group");
+        ProcessView::open(ProcessViewId::for_test(76), pid).expect("a cold view opens on the live group");
     assert!(view.still_the_same(), "the pin reads the live group");
     assert_eq!(
         view.original_exited(),
@@ -84,7 +84,7 @@ fn zero_byte_snapshot_of_a_live_group_with_an_exited_member_keeps_the_read_wordi
 #[test]
 fn zero_byte_snapshot_of_an_unprovable_live_process_keeps_the_read_wording() {
     let pid = std::process::id();
-    let view = crate::process::unprovable_process_view_for_test(ProcessViewId(77), pid)
+    let view = crate::process::unprovable_process_view_for_test(ProcessViewId::for_test(77), pid)
         .expect("an unprovable view opens on the live process");
     assert!(
         !view.still_the_same(),

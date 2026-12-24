@@ -8,7 +8,7 @@
 #[test]
 fn complete_initial_arming_services_discovery_between_arms() {
     let views: Vec<_> = (0..3)
-        .map(|id| ProcessView::open(ProcessViewId(id), std::process::id()).unwrap())
+        .map(|id| ProcessView::open(ProcessViewId::for_test(id), std::process::id()).unwrap())
         .collect();
     let mut engine = lifecycle_discovered(views);
     engine.inputs.scope = Scope::Pid(std::process::id());
@@ -342,8 +342,8 @@ fn complete_initial_arming_measures_the_window_on_the_real_clock() {
     }
     // Distinct view ids: the second child re-opens under id 1, and its
     // module rides that id so the candidate binds it to the right view.
-    module_b.view = ProcessViewId(1);
-    own_all_raws_under(&mut pins_b, ProcessViewId(1));
+    module_b.view = ProcessViewId::for_test(1);
+    own_all_raws_under(&mut pins_b, ProcessViewId::for_test(1));
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::System;
     // Closed universe: this completion measures the window and the
@@ -354,7 +354,7 @@ fn complete_initial_arming_measures_the_window_on_the_real_clock() {
     engine.view_table.views.push(view_a);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), _fixture_b.child.id()).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(1), _fixture_b.child.id()).unwrap());
     let mut pins = pins_a;
     let skipped = pins.absorb(pins_b);
     let candidate = engine
@@ -388,9 +388,9 @@ fn complete_initial_arming_measures_the_window_on_the_real_clock() {
     let mut closure = PauseClosure::new(true);
     let mut export_incomplete = BTreeSet::new();
     let outcome =
-        engine.attach_refreshed_exports(ProcessViewId(1), &mut session, &mut additions_allowed);
+        engine.attach_refreshed_exports(ProcessViewId::for_test(1), &mut session, &mut additions_allowed);
     engine.note_export_attach_outcome(
-        ProcessViewId(1),
+        ProcessViewId::for_test(1),
         outcome,
         &mut pending_views,
         &mut closure,
@@ -533,8 +533,8 @@ fn complete_initial_arming_closed_universe_admits_no_foreign_slot() {
     }
     // Distinct view ids: the second child re-opens under id 1, and its
     // module rides that id so the candidate binds it to the right view.
-    module_b.view = ProcessViewId(1);
-    own_all_raws_under(&mut pins_b, ProcessViewId(1));
+    module_b.view = ProcessViewId::for_test(1);
+    own_all_raws_under(&mut pins_b, ProcessViewId::for_test(1));
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::System;
     // Closed universe: this completion measures the window and the
@@ -545,7 +545,7 @@ fn complete_initial_arming_closed_universe_admits_no_foreign_slot() {
     engine.view_table.views.push(view_a);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), _fixture_b.child.id()).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(1), _fixture_b.child.id()).unwrap());
     let mut pins = pins_a;
     let skipped = pins.absorb(pins_b);
     let candidate = engine
@@ -579,9 +579,9 @@ fn complete_initial_arming_closed_universe_admits_no_foreign_slot() {
     let mut closure = PauseClosure::new(true);
     let mut export_incomplete = BTreeSet::new();
     let outcome =
-        engine.attach_refreshed_exports(ProcessViewId(1), &mut session, &mut additions_allowed);
+        engine.attach_refreshed_exports(ProcessViewId::for_test(1), &mut session, &mut additions_allowed);
     engine.note_export_attach_outcome(
-        ProcessViewId(1),
+        ProcessViewId::for_test(1),
         outcome,
         &mut pending_views,
         &mut closure,
@@ -736,7 +736,7 @@ fn completion_window_end_excludes_discovery_staging() {
 #[test]
 fn complete_initial_arming_files_no_window_gap_when_nothing_armed() {
     let views: Vec<_> = (0..3)
-        .map(|id| ProcessView::open(ProcessViewId(id), std::process::id()).unwrap())
+        .map(|id| ProcessView::open(ProcessViewId::for_test(id), std::process::id()).unwrap())
         .collect();
     let mut engine = lifecycle_discovered(views);
     // Provider-free views under system scope stay exploratory: the arming
@@ -857,7 +857,7 @@ fn complete_initial_arming_files_no_window_gap_when_arming_instant() {
 #[test]
 fn complete_initial_arming_stop_files_a_single_initial_arming_gap() {
     let views: Vec<_> = (0..3)
-        .map(|id| ProcessView::open(ProcessViewId(id), std::process::id()).unwrap())
+        .map(|id| ProcessView::open(ProcessViewId::for_test(id), std::process::id()).unwrap())
         .collect();
     let mut engine = lifecycle_discovered(views);
     engine.inputs.scope = Scope::Pid(std::process::id());

@@ -25,7 +25,7 @@ fn opened_file_identity_rejects_same_size_inode_before_hint_matching() {
         "the replacement must be the same size"
     );
     assert_ne!(captured.inode, replacement_identity.inode);
-    let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     assert!(
         opened_file_identity_guard(
             &view,
@@ -213,7 +213,7 @@ fn assert_missing_mount_unresolvable(view: &ProcessView, file: &File) {
 /// table. Fails on an unconditional refusal in the arm.
 #[test]
 fn opened_file_identity_guard_accepts_a_missing_mount_match() {
-    let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let file = unresolvable_memfd(c"guard-missing-mount-match");
     assert_missing_mount_unresolvable(&view, &file);
     let metadata = file.metadata().unwrap();
@@ -242,7 +242,7 @@ fn opened_file_identity_guard_accepts_a_missing_mount_match() {
 /// mismatch wording. Fails on an unconditional accept in the arm.
 #[test]
 fn opened_file_identity_guard_refuses_a_missing_mount_stranger() {
-    let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let file = unresolvable_memfd(c"guard-missing-mount-stranger");
     assert_missing_mount_unresolvable(&view, &file);
     let expected = ObjectKey {
@@ -441,13 +441,13 @@ impl ExitMidScanFixture {
         ));
         let pid = child.borrow().id();
         let view = if weak_pin {
-            crate::process::start_time_pinned_process_view_for_test(ProcessViewId(75), pid).unwrap()
+            crate::process::start_time_pinned_process_view_for_test(ProcessViewId::for_test(75), pid).unwrap()
         } else {
-            ProcessView::open(ProcessViewId(74), pid).unwrap()
+            ProcessView::open(ProcessViewId::for_test(74), pid).unwrap()
         };
         assert!(view.still_the_same());
         let pin = view.retained_pin_arc().clone();
-        let key_view = ProcessView::open(ProcessViewId(73), std::process::id()).unwrap();
+        let key_view = ProcessView::open(ProcessViewId::for_test(73), std::process::id()).unwrap();
         let file = File::open(&path).unwrap();
         let key = crate::discovery::identity::retained_object_key(
             &key_view,
@@ -701,7 +701,7 @@ fn zero_byte_snapshot_of_an_exiting_leader_with_a_live_member_keeps_the_read_wor
             .is_empty(),
         "a live leader shows nonempty TGID maps: the emptiness below is scripted"
     );
-    let view = ProcessView::open(ProcessViewId(76), pid).expect("a view opens on the live group");
+    let view = ProcessView::open(ProcessViewId::for_test(76), pid).expect("a view opens on the live group");
     assert_eq!(
         view.original_exited(),
         Ok(false),
@@ -744,7 +744,7 @@ fn zero_byte_snapshot_with_an_exhausted_exit_budget_keeps_the_read_wording() {
             .is_empty(),
         "a zombie-leader group shows empty TGID maps while alive"
     );
-    let view = ProcessView::open(ProcessViewId(77), pid)
+    let view = ProcessView::open(ProcessViewId::for_test(77), pid)
         .expect("a cold view opens through the live survivor");
     assert_eq!(
         view.original_exited(),
@@ -775,7 +775,7 @@ fn zero_byte_snapshot_of_a_pidfd_pinned_reaped_process_names_the_exit() {
         .spawn()
         .expect("a sleeper spawns");
     let pid = child.id();
-    let view = ProcessView::open(ProcessViewId(78), pid).expect("a view opens on the live child");
+    let view = ProcessView::open(ProcessViewId::for_test(78), pid).expect("a view opens on the live child");
     child.kill().expect("the child dies on demand");
     child.wait().expect("the child is reaped");
     assert!(
@@ -803,7 +803,7 @@ fn zero_byte_snapshot_of_a_fallback_pinned_reaped_process_names_the_exit() {
         .spawn()
         .expect("a sleeper spawns");
     let pid = child.id();
-    let view = crate::process::start_time_pinned_process_view_for_test(ProcessViewId(79), pid)
+    let view = crate::process::start_time_pinned_process_view_for_test(ProcessViewId::for_test(79), pid)
         .expect("a fallback view opens on the live child");
     child.kill().expect("the child dies on demand");
     child.wait().expect("the child is reaped");
@@ -825,7 +825,7 @@ fn zero_byte_snapshot_of_a_fallback_pinned_reaped_process_names_the_exit() {
 #[test]
 fn zero_byte_snapshot_of_a_reused_pid_keeps_the_read_wording() {
     let pid = std::process::id();
-    let view = crate::process::reused_process_view_for_test(ProcessViewId(80), pid)
+    let view = crate::process::reused_process_view_for_test(ProcessViewId::for_test(80), pid)
         .expect("a reused view builds on the live process");
     assert_eq!(
         view.original_exited(),

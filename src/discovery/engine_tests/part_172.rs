@@ -173,7 +173,7 @@ fn a_hook_that_only_a_report_of_a_living_process_names_is_not_withheld() {
         session.exhaust_target_slots(3..4096);
         u07_tick(&mut engine, &mut session, &mut true);
         let ended = engine.view_table.views[0].id();
-        let living = ProcessViewId(ended.0 + 1000);
+        let living = ProcessViewId::for_test(ended.get() + 1000);
         let rows: Vec<_> =
             engine.publish.modules().iter().map(|module| module.scanned.clone()).collect();
         let mut candidate =

@@ -837,7 +837,7 @@ fn table_gap_predicate_matches_unproven_modules_only() {
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
-        view: ProcessViewId(9),
+        view: ProcessViewId::for_test(9),
         mount_namespace: crate::process::MountNamespaceId {
             device: 1,
             inode: 2,

@@ -14,7 +14,7 @@ fn pinned_fixture() -> (
     PinnedObjectId,
     Vec<(u64, u64)>,
 ) {
-    let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let module = test_fixture::small_owned_module(&view);
     let mut budget = CaptureWorkBudget::default();
     let (pins, skipped) =
@@ -420,7 +420,7 @@ fn bind_gaps_with_marker_pathnames_stay_losses_by_source() {
 fn bind_gap_with_marker_pathname_surfaces_as_skipped_and_partial() {
     use crate::discovery::scan::NO_TABLE_FOUND_MARKER;
     use scopekit_procfs::maps::Device;
-    let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     let source = test_fixture::small_owned_object();
     let dir = tempfile::tempdir().unwrap();
     let marker_dir = dir.path().join(NO_TABLE_FOUND_MARKER);

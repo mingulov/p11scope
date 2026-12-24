@@ -152,9 +152,9 @@ fn newcomers_are_hooked_in_every_tick_although_one_process_ends_in_each() {
 fn a_reused_pid_is_left_out_as_an_ended_process() {
     let (before, reused, living) = (spawn_execed_sleep(), spawn_execed_sleep(), spawn_execed_sleep());
     let (mut engine, _scope) = u07_engine(&[], &[]);
-    let view = |id, pid| crate::process::reused_process_view_for_test(ProcessViewId(id), pid);
+    let view = |id, pid| crate::process::reused_process_view_for_test(ProcessViewId::for_test(id), pid);
     engine.view_table.views.push(view(90, before.pid()).unwrap());
-    let kept = ProcessView::open(ProcessViewId(92), living.pid()).unwrap();
+    let kept = ProcessView::open(ProcessViewId::for_test(92), living.pid()).unwrap();
     let mut new_views: Vec<InventoryNewView> = [view(91, reused.pid()).unwrap(), kept]
         .into_iter()
         .map(|view| (view, Vec::new(), PinnedObjects::empty()))
@@ -168,7 +168,7 @@ fn a_reused_pid_is_left_out_as_an_ended_process() {
         engine.inventory_candidate_admission(&session, &candidate, &none, &new_views, &none);
     assert_eq!(
         admission.stale_views,
-        BTreeSet::from([ProcessViewId(90), ProcessViewId(91)])
+        BTreeSet::from([ProcessViewId::for_test(90), ProcessViewId::for_test(91)])
     );
     let (mut pids, mut ended) = (BTreeSet::from([reused.pid(), living.pid()]), none.clone());
     let left = engine.leave_out_ended(
@@ -183,9 +183,9 @@ fn a_reused_pid_is_left_out_as_an_ended_process() {
         "",
     );
     assert!(left.is_some() && admission.stale_views.is_empty());
-    assert_eq!(ended, BTreeSet::from([ProcessViewId(90)]));
+    assert_eq!(ended, BTreeSet::from([ProcessViewId::for_test(90)]));
     assert_eq!(pids, BTreeSet::from([living.pid()]));
     assert_eq!(new_views.len(), 1);
-    assert_eq!(candidate.views, BTreeSet::from([ProcessViewId(92)]));
+    assert_eq!(candidate.views, BTreeSet::from([ProcessViewId::for_test(92)]));
     assert!(engine.refresh_queue.contains_key(&reused.pid()));
 }

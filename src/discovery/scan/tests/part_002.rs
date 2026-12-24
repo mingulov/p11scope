@@ -55,7 +55,7 @@ impl BracketFixture {
     /// concurrent tempdir churn reuses freed lower inodes.
     fn with_providers(width: usize, populated: bool, extra_names: &[&str]) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let view = ProcessView::open(ProcessViewId(71), std::process::id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(71), std::process::id()).unwrap();
         let elf = Self::minimal_provider_elf(width);
         let total = 1 + extra_names.len();
         let mut staged = Vec::with_capacity(total);

@@ -380,7 +380,7 @@ fn admitted_tables_carry_provenance_and_unlinked_tables_are_unknown() {
             double_loaded: false,
             same_file_loads: 1,
             pre_copy_up: None,
-            view: ProcessViewId(0),
+            view: ProcessViewId::for_test(0),
             mount_namespace: MountNamespaceId {
                 device: 1,
                 inode: 1,
@@ -492,7 +492,7 @@ fn scan_only_count_only_event_keeps_aggregate_output_and_no_semantic_payload() {
             double_loaded: false,
             same_file_loads: 1,
             pre_copy_up: None,
-            view: ProcessViewId(0),
+            view: ProcessViewId::for_test(0),
             mount_namespace: MountNamespaceId {
                 device: 1,
                 inode: 1,

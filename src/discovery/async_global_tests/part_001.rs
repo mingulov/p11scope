@@ -529,7 +529,7 @@ fn async_global_candidate_handoff_keeps_only_actual_historical_retired_prefix() 
     let prior_modules = case.engine.publish.modules.clone();
     let peers = e06_spawn_sleeps(1);
     let peer = peers[0].pid();
-    let view = ProcessView::open(ProcessViewId(4), peer).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(4), peer).unwrap();
     let module = child_provider_modules(&view)[1].clone();
     case.engine.newcomer.newcomer_first_seen.insert(peer, Some(17));
     assert!(case.engine.request_refresh(peer, Some(23)));
@@ -765,7 +765,7 @@ fn async_global_mid_batch_handoff_preserves_due_fallback_instead_of_scanning() {
     let _scope = case.bounded_scope();
     case.full_requests();
     let peers = e06_spawn_sleeps(1);
-    let other = ProcessView::open(ProcessViewId(4), peers[0].pid()).unwrap();
+    let other = ProcessView::open(ProcessViewId::for_test(4), peers[0].pid()).unwrap();
     let other_id = other.id();
     case.engine.view_table.views.push(other);
     // This other held view is outside the selected pressure transaction. Its

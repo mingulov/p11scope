@@ -14,7 +14,7 @@ fn mixed_live_owner_with_proving_exit_still_admits() {
     let accepted = engine.request_refresh_consumed_for_matched(
         pid,
         Some(4_000_000),
-        ProcessViewId(6_012),
+        ProcessViewId::for_test(6_012),
         5_000,
     );
     child.close();
@@ -100,7 +100,7 @@ fn mixed_missing_owner_falls_back_to_pid_proof() {
         let accepted = engine.request_refresh_consumed_for_matched(
             pid,
             Some(4_000_000),
-            ProcessViewId(9_999),
+            ProcessViewId::for_test(9_999),
             hook,
         );
         child.close();
@@ -138,7 +138,7 @@ fn mixed_weak_owned_zombie_with_exit_files_loss() {
     let mut child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     let pid = child.pid();
     wait_sleep_child_settled(pid);
-    let view = ProcessViewId(6_021);
+    let view = ProcessViewId::for_test(6_021);
     let weak =
         crate::process::start_time_pinned_process_view_for_test(view, pid).expect("weak view");
     assert!(
@@ -183,7 +183,7 @@ fn mixed_weak_owned_zombie_without_victim_files_loss() {
     let mut child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     let pid = child.pid();
     wait_sleep_child_settled(pid);
-    let view = ProcessViewId(6_021);
+    let view = ProcessViewId::for_test(6_021);
     engine.view_table.views.push(
         crate::process::start_time_pinned_process_view_for_test(view, pid).expect("weak view"),
     );
@@ -216,7 +216,7 @@ fn mixed_weak_live_owner_without_exit_still_admits() {
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     let pid = child.pid();
     wait_sleep_child_settled(pid);
-    let view = ProcessViewId(6_021);
+    let view = ProcessViewId::for_test(6_021);
     engine.view_table.views.push(
         crate::process::start_time_pinned_process_view_for_test(view, pid).expect("weak view"),
     );
@@ -255,7 +255,7 @@ fn mismatched_owner_id_falls_back_to_pid_proof() {
     wait_sleep_child_settled(pid);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(6_022), pid).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(6_022), pid).unwrap());
     // A gone pid validated against another pid's live view: without
     // the pid check the foreign pin would wrongly prove it live.
     let gone = FAKE_PID_FLOOR + 30_000;
@@ -263,7 +263,7 @@ fn mismatched_owner_id_falls_back_to_pid_proof() {
     let accepted = engine.request_refresh_consumed_for_matched(
         gone,
         Some(4_000_000),
-        ProcessViewId(6_022),
+        ProcessViewId::for_test(6_022),
         5_000,
     );
     child.close();
@@ -293,7 +293,7 @@ fn pid_wide_all_dead_views_read_dead() {
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     let pid = child.pid();
     wait_sleep_child_settled(pid);
-    let dead = crate::process::reused_process_view_for_test(ProcessViewId(6_013), pid).unwrap();
+    let dead = crate::process::reused_process_view_for_test(ProcessViewId::for_test(6_013), pid).unwrap();
     engine.view_table.views.push(dead);
     std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
     let victim = FAKE_PID_FLOOR;
@@ -333,7 +333,7 @@ fn matched_exit_reused_state(victims: bool) -> (Engine, tempfile::TempDir, u32, 
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     let pid = child.pid();
     wait_sleep_child_settled(pid);
-    let view = ProcessViewId(6_001);
+    let view = ProcessViewId::for_test(6_001);
     engine.view_table.views.push(ProcessView::open(view, pid).unwrap());
     let exit_hook = engine.view_table.views[0].admitted_ns();
     engine.cgroup.admitted_cgroup_views.insert(
@@ -429,7 +429,7 @@ fn matched_exit_orders_selection_reuse_loss() {
         SelectionBindingFact {
             id: 7,
             context: LoaderContextId::from_case_id(1),
-            view: ProcessViewId(999),
+            view: ProcessViewId::for_test(999),
             object: PinnedObjectId(1),
             file_offset: 0,
             hook_id: HookRegistry::builtin().id("C_GetInterface").unwrap(),
@@ -592,7 +592,7 @@ fn matched_exit_lands_only_in_the_order_ledger() {
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     let pid = child.pid();
     wait_sleep_child_settled(pid);
-    let view = ProcessViewId(6_002);
+    let view = ProcessViewId::for_test(6_002);
     engine.view_table.views.push(ProcessView::open(view, pid).unwrap());
     let hook = engine.view_table.views[0].admitted_ns();
     engine.cgroup.admitted_cgroup_views.insert(
@@ -658,7 +658,7 @@ fn covered_exit_lands_only_in_the_order_ledger() {
     engine.inputs.scope = Scope::System;
     let pid = FAKE_PID_FLOOR + 40_000;
     engine.cgroup.admitted_cgroup_views.insert(
-        ProcessViewId(6_003),
+        ProcessViewId::for_test(6_003),
         CgroupAdmission {
             pid,
             admitted_ns: 1,
@@ -766,7 +766,7 @@ fn polling_engine_with_full_exec_queue(
     for (index, pid) in pids.iter().copied().enumerate() {
         engine
             .view_table.views
-            .push(ProcessView::open(ProcessViewId(index as u32), pid).unwrap());
+            .push(ProcessView::open(ProcessViewId::for_test(index as u32), pid).unwrap());
     }
     let mut pending = PendingViewRetirements::new();
     for offset in 0..MAX_PENDING_REFRESH as u32 {

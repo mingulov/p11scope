@@ -131,7 +131,12 @@ fn raw_key_queries_rewalk_once_after_a_raw_map_mutation() {
 fn raw_key_queries_match_the_scan_after_every_mutation() {
     let mut pins = pin_set(&distinct_keys(4), true);
     for minor in 1..=4 {
-        record_scan_ownership(&mut pins, ProcessViewId(minor as u32), overlay(minor), PATH);
+        record_scan_ownership(
+            &mut pins,
+            ProcessViewId::for_test(minor as u32),
+            overlay(minor),
+            PATH,
+        );
     }
     assert_agrees(&pins, "built");
 
@@ -147,7 +152,7 @@ fn raw_key_queries_match_the_scan_after_every_mutation() {
 
     // Retire one view: its raw goes, other views stay.
     assert!(
-        pins.retire_view_only_if_proven_gone(ProcessViewId(2), RetirementProof::Exited)
+        pins.retire_view_only_if_proven_gone(ProcessViewId::for_test(2), RetirementProof::Exited)
             .is_some()
     );
     assert_agrees(&pins, "view retired");
@@ -175,8 +180,10 @@ fn raw_key_queries_match_the_scan_after_every_mutation() {
 
     // Retire every remaining view.
     for minor in 1..=4 {
-        let _ = pins
-            .retire_view_only_if_proven_gone(ProcessViewId(minor as u32), RetirementProof::Exited);
+        let _ = pins.retire_view_only_if_proven_gone(
+            ProcessViewId::for_test(minor as u32),
+            RetirementProof::Exited,
+        );
     }
     assert_agrees(&pins, "all views retired");
 }
@@ -189,7 +196,7 @@ fn raw_key_queries_stay_per_copy_across_clone() {
     for minor in 1..=6 {
         record_scan_ownership(
             &mut source,
-            ProcessViewId(minor as u32),
+            ProcessViewId::for_test(minor as u32),
             overlay(minor),
             PATH,
         );
@@ -198,7 +205,7 @@ fn raw_key_queries_stay_per_copy_across_clone() {
     let mut copy = source.clone();
     assert_agrees(&copy, "warm copy");
     assert!(
-        copy.retire_view_only_if_proven_gone(ProcessViewId(3), RetirementProof::Exited)
+        copy.retire_view_only_if_proven_gone(ProcessViewId::for_test(3), RetirementProof::Exited)
             .is_some()
     );
     assert_agrees(&copy, "copy view retired");
@@ -240,7 +247,7 @@ fn raw_key_queries_track_split_aliases_of_one_object() {
     let fd_key = overlay(41);
     let mut pins = split_scan_pin(maps_key, fd_key, SHA, 1);
     reback(&mut pins, &file);
-    record_scan_ownership(&mut pins, ProcessViewId(21), maps_key, PATH);
+    record_scan_ownership(&mut pins, ProcessViewId::for_test(21), maps_key, PATH);
     assert_agrees(&pins, "scan pin");
     let mut manifest = manifest_pin(fd_key, SHA, 1);
     reback(&mut manifest, &file);
@@ -250,7 +257,8 @@ fn raw_key_queries_track_split_aliases_of_one_object() {
     let probe = FakeSelfMappingProbe::new(true, Some(maps_key));
     pins.refile_split_manifest_alias(maps_key, PATH, &mut budget, &probe);
     assert_agrees(&pins, "manifest alias refiled");
-    let _ = pins.retire_view_only_if_proven_gone(ProcessViewId(21), RetirementProof::Exited);
+    let _ =
+        pins.retire_view_only_if_proven_gone(ProcessViewId::for_test(21), RetirementProof::Exited);
     assert_agrees(&pins, "scan view retired");
 }
 
@@ -273,10 +281,16 @@ fn summary_matches_the_linear_pinned_find_for_every_id() {
     };
     let mut pins = pin_set(&distinct_keys(5), true);
     for minor in 1..=5 {
-        record_scan_ownership(&mut pins, ProcessViewId(minor as u32), overlay(minor), PATH);
+        record_scan_ownership(
+            &mut pins,
+            ProcessViewId::for_test(minor as u32),
+            overlay(minor),
+            PATH,
+        );
     }
     assert!(pins.absorb(manifest_pin(overlay(41), SHA, 1)).is_empty());
-    let _ = pins.retire_view_only_if_proven_gone(ProcessViewId(2), RetirementProof::Exited);
+    let _ =
+        pins.retire_view_only_if_proven_gone(ProcessViewId::for_test(2), RetirementProof::Exited);
     for id in query_ids(&pins) {
         assert_eq!(
             pins.summary(id).map(fields),
@@ -306,14 +320,19 @@ fn replace_view_pins_preserve_survives_without_raw_ownership() {
     // Claims without raw mappings (no `record_scan_ownership` call).
     for id in [kept, dropped] {
         pins.ownership
-            .entry(ProcessViewId(1))
+            .entry(ProcessViewId::for_test(1))
             .or_default()
             .pins
             .push(id);
     }
     assert!(pins.summary(kept).is_some(), "fixture pins resolve");
     assert!(pins.summary(dropped).is_some(), "fixture pins resolve");
-    pins.replace_view_pins_with_claims_for(ProcessViewId(1), PinnedObjects::empty(), &[kept], &[]);
+    pins.replace_view_pins_with_claims_for(
+        ProcessViewId::for_test(1),
+        PinnedObjects::empty(),
+        &[kept],
+        &[],
+    );
     assert!(
         pins.summary(kept).is_some(),
         "the preserved id stays resolvable without raw ownership"
@@ -323,7 +342,7 @@ fn replace_view_pins_preserve_survives_without_raw_ownership() {
         "the unpreserved id still drops"
     );
     assert!(
-        pins.view_claims(ProcessViewId(1)).is_none(),
+        pins.view_claims(ProcessViewId::for_test(1)).is_none(),
         "the view's own claims still drop"
     );
 }
@@ -337,17 +356,22 @@ fn prune_view_pins_to_modules_preserve_survives_global_purge() {
     let mut pins = pin_set(&entries, true);
     let kept = PinnedObjectId(0);
     let dropped = PinnedObjectId(1);
-    record_scan_ownership(&mut pins, ProcessViewId(1), entries[0].0, PATH);
-    record_scan_ownership(&mut pins, ProcessViewId(2), entries[1].0, PATH);
+    record_scan_ownership(&mut pins, ProcessViewId::for_test(1), entries[0].0, PATH);
+    record_scan_ownership(&mut pins, ProcessViewId::for_test(2), entries[1].0, PATH);
     // View 1 retires carried: resolvable, claimless.
     pins.retire_view_except_proven(
-        ProcessViewId(1),
+        ProcessViewId::for_test(1),
         RetirementProof::Exited,
         &BTreeSet::from([kept]),
     );
     assert!(pins.summary(kept).is_some(), "carried stays resolvable");
     assert!(pins.summary(dropped).is_some(), "fixture pins resolve");
-    pins.prune_view_pins_to_modules_proven(ProcessViewId(2), &[], &[kept], RetirementProof::Exited);
+    pins.prune_view_pins_to_modules_proven(
+        ProcessViewId::for_test(2),
+        &[],
+        &[kept],
+        RetirementProof::Exited,
+    );
     assert!(
         pins.summary(kept).is_some(),
         "the purge spares carried coverage"
@@ -368,23 +392,23 @@ fn global_purge_spares_resolvable_but_claimless_ids() {
     let kept = PinnedObjectId(0);
     let owned = PinnedObjectId(1);
     let doomed = PinnedObjectId(2);
-    record_scan_ownership(&mut pins, ProcessViewId(1), entries[0].0, PATH);
-    record_scan_ownership(&mut pins, ProcessViewId(2), entries[1].0, PATH);
-    record_scan_ownership(&mut pins, ProcessViewId(3), entries[2].0, PATH);
+    record_scan_ownership(&mut pins, ProcessViewId::for_test(1), entries[0].0, PATH);
+    record_scan_ownership(&mut pins, ProcessViewId::for_test(2), entries[1].0, PATH);
+    record_scan_ownership(&mut pins, ProcessViewId::for_test(3), entries[2].0, PATH);
     // View 1 retires carried: resolvable, claimless.
     pins.retire_view_except_proven(
-        ProcessViewId(1),
+        ProcessViewId::for_test(1),
         RetirementProof::Exited,
         &BTreeSet::from([kept]),
     );
     assert!(pins.summary(kept).is_some(), "carried stays resolvable");
     assert!(
-        pins.view_claims(ProcessViewId(1)).is_none(),
+        pins.view_claims(ProcessViewId::for_test(1)).is_none(),
         "carried drops its claims"
     );
     // An unrelated view's empty replace globally purges.
     pins.replace_view_pins_proven(
-        ProcessViewId(3),
+        ProcessViewId::for_test(3),
         PinnedObjects::empty(),
         &[],
         RetirementProof::Exited,
@@ -413,10 +437,10 @@ fn replace_view_pins_with_claims_for_splits_resolve_and_claims() {
     let carried = PinnedObjectId(1);
     let dropped = PinnedObjectId(2);
     for (key, _, _) in &entries {
-        record_scan_ownership(&mut pins, ProcessViewId(1), *key, PATH);
+        record_scan_ownership(&mut pins, ProcessViewId::for_test(1), *key, PATH);
     }
     pins.replace_view_pins_with_claims_for(
-        ProcessViewId(1),
+        ProcessViewId::for_test(1),
         PinnedObjects::empty(),
         &[loader, carried],
         &[loader],
@@ -425,7 +449,7 @@ fn replace_view_pins_with_claims_for_splits_resolve_and_claims() {
     assert!(pins.summary(carried).is_some(), "carried stays resolvable");
     assert!(pins.summary(dropped).is_none(), "other still drops");
     let claims = pins
-        .view_claims(ProcessViewId(1))
+        .view_claims(ProcessViewId::for_test(1))
         .expect("the view keeps claims");
     assert!(
         claims.pins.contains(&loader),
@@ -444,8 +468,8 @@ fn replace_view_pins_with_claims_for_splits_resolve_and_claims() {
 fn pin_failure_scrubs_without_group_rejection() {
     let entries = distinct_keys(2);
     let mut pins = pin_set(&entries, true);
-    record_scan_ownership(&mut pins, ProcessViewId(1), entries[0].0, PATH);
-    record_scan_ownership(&mut pins, ProcessViewId(2), entries[1].0, PATH);
+    record_scan_ownership(&mut pins, ProcessViewId::for_test(1), entries[0].0, PATH);
+    record_scan_ownership(&mut pins, ProcessViewId::for_test(2), entries[1].0, PATH);
     let filed = pins.raw_to_id.keys().next().unwrap().clone();
     let raw = RawObjectInstance {
         path: "/unfiled.so".to_string(),
@@ -454,7 +478,7 @@ fn pin_failure_scrubs_without_group_rejection() {
     let mut skipped = Vec::new();
     record_scanned_candidate(
         &mut pins,
-        ProcessViewId(3),
+        ProcessViewId::for_test(3),
         raw.clone(),
         Err(PinOutcome::Unproven {
             cause: UnprovenCause::OpenFailed,
@@ -485,7 +509,7 @@ fn same_store_refusal_pair_publishes_ambiguity_without_rejection() {
     let mut skipped = Vec::new();
     record_scanned_candidate(
         &mut pins,
-        ProcessViewId(1),
+        ProcessViewId::for_test(1),
         raw.clone(),
         Err(PinOutcome::Unproven {
             cause: UnprovenCause::OpenFailed,
@@ -500,7 +524,7 @@ fn same_store_refusal_pair_publishes_ambiguity_without_rejection() {
     );
     record_scanned_candidate(
         &mut pins,
-        ProcessViewId(2),
+        ProcessViewId::for_test(2),
         raw.clone(),
         Err(PinOutcome::Unproven {
             cause: UnprovenCause::OpenFailed,
@@ -530,7 +554,7 @@ fn absorb_pairs_refusals_across_stores_into_ambiguity() {
     let mut skipped = Vec::new();
     record_scanned_candidate(
         &mut first,
-        ProcessViewId(1),
+        ProcessViewId::for_test(1),
         raw.clone(),
         Err(PinOutcome::Unproven {
             cause: UnprovenCause::OpenFailed,
@@ -542,7 +566,7 @@ fn absorb_pairs_refusals_across_stores_into_ambiguity() {
     let mut second = PinnedObjects::empty();
     record_scanned_candidate(
         &mut second,
-        ProcessViewId(2),
+        ProcessViewId::for_test(2),
         raw.clone(),
         Err(PinOutcome::Unproven {
             cause: UnprovenCause::OpenFailed,
@@ -578,7 +602,7 @@ fn file_after_refuse_group_rejects_with_a_contradiction_gap() {
     let mut skipped = Vec::new();
     record_scanned_candidate(
         &mut pins,
-        ProcessViewId(1),
+        ProcessViewId::for_test(1),
         raw.clone(),
         Err(PinOutcome::Unproven {
             cause: UnprovenCause::OpenFailed,
@@ -589,7 +613,7 @@ fn file_after_refuse_group_rejects_with_a_contradiction_gap() {
     );
     record_scanned_candidate(
         &mut pins,
-        ProcessViewId(1),
+        ProcessViewId::for_test(1),
         raw.clone(),
         Ok(entry),
         &mut skipped,

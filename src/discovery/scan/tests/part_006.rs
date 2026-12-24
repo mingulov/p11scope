@@ -193,7 +193,7 @@ fn final_exit_without_pidfd_ready_renames_zero_reads_and_silences_mem_refusals()
     // the pidfd and the leader birth across the exits below.
     let pid = leader as u32;
     let view =
-        ProcessView::open(ProcessViewId(88), pid).expect("a view opens on the live traced group");
+        ProcessView::open(ProcessViewId::for_test(88), pid).expect("a view opens on the live traced group");
     assert!(view.retained_pin().pidfd().is_ok(), "a pidfd-backed pin");
 
     wait_exit_event(leader, libc::PTRACE_EVENT_EXIT, "the leader exit");
@@ -291,7 +291,7 @@ fn mem_open_generation_change_takes_refused_not_silent() {
         .spawn()
         .expect("a sleeper spawns");
     let pid = child.id();
-    let view = ProcessView::open(ProcessViewId(82), pid).expect("a view opens on the live child");
+    let view = ProcessView::open(ProcessViewId::for_test(82), pid).expect("a view opens on the live child");
     let maps = b"00400000-00401000 r--p 00000000 08:01 1234 /bin/true\n".to_vec();
     let mut io = MemKillFixture {
         maps,

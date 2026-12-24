@@ -20,11 +20,11 @@ fn loader_authority_ignores_unrelated_pinned_object_change() {
     let (peer_pid, _) = fixture.spawn_peer("tabled-sibling");
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), peer_pid).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(1), peer_pid).unwrap());
     let peer_position = engine
         .view_table.views
         .iter()
-        .position(|view| view.id() == ProcessViewId(1))
+        .position(|view| view.id() == ProcessViewId::for_test(1))
         .expect("peer view index");
     engine
         .arm_loader_for_view(
@@ -34,9 +34,9 @@ fn loader_authority_ignores_unrelated_pinned_object_change() {
             &mut PendingViewRetirements::new(),
         )
         .unwrap();
-    let peer_context = engine.loader_registry.ids_for_view(ProcessViewId(1))[0];
+    let peer_context = engine.loader_registry.ids_for_view(ProcessViewId::for_test(1))[0];
     let peer_key = PendingLoaderScanKey {
-        view: ProcessViewId(1),
+        view: ProcessViewId::for_test(1),
         context: peer_context,
     };
     let loaders = [

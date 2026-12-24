@@ -107,7 +107,7 @@ impl ProviderFixture {
         let object = self.pins.pinned().next().unwrap().id;
         let key = self.pins.raw_keys_for(object)[0];
         let view =
-            crate::process::ProcessView::open(crate::process::ProcessViewId(0), std::process::id())
+            crate::process::ProcessView::open(crate::process::ProcessViewId::for_test(0), std::process::id())
                 .unwrap();
         ReconciledModule {
             scanned: ScannedModule {

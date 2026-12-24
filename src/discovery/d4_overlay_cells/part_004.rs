@@ -698,7 +698,7 @@ fn k1_production_guard(
     use crate::discovery::scan::{ScanIo, candidate_groups, mapped_file_guard, witness_join};
     use scopekit_identity::file::guard::GuardOutcome;
     use crate::process::{ProcessView, ProcessViewId};
-    let view = ProcessView::open(ProcessViewId(pid), pid)
+    let view = ProcessView::open(ProcessViewId::for_test(pid), pid)
         .map_err(|error| format!("k1 production view {pid}: {error}"))?;
     let file = std::fs::File::open(merged)
         .map_err(|error| format!("k1 production held open {}: {error}", merged.display()))?;

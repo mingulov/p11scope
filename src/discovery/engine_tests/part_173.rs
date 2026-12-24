@@ -276,7 +276,7 @@ fn processes_whose_maps_are_not_reached_in_time_keep_a_rewritten_file() {
         })
         .collect();
     for (number, other) in others.iter().enumerate() {
-        let id = ProcessViewId(100 + number as u32);
+        let id = ProcessViewId::for_test(100 + number as u32);
         engine.view_table.views.push(ProcessView::open(id, other.pid()).unwrap());
     }
     let all: BTreeSet<_> = engine.view_table.views.iter().map(ProcessView::id).collect();

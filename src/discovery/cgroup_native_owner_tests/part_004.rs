@@ -111,7 +111,7 @@ fn cgroup_native_owner_second_prepared_member_defers_with_first_intact() {
     };
     assert_eq!(
         scene.engine_module_views_for(early_provider),
-        BTreeSet::from([early_owner.0]),
+        BTreeSet::from([early_owner.get()]),
         "only the activated member's provider facts commit"
     );
     assert!(
@@ -154,12 +154,12 @@ fn cgroup_native_owner_second_prepared_member_defers_with_first_intact() {
     };
     assert_eq!(
         scene.engine_module_views_for(&provider_a),
-        BTreeSet::from([first_owner.0]),
+        BTreeSet::from([first_owner.get()]),
         "the first member's provider facts survive"
     );
     assert_eq!(
         scene.engine_module_views_for(&provider_b),
-        BTreeSet::from([second_owner.0]),
+        BTreeSet::from([second_owner.get()]),
         "the second member's provider facts survive"
     );
     for (owner, provider) in [(first_owner, &provider_a), (second_owner, &provider_b)] {
@@ -168,24 +168,24 @@ fn cgroup_native_owner_second_prepared_member_defers_with_first_intact() {
             .engine
             .publish.pinned
             .view_claims(owner)
-            .unwrap_or_else(|| panic!("owner {} retains pin claims", owner.0));
+            .unwrap_or_else(|| panic!("owner {} retains pin claims", owner.get()));
         assert!(
             !claims.pins.is_empty() || !claims.tables.is_empty() || !claims.targets.is_empty(),
             "owner {} keeps nonempty pin claims",
-            owner.0
+            owner.get()
         );
         let paths = scene.owner_claim_paths(owner);
         assert!(
             !paths.is_empty(),
             "owner {} claims a nonempty provider identity",
-            owner.0
+            owner.get()
         );
         assert!(
             paths
                 .iter()
                 .any(|path| Path::new(path) == provider.as_path()),
             "owner {} claims its own provider: {paths:?}",
-            owner.0
+            owner.get()
         );
     }
     for owner in [early_owner, late_owner] {
@@ -306,7 +306,7 @@ fn cgroup_native_owner_shared_provider_members_keep_consistent_claims() {
     );
     assert_eq!(
         scene.engine_module_views_for(&provider),
-        BTreeSet::from([early_owner.0]),
+        BTreeSet::from([early_owner.get()]),
         "only the activated member's facts commit"
     );
     assert_eq!(
@@ -328,7 +328,7 @@ fn cgroup_native_owner_shared_provider_members_keep_consistent_claims() {
         .expect("the deferred member activates on the next pass");
     assert_eq!(
         scene.engine_module_views_for(&provider),
-        BTreeSet::from([early_owner.0, late_owner.0]),
+        BTreeSet::from([early_owner.get(), late_owner.get()]),
         "both members' facts survive on the shared provider"
     );
     for owner in [early_owner, late_owner] {
@@ -341,7 +341,7 @@ fn cgroup_native_owner_shared_provider_members_keep_consistent_claims() {
         assert!(
             !claims.pins.is_empty() || !claims.tables.is_empty() || !claims.targets.is_empty(),
             "owner {} keeps shared claims",
-            owner.0
+            owner.get()
         );
     }
     assert_eq!(

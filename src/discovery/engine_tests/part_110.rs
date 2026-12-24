@@ -49,7 +49,7 @@ fn exact_read_accepts_a_mislabelled_68_slot_prefix() {
     for (index, slot) in words[80..].iter_mut().enumerate() {
         *slot = 0x100 + index as u64;
     }
-    let view = ProcessView::open(ProcessViewId(4242), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(4242), std::process::id()).unwrap();
     let maps = scopekit_procfs::maps_read::read_maps_file("/proc/self/maps").unwrap();
     let map_index = MapIndex::new(&maps).expect("the self maps snapshot is valid");
     let mut budget = CaptureWorkBudget::default();
@@ -159,7 +159,7 @@ fn exact_read_recovers_legacy_prefix_at_readable_mapping_boundary() {
     }
     let fixture = LegacyPrefixBoundaryFixture::new();
     fixture.protect_tail();
-    let view = ProcessView::open(ProcessViewId(4243), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(4243), std::process::id()).unwrap();
     let maps = scopekit_procfs::maps_read::read_maps_file("/proc/self/maps").unwrap();
     let map_index = MapIndex::new(&maps).unwrap();
     for allow_span in [false, true] {
@@ -232,7 +232,7 @@ fn exact_read_refuses_an_extended_mapping_changed_after_maps_a() {
     }
     let fixture = LegacyPrefixBoundaryFixture::new();
     let address = fixture.write_table(0x0203, 68);
-    let view = ProcessView::open(ProcessViewId(4244), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(4244), std::process::id()).unwrap();
     let maps = scopekit_procfs::maps_read::read_maps_file("/proc/self/maps").unwrap();
     let map_index = MapIndex::new(&maps).unwrap();
     fixture.protect_tail();
@@ -260,7 +260,7 @@ fn legacy_prefix_publication_refuses_changed_or_overlong_carried_pointers() {
     let fixture = LegacyPrefixBoundaryFixture::new();
     fixture.protect_tail();
     let address = fixture.write_table(0x0203, 68);
-    let view = ProcessView::open(ProcessViewId(4245), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(4245), std::process::id()).unwrap();
     let maps = scopekit_procfs::maps_read::read_maps_file("/proc/self/maps").unwrap();
     let map_index = MapIndex::new(&maps).unwrap();
     let hooks = HookRegistry::builtin();
@@ -344,7 +344,7 @@ fn compatibility_publication_record(address: u64, word: u64, slots: usize) -> Di
 }
 
 fn compatibility_lower_self(record: &DiscoveryRecord) -> ScannedModule {
-    let view = ProcessView::open(ProcessViewId(4300), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(4300), std::process::id()).unwrap();
     let maps = scopekit_procfs::maps_read::read_maps_file("/proc/self/maps").unwrap();
     let index = MapIndex::new(&maps).unwrap();
     match lower_heap_publication_record(
@@ -578,7 +578,7 @@ int main(int argc, char **argv) {
         .read_line(&mut address)
         .unwrap();
     let address = u64::from_str_radix(address.trim().trim_start_matches("0x"), 16).unwrap();
-    let view = ProcessView::open(ProcessViewId(4301), child.0.id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(4301), child.0.id()).unwrap();
     let hooks = HookRegistry::builtin();
     let outcome = crate::discovery::scan::scan_process_view(
         &ScanRequest {
@@ -698,7 +698,7 @@ int main(int argc, char **argv) {
     }
     let hooks = HookRegistry::builtin();
     let scan = |budget: &mut CaptureWorkBudget| {
-        let view = ProcessView::open(ProcessViewId(4301), child.0.id()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(4301), child.0.id()).unwrap();
         crate::discovery::scan::scan_process_view(
             &ScanRequest {
                 pid: child.0.id(),

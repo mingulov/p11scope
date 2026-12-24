@@ -13,8 +13,8 @@ fn churned_workers_share_one_file_proof_and_count_calls_with_named_gaps() {
     let pid1 = fixture.spawn_peer_library(&library);
     let pid2 = fixture.spawn_peer_library(&library);
     let pids = [pid0, pid1, pid2];
-    let peer_view1 = ProcessView::open(ProcessViewId(1), pid1).unwrap();
-    let peer_view2 = ProcessView::open(ProcessViewId(2), pid2).unwrap();
+    let peer_view1 = ProcessView::open(ProcessViewId::for_test(1), pid1).unwrap();
+    let peer_view2 = ProcessView::open(ProcessViewId::for_test(2), pid2).unwrap();
     let (cgroup_engine, _scope_dir) = engine_over_cgroup_naming(&pids);
     let mut engine = Engine::empty();
     engine.inputs.scope = cgroup_engine.inputs.scope;

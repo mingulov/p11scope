@@ -442,9 +442,9 @@ fn capacity_exhaustion_without_evictable_view_gaps_waiting_live_newcomer() {
     let filler = fixture.spawn_peer();
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), filler).unwrap());
+        .push(ProcessView::open(ProcessViewId::for_test(1), filler).unwrap());
     engine.view_table.ids.set_next(2);
-    engine.turnover.exploratory_dirty.insert(ProcessViewId(1));
+    engine.turnover.exploratory_dirty.insert(ProcessViewId::for_test(1));
     let seed_pid = engine.view_table.views[0].pid();
     let provider = fixture.spawn_peer();
     wait_peer_mapped(provider, "seed-provider.so");
@@ -782,7 +782,7 @@ fn owned_start_never_pends_initial_arming() {
 #[test]
 fn complete_initial_arming_arms_the_scripted_views() {
     let views: Vec<_> = (0..3)
-        .map(|id| ProcessView::open(ProcessViewId(id), std::process::id()).unwrap())
+        .map(|id| ProcessView::open(ProcessViewId::for_test(id), std::process::id()).unwrap())
         .collect();
     let mut engine = lifecycle_discovered(views);
     engine.inputs.scope = Scope::Pid(std::process::id());
@@ -815,7 +815,7 @@ fn complete_initial_arming_arms_the_scripted_views() {
 /// makes the start return `Err`.
 #[test]
 fn complete_initial_arming_degrades_fatal_arm_failure_to_partial() {
-    let views = vec![ProcessView::open(ProcessViewId(0), std::process::id()).unwrap()];
+    let views = vec![ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap()];
     let mut engine = lifecycle_discovered(views);
     engine.inputs.scope = Scope::Pid(std::process::id());
     engine.loader.initial_arming_pending = true;
@@ -854,7 +854,7 @@ fn complete_initial_arming_degrades_fatal_arm_failure_to_partial() {
 #[test]
 fn complete_initial_arming_stops_between_views_with_a_named_gap() {
     let views: Vec<_> = (0..3)
-        .map(|id| ProcessView::open(ProcessViewId(id), std::process::id()).unwrap())
+        .map(|id| ProcessView::open(ProcessViewId::for_test(id), std::process::id()).unwrap())
         .collect();
     let mut engine = lifecycle_discovered(views);
     engine.inputs.scope = Scope::Pid(std::process::id());
@@ -876,14 +876,14 @@ fn complete_initial_arming_stops_between_views_with_a_named_gap() {
     assert!(
         engine
             .loader_registry
-            .ids_for_view(ProcessViewId(1))
+            .ids_for_view(ProcessViewId::for_test(1))
             .is_empty(),
         "the second view stays unarmed"
     );
     assert!(
         engine
             .loader_registry
-            .ids_for_view(ProcessViewId(2))
+            .ids_for_view(ProcessViewId::for_test(2))
             .is_empty(),
         "the third view stays unarmed"
     );

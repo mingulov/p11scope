@@ -551,7 +551,7 @@ fn automatic_exec_recovery_budget_failure_and_stop_are_finite() {
             Err(crate::attach::detailed_identity::TraceProofUnknown::LifecycleLoss)
         ));
         let view =
-            crate::process::ProcessView::open(crate::process::ProcessViewId(0), std::process::id())
+            crate::process::ProcessView::open(crate::process::ProcessViewId::for_test(0), std::process::id())
                 .unwrap();
         assert!(matches!(
             io.proof.can_seed(&view),

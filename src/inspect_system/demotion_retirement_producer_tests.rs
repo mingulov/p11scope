@@ -238,7 +238,7 @@ fn demotion_retirement_mapped_unlinked_or_unusable_owner_never_retires() {
         let mut table = crate::discovery::handle_table::HandleTable::new(1000);
         let member = scan_member(
             std::process::id(),
-            ProcessViewId(0),
+            ProcessViewId::for_test(0),
             &[],
             &HookRegistry::builtin(),
             &mut budget,
@@ -297,7 +297,7 @@ fn demotion_retirement_hint_selection_never_proves_physical_absence() {
     let mut table = crate::discovery::handle_table::HandleTable::new(1000);
     let member = scan_member(
         std::process::id(),
-        ProcessViewId(0),
+        ProcessViewId::for_test(0),
         &[path],
         &HookRegistry::builtin(),
         &mut budget,
@@ -324,7 +324,7 @@ fn demotion_retirement_hint_selection_never_proves_physical_absence() {
     let mut table = crate::discovery::handle_table::HandleTable::new(1000);
     let member = scan_member(
         child.id(),
-        ProcessViewId(0),
+        ProcessViewId::for_test(0),
         &[],
         &HookRegistry::builtin(),
         &mut positive_budget,

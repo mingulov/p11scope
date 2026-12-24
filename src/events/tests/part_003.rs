@@ -174,7 +174,7 @@ fn cgroup_proof_cursor_fixture() -> (
     let proof = ProofSession::test_scope(&scope, true);
     proof.test_set_time(100);
     let view =
-        crate::process::ProcessView::open(crate::process::ProcessViewId(0), std::process::id())
+        crate::process::ProcessView::open(crate::process::ProcessViewId::for_test(0), std::process::id())
             .unwrap();
     let mut work =
         crate::attach::detailed_identity::TraceWorkTicket::test_new(proof.clone(), 100, 5_000_100);

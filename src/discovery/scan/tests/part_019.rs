@@ -19,7 +19,7 @@ fn preopen_consult_skips_multi_path_groups() {
     ];
     let map_index = MapIndex::new(&entries).unwrap();
     let group: Vec<&MapEntry> = entries.iter().collect();
-    let view = ProcessView::open(ProcessViewId(1), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(1), std::process::id()).unwrap();
     let key = ObjectKey {
         device: Device { major: 8, minor: 1 },
         inode: 999,
@@ -61,7 +61,7 @@ fn preopen_consult_skips_ineligible_filesystem_when_unforced() {
     let entries = [preopen_test_entry(path.as_os_str().as_bytes(), 0x1000)];
     let map_index = MapIndex::new(&entries).unwrap();
     let group: Vec<&MapEntry> = entries.iter().collect();
-    let view = ProcessView::open(ProcessViewId(1), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(1), std::process::id()).unwrap();
     let key = ObjectKey {
         device: Device { major: 8, minor: 1 },
         inode: 999,
@@ -113,7 +113,7 @@ fn preopen_consult_skips_unreadable_paths_when_forced() {
     let entries = [preopen_test_entry(missing.as_os_str().as_bytes(), 0x1000)];
     let map_index = MapIndex::new(&entries).unwrap();
     let group: Vec<&MapEntry> = entries.iter().collect();
-    let view = ProcessView::open(ProcessViewId(1), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(1), std::process::id()).unwrap();
     let key = ObjectKey {
         device: Device { major: 8, minor: 1 },
         inode: 999,
@@ -153,7 +153,7 @@ fn preopen_consult_skips_getter_objects_when_forced() {
     let entries = [preopen_test_entry(path.as_os_str().as_bytes(), 0x1000)];
     let map_index = MapIndex::new(&entries).unwrap();
     let group: Vec<&MapEntry> = entries.iter().collect();
-    let view = ProcessView::open(ProcessViewId(1), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(1), std::process::id()).unwrap();
     let key = ObjectKey {
         device: Device { major: 8, minor: 1 },
         inode: 999,
@@ -191,7 +191,7 @@ fn preopen_consult_skips_when_lookup_budget_refused() {
     let entries = [preopen_test_entry(path.as_os_str().as_bytes(), 0x1000)];
     let map_index = MapIndex::new(&entries).unwrap();
     let group: Vec<&MapEntry> = entries.iter().collect();
-    let view = ProcessView::open(ProcessViewId(1), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(1), std::process::id()).unwrap();
     let key = ObjectKey {
         device: Device { major: 8, minor: 1 },
         inode: 999,

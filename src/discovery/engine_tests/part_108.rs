@@ -49,7 +49,7 @@ fn collected_graph_peak_fits_pool_at_system_scale() {
         // ownership (one owned pin plus its raw row) explicitly.
         record_scan_ownership(
             &mut pins,
-            ProcessViewId(index as u32),
+            ProcessViewId::for_test(index as u32),
             *key,
             &shared_path_text,
         );
@@ -67,7 +67,7 @@ fn collected_graph_peak_fits_pool_at_system_scale() {
         .enumerate()
         .map(|(index, key)| {
             let mut module = overlay_module(*key);
-            module.view = ProcessViewId(index as u32);
+            module.view = ProcessViewId::for_test(index as u32);
             module.path.clone_from(&shared_path_text);
             module.exports = (0..16)
                 .map(|slot| format!("export-{index}-{slot}"))
@@ -92,7 +92,7 @@ fn collected_graph_peak_fits_pool_at_system_scale() {
     // undercharge the product.
     for index in 0..VIEWS {
         let claims = pins
-            .view_claims(ProcessViewId(index))
+            .view_claims(ProcessViewId::for_test(index))
             .expect("scan ownership survives reconcile for every view");
         assert_eq!(
             claims.pins.len(),
@@ -140,7 +140,7 @@ fn collected_graph_peak_fits_pool_at_system_scale() {
     // requests the graph.
     engine
         .retire.pending_retirements
-        .extend((0..512u32).map(ProcessViewId));
+        .extend((0..512u32).map(ProcessViewId::for_test));
     let start = std::time::Instant::now();
     let mut credits = 0u64;
     // Hang-guard cap per graph: graph 1 needs ~390k service calls at
@@ -166,7 +166,7 @@ fn collected_graph_peak_fits_pool_at_system_scale() {
     // still charged.
     engine
         .retire.pending_retirements
-        .extend((512..1024u32).map(ProcessViewId));
+        .extend((512..1024u32).map(ProcessViewId::for_test));
     for _ in 0..CREDITS_PER_GRAPH {
         credits += 1;
         let outcome = engine
@@ -250,7 +250,7 @@ fn collected_graph_charge_covers_requested_heap() {
         assert!(absorbed.is_empty(), "distinct keys absorb cleanly");
         record_scan_ownership(
             &mut pins,
-            ProcessViewId(index as u32),
+            ProcessViewId::for_test(index as u32),
             *key,
             &shared_path_text,
         );
@@ -264,7 +264,7 @@ fn collected_graph_charge_covers_requested_heap() {
         .enumerate()
         .map(|(index, key)| {
             let mut module = overlay_module(*key);
-            module.view = ProcessViewId(index as u32);
+            module.view = ProcessViewId::for_test(index as u32);
             module.path.clone_from(&shared_path_text);
             module.exports = (0..16)
                 .map(|slot| format!("export-{index}-{slot}"))
@@ -307,7 +307,7 @@ fn collected_graph_charge_covers_requested_heap() {
     let baseline = engine.graph.collected_test_pool.snapshot().charged_bytes;
     engine
         .retire.pending_retirements
-        .extend((0..VIEWS).map(ProcessViewId));
+        .extend((0..VIEWS).map(ProcessViewId::for_test));
     // The drive waits on the async worker close instead of racing it
     // with a fixed count; every assertion below is unchanged.
     let (_, heap) = crate::test_alloc::requested_peak_during(|| {
@@ -374,7 +374,7 @@ fn terminal_rebind_authority_credit_stays_bounded_over_many_live_views() {
         if index < VIEWS as usize {
             record_scan_ownership(
                 &mut pins,
-                ProcessViewId(index as u32),
+                ProcessViewId::for_test(index as u32),
                 *key,
                 &shared_path_text,
             );
@@ -389,9 +389,9 @@ fn terminal_rebind_authority_credit_stays_bounded_over_many_live_views() {
         .enumerate()
         .map(|(index, key)| {
             let view = if index < VIEWS as usize {
-                ProcessViewId(index as u32)
+                ProcessViewId::for_test(index as u32)
             } else {
-                ProcessViewId(CARRIED_BASE + index as u32 - VIEWS)
+                ProcessViewId::for_test(CARRIED_BASE + index as u32 - VIEWS)
             };
             let mut module = overlay_module(*key);
             module.view = view;
@@ -419,11 +419,11 @@ fn terminal_rebind_authority_credit_stays_bounded_over_many_live_views() {
     pins.reset_derived_claims();
     pins.reset_scan_pin_claims();
     for carried in 0..CARRIED {
-        pins.drop_view_claims(ProcessViewId(CARRIED_BASE + carried));
+        pins.drop_view_claims(ProcessViewId::for_test(CARRIED_BASE + carried));
     }
     for carried in 0..CARRIED {
         assert!(
-            pins.view_claims(ProcessViewId(CARRIED_BASE + carried))
+            pins.view_claims(ProcessViewId::for_test(CARRIED_BASE + carried))
                 .is_none(),
             "the fixture starts with carried view {} claimless",
             CARRIED_BASE + carried
@@ -431,7 +431,7 @@ fn terminal_rebind_authority_credit_stays_bounded_over_many_live_views() {
     }
     let mut scan_pins: BTreeMap<ProcessViewId, Vec<PinnedObjectId>> = BTreeMap::new();
     for index in 0..VIEWS {
-        let view = ProcessViewId(index);
+        let view = ProcessViewId::for_test(index);
         scan_pins.insert(
             view,
             pins.view_claims(view)
@@ -457,7 +457,7 @@ fn terminal_rebind_authority_credit_stays_bounded_over_many_live_views() {
     engine.bind_plan_module_ids_for_test();
     for index in 0..VIEWS {
         engine.view_table.views.push(
-            ProcessView::open(ProcessViewId(index), std::process::id())
+            ProcessView::open(ProcessViewId::for_test(index), std::process::id())
                 .expect("every live view opens"),
         );
     }
@@ -468,7 +468,7 @@ fn terminal_rebind_authority_credit_stays_bounded_over_many_live_views() {
     engine
         .graph.collected_test_pool
         .reference_set_limit(COLLECTED_GRAPH_POOL_BYTES);
-    engine.retire.pending_retirements.insert(ProcessViewId(RETIRED));
+    engine.retire.pending_retirements.insert(ProcessViewId::for_test(RETIRED));
     // One credit at a time with the authority counter reset between
     // credits: no single credit may visit more than one stride.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
@@ -504,12 +504,12 @@ fn terminal_rebind_authority_credit_stays_bounded_over_many_live_views() {
                     panic!("the first rebind credit carries the sealed authority");
                 };
                 assert!(
-                    !sealed.contains(&ProcessViewId(RETIRED)),
+                    !sealed.contains(&ProcessViewId::for_test(RETIRED)),
                     "the still-listed retiring view is absent from the sealed authority"
                 );
                 let expected: BTreeSet<ProcessViewId> = (0..VIEWS)
                     .filter(|index| *index != RETIRED)
-                    .map(ProcessViewId)
+                    .map(ProcessViewId::for_test)
                     .collect();
                 assert_eq!(
                     *sealed, expected,
@@ -548,7 +548,7 @@ fn terminal_rebind_authority_credit_stays_bounded_over_many_live_views() {
         if index == RETIRED {
             continue;
         }
-        let view = ProcessViewId(index);
+        let view = ProcessViewId::for_test(index);
         let module = engine
             .publish.modules
             .iter()
@@ -589,7 +589,7 @@ fn terminal_rebind_authority_credit_stays_bounded_over_many_live_views() {
         );
     }
     for carried in 0..CARRIED {
-        let view = ProcessViewId(CARRIED_BASE + carried);
+        let view = ProcessViewId::for_test(CARRIED_BASE + carried);
         assert!(
             engine.publish.pinned.view_claims(view).is_none(),
             "the carried view owns no installed claims: {view:?}"
@@ -616,11 +616,11 @@ fn terminal_rebind_authority_credit_stays_bounded_over_many_live_views() {
         engine
             .publish.modules
             .iter()
-            .all(|module| module.scanned.view != ProcessViewId(RETIRED)),
+            .all(|module| module.scanned.view != ProcessViewId::for_test(RETIRED)),
         "the retired row leaves the installed modules"
     );
     assert!(
-        engine.publish.pinned.view_claims(ProcessViewId(RETIRED)).is_none(),
+        engine.publish.pinned.view_claims(ProcessViewId::for_test(RETIRED)).is_none(),
         "the retired view owns no installed claims"
     );
 }
@@ -655,7 +655,7 @@ fn collected_graph_installed_facts_stay_charged_while_canonical() {
         assert!(absorbed.is_empty(), "distinct keys absorb cleanly");
         record_scan_ownership(
             &mut pins,
-            ProcessViewId(index as u32),
+            ProcessViewId::for_test(index as u32),
             *key,
             &shared_path_text,
         );
@@ -669,7 +669,7 @@ fn collected_graph_installed_facts_stay_charged_while_canonical() {
         .enumerate()
         .map(|(index, key)| {
             let mut module = overlay_module(*key);
-            module.view = ProcessViewId(index as u32);
+            module.view = ProcessViewId::for_test(index as u32);
             module.path.clone_from(&shared_path_text);
             module.exports = (0..16)
                 .map(|slot| format!("export-{index}-{slot}"))
@@ -713,7 +713,7 @@ fn collected_graph_installed_facts_stay_charged_while_canonical() {
     // Graph 1 retires the first half.
     engine
         .retire.pending_retirements
-        .extend((0..16u32).map(ProcessViewId));
+        .extend((0..16u32).map(ProcessViewId::for_test));
     // The five graph-private index leases (one per split Facts row:
     // ObjectSkips, Corroboration, Fallbacks, Claims, Tables; Lowering
     // is all-live) stay graph-local through Install into Reclaim,
@@ -755,7 +755,7 @@ fn collected_graph_installed_facts_stay_charged_while_canonical() {
     // (with its facts leases) sits in the retired handoff.
     engine
         .retire.pending_retirements
-        .extend((16..32u32).map(ProcessViewId));
+        .extend((16..32u32).map(ProcessViewId::for_test));
     drive_graph_until(&mut engine, &mut session, |engine, _, _| {
         engine
             .graph.collected_graph

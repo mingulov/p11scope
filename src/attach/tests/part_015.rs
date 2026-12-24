@@ -94,7 +94,7 @@ impl CollectedSessionCell {
         use p11scope_manifest::identity::mapping_file_key;
         use scopekit_heldfile::open_object;
         let view =
-            crate::process::ProcessView::open(crate::process::ProcessViewId(0), self.child.id())
+            crate::process::ProcessView::open(crate::process::ProcessViewId::for_test(0), self.child.id())
                 .map_err(anyhow::Error::msg)?;
         let file = open_object(&self.provider).map_err(anyhow::Error::msg)?;
         let mapping = mapping_file_key(&file).map_err(anyhow::Error::msg)?;
@@ -748,7 +748,7 @@ impl DowngradeTightLoopCell {
         use p11scope_manifest::identity::mapping_file_key;
         use scopekit_heldfile::open_object;
         let view =
-            crate::process::ProcessView::open(crate::process::ProcessViewId(0), self.child.id())
+            crate::process::ProcessView::open(crate::process::ProcessViewId::for_test(0), self.child.id())
                 .map_err(anyhow::Error::msg)?;
         let file = open_object(&self.provider).map_err(anyhow::Error::msg)?;
         let mapping = mapping_file_key(&file).map_err(anyhow::Error::msg)?;

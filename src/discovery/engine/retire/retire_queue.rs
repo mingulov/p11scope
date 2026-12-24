@@ -377,7 +377,7 @@ impl Engine {
                     "live discovery generation",
                     &format!(
                         "{reason}; view={} pid={pid} enqueue_line={} incoming={incoming:?} previous={previous:?} original={original} cancel_at_enqueue={}",
-                        view.0,
+                        view.get(),
                         std::panic::Location::caller().line(),
                         self.cancellation_requested(),
                     ),

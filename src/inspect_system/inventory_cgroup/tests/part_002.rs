@@ -86,7 +86,7 @@ fn assert_scripted_catalog(catalog: &crate::inspect_system::Catalog) {
     assert_eq!(object.path, "/usr/lib/test-provider.so");
     assert_eq!(
         object.mappings,
-        vec![(SCRIPTED_PID, Some(crate::process::ProcessViewId(0)))],
+        vec![(SCRIPTED_PID, Some(crate::process::ProcessViewId::for_test(0)))],
         "the object maps the scripted member view"
     );
     assert_eq!(

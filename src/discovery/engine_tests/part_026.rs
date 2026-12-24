@@ -38,7 +38,7 @@ fn lifecycle_manifest_acquisition_ignores_an_unrelated_deleted_mapping() {
 /// received-record counts.
 #[test]
 fn loader_counts_deduplicate_one_context_and_take_hits_only_from_bpf_counters() {
-    let view = ProcessViewId(3);
+    let view = ProcessViewId::for_test(3);
     let mut engine = Engine::empty();
 
     // Same context, recorded on every tick of a live capture: one context,
@@ -54,7 +54,7 @@ fn loader_counts_deduplicate_one_context_and_take_hits_only_from_bpf_counters() 
     assert_eq!(aggregate.dlopen_timing, render::LoaderTiming::default());
 
     // A second exact process generation is a second context.
-    engine.record_loader_arm(ProcessViewId(4), false);
+    engine.record_loader_arm(ProcessViewId::for_test(4), false);
     let aggregate = engine.loader_discovery();
     assert_eq!(aggregate.strategies.unavailable, 2);
     assert_eq!(aggregate.dlopen_timing.none, 1);
@@ -99,7 +99,7 @@ fn loader_counts_deduplicate_one_context_and_take_hits_only_from_bpf_counters() 
 fn loader_counts_deduplicate_replaced_context_by_stable_bound_tuple() {
     use scopekit_elf::SymbolFact;
 
-    let view = ProcessViewId(5);
+    let view = ProcessViewId::for_test(5);
     let module = overlay_module(overlay_key(105));
     let mut pins = overlay_pins(&[(module.key, OVERLAY_SHA, 1)]);
     own_all_raws(&mut pins);
@@ -172,7 +172,7 @@ fn loader_counts_deduplicate_replaced_context_by_stable_bound_tuple() {
 fn loader_counts_distinguish_unbound_and_unkeyed_contexts() {
     use scopekit_elf::SymbolFact;
 
-    let view = ProcessViewId(6);
+    let view = ProcessViewId::for_test(6);
     let mut engine = Engine::empty();
     engine.record_loader_arm(view, false);
     let spec = LoaderContextSpec {
@@ -235,7 +235,7 @@ fn loader_counts_distinguish_unbound_and_unkeyed_contexts() {
 /// exactly one place: only `Scope::Pid` arms the pending marker.
 #[test]
 fn only_a_named_targets_expected_exit_finishes_the_capture() {
-    let view = ProcessViewId(21);
+    let view = ProcessViewId::for_test(21);
 
     let mut named = Engine::empty();
     named.inputs.scope = Scope::Pid(1);
@@ -291,7 +291,7 @@ fn owned_target_reap_marks_expected_exit_in_pid_scope_only() {
 }
 #[test]
 fn expected_target_exit_completes_only_after_conservative_cleanup() {
-    let view = ProcessViewId(17);
+    let view = ProcessViewId::for_test(17);
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::Pid(1);
     engine.expected_exit.expected_target_exit_pending = Some(view);
@@ -406,7 +406,7 @@ fn a_real_terminal_drain_blocks_expected_exit_until_its_journal_clears() {
 }
 #[test]
 fn delayed_pre_admission_exec_cannot_refresh_a_reused_pid() {
-    let view = ProcessView::open(ProcessViewId(16), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(16), std::process::id()).unwrap();
     let mut delayed: DiscoveryRecord = unsafe { std::mem::zeroed() };
     delayed.kind = DISCOVERY_KIND_EXEC;
     delayed.pid_tgid = u64::from(view.pid()) << 32;
@@ -450,11 +450,11 @@ fn only_complete_cgroup_enumeration_authorizes_absence() {
 
 #[test]
 fn cgroup_departure_is_journaled_before_fallible_retirement() {
-    let view = ProcessView::open(ProcessViewId(20), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(20), std::process::id()).unwrap();
     let mut engine = Engine::empty();
     engine.view_table.views.push(view);
-    let retirement_views = [ProcessViewId(20)].into_iter().collect();
-    let departed = [ProcessViewId(20)].into_iter().collect();
+    let retirement_views = [ProcessViewId::for_test(20)].into_iter().collect();
+    let departed = [ProcessViewId::for_test(20)].into_iter().collect();
     let mut pending = PendingViewRetirements::new();
 
     engine.queue_inventory_retirements(
@@ -465,14 +465,14 @@ fn cgroup_departure_is_journaled_before_fallible_retirement() {
     );
 
     assert_eq!(
-        engine.retire.retirement_intents.get(&ProcessViewId(20)),
+        engine.retire.retirement_intents.get(&ProcessViewId::for_test(20)),
         Some(&RetirementCause::ExpectedRemoval)
     );
-    assert!(engine.retire.ready_expected_removals.contains(&ProcessViewId(20)));
+    assert!(engine.retire.ready_expected_removals.contains(&ProcessViewId::for_test(20)));
     assert!(!engine.refresh_queue.contains_key(&std::process::id()));
     pending.clear();
     assert_eq!(
-        engine.retire.retirement_intents.get(&ProcessViewId(20)),
+        engine.retire.retirement_intents.get(&ProcessViewId::for_test(20)),
         Some(&RetirementCause::ExpectedRemoval),
         "an unconsumed drain retry keeps the selected exact view"
     );
@@ -505,17 +505,17 @@ fn cgroup_walk_does_not_silently_drop_directory_entry_errors() {
 
 #[test]
 fn retirement_intent_is_persistent_and_recorded_loss_is_sticky() {
-    let view = ProcessView::open(ProcessViewId(15), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(15), std::process::id()).unwrap();
     let mut engine = lifecycle_discovered(vec![view]);
     let mut pending = PendingViewRetirements::new();
 
     engine.queue_retirement(
-        ProcessViewId(15),
+        ProcessViewId::for_test(15),
         RetirementCause::ExecRefresh,
         &mut pending,
     );
     engine.queue_retirement(
-        ProcessViewId(15),
+        ProcessViewId::for_test(15),
         RetirementCause::ExpectedRemoval,
         &mut pending,
     );
@@ -523,17 +523,17 @@ fn retirement_intent_is_persistent_and_recorded_loss_is_sticky() {
     // declined (the pin re-reads Current), so it neither records nor
     // merges — the ExpectedRemoval intent persists untouched.
     engine.queue_retirement(
-        ProcessViewId(15),
+        ProcessViewId::for_test(15),
         RetirementCause::GenerationLost,
         &mut pending,
     );
 
     assert_eq!(
-        engine.retire.retirement_intents.get(&ProcessViewId(15)),
+        engine.retire.retirement_intents.get(&ProcessViewId::for_test(15)),
         Some(&RetirementCause::ExpectedRemoval)
     );
     assert_eq!(
-        pending.get(&ProcessViewId(15)),
+        pending.get(&ProcessViewId::for_test(15)),
         Some(&RetirementCause::ExpectedRemoval)
     );
     assert!(
@@ -551,18 +551,18 @@ fn retirement_intent_is_persistent_and_recorded_loss_is_sticky() {
     // without positive evidence anymore) stays sticky through later merges.
     engine
         .retire.retirement_intents
-        .insert(ProcessViewId(15), RetirementCause::GenerationLost);
+        .insert(ProcessViewId::for_test(15), RetirementCause::GenerationLost);
     engine.queue_retirement(
-        ProcessViewId(15),
+        ProcessViewId::for_test(15),
         RetirementCause::ExpectedRemoval,
         &mut pending,
     );
     assert_eq!(
-        engine.retire.retirement_intents.get(&ProcessViewId(15)),
+        engine.retire.retirement_intents.get(&ProcessViewId::for_test(15)),
         Some(&RetirementCause::GenerationLost)
     );
     assert_eq!(
-        pending.get(&ProcessViewId(15)),
+        pending.get(&ProcessViewId::for_test(15)),
         Some(&RetirementCause::GenerationLost)
     );
 }
@@ -572,7 +572,7 @@ fn expected_exit_waits_for_the_original_process_pin() {
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
     wait_sleep_child_settled(child.pid());
-    let view = ProcessView::open(ProcessViewId(16), child.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(16), child.pid()).unwrap();
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
     record.kind = DISCOVERY_KIND_LEADER_EXIT;
     record.pid_tgid = u64::from(child.pid()) << 32;
@@ -589,7 +589,7 @@ fn expected_exit_waits_for_the_original_process_pin() {
     assert!(
         engine
             .leader_exit.pending_leader_exit_views
-            .contains(&ProcessViewId(16))
+            .contains(&ProcessViewId::for_test(16))
     );
     assert_eq!(engine.leader_exit.task_uprobe_link_losses, 0);
 
@@ -605,7 +605,7 @@ fn expected_exit_waits_for_the_original_process_pin() {
         &mut closure,
     );
     assert_eq!(
-        pending.get(&ProcessViewId(16)),
+        pending.get(&ProcessViewId::for_test(16)),
         Some(&RetirementCause::ExpectedRemoval)
     );
     assert_eq!(engine.leader_exit.task_uprobe_link_losses, 0);
@@ -616,7 +616,7 @@ fn expected_exit_waits_for_the_original_process_pin() {
 fn apply_outcome_keeps_static_timing_and_generation_loss_ownership() {
     let completed = timing_key(0);
     let failed = timing_key(1);
-    let stale = ProcessViewId(9);
+    let stale = ProcessViewId::for_test(9);
     let mut engine = Engine::empty();
     engine.timings.observe(&completed, 10);
     engine.timings.observe(&failed, 10);
@@ -835,7 +835,7 @@ fn loaded_seed_peer_waits_for_exact_runner_and_provider_mapping() {
     let maps = std::fs::read_to_string(format!("/proc/{pid}/maps")).unwrap();
     assert!(maps_have_executable_image(&maps, &runner));
     assert!(maps_have_executable_image(&maps, &library));
-    let view = ProcessView::open(ProcessViewId(1), pid).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(1), pid).unwrap();
     assert!(view.still_the_same());
 }
 

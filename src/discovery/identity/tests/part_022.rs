@@ -306,7 +306,7 @@
     fn reviewed_pin_open_headroom_pins_without_wait() {
         let dir = tempfile::tempdir().unwrap();
         let mut budget = CaptureWorkBudget::default();
-        let view = ProcessView::open_with_budget(ProcessViewId(7), std::process::id(), &mut budget)
+        let view = ProcessView::open_with_budget(ProcessViewId::for_test(7), std::process::id(), &mut budget)
             .unwrap();
         let modules = pin_wait_modules(&view, dir.path(), 2, &mut budget);
         let (pins, skipped) = pin_scanned_view_objects(&view, &modules, &mut budget).unwrap();
@@ -332,7 +332,7 @@
         }
         let dir = tempfile::tempdir().unwrap();
         let mut budget = CaptureWorkBudget::default();
-        let view = ProcessView::open_with_budget(ProcessViewId(7), std::process::id(), &mut budget)
+        let view = ProcessView::open_with_budget(ProcessViewId::for_test(7), std::process::id(), &mut budget)
             .unwrap();
         let modules = pin_wait_modules(&view, dir.path(), 96, &mut budget);
         let current = crate::test_support::isolation::FdLimitGuard::current();
@@ -396,7 +396,7 @@
     fn single_pin_scan_with_reserve_pins_cleanly() {
         let dir = tempfile::tempdir().unwrap();
         let mut budget = CaptureWorkBudget::default();
-        let view = ProcessView::open_with_budget(ProcessViewId(7), std::process::id(), &mut budget)
+        let view = ProcessView::open_with_budget(ProcessViewId::for_test(7), std::process::id(), &mut budget)
             .unwrap();
         let modules = pin_wait_modules(&view, dir.path(), 1, &mut budget);
         let tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot");
@@ -433,7 +433,7 @@
         // fixture's transient opens need room while the limit is high.
         let dir = tempfile::tempdir().unwrap();
         let mut budget = CaptureWorkBudget::default();
-        let view = ProcessView::open_with_budget(ProcessViewId(7), std::process::id(), &mut budget)
+        let view = ProcessView::open_with_budget(ProcessViewId::for_test(7), std::process::id(), &mut budget)
             .unwrap();
         let modules = pin_wait_modules(&view, dir.path(), PINS, &mut budget);
         let current = crate::test_support::isolation::FdLimitGuard::current();
@@ -550,7 +550,7 @@
         const SOFT: u64 = 256;
         let dir = tempfile::tempdir().unwrap();
         let mut budget = CaptureWorkBudget::default();
-        let view = ProcessView::open_with_budget(ProcessViewId(7), std::process::id(), &mut budget)
+        let view = ProcessView::open_with_budget(ProcessViewId::for_test(7), std::process::id(), &mut budget)
             .unwrap();
         let modules = pin_wait_modules(&view, dir.path(), PINS, &mut budget);
         let pool = crate::semantics_edge::resources::SemanticResourcePool::default();
@@ -635,7 +635,7 @@
         const SOFT: u64 = 256;
         let dir = tempfile::tempdir().unwrap();
         let mut budget = CaptureWorkBudget::default();
-        let view = ProcessView::open_with_budget(ProcessViewId(7), std::process::id(), &mut budget)
+        let view = ProcessView::open_with_budget(ProcessViewId::for_test(7), std::process::id(), &mut budget)
             .unwrap();
         let modules = pin_wait_modules(&view, dir.path(), PINS, &mut budget);
         let pool = crate::semantics_edge::resources::SemanticResourcePool::default();
@@ -713,7 +713,7 @@
         // fixture's transient opens need room while the limit is high.
         let dir = tempfile::tempdir().unwrap();
         let mut budget = CaptureWorkBudget::default();
-        let view = ProcessView::open_with_budget(ProcessViewId(7), std::process::id(), &mut budget)
+        let view = ProcessView::open_with_budget(ProcessViewId::for_test(7), std::process::id(), &mut budget)
             .unwrap();
         let modules = pin_wait_modules(&view, dir.path(), PINS, &mut budget);
         let current = crate::test_support::isolation::FdLimitGuard::current();
@@ -816,7 +816,7 @@
         const PINS: usize = 1001;
         let dir = tempfile::tempdir().unwrap();
         let mut budget = CaptureWorkBudget::default();
-        let view = ProcessView::open_with_budget(ProcessViewId(7), std::process::id(), &mut budget)
+        let view = ProcessView::open_with_budget(ProcessViewId::for_test(7), std::process::id(), &mut budget)
             .unwrap();
         let modules = pin_wait_modules(&view, dir.path(), PINS, &mut budget);
         let current = crate::test_support::isolation::FdLimitGuard::current();

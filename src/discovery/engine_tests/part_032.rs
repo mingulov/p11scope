@@ -159,7 +159,7 @@ fn owned_tree_watch_prunes_members_that_gain_retained_views() {
     );
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), sleeper.pid()).expect("sleeper view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(0), sleeper.pid()).expect("sleeper view opens"));
     engine.owned_tree_watch(Some(1_000 + OWNED_WATCH_SCAN_MIN_NS));
     assert!(
         !engine.owned_watch.owned_watch_unproven.contains_key(&sleeper.pid()),
@@ -217,7 +217,7 @@ fn owned_tree_watch_charges_transient_view_opens() {
     let dir = tempfile::tempdir().expect("watch cgroup dir");
     let ghost: u32 = 424242;
     assert!(
-        ProcessView::open(ProcessViewId(99), ghost).is_err(),
+        ProcessView::open(ProcessViewId::for_test(99), ghost).is_err(),
         "the ghost pid must not open"
     );
     std::fs::write(dir.path().join("cgroup.procs"), format!("{ghost}\n"))
@@ -249,7 +249,7 @@ fn owned_tree_watch_keeps_members_refused_by_a_stopped_budget() {
     let dir = tempfile::tempdir().expect("watch cgroup dir");
     let ghost: u32 = 424242;
     assert!(
-        ProcessView::open(ProcessViewId(99), ghost).is_err(),
+        ProcessView::open(ProcessViewId::for_test(99), ghost).is_err(),
         "the ghost pid must not open"
     );
     std::fs::write(dir.path().join("cgroup.procs"), format!("{ghost}\n"))
@@ -282,18 +282,18 @@ fn view_owns_provider_pins_the_exploration_predicate() {
     engine.view_table.ids.set_next(2);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), std::process::id()).expect("own view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(0), std::process::id()).expect("own view opens"));
     let sleeper = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
     wait_sleep_child_settled(sleeper.pid());
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), sleeper.pid()).expect("sleeper view opens"));
-    assert!(!engine.view_owns_provider(ProcessViewId(0)));
-    assert!(!engine.view_owns_provider(ProcessViewId(1)));
+        .push(ProcessView::open(ProcessViewId::for_test(1), sleeper.pid()).expect("sleeper view opens"));
+    assert!(!engine.view_owns_provider(ProcessViewId::for_test(0)));
+    assert!(!engine.view_owns_provider(ProcessViewId::for_test(1)));
     let (_fixture, _view, scanned, _pins) = loaded_seed_provider();
     let mut owned = scanned;
-    owned.view = ProcessViewId(1);
+    owned.view = ProcessViewId::for_test(1);
     engine.publish.modules.push(ReconciledModule {
         scanned: owned,
         object: PinnedObjectId(7),
@@ -304,11 +304,11 @@ fn view_owns_provider_pins_the_exploration_predicate() {
         witness_fault: false,
     });
     assert!(
-        engine.view_owns_provider(ProcessViewId(1)),
+        engine.view_owns_provider(ProcessViewId::for_test(1)),
         "a provider module owns its view"
     );
     assert!(
-        !engine.view_owns_provider(ProcessViewId(0)),
+        !engine.view_owns_provider(ProcessViewId::for_test(0)),
         "a module elsewhere owns nothing here"
     );
     sleeper.close();
@@ -329,19 +329,19 @@ fn owned_child_arm_priority_moves_the_scheduled_child_first() {
     engine.view_table.ids.set_next(2);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), std::process::id()).expect("own view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(0), std::process::id()).expect("own view opens"));
     let sleeper = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
     wait_sleep_child_settled(sleeper.pid());
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(1), sleeper.pid()).expect("sleeper view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(1), sleeper.pid()).expect("sleeper view opens"));
     engine.owned_run.owned_run_pid = Some(std::process::id());
-    let ids = vec![ProcessViewId(0), ProcessViewId(1)];
+    let ids = vec![ProcessViewId::for_test(0), ProcessViewId::for_test(1)];
     let mut order = vec![1usize, 0];
     assert_eq!(
         engine.owned_child_arm_priority(&ids, &mut order),
-        Some(ProcessViewId(0))
+        Some(ProcessViewId::for_test(0))
     );
     assert_eq!(order, vec![0, 1], "the scheduled child arms first");
     // The child unscheduled: no priority, order stands.
@@ -544,12 +544,12 @@ fn learn_owned_proofs_stages_a_scan_proven_file_once() {
     // child: only transient descendants teach the run their files.
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(0), me).expect("own view opens"));
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(7), sleeper.pid()).expect("sleeper view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(7), sleeper.pid()).expect("sleeper view opens"));
     let proofs = vec![OwnedLearnProof {
-        view: ProcessViewId(7),
+        view: ProcessViewId::for_test(7),
         path: backing.to_string_lossy().into_owned(),
         object,
         // Naming travels with the proof (pinned by the twins
@@ -596,7 +596,7 @@ fn learn_owned_proofs_stages_a_scan_proven_file_once() {
     // spans the run, so its scan-owned slots never need learning.
     engine.owned_run.owned_run_pid = Some(me);
     let child_proofs = vec![OwnedLearnProof {
-        view: ProcessViewId(0),
+        view: ProcessViewId::for_test(0),
         path: backing.to_string_lossy().into_owned(),
         object,
         loader_exe: None,
@@ -651,15 +651,15 @@ fn learn_owned_proofs_records_whether_the_proving_view_was_retained() {
     engine.view_table.ids.set_next(8);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(0), me).expect("own view opens"));
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(7), sleeper.pid()).expect("sleeper view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(7), sleeper.pid()).expect("sleeper view opens"));
     // A proof from the retained sleeper view and one from a released
     // transient view id (never retained): distinct files, so neither
     // proof dedupes the other.
     let retained_proofs = vec![OwnedLearnProof {
-        view: ProcessViewId(7),
+        view: ProcessViewId::for_test(7),
         path: retained_backing.to_string_lossy().into_owned(),
         object: retained_object,
         loader_exe: None,
@@ -667,7 +667,7 @@ fn learn_owned_proofs_records_whether_the_proving_view_was_retained() {
         module: owned_proof_module_without_tables(retained_pin.key),
     }];
     let transient_proofs = vec![OwnedLearnProof {
-        view: ProcessViewId(9),
+        view: ProcessViewId::for_test(9),
         path: transient_backing.to_string_lossy().into_owned(),
         object: transient_object,
         loader_exe: None,
@@ -720,16 +720,16 @@ fn learn_owned_proofs_stages_the_proofs_stored_loader_naming() {
     engine.view_table.ids.set_next(8);
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(0), me).expect("own view opens"));
     engine
         .view_table.views
-        .push(ProcessView::open(ProcessViewId(7), sleeper.pid()).expect("sleeper view opens"));
+        .push(ProcessView::open(ProcessViewId::for_test(7), sleeper.pid()).expect("sleeper view opens"));
     // The capture found the loader gone: the stored naming is the
     // finite unknown, while the loader reads live (a recycled pid's
     // exe link must never leak into the staged file).
     let pin = pins.pinned().next().expect("one pin");
     let proofs = vec![OwnedLearnProof {
-        view: ProcessViewId(7),
+        view: ProcessViewId::for_test(7),
         path: backing.to_string_lossy().into_owned(),
         object,
         loader_exe: None,

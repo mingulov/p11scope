@@ -444,11 +444,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
 
     /// Date the edge of the called library. The edge is there: this step
     /// proved it, and an edge refused at the registry's limit ended the
-    /// attempt before.
+    /// attempt before. An ended edge of the same file is not the one called.
     fn note_first_call(&mut self, subset: &AttestedSubset, caller: CallerId, entry: &DemandEntry) {
         let module = self
             .registry
             .edges_of(caller)
+            .filter(|edge| edge.mapping == MappingState::Mapped)
             .map(|edge| edge.module)
             .find(|module| {
                 self.registry

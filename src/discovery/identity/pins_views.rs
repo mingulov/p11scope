@@ -108,6 +108,22 @@ impl PinnedObjects {
             })
     }
 
+    /// Lets the kernel's maps show `object` under another device and inode.
+    #[cfg(test)]
+    pub(crate) fn show_in_maps_for_test(
+        &mut self,
+        object: PinnedObjectId,
+        major: u64,
+        minor: u64,
+        inode: u64,
+    ) {
+        let entry = self.by_id.get_mut(&object).expect("a pinned object");
+        entry.probed_maps_key = Some(ObjectKey {
+            device: Device { major, minor },
+            inode,
+        });
+    }
+
     pub(crate) fn abi_for(&self, id: PinnedObjectId) -> Option<ElfAbi> {
         self.by_id.get(&id).map(|entry| entry.abi)
     }

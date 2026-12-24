@@ -17,6 +17,16 @@ fn lane_over_unmapped_file(
 /// the slot's object path. Returns the lane and the required
 /// object id.
 fn lane_over_file(path: &std::path::Path, label: &str) -> (AttestedSemanticLane, PinnedObjectId) {
+    lane_over_file_shown_as(path, label, None)
+}
+
+/// [`lane_over_file`], where the kernel's maps may also show the file under
+/// another device and inode, as an overlay does on older kernels.
+fn lane_over_file_shown_as(
+    path: &std::path::Path,
+    label: &str,
+    shown_as: Option<(u64, u64, u64)>,
+) -> (AttestedSemanticLane, PinnedObjectId) {
     use p11scope_manifest::identity::{inspect_file, mapping_file_key};
     use p11scope_manifest::manifest::*;
     use scopekit_heldfile::open_object;
@@ -92,10 +102,15 @@ fn lane_over_file(path: &std::path::Path, label: &str) -> (AttestedSemanticLane,
         getters: Vec::new(),
     };
     assert!(crate::manifest_input::validate_structure(&manifest).is_empty());
-    let pinning = crate::discovery::identity::pin_manifest_objects_deferred(&manifest).unwrap();
+    let mut pinning = crate::discovery::identity::pin_manifest_objects_deferred(&manifest).unwrap();
     assert!(pinning.stale.is_empty());
     assert_eq!(pinning.pins.pinned().count(), 1);
     let object = pinning.pins.pinned().next().unwrap().id;
+    if let Some((major, minor, inode)) = shown_as {
+        pinning
+            .pins
+            .show_in_maps_for_test(object, major, minor, inode);
+    }
     let slot = crate::plan::Slot {
         index: SLOT,
         descriptor_index: 0,
@@ -602,6 +617,66 @@ fn a_call_into_one_library_does_not_date_the_first_call_into_another() {
             (mapping, interruptions)
         );
     }
+}
+
+/// One file can stand in two rows: once as the file system names it, once as
+/// the maps show it. The first row ended, so a call now is a call through the
+/// second, and only that one is dated.
+#[test]
+fn a_call_dates_the_row_that_is_mapped_and_not_one_that_ended() {
+    let mut coordinator = coordinator_for_demand();
+    let (major, minor, inode) = (77, 7, 7);
+    let (lane, object) = lane_over_file_shown_as(
+        &self_mapped_shared_object(),
+        "demand-two-rows",
+        Some((major, minor, inode)),
+    );
+    let pid = std::process::id();
+    let start = crate::attach::monotonic_ns().expect("a test clock reads");
+    let caller = preedge_caller_for_demand(&mut coordinator, &lane, pid, object, start);
+    let registry = coordinator.registry();
+    let ended = registry.edges_of(caller).next().unwrap().module;
+    let summary = lane.subset().pins().summary(object).unwrap();
+    let key = ModuleKey::physical(
+        major,
+        minor,
+        inode,
+        Some(summary.sha256.to_string()),
+        summary.path,
+    );
+    let info = ModuleInfo {
+        path: summary.path.to_string(),
+        key: key.clone(),
+        double_loaded: false,
+        build_id: None,
+        identity_source: None,
+        admission: AdmissionState::Admitted,
+        admission_class: None,
+        admission_endpoints: None,
+        admission_reasons: Vec::new(),
+    };
+    let registry = coordinator.registry_mut();
+    registry.apply_admitted(Admitted { caller, pid }, info, start + 1);
+    registry.note_module_absent(caller, ended, true, start + 2);
+    registry.publish();
+    let raw = RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(
+        pid,
+        11,
+        1,
+        SLOT,
+        start + 100,
+    )]);
+    let admission =
+        coordinator.admit_demand_sources(&lane, &raw, NOW, &mut detected_now(), &mut allowance(4));
+    assert_eq!(admission.attempted.len(), 1);
+    let registry = coordinator.registry();
+    let mapped = registry.module_id_for(&key).unwrap();
+    let row = |module| {
+        let edge = registry.edge(caller, module).unwrap();
+        (edge.mapping, edge.first_call_ns())
+    };
+    assert_eq!(row(ended), (MappingState::Ended, None));
+    assert_eq!(row(mapped), (MappingState::Mapped, Some(start + 100)));
 }
 
 /// A process left unread because its maps had not changed loads a provider

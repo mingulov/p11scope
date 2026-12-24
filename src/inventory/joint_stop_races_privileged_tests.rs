@@ -21,3 +21,6 @@ include!("joint_stop_races_privileged_tests/part_004.rs");
 include!("joint_stop_races_privileged_tests/part_005.rs");
 include!("joint_stop_races_privileged_tests/part_006.rs");
 include!("joint_stop_races_privileged_tests/part_007.rs");
+#[path = "joint_stop_races_privileged_tests/seal_shed_verdict.rs"]
+mod seal_shed_verdict;
+use seal_shed_verdict::seal_cell_shed_verdict;

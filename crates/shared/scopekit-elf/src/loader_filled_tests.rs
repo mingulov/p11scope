@@ -371,6 +371,7 @@ fn repeated_relocations_of_one_word_take_no_more_room_and_end() {
     let image = repeated(400);
     let span = image.span(LOADED);
     assert_eq!(span.filled.len(), 64);
+    assert!(span.filled.capacity() < 128);
     assert!(span.filled.capacity() <= 256, "{}", span.filled.capacity());
     let mut memory = image.words.clone();
     assert_eq!(span.complete(&mut memory), 64);

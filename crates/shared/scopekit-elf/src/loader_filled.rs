@@ -403,6 +403,8 @@ fn read_filled(
     }
     for span in &mut spans {
         span.compact();
+        // A file can name one word a million times.
+        span.filled.shrink_to_fit();
         reader.raw_words(span)?;
     }
     if let Some(&symtab) = tags.get(&(elf::DT_SYMTAB as u64)) {

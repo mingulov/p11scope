@@ -5,7 +5,7 @@
 use super::*;
 use crate::test_support::half_loaded::{HalfLoadable, Symbols};
 
-const VIEW: ProcessViewId = ProcessViewId(7);
+const VIEW: ProcessViewId = ProcessViewId::for_test(7);
 const KEY: ObjectKey = ObjectKey {
     device: Device { major: 8, minor: 1 },
     inode: 4242,
@@ -39,7 +39,7 @@ fn scanned(files: &HalfLoadable) -> ScannedModule {
     process.fill_half();
     process.fill_half();
     let hooks = HookRegistry::builtin();
-    let view = ProcessView::open(ProcessViewId(0), process.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), process.pid()).unwrap();
     let request = ScanRequest {
         pid: process.pid(),
         hints: std::slice::from_ref(&files.provider),
@@ -162,15 +162,36 @@ fn the_search_grows_with_the_bytes_that_a_file_holds() {
     assert!(!held.gave_up());
 }
 
-/// A search that rested finds the same.
+/// A search that rested finds the same. It keeps the little that a usual file
+/// needs.
 #[test]
 fn a_search_goes_on_after_a_rest() {
-    let files = HalfLoadable::with_the_list_last(Symbols::None);
-    let (mut search, file) = search(&files.provider).unwrap();
-    while !search.step(&file, 1024) {
-        search.rest();
+    for (files, kept) in [
+        (HalfLoadable::with_the_list_last(Symbols::None), true),
+        (HalfLoadable::with_many_pointers(), false),
+    ] {
+        let (mut search, file) = search(&files.provider).unwrap();
+        while !search.step(&file, STEP) {
+            search.rest();
+            assert_eq!(search.data.is_some(), kept);
+        }
+        assert!(!search.gave_up());
+        assert_eq!(search.finish(), read(&files.provider));
     }
-    assert_eq!(search.finish(), read(&files.provider));
+}
+
+/// What is read again counts as work, so many rests do not add up to more.
+#[test]
+fn many_rests_do_not_make_more_work() {
+    let files = HalfLoadable::with_many_pointers().stretched(1 << 40);
+    let (mut search, file) = search(&files.provider).unwrap();
+    let mut readings = 0;
+    while !search.step(&file, STEP) {
+        search.rest();
+        readings += 1;
+        assert!(readings < 10);
+    }
+    assert!(search.gave_up());
 }
 
 /// A file of any size is read to its end in small steps, and a table that lies

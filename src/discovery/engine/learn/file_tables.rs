@@ -12,6 +12,10 @@ use crate::discovery::scan::FileTableSearch;
 /// The time that the search takes from one tick, after a step at least.
 const TIME_PER_TICK: std::time::Duration = std::time::Duration::from_millis(20);
 
+/// A file that would have to be read again after a rest goes on for so many
+/// ticks before another one has its turn.
+const TICKS_BEFORE_A_REST: u8 = 4;
+
 /// A file whose own data is still searched.
 pub(in crate::discovery::engine) struct WaitingFile {
     key: ObjectKey,
@@ -20,6 +24,8 @@ pub(in crate::discovery::engine) struct WaitingFile {
     search: Option<FileTableSearch>,
     /// Its exported functions were hooked in an earlier tick.
     late: bool,
+    /// The ticks it had since its last rest.
+    ticks: u8,
 }
 
 impl WaitingFile {
@@ -66,6 +72,7 @@ impl Engine {
             path: path.into(),
             search: None,
             late: false,
+            ticks: 0,
         });
     }
 
@@ -84,12 +91,18 @@ impl Engine {
         }
         let mut first = self.learn.file_searches.remove(0);
         if !self.go_on_with_file(&mut first, time) {
-            if !self.learn.file_searches.is_empty()
-                && let Some(search) = &mut first.search
-            {
-                search.rest();
+            first.ticks = (first.ticks + 1).min(TICKS_BEFORE_A_REST);
+            let others = !self.learn.file_searches.is_empty();
+            let had_its_turn = |search: &FileTableSearch| {
+                others && (search.rests_easily() || first.ticks == TICKS_BEFORE_A_REST)
+            };
+            if first.search.as_ref().is_some_and(had_its_turn) {
+                first.search.iter_mut().for_each(FileTableSearch::rest);
+                first.ticks = 0;
+                self.learn.file_searches.push(first);
+            } else {
+                self.learn.file_searches.insert(0, first);
             }
-            self.learn.file_searches.push(first);
         }
         for waiting in &mut self.learn.file_searches {
             waiting.late = true;

@@ -70,7 +70,7 @@ fn scanned(files: &HalfLoadable) -> Engine {
     process.fill_half();
     process.fill_half();
     let mut engine = system_engine();
-    let view = ProcessView::open(ProcessViewId(0), process.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), process.pid()).unwrap();
     engine.view_table.views.push(view);
     engine.request_look(process.pid(), Some(1));
     let mut session = ScriptedSession::default();
@@ -139,7 +139,7 @@ fn a_living_process_confirms_the_table_of_a_file() {
     let mut process = files.start();
     process.fill_half();
     process.fill_half();
-    let view = ProcessView::open(ProcessViewId(0), process.pid()).unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), process.pid()).unwrap();
     engine.view_table.views.push(view);
     engine.request_look(process.pid(), Some(1));
     for _ in 0..60 {
@@ -191,10 +191,21 @@ fn files_that_take_several_ticks_are_read_in_turn() {
 /// A large file with holes does not hold up the provider behind it.
 #[test]
 fn a_large_file_with_holes_does_not_hold_up_another() {
-    let (holes, usual) = (
-        HalfLoadable::with_a_hole(1 << 27),
-        HalfLoadable::new(Symbols::None),
-    );
+    // Alone the usual one takes four turns: its data and their end, for
+    // tables and then for interfaces.
+    waits_at_most(HalfLoadable::with_a_hole(1 << 27), 4 * (1 + 1));
+}
+
+/// Nor does one with so many relocations that it has some ticks in a row.
+#[test]
+fn a_file_with_many_relocations_does_not_hold_up_another() {
+    let files = HalfLoadable::with_many_pointers().stretched(1 << 27);
+    waits_at_most(files, 4 * (4 + 1));
+}
+
+/// `holes` is found first, and `most` turns later the usual provider is known.
+fn waits_at_most(holes: HalfLoadable, most: usize) {
+    let usual = HalfLoadable::new(Symbols::None);
     let mut engine = system_engine();
     report(&mut engine, &[&holes, &usual]);
     // The large one is hashed first, which takes some services.
@@ -211,13 +222,12 @@ fn a_large_file_with_holes_does_not_hold_up_another() {
         engine.publish.counters.object_skips
     );
     let mut session = ScriptedSession::default();
-    // Alone it takes three: its data, once more for interfaces, the end.
     let mut turns = 0;
     while hooks(&engine, &usual).len() < 68 {
         engine.go_on_with_file_tables_for(std::time::Duration::ZERO);
         engine.apply_learned_staging(&mut session);
         turns += 1;
-        assert!(turns <= 2 * 5, "it waits for the other file");
+        assert!(turns <= most, "it waits for the other file");
     }
     let ended = crate::render::LEARNED_TABLE_SEARCH_ENDED_REASON;
     assert!(!has_row(&engine, ended));

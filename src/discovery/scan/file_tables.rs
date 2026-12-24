@@ -26,6 +26,11 @@ const PAGE: u64 = 4096;
 /// is searched.
 const SEARCHED_OF_ANY_FILE: u64 = 64 * 1024 * 1024;
 const SEARCHED_FOR_A_BYTE: u64 = 4;
+/// To read what the loader fills in once more is work too, and counts like a
+/// search through this many bytes, the most it can cost.
+const SECOND_READING: u64 = 16 * 1024 * 1024;
+/// Words that a resting search may keep, so that it need not read them again.
+const KEPT_WORDS: usize = 16 * 1024;
 /// Where the file is taken to be mapped. Its link-time numbers must not fall
 /// there, or a word that the loader never fills in could pass for an address.
 const PLACES: [(ElfAbi, u64); 4] = [
@@ -222,9 +227,17 @@ impl FileTableSearch {
         }
     }
 
+    /// Whether it can rest and go on without reading anything again.
+    pub(crate) fn rests_easily(&self) -> bool {
+        let data = self.data.iter().flatten();
+        data.map(|(_, span)| span.filled_words()).sum::<usize>() <= KEPT_WORDS
+    }
+
     /// Other files come first now. What takes much memory is read again later.
     pub(crate) fn rest(&mut self) {
-        self.data = None;
+        if !self.rests_easily() {
+            self.data = None;
+        }
     }
 
     /// Whether the search ended before the end of the file.
@@ -239,6 +252,9 @@ impl FileTableSearch {
             || self.module.interfaces.len() > MAX_MERGED_TABLES_PER_MODULE
         {
             return true;
+        }
+        if self.data.is_none() {
+            self.left = self.left.saturating_sub(SECOND_READING);
         }
         if self.left == 0 {
             return true;

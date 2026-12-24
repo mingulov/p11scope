@@ -199,6 +199,11 @@ impl LoaderFilledSpan {
         }
     }
 
+    /// How many words of the span the loader fills in.
+    pub fn filled_words(&self) -> usize {
+        self.filled.len()
+    }
+
     /// Clears the words that belong to no segment. Where a page holds the end
     /// of one segment and the start of the next, both segments' mappings show
     /// both, and one of the two copies is dead: neither the loader nor the

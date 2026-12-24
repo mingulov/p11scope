@@ -48,6 +48,9 @@ struct list elsewhere = { 0x2802, { TEN(X, 1) TEN(X, 2) TEN(X, 3) TEN(X, 4) TEN(
 extern unsigned long foreign(void);
 #define C_GetFunctionList foreign
 #endif
+#ifdef MANY_POINTERS
+void *pointers[40000] = { [0 ... 39999] = (void *)f10 };
+#endif
 #ifdef MANY_LISTS
 struct list many[100] = { [0 ... 99] = LIST((void *)C_GetFunctionList) };
 #endif
@@ -195,7 +198,16 @@ impl HalfLoadable {
     /// The data goes on for `length` bytes, of which the file holds almost
     /// none.
     pub(crate) fn with_a_hole(length: u64) -> Self {
-        let files = Self::built(Symbols::None, &[]);
+        Self::built(Symbols::None, &[]).stretched(length)
+    }
+
+    /// The loader has much to fill in.
+    pub(crate) fn with_many_pointers() -> Self {
+        Self::built(Symbols::None, &["-DMANY_POINTERS"])
+    }
+
+    pub(crate) fn stretched(self, length: u64) -> Self {
+        let files = self;
         let mut bytes = std::fs::read(&files.provider).unwrap();
         let word = |bytes: &[u8], at: usize| {
             u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) as usize

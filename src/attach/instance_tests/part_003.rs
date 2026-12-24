@@ -273,10 +273,10 @@ fn native_image_retained_kernel_ids(session: &Session) -> Result<BTreeMap<String
         ids.insert(format!("map:{name}"), id);
     }
     let pause = session
-.pause_cell
-.as_ref()
-.and_then(|cell| cell.map_id())
-.context("PAUSE_PIDS map ID")?;
+        .pause_cell
+        .as_ref()
+        .and_then(|cell| cell.map_id())
+        .context("PAUSE_PIDS map ID")?;
     ids.insert("map:PAUSE_PIDS".into(), pause);
     for (name, program) in session.ebpf.programs() {
         match program.info() {

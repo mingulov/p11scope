@@ -73,7 +73,8 @@ fn task4_record_registration(
     // missing hook trips the census in either direction. The session's
     // active set selects the exec-release variant for this kernel.
     let instance: BTreeMap<_, _> = session
-        .proofs.instance()
+        .proofs
+        .instance()
         .active_program_names()
         .into_iter()
         .map(|name| -> Result<_> {
@@ -218,7 +219,8 @@ fn task4_record_registration(
     // every hook when any attach fails), so an attached session shows all
     // four instance programs exactly once; a refused session shows none.
     let expected_instance: BTreeSet<_> = session
-        .proofs.instance()
+        .proofs
+        .instance()
         .active_program_names()
         .into_iter()
         .collect();

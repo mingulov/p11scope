@@ -235,6 +235,8 @@ fn busy_host_load_during_closed_additions_is_hooked_later() {
     let (planned, attached) = late_hooks(&engine, &session);
     assert_eq!(planned, attached, "{WHAT}: planned hooks are attached");
     program.call(WHAT);
+    let calls = late_calls(&engine, &mut session, program.child.pid());
+    assert_eq!(calls, 5, "{WHAT}: every call after the hooks came is counted");
     engine.settle_frame_deferrals_at_capture_end();
     assert!(
         !engine

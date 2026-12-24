@@ -929,7 +929,7 @@ V081_PACKAGE_HASHES = {
 
 
 def run_gate5_simulation(
-    format_name="deb", old_version="0.7.1", new_version="0.8.1", controls=None,
+    format_name="deb", old_version="0.7.1", new_version="0.8.2", controls=None,
     *, predecessor=None, target_version=None,
 ):
     """Run gate5's production main flow against a typed fake package root.
@@ -1839,11 +1839,11 @@ class UpgradeGate5SimulationTests(unittest.TestCase):
                 self.assertIs(result["synthetic"], False)
                 self.assertEqual(result["format"], format_name)
                 self.assertEqual(result["old_version"], "0.7.1")
-                self.assertEqual(result["new_version"], "0.8.1")
+                self.assertEqual(result["new_version"], "0.8.2")
                 self.assertEqual(result["old_package_version"], "0.7.1")
-                self.assertEqual(result["new_package_version"], "0.8.1")
+                self.assertEqual(result["new_package_version"], "0.8.2")
                 self.assertEqual(result["old_installed_package_version"], "0.7.1")
-                self.assertEqual(result["new_installed_package_version"], "0.8.1")
+                self.assertEqual(result["new_installed_package_version"], "0.8.2")
                 self.assertIs(result["doctor_rcs_equal"], True)
                 self.assertEqual(result["capture_old_rc"], 0)
                 self.assertEqual(result["capture_new_rc"], 0)
@@ -1971,7 +1971,7 @@ class UpgradeGate5SimulationTests(unittest.TestCase):
                 self.assertEqual(result["status"], "fail")
                 self.assertEqual(
                     result["fail_reason"],
-                    "new package is version '0.7.1', expected '0.8.1'",
+                    "new package is version '0.7.1', expected '0.8.2'",
                 )
 
     def test_simulated_negative_controls_fail_with_exact_typed_reasons(self):
@@ -2094,7 +2094,7 @@ class UpgradeGate5SimulationTests(unittest.TestCase):
                 "wrong_new_binary_version",
                 {},
                 {"binary-new-version": "0.7.1"},
-                "new version is '0.7.1', expected '0.8.1'",
+                "new version is '0.7.1', expected '0.8.2'",
             ),
             (
                 "new doctor invalid",
@@ -2160,7 +2160,7 @@ class UpgradeGate5SimulationTests(unittest.TestCase):
                 "new package manager mismatch",
                 {},
                 {"query-new-version": "0.7.1"},
-                "package manager version is '0.7.1', expected '0.8.1'",
+                "package manager version is '0.7.1', expected '0.8.2'",
             ),
             (
                 "old uninstall rc",

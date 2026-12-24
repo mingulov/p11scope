@@ -3,26 +3,29 @@
 //! Function tables read from a provider file itself, for files that were
 //! learned while the capture runs and for files the operator named. They join
 //! the tables learned from short-lived processes, so the functions behind them
-//! are hooked for every later process, however short it lives.
+//! are hooked for every later process, however short it lives. A living
+//! process is still looked at: only that shows a table made at run time.
 
 use super::*;
-use crate::discovery::scan::{FileTableSearch, FileTables};
+use crate::discovery::scan::FileTableSearch;
 
-/// A search that goes on in the next tick.
-pub(in crate::discovery::engine) struct WaitingSearch {
+/// The time that the search takes from one tick, after a step at least.
+const TIME_PER_TICK: std::time::Duration = std::time::Duration::from_millis(20);
+
+/// A file whose own data is still searched.
+pub(in crate::discovery::engine) struct WaitingFile {
+    key: ObjectKey,
     path: String,
-    search: FileTableSearch,
+    /// Only the first file in the queue has one.
+    search: Option<FileTableSearch>,
+    /// Its exported functions were hooked in an earlier tick.
+    late: bool,
 }
 
-/// How far the reading of one file came.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum FileReading {
-    /// Every table of the file is known.
-    Whole,
-    /// It goes on in the next tick.
-    Waits,
-    /// Tables may be left that only a living process can show.
-    Open,
+impl WaitingFile {
+    pub(super) fn key(&self) -> ObjectKey {
+        self.key
+    }
 }
 
 impl LearnState {
@@ -46,88 +49,88 @@ impl Engine {
         Some((id, pins.file_for(id)?))
     }
 
-    /// Looks for the tables of a staged file in the file itself, one pass for
-    /// now.
-    pub(super) fn read_tables_of_file(&mut self, key: ObjectKey, path: &str) -> FileReading {
-        let mut known = self.learn.run_learned_modules.iter();
-        if let Some(known) = known.find(|module| module.key == key && module.is_read_from_file()) {
-            return if known.tables_scan_finished {
-                FileReading::Whole
-            } else {
-                FileReading::Open
-            };
+    /// The tables of a staged file are to be looked for in the file itself.
+    pub(super) fn search_file(&mut self, key: ObjectKey, path: &str) {
+        let known = self.learn.tables_read_from_file(key).next().is_some();
+        if known || self.learn.file_searches.iter().any(|it| it.key == key) {
+            return;
         }
-        if self.learn.file_searches.contains_key(&key) {
-            return FileReading::Waits;
-        }
-        let hooks = self.inputs.hooks();
-        let search = self.staged_file(key, path).and_then(|(_, file)| {
-            FileTableSearch::start(file, key, path, hooks, Self::RUN_LEARNED_VIEW_ID)
+        self.learn.file_searches.push(WaitingFile {
+            key,
+            path: path.into(),
+            search: None,
+            late: false,
         });
-        match search {
-            Some(search) => self.go_on_with_file(key, path.into(), search),
-            None => FileReading::Open,
+    }
+
+    /// Goes on with one file. What is not done waits for the next tick.
+    pub(in crate::discovery::engine) fn go_on_with_file_tables(&mut self) {
+        self.go_on_with_file_tables_for(TIME_PER_TICK);
+    }
+
+    pub(in crate::discovery::engine) fn go_on_with_file_tables_for(
+        &mut self,
+        time: std::time::Duration,
+    ) {
+        if self.learn.file_searches.is_empty() {
+            return;
+        }
+        let mut first = self.learn.file_searches.remove(0);
+        if !self.go_on_with_file(&mut first, time) {
+            self.learn.file_searches.insert(0, first);
+        }
+        for waiting in &mut self.learn.file_searches {
+            waiting.late = true;
         }
     }
 
-    fn go_on_with_file(
-        &mut self,
-        key: ObjectKey,
-        path: String,
-        mut search: FileTableSearch,
-    ) -> FileReading {
-        let Some((id, file)) = self.staged_file(key, &path) else {
-            return FileReading::Open;
+    /// Says whether the search of `waiting` is at its end.
+    fn go_on_with_file(&mut self, waiting: &mut WaitingFile, time: std::time::Duration) -> bool {
+        let (key, path) = (waiting.key, &waiting.path);
+        let Some((id, file)) = self.staged_file(key, path) else {
+            return true;
         };
-        if !search.pass(file) {
-            let waiting = WaitingSearch { path, search };
-            self.learn.file_searches.insert(key, waiting);
-            return FileReading::Waits;
+        let mut search = match waiting.search.take() {
+            Some(search) => search,
+            None => {
+                let (hooks, view) = (self.inputs.hooks(), Self::RUN_LEARNED_VIEW_ID);
+                match FileTableSearch::start(file, key, path, hooks, view) {
+                    Some(search) => search,
+                    None => return true,
+                }
+            }
+        };
+        if !search.pass(file, crate::clock::now() + time) {
+            waiting.search = Some(search);
+            return false;
         }
-        let FileTables { module, whole } = search.finish();
         let pins = self.inputs.prearm_input().map(|input| &input.pins);
-        let changed = pins.is_none_or(|pins| {
-            pins.changed_among([id])
-                .map_or(true, |changed| !changed.is_empty())
+        let same = pins.is_some_and(|pins| {
+            let changed = pins.changed_among([id]);
+            changed.is_ok_and(|changed| changed.is_empty())
         });
-        let Some(module) = module.filter(|_| !changed) else {
-            return FileReading::Open;
+        let full =
+            self.learn.run_learned_modules.len() >= crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP;
+        let Some(module) = search.finish().filter(|_| same && !full) else {
+            return true;
         };
-        if self.learn.run_learned_modules.len() >= crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP {
-            // The tables of a living process are still read.
-            return FileReading::Open;
-        }
         if crate::run::capture_diagnostics_on() {
             eprintln!(
-                "p11scope: {} function tables read from the file {}{}",
+                "p11scope: {} function tables read from the file {}",
                 module.tables.len(),
-                crate::render::escape_controls(&path),
-                if whole {
-                    ""
-                } else {
-                    "; others need a running program"
-                },
+                crate::render::escape_controls(path),
             );
+        }
+        let exports = self.proved_exports(key);
+        let mut entries = module.tables.iter().flat_map(|table| &table.entries);
+        if waiting.late && entries.any(|entry| !exports.contains(&entry.file_offset)) {
+            self.name_unread_table();
         }
         self.learn.run_learned_modules.push(module);
         self.publish.note_plan_moved();
         self.learn.learned_unapplied = true;
         self.learn.learned_frame_owed = true;
-        if whole {
-            FileReading::Whole
-        } else {
-            FileReading::Open
-        }
-    }
-
-    /// Goes on with the files that are too large for one tick, one pass each.
-    pub(in crate::discovery::engine) fn go_on_with_file_tables(&mut self) {
-        for (key, waiting) in std::mem::take(&mut self.learn.file_searches) {
-            if self.go_on_with_file(key, waiting.path, waiting.search) == FileReading::Whole {
-                // Its exported functions were hooked before, the others are now.
-                self.settle_file_read_late(key);
-            }
-        }
+        true
     }
 
     /// Reads the files named by `--prearm-module` to their end, before the
@@ -139,10 +142,14 @@ impl Engine {
             .map(|input| (input.key, input.path.clone()))
             .collect();
         for (key, path) in named {
-            self.read_tables_of_file(key, &path);
-        }
-        while !self.learn.file_searches.is_empty() {
-            self.go_on_with_file_tables();
+            self.search_file(key, &path);
+            while !self.learn.file_searches.is_empty() {
+                self.go_on_with_file_tables();
+                // Nothing is hooked yet, so nothing is late.
+                for waiting in &mut self.learn.file_searches {
+                    waiting.late = false;
+                }
+            }
         }
         // The first plan takes them; nothing is owed to a later one.
         self.learn.learned_unapplied = false;

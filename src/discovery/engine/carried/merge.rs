@@ -4,6 +4,7 @@
 //! Merging scanned rows into carried modules, and the bounds on it.
 
 use super::*;
+pub(in crate::discovery::engine) use crate::discovery::scan::MAX_MERGED_TABLES_PER_MODULE;
 
 /// Counted overflow from one `merge_scanned_module` union: heuristic
 /// tables the speculative cap dropped, and live tables the live
@@ -471,18 +472,6 @@ impl CarriedModuleKey {
 /// work), so the bound keeps closes per assembly to one stride; the
 /// rest ride and re-evaluate next tick.
 pub(in crate::discovery::engine) const CARRIED_RETIRE_PER_ASSEMBLY: usize = GRAPH_STRIDE;
-
-/// Speculative tables kept per module by `merge_scanned_module`. A
-/// provider file holds a legacy function list plus a handful of
-/// versioned interface tables (single digits); 64 is far above any
-/// legitimate surface while bounding run-long union growth (the
-/// run-learned store already caps modules, not tables per module).
-/// Past it, fresh heuristic tables drop and count instead of appending;
-/// live-returned tables are proof (an observed export return), never
-/// speculation, so they admit past this cap — up to
-/// `MAX_LIVE_TABLES_PER_MODULE` live tables per module, past which
-/// fresh live tables drop counted with live loss (never silent).
-pub(in crate::discovery::engine) const MAX_MERGED_TABLES_PER_MODULE: usize = 64;
 
 /// Live-returned tables kept per module by `merge_scanned_module`,
 /// the proof allowance beside the speculative cap above. Realistic

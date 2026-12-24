@@ -21,6 +21,7 @@ mod loader_filled;
 mod loader_view;
 mod ranged;
 mod ranged_walk;
+mod work;
 
 use std::ops::Range;
 
@@ -55,8 +56,8 @@ pub use crate::elf_snapshot::{
 };
 pub use crate::interp::{is_program_file, read_bounded_interpreter};
 pub use crate::loader_filled::{
-    FileMapping, LoadedSegments, LoaderFilledError, LoaderFilledSpan, read_loaded_segments,
-    read_loader_filled,
+    FileMapping, LoadedSegments, LoaderFilledError, LoaderFilledSpan, read_file_filled,
+    read_loaded_segments, read_loader_filled,
 };
 pub use crate::loader_view::{LoadSegment, LoaderView};
 pub use crate::ranged::{RangedElf, RangedProof, fetch_ranged_elf_with_proof};

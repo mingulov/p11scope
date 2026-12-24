@@ -961,9 +961,10 @@ held bytes, and provider files attach for all later processes. The
 learned provider is listed with its path and the program that first
 loaded it; that first use itself stays a named, missed interval. The
 function tables a provider file holds in its own data are read from the
-file, so also a tool that lives a fraction of a second is counted. A table
+file, so a tool that lives a fraction of a second is counted too. A table
 that needs another library or is made while the provider runs is read from
-a running program. When learning is not available
+a running program; calls of very short tools through it can be missing
+([KI-57](known-limitations.md#ki-57)). When learning is not available
 (no fanotify privilege), that is a named gap, never a failed capture. Set `P11SCOPE_DISABLE_FILE_LEARNING=1` to turn
 learning off (also a named gap); see
 [Environment (`P11SCOPE_*`)](#environment-p11scope_).

@@ -18,18 +18,19 @@ fn search(path: &Path) -> Option<(FileTableSearch, File)> {
     Some((search, file))
 }
 
-/// The result, and how many passes with `window` bytes of data it took.
-fn read_in_windows(path: &Path, window: usize) -> (FileTables, usize) {
-    let (mut search, file) = search(path).unwrap();
-    let passes = 1
-        + (0..10_000)
-            .take_while(|_| !search.pass_with(&file, window))
-            .count();
-    (search.finish(), passes)
+/// The result, and how many steps of `size` bytes it took.
+fn read_in_steps(path: &Path, size: usize) -> (Option<ScannedModule>, usize) {
+    let Some((mut search, file)) = search(path) else {
+        return (None, 0);
+    };
+    let steps = (0..100_000)
+        .take_while(|_| !search.step(&file, size))
+        .count();
+    (search.finish(), steps)
 }
 
-fn read(path: &Path) -> FileTables {
-    read_in_windows(path, WINDOW).0
+fn read(path: &Path) -> Option<ScannedModule> {
+    read_in_steps(path, STEP).0
 }
 
 /// What a scan finds in a process whose loader has finished.
@@ -54,52 +55,96 @@ fn comparable(table: &ScannedTable) -> ScannedTable {
     table.address = 0;
     for entry in &mut table.entries {
         entry.object = KEY;
+        entry.object_path = String::new();
     }
     table
 }
 
 #[test]
-fn the_file_tells_the_same_table_as_a_process_that_loaded_it() {
-    for files in [
-        HalfLoadable::new(Symbols::None),
-        HalfLoadable::with_a_shared_page(Symbols::None),
-        HalfLoadable::with_the_list_last(Symbols::None),
-        HalfLoadable::with_a_record_like_a_list(),
+fn the_file_tells_the_same_tables_as_a_process_that_loaded_it() {
+    for (files, tables) in [
+        (HalfLoadable::new(Symbols::None), 1),
+        // The getter in the list is a symbol of the file itself.
+        (HalfLoadable::new(Symbols::InTheList), 1),
+        (HalfLoadable::new(Symbols::InASecondList), 2),
+        (HalfLoadable::with_a_shared_page(Symbols::None), 1),
+        (HalfLoadable::with_the_list_last(Symbols::None), 1),
     ] {
         let living = scanned(&files);
-        let FileTables { module, whole } = read(&files.provider);
-        let module = module.unwrap();
-        assert!(whole && module.tables_scan_finished);
-        assert_eq!(module.tables.len(), 1);
-        assert_eq!(module.tables[0].entries.len(), 68);
+        let module = read(&files.provider).unwrap();
+        assert_eq!(module.tables.len(), tables);
+        assert!(module.tables.iter().all(|table| table.entries.len() == 68));
+        let paths = module.tables.iter().flat_map(|table| &table.entries);
+        assert!(
+            paths
+                .into_iter()
+                .all(|entry| entry.object_path == module.path)
+        );
         let expected: Vec<_> = living.tables.iter().map(comparable).collect();
-        assert_eq!(module.tables, expected);
+        let told: Vec<_> = module.tables.iter().map(comparable).collect();
+        assert_eq!(told, expected);
         assert_eq!(module.exports, living.exports);
         assert_eq!(module.decoder_abi, living.decoder_abi);
+        // A process has the last word.
+        assert!(!module.tables_scan_finished);
     }
 }
 
+/// Compact relocations, and a library for 32-bit programs, whose addends stand
+/// in the words themselves.
 #[test]
-fn a_table_with_a_symbol_is_left_to_a_living_process() {
-    let files = HalfLoadable::new(Symbols::InTheList);
-    let FileTables { module, whole } = read(&files.provider);
-    assert!(module.is_none() && !whole);
-}
-
-/// The finished table is used at once. The other one, or the ones that the
-/// provider makes for its interfaces, are still owed.
-#[test]
-fn a_table_beside_an_open_one_is_read() {
-    for files in [
-        HalfLoadable::new(Symbols::InASecondList),
-        HalfLoadable::with_a_foreign_list(),
-        HalfLoadable::with_interfaces_made_later(),
+fn every_kind_of_library_is_read() {
+    let usual = read(&HalfLoadable::new(Symbols::None).provider).unwrap();
+    let names = |module: &ScannedModule| -> Vec<_> {
+        let entries = module.tables[0].entries.iter();
+        entries.map(|entry| entry.name).collect()
+    };
+    for (files, abi) in [
+        (HalfLoadable::with_compact_relocations(), ElfAbi::Lp64),
+        (HalfLoadable::for_32_bits(), ElfAbi::Ilp32),
     ] {
-        let FileTables { module, whole } = read(&files.provider);
-        let module = module.unwrap();
+        let module = read(&files.provider).unwrap();
+        assert_eq!(module.decoder_abi, Some(abi));
         assert_eq!(module.tables.len(), 1);
-        assert!(!whole && !module.tables_scan_finished);
+        assert_eq!(module.tables[0].version, (2, 40));
+        assert_eq!(names(&module), names(&usual));
+        let getter = module.tables[0].entries.iter();
+        let getter = getter
+            .clone()
+            .find(|entry| entry.name == "C_GetFunctionList");
+        let (_, exported) = search(&files.provider).unwrap().0.facts.exports[0].clone();
+        assert_eq!(getter.unwrap().file_offset, exported);
     }
+}
+
+#[test]
+fn a_table_with_a_function_of_another_library_is_left_to_a_living_process() {
+    let files = HalfLoadable::with_a_foreign_function();
+    assert_eq!(read(&files.provider), None);
+    // A finished one beside it is used.
+    let files = HalfLoadable::with_a_foreign_list();
+    assert_eq!(read(&files.provider).unwrap().tables.len(), 1);
+}
+
+/// A file with more tables than any provider has is not used, and the search
+/// ends early.
+#[test]
+fn a_file_full_of_tables_is_given_up() {
+    let files = HalfLoadable::with_many_lists();
+    let (module, steps) = read_in_steps(&files.provider, 2048);
+    assert_eq!(module, None);
+    let (mut search, file) = search(&files.provider).unwrap();
+    while !search.step(&file, 2048) {}
+    let found = search.module.tables.len();
+    assert!((65..70).contains(&found), "{found} after {steps} steps");
+    assert!(!search.for_interfaces);
+}
+
+/// Its relocations name more than any real file's.
+#[test]
+fn a_file_that_asks_for_too_much_work_is_not_searched() {
+    let files = HalfLoadable::with_a_huge_relocation_table();
+    assert!(search(&files.provider).is_none());
 }
 
 /// A file of any size is read to its end in small steps, and a table that lies
@@ -107,17 +152,16 @@ fn a_table_beside_an_open_one_is_read() {
 #[test]
 fn a_file_is_searched_in_steps_of_any_size() {
     let files = HalfLoadable::with_the_list_last(Symbols::None);
-    let whole = read(&files.provider).module.unwrap();
-    for window in [1024, 1536, 4096] {
-        let (tables, passes) = read_in_windows(&files.provider, window);
-        assert!(tables.whole);
-        assert_eq!(tables.module.unwrap(), whole, "window {window}");
-        assert!(passes > 2, "{passes}");
+    let whole = read(&files.provider);
+    assert!(whole.is_some());
+    for size in [1024, 1536, 4096] {
+        let (tables, steps) = read_in_steps(&files.provider, size);
+        assert_eq!(tables, whole, "steps of {size}");
+        assert!(steps > 2, "{steps}");
     }
 }
 
-/// Words that no loader fills in are numbers, whatever they look like, and a
-/// file that cannot be read as a loader does tells nothing.
+/// Words that no loader fills in are numbers, whatever they look like.
 #[test]
 fn a_table_of_link_time_numbers_is_no_table() {
     let files = HalfLoadable::new(Symbols::None);
@@ -134,12 +178,10 @@ fn a_table_of_link_time_numbers_is_no_table() {
         .step_by(16)
         .find(|at| word(&bytes, *at) == 8)
         .unwrap();
-    for relocations in [0u64, 1 << 30] {
-        bytes[size + 8..size + 16].copy_from_slice(&relocations.to_le_bytes());
-        std::fs::write(&files.provider, &bytes).unwrap();
-        let FileTables { module, whole } = read(&files.provider);
-        assert!(module.is_none() && !whole, "{relocations}");
-    }
+    assert!(read(&files.provider).is_some());
+    bytes[size + 8..size + 16].fill(0);
+    std::fs::write(&files.provider, &bytes).unwrap();
+    assert_eq!(read(&files.provider), None);
 }
 
 /// A program's own tables are left to its processes.
@@ -162,7 +204,7 @@ fn a_file_is_not_put_where_its_link_time_numbers_point() {
         [(load, true)]
     };
     let place = |abi, vaddr| {
-        let mappings = mappings_of(&load(vaddr), abi, KEY, "/p.so");
+        let mappings = mappings_of(&load(vaddr), abi, KEY);
         mappings.map(|mappings| mappings[0].0.start)
     };
     for (abi, first) in PLACES {
@@ -174,5 +216,5 @@ fn a_file_is_not_put_where_its_link_time_numbers_point() {
     // One that fits nowhere is not read this way.
     let mut huge = load(0x1000);
     huge[0].0.memsz = 0xf000_0000;
-    assert!(mappings_of(&huge, ElfAbi::Ilp32, KEY, "/p.so").is_none());
+    assert!(mappings_of(&huge, ElfAbi::Ilp32, KEY).is_none());
 }

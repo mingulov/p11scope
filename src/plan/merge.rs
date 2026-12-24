@@ -734,6 +734,7 @@ pub(super) fn merge(
             if summary.source != module.source {
                 summary.source = join_source(summary.source, module.source);
             }
+            let seen_source = seen_as(module.source);
             let mut module_tables = Vec::new();
             for table in module.tables {
                 let occurrence = module_tables
@@ -742,9 +743,9 @@ pub(super) fn merge(
                     .count();
                 module_tables.push(table.clone());
                 if !seen_tables.iter().any(|(source, known, known_occurrence)| {
-                    *source == module.source && known == &table && *known_occurrence == occurrence
+                    *source == seen_source && known == &table && *known_occurrence == occurrence
                 }) {
-                    seen_tables.push((module.source, table.clone(), occurrence));
+                    seen_tables.push((seen_source, table.clone(), occurrence));
                     summary.tables.push(table);
                 }
             }
@@ -764,12 +765,12 @@ pub(super) fn merge(
                 if !seen_surfaces
                     .iter()
                     .any(|(source, known, known_occurrence)| {
-                        *source == module.source
+                        *source == seen_source
                             && known == &surface
                             && *known_occurrence == occurrence
                     })
                 {
-                    seen_surfaces.push((module.source, surface.clone(), occurrence));
+                    seen_surfaces.push((seen_source, surface.clone(), occurrence));
                     group_surfaces.push(surface);
                 }
             }
@@ -777,7 +778,7 @@ pub(super) fn merge(
             for skip in module.skipped {
                 let record = (skip.subject.clone(), skip.reason.clone());
                 let occurrence = skip_occurrences.entry(record.clone()).or_insert(0usize);
-                if seen_skips.insert((module.source, record.0, record.1, *occurrence)) {
+                if seen_skips.insert((seen_source, record.0, record.1, *occurrence)) {
                     summary.skipped.push(skip.clone());
                     group_skips.push(skip);
                 }

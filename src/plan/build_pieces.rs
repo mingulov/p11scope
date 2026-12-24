@@ -227,7 +227,7 @@ pub(super) fn decoded_occurrence_count_by_set(group: &[Discovered<'_>]) -> usize
         for skip in &module.skipped {
             counter.feed_skip(
                 &mut skip_occurrences,
-                module.source,
+                seen_as(module.source),
                 skip.subject.as_str(),
                 skip.reason.as_str(),
             );
@@ -236,10 +236,16 @@ pub(super) fn decoded_occurrence_count_by_set(group: &[Discovered<'_>]) -> usize
     counter.count()
 }
 
+/// What two pieces are compared by, so that one thing is listed once. The
+/// tables of a staged file and of a process that uses it are the same tables.
+pub(super) fn seen_as(source: &'static str) -> &'static str {
+    if source == "prearm" { "scan" } else { source }
+}
+
 /// Canonical `+`-join over scan/manifest/prearm piece sources. Order is
 /// fixed (scan, manifest, prearm) so every combination renders exactly one
 /// way on the module record. Piece sources are closed — `lower_scanned`
-/// says `"scan"`, `lower_manifest` says `"manifest"`, `lower_prearm` says
+/// says `"scan"` (`"prearm"` for what the staged file itself told), `lower_manifest` says `"manifest"`, `lower_prearm` says
 /// `"prearm"` — so an unrecognized side falls back to the other side rather
 /// than inventing a label.
 pub(super) fn join_source(left: &'static str, right: &'static str) -> &'static str {

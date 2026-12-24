@@ -2,7 +2,6 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! split-from: src/discovery/engine/learn.rs
 
-use super::file_tables::FileReading;
 use super::*;
 
 impl Engine {
@@ -469,14 +468,10 @@ impl Engine {
         if !candidate.run_learned {
             for input in &pinning.inputs {
                 // One that is not staged is read from its processes already.
-                let read = if self.inputs.is_staged(input, false) {
-                    self.read_tables_of_file(input.key, &input.path)
-                } else {
-                    FileReading::Open
-                };
-                if read != FileReading::Whole {
-                    self.owe_table(input.key, identity, &openers);
+                if self.inputs.is_staged(input, false) {
+                    self.search_file(input.key, &input.path);
                 }
+                self.owe_table(input.key, identity, &openers);
             }
         }
         if fresh == 0 {

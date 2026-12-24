@@ -269,9 +269,11 @@ impl PinnedObjects {
             if *observed != id {
                 continue;
             }
-            if raw.mount_namespace.is_some() {
+            let from_file =
+                raw.mount_namespace == Some(crate::discovery::scan::ScannedModule::READ_FROM_FILE);
+            if raw.mount_namespace.is_some() && !from_file {
                 scan = true;
-            } else if raw.prearm {
+            } else if raw.prearm || from_file {
                 prearm = true;
             } else {
                 manifest = true;

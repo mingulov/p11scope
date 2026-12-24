@@ -22,12 +22,15 @@
 //!   one bad path fails startup `Fatal`.
 //! * **R2-D1-2 Offset provenance.** Pre-mapping attach only for offsets
 //!   proved by (a) an accompanying `--manifest` claim for the same pinned
-//!   object, or (b) defined ELF exports of the held file proved executable
-//!   in held bytes — the pin's standard-name export witness; heuristic
-//!   held-file table entries are never attached pre-mapping (no held-file
-//!   table decoder exists; the offline discoverer executes provider code,
-//!   which is forbidden). Unproved functions attach only after ordinary
-//!   scan corroboration, with the gap disclosed. No provider execution.
+//!   object, (b) defined ELF exports of the held file proved executable
+//!   in held bytes — the pin's standard-name export witness — or (c) a
+//!   function table in the held file's own data, read as the loader would
+//!   leave it (`discovery::scan::FileTableSearch`), whose entry is a proven
+//!   function start of the held file. (c) decodes by the rules of the memory
+//!   scan and is no witness for the module: it stays uncorroborated, and a
+//!   table made at run time is still looked for in living processes.
+//!   Unproved functions attach only after ordinary scan corroboration, with
+//!   the gap disclosed. No provider execution.
 //! * **R2-D1-3 Custody.** Pin once through the existing worker (open-first,
 //!   `(ino, size, ctime)` bracket, shared 512-object/512-MiB accounting
 //!   across manifest+pre-arm, all-or-nothing `Fatal`); retain the

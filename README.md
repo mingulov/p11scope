@@ -93,8 +93,10 @@ One-shot tools (a single `pkcs11-tool` call) under `--system` are
 caught from their second run inside one capture: the provider file is
 learned from the kernel, listed with the program that first loaded it,
 and attached so later runs are counted. The first use itself stays a
-named miss. Pass `--prearm-module PATH` for a known provider file when
-first-run coverage matters.
+named miss. Calls through a function table that a provider makes while it
+runs can be missing for such short tools
+([KI-57](docs/known-limitations.md#ki-57)). Pass `--prearm-module PATH`
+for a known provider file when first-run coverage matters.
 
 `doctor` reports host readiness (illustrative output in the shape a candidate binary prints; rows and paths vary by host):
 

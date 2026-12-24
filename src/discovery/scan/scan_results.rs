@@ -219,6 +219,18 @@ pub struct ScannedModule {
     pub interfaces: Vec<ScannedInterface>,
 }
 
+/// Speculative tables kept per module by `merge_scanned_module`. A
+/// provider file holds a legacy function list plus a handful of
+/// versioned interface tables (single digits); 64 is far above any
+/// legitimate surface while bounding run-long union growth (the
+/// run-learned store already caps modules, not tables per module).
+/// Past it, fresh heuristic tables drop and count instead of appending;
+/// live-returned tables are proof (an observed export return), never
+/// speculation, so they admit past this cap — up to
+/// `MAX_LIVE_TABLES_PER_MODULE` live tables per module, past which
+/// fresh live tables drop counted with live loss (never silent).
+pub(crate) const MAX_MERGED_TABLES_PER_MODULE: usize = 64;
+
 impl ScannedModule {
     /// Stands for the mount namespace of a module that was read from its file
     /// and not from a process. No process has it. The pin of the learned or

@@ -32,9 +32,10 @@ owned_state! {
         /// Staged files whose function table no scan has read yet. Bounded by
         /// the learned-file cap.
         unread_tables: BTreeMap<ObjectKey, table_reading::UnreadTable>,
-        /// Staged files whose own data is still searched for tables. Bounded
-        /// by the learned-file cap and the files the operator named.
-        file_searches: BTreeMap<ObjectKey, file_tables::WaitingSearch>,
+        /// Staged files whose own data is still searched for tables, one after
+        /// the other. Bounded by the learned-file cap and the files the
+        /// operator named.
+        file_searches: Vec<file_tables::WaitingFile>,
         /// Turns that were given out for reading them.
         table_turns: u64,
         /// Learned identities past staging-or-refusal: later `Load`
@@ -221,7 +222,7 @@ impl LearnState {
             let mut entries = module.tables.iter().flat_map(|table| &table.entries);
             module.key != key && entries.all(|entry| entry.object != key)
         });
-        self.file_searches.remove(&key);
+        self.file_searches.retain(|waiting| waiting.key() != key);
     }
 
     /// `identity` still waits in the staging queue.
@@ -256,7 +257,7 @@ impl LearnState {
             learned_notes: BTreeMap::new(),
             learned_load_tally: BTreeMap::new(),
             unread_tables: BTreeMap::new(),
-            file_searches: BTreeMap::new(),
+            file_searches: Vec::new(),
             table_turns: 0,
             learned_settled: BTreeSet::new(),
             learned_waited: BTreeMap::new(),

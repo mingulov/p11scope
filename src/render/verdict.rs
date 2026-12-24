@@ -276,7 +276,10 @@ pub(crate) const LEARNED_CAP_REASON: &str =
 pub(crate) const LEARNED_TABLE_CAP_REASON: &str = "table learning reached its 32-module per-capture cap; further provider tables were not learned";
 pub(crate) const LEARNED_TABLE_UNBOUND_REASON: &str =
     "a learned provider's tables lost their pinned identity; its calls were not observed";
-pub(crate) const LEARNED_TABLE_LATE_REASON: &str = "the function table of a learned provider file was read late or not at all; calls through it to functions that are not exported were not counted before that";
+pub(crate) const LEARNED_TABLE_LATE_REASON: &str = "the function table of a learned provider file was read late or not at all; calls through it to functions that are not exported may be missing before that";
+/// A provider can hand out a table that it makes while it runs. The file does
+/// not tell, so its own tables are not the last word.
+pub(crate) const LEARNED_TABLE_FILE_ONLY_REASON: &str = "the function tables of a learned provider file are known from the file only; calls through a table made at run time may be missing";
 pub(crate) const LEARNED_UNAVAILABLE_REASON: &str =
     "file learning was unavailable; short-lived first loads of new provider files were not learned";
 pub(crate) const LEARNED_REPLACED_DELETED_REASON: &str =

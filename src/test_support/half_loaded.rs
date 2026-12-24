@@ -21,7 +21,15 @@ struct list { unsigned long version; void *slots[68]; };
 #define KIND
 #endif
 extern KIND struct list table;
+#ifdef COPY
+static unsigned long fast(void) { return 77; }
+static struct list copy;
+unsigned long C_GetFunctionList(struct list **out) {
+  copy = table; copy.slots[42] = (void *)fast; *out = &copy; return 0;
+}
+#else
 unsigned long C_GetFunctionList(struct list **out) { *out = (struct list *)&table; return 0; }
+#endif
 #define P(n) (void *)f##n,
 #define LIST(getter) { 0x2802, { \
   (void *)f70, (void *)f71, (void *)f72, getter, (void *)f73, (void *)f74, (void *)f75, (void *)f76, \
@@ -36,12 +44,12 @@ extern unsigned long foreign(void);
 #define X(n) (void *)foreign,
 struct list elsewhere = { 0x2802, { TEN(X, 1) TEN(X, 2) TEN(X, 3) TEN(X, 4) TEN(X, 5) TEN(X, 6) X(1) X(2) X(3) X(4) X(5) X(6) X(7) X(8) } };
 #endif
-#ifdef RECORD
+#ifdef FOREIGN_ENTRY
 extern unsigned long foreign(void);
-void *record[80] = { (void *)3, (void *)foreign, (void *)foreign, (void *)foreign, (void *)foreign, 0, (void *)&table };
+#define C_GetFunctionList foreign
 #endif
-#ifdef INTERFACES
-unsigned long C_GetInterface(void) { return 1; }
+#ifdef MANY_LISTS
+struct list many[100] = { [0 ... 99] = LIST((void *)C_GetFunctionList) };
 #endif
 KIND struct list table __attribute__((visibility("hidden"))) = LIST((void *)C_GetFunctionList);
 #ifdef MANY_MORE
@@ -189,16 +197,29 @@ impl HalfLoadable {
         Self::built(Symbols::None, &["-DFOREIGN"])
     }
 
-    /// Data that starts like a list of another library's functions and goes on
-    /// as something else.
-    pub(crate) fn with_a_record_like_a_list() -> Self {
-        Self::built(Symbols::None, &["-DRECORD"])
+    /// The list holds one function of another library.
+    pub(crate) fn with_a_foreign_function() -> Self {
+        Self::built(Symbols::None, &["-DFOREIGN_ENTRY"])
     }
 
-    /// The provider also exports `C_GetInterface`, but its file holds no
-    /// interface: those are made while it runs.
-    pub(crate) fn with_interfaces_made_later() -> Self {
-        Self::built(Symbols::None, &["-DINTERFACES"])
+    /// The getter hands out a changed copy of the list in the file.
+    pub(crate) fn with_a_changed_copy() -> Self {
+        Self::built(Symbols::None, &["-DCOPY"])
+    }
+
+    /// Many more lists than any provider has.
+    pub(crate) fn with_many_lists() -> Self {
+        Self::built(Symbols::None, &["-DMANY_LISTS"])
+    }
+
+    /// A library for 32-bit programs. No process of these tests can load it.
+    pub(crate) fn for_32_bits() -> Self {
+        Self::built(Symbols::InTheList, &["-m32"])
+    }
+
+    /// The relocations are in the compact form.
+    pub(crate) fn with_compact_relocations() -> Self {
+        Self::built(Symbols::None, &["-Wl,-z,pack-relative-relocs"])
     }
 
     /// The list is constant: it starts the writable segment, in a file page

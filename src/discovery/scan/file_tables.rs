@@ -5,14 +5,20 @@
 //! address. So the file is read as if it were mapped at an address where
 //! nothing else is, and the search for tables in a process's memory runs over
 //! that. The tables of a tool that ends before its memory can be read are
-//! known this way too. A table whose addresses only the loader knows is left
-//! to a living process.
+//! known this way too. It is never the last word: a provider can hand out a
+//! table that it makes while it runs, and only a living process shows that.
+//!
+//! Anybody can put a file there, so the work and the memory for one file are
+//! bounded, whatever is in it.
 
 use super::*;
-use scopekit_elf::{LoadSegment, is_program_file, read_loaded_segments};
+use scopekit_elf::{
+    FileMapping, LoadSegment, LoaderFilledSpan, is_program_file, read_file_filled,
+    read_loaded_segments,
+};
 
-/// Data searched in one step. A larger file takes more steps.
-const WINDOW: usize = 8 * 1024 * 1024;
+/// Data searched in one step.
+const STEP: usize = 1024 * 1024;
 const PAGE: u64 = 4096;
 /// Where the file is taken to be mapped. Its link-time numbers must not fall
 /// there, or a word that the loader never fills in could pass for an address.
@@ -22,6 +28,9 @@ const PLACES: [(ElfAbi, u64); 4] = [
     (ElfAbi::Ilp32, 0x4000_0000),
     (ElfAbi::Ilp32, 0x9000_0000),
 ];
+/// Stands for the file's path during the search, which copies it into every
+/// entry it finds.
+const ANY_PATH: &[u8] = b"/file";
 
 /// The mappings a loader would make of the file, and the end of what the file
 /// stands behind in each.
@@ -29,13 +38,11 @@ fn mappings_of(
     segments: &[(LoadSegment, bool)],
     abi: ElfAbi,
     key: ObjectKey,
-    path: &str,
 ) -> Option<Vec<(MapEntry, u64)>> {
-    let mut segments: Vec<_> = segments.iter().filter(|(load, _)| load.memsz > 0).collect();
-    segments.sort_by_key(|(load, _)| load.vaddr);
-    let low = segments.first()?.0.vaddr & !(PAGE - 1);
+    let segments = || segments.iter().filter(|(load, _)| load.memsz > 0);
+    let low = segments().map(|(load, _)| load.vaddr).min()? & !(PAGE - 1);
     let mut high = low;
-    for (load, _) in &segments {
+    for (load, _) in segments() {
         high = high.max(load.vaddr.checked_add(load.memsz)?);
     }
     let length = high.checked_next_multiple_of(PAGE)? - low;
@@ -47,21 +54,13 @@ fn mappings_of(
         let end = place.checked_add(length).filter(|end| *end <= limit);
         *of == abi && end.is_some_and(|end| high <= *place || low >= end)
     })?;
-    let mut mappings: Vec<(MapEntry, u64)> = Vec::new();
-    for (load, writable) in segments {
-        let backed = load.filesz.min(load.memsz);
-        if backed == 0 {
-            continue;
-        }
-        let skew = load.vaddr % PAGE;
-        let start = place + (load.vaddr - skew - low);
-        let backed_end = start + skew + backed;
-        // Two segments can share a page: the later mapping covers it.
-        if let Some((before, _)) = mappings.last_mut() {
-            before.end = before.end.min(start);
-        }
-        mappings.push((
-            MapEntry {
+    segments()
+        .filter(|(load, _)| load.filesz > 0)
+        .map(|(load, writable)| {
+            let skew = load.vaddr % PAGE;
+            let start = place + (load.vaddr - skew - low);
+            let backed_end = start + skew + load.filesz.min(load.memsz);
+            let entry = MapEntry {
                 start,
                 end: backed_end.next_multiple_of(PAGE),
                 file_offset: load.offset.checked_sub(skew)?,
@@ -73,13 +72,11 @@ fn mappings_of(
                 ],
                 device: key.device,
                 inode: key.inode,
-                raw_path: Some(path.as_bytes().to_vec()),
-            },
-            backed_end,
-        ));
-    }
-    mappings.retain(|(entry, _)| entry.start < entry.end);
-    Some(mappings)
+                raw_path: Some(ANY_PATH.to_vec()),
+            };
+            Some((entry, backed_end))
+        })
+        .collect()
 }
 
 /// The memory of the imagined process, before the loader has worked on it.
@@ -99,7 +96,7 @@ impl ScanMemory for FileMemory<'_> {
         };
         let zeros = address >= *backed_end;
         let end = if zeros { entry.end } else { *backed_end };
-        let len = bytes.len().min((end.min(entry.end) - address) as usize);
+        let len = bytes.len().min((end - address) as usize);
         if zeros {
             bytes[..len].fill(0);
             return Ok(len);
@@ -109,35 +106,26 @@ impl ScanMemory for FileMemory<'_> {
     }
 }
 
-/// What a finished search has to say.
-#[derive(Debug)]
-pub(crate) struct FileTables {
-    /// `None` when the file gave no table.
-    pub(crate) module: Option<ScannedModule>,
-    /// Nothing is left that only a living process can show.
-    pub(crate) whole: bool,
-}
-
 /// A search through one file's data that can stop between two steps.
 #[derive(Debug)]
 pub(crate) struct FileTableSearch {
     maps: Vec<MapEntry>,
     backed_ends: Vec<u64>,
-    /// The writable data among `maps`: the loader writes nowhere else.
-    data: Vec<usize>,
+    /// The writable data: an index into `maps` and the words that the loader
+    /// fills in. It writes nowhere else.
+    data: Vec<(usize, LoaderFilledSpan)>,
     facts: ElfExportFacts,
     module: ScannedModule,
     /// The tables are known and the interfaces that name them are looked for.
     for_interfaces: bool,
     /// The place of the next step: an index into `data` and a distance.
     next: (usize, usize),
-    /// Something was left to a living process.
-    open: bool,
 }
 
 impl FileTableSearch {
-    /// `None` when this way tells nothing about the file: it is a program, or
-    /// it cannot be read as a loader would map it.
+    /// `None` when this way tells nothing about the file: it is a program, it
+    /// cannot be read as a loader would map it, or it asks for more work than
+    /// a real provider.
     pub(crate) fn start(
         file: &File,
         key: ObjectKey,
@@ -150,18 +138,30 @@ impl FileTableSearch {
         }
         let segments = read_loaded_segments(file).ok()?;
         let (maps, backed_ends): (Vec<_>, Vec<_>) =
-            mappings_of(&segments.loads, segments.abi, key, path)?
+            mappings_of(&segments.loads, segments.abi, key)?
                 .into_iter()
                 .unzip();
-        let data = (maps.iter().enumerate())
-            .filter(|(_, entry)| entry.permissions[1] == b'w' && entry.permissions[2] != b'x')
-            .map(|(index, _)| index)
+        let written = |entry: &MapEntry| entry.permissions[1..3] == *b"w-";
+        let spans: Vec<_> = (maps.iter().filter(|entry| written(entry)))
+            .map(|entry| (entry.start, entry.end - entry.start))
+            .collect();
+        let mappings: Vec<_> = (maps.iter())
+            .map(|entry| FileMapping {
+                start: entry.start,
+                end: entry.end,
+                offset: entry.file_offset,
+            })
+            .collect();
+        let filled = read_file_filled(file, &mappings, &spans).ok()?;
+        let data = (0..maps.len())
+            .filter(|index| written(&maps[*index]))
+            .zip(filled)
             .collect();
         let mut wanted = hooks.names();
         wanted.extend(standard_function_names());
         wanted.sort_unstable();
         wanted.dedup();
-        let facts = provider_facts_for(file, key, &wanted, &mut pass_budget()).ok()?;
+        let facts = provider_facts_for(file, key, &wanted, &mut step_budget()).ok()?;
         let exports = (facts.exports.iter())
             .filter(|(name, _)| hooks.abi(name).is_some())
             .map(|(name, _)| name.clone())
@@ -193,47 +193,45 @@ impl FileTableSearch {
             module,
             for_interfaces: false,
             next: (0, 0),
-            open: false,
         })
     }
 
-    /// Goes on with the search until about one window of data was read. Says
+    /// Goes on with the search until `deadline`, one step at least. Says
     /// whether it is at its end.
-    pub(crate) fn pass(&mut self, file: &File) -> bool {
-        self.pass_with(file, WINDOW)
-    }
-
-    fn pass_with(&mut self, file: &File, window: usize) -> bool {
-        let mut budget = pass_budget();
-        let mut read = 0;
-        while read < window {
-            let Some(index) = self.data.get(self.next.0).copied() else {
-                if self.for_interfaces || self.module.tables.is_empty() {
-                    return true;
-                }
-                self.for_interfaces = true;
-                self.next = (0, 0);
-                continue;
-            };
-            read += self.step(file, index, window, &mut budget);
+    pub(crate) fn pass(&mut self, file: &File, deadline: std::time::Instant) -> bool {
+        loop {
+            if self.step(file, STEP) {
+                return true;
+            }
+            if crate::clock::now() >= deadline {
+                return false;
+            }
         }
-        self.data.get(self.next.0).is_none()
-            && (self.for_interfaces || self.module.tables.is_empty())
     }
 
-    /// Searches one window of one mapping. Returns how much of it was read.
-    fn step(
-        &mut self,
-        file: &File,
-        index: usize,
-        window: usize,
-        budget: &mut CaptureWorkBudget,
-    ) -> usize {
+    /// Searches the next `size` bytes. Says whether the search is at its end.
+    fn step(&mut self, file: &File, size: usize) -> bool {
+        // More than that is no provider. What was found is not used then.
+        if self.module.tables.len() > MAX_MERGED_TABLES_PER_MODULE
+            || self.module.interfaces.len() > MAX_MERGED_TABLES_PER_MODULE
+        {
+            return true;
+        }
+        let Some((map, span)) = self.data.get(self.next.0) else {
+            if self.for_interfaces || self.module.tables.is_empty() {
+                return true;
+            }
+            // An interface can stand before its table.
+            self.for_interfaces = true;
+            self.next = (0, 0);
+            return false;
+        };
         let layout = target_layout(self.facts.abi);
-        let entry = &self.maps[index];
+        let mut budget = step_budget();
+        let entry = &self.maps[*map];
         let length = (entry.end - entry.start) as usize;
         let from = self.next.1;
-        let to = length.min(from + window);
+        let to = length.min(from + size);
         let memory = FileMemory {
             file,
             maps: &self.maps,
@@ -244,25 +242,22 @@ impl FileTableSearch {
             ..entry.clone()
         };
         let mut io = 0;
-        let (bytes, short, _) = read_mapping_from(&memory, &part, from, budget, &mut io);
-        let read = bytes.len();
-        let mut shots = [DataSnapshot {
+        let (bytes, ..) = read_mapping_from(&memory, &part, from, &mut budget, &mut io);
+        let mut shot = DataSnapshot {
             index: 0,
             base: entry.start + from as u64,
             bytes,
             truncated: false,
             read_start: from,
-        }];
-        let group: Vec<_> = self.maps.iter().collect();
-        let work = LoaderWork::complete(file, &group, layout, &mut shots, budget);
-        let shot = &shots[0];
-        let Ok(index) = index_maps_or_refuse(&self.maps, budget) else {
-            self.open = true;
-            self.next = (self.data.len(), 0);
-            return read;
         };
-        self.open |= short.is_some();
-        // What starts near the end of a window is looked at in the next one,
+        let width = layout.word_bytes();
+        let span = span.part(from / width..to / width);
+        let work = LoaderWork::complete_with(span, &mut shot, layout);
+        let Ok(index) = index_maps_or_refuse(&self.maps, &mut budget) else {
+            self.next = (self.data.len(), 0);
+            return false;
+        };
+        // What starts near the end of a step is looked at in the next one,
         // which starts there.
         let overlap = if to == length {
             0
@@ -270,7 +265,7 @@ impl FileTableSearch {
             table_bytes(layout, 104).unwrap_or(0)
         };
         if self.for_interfaces {
-            let (found, stopped) = scan_interfaces_for_layout(
+            let (found, _) = scan_interfaces_for_layout(
                 layout,
                 &shot.bytes,
                 shot.base,
@@ -278,12 +273,10 @@ impl FileTableSearch {
                 &self.module.tables,
                 &index,
                 self.module.key,
-                budget,
+                &mut budget,
                 &mut io,
                 Some(self.module.view),
             );
-            let _ = budget.take_unlinked_triples();
-            self.open |= !stopped.is_empty() || !budget.take_iface_swept().1;
             for interface in found {
                 let known = &mut self.module.interfaces;
                 if !known.iter().any(|it| same_interface(it, &interface)) {
@@ -300,31 +293,22 @@ impl FileTableSearch {
                 getter_present: self.facts.getter_present,
                 witness_fault: self.facts.witness_fault,
             };
-            let (mut tables, stopped) = detect_tables_with_clock(
+            let (mut tables, _) = detect_tables_with_clock(
                 layout,
                 &shot.bytes,
                 shot.base,
                 &index,
-                budget,
+                &mut budget,
                 Some(&evidence),
                 &self.facts.excluded_anchor_ranges,
                 crate::attach::monotonic_ns,
             );
-            let _ = budget.take_table_anchors_out();
-            self.open |= !stopped.is_empty() || !budget.take_table_swept().1;
-            self.open |= work.drop_open(&mut tables, shot, layout);
-            self.open |= work.refused_for_good();
-            self.open |= work.holds_open_table(shot, layout, |word| {
-                let mut maps = self.maps.iter();
-                maps.any(|entry| {
-                    entry.permissions[2] == b'x' && (entry.start..entry.end).contains(&word)
-                })
-            });
+            work.drop_open(&mut tables, &shot, layout);
             let last = entry.start + (to - overlap) as u64;
             for table in tables {
                 let inside = |known: &ScannedTable| {
                     let slots = known.decoded_slot_count() as u64 + 1;
-                    table.address - known.address < slots * layout.word_bytes() as u64
+                    table.address - known.address < slots * width as u64
                 };
                 let before = self.module.tables.iter();
                 let covered = before
@@ -336,60 +320,42 @@ impl FileTableSearch {
             }
         }
         let next = to.saturating_sub(overlap);
-        self.next = if to == length || next <= from || short.is_some() {
+        self.next = if to == length || next <= from {
             (self.next.0 + 1, 0)
         } else {
             (self.next.0, next)
         };
-        read
+        false
     }
 
-    /// Whether what was found is what the exported getters hand out. A
-    /// provider can also make a table while it runs, and its file then holds
-    /// none of it.
-    fn answers_the_getters(&self) -> bool {
-        const GETTER: &str = "C_GetFunctionList";
-        let mut exports = self.facts.exports.iter();
-        let getter = exports.find(|(name, _)| name == GETTER);
-        let listed = getter.is_none_or(|(_, offset)| {
-            let mut entries = self.module.tables.iter().flat_map(|table| &table.entries);
-            entries.any(|entry| entry.name == GETTER && entry.file_offset == *offset)
-        });
-        let mut interfaces = self.module.interfaces.iter();
-        listed && (!self.facts.getter_present || interfaces.any(|it| it.table.is_some()))
-    }
-
-    /// The result of a search that is at its end.
-    pub(crate) fn finish(mut self) -> FileTables {
-        let named: BTreeSet<_> = (self.module.interfaces.iter())
-            .filter_map(|interface| interface.table)
-            .collect();
+    /// The tables found by a search that is at its end.
+    pub(crate) fn finish(mut self) -> Option<ScannedModule> {
+        let (tables, interfaces) = (&self.module.tables, &self.module.interfaces);
+        let named: BTreeSet<_> = interfaces.iter().filter_map(|it| it.table).collect();
         // A proxy keeps its templates in its data too, many more than a
         // provider has tables. Its calls are seen at the provider behind it.
-        let templates = self.module.tables.len() - named.len();
-        if self.module.tables.is_empty() || templates > crate::plan::MAX_TABLES_PER_OBJECT {
-            return FileTables {
-                module: None,
-                whole: false,
-            };
+        let templates = tables.len() - named.len();
+        if tables.is_empty()
+            || templates > crate::plan::MAX_TABLES_PER_OBJECT
+            || tables.len().max(interfaces.len()) > MAX_MERGED_TABLES_PER_MODULE
+        {
+            return None;
         }
-        let whole = !self.open && self.answers_the_getters();
-        // The addresses are of a process that does not exist. The place in
-        // the file is what identifies a table.
         for table in &mut self.module.tables {
+            // The addresses are of a process that does not exist. The place in
+            // the file is what identifies a table.
             table.address = 0;
+            for entry in &mut table.entries {
+                entry.object_path.clone_from(&self.module.path);
+            }
         }
-        self.module.tables_scan_finished = whole;
-        FileTables {
-            module: Some(self.module),
-            whole,
-        }
+        Some(self.module)
     }
 }
 
 /// The search is work of its own: a file that is learned late must not find
 /// the allowance of the capture used up.
-fn pass_budget() -> CaptureWorkBudget {
+fn step_budget() -> CaptureWorkBudget {
     CaptureWorkBudget::new(ScanLimits {
         per_object_bytes: PROOF_PER_OPERATION_IO_BYTES,
         total_bytes: LEARNED_RETRY_TOTAL_IO_BYTES,

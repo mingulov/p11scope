@@ -15,12 +15,14 @@ versioned separately and are opaque, exact dispatch keys.
   at the first rotation: the run numbered its rotations from 1 again, found
   the name taken and wrote no more events. It now continues the numbers.
 - `profile --system` counts all calls of tools that live a fraction of a
+- `profile --system` counts the calls of tools that live a fraction of a
   second, from their second run on, also when the provider exports only its
-  getter functions. p11scope now reads the function tables from the provider
-  file itself. With `--prearm-module` the first run is counted too. Before,
-  only the getter calls were shown. Functions known only this way can be
-  shown without a name; `--manifest` names them. See
-  [KI-57](docs/known-limitations.md#ki-57).
+  getter functions. p11scope now reads the function tables that stand in the
+  provider file. With `--prearm-module` the first run is counted too. Before,
+  only the getter calls were shown. Calls through a table that the provider
+  makes while it runs can still be missing, and the report says so. Functions
+  known only from the file can be shown without a name; `--manifest` names
+  them. See [KI-57](docs/known-limitations.md#ki-57).
 
 ## [0.8.2] - 2026-12-25
 

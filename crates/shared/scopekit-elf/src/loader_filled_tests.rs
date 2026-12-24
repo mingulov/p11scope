@@ -32,6 +32,11 @@ impl Image {
     }
 
     fn file(&self) -> std::fs::File {
+        self.file_with_symbol(0, 0)
+    }
+
+    /// The second symbol lies in `section` (0: in none) at `value`.
+    fn file_with_symbol(&self, section: u16, value: u64) -> std::fs::File {
         let (dynamic_at, table_at, symbols_at) = (0x200u64, 0x600u64, 0x300u64);
         let mut out = vec![0u8; 0x3000];
         let len = out.len() as u64;
@@ -73,6 +78,13 @@ impl Image {
         }
         // The second symbol's info byte: 24 + 4 there, 16 + 12 with 32 bits.
         out[0x300 + 28] = if self.weak { 0x22 } else { 0x12 };
+        let (section_at, value_at) = if wide {
+            (24 + 6, 24 + 8)
+        } else {
+            (16 + 14, 16 + 4)
+        };
+        out[0x300 + section_at..0x300 + section_at + 2].copy_from_slice(&section.to_le_bytes());
+        self.put(&mut out, 0x300 + value_at, &[value]);
         self.put(&mut out, DATA_AT, &self.words);
         let path = std::env::temp_dir().join(format!(
             "loader-filled-{}-{:?}",
@@ -381,4 +393,90 @@ fn repeated_relocations_of_one_word_take_no_more_room_and_end() {
     let mut memory = last.words.clone();
     assert_eq!(last.span(LOADED).complete(&mut memory), 1);
     assert_eq!(memory[1], LOADED + 0x200);
+}
+
+/// A file that nobody has loaded may make less work, and all of it counts
+/// together.
+#[test]
+fn a_file_that_nobody_loaded_makes_bounded_work() {
+    let image = |times| Image {
+        width: 8,
+        machine: elf::EM_X86_64,
+        words: vec![0x10100; 64],
+        table: Some((36, 35, [DATA, u64::MAX].repeat(times))),
+        weak: false,
+    };
+    let at = (LOADED + (DATA - LINKED), 512);
+    let read =
+        |spans: usize| read_file_filled(&image(400).file(), &loaded(LOADED), &vec![at; spans]);
+    assert!(read(8).is_ok());
+    assert_eq!(read(200), Err(LoaderFilledError::TooMuchWork));
+}
+
+/// The symbols of the file itself have addresses, for a file that nobody has
+/// loaded. In a process another library may have the same symbol.
+#[test]
+fn a_symbol_of_the_file_itself_is_an_address() {
+    for (machine, width, kind, tags, loaded_at) in [
+        (elf::EM_X86_64, 8, elf::R_X86_64_64, (7, 8), LOADED),
+        (elf::EM_AARCH64, 8, elf::R_AARCH64_ABS64, (7, 8), LOADED),
+        (elf::EM_386, 4, elf::R_386_32, (17, 18), LOADED32),
+    ] {
+        for (section, value) in [(0u16, 0x10100u64), (5, 0x10100)] {
+            let with_addend = width == 8;
+            let info = if with_addend {
+                1 << 32 | u64::from(kind)
+            } else {
+                1 << 8 | u64::from(kind)
+            };
+            let mut table = vec![DATA, info];
+            table.extend(with_addend.then_some(0x20));
+            let image = Image {
+                width,
+                machine,
+                words: vec![if with_addend { 0 } else { 0x20 }; 2],
+                table: Some((tags.0, tags.1, table)),
+                weak: false,
+            };
+            let file = image.file_with_symbol(section, value);
+            let at = (loaded_at + (DATA - LINKED), 2 * width as u64);
+            let told = read_file_filled(&file, &loaded(loaded_at), &[at]).unwrap();
+            let mut memory = image.words.clone();
+            let changed = told[0].complete(&mut memory);
+            let expected = loaded_at + 0x100 + 0x20;
+            assert_eq!(
+                (changed, memory[0] == expected),
+                match section {
+                    0 => (0, false),
+                    _ => (1, true),
+                },
+                "{machine} {section}"
+            );
+            assert!(told[0].unfinished(0..1, &image.words));
+            let mut memory = image.words.clone();
+            let spans = read_loader_filled(&file, &loaded(loaded_at), &[at], &mut |_| Ok(()));
+            assert_eq!(spans.unwrap()[0].complete(&mut memory), 0, "{machine}");
+        }
+    }
+}
+
+/// A part of a span tells the same words as the whole of it.
+#[test]
+fn a_part_of_a_span_is_completed_alike() {
+    let table = (0..8).flat_map(|word| [DATA + 8 * word, 8, 0x10100 + word]);
+    let image = Image {
+        width: 8,
+        machine: elf::EM_X86_64,
+        words: vec![7; 8],
+        table: Some((7, 8, table.collect())),
+        weak: false,
+    };
+    let span = image.span(LOADED);
+    let mut whole = image.words.clone();
+    span.complete(&mut whole);
+    let mut parts = image.words.clone();
+    for words in [0..3, 3..4, 4..8] {
+        span.part(words.clone()).complete(&mut parts[words]);
+    }
+    assert_eq!(whole, parts);
 }

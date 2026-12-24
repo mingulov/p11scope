@@ -222,7 +222,7 @@ impl ConservativePlanCursor {
             self.replicate_item = 0;
             return Ok(false);
         };
-        let (source, table) = (piece.source, table.clone());
+        let (source, table) = (seen_as(piece.source), table.clone());
         let occurrence = self
             .piece_tables
             .iter()
@@ -267,7 +267,7 @@ impl ConservativePlanCursor {
             self.replicate_item = 0;
             return Ok(false);
         };
-        let (source, surface) = (piece.source, surface.clone());
+        let (source, surface) = (seen_as(piece.source), surface.clone());
         let occurrence = self
             .piece_surfaces
             .iter()
@@ -306,7 +306,7 @@ impl ConservativePlanCursor {
             self.replicate_item = 0;
             return Ok(false);
         };
-        let (source, skip) = (piece.source, skip.clone());
+        let (source, skip) = (seen_as(piece.source), skip.clone());
         let record = (skip.subject.clone(), skip.reason.clone());
         let occurrence = *self
             .piece_skip_occurrences
@@ -377,8 +377,11 @@ impl ConservativePlanCursor {
         }
         let skip_idx = self.replicate_item - piece.count_targets.len();
         if let Some(skip) = piece.skipped.get(skip_idx) {
-            let (source, subject, reason) =
-                (piece.source, skip.subject.clone(), skip.reason.clone());
+            let (source, subject, reason) = (
+                seen_as(piece.source),
+                skip.subject.clone(),
+                skip.reason.clone(),
+            );
             self.counter
                 .feed_skip(&mut self.within_skips, source, subject, reason);
             self.replicate_item += 1;

@@ -241,25 +241,30 @@ impl Engine {
         self.owe_table(key, identity, &BTreeSet::new());
     }
 
+    /// Where the exported functions of the staged file `key` start.
+    pub(super) fn proved_exports(&self, key: ObjectKey) -> BTreeSet<u64> {
+        let staged = self.inputs.prearm_input().into_iter();
+        let inputs = staged.flat_map(|staged| &staged.inputs);
+        inputs
+            .filter(|input| input.key == key)
+            .flat_map(|input| input.proved.iter().map(|(_, offset)| *offset))
+            .collect()
+    }
+
     /// `None` while no scan has read the table of `key`. Then whether it leads
     /// to functions that neither the exports nor the file's own tables name.
     fn table_beyond_exports(&self, key: ObjectKey) -> Option<bool> {
         let modules = self.publish.modules();
-        let planned: Vec<_> = modules.iter().map(|module| module.object).collect();
+        // Several processes can have the file; it is one object all the same.
+        let planned: BTreeSet<_> = modules.iter().map(|module| module.object).collect();
+        let planned: Vec<_> = planned.into_iter().collect();
         let pins = self.publish.pinned();
         let file = pins
             .resolve_exact_note_target(key, &planned)
             .or_else(|| pins.resolve_split_note_target(key, &planned))?;
-        let staged = self.inputs.prearm_input().into_iter();
-        let exports = staged
-            .flat_map(|staged| &staged.inputs)
-            .filter(|input| input.key == key)
-            .flat_map(|input| input.proved.iter().map(|(_, offset)| *offset));
+        let mut known = self.proved_exports(key);
         let from_file = self.learn.tables_read_from_file(key);
-        let from_file = from_file.flat_map(|table| &table.entries);
-        let known: BTreeSet<u64> = exports
-            .chain(from_file.map(|entry| entry.file_offset))
-            .collect();
+        known.extend(from_file.flat_map(|table| table.entries.iter().map(|it| it.file_offset)));
         let mut read = false;
         let mut beyond = false;
         let scanned = |module: &&ReconciledModule| !module.scanned.is_read_from_file();
@@ -279,7 +284,6 @@ impl Engine {
     /// still to be read. The poll of quiet processes finds them too, but with
     /// many processes only after minutes.
     pub(in crate::discovery::engine) fn read_learned_tables(&mut self, now: Option<u64>) {
-        self.go_on_with_file_tables();
         let Some(now) = now else { return };
         let files = self.learn.unread_tables.iter();
         let mut due: Vec<_> = files
@@ -336,26 +340,25 @@ impl Engine {
         true
     }
 
-    /// The file itself showed all its tables, but only after its exported
-    /// functions were hooked.
-    pub(super) fn settle_file_read_late(&mut self, key: ObjectKey) {
-        if self.learn.unread_tables.remove(&key).is_some() {
-            self.name_unread_table();
-        }
-    }
-
     /// The capture ends: a table that was never read is a gap.
     pub(super) fn name_unread_tables(&mut self) {
         let keys: Vec<_> = self.learn.unread_tables.keys().copied().collect();
         for key in keys {
             self.settle_read_table(key);
         }
-        if !std::mem::take(&mut self.learn.unread_tables).is_empty() {
-            self.name_unread_table();
+        for key in std::mem::take(&mut self.learn.unread_tables).into_keys() {
+            if self.learn.tables_read_from_file(key).next().is_some() {
+                self.mark_partial(
+                    crate::render::LEARNED_SKIP_SUBJECT,
+                    crate::render::LEARNED_TABLE_FILE_ONLY_REASON,
+                );
+            } else {
+                self.name_unread_table();
+            }
         }
     }
 
-    fn name_unread_table(&mut self) {
+    pub(super) fn name_unread_table(&mut self) {
         self.mark_partial(
             crate::render::LEARNED_SKIP_SUBJECT,
             crate::render::LEARNED_TABLE_LATE_REASON,

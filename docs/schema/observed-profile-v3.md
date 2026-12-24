@@ -1460,7 +1460,7 @@ Run-tree scope gaps file under their own subject. Each record is
 
 Learned-file gaps file under their own subject. Each record is
 `{name: "learned provider file", reason}` with `reason` exactly one of
-the nineteen reasons below:
+the twenty reasons below:
 
 - `a provider file was learned after its first use; its earlier calls
   were not observed`: the fanotify drain staged a provider file after
@@ -1487,13 +1487,18 @@ the nineteen reasons below:
   bound to a pinned file identity when a candidate was built, so
   its table calls went unobserved from then on. The file's own
   staging is unaffected.
-- `the function table of a learned provider file was read late or not at
-  all; calls through it to functions that are not exported were not
-  counted before that`: file learning hooks the exported functions at
-  once. The function table can lead to others, and is known only after a
-  scan of a process that uses the file. Filed when such a scan found
-  functions beyond the exports, or when none was made before the capture
-  ended.
+- `the function table of a learned provider file was read late or not
+  at all; calls through it to functions that are not exported may be
+  missing before that`: file learning hooks the exported functions at
+  once. The function table can lead to others. It is read from the file
+  where the file tells it, and otherwise from a process that uses the
+  file. Filed when such a scan found functions beyond the exports, or
+  when none was made before the capture ended.
+- `the function tables of a learned provider file are known from the file
+  only; calls through a table made at run time may be missing`: the
+  functions of the tables in the file are hooked, but no process that uses
+  the file could be scanned before the capture ended. A provider can also
+  make a table while it runs, which its file does not show.
 - `file learning was unavailable; short-lived first loads of new
   provider files were not learned`: fanotify could not start, the
   drain thread could not spawn, or no filesystem could be marked —

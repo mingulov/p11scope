@@ -104,16 +104,36 @@ impl LoaderWork {
             work.too_much = true;
         }
         for (snapshot, span) in snapshots.iter_mut().zip(spans.unwrap_or_default()) {
-            let mut words = words_of(snapshot, layout);
-            span.clear_dead(&mut words);
-            span.complete(&mut words);
-            let width = layout.word_bytes();
-            for (bytes, word) in snapshot.bytes.chunks_exact_mut(width).zip(words) {
-                bytes.copy_from_slice(&word.to_le_bytes()[..width]);
-            }
-            work.spans.insert(snapshot.index, span);
+            work.complete_one(span, snapshot, layout);
         }
         work
+    }
+
+    /// The same for one snapshot whose words are known already.
+    pub(in crate::discovery::scan) fn complete_with(
+        span: LoaderFilledSpan,
+        snapshot: &mut DataSnapshot,
+        layout: LinuxLayout,
+    ) -> Self {
+        let mut work = Self::default();
+        work.complete_one(span, snapshot, layout);
+        work
+    }
+
+    fn complete_one(
+        &mut self,
+        span: LoaderFilledSpan,
+        snapshot: &mut DataSnapshot,
+        layout: LinuxLayout,
+    ) {
+        let mut words = words_of(snapshot, layout);
+        span.clear_dead(&mut words);
+        span.complete(&mut words);
+        let width = layout.word_bytes();
+        for (bytes, word) in snapshot.bytes.chunks_exact_mut(width).zip(words) {
+            bytes.copy_from_slice(&word.to_le_bytes()[..width]);
+        }
+        self.spans.insert(snapshot.index, span);
     }
 
     /// Whether the file has more relocations than a scan reads.
@@ -142,32 +162,6 @@ impl LoaderWork {
             tables.clear();
         }
         tables.len() < before && !self.too_much
-    }
-
-    /// Whether `snapshot` holds what looks like a function table whose first
-    /// functions only the loader knows: a version, and then nothing but such
-    /// words, empty ones and addresses of code. Such words are often zero, so
-    /// no table is decoded there.
-    pub(in crate::discovery::scan) fn holds_open_table(
-        &self,
-        snapshot: &DataSnapshot,
-        layout: LinuxLayout,
-        is_code: impl Fn(u64) -> bool,
-    ) -> bool {
-        const FEWEST_FUNCTIONS: usize = 67;
-        let Some(span) = self.spans.get(&snapshot.index) else {
-            return self.refused;
-        };
-        let words = words_of(snapshot, layout);
-        let open = |slot: usize| span.unfinished(slot..slot + 1, &words);
-        let mut tables = words.windows(FEWEST_FUNCTIONS + 1).enumerate();
-        tables.any(|(at, table)| {
-            table[0] >> 16 == 0
-                && matches!(table[0] & 0xff, 2 | 3)
-                && (at + 1..at + 5).all(open)
-                && (table.iter().enumerate().skip(5))
-                    .all(|(slot, word)| *word == 0 || is_code(*word) || open(at + slot))
-        })
     }
 
     /// Whether words only the loader can fill in are still open anywhere: a

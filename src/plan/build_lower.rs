@@ -525,7 +525,13 @@ pub(super) fn lower_scanned_with(
         key: scanned.key,
         path: &scanned.path,
         module_named: module.scanned.module_hint.is_some(),
-        source: "scan",
+        // Read from the staged file: that no process shows it must stay
+        // visible, so it is no scan.
+        source: if scanned.is_read_from_file() {
+            "prearm"
+        } else {
+            "scan"
+        },
         tables,
         interfaces: scanned.interfaces.len(),
         surfaces,

@@ -74,11 +74,13 @@ Fixed in 0.8.3: p11scope reads the function tables from the provider file
 itself when it learns the file, or before the capture starts when the file is
 named with `--prearm-module`. The first run of a provider that nobody named
 still teaches p11scope the file, so its calls are not counted; the report
-says so. A table that the file alone does not tell, because it
-names functions of another library or is made while the provider runs, is
-still read from a running program. When only very short tools use such a
-provider, calls to functions known only from that table are missing and the
-report says partial.
+says so.
+
+What stays: a file does not tell every table. One that names functions of
+another library, or that the provider makes or changes while it runs, is still
+read from a running program. When only very short tools use the provider, calls
+through such a table can be missing. The report then says partial and names the
+gap.
 
 Haskoki 0.7.0.0 makes the tables of its interfaces while it runs. Its calls are
 counted through the older table in its file, but that table alone does not
@@ -1181,8 +1183,12 @@ that opened the file is therefore scanned for the table right away, and
 again until it was read. Calls through such an entry before that scan
 are not counted. The `learned provider file` gap `the function table of
 a learned provider file was read late or not at all; calls through it
-to functions that are not exported were not counted before that` names
-it.
+to functions that are not exported may be missing before that` names it.
+Since 0.8.3 a table that stands in the file itself is read from there, and
+its functions are hooked at once. As long as no running program has shown
+its table, the gap is `the function tables of a learned provider file are
+known from the file only; calls through a table made at run time may be
+missing`.
 
 ### File learning sees only the observer's mount namespace
 

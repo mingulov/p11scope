@@ -196,7 +196,7 @@ impl DiscoveryLifecycleFixture {
         let engine = Engine::discover(&args, &Scope::Pid(pid), Some(view))
             .expect("pre-arm discovery before dlopen");
         assert!(
-            engine.publish.modules.is_empty(),
+            (engine.publish.modules.iter()).all(|module| module.scanned.is_read_from_file()),
             "the child has not mapped the provider"
         );
         assert_eq!(engine.publish.discovery.modules.len(), 1);

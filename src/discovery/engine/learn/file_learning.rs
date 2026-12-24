@@ -263,6 +263,7 @@ impl Engine {
         // same capability contract. Idempotent.
         self.begin_file_learning_drain();
         self.service_learned_files_inner(PINS_PER_TICK);
+        self.go_on_with_file_tables();
     }
 
     /// End-of-capture flush: stages everything still queued without the

@@ -149,7 +149,7 @@ fn discover_prearm_never_mapped(
     let engine = Engine::discover(&args, &crate::attach::Scope::Pid(pid), Some(view))
         .expect("pre-arm discovery before load");
     assert!(
-        engine.publish.modules.is_empty(),
+        (engine.publish.modules.iter()).all(|module| module.scanned.is_read_from_file()),
         "the child has not mapped the provider"
     );
     engine

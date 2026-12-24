@@ -5,12 +5,14 @@
 use super::*;
 use crate::test_support::half_loaded::{HalfLoadable, Symbols};
 
-/// The hooked places of the only provider with their names.
-fn hooks(engine: &Engine) -> BTreeMap<u64, Vec<String>> {
+/// The hooked places of the provider with their names.
+fn hooks(engine: &Engine, files: &HalfLoadable) -> BTreeMap<u64, Vec<String>> {
+    let path = files.provider.to_string_lossy();
     let plan = &engine.publish.plan;
-    let slots = plan.slots.iter().filter(|slot| plan.is_active(slot.index));
+    let slots = plan.slots.iter();
     slots
-        .map(|slot| (slot.file_offset, slot.names.to_vec()))
+        .filter(|slot| plan.is_active(slot.index) && slot.object_path == path)
+        .map(|slot| (slot.file_offset, slot.names.clone()))
         .collect()
 }
 
@@ -25,34 +27,41 @@ fn system_engine() -> Engine {
 /// An engine that learned the file from a process that is gone.
 fn learned(files: &HalfLoadable) -> (Engine, ScriptedSession) {
     let mut engine = system_engine();
-    let (learner, messages) = std::sync::mpsc::sync_channel(8);
-    engine.set_learned_rx_for_test(messages);
-    let file = std::fs::File::open(&files.provider).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
-    let pid = 1_000_000_000;
-    learner
-        .send(crate::fanotify::LearnMsg::Load { dev, ino, pid })
-        .unwrap();
-    let candidate = crate::fanotify::LearnedCandidate {
-        file,
-        dev,
-        ino,
-        display_path: files.provider.to_string_lossy().into_owned(),
-        loader_exe: None,
-        loader_unknown_reason: None,
-        run_learned: false,
-        proving_retained: false,
-        loader_pid: None,
-    };
-    learner
-        .send(crate::fanotify::LearnMsg::Candidate(candidate))
-        .unwrap();
+    report(&mut engine, &[files]);
     for _ in 0..2 {
         engine.service_learned_files();
     }
     let mut session = ScriptedSession::default();
     engine.apply_learned_staging(&mut session);
     (engine, session)
+}
+
+/// The learner reports the files. Two services stage them.
+fn report(engine: &mut Engine, all: &[&HalfLoadable]) {
+    let (learner, messages) = std::sync::mpsc::sync_channel(8);
+    engine.set_learned_rx_for_test(messages);
+    for files in all {
+        let file = std::fs::File::open(&files.provider).unwrap();
+        let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+        let pid = 1_000_000_000;
+        learner
+            .send(crate::fanotify::LearnMsg::Load { dev, ino, pid })
+            .unwrap();
+        let candidate = crate::fanotify::LearnedCandidate {
+            file,
+            dev,
+            ino,
+            display_path: files.provider.to_string_lossy().into_owned(),
+            loader_exe: None,
+            loader_unknown_reason: None,
+            run_learned: false,
+            proving_retained: false,
+            loader_pid: None,
+        };
+        learner
+            .send(crate::fanotify::LearnMsg::Candidate(candidate))
+            .unwrap();
+    }
 }
 
 /// An engine that scanned a process with the file loaded.
@@ -67,7 +76,7 @@ fn scanned(files: &HalfLoadable) -> Engine {
     let mut session = ScriptedSession::default();
     for _ in 0..12 {
         apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
-        if !hooks(&engine).is_empty() {
+        if !hooks(&engine, files).is_empty() {
             break;
         }
     }
@@ -77,7 +86,7 @@ fn scanned(files: &HalfLoadable) -> Engine {
 /// The hooks that a scan of a living process plans. The getter's name also
 /// comes from the exports of a file that is learned or named in advance.
 fn hooks_of_a_living_process(files: &HalfLoadable) -> BTreeMap<u64, Vec<String>> {
-    let mut hooks = hooks(&scanned(files));
+    let mut hooks = hooks(&scanned(files), files);
     let mut getter = hooks.last_entry().unwrap();
     getter.insert(vec!["C_GetFunctionList".into()]);
     hooks
@@ -87,28 +96,106 @@ fn hooks_of_a_living_process(files: &HalfLoadable) -> BTreeMap<u64, Vec<String>>
 fn a_learned_file_gets_the_hooks_that_a_living_process_gives() {
     let files = HalfLoadable::new(Symbols::None);
     let (mut engine, mut session) = learned(&files);
-    let now = hooks(&engine);
+    let now = hooks(&engine, &files);
     assert_eq!(now.len(), 68);
     assert_eq!(now, hooks_of_a_living_process(&files));
-    // They stay, and nothing is owed or said to be missing.
+    // They stay, and a living process is still looked for.
     for _ in 0..3 {
         apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
     }
-    assert_eq!(hooks(&engine), now);
-    assert!(engine.learn.table_scans_asked().is_empty());
+    assert_eq!(hooks(&engine, &files), now);
+    assert_eq!(engine.learn.table_scans_asked(), [0]);
     engine.shutdown_file_learning();
-    assert!(!has_row(&engine, crate::render::LEARNED_TABLE_LATE_REASON));
-    assert!(has_row(&engine, crate::render::LEARNED_FIRST_RUN_REASON));
+    assert_eq!(rows(&engine), [true, true, false]);
+}
+
+/// Which gaps are named: the first run, the file as the only witness, a table
+/// that was read late or never.
+fn rows(engine: &Engine) -> [bool; 3] {
+    [
+        crate::render::LEARNED_FIRST_RUN_REASON,
+        crate::render::LEARNED_TABLE_FILE_ONLY_REASON,
+        crate::render::LEARNED_TABLE_LATE_REASON,
+    ]
+    .map(|reason| has_row(engine, reason))
+}
+
+/// The getter hands out a changed copy of the list in the file. Nothing in the
+/// file says so, so the report names what can be missing.
+#[test]
+fn a_table_known_from_the_file_only_is_named() {
+    let files = HalfLoadable::with_a_changed_copy();
+    let (mut engine, _) = learned(&files);
+    assert_eq!(hooks(&engine, &files).len(), 68);
+    engine.shutdown_file_learning();
+    assert_eq!(rows(&engine), [true, true, false]);
+}
+
+/// A living process has the same table: nothing more can be missing.
+#[test]
+fn a_living_process_confirms_the_table_of_a_file() {
+    let files = HalfLoadable::new(Symbols::None);
+    let (mut engine, mut session) = learned(&files);
+    let mut process = files.start();
+    process.fill_half();
+    process.fill_half();
+    let view = ProcessView::open(ProcessViewId(0), process.pid()).unwrap();
+    engine.view_table.views.push(view);
+    engine.request_look(process.pid(), Some(1));
+    for _ in 0..60 {
+        apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
+        engine.service_learned_files();
+        if engine.learn.table_scans_asked().is_empty() {
+            break;
+        }
+    }
+    assert_eq!(hooks(&engine, &files), hooks_of_a_living_process(&files));
+    // Both show the same table, which is listed once.
+    let path = files.provider.to_string_lossy();
+    let mut modules = engine.publish.plan.modules.iter();
+    let module = modules.find(|module| module.path == path).unwrap();
+    assert_eq!((module.tables.len(), module.source), (1, "scan+prearm"));
+    engine.shutdown_file_learning();
+    assert_eq!(rows(&engine), [true, false, false]);
+}
+
+/// A search that needs several ticks, and a file that waits behind it. Their
+/// exported getters are hooked before, and that is named.
+#[test]
+fn files_that_take_several_ticks_are_read_in_turn() {
+    let (first, second) = (
+        HalfLoadable::with_the_list_last(Symbols::None),
+        HalfLoadable::new(Symbols::None),
+    );
+    let mut engine = system_engine();
+    report(&mut engine, &[&first, &second]);
+    for _ in 0..2 {
+        engine.service_learned_files_inner(8);
+    }
+    let mut session = ScriptedSession::default();
+    let mut found = Vec::new();
+    for _ in 0..40 {
+        engine.apply_learned_staging(&mut session);
+        let plan = &engine.publish.plan;
+        let active = plan.slots.iter().filter(|slot| plan.is_active(slot.index));
+        found.push(active.count());
+        engine.go_on_with_file_tables_for(std::time::Duration::ZERO);
+    }
+    assert!(found.iter().filter(|hooks| **hooks == 2).count() > 2);
+    found.dedup();
+    assert_eq!(found, [2, 69, 136]);
+    engine.shutdown_file_learning();
+    assert_eq!(rows(&engine), [true, true, true]);
 }
 
 #[test]
-fn a_learned_table_with_a_symbol_is_still_owed() {
-    let files = HalfLoadable::new(Symbols::InTheList);
+fn a_learned_table_with_a_foreign_function_is_still_owed() {
+    let files = HalfLoadable::with_a_foreign_function();
     let (mut engine, _) = learned(&files);
-    assert_eq!(hooks(&engine).len(), 1, "the exported getter alone");
+    assert_eq!(hooks(&engine, &files).len(), 1, "the exported getter alone");
     assert_eq!(engine.learn.table_scans_asked(), [0]);
     engine.shutdown_file_learning();
-    assert!(has_row(&engine, crate::render::LEARNED_TABLE_LATE_REASON));
+    assert_eq!(rows(&engine), [true, false, true]);
 }
 
 /// A file named in advance has all its hooks before the capture starts. No
@@ -134,7 +221,7 @@ fn a_file_named_in_advance_gets_its_table_in_the_first_plan() {
     });
     engine.read_tables_of_named_files();
     rebuild_discovered(&mut engine).unwrap();
-    assert_eq!(hooks(&engine), expected);
+    assert_eq!(hooks(&engine, &files), expected);
     let [module] = &engine.publish.plan.modules[..] else {
         panic!("one provider");
     };

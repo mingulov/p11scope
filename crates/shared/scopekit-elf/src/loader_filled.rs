@@ -12,6 +12,7 @@
 
 use crate::ElfAbi;
 use crate::loader_view::{LoadSegment, LoaderView};
+use crate::work::{Spent, Work};
 use object::elf;
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -32,6 +33,11 @@ const MAX_LOADS: usize = 64;
 /// The compact form tells 63 relocations in eight bytes, so a table's size
 /// alone bounds little. A Chromium executable has 1.1 million relocations.
 const MAX_STEPS: u64 = 32 * 1024 * 1024;
+/// The bounds for a file that no process has loaded: anybody can put one
+/// there. A step takes about 60 ns.
+const FILE_STEPS: u64 = 4 * 1024 * 1024;
+const FILE_WORDS: usize = 1024 * 1024;
+const FILE_BYTES: u64 = 128 * 1024 * 1024;
 
 /// Why the loader's work on a file could not be told.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +47,12 @@ pub enum LoaderFilledError {
     /// The file asks for more work than any real one: nothing is known of the
     /// words its loader fills in.
     TooMuchWork,
+}
+
+impl From<Spent> for LoaderFilledError {
+    fn from(_: Spent) -> Self {
+        Self::TooMuchWork
+    }
 }
 
 impl From<String> for LoaderFilledError {
@@ -80,6 +92,9 @@ enum Fill {
     /// Another value, which only the loader knows: the address of the symbol
     /// with this number (0: none), an indirect function's result.
     Resolved(u64),
+    /// The address of the symbol with this number, plus this addend or the
+    /// word's own link-time number.
+    Symbol(u64, Option<u64>),
     /// Nothing when the symbol is absent: a weak reference may stay zero.
     Optional,
 }
@@ -156,10 +171,32 @@ impl LoaderFilledSpan {
                 memory.get(word.index) == Some(&word.raw)
                     && match word.fill {
                         Fill::Relative(_) => self.loaded(word) != Some(word.raw),
-                        Fill::Resolved(_) => true,
+                        Fill::Resolved(_) | Fill::Symbol(..) => true,
                         Fill::Optional => word.raw != 0,
                     }
             })
+    }
+
+    /// The same for the words `words` of the span alone.
+    pub fn part(&self, words: Range<usize>) -> Self {
+        let first = self.filled.partition_point(|word| word.index < words.start);
+        let filled = (self.filled[first..].iter())
+            .take_while(|word| word.index < words.end)
+            .map(|word| FilledWord {
+                index: word.index - words.start,
+                ..*word
+            });
+        let inside = (self.inside.iter()).map(|inside| {
+            let start = inside.start.max(words.start) - words.start;
+            start..inside.end.min(words.end).saturating_sub(words.start)
+        });
+        Self {
+            width: self.width,
+            bias: self.bias,
+            pieces: Vec::new(),
+            inside: inside.filter(|inside| !inside.is_empty()).collect(),
+            filled: filled.collect(),
+        }
     }
 
     /// Clears the words that belong to no segment. Where a page holds the end
@@ -258,6 +295,48 @@ pub fn read_loader_filled(
     spans: &[(u64, u64)],
     charge: &mut dyn FnMut(u64) -> Result<(), String>,
 ) -> Result<Vec<LoaderFilledSpan>, LoaderFilledError> {
+    let limits = Limits {
+        steps: MAX_STEPS,
+        words: usize::MAX,
+    };
+    read_filled(file, mappings, spans, charge, limits, false)
+}
+
+/// The same for a file that no process has loaded, as if one had mapped it by
+/// `mappings`. The address of a symbol that the file defines itself is filled
+/// in too: only a library loaded before with the same symbol could change it.
+/// All the work together is bounded.
+pub fn read_file_filled(
+    file: &std::fs::File,
+    mappings: &[FileMapping],
+    spans: &[(u64, u64)],
+) -> Result<Vec<LoaderFilledSpan>, LoaderFilledError> {
+    let bytes = Work::new(FILE_BYTES);
+    let mut charge = |read| bytes.spend(read).map_err(|Spent| String::new());
+    let limits = Limits {
+        steps: FILE_STEPS,
+        words: FILE_WORDS,
+    };
+    let filled = read_filled(file, mappings, spans, &mut charge, limits, true);
+    bytes.check()?;
+    filled
+}
+
+struct Limits {
+    /// Relocations matched against spans.
+    steps: u64,
+    /// Words kept over all spans.
+    words: usize,
+}
+
+fn read_filled(
+    file: &std::fs::File,
+    mappings: &[FileMapping],
+    spans: &[(u64, u64)],
+    charge: &mut dyn FnMut(u64) -> Result<(), String>,
+    limits: Limits,
+    own_symbols: bool,
+) -> Result<Vec<LoaderFilledSpan>, LoaderFilledError> {
     let mut reader = Reader { file, charge };
     let header = reader.header()?;
     let width = header.width;
@@ -292,11 +371,18 @@ pub fn read_loader_filled(
     let (dt_rela, dt_relasz) = (elf::DT_RELA as u64, elf::DT_RELASZ as u64);
     let (dt_rel, dt_relsz) = (elf::DT_REL as u64, elf::DT_RELSZ as u64);
     let (dt_relr, dt_relrsz) = (elf::DT_RELR as u64, elf::DT_RELRSZ as u64);
-    let mut steps = MAX_STEPS;
+    let steps = Work::new(limits.steps);
+    let mut kept = 0;
     let mut fill = |vaddr, fill| {
-        steps =
-            (steps.checked_sub(spans.len().max(1) as u64)).ok_or(LoaderFilledError::TooMuchWork)?;
-        spans.iter_mut().for_each(|span| span.fill(vaddr, fill));
+        steps.spend(spans.len().max(1) as u64)?;
+        for span in spans.iter_mut() {
+            let before = span.filled.len();
+            span.fill(vaddr, fill);
+            kept = kept - before + span.filled.len();
+        }
+        if kept > limits.words {
+            return Err(LoaderFilledError::TooMuchWork);
+        }
         Ok(())
     };
     for own in [0, OWN_START_CODE_TAG] {
@@ -315,7 +401,7 @@ pub fn read_loader_filled(
         reader.raw_words(span)?;
     }
     if let Some(&symtab) = tags.get(&(elf::DT_SYMTAB as u64)) {
-        reader.weak_symbols(&view, symtab, width, &mut spans);
+        reader.symbols(&view, symtab, width, own_symbols, &mut spans);
     }
     Ok(spans)
 }
@@ -338,6 +424,10 @@ pub fn read_loaded_segments(file: &std::fs::File) -> Result<LoadedSegments, Stri
     let header = reader.header()?;
     if header.loads.len() > MAX_LOADS {
         return Err("the file has too many loaded segments".into());
+    }
+    let view = LoaderView::new(header.loads.clone()).dynamic_segments(header.dynamics.len());
+    if !view.is_plain() {
+        return Err("the file's segments have no plain loader layout".into());
     }
     let abi = if header.width == 4 {
         ElfAbi::Ilp32
@@ -581,9 +671,12 @@ impl Reader<'_> {
             } else {
                 (info >> 32, info as u32)
             };
+            let addend = || with_addend.then(|| word(&entry[width * 2..]));
             let what = match relocation_kind(machine, kind) {
                 Kind::Ignored => return Ok(()),
-                Kind::Relative => Fill::Relative(with_addend.then(|| word(&entry[width * 2..]))),
+                Kind::Relative => Fill::Relative(addend()),
+                Kind::Symbol if symbol != 0 => Fill::Symbol(symbol, addend()),
+                Kind::Symbol => Fill::Resolved(0),
                 Kind::Resolved => Fill::Resolved(symbol),
             };
             fill(word(&entry[..width]), what)
@@ -635,26 +728,33 @@ impl Reader<'_> {
         Ok(())
     }
 
-    /// Marks the words that may stay zero: weak references to something no
-    /// loaded file defines.
-    fn weak_symbols(
+    /// Looks up the symbols of the words. A weak reference to something no
+    /// loaded file defines may stay zero. With `own`, a symbol that the file
+    /// defines itself gives its word an address.
+    fn symbols(
         &mut self,
         view: &LoaderView,
         symtab: u64,
         width: usize,
+        own: bool,
         spans: &mut [LoaderFilledSpan],
     ) {
-        let (len, info_at, section_at) = if width == 4 { (16, 12, 14) } else { (24, 4, 6) };
-        let mut zero: Vec<_> = (spans.iter_mut())
+        let (len, value_at, info_at, section_at) = if width == 4 {
+            (16, 4, 12, 14)
+        } else {
+            (24, 8, 4, 6)
+        };
+        let mut open: Vec<_> = (spans.iter_mut())
             .flat_map(|span| &mut span.filled)
             .filter_map(|word| match word.fill {
+                Fill::Symbol(symbol, _) if own || word.raw == 0 => Some((symbol, word)),
                 Fill::Resolved(symbol) if symbol != 0 && word.raw == 0 => Some((symbol, word)),
                 _ => None,
             })
             .collect();
-        zero.sort_by_key(|(symbol, _)| *symbol);
+        open.sort_by_key(|(symbol, _)| *symbol);
         let mut chunk = Chunk::default();
-        for (symbol, word) in zero {
+        for (symbol, filled) in open {
             let at = (symbol.checked_mul(len)).and_then(|at| symtab.checked_add(at));
             let Some(offset) = at.and_then(|at| view.file_offset(at, len)) else {
                 continue;
@@ -663,8 +763,20 @@ impl Reader<'_> {
                 return;
             };
             let undefined = entry[section_at] == 0 && entry[section_at + 1] == 0;
-            if undefined && entry[info_at] >> 4 == elf::STB_WEAK {
-                word.fill = Fill::Optional;
+            if undefined {
+                if entry[info_at] >> 4 == elf::STB_WEAK && filled.raw == 0 {
+                    filled.fill = Fill::Optional;
+                }
+            } else if let Fill::Symbol(_, addend) = filled.fill
+                && own
+                && matches!(
+                    entry[info_at] & 15,
+                    elf::STT_NOTYPE | elf::STT_OBJECT | elf::STT_FUNC
+                )
+            {
+                let value = word(&entry[value_at..value_at + width]);
+                let target = value.wrapping_add(addend.unwrap_or(filled.raw));
+                filled.fill = Fill::Relative(Some(target));
             }
         }
     }
@@ -697,6 +809,8 @@ impl Chunk {
 
 enum Kind {
     Relative,
+    /// The address of a symbol.
+    Symbol,
     Resolved,
     /// Lazily bound call slots, copies, thread variables and padding: no word
     /// of a function table.
@@ -704,8 +818,9 @@ enum Kind {
 }
 
 fn relocation_kind(machine: u16, kind: u32) -> Kind {
-    let (relative, ignored): (&[u32], &[u32]) = match machine {
+    let (symbol, relative, ignored): (&[u32], &[u32], &[u32]) = match machine {
         elf::EM_X86_64 => (
+            &[elf::R_X86_64_64],
             &[elf::R_X86_64_RELATIVE, elf::R_X86_64_RELATIVE64],
             &[
                 elf::R_X86_64_JUMP_SLOT,
@@ -717,6 +832,7 @@ fn relocation_kind(machine: u16, kind: u32) -> Kind {
             ],
         ),
         elf::EM_386 => (
+            &[elf::R_386_32],
             &[elf::R_386_RELATIVE],
             &[
                 elf::R_386_JMP_SLOT,
@@ -729,6 +845,7 @@ fn relocation_kind(machine: u16, kind: u32) -> Kind {
             ],
         ),
         elf::EM_AARCH64 => (
+            &[elf::R_AARCH64_ABS64],
             &[elf::R_AARCH64_RELATIVE],
             &[
                 elf::R_AARCH64_JUMP_SLOT,
@@ -739,12 +856,14 @@ fn relocation_kind(machine: u16, kind: u32) -> Kind {
                 elf::R_AARCH64_TLSDESC,
             ],
         ),
-        _ => (&[], &[]),
+        _ => (&[], &[], &[]),
     };
     if kind == 0 || ignored.contains(&kind) {
         Kind::Ignored
     } else if relative.contains(&kind) {
         Kind::Relative
+    } else if symbol.contains(&kind) {
+        Kind::Symbol
     } else {
         Kind::Resolved
     }

@@ -13,8 +13,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// True only after the stop and for a process that is gone or replaced:
     /// before the stop a pass records the end, and a caller that still runs
     /// needs no such rule. A process that ran another program just before the
-    /// stop still runs, so this is false for it: if no look had confirmed its
-    /// row, its last calls stay out, with a gap.
+    /// stop still runs, so its last calls wait for the ownership index.
     pub(super) fn last_calls_are_its_own(&self, key: PairKey, recovery: &PairRecovery) -> bool {
         if !self.stop.is_stopped()
             || recovery.blocked

@@ -109,14 +109,23 @@ owned_state! {
         recoveries: HashMap<PairKey, PairRecovery>,
         recovery_order: Vec<PairKey>,
         recovery_cursor: usize,
-        /// Pairs the last round before the end of the counting has still to
-        /// visit; `None` until that round begins.
-        last_round_left: Option<usize>,
+        /// The rounds over all pairs before the end of the counting; `None`
+        /// until the first begins.
+        last_round: Option<LastRound>,
         /// Recovery-order entries examined by order removals (test count;
         /// fold and servicing removals share it).
         #[cfg(test)]
         recovery_order_search_visits: u64,
     }
+}
+
+/// One round over the pairs before the counting ends.
+#[derive(Clone, Copy)]
+pub(in crate::discovery::engine::inventory_coordinator) struct LastRound {
+    /// Visits still to make.
+    left: usize,
+    /// How many pairs had calls outside their rows after the round before.
+    open: Option<usize>,
 }
 
 impl PairRecoveries {
@@ -125,7 +134,7 @@ impl PairRecoveries {
             recoveries: HashMap::new(),
             recovery_order: Vec::new(),
             recovery_cursor: 0,
-            last_round_left: None,
+            last_round: None,
             #[cfg(test)]
             recovery_order_search_visits: 0,
         }

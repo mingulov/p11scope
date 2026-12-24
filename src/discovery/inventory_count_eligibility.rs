@@ -718,6 +718,17 @@ impl CountOwnership {
             .range((Included((caller, 0)), Included((caller, u32::MAX))))
             .count()
     }
+    /// The index of files and modules is being built.
+    pub(super) fn is_rebuilding(&self) -> bool {
+        self.index
+            .as_ref()
+            .is_some_and(|index| !index.complete && !index.refused)
+    }
+    /// An upper bound for the steps in which the finished index comes to
+    /// every waiting observation and every summary once.
+    pub(super) fn turn(&self) -> usize {
+        self.observations_pending.len() + self.summaries.len()
+    }
     pub(super) fn deferred(&self, caller: CallerId, object: u32) -> bool {
         self.callers.get(&caller).is_some_and(|slot| {
             slot.live

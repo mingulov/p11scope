@@ -5,30 +5,56 @@
 use super::*;
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
-    /// One step of the last round: the last reading may bring calls for many
+    /// One step of the last rounds: the last reading may bring calls for many
     /// pairs, and [`Self::reconcile_count_eligibility`] visits only a few in
-    /// one call. True while pairs remain; both stops repeat it before the
+    /// one call. True while a round goes on; both stops repeat it before the
     /// counting ends, because nothing is added afterwards.
+    ///
+    /// The first round visits every pair once. A pair of a process that still
+    /// runs may wait for the ownership index, which moves on with each step,
+    /// so further rounds follow for as long as they help: each has time for a
+    /// whole turn of the index and then for a visit to every pair.
     pub(crate) fn place_last_counts(
         &mut self,
         identity: &mut dyn NativeIdentity<Source::Pin>,
     ) -> bool {
-        let left = self
-            .recovery
-            .last_round_left
-            .unwrap_or(self.recovery.recovery_order.len());
-        let visited = if left == 0 {
-            0
-        } else {
-            self.reconcile_count_eligibility(identity, &mut RecoveryWorkBudget::new())
-        };
-        let left = if visited == 0 {
-            0
-        } else {
-            left.saturating_sub(visited)
-        };
-        self.recovery.last_round_left = Some(left);
-        left > 0
+        let pairs = self.recovery.recovery_order.len();
+        let mut round = self.recovery.last_round.unwrap_or(LastRound {
+            left: pairs,
+            open: None,
+        });
+        if round.left > 0 {
+            let visited =
+                self.reconcile_count_eligibility(identity, &mut RecoveryWorkBudget::new());
+            round.left = if visited == 0 {
+                0
+            } else {
+                round.left.saturating_sub(visited)
+            };
+        }
+        if round.left == 0 {
+            let open = self.pairs_with_open_calls();
+            let index = &self.pairs.count_ownership;
+            let rebuilding = index.is_rebuilding();
+            if open > 0 && (rebuilding || round.open.is_none_or(|before| open < before)) {
+                round.left = pairs + index.turn();
+            }
+            round.open = (!rebuilding).then_some(open);
+        }
+        self.recovery.last_round = Some(round);
+        round.left > 0
+    }
+
+    /// Pairs with calls that are not in their rows yet.
+    fn pairs_with_open_calls(&self) -> usize {
+        self.recovery
+            .recoveries
+            .iter()
+            .filter(|(key, recovery)| {
+                let held = self.pairs.pair_counts.get(key);
+                held.is_some_and(|held| held.count > recovery.watermark)
+            })
+            .count()
     }
 
     /// Returns how many pairs it visited.

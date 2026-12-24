@@ -89,9 +89,7 @@ versioned separately and are opaque, exact dispatch keys.
   holds for a process that ended before a second complete look at it, as
   happens on a busy machine, and when many processes end at once. They were
   left out with a gap. Calls are still left out, with their number, when
-  records were lost and it is not proven whose they are, and when a process
-  starts another program just before the end of the capture and no second
-  look had confirmed it.
+  records were lost and it is not proven whose they are.
 - Calls that the kernel counted and that no row takes are named with their
   number, also when the process has no row at all. They were dropped
   without a word when the provider was never found in the process: for a

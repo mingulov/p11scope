@@ -1,9 +1,10 @@
 /// The calls that gaps leave out of the rows.
 fn calls_named_in_gaps(scene: &LiveOrder) -> u64 {
     use crate::discovery::caller_registry::REFUSED_COUNT_SUBJECTS;
-    let gaps = scene.native.scene.coordinator.registry().gaps().iter();
-    gaps.filter(|gap| REFUSED_COUNT_SUBJECTS.contains(&&*gap.subject))
-        .map(|gap| gap.units.expect("a refused count has its number"))
+    let registry = scene.native.scene.coordinator.registry();
+    let gaps = registry.gaps().iter().zip(registry.gap_repeats());
+    gaps.filter(|(gap, _)| REFUSED_COUNT_SUBJECTS.contains(&&*gap.subject))
+        .map(|(gap, repeats)| gap.units.expect("a refused count has its number") * repeats)
         .sum()
 }
 
@@ -52,7 +53,7 @@ fn many_catalog(
     catalog
 }
 
-fn many_pass(scene: &mut LiveOrder, pids: &[u32], row: bool, count: Option<u64>) {
+fn many_pass(scene: &mut LiveOrder, pids: &[u32], row: bool, count: Option<u64>, drains: usize) {
     let now = scene.native.stamps.tick();
     let started = scene.native.stamps.tick();
     let finished = scene.native.stamps.tick();
@@ -80,7 +81,7 @@ fn many_pass(scene: &mut LiveOrder, pids: &[u32], row: bool, count: Option<u64>)
     let counts = count.map_or_else(Vec::new, |count| many_counts(pids, count));
     scene.read(rows, counts);
     scene.commit();
-    for _ in 0..40 {
+    for _ in 0..drains {
         scene.drain();
     }
 }
@@ -91,36 +92,86 @@ fn many_counts(pids: &[u32], count: u64) -> Vec<(u64, u64, usize, u64)> {
         .collect()
 }
 
-/// Processes that end just before the stop, all with calls that only the last
-/// reading brings: every row gets them. When the time for it is over first,
-/// the rows that were not reached have a gap with the number.
+/// Processes with calls that only the last reading brings, ended just before the
+/// stop or still running.
+#[derive(Clone, Copy, Debug)]
+struct Many {
+    processes: u32,
+    ended: usize,
+    /// How many of them, from the last, made calls after the reading before.
+    calling: usize,
+    /// Service steps between the last pass and the stop.
+    drains: usize,
+    /// The time is over after so many steps.
+    cut_after: Option<usize>,
+}
+
+impl Many {
+    const fn new(processes: u32, ended: usize) -> Self {
+        Self {
+            processes,
+            ended,
+            calling: processes as usize,
+            drains: 40,
+            cut_after: None,
+        }
+    }
+}
+
+/// Every row gets the last calls. When the time for it is over first, the rows
+/// that were not reached have a gap with the number.
 #[test]
-fn the_last_calls_of_many_processes_that_end_at_once_are_all_counted() {
-    for (processes, ended, steps) in [
-        (1, 1, None),
-        (2, 2, None),
-        (5, 5, None),
-        (30, 30, None),
-        (30, 1, None),
-        (30, 0, None),
-        (30, 30, Some(1)),
-        (30, 30, Some(7)),
+fn the_last_calls_of_many_processes_are_all_counted() {
+    for case in [
+        Many::new(1, 1),
+        Many::new(2, 2),
+        Many::new(5, 5),
+        Many::new(30, 30),
+        Many::new(30, 1),
+        Many::new(30, 0),
+        Many {
+            cut_after: Some(1),
+            ..Many::new(30, 30)
+        },
+        Many {
+            cut_after: Some(7),
+            ..Many::new(30, 30)
+        },
+        // The ownership index is behind at the stop.
+        Many {
+            drains: 0,
+            ..Many::new(100, 0)
+        },
+        Many {
+            drains: 0,
+            ..Many::new(100, 50)
+        },
+        Many::new(300, 0),
+        Many {
+            drains: 0,
+            ..Many::new(300, 0)
+        },
+        // Far fewer pairs with new calls than the index has to look at.
+        Many {
+            drains: 0,
+            calling: 1,
+            ..Many::new(300, 0)
+        },
     ] {
-        let case = format!("{processes} processes, {ended} ended, steps {steps:?}");
         let mut scene = LiveOrder::new();
-        let pids: Vec<u32> = (7..7 + processes).collect();
+        let pids: Vec<u32> = (7..7 + case.processes).collect();
         for pid in &pids[1..] {
             scene.native.scene.source.spawn(*pid, 500);
             scene.native.answer(*pid, 500, u64::from(*pid) + 34);
         }
         let coordinator = &mut scene.native.scene.coordinator;
         coordinator.begin_capture_coverage(CaptureScopeCoverage::System);
-        many_pass(&mut scene, &pids, false, None);
+        many_pass(&mut scene, &pids, false, None, 40);
         scene.native.scene.attach_all(70, ScopeCustody::System);
-        many_pass(&mut scene, &pids, false, None);
-        many_pass(&mut scene, &pids, true, None);
-        for count in [2_100, 2_200, 2_300] {
-            many_pass(&mut scene, &pids, false, Some(count));
+        many_pass(&mut scene, &pids, false, None, 40);
+        many_pass(&mut scene, &pids, true, None, 40);
+        for (count, drains) in [(2_100, 40), (2_200, 40), (2_300, case.drains)] {
+            many_pass(&mut scene, &pids, false, Some(count), drains);
         }
         let callers: Vec<_> = pids
             .iter()
@@ -134,13 +185,13 @@ fn the_last_calls_of_many_processes_that_end_at_once_are_all_counted() {
                     .unwrap()
             })
             .collect();
-        for pid in &pids[pids.len() - ended..] {
+        for pid in &pids[pids.len() - case.ended..] {
             scene.native.scene.source.kill(*pid);
         }
+        let last = many_counts(&pids[pids.len() - case.calling..], 2_400);
         scene.native.scene.coordinator.stop();
-        scene.drain();
-        scene.read(Vec::new(), many_counts(&pids, 2_400));
-        let mut left = steps.unwrap_or(usize::MAX);
+        scene.read(Vec::new(), last.clone());
+        let mut left = case.cut_after.unwrap_or(usize::MAX);
         while left > 0
             && scene
                 .native
@@ -150,7 +201,7 @@ fn the_last_calls_of_many_processes_that_end_at_once_are_all_counted() {
         {
             left -= 1;
         }
-        end_the_counting(&mut scene, many_counts(&pids, 2_400));
+        end_the_counting(&mut scene, last);
         let registry = scene.native.scene.coordinator.registry();
         let counts: Vec<u64> = callers
             .iter()
@@ -161,17 +212,14 @@ fn the_last_calls_of_many_processes_that_end_at_once_are_all_counted() {
                     .sum()
             })
             .collect();
-        let full = counts.iter().filter(|count| **count == 2_400).count();
-        if steps.is_none() {
-            assert_eq!(full, pids.len(), "{case}: {counts:?}");
+        let kernel = 2_300 * pids.len() as u64 + 100 * case.calling as u64;
+        let rows: u64 = counts.iter().sum();
+        if case.cut_after.is_none() {
+            assert_eq!(rows, kernel, "{case:?}: {counts:?}");
         } else {
-            assert!(0 < full && full < pids.len(), "{case}: {counts:?}");
+            assert!(rows < kernel, "{case:?}: {counts:?}");
         }
-        assert_eq!(
-            counts.iter().sum::<u64>() + calls_named_in_gaps(&scene),
-            2_400 * pids.len() as u64,
-            "{case}: {counts:?}"
-        );
+        assert_eq!(rows + calls_named_in_gaps(&scene), kernel, "{case:?}");
     }
 }
 
@@ -260,11 +308,7 @@ fn the_last_calls_are_counted_also_when_read_before_the_end_was_known() {
                         "{after:?}, confirmed {confirmed}, read {read_when}, end known before the stop {}",
                         !stopped_first
                     );
-                    // It still runs, so nothing shows that its row is over.
-                    let left_out =
-                        after == After::RunsAnotherProgram && !confirmed && stopped_first;
-                    let expected = if left_out { 2_000 } else { 2_100 };
-                    if (count, calls_named_in_gaps(&scene)) != (expected, 2_100 - expected) {
+                    if (count, calls_named_in_gaps(&scene)) != (2_100, 0) {
                         wrong.push(format!("{case}: {count}, {:?}", registry.gaps()));
                     }
                 }

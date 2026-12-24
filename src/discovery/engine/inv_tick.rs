@@ -114,6 +114,11 @@ impl TickState {
         self.owes_final_look = true;
     }
 
+    /// The last part is applied and its look at all processes is still due.
+    pub(in crate::discovery::engine) fn final_look_is_due(&self) -> bool {
+        self.owes_final_look && self.final_drain == Some(FinalDrain::LastPart)
+    }
+
     /// All processes were looked at. Before the last part more records
     /// follow, so that look is not the last one.
     pub(in crate::discovery::engine) fn note_final_look(&mut self) {

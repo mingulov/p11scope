@@ -428,6 +428,35 @@ impl Engine {
         self.retire.final_exit_views_for_test.insert(view);
     }
 
+    /// Names what waits when queued retirements end a tick: a later rebuild
+    /// finishes the cleanup. When all it postpones is the cleanup of groups
+    /// that exited or are in their final exit, nothing observable waits: those
+    /// groups can never call again. Anything else is a disclosed postponement.
+    /// After the stop no later rebuild comes for a newcomer: it is named for
+    /// what was missed, as at the stop gate, and postpones nothing.
+    pub(in crate::discovery::engine) fn name_postponed_work(
+        &mut self,
+        stopped: bool,
+        new_views: &[InventoryNewView],
+        refreshed: bool,
+    ) {
+        if stopped {
+            let modules = new_views.iter().flat_map(|(_, modules, _)| modules);
+            self.name_newcomers_after_stop(
+                new_views.iter().map(|(view, _, _)| view.id()),
+                modules.map(|module| module.view),
+            );
+        }
+        if self.postpones_only_ending_cleanup(stopped || new_views.is_empty(), !refreshed) {
+            self.invalidate_causal_timing();
+        } else {
+            self.mark_partial(
+                "live inventory transaction",
+                "completed conservative retirement remains queued for a later current-state rebuild",
+            );
+        }
+    }
+
     /// Whether a tick stopped by queued retirements postpones only the
     /// cleanup of ended groups: no newcomer, no refreshed live view, no
     /// rejected retry, and every queued retirement on a gone generation.

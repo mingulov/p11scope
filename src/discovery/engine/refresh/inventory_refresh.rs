@@ -621,19 +621,8 @@ impl Engine {
         records.extend(deferred_new_view_records);
         changed |= pre_candidate_result?;
         if !self.retire.queued().is_empty() || !self.retire.rejected_keys().is_empty() {
-            // The tick stops here and a later rebuild finishes the cleanup.
-            // When all it postpones is the cleanup of groups that exited or
-            // are in their final exit — no newcomer, no refreshed live view,
-            // no rejected retry — nothing observable waits: those groups can
-            // never call again. Anything else is a disclosed postponement.
-            if self.postpones_only_ending_cleanup(new_views.is_empty(), refreshed_ok.is_empty()) {
-                self.invalidate_causal_timing();
-            } else {
-                self.mark_partial(
-                    "live inventory transaction",
-                    "completed conservative retirement remains queued for a later current-state rebuild",
-                );
-            }
+            let refreshed = !refreshed_ok.is_empty();
+            self.name_postponed_work(session.mutation_stopped(), new_views, refreshed);
             return Ok(changed);
         }
         #[cfg(feature = "h6-reexec-diagnostic")]

@@ -248,10 +248,15 @@ impl Engine {
             && !self.graph.finishing();
         let tick_blocked = self.frame.is_deferred() || self.pressure.head_parked();
         let starved = live_frame && self.frame.is_starved();
-        if self.retire.queued().is_empty()
-            && self.retire.rejected_keys().is_empty()
-            && (!tick_blocked || starved)
-        {
+        // The cleanup after an exit or a rejected file goes before the look at
+        // all processes. At the end of the capture nothing is attached or
+        // detached any more, so that cleanup stays queued for good and the last
+        // look goes ahead. It changes no hook and names the processes with a
+        // provider that it found too late.
+        let cleanup_first = !(self.retire.queued().is_empty()
+            && self.retire.rejected_keys().is_empty())
+            && !(self.tick.final_look_is_due() && session.mutation_stopped());
+        if !cleanup_first && (!tick_blocked || starved) {
             let mut tick_now = crate::attach::monotonic_ns;
             if starved {
                 let protection = self.pressure_protection_for(&records, &[]);

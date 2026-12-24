@@ -26,6 +26,92 @@ fn the_end_of_a_capture_looks_at_all_processes_once() {
     assert_eq!(final_look_rows(&engine), 0);
 }
 
+/// A process ends and that is the last record. At the end of a capture nothing
+/// is attached or detached any more, so the cleanup after that exit waits for
+/// good. All processes are looked at anyway. One that started meanwhile is named
+/// if it has a provider; without one nothing was missed.
+#[test]
+fn an_exit_as_the_last_record_does_not_cost_the_last_look() {
+    let dir = tempfile::tempdir().expect("a fixture directory");
+    let driver = system_scope_build_driver(dir.path());
+    let provider = system_scope_build_fixture(dir.path(), "last");
+    for late in ["", "sleep", "provider"] {
+        let mut holder = system_scope_spawn_loaded(&driver, &provider);
+        let (mut engine, scope) = u07_engine(&[holder.pid()], std::slice::from_ref(&provider));
+        u07_tick(&mut engine, &mut ScriptedSession::default(), &mut true);
+        assert_eq!(engine.view_table.views().len(), 1);
+        let mut session = stopped_session_for(&engine);
+        let ended = holder.pid();
+        holder.reap().unwrap();
+        let another = match late {
+            "sleep" => Some(sleeping_process()),
+            "provider" => Some(system_scope_spawn_loaded(&driver, &provider)),
+            _ => None,
+        };
+        let members: Vec<u32> = another.iter().map(SystemScopeChildGuard::pid).collect();
+        u07_name_members(scope.path(), &members);
+        session.dequeues.push_back(Ok(Some(crate::events::DiscoveryItem::Record(
+            exit_record_for(ended, crate::attach::monotonic_ns().unwrap()),
+        ))));
+        session.dequeues.push_back(Ok(None));
+        let ticks = engine.tick.serial();
+        engine.drain_discovery_terminal_from(&mut session).expect("the drain");
+        assert!(!engine.retire.queued().is_empty(), "the cleanup waits");
+        assert_eq!(engine.tick.serial() - ticks, 1, "one look at all processes");
+        assert_eq!(final_look_rows(&engine), 0);
+        assert!(!engine.view_table.views().iter().any(|view| view.pid() == ended));
+        assert_eq!(slot_changes(&session), 0, "the look changes no hook");
+        let skips = &engine.publish.counters.object_skips;
+        assert_eq!(has_stop_time_newcomer_mark(&engine), late == "provider", "{late}: {skips:?}");
+        let rows = skips.iter().filter(|skip| skip.subject == "live inventory transaction");
+        assert_eq!(rows.count(), usize::from(late == "provider"), "{late}: {skips:?}");
+    }
+}
+
+fn sleeping_process() -> SystemScopeChildGuard {
+    let mut command = std::process::Command::new("sleep");
+    let child = command.arg("600").die_with_parent().spawn().expect("a process without a provider");
+    let child = SystemScopeChildGuard::new(child);
+    wait_sleep_child_parked(child.pid());
+    child
+}
+
+fn slot_changes(session: &ScriptedSession) -> usize {
+    session.attached_slots.len()
+        + session.detached_slots.len()
+        + session.dynamic_attach_calls.len()
+        + session.dynamic_loader_attach_calls
+}
+
+/// The same exit, but the records after it cannot be read. The look belongs
+/// after the last record, so it is not made and the report says so.
+#[test]
+fn an_exit_before_a_failed_read_keeps_the_missing_look_named() {
+    let dir = tempfile::tempdir().expect("a fixture directory");
+    let driver = system_scope_build_driver(dir.path());
+    let provider = system_scope_build_fixture(dir.path(), "cut");
+    let mut holder = system_scope_spawn_loaded(&driver, &provider);
+    let (mut engine, scope) = u07_engine(&[holder.pid()], std::slice::from_ref(&provider));
+    u07_tick(&mut engine, &mut ScriptedSession::default(), &mut true);
+    let mut session = stopped_session_for(&engine);
+    let exit = exit_record_for(holder.pid(), crate::attach::monotonic_ns().unwrap());
+    holder.reap().unwrap();
+    u07_name_members(scope.path(), &[]);
+    session.dequeues.push_back(Ok(Some(crate::events::DiscoveryItem::Record(exit))));
+    session.dequeues.extend(
+        (0..LIVE_DISCOVERY_DRAIN_QUANTUM)
+            .map(|_| Ok(Some(crate::events::DiscoveryItem::Malformed))),
+    );
+    session.dequeues.push_back(Err(anyhow::anyhow!("ring read failed")));
+    let ticks = engine.tick.serial();
+    engine
+        .drain_discovery_terminal_to_position(&mut session, 0, &mut false)
+        .expect_err("the ring cannot be read");
+    assert!(session.dequeues.is_empty(), "the exit was read");
+    assert_eq!(engine.tick.serial(), ticks, "no look");
+    assert_eq!(final_look_rows(&engine), 1);
+}
+
 /// Reading the rest of the records fails after the first part. The look that
 /// was left to the last part never comes, and the report says so.
 #[test]

@@ -91,26 +91,12 @@ impl Engine {
             || session.mutation_stopped()
         {
             *additions_allowed = false;
-            // Stop-time newcomers (item 6): the terminal drain runs after
-            // the stop gate closed, so every candidate refuses here — but
-            // the tick already admitted and scanned its newcomers above.
-            // A scanned newcomer that mapped a provider and is dropped
-            // unpublished must not vanish silently: its calls were never
-            // observed. A fully scanned provider-free newcomer needs no
-            // attach and leaves no mark (the live-tick `undone` predicate
-            // below, reused over the refused views). Live deferrals retry
-            // on a later tick, so only the stopping capture marks.
-            if session.mutation_stopped()
-                && extra_views.iter().any(|view| {
-                    candidate
-                        .modules
-                        .iter()
-                        .any(|module| module.scanned.view == view.id())
-                })
-            {
-                self.mark_partial(
-                    "live inventory transaction",
-                    "a new process mapped a provider after the capture began stopping; its calls were not observed",
+            // Live deferrals retry on a later tick, so only the stopping
+            // capture names its newcomers.
+            if session.mutation_stopped() {
+                self.name_newcomers_after_stop(
+                    extra_views.iter().map(|view| view.id()),
+                    candidate.modules.iter().map(|module| module.scanned.view),
                 );
             }
             if crate::run::capture_diagnostics_on() && carries_run_learned {
@@ -950,6 +936,23 @@ impl Engine {
         }
         self.close_revived_coverage_windows();
         Ok(outcome)
+    }
+
+    /// Names the processes a stopped capture found too late. One that mapped a
+    /// provider made calls that nobody observed. One without a provider needs
+    /// no hook, so nothing was missed.
+    pub(in crate::discovery::engine) fn name_newcomers_after_stop(
+        &mut self,
+        mut newcomers: impl Iterator<Item = ProcessViewId>,
+        module_owners: impl Iterator<Item = ProcessViewId>,
+    ) {
+        let owners: BTreeSet<_> = module_owners.collect();
+        if newcomers.any(|view| owners.contains(&view)) {
+            self.mark_partial(
+                "live inventory transaction",
+                "a new process mapped a provider after the capture began stopping; its calls were not observed",
+            );
+        }
     }
 }
 

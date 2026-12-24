@@ -79,7 +79,7 @@ fn only_a_different_cookie_of_the_bound_domain_proves_another_caller() {
         "no bound caller: nothing to prove against, keep the barrier"
     );
     let unknown_bound = windowed_set(3);
-    let bound = unknown_bound.bindings[0].domain();
+    let bound = unknown_bound.at(0).unwrap().domain();
     assert!(
         !unknown_bound.proves_unbound_caller(bound, image(99)),
         "a bound caller without a known image could own any call"
@@ -260,7 +260,7 @@ fn refused_proof_needs_the_candidate_image_refused() {
 #[test]
 fn image_index_serves_finds_across_mutations() {
     let mut set = windowed_set(64);
-    let domain = set.bindings[0].domain();
+    let domain = set.at(0).unwrap().domain();
     let image = |cookie| ImageIdentity {
         task_cookie: cookie,
         exec_id: 1,
@@ -284,7 +284,7 @@ fn image_index_serves_finds_across_mutations() {
         assert!(set.foldable(CallerId(cookie as u32)));
         set.release_folded_caller(CallerId(cookie as u32), &mut pins);
     }
-    assert_eq!(set.bindings.len(), 32, "half the bindings released");
+    assert_eq!(set.len(), 32, "half the bindings released");
     for cookie in 0..64u64 {
         let found = set
             .find_by_image(domain, image(cookie))

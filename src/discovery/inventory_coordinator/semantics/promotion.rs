@@ -46,7 +46,7 @@ impl AdmissionStorage for SemanticBindingSet {
         SemanticBindingSet::binding_and_revision(self, caller)
     }
     fn binding_count(&self) -> usize {
-        self.bindings.len()
+        self.len()
     }
     fn binding_limit(&self) -> usize {
         self.limit

@@ -76,7 +76,7 @@ fn install_capacity_into_empty_set_moves_storage_and_lease() {
         .install_capacity(capacity)
         .expect("empty set installs");
     let set = &coordinator.semantic_bindings;
-    assert_eq!(set.bindings.capacity(), 1);
+    assert_eq!(set.capacity_for_test(), 1);
     assert_eq!(set.index.capacity(), 3);
     // 7168, not MAX_INSTANCES: hashbrown bucket rounding, matching
     // the reservation-side assertion.

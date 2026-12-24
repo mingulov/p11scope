@@ -27,7 +27,9 @@ const MAX_FOLDED_IMAGE_NEGATIVES: usize = MAX_INSTANCES;
 /// a persistent cursor rotates a fair slice into place, so ticks never
 /// service only a fixed prefix.
 pub(crate) struct SemanticBindingSet {
-    pub(super) bindings: Vec<SemanticCallerBinding>,
+    /// Private: a step that changes what a search for absent callers looks at
+    /// needs the revision too, and only this file hands out both.
+    bindings: Vec<SemanticCallerBinding>,
     pub(super) index: HashMap<CallerId, usize>,
     /// (Domain, image cookie, image exec) to `bindings` positions
     /// (D3): `find_by_image` probes this instead of scanning
@@ -403,6 +405,17 @@ impl SemanticBindingSet {
 
     pub(crate) fn get(&self, caller: CallerId) -> Option<&SemanticCallerBinding> {
         self.index.get(&caller).map(|at| &self.bindings[*at])
+    }
+
+    /// The binding at one position of the search for absent callers.
+    pub(super) fn at(&self, at: usize) -> Option<&SemanticCallerBinding> {
+        self.bindings.get(at)
+    }
+
+    /// Test-only: how many bindings fit before the storage grows.
+    #[cfg(test)]
+    pub(super) fn capacity_for_test(&self) -> usize {
+        self.bindings.capacity()
     }
 
     /// The first binding for one Detailed image in `bindings`

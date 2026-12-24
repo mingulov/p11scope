@@ -160,13 +160,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         at: usize,
     ) -> Option<(&SemanticCallerBinding, &mut JournalAdapter)> {
         Some((
-            self.semantic_bindings.bindings.get(at)?,
+            self.semantic_bindings.at(at)?,
             self.joint_capture.adapter_mut(),
         ))
     }
 
     pub(crate) fn joint_absence_binding(&self, at: usize) -> Option<&SemanticCallerBinding> {
-        self.semantic_bindings.bindings.get(at)
+        self.semantic_bindings.at(at)
     }
 
     /// The absence-scan revision for Idle invalidation: bumped only when

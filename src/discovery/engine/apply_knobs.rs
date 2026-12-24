@@ -20,6 +20,9 @@ pub(in crate::discovery::engine) struct ApplyTestKnobs {
     /// arm in microseconds, so the window twin pins a nonzero window
     /// through this seam instead of racing the clock.
     pub(crate) initial_arming_window_ms_for_test: Option<u64>,
+    /// Test-only one-shot: the plan as the initial arming leaves it, for a
+    /// library found while arming.
+    pub(crate) initial_arming_finds_for_test: Option<plan::AttachPlan>,
     /// Test-only staging: file one typed deferral between the tick's
     /// First and Final candidate builds. Same shape, new counts: the
     /// row count is unchanged, so only a fence comparing rows (not
@@ -77,6 +80,7 @@ impl ApplyTestKnobs {
             candidate_reuse_for_test: None,
             arm_outcomes: Vec::new(),
             initial_arming_window_ms_for_test: None,
+            initial_arming_finds_for_test: None,
             restage_deferral_between_builds_for_test: None,
             fail_next_apply_for_test: false,
             end_pid_at_next_apply_for_test: None,

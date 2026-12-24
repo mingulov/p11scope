@@ -303,20 +303,17 @@ fn capture_loops_idle_on_readiness() {
     }
 }
 
-/// A member a pause holds stopped is served between frames, not left stopped
-/// until the next one; that pass counts no frame and leaves the frame clock.
-#[test]
-fn a_pending_stop_pass_serves_the_held_child_and_moves_no_frame() {
-    let fixture_dir = tempfile::tempdir().unwrap();
-    let sleeper = build_bounded_sleeper(fixture_dir.path(), 60);
+/// An owned command, released and then held by the pause helper's stop, its
+/// authorization consumed: what a loader hook leaves behind for the next tick.
+fn owned_held_for_a_stop(fixture_dir: &std::path::Path, signals: &SignalState) -> Owned {
+    let sleeper = build_bounded_sleeper(fixture_dir, 60);
     let mut child = spawn(sleeper.to_str().unwrap(), &[]);
-    let signals = SignalState::new();
     let mut held = HeldPause::default();
     let coordinator = {
         let mut io = HeldPauseIo {
             child: &child,
             held: &mut held,
-            signals: &signals,
+            signals,
         };
         let mut coordinator =
             PauseCoordinator::preflight(cli::PausePolicy::Auto, &child, &mut io).unwrap();
@@ -326,7 +323,7 @@ fn a_pending_stop_pass_serves_the_held_child_and_moves_no_frame() {
     child.release().unwrap();
     helper_stop(&child, &mut held);
     let pid = child.pid();
-    let mut owned = Owned {
+    Owned {
         child: Some(child),
         pending_handoff: None,
         coordinator,
@@ -344,7 +341,57 @@ fn a_pending_stop_pass_serves_the_held_child_and_moves_no_frame() {
         run_cgroup: None,
         run_cgroup_retired: None,
         member_stops: None,
+    }
+}
+
+/// Both capture loops take their pass from this step, and it asks about the
+/// owned child itself: one held for a stop is served between frames.
+#[test]
+fn a_held_child_gets_its_pass_before_the_next_frame() {
+    let fixture_dir = tempfile::tempdir().unwrap();
+    let signals = SignalState::new();
+    let mut owned = owned_held_for_a_stop(fixture_dir.path(), &signals);
+    let mut engine = Engine::watching_for_test(owned.pid, 1);
+    let mut session = crate::discovery::engine::session_fixture::ScriptedSession::default();
+    let drain = Duration::from_secs(60);
+    let mut decide = |since_frame, owned: Option<&Owned>| {
+        decide_discovery_pass(
+            since_frame,
+            drain,
+            &mut engine,
+            &mut session,
+            owned,
+            &signals,
+        )
     };
+
+    assert_eq!(
+        decide(Duration::ZERO, Some(&owned)),
+        Some(DiscoveryPass::PendingStop),
+        "the held child is served between frames"
+    );
+    assert_eq!(decide(Duration::ZERO, None), None, "no owned command");
+    assert_eq!(
+        decide(drain, Some(&owned)),
+        Some(DiscoveryPass::Frame),
+        "a due frame serves it anyway"
+    );
+    owned
+        .child
+        .as_mut()
+        .unwrap()
+        .terminate_and_reap()
+        .unwrap();
+}
+
+/// A member a pause holds stopped is served between frames, not left stopped
+/// until the next one; that pass counts no frame and leaves the frame clock.
+#[test]
+fn a_pending_stop_pass_serves_the_held_child_and_moves_no_frame() {
+    let fixture_dir = tempfile::tempdir().unwrap();
+    let signals = SignalState::new();
+    let mut owned = owned_held_for_a_stop(fixture_dir.path(), &signals);
+    let pid = owned.pid;
     let mut engine = Engine::watching_for_test(pid, 1);
     let mut session = crate::discovery::engine::session_fixture::ScriptedSession::default();
     let clock_before = crate::clock::now();

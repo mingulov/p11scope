@@ -472,6 +472,10 @@ impl Engine {
                 )
             );
         }
+        #[cfg(test)]
+        if let Some(plan) = self.apply_knobs.initial_arming_finds_for_test.take() {
+            self.publish.plan = plan;
+        }
         Ok(())
     }
 }

@@ -3,8 +3,8 @@
 //! The steps both capture loops run, driven over a scripted session.
 
 use super::capture_common::{
-    arm_around_ready, drain_terminal_discovery, finish_loop, finish_unquiesced_loop,
-    k0_close_is_clean, terminal_discovery_outcome,
+    arm_around_ready, arm_then_print_header, drain_terminal_discovery, finish_loop,
+    finish_unquiesced_loop, k0_close_is_clean, terminal_discovery_outcome,
 };
 use super::*;
 use crate::discovery::engine::session_fixture::ScriptedSession;
@@ -131,6 +131,35 @@ fn the_state_and_the_tracer_read_the_plan_again_after_the_arming() {
     let run = arm(&Scope::System, false, &SignalState::new(), None);
     assert!(run.state.knows_slot(0), "the decoder state");
     assert!(run.tracer.knows_slot(0), "the tracer");
+}
+
+/// The trace header is printed after the arming: a library found only there,
+/// whose calls are not decoded, is covered by the header's note.
+#[test]
+fn the_trace_header_covers_what_the_arming_found() {
+    let mut found = one_slot_plan();
+    found.slots[0].semantic_authorized = false;
+    assert!(!trace::watches_unverified(&one_slot_plan()));
+    let mut engine = Engine::arming_pending_for_test(VIEWS, one_slot_plan());
+    engine.set_arming_finds_for_test(found);
+    let mut session = ScriptedSession::default();
+    let empty = crate::plan::AttachPlan::from_slots(Vec::new());
+    let header = arm_then_print_header(
+        &mut engine,
+        &mut session,
+        &Scope::System,
+        false,
+        &mut semantics::State::new(&empty),
+        &mut trace::Tracer::new(&empty),
+        &SignalState::new(),
+        None,
+        crate::clock::now(),
+        CapturePolicy::Allowlisted,
+        |_| {},
+        str::to_string,
+    )
+    .expect("the arming runs");
+    assert!(header.contains(trace::unverified_note()), "{header}");
 }
 
 /// The consumers a terminal step writes to.

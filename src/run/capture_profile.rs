@@ -293,15 +293,9 @@ pub(super) fn capture_profile(
                     // Fresh every tick: only this tick's backlog pass may
                     // schedule a zero sleep below.
                     consumers.scheduling.note_discovery_backlog(false);
-                    // Eager, not lazy: a second gate closure would fight the
-                    // stop closure for the context borrow, and this reads no
-                    // clock — the tick's one frame read stays the gate's.
-                    let discovery_pending = context
-                        .0
-                        .discovery_backlog_pending(context.1.staged_discovery_len());
-                    let Some(pass) = discovery_due(tick_frame.since_frame, drain, || {
-                        owned_stop_pending(context.0, context.1, context.2.as_deref(), interrupted)
-                    }, || discovery_pending) else {
+                    // The tick's one frame read stays the gate's.
+                    let Some(pass) = decide_discovery_pass(tick_frame.since_frame, drain,
+                        context.0, context.1, context.2.as_deref(), interrupted) else {
                         return Ok((false, false, context.0.plan()));
                     };
                     let (plan_changed, paused) = run_discovery_pass(

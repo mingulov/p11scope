@@ -169,7 +169,7 @@ pub(super) fn service_pause(
 /// return before any I/O.
 pub(super) fn owned_stop_pending(
     engine: &mut Engine,
-    session: &mut Session,
+    session: &mut dyn EngineSession,
     owned: Option<&Owned>,
     interrupted: &SignalState,
 ) -> bool {

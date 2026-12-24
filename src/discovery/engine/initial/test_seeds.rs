@@ -73,6 +73,11 @@ impl Engine {
         engine
     }
 
+    /// The deferred arming leaves `plan`, as when it finds another library.
+    pub(crate) fn set_arming_finds_for_test(&mut self, plan: plan::AttachPlan) {
+        self.apply_knobs.initial_arming_finds_for_test = Some(plan);
+    }
+
     /// Puts a blank engine into module-only mode for cross-module tests
     /// that cannot name the private field.
     pub(crate) fn set_module_only_for_test(&mut self, files: Vec<PathBuf>) {

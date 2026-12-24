@@ -253,7 +253,7 @@ fn the_profile_loop_decides_each_frame_from_one_clock_read() {
             "the tick's one frame-clock read",
         ),
         (
-            "discovery_due(tick_frame.since_frame, drain,",
+            "decide_discovery_pass(tick_frame.since_frame, drain,",
             "the gate on that read",
         ),
         (

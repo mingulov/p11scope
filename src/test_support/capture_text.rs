@@ -8,7 +8,7 @@ use super::split_sources::{item_body, item_inner};
 use std::sync::OnceLock;
 
 /// Steps spliced in where they are called.
-const STEPS: [&str; 28] = [
+const STEPS: [&str; 29] = [
     "open_stdout_or_settle",
     "load_mech_shapes_or_settle",
     "report_loader_readiness",
@@ -26,6 +26,7 @@ const STEPS: [&str; 28] = [
     "start_scheduling",
     "report_target_caller",
     "arm_around_ready",
+    "arm_then_print_header",
     "request_stop_on_signal",
     "run_discovery_pass",
     "decide_capture_end",

@@ -125,32 +125,30 @@ pub(super) fn capture_trace(
             // Trace publishes no JSON report, so unlike profile nothing
             // reuses the value.
             let _target_caller = report_target_caller(engine, scope, owned.as_deref());
-            // The initial arming the start deferred, and the `capturing:` line.
-            arm_around_ready(
+            // The initial arming the start deferred, the `capturing:` line, then
+            // the one header assembly point (capture, identity, zone, and the
+            // unverified note when the plan watches any): no per-line marker
+            // repeats it.
+            let printed = arm_then_print_header(
                 engine,
                 session,
                 scope,
                 owned.is_some(),
                 &mut state,
-                Some(&mut tracer),
+                &mut tracer,
                 interrupted,
                 duration,
                 clock,
+                policy,
                 |session| {
                     emit_capture_diagnostic(&capture_ready_line(
                         session.attached_probes(),
                         owned.is_some(),
                     ));
                 },
-                |_, _| {},
+                |header| emit_trace_line(header, stdout, &mut stdout_open, out_file),
             )?;
-            // One header assembly point (capture, identity, zone, and the
-            // unverified note when the plan watches any): no per-line marker
-            // repeats it. It assembles here, after the deferred initial arming
-            // completes, so the unverified note reads the post-completion plan
-            // exactly as when the start armed inline.
-            let header = trace::header(policy, engine.plan());
-            if let Err(error) = emit_trace_line(&header, stdout, &mut stdout_open, out_file) {
+            if let Err(error) = printed {
                 return Err(finish_capture_error(
                     ObserverFatal::new(FatalSite::EmitTraceHeader, error),
                     engine,
@@ -190,12 +188,8 @@ pub(super) fn capture_trace(
         // Fresh every tick: only this tick's backlog pass may
         // schedule a zero sleep below.
         scheduling.note_discovery_backlog(false);
-        // Eager, not lazy: a second gate closure would fight the stop
-        // closure for the engine/session borrow, and this reads no clock.
-        let discovery_pending = engine.discovery_backlog_pending(session.staged_discovery_len());
-        let pass = discovery_due(crate::clock::elapsed(&last_frame), drain, || {
-            owned_stop_pending(engine, session, owned.as_deref(), interrupted)
-        }, || discovery_pending);
+        let pass = decide_discovery_pass(crate::clock::elapsed(&last_frame), drain,
+            engine, session, owned.as_deref(), interrupted);
         let tick = with_trace_identity_frame(engine, session, pass, &mut identities, |engine, session, identities| {
             let mut context = (
                 &mut *engine,

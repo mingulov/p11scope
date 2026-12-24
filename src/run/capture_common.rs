@@ -139,6 +139,40 @@ pub(super) fn arm_around_ready<S: EngineSession>(
     Ok(())
 }
 
+/// Arms and announces a trace capture, then hands `print` the trace header.
+/// The header is read from the plan only here, after the arming, so its note
+/// about unverified functions covers the libraries found while arming.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn arm_then_print_header<S: EngineSession, T>(
+    engine: &mut Engine,
+    session: &mut S,
+    scope: &Scope,
+    owned_run: bool,
+    state: &mut semantics::State,
+    tracer: &mut trace::Tracer,
+    interrupted: &SignalState,
+    duration: Option<Duration>,
+    clock: Instant,
+    policy: CapturePolicy,
+    ready: impl Fn(&S),
+    print: impl FnOnce(&str) -> T,
+) -> Result<T> {
+    arm_around_ready(
+        engine,
+        session,
+        scope,
+        owned_run,
+        state,
+        Some(tracer),
+        interrupted,
+        duration,
+        clock,
+        ready,
+        |_, _| {},
+    )?;
+    Ok(print(&trace::header(policy, engine.plan())))
+}
+
 /// A stop signal the loop saw: the stop is requested at once.
 pub(super) fn request_stop_on_signal(
     session: &Session,
@@ -148,6 +182,28 @@ pub(super) fn request_stop_on_signal(
 ) {
     session.stop_gate().request_stop();
     observe_capture_cancel(interrupted, cancellation, ticks, CancellationPhase::Capture);
+}
+
+/// Which discovery pass a tick of either loop runs, when it runs one. The
+/// question whether an owned child is held for a stop is asked here, so no
+/// loop can leave a held child waiting for the next frame.
+pub(super) fn decide_discovery_pass(
+    since_frame: Duration,
+    drain: Duration,
+    engine: &mut Engine,
+    session: &mut dyn EngineSession,
+    owned: Option<&Owned>,
+    interrupted: &SignalState,
+) -> Option<DiscoveryPass> {
+    // Eager, not lazy: a second gate closure would fight the stop closure for
+    // the engine and session borrows, and this reads no clock.
+    let backlog_pending = engine.discovery_backlog_pending(session.staged_discovery_len());
+    discovery_due(
+        since_frame,
+        drain,
+        || owned_stop_pending(engine, session, owned, interrupted),
+        || backlog_pending,
+    )
 }
 
 /// One gated discovery pass of a tick: counted, run on the engine, its time

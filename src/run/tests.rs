@@ -2,7 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! split-from: src/run.rs
 
-use super::capture_common::run_discovery_pass;
+use super::capture_common::{decide_discovery_pass, run_discovery_pass};
 use super::*;
 use crate::attach::BackendSelection;
 use crate::discovery::engine::tests::copy_executable_via_waited_child;

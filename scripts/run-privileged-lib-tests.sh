@@ -16,8 +16,9 @@
 # with the number of slow cells NOT run.
 #
 # Each cell runs under a limit (see MEASURED_CELLS); one that reaches it is killed
-# and reported as FAIL with "timed out after N s". (--foreground keeps the cell in
-# the runner's process group, so Ctrl-C still reaches it.)
+# and reported as FAIL with "timed out after N s". Before that, scripts/run_limited_cell.py
+# writes into the cell's log where each thread of the cell and of its children waits
+# (lines starting "hung-cell:").
 #
 # Run mode executes each selected ignored test once, one at a time, from the
 # repo root, as:
@@ -156,6 +157,7 @@ case $root_arg in */*) root_arg=${root_arg%/*} ;; *) root_arg=. ;; esac
 REPO_ROOT=$(cd "$root_arg/.." && pwd) || { echo "$PROG: refused: cannot resolve repository root" >&2; exit 2; }
 JOINT_VERDICT=$REPO_ROOT/scripts/ci/joint_stop_verdict.py
 VERDICT_MOD=$REPO_ROOT/scripts/privileged_verdict.py
+CELL_RUNNER=$REPO_ROOT/scripts/run_limited_cell.py
 
 # Per-run artifact nonce: every record is stamped with it, and the
 # judge refuses records stamped for another run. The mktemp name is
@@ -2605,7 +2607,7 @@ main() {
             P11SCOPE_TASK4_CASE_INDEX="$seq" TMPDIR="$cell_tmpdir" \
             P11SCOPE_TYPED_FAILURE_PATH="$evdir/typed-failure.json" \
             ${cell_env[@]+"${cell_env[@]}"} \
-            timeout --foreground -k 10 "$limit" "$bin" --exact "$name" --ignored --test-threads=1 --nocapture
+            python3 -I "$CELL_RUNNER" "$limit" "$bin" --exact "$name" --ignored --test-threads=1 --nocapture
         record_tool "$tmpdir/cell-end.stdout" "$tmpdir/cell-end.stderr" \
             "$tmpdir/cell-end.status" date +%s
         seq=$((seq + 1))

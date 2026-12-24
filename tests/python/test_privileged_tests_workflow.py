@@ -668,6 +668,8 @@ def run_list_integration_with_fake_binaries(temp, runner_source, match_fake_tool
     script.chmod(0o755)
     staged_verdict = root / "scripts/privileged_verdict.py"
     staged_verdict.write_bytes((ROOT / "scripts/privileged_verdict.py").read_bytes())
+    staged_cell = root / "scripts/run_limited_cell.py"
+    staged_cell.write_bytes((ROOT / "scripts/run_limited_cell.py").read_bytes())
     staged_inputs = root / "scripts/runner_inputs.py"
     staged_inputs.write_bytes((ROOT / "scripts/runner_inputs.py").read_bytes())
     fakebin = temp / "fakebin"
@@ -3567,6 +3569,20 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
             self.assertRegex(
                 outcome["run"].stdout,
                 rf"FAIL {re.escape(selector)} rc=124 seconds=\d+ :: timed out after 2 s")
+            log = (outcome["outdir"] / "logs" / (selector.rsplit("::", 1)[1] + ".log")).read_text()
+            self.assertRegex(log, r"hung-cell: +thread \d+ .* wchan \S*nanosleep")
+
+    def test_the_record_of_a_hung_cell_names_its_children_and_their_pipes(self):
+        run = subprocess.run(
+            [sys.executable, "-I", str(ROOT / "scripts/run_limited_cell.py"), "2",
+             "sh", "-c", "sleep 10 2>/dev/null | sleep 10 >/dev/null 2>&1"],
+            capture_output=True, text=True, timeout=20)
+        self.assertEqual(run.returncode, 124, run.stderr)
+        self.assertEqual(
+            len(re.findall(r"hung-cell: +thread \d+ sleep state S wchan \S*nanosleep", run.stderr)),
+            2, run.stderr)
+        self.assertRegex(run.stderr, r"hung-cell: +thread \d+ sh .* wchan \S*wait")
+        self.assertRegex(run.stderr, r"hung-cell: +fd 1 pipe:\[\d+\] flags:")
 
     def test_run_adopts_an_empty_outdir(self):
         selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"

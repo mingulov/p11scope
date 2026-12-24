@@ -278,13 +278,69 @@ enum After {
     RunsAnotherUnannounced,
 }
 
+/// The process ends or runs another program, which makes 50 calls. One reading
+/// comes before p11scope learns of it unless it is `known`, one after.
+fn last_calls_after(
+    scene: &mut LiveOrder,
+    after: After,
+    known: bool,
+    [before, last]: [u64; 2],
+) {
+    use crate::discovery::caller_registry::ProcessSource;
+    let old = scene.caller;
+    if after == After::Ends {
+        scene.native.scene.source.kill(7);
+    } else {
+        scene
+            .native
+            .scene
+            .source
+            .exec(7, 500, "/bin/new-image");
+        let at = scene.native.stamps.tick();
+        let announced = after == After::RunsAnotherProgram;
+        let mut batch = DiscoveryBatch::scripted(
+            scene.native.domain,
+            announced.then(|| exec_of(7, at)).into_iter().collect(),
+            scene.native.stamps.tick(),
+        );
+        if !announced {
+            batch.failure = Some("a record was lost".into());
+        }
+        scene.native.stage(NativeBatch::Lifecycle(batch));
+        scene.generation.exe = scene.native.scene.source.exe_identity(7);
+    }
+    if !known {
+        scene.read(Vec::new(), vec![(41, 1, 0, before)]);
+        scene.commit();
+    }
+    let mut others = Vec::new();
+    if after == After::Ends {
+        scene.change_hooks();
+        scene.native.scene.coordinator.observe_empty_pass(
+            &mut crate::discovery::engine::inventory::UnavailableImageGuard,
+            &mut scene.native.cookies,
+            "cannot inventory pid 7: the process could not be read",
+            2_000_000,
+        );
+    } else {
+        scene.pass(false, None);
+        assert_ne!(scene.caller, old, "{after:?}");
+        let at = scene.native.stamps.tick();
+        let mut row = scene.native.row(41, 2, 7, at, 0);
+        row.entry_count = 50;
+        others.push(row);
+    }
+    scene.read(others, vec![(41, 1, 0, last)]);
+    scene.drain();
+    scene.commit();
+}
+
 /// A process that ends or runs another program after its row was tied to it,
 /// whether or not a look at it confirmed the row, and with its last
 /// calls read before or after p11scope learned of it: they are its own in
 /// every case, and the calls of the other program never are.
 #[test]
 fn the_last_calls_are_counted_also_when_no_look_confirmed_the_row() {
-    use crate::discovery::caller_registry::ProcessSource;
     let mut wrong = Vec::new();
     for after in [
         After::Ends,
@@ -313,51 +369,7 @@ fn the_last_calls_are_counted_also_when_no_look_confirmed_the_row() {
                     .map(|recovery| (recovery.ordinary_checkpoint != 0, recovery.blocked))
                     .collect();
                 assert_eq!(states, [(confirmed, false)], "{case}");
-                if after == After::Ends {
-                    scene.native.scene.source.kill(7);
-                } else {
-                    scene
-                        .native
-                        .scene
-                        .source
-                        .exec(7, 500, "/bin/new-image");
-                    let at = scene.native.stamps.tick();
-                    let announced = after == After::RunsAnotherProgram;
-                    let mut batch = DiscoveryBatch::scripted(
-                        scene.native.domain,
-                        announced.then(|| exec_of(7, at)).into_iter().collect(),
-                        scene.native.stamps.tick(),
-                    );
-                    if !announced {
-                        batch.failure = Some("a record was lost".into());
-                    }
-                    scene.native.stage(NativeBatch::Lifecycle(batch));
-                    scene.generation.exe = scene.native.scene.source.exe_identity(7);
-                }
-                if !known {
-                    scene.read(Vec::new(), vec![(41, 1, 0, 2_100)]);
-                    scene.commit();
-                }
-                let mut others = Vec::new();
-                if after == After::Ends {
-                    scene.change_hooks();
-                    scene.native.scene.coordinator.observe_empty_pass(
-                        &mut crate::discovery::engine::inventory::UnavailableImageGuard,
-                        &mut scene.native.cookies,
-                        "cannot inventory pid 7: the process could not be read",
-                        2_000_000,
-                    );
-                } else {
-                    scene.pass(false, None);
-                    assert_ne!(scene.caller, Some(old), "{case}");
-                    let at = scene.native.stamps.tick();
-                    let mut row = scene.native.row(41, 2, 7, at, 0);
-                    row.entry_count = 50;
-                    others.push(row);
-                }
-                scene.read(others, vec![(41, 1, 0, 2_150)]);
-                scene.drain();
-                scene.commit();
+                last_calls_after(&mut scene, after, known, [2_100, 2_150]);
                 let registry = scene.native.scene.coordinator.registry();
                 let count: u64 = registry
                     .edges_of(old)

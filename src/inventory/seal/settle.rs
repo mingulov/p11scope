@@ -485,21 +485,17 @@ mod tests {
     #[test]
     fn the_seal_needs_both_the_peeks_and_the_time() {
         // Fast passes: the time decides.
-        let watch = (SECOND * 5 + POLL_INTERVAL) * 7;
+        let watch = (SECOND * 3 + POLL_INTERVAL) * 7;
         for providers in [set(&[1]), set(&[])] {
-            let (at, _, _) = open(SECOND * 5, SECOND, |_| providers.clone());
+            let (at, _, _) = open(SECOND * 3, SECOND, |_| providers.clone());
             assert_eq!(at, watch);
         }
         // Slow passes: the eight peeks decide, as before.
-        let (_, passes, _) = open(SECOND * 5, SECOND * 5, |_| set(&[1]));
+        let (_, passes, _) = open(SECOND * 3, SECOND * 5, |_| set(&[1]));
         assert_eq!(passes, SCAN_SEAL_STABLE_PEEKS);
         // A provider seen late is watched from when it was seen.
-        let (at, _, _) = open(SECOND * 5, SECOND, |at| {
-            if at < SECOND * 10 {
-                set(&[])
-            } else {
-                set(&[1])
-            }
+        let (at, _, _) = open(SECOND * 3, SECOND, |at| {
+            if at < SECOND * 8 { set(&[]) } else { set(&[1]) }
         });
         assert_eq!(at, SECOND * 5 + watch);
     }

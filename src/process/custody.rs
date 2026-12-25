@@ -68,7 +68,7 @@ impl ProcessView {
     /// thread has finished (`mem_open_exited`), and the silence of the engine
     /// for a process it could not read ([`runs_no_more`]).
     pub(crate) fn life_within(&self, until_ns: Option<u64>) -> Life {
-        self.life_within_budget(
+        self.retained_pin().life_within_asking_first(
             &mut leader_exit::LeaderExitReadBudget::for_final_exit_proof(until_ns),
         )
     }

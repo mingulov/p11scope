@@ -2,6 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! What a pin knows about its process.
 
+use crate::generation_probe_test::work_of;
 use crate::leader_exit::LeaderExitReadBudget;
 use crate::life::*;
 use crate::pidfd::*;
@@ -70,10 +71,23 @@ fn a_late_question_still_sees_the_end_and_spent_work_sees_nothing() {
     let late = || LeaderExitReadBudget::for_final_exit_proof(Some(1));
     let spent = || LeaderExitReadBudget::for_test(0);
     assert_eq!(pin.life_within(&mut late()), Life::Runs);
+    let (first, work) = work_of(|| pin.life_within_asking_first(&mut late()));
+    assert_eq!(first, Life::Runs);
+    let (_, plain) = work_of(|| pin.life_within(&mut late()));
+    assert_eq!(work, plain, "asking first costs no look more");
+    assert!(matches!(
+        pin.life_within_asking_first(&mut spent()),
+        Life::Unknown(_)
+    ));
     child.0.kill().unwrap();
     assert!(pin.wait_ready(Some(Duration::from_secs(10))).unwrap());
     assert!(matches!(pin.life_within(&mut late()), Life::Ended(_)));
     assert!(matches!(pin.life_within(&mut spent()), Life::Unknown(_)));
+    // A ready pidfd needs no work to be believed; a quiet one proves nothing.
+    assert!(matches!(
+        pin.life_within_asking_first(&mut spent()),
+        Life::Ended(_)
+    ));
     assert!(matches!(
         by_start.life_within(&mut late()),
         Life::Unknown(_)
@@ -88,12 +102,59 @@ fn a_late_question_still_sees_the_end_and_spent_work_sees_nothing() {
 /// neither kind of pin; it is the other question.
 #[test]
 fn a_finished_main_thread_is_not_the_end() {
-    let (pin, mut child) = live_pin_and_child();
-    assert!(!pin.main_thread_gone());
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("leaver.c");
+    let executable = dir.path().join("leaver");
+    std::fs::write(
+        &source,
+        r#"
+#include <pthread.h>
+#include <unistd.h>
+static void *stays(void *unused) {
+    (void)unused;
+    for (;;) pause();
+    return 0;
+}
+int main(void) {
+    pthread_t thread;
+    char go;
+    if (pthread_create(&thread, 0, stays, 0) != 0) return 2;
+    if (read(0, &go, 1) != 1) return 3;
+    pthread_exit(0);
+}
+"#,
+    )
+    .unwrap();
+    assert!(
+        Command::new("gcc")
+            .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-pthread", "-O1"])
+            .arg(&source)
+            .arg("-o")
+            .arg(&executable)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut command = Command::new(&executable);
+    command
+        .stdin(std::process::Stdio::piped())
+        .die_with_parent();
+    let mut child = SleepChild(command.spawn().unwrap());
+    let pin = PidPin::open(child.0.id()).unwrap();
+    assert!(!pin.main_thread_gone(), "its main thread waits to be told");
+
+    std::io::Write::write_all(child.0.stdin.as_mut().unwrap(), b"x").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !pin.main_thread_gone() {
+        assert!(Instant::now() < deadline, "its main thread did not finish");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let by_start = PidPin::test_pidfd_fallback(pin.pid(), pin.start_time());
+    for pin in [&pin, &by_start] {
+        assert_eq!(pin.life(), Life::Runs);
+        assert_eq!(pin.original_exited(), Ok(false));
+    }
     let another = PidPin::test_pidfd_fallback(pin.pid(), Some(u64::MAX));
-    child.0.kill().unwrap();
-    assert!(pin.wait_ready(Some(Duration::from_secs(10))).unwrap());
-    assert!(pin.main_thread_gone());
     assert!(
         !another.main_thread_gone(),
         "the main thread of another process"

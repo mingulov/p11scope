@@ -191,6 +191,17 @@ impl PidPin {
     /// kernel has not finished with them. Without `work` left nothing is proven,
     /// and without a pidfd only a free number is a proof.
     pub fn life_within(&self, work: &mut LeaderExitReadBudget) -> Life {
+        self.life_counting_threads(work, false)
+    }
+
+    /// [`Self::life_within`], but the pidfd is looked at before the budget can
+    /// refuse anything: a ready one is the answer however little time is left.
+    /// It costs no look more than that.
+    pub fn life_within_asking_first(&self, work: &mut LeaderExitReadBudget) -> Life {
+        self.life_counting_threads(work, true)
+    }
+
+    fn life_counting_threads(&self, work: &mut LeaderExitReadBudget, ask_first: bool) -> Life {
         let ended = || {
             Life::Ended(EndProof {
                 number: self.pid,
@@ -205,13 +216,17 @@ impl PidPin {
                 false => Life::Unknown(cannot_check(self.pid, "it is held without a pidfd")),
             };
         }
+        let first = ask_first.then(|| self.life());
+        if let Some(Life::Ended(proof)) = first {
+            return Life::Ended(proof);
+        }
         if !work.spend(1) {
             return Life::Unknown(cannot_check(
                 self.pid,
                 "no work was left to count its threads",
             ));
         }
-        match self.life() {
+        match first.unwrap_or_else(|| self.life()) {
             Life::Runs if self.every_thread_is_done(work) => ended(),
             // It can have ended while its threads were counted.
             Life::Runs => self.life(),
@@ -222,6 +237,16 @@ impl PidPin {
 
     fn no_start_time() -> Life {
         Life::Unknown("fallback process pin has no start time".into())
+    }
+
+    /// The end of the process, if its own pidfd proves it. Without a pidfd
+    /// nothing is read and nothing is proven.
+    pub fn ended_by_pidfd(&self) -> Option<EndProof> {
+        self.pidfd.as_ref()?;
+        match self.life() {
+            Life::Ended(proof) => Some(proof),
+            Life::Runs | Life::Unknown(_) => None,
+        }
     }
 
     /// Whether the pinned process is proven to run.

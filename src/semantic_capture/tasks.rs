@@ -172,9 +172,7 @@ impl TaskTable {
             .filter(|(cookie, _)| !self.ended_tasks.contains_key(cookie))
             .take(reads)
             .map(|(&cookie, binding)| {
-                let ended = binding.domain == domain
-                    && binding.pin.pidfd().is_ok()
-                    && matches!(binding.pin.wait_ready(Some(Duration::ZERO)), Ok(true));
+                let ended = binding.domain == domain && binding.pin.ended_by_pidfd().is_some();
                 (cookie, ended)
             })
             .collect();

@@ -157,8 +157,7 @@ impl SemanticCapture {
             || !binding.current
             || binding.image != image
             || binding.pin.pid() != pid
-            || !(self.skipped.ahead()
-                || matches!(binding.pin.life(), crate::process::Life::Ended(proof) if proof.by_pidfd()))
+            || !(self.skipped.ahead() || binding.pin.ended_by_pidfd().is_some())
         {
             return false;
         }

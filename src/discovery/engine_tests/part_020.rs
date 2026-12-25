@@ -414,7 +414,20 @@ fn stale_views_all_dead_fails_closed_on_any_live_or_unknown_view() {
         crate::process::look(zombie_pid).gone(),
         "the unwaited zombie reads dead, so only the pin verdict keeps it loud"
     );
-    let views = [live_view, dead_view, reused_view, zombie_view];
+    // A number that another finished process holds: nothing runs under it.
+    let mut later = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    wait_sleep_child_settled(later.pid());
+    let later_view =
+        crate::process::reused_process_view_for_test(ProcessViewId::for_test(25), later.pid())
+            .unwrap();
+    later.inner_mut().kill().unwrap();
+    for _ in 0..200 {
+        if crate::process::look(later.pid()).gone() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let views = [live_view, dead_view, reused_view, zombie_view, later_view];
     let extra: [&ProcessView; 0] = [];
     let set = |ids: &[ProcessViewId]| ids.iter().copied().collect::<BTreeSet<_>>();
     assert!(
@@ -434,6 +447,10 @@ fn stale_views_all_dead_fails_closed_on_any_live_or_unknown_view() {
         "an unanswerable pin on a dead pid reads unproven"
     );
     assert!(
+        stale_views_all_dead(&set(&[ProcessViewId::for_test(25)]), &views, &extra),
+        "a number held by a finished process is nobody's who runs"
+    );
+    assert!(
         !stale_views_all_dead(
             &set(&[ProcessViewId::for_test(20), ProcessViewId::for_test(21)]),
             &views,
@@ -448,6 +465,7 @@ fn stale_views_all_dead_fails_closed_on_any_live_or_unknown_view() {
     live.close();
 
     zombie.inner_mut().wait().unwrap();
+    later.inner_mut().wait().unwrap();
 }
 
 #[test]

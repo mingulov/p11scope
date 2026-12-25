@@ -35,7 +35,8 @@ use crate::discovery::scan::CaptureWorkBudget;
 use crate::discovery::sweep_attribution::SegmentPolicy;
 use crate::process::CustodyCharge;
 use crate::process::{
-    Look, PidPin, look, number_is_free, process_is_kthread, process_start_time, process_stat_pair,
+    Life, Look, PidPin, look, number_is_free, process_is_kthread, process_start_time,
+    process_stat_pair,
 };
 use scopekit_hostenv::lease::ReservationOwner;
 pub(crate) mod metadata;

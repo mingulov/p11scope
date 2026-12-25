@@ -356,8 +356,7 @@ impl SemanticCapture {
                         // No later scan can prove a load of a process that
                         // ended: its calls do not hold everyone else until
                         // the job's deadline.
-                        if matches!(job.pin.life(), crate::process::Life::Ended(proof) if proof.by_pidfd())
-                        {
+                        if job.pin.ended_by_pidfd().is_some() {
                             self.expire(job.image, &mut report);
                         }
                     }

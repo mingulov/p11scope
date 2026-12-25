@@ -426,7 +426,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
                 self.callers
                     .get(id)
                     .and_then(|tracked| tracked.pin.as_ref())
-                    .is_some_and(|pin| !self.source.still_the_same(pin))
+                    .is_some_and(|pin| self.source.runs(pin) == Some(false))
             })
             .map(|(pid, id)| (*pid, *id))
             .collect();
@@ -482,12 +482,20 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
             }
             return events;
         };
-        let same = self
+        let runs = match self
             .callers
             .get(&id)
             .and_then(|tracked| tracked.pin.as_ref())
-            .is_some_and(|pin| self.source.still_the_same(pin));
-        if same {
+        {
+            // Nothing is proven either way: the caller stays as it is and
+            // the next pass asks again.
+            Some(pin) => match self.source.runs(pin) {
+                Some(runs) => runs,
+                None => return events,
+            },
+            None => false,
+        };
+        if runs {
             let changed = self
                 .callers
                 .get(&id)

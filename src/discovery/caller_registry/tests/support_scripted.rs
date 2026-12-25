@@ -291,6 +291,19 @@ impl ProcessSource for ScriptedSource {
             .is_some_and(|process| process.alive && process.start_time == pin.1)
     }
 
+    fn runs(&self, pin: &Self::Pin) -> Option<bool> {
+        // As the real pin: without a pidfd an unreadable record proves
+        // nothing about a process that holds the number.
+        let unread = self.pin_is_weak(pin)
+            && self
+                .state
+                .borrow()
+                .processes
+                .get(&pin.0)
+                .is_some_and(|process| process.alive && !process.readable);
+        (!unread).then(|| self.still_the_same(pin))
+    }
+
     fn start_time(&self, pid: u32) -> Option<u64> {
         let mut state = self.state.borrow_mut();
         state.start_calls = state.start_calls.saturating_add(1);

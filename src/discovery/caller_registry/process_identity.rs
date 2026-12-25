@@ -59,6 +59,12 @@ pub(crate) trait ProcessSource {
     type Pin;
     fn open(&mut self, pid: u32) -> Result<Self::Pin, String>;
     fn still_the_same(&self, pin: &Self::Pin) -> bool;
+    /// Whether `pin`'s process runs; `None` when that cannot be told, which
+    /// is no reason to take a row away. A scripted source that always knows
+    /// keeps the default.
+    fn runs(&self, pin: &Self::Pin) -> Option<bool> {
+        Some(self.still_the_same(pin))
+    }
     fn start_time(&self, pid: u32) -> Option<u64>;
     fn exe_identity(&self, pid: u32) -> Option<ExeIdentity>;
     /// The maps-domain exe identity of `pid`, for joining EXEC
@@ -540,6 +546,14 @@ impl ProcessSource for OsProcessSource {
 
     fn still_the_same(&self, pin: &PidPin) -> bool {
         pin.still_the_same()
+    }
+
+    fn runs(&self, pin: &PidPin) -> Option<bool> {
+        match pin.life() {
+            Life::Runs => Some(true),
+            Life::Ended(_) => Some(false),
+            Life::Unknown(_) => None,
+        }
     }
 
     fn start_time(&self, pid: u32) -> Option<u64> {

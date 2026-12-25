@@ -2,10 +2,14 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Every state in which a process can be found, and what `life` says of it.
 
+use crate::generation_probe_test::work_of;
 use crate::life::*;
+use crate::pin::PidPin;
 use crate::task_stat::TaskStat;
+use crate::test_support::live_pin_and_child;
 use scopekit_procfs::stat::PF_EXITING;
 use std::io;
+use std::time::Duration;
 
 /// The start time the pin has kept.
 const START: u64 = 100;
@@ -176,4 +180,19 @@ fn a_refused_look_is_no_answer() {
         life_by_start_metered(std::process::id(), 1, &mut || false),
         None
     );
+}
+
+/// Only a pidfd is asked. Without one nothing is read, so that a caller can
+/// ask of every process it holds.
+#[test]
+fn an_end_by_pidfd_is_asked_of_the_pidfd_alone() {
+    let (pin, mut child) = live_pin_and_child();
+    let by_start = PidPin::test_pidfd_fallback(pin.pid(), pin.start_time());
+    assert_eq!(pin.ended_by_pidfd(), None);
+    child.0.kill().unwrap();
+    assert!(pin.wait_ready(Some(Duration::from_secs(10))).unwrap());
+    let (proofs, work) = work_of(|| (pin.ended_by_pidfd(), by_start.ended_by_pidfd()));
+    assert!(proofs.0.is_some_and(|proof| proof.by_pidfd()));
+    assert_eq!(proofs.1, None);
+    assert_eq!((work.stat_reads, work.polls), (0, 1));
 }

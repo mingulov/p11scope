@@ -317,6 +317,37 @@ pub(super) fn retire_ended_touches_only_ended_callers_and_admits_nothing() {
     assert_eq!(adapter.len(), 3);
 }
 
+/// A running program whose record cannot be read, held without a pidfd, is not
+/// known to have ended: its row stays and no number reuse is recorded.
+#[test]
+pub(super) fn a_caller_that_cannot_be_checked_keeps_its_row() {
+    let (source, mut adapter) = adapter();
+    source.spawn(7, 500);
+    source.refuse_pidfd(7);
+    let id = adapter.admit(7, AUTHORITY, 10).unwrap();
+    source.blind(7);
+
+    assert_eq!(adapter.retire_ended(100), Vec::new());
+    let observed = BTreeSet::from([7]);
+    let events = adapter.reconcile(&observed, &mut |_| AUTHORITY, 110);
+    assert_eq!(events, Vec::new());
+    assert_eq!(adapter.reconcile_scoped(120, &mut || true), Vec::new());
+
+    assert!(!adapter.record(id).unwrap().retired);
+    assert_eq!(adapter.live_id(7), Some(id));
+    assert_eq!(adapter.take_pid_reuses(), Vec::new());
+}
+
+/// The source in use says the same of a pin that proves nothing either way.
+#[test]
+pub(super) fn the_os_source_tells_nothing_of_a_pin_that_proves_nothing() {
+    let own = std::process::id();
+    let pin = crate::process::PidPin::test_pidfd_fallback(own, None);
+    assert_eq!(OsProcessSource.runs(&pin), None);
+    let pin = crate::process::PidPin::open(own).unwrap();
+    assert_eq!(OsProcessSource.runs(&pin), Some(true));
+}
+
 #[test]
 pub(super) fn exec_retires_the_old_image_and_admits_the_new() {
     let (source, mut adapter) = adapter();

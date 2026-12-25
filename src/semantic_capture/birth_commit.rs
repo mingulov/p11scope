@@ -717,8 +717,7 @@ impl SemanticCapture {
             // An ended process has no state to re-read, and nothing more
             // can happen to the load its scan proved: only what the rest of
             // this check covers can still take the proof away.
-            Err(Refusal::Custody) if matches!(receipt.pin.life(), crate::process::Life::Ended(proof) if proof.by_pidfd()) =>
-            {
+            Err(Refusal::Custody) if receipt.pin.ended_by_pidfd().is_some() => {
                 if io.endpoint(receipt.attachment_slot) != Some(receipt.endpoint) {
                     return Err(Refusal::Attachment);
                 }

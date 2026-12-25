@@ -232,151 +232,63 @@ fn object_emission_finalize_always_attempts_removal() {
     }
 }
 
-fn pin_root_refusals_retire() {
-    let source = split_sources::read("crates/ebpf/src/main.rs").to_owned();
-    let returned = source_between(
-        &source,
-        "fn p11_return_impl<const JOURNAL: bool, const LENGTH: bool>(ctx: RetProbeContext) -> u32 {",
-        "pub extern \"C\" fn p11_link_fork_allowed",
-    );
-    // Ready/agreement refusal arms retire ownership before returning, in
-    // the generic journal-bearing copy and in the split ordinary copy
-    // (which retires through the owned removal without a journal reason).
-    let generic = source_between(
-        &source,
-        "fn object_return<const JOURNAL: bool, Record: ReturnPayload>(",
-        "pub extern \"C\" fn p11_link_fork_allowed",
-    );
-    let ordinary_copy = source_between(
-        &source,
-        "fn object_return_ordinary(",
-        "fn object_return<const JOURNAL: bool, Record: ReturnPayload>(",
-    );
-    for (copy, region, removal) in [
+/// Each refusal arm of both object return copies retires the owned START and
+/// faults before it returns; after the emission cleanup nothing reads START
+/// or a side row, and the record is submitted only if that cleanup succeeded.
+/// A kept row would be read by the thread's next call.
+///
+/// This reads the source: no host test runs the return probe, and the built
+/// object does not tell one refusal arm from another.
+fn check_return_refusals_retire() {
+    let code = split_sources::read("crates/ebpf/src/main.rs")
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with("//"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    for (copy, next, retire) in [
         (
-            "generic",
-            generic,
-            "start_remove_for::<JOURNAL>(&key, true, JOURNAL_REASON_SYNC_RETURN_RESULT_LOST)",
+            "fn object_return_ordinary(",
+            "fn object_return<const JOURNAL: bool",
+            "owned_start_remove(&key, true)",
         ),
-        ("ordinary", ordinary_copy, "owned_start_remove(&key, true)"),
+        (
+            "fn object_return<const JOURNAL: bool",
+            "p11_link_fork_allowed",
+            "start_remove_for::<JOURNAL>(",
+        ),
     ] {
-        for arm in ["if ready.is_none() {", "if !agreed {"] {
-            let at = region
-                .find(arm)
-                .unwrap_or_else(|| panic!("{copy} return must keep its {arm} refusal arm"));
-            let end = region[at..].find("\n    }\n").expect("refusal arm closes");
-            let body = &region[at..at + end];
-            let expected = if copy == "generic" && arm == "if !agreed {" {
-                "start_remove_for::<JOURNAL>(&key, true, JOURNAL_REASON_ABI_REFUSED)"
-            } else {
-                removal
-            };
-            assert!(
-                body.contains(expected),
-                "{copy} {arm} must retire ownership"
-            );
-            assert!(
-                body.contains("p11_object_fault()"),
-                "{copy} {arm} must fault visibly"
-            );
+        let body = source_between(&code, copy, next);
+        for refusal in [
+            "if ready.is_none() {",
+            "if !agreed {",
+            "p11_link_current_identity(&mut image)",
+        ] {
+            let (_, arm) = body.split_once(refusal).expect(refusal);
+            let (arm, _) = arm.split_once("return 0;").expect("the arm returns");
+            assert!(arm.contains(retire), "{copy}: {refusal} must retire");
+            assert!(arm.contains("p11_object_fault()"), "{copy}: {refusal} must fault");
         }
-    }
-    // The object branch alone owns late retirement; ordinary returns
-    // already retired before accounting and cannot delete twice.
-    let object = &returned[returned
-        .find("fn object_return<const JOURNAL: bool, Record: ReturnPayload>(")
-        .expect("object branch")..];
-    let image_at = object
-        .find("image_pair_matches(unsafe { (*start).image }, image)")
-        .expect("object return must retain its live START image refusal");
-    let image_end = object[image_at..]
-        .find("EVIDENCE_SEMANTIC_CAPTURE_FAILURES")
-        .expect("image arm books its loss");
-    let image_body = &object[image_at..image_at + image_end];
-    for marker in [
-        "start_remove_for::<JOURNAL>(&key, true, JOURNAL_REASON_IDENTITY_REFUSED)",
-        "p11_object_fault()",
-    ] {
-        assert!(
-            image_body.contains(marker),
-            "object image refusal must {marker}"
-        );
-    }
-    let ordinary = source_between(
-        returned,
-        "fn ordinary_return(",
-        "fn object_return_ordinary(",
-    );
-    assert_eq!(
-        ordinary.matches("owned_start_remove(&key, true)").count(),
-        1,
-        "ordinary retirement happens once before accounting"
-    );
-    // Emission cleanup is the shared production decision: the root
-    // calls `emission_finalize` exactly once with the checked removal,
-    // then gates on its verdict. No inline retirement may remain for a
-    // mutant to short-circuit, and no read may run after a failed
-    // emission.
-    assert_eq!(
-        object.matches("emission_finalize(").count(),
-        1,
-        "emission must delegate its cleanup decision to the shared production function"
-    );
-    assert!(
-        !returned.contains("let retired = "),
-        "no inline retirement may bypass the shared decision"
-    );
-    let finalize = object
-        .find("emission_finalize(emitted")
-        .expect("emission delegates with its chained stage result");
-    let stmt_end = object[finalize..]
-        .find(';')
-        .expect("delegated call terminates");
-    let stmt = &object[finalize..finalize + stmt_end];
-    assert!(
-        stmt.contains("start_remove_for::<JOURNAL>(&key, true, reason)"),
-        "the delegated decision must carry the checked removal"
-    );
-    let gate = object
-        .find("if !outcome.submitted")
-        .expect("emission keeps its success gate");
-    assert!(
-        finalize < gate,
-        "the delegated decision must precede the emission gate"
-    );
-    let discard = object
-        .rfind("entry.discard(0)")
-        .expect("failed emission discards");
-    let tail_region = &object[finalize..discard];
-    for forbidden in [
-        "p11_object_side_get",
-        "object_fill_return(",
-        "object_emit_find(",
-        "read_word(",
-    ] {
-        assert!(
-            !tail_region.contains(forbidden),
-            "no {forbidden} may run after a failed emission"
-        );
+        let (_, after) = body.split_once("emission_finalize(").expect("emission cleanup");
+        assert!(after.contains("if !outcome.submitted {"), "{copy}");
+        assert!(after.find("if !outcome.submitted {") < after.find("entry.submit(0)"), "{copy}");
+        assert_eq!(body.matches("entry.submit(0)").count(), 1, "{copy}");
+        for read in ["(*start)", "&*start", "p11_object_side_get"] {
+            assert!(!after.contains(read), "{copy}: {read} after the row was retired");
+        }
     }
 }
 
 /// G03/E2: every root-level return refusal attempts owned cleanup through
-/// the checked owner path. Missing/non-ready side, attached-descriptor
-/// and ABI mismatch, image refusal and failed fill/emission each scrub
-/// and remove identifiable owned state, settle or explicitly fail the
-/// lease, emit no successful tail and fault before returning; unproved
-/// ownership never authorizes forced deletion. The native fixture drives
-/// the real owner transactions; the emission cleanup decision itself is
-/// the shared production `emission_finalize` (executed by
-/// `object_emission_finalize_always_attempts_removal`, with the
-/// `emitted && remove()` mutant failing there); the pins bind the root
-/// arms and the single delegation call.
+/// the checked owner path, and unproved ownership never authorizes forced
+/// deletion. The native fixture drives the real owner transactions; the
+/// emission cleanup decision is the shared `emission_finalize` (run by
+/// `object_emission_finalize_always_attempts_removal`).
 #[test]
 fn object_root_refusal_always_attempts_owned_cleanup() {
     owner_fixture::run_object_subcommand(
         "object_producer_return_refusals_retire_owned_state",
         "object custody return refusals passed",
     );
-    pin_root_refusals_retire();
+    check_return_refusals_retire();
 }

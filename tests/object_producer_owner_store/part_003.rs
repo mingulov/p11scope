@@ -422,7 +422,66 @@ def check_return_fault(data, report):
         report.append(f'branch {suffix}: {len(branch_calls)} reachable fault call site(s)')
 
 
-def check_exec_exit_fault(data, report):
+def follow_cleanup_result(data, root_name, result):
+    """Follow the root from its owner cleanup call with that call returning
+    `result`: the fault and gap calls made, and the call reached after them."""
+    elf, raws, offsets, bodies, relocations = bodies_and_relocations(data)
+    root = only(bodies, root_name)
+    body = body_of(raws, bodies, root)
+    insns = [struct.unpack_from('<BBhi', body, at) for at in range(0, len(body), 8)]
+    called = {index: bodies[target][0]
+              for index, target, _ in pseudo_calls(raws, offsets, bodies, relocations, root)}
+    starts = [index for index, name in called.items() if name == 'p11_owner_cleanup']
+    assert len(starts) == 1, f'{root_name} must settle owner custody once: {starts}'
+    known = {0: result}
+    reached = []
+    taken = {0x15: lambda a, b: a == b, 0x55: lambda a, b: a != b, 0x25: lambda a, b: a > b,
+             0x35: lambda a, b: a >= b, 0xa5: lambda a, b: a < b, 0xb5: lambda a, b: a <= b}
+    pc = starts[0] + 1
+    for _ in range(64):
+        op, reg, offset, immediate = insns[pc]
+        dst, src = reg & 15, reg >> 4
+        if op == 0x85:
+            name = called.get(pc, f'helper {immediate}')
+            if name not in ('p11_object_fault', 'p11_instance_scope_gap'):
+                return reached, pc
+            reached.append(name)
+            known = {r: v for r, v in known.items() if r > 5}
+        elif op == 0x95:
+            raise AssertionError(f'{root_name} returns early after cleanup result {result}')
+        elif op == 0x05:
+            pc += offset
+        elif op & 7 in (5, 6):
+            jump = taken.get(op if op & 7 == 5 else op - 1)
+            assert jump and dst in known, f'unreadable branch after cleanup at {pc}'
+            if jump(known[dst], immediate):
+                pc += offset
+        elif op == 0xb7:
+            known[dst] = immediate
+        elif op in (0xbf, 0xbc) and src in known:
+            known[dst] = known[src]
+        elif not (op in (0x67, 0x77) and immediate == 32):
+            known.pop(dst, None)
+        pc += 1
+    raise AssertionError(f'{root_name}: no call reached after cleanup')
+
+
+def check_cleanup_results(data, report, marker):
+    # Cleanup returns 1 on failure, 2 when it abandoned a live call. Only 1
+    # faults; a thread that exits with an abandoned call lost it, so its
+    # process is marked (the new image of an exec starts fresh). Every
+    # result then goes on with the same lifecycle work.
+    gap = ['p11_instance_scope_gap'] if marker else []
+    for root, abandoned in (('sched_process_exec', []), ('sched_process_exit', gap)):
+        paths = [follow_cleanup_result(data, root, result) for result in (0, 1, 2)]
+        calls = [reached for reached, _ in paths]
+        assert calls == [[], ['p11_object_fault'], abandoned], f'{root}: {calls}'
+        assert len({after for _, after in paths}) == 1, f'{root}: results diverge: {paths}'
+        report.append(f'root {root}: cleanup results 0/1/2 make {calls}')
+
+
+def check_exec_exit_fault(data, report, marker):
+    check_cleanup_results(data, report, marker)
     for root in ('sched_process_exec', 'sched_process_exit'):
         calls = fault_calls_to(data, root)
         assert len(calls) == 1, f'{root} must make one sequential fault call, saw {len(calls)}'
@@ -682,8 +741,8 @@ def main():
         report.append('scalar capture globals: exact u64 ABI, private reads and root reachability checked')
     elif mode == 'return-fault':
         check_return_fault(data, report)
-    elif mode == 'exec-exit-fault':
-        check_exec_exit_fault(data, report)
+    elif mode in ('exec-exit-fault', 'exec-exit-fault-marker'):
+        check_exec_exit_fault(data, report, marker=mode.endswith('marker'))
     elif mode in ('scrubs', 'scrubs-wide'):
         check_scrubs(data, report, wide=mode == 'scrubs-wide')
     elif mode in ('journal-frames', 'journal-frames-p0'):

@@ -57,7 +57,7 @@ pub(super) fn take_saved_cursor<'maps>(
                 if view_exec.is_none() {
                     *view_exec = resume_view_exec(
                         budget,
-                        |admit| view.metered_generation(admit),
+                        |admit| view.life_metered(admit),
                         |admit| io.exe_link(view, admit),
                     );
                 }

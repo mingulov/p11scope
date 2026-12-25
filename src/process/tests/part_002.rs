@@ -6,29 +6,29 @@
         use crate::process::cold_view_tests::ColdLeaderSubject;
         let live = std::process::id();
         let pidfd_live = ProcessView::open(ProcessViewId::for_test(90), live).unwrap();
-        assert!(!whole_group_proven_exited(&pidfd_live, None));
+        assert!(!matches!(pidfd_live.life_within(None), crate::process::Life::Ended(_)));
         let fallback_live =
             start_time_pinned_process_view_for_test(ProcessViewId::for_test(91), live).unwrap();
-        assert!(!whole_group_proven_exited(&fallback_live, None));
+        assert!(!matches!(fallback_live.life_within(None), crate::process::Life::Ended(_)));
         let reused = reused_process_view_for_test(ProcessViewId::for_test(92), live).unwrap();
         assert!(
-            !whole_group_proven_exited(&reused, None),
+            !matches!(reused.life_within(None), crate::process::Life::Ended(_)),
             "pid reuse is not an exit"
         );
 
         let mut group = ColdLeaderSubject::spawn(1);
         group.leave_leader();
         let zombie = group.pid();
-        assert!(process_is_zombie(zombie));
+        assert!(main_thread_finished(zombie));
         let pidfd_zombie = ProcessView::open(ProcessViewId::for_test(93), zombie).unwrap();
         assert!(
-            !whole_group_proven_exited(&pidfd_zombie, None),
+            !matches!(pidfd_zombie.life_within(None), crate::process::Life::Ended(_)),
             "a live member keeps the group unproven"
         );
         let fallback_zombie =
             start_time_pinned_process_view_for_test(ProcessViewId::for_test(94), zombie).unwrap();
         assert!(
-            !whole_group_proven_exited(&fallback_zombie, None),
+            !matches!(fallback_zombie.life_within(None), crate::process::Life::Ended(_)),
             "a fallback pin cannot prove past a zombie leader"
         );
         group.call_three();
@@ -47,9 +47,9 @@
             };
             child.kill().unwrap();
             child.wait().unwrap();
-            assert!(process_proven_exited(pid), "the pid names no process");
+            assert!(number_is_free(pid), "the pid names no process");
             assert!(
-                whole_group_proven_exited(&view, None),
+                matches!(view.life_within(None), crate::process::Life::Ended(_)),
                 "a reaped pid proves the end (fallback: {weak})"
             );
         }

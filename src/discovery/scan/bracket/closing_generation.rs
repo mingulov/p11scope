@@ -17,11 +17,11 @@ pub(in crate::discovery::scan) const CLOSING_GENERATION_UNITS: u64 = 5;
 /// the keep, staging and retirement decisions of a failed bracket share
 /// (a stopped pass admits nothing new, yet staging a starved bracket
 /// needs the live pin). A probe that runs out of reserved units, fails
-/// or proves nothing is [`GenerationProof::Unknown`]: it neither keeps,
+/// or proves nothing is [`Life::Unknown`]: it neither keeps,
 /// stages nor retires, so the carried cursor stays as it was.
 pub(in crate::discovery::scan) struct ClosingGeneration {
     pub(in crate::discovery::scan) units: u64,
-    pub(in crate::discovery::scan) verdict: Option<GenerationProof>,
+    pub(in crate::discovery::scan) verdict: Option<Life>,
 }
 
 impl ClosingGeneration {
@@ -41,10 +41,10 @@ impl ClosingGeneration {
 
     pub(in crate::discovery::scan) fn verdict(
         &mut self,
-        probe: impl FnOnce(&mut dyn FnMut() -> bool) -> Option<GenerationProof>,
-    ) -> GenerationProof {
-        if let Some(verdict) = self.verdict {
-            return verdict;
+        probe: impl FnOnce(&mut dyn FnMut() -> bool) -> Option<Life>,
+    ) -> Life {
+        if let Some(verdict) = &self.verdict {
+            return verdict.clone();
         }
         let units = &mut self.units;
         let verdict = probe(&mut || {
@@ -54,8 +54,8 @@ impl ClosingGeneration {
             *units -= 1;
             true
         })
-        .unwrap_or(GenerationProof::Unknown);
-        self.verdict = Some(verdict);
+        .unwrap_or_else(|| Life::Unknown("the check ran out of its reserved units".into()));
+        self.verdict = Some(verdict.clone());
         verdict
     }
 }
@@ -71,18 +71,18 @@ impl ClosingGeneration {
 /// failed (`ENOENT` included) or possibly truncated link.
 pub(in crate::discovery::scan) fn resume_view_exec(
     budget: &mut CaptureWorkBudget,
-    mut generation: impl FnMut(&mut dyn FnMut() -> bool) -> Option<GenerationProof>,
+    mut generation: impl FnMut(&mut dyn FnMut() -> bool) -> Option<Life>,
     read: impl FnOnce(&mut dyn FnMut() -> bool) -> Option<LinkRead>,
 ) -> Option<Option<Vec<u8>>> {
     let mut admit = || budget.admit_resume_syscall();
-    if generation(&mut admit)? != GenerationProof::Current {
+    if generation(&mut admit)? != Life::Runs {
         return None;
     }
     let image = match read(&mut admit)? {
         LinkRead::Target(image) => Some(image),
         LinkRead::Unknown => return None,
     };
-    if generation(&mut admit)? != GenerationProof::Current {
+    if generation(&mut admit)? != Life::Runs {
         return None;
     }
     Some(image)

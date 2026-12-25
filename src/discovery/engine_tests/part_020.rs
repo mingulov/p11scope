@@ -405,13 +405,13 @@ fn stale_views_all_dead_fails_closed_on_any_live_or_unknown_view() {
         crate::process::unprovable_process_view_for_test(ProcessViewId::for_test(24), zombie_pid).unwrap();
     zombie.inner_mut().kill().unwrap();
     for _ in 0..200 {
-        if crate::process::generation_dead(zombie_pid) {
+        if crate::process::look(zombie_pid).gone() {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert!(
-        crate::process::generation_dead(zombie_pid),
+        crate::process::look(zombie_pid).gone(),
         "the unwaited zombie reads dead, so only the pin verdict keeps it loud"
     );
     let views = [live_view, dead_view, reused_view, zombie_view];

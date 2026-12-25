@@ -389,7 +389,7 @@ fn poll_zombie(pid: u32, tid: Option<u32>) {
 }
 
 /// `poll_zombie` observes a real unreaped child: the state is the first
-/// field after `comm` (`process_is_zombie` precedent). Regression test:
+/// field after `comm` (`main_thread_finished` precedent). Regression test:
 /// reading the second field (ppid) instead can never match `Z`, so every
 /// zombie cell times out.
 #[test]

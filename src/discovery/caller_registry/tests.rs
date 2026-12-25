@@ -72,6 +72,7 @@ pub(crate) use self::support_scripted::*;
 use self::support_unbound::*;
 pub(crate) use self::tests_exe_identity::deliver_pending_decisions;
 use super::{CallerRegistry, NoteKind, RegistryLimits, SettlementLatencyHist};
+use crate::process::main_thread_finished;
 
 mod support_helpers;
 mod support_scripted;

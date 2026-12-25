@@ -2,42 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 
 use super::*;
-use scopekit_procfs::metered;
 use scopekit_procfs::stat::{read_stat_bytes, start_time_from_stat};
-
-/// A generation probe's verdict, metered or direct: the original
-/// process is still the same, it provably exited or its pid was reused,
-/// or the probe proved nothing (an error, an interrupted call, an
-/// unpinned start time). Unknown never creates resume state and never
-/// retires it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GenerationProof {
-    Current,
-    Changed,
-    Unknown,
-}
-
-/// One metered generation verdict for `pid` against its retained start
-/// time: the whole `/proc/<pid>/stat` record (open with its close, reads
-/// to end of file: four units), then only on a failed read one pid probe
-/// (one unit). A start time that reads equal is current and a different
-/// one is a reuse; a failed read proves nothing unless the pid probe
-/// proves no process holds the pid (hidepid or a namespace boundary can
-/// hide a live process's stat). `None` is a refused admission.
-pub fn metered_pid_generation(
-    pid: u32,
-    retained: u64,
-    admit: &mut dyn FnMut() -> bool,
-) -> Option<GenerationProof> {
-    Some(match metered::metered_start_time(pid, admit)? {
-        Ok(current) if current == retained => GenerationProof::Current,
-        Ok(_) => GenerationProof::Changed,
-        Err(_) => match metered::pid_absent(pid, admit)? {
-            Ok(true) => GenerationProof::Changed,
-            Ok(false) | Err(_) => GenerationProof::Unknown,
-        },
-    })
-}
 
 /// The closing generation proof of a warm view.
 #[derive(Debug)]
@@ -49,13 +14,6 @@ pub enum ClosingProof {
     ColdTransition,
     /// The proof failed or proved nothing, with its reason.
     Failed(String),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OriginalGenerationState {
-    Current,
-    Exited,
-    Reused,
 }
 
 /// A process identity that survives PID reuse. `pidfd_open` is exact; the
@@ -548,93 +506,6 @@ impl PidPin {
         self.start_time
     }
 
-    /// False when the process exited, the pid was reused, or the
-    /// generation could not be proven since `open`.
-    pub fn still_the_same(&self) -> bool {
-        matches!(self.generation_sameness(), GenerationProof::Current)
-    }
-
-    /// Whether the held pidfd proves that the pinned process itself ended.
-    /// What was proven about it while it lived then stands for good: no
-    /// other process can be behind this pin.
-    pub fn original_ended(&self) -> bool {
-        self.pidfd.is_some() && self.original_exited() == Ok(true)
-    }
-
-    /// Tri-state generation sameness without a metered admission: one
-    /// pidfd poll, or one `/proc/<pid>/stat` start-time comparison on the
-    /// fallback pin. A failed read is [`GenerationProof::Unknown`], never
-    /// a change; [`still_the_same`](Self::still_the_same) is the bool
-    /// projection (`Current` only). Authority re-proof uses this so an
-    /// unproven generation fails per-process instead of mismatching the
-    /// loader pin. (The old bool compared `None == None` for a fallback
-    /// pin with no retained start time over a dead pid and answered
-    /// "same"; the tri-state answers `Unknown` there.)
-    pub fn generation_sameness(&self) -> GenerationProof {
-        #[cfg(any(test, feature = "test-hook"))]
-        generation_probe_test::probe();
-        match &self.pidfd {
-            Some(fd) => pidfd_generation_with(|| pidfd_ready(fd)),
-            None => proc_generation_with(self.start_time, process_start_time(self.pid)),
-        }
-    }
-
-    /// One metered generation probe through the metered primitives:
-    /// a single pidfd poll (one unit; a readable pidfd proves the exit),
-    /// or on the fallback pin [`metered_pid_generation`] (at most five
-    /// units). `None` is a refused admission. A failed or interrupted
-    /// call, or a fallback pin with no retained start time, is
-    /// [`GenerationProof::Unknown`], never a change.
-    pub fn metered_generation(&self, admit: &mut dyn FnMut() -> bool) -> Option<GenerationProof> {
-        #[cfg(any(test, feature = "test-hook"))]
-        generation_probe_test::probe();
-        match &self.pidfd {
-            Some(fd) => Some(
-                match metered::poll_ready_once(std::os::fd::AsFd::as_fd(fd), admit)? {
-                    Ok(false) => GenerationProof::Current,
-                    Ok(true) => GenerationProof::Changed,
-                    Err(_) => GenerationProof::Unknown,
-                },
-            ),
-            None => {
-                let Some(retained) = self.start_time else {
-                    return Some(GenerationProof::Unknown);
-                };
-                metered_pid_generation(self.pid, retained, admit)
-            }
-        }
-    }
-
-    pub fn original_exited(&self) -> Result<bool, String> {
-        let exited = match &self.pidfd {
-            Some(fd) => pidfd_exited_with(|| pidfd_ready(fd)),
-            None => proc_generation_exited(
-                self.start_time
-                    .ok_or_else(|| "fallback process pin has no start time".to_string())?,
-                process_start_time(self.pid),
-            ),
-        };
-        exited.map_err(|error| {
-            format!(
-                "cannot check whether original pid {} exited: {error}",
-                self.pid
-            )
-        })
-    }
-
-    pub fn original_generation_state(&self) -> Result<OriginalGenerationState, String> {
-        let pidfd_ready = self.pidfd.as_ref().map(pidfd_ready);
-        original_generation_state_with(pidfd_ready, self.start_time, || {
-            process_start_time(self.pid)
-        })
-        .map_err(|error| {
-            format!(
-                "cannot classify the original generation of pid {}: {error}",
-                self.pid
-            )
-        })
-    }
-
     /// Proves that this pin retained the original pidfd and that the kernel
     /// still grants signal authority for that exact process generation.
     pub fn probe_signal_authority(&self) -> Result<(), String> {
@@ -694,77 +565,4 @@ pub(crate) fn open_readings<F>(
 /// and nobody has collected it yet.
 fn still_numbered(pidfd: &OwnedFd, pid: u32) -> bool {
     matches!(pidfd_ready(pidfd), Ok(false)) || pid_of_pidfd(pidfd.as_fd()) == Some(pid)
-}
-
-/// The pidfd arm of [`PidPin::generation_sameness`]: a readable pidfd
-/// proves the exit, an unreadable one proves nothing.
-pub(crate) fn pidfd_generation_with(ready: impl FnOnce() -> io::Result<bool>) -> GenerationProof {
-    match ready() {
-        Ok(false) => GenerationProof::Current,
-        Ok(true) => GenerationProof::Changed,
-        Err(_) => GenerationProof::Unknown,
-    }
-}
-
-/// The `/proc` fallback arm of [`PidPin::generation_sameness`]: the
-/// current start time compared with the retained one. An unreadable
-/// `/proc` entry is [`GenerationProof::Unknown`] even with no retained
-/// start time (never the old `None == None` "same").
-pub(crate) fn proc_generation_with(
-    retained: Option<u64>,
-    current: io::Result<u64>,
-) -> GenerationProof {
-    match (retained, current) {
-        (Some(kept), Ok(now)) if now == kept => GenerationProof::Current,
-        (Some(_), Ok(_)) => GenerationProof::Changed,
-        // No retained baseline (or an unreadable current value) proves
-        // nothing: a readable start time alone cannot prove reuse.
-        _ => GenerationProof::Unknown,
-    }
-}
-
-pub(crate) fn pidfd_exited_with(ready: impl FnOnce() -> io::Result<bool>) -> io::Result<bool> {
-    ready()
-}
-
-pub(crate) fn proc_generation_exited(retained: u64, current: io::Result<u64>) -> io::Result<bool> {
-    match current {
-        Ok(current) => Ok(current != retained),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
-        Err(error) => Err(error),
-    }
-}
-
-pub(crate) fn original_generation_state_with(
-    pidfd_ready: Option<io::Result<bool>>,
-    retained_start: Option<u64>,
-    current_start: impl FnOnce() -> io::Result<u64>,
-) -> io::Result<OriginalGenerationState> {
-    let pidfd_exited = match pidfd_ready {
-        Some(Ok(false)) => return Ok(OriginalGenerationState::Current),
-        Some(Ok(true)) => true,
-        Some(Err(error)) => return Err(error),
-        None => false,
-    };
-
-    match current_start() {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            Ok(OriginalGenerationState::Exited)
-        }
-        Err(error) => Err(error),
-        Ok(current) => {
-            let retained = retained_start.ok_or_else(|| {
-                io::Error::other(
-                    "cannot distinguish original exit from PID reuse without a start time",
-                )
-            })?;
-            if current != retained {
-                Ok(OriginalGenerationState::Reused)
-            } else if pidfd_exited {
-                Ok(OriginalGenerationState::Exited)
-            } else {
-                Ok(OriginalGenerationState::Current)
-            }
-        }
-    }
 }

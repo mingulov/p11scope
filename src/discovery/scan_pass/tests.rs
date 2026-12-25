@@ -7,11 +7,13 @@
 /// unknown verdict sorts live.
 #[test]
 fn generation_liveness_reclaims_only_on_proof() {
-    use crate::process::GenerationProof;
-    assert!(super::generation_live_from(GenerationProof::Current));
-    assert!(!super::generation_live_from(GenerationProof::Changed));
+    use crate::process::{EndProof, Life};
+    assert!(super::generation_live_from(&Life::Runs));
+    assert!(!super::generation_live_from(&Life::Ended(
+        EndProof::for_test(1, false)
+    )));
     assert!(
-        super::generation_live_from(GenerationProof::Unknown),
+        super::generation_live_from(&Life::Unknown("refused".into())),
         "an unknown verdict proves nothing"
     );
 }

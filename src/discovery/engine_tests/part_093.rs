@@ -725,8 +725,8 @@ fn lift_dispatch_outcome_preserves_typed_fatal_as_outer() {
 }
 
 /// Authority generation through production pins (fix6, hg #4): a
-/// reaped pidfd-pinned target reads `Changed` through the REAL
-/// `generation_sameness` call — the named mismatch, never a failure.
+/// reaped pidfd-pinned target reads `Ended` through the REAL
+/// `life` call — the named mismatch, never a failure.
 /// Removing the production call (or defaulting it) fails here.
 #[test]
 fn loader_authority_changed_generation_mismatches_via_production_pin() {
@@ -745,9 +745,10 @@ fn loader_authority_changed_generation_mismatches_via_production_pin() {
 }
 
 /// Authority unproven generation (fix5, hg #1; fix6 production seam): a
-/// /proc-fallback-pinned target reaped before the proof reads `Unknown`
-/// through the REAL `generation_sameness` call (the start-time read
-/// fails) — per-process failure, never a `GenerationChanged` mismatch.
+/// target that no pin can vouch for reads `Unknown` through the REAL `life`
+/// call — per-process failure, never a `GenerationChanged` mismatch. A
+/// target pinned by its start time that is collected before the proof has
+/// ended, and mismatches like one under a pidfd.
 #[test]
 fn loader_authority_unproven_generation_fails_per_process() {
     let (mut fixture, mut engine, _session, key) = loader_arm_catchup_route();
@@ -761,6 +762,12 @@ fn loader_authority_unproven_generation_fails_per_process() {
         .expect("fallback view over the live child");
     fixture.child.kill().unwrap();
     let _ = fixture.child.wait();
+    assert!(matches!(
+        engine.loader_arm_scan_authority(position, key),
+        AuthorityOutcome::Mismatch(AuthorityMismatch::GenerationChanged)
+    ));
+    engine.view_table.views[position] =
+        crate::process::unprovable_process_view_for_test(key.view, std::process::id()).unwrap();
     match engine.loader_arm_scan_authority(position, key) {
         AuthorityOutcome::Failed(LoaderStepError::PerProcess(gap)) => {
             assert_eq!(gap.step(), LoaderStep::Pin);

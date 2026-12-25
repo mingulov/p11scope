@@ -479,11 +479,11 @@ fn cold_admission_refuses_direct_proc_tid_lookup() {
 #[test]
 fn cold_admission_task_enumeration_capability() {
     use crate::discovery::caller_registry::ImageAuthority;
-    use crate::process::{PidPin, process_is_zombie, process_start_time};
+    use crate::process::{PidPin, main_thread_finished, process_start_time};
     let group = ZombieLeaderGroup::spawn();
     wait_leader_zombie(group.tgid);
     assert!(
-        process_is_zombie(group.tgid),
+        main_thread_finished(group.tgid),
         "the leader reads Z while the survivor lives"
     );
     assert_lone_survivor(&group);
@@ -796,7 +796,7 @@ fn cold_admission_two_survivors_refuses_ambiguity() {
         .expect("true spawns");
     let dead_pid = dead.id();
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !crate::process::process_is_zombie(dead_pid) {
+    while !crate::process::main_thread_finished(dead_pid) {
         assert!(
             Instant::now() < deadline,
             "spawned `true` never showed zombie"

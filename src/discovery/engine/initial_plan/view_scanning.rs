@@ -111,7 +111,10 @@ pub(in crate::discovery::engine) fn scan_and_pin_with_proof(
     // code during or after the scan, so a refusal or pin skip on it is the
     // process ending, not a provider gone unobserved. A group that was
     // live at scan start keeps every refusal, even if it exits mid-scan.
-    let ending_at_start = view.final_exit_in_progress(budget.effective_deadline_ns());
+    let ending_at_start = matches!(
+        view.life_within(budget.effective_deadline_ns()),
+        Life::Ended(_)
+    );
     #[cfg(test)]
     let ending_at_start = ending_at_start || FORCE_ENDING_AT_SCAN_START.with(std::cell::Cell::get);
     // The executable a later exit-rescan record names is sampled here,
@@ -181,7 +184,7 @@ pub(in crate::discovery::engine) fn scan_and_pin_with_proof(
             .skipped()
             .iter()
             .any(|skip| skip_is_ending_refusal(skip) || skip_is_mid_scan_exit_refusal(skip));
-        if (has_gone || has_deferrable_skip) && process::leader_exiting_not_zombie(view) {
+        if (has_gone || has_deferrable_skip) && view.main_thread_is_leaving() {
             deferral_ran = true;
             let wait_start = crate::attach::monotonic_ns();
             deferred_proven = teardown_wait_and_reprove(view, teardown, budget, cancel);
@@ -215,7 +218,10 @@ pub(in crate::discovery::engine) fn scan_and_pin_with_proof(
         && if deferral_ran {
             deferred_proven
         } else {
-            process::whole_group_proven_exited(view, budget.effective_deadline_ns())
+            matches!(
+                view.life_within(budget.effective_deadline_ns()),
+                Life::Ended(_)
+            )
         };
     // Metrics (no exit taps, no call tally): the v0.7.2 rule exactly, a
     // proven `gone` is silent and an unproven one latches; no record.

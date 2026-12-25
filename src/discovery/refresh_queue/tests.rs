@@ -18,14 +18,11 @@ use super::*;
 #[test]
 fn admission_owner3b_retirement_proofs() {
     use super::{RetirementProof, classify_retirement};
-    use crate::process::OriginalGenerationState::{Current, Exited, Reused};
+    use crate::process::{EndProof, Life};
+    let ended = |taken| Life::Ended(EndProof::for_test(1, taken));
+    let unreadable = || Life::Unknown("unreadable".to_string());
     // Untracked views follow their views out whatever the pins say.
-    for state in [
-        Ok(Current),
-        Ok(Exited),
-        Ok(Reused),
-        Err("unreadable".to_string()),
-    ] {
+    for state in [Life::Runs, ended(false), ended(true), unreadable()] {
         assert_eq!(
             classify_retirement(false, state.clone()),
             Some(RetirementProof::OperatorRemoval),
@@ -34,7 +31,7 @@ fn admission_owner3b_retirement_proofs() {
     }
     // A provably exited original carries Exited; reuse proves
     // the original is gone, so it carries Exited too.
-    for state in [Ok(Exited), Ok(Reused)] {
+    for state in [ended(false), ended(true)] {
         assert_eq!(
             classify_retirement(true, state.clone()),
             Some(RetirementProof::Exited),
@@ -44,14 +41,11 @@ fn admission_owner3b_retirement_proofs() {
     // A live-same generation retires only by management decision
     // (capacity eviction); re-admit re-proves.
     assert_eq!(
-        classify_retirement(true, Ok(Current)),
+        classify_retirement(true, Life::Runs),
         Some(RetirementProof::OperatorRemoval)
     );
     // An unreadable generation keeps its pins (fail closed).
-    assert_eq!(
-        classify_retirement(true, Err("unreadable".to_string())),
-        None
-    );
+    assert_eq!(classify_retirement(true, unreadable()), None);
 }
 
 /// Move pin (3a1): intake/complete/snapshot/clear round-trip

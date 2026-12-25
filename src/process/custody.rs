@@ -51,65 +51,39 @@ pub(crate) fn weak_custody_for_test(pin: &Arc<PidPin>) -> WeakProcessCustody {
     WeakProcessCustody::over(pin, charge)
 }
 
-/// Whether the view's whole original thread group provably exited:
-/// the proof behind the zero-byte exit wording and the errno'd
-/// mem-open silent path. It holds when the retained pidfd reports the
-/// group gone, when the leader and every member are past user mode
-/// ([`PidPin::final_exit_in_progress`]: held member task directories
-/// with birth and `Tgid` re-validation, failing closed on a
-/// listed-but-gone member, closed by a thread census — a zombie leader
-/// whose unreleased thread count is exactly accounted for by proven
-/// members, so a non-leader `exec` that hands the leader's pid and start
-/// time to a live thread cannot pass), or when `kill` answers `ESRCH`
-/// ([`process_proven_exited`], hidepid-proof). Pidfd authority only for
-/// the pin arm: a start-time fallback pin's mismatch means the pid was
-/// reused by a live process, which is NOT an exit. A fallback pin with
-/// an unreadable task set, an exhausted proof budget, or a zombie
-/// leader with live members is unproven, never exited.
-///
-/// Requires a TGID view: [`PidPin::open`] refuses non-leader TIDs, so
-/// the kill arm never proves a thread gone while its group lives.
-///
-/// Two documented exceptions keep their own proof: the cold-churn
-/// mem arm (a zombie-aware leader read, not a whole-group proof) and
-/// the engine's `generation_dead` silence for unreadable members
-/// (owned by MT-EXIT-SCAN; this helper governs the mid-scan exit
-/// decision, that path owns its per-class accounting). Silent paths
-/// must use this proof or a documented exception, never an empty maps
-/// re-read alone: a zombie-leader group shows empty TGID maps while
-/// alive, and a leader running `exit_mm` empties its TGID maps while
-/// members keep the mm — either would drop gaps for a live group.
-pub(crate) fn whole_group_proven_exited(view: &ProcessView, until_ns: Option<u64>) -> bool {
-    // Pidfd authority only: without it a mismatch is pid reuse.
-    if view.retained_pin().pidfd().is_ok() && view.original_exited() == Ok(true) {
-        return true;
+impl ProcessView {
+    /// [`PidPin::life_within`] with a budget of its own: whether the program
+    /// has ended or can never run its own code again. Two answers rest on it:
+    /// that a read failed because the program ended, and that a refusal
+    /// during a scan needs no row.
+    ///
+    /// Such a silence needs this proof or a documented exception, never an
+    /// empty maps listing alone: a group whose main thread has finished shows
+    /// empty maps while others run, and so does a main thread that is leaving
+    /// (`exit_mm`) while others keep the memory. A start time that differs is
+    /// no proof here either: the program that has the number now runs, and the
+    /// refusal can be about it.
+    ///
+    /// Two exceptions keep their own proof: the memory of a program whose main
+    /// thread has finished (`mem_open_exited`), and the silence of the engine
+    /// for a process it could not read ([`runs_no_more`]).
+    pub(crate) fn life_within(&self, until_ns: Option<u64>) -> Life {
+        self.life_within_budget(
+            &mut leader_exit::LeaderExitReadBudget::for_final_exit_proof(until_ns),
+        )
     }
-    // Leader and every member past user mode. Pidfd only inside: a
-    // fallback pin never qualifies, and an exhausted budget is false.
-    if view.final_exit_in_progress(until_ns) {
-        return true;
-    }
-    process_proven_exited(view.pid())
-}
 
-/// Whether the view's leader is inside its own teardown: the same
-/// generation (birth match), not yet a zombie or dead, but already in
-/// `do_exit` (`PF_EXITING`). Such a group proves nothing yet — the census
-/// needs the zombie — but it is not live either: it will prove within its
-/// page-teardown window (~160 ms at 1 GiB), so the engine holds its
-/// refusals and re-proves once after a bounded wait instead of filing
-/// loud gaps. A live leader (no `PF_EXITING`), a zombie or dead leader, a
-/// reused pid, an unreadable stat and a fallback pin without a retained
-/// birth all read false and stay on the immediate loud path.
-pub(crate) fn leader_exiting_not_zombie(view: &ProcessView) -> bool {
-    let Some(retained) = view.start_time() else {
-        return false;
-    };
-    let Ok(stat) = read_proc_stat(view.pid()) else {
-        return false;
-    };
-    let Ok(stat) = TaskStat::parse(stat.as_bytes()) else {
-        return false;
-    };
-    stat.start_time() == retained && !stat.dead() && stat.exiting()
+    /// Whether the main thread is on its way out and has not finished: such a
+    /// program proves nothing yet, but will within the time that freeing its
+    /// memory takes (about 160 ms for 1 GiB). So its refusals are held and it
+    /// is asked once more after a short wait. A pin without a start time, an
+    /// unreadable record and another program read false.
+    pub(crate) fn main_thread_is_leaving(&self) -> bool {
+        matches!(
+            look(self.pid()),
+            Look::Held(stat) if self.start_time() == Some(stat.start_time())
+                && !stat.dead()
+                && stat.exiting()
+        )
+    }
 }

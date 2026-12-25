@@ -42,7 +42,7 @@ impl Engine {
         &mut self,
         owner: &ProcessView,
     ) {
-        let proven = process::whole_group_proven_exited(owner, self.frame.deadline());
+        let proven = matches!(owner.life_within(self.frame.deadline()), Life::Ended(_));
         self.budget.exit_rescans_mut().settle_retired(
             owner.id(),
             owner.pid(),
@@ -71,10 +71,13 @@ impl Engine {
                 Some(view) => series.prove(|left| {
                     let until_ns = crate::attach::monotonic_ns()
                         .map(|now| now.saturating_add(left.as_nanos() as u64));
-                    process::whole_group_proven_exited(view, until_ns)
+                    matches!(view.life_within(until_ns), Life::Ended(_))
                 }),
                 None => record.start_time.is_some_and(|start_time| {
-                    process::pid_generation_ended(record.pid, start_time)
+                    matches!(
+                        process::life_by_start(record.pid, start_time),
+                        Life::Ended(_)
+                    )
                 }),
             }
         });

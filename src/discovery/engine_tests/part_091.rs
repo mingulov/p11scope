@@ -249,9 +249,9 @@ fn automatic_exec_named_pid_end_receipt_refuses_foreign_stale_or_stopped_detach(
 #[test]
 fn automatic_exec_named_pid_end_receipt_rechecks_original_pin_current_reused_or_error() {
     for state in [
-        Ok(crate::process::OriginalGenerationState::Current),
-        Ok(crate::process::OriginalGenerationState::Reused),
-        Err("original pidfd poll failed".to_string()),
+        crate::process::Life::Runs,
+        crate::process::Life::Ended(crate::process::EndProof::for_test(1, true)),
+        crate::process::Life::Unknown("original pidfd poll failed".to_string()),
     ] {
         let (mut fixture, engine, mut session) = continuity_route();
         let slots = engine.publish.plan.slots.clone();
@@ -264,7 +264,7 @@ fn automatic_exec_named_pid_end_receipt_rechecks_original_pin_current_reused_or_
             .as_mut()
             .unwrap()
             .borrow_mut()
-            .ended_original_state = Some(state.clone());
+            .ended_original_life = Some(state.clone());
         session
             .detach_ended_pid_slots(&slots, owner, &proof)
             .unwrap();

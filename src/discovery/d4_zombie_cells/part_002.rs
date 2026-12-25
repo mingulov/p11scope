@@ -731,7 +731,7 @@ impl ConfirmIo for ZombieProofIo {
         {
             return false;
         }
-        crate::process::process_is_zombie(pid)
+        crate::process::main_thread_finished(pid)
     }
 
     fn mapped_file(&mut self, _: u32, start: u64, end: u64) -> Result<StatFileId, String> {
@@ -753,7 +753,7 @@ impl ConfirmIo for ZombieProofIo {
         use crate::discovery::retained_member::RetainedGroupMember;
         self.stashed = None;
         self.minter = None;
-        if !crate::process::process_is_zombie(pid) {
+        if !crate::process::main_thread_finished(pid) {
             return Ok(());
         }
         // The original derives from the confirm pin (duplicated), never

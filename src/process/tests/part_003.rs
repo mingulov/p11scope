@@ -195,12 +195,8 @@
             );
             assert_eq!(view.pin.start_time(), Some(start));
             assert!(view.still_the_same());
-            assert_eq!(view.generation_sameness(), GenerationProof::Current);
+            assert_eq!(view.life(), Life::Runs);
             assert_eq!(view.original_exited(), Ok(false));
-            assert_eq!(
-                view.original_generation_state(),
-                Ok(OriginalGenerationState::Current)
-            );
             assert_fallback_has_no_signal_authority(&view.pin);
             let pin = PidPin::open(target).expect("PidPin falls back to /proc identity");
             assert!(!pin.has_pidfd());
@@ -208,24 +204,17 @@
             assert_fallback_has_no_signal_authority(&pin);
             ack("live");
 
-            // The parent proved exit without reaping. The /proc fallback cannot
-            // tell this zombie from its live generation, so it must keep
-            // answering "same generation": a cleanup oracle built on it then
-            // rejects the unreaped child instead of reporting it cleaned up.
+            // The parent proved exit without reaping: the last thread has
+            // finished, and the number still belongs to the target.
             await_phase("zombie");
-            assert!(process_is_zombie(target), "the parent killed the target");
+            assert!(main_thread_finished(target), "the parent killed the target");
             assert_eq!(process_start_time(target).ok(), Some(start));
-            assert!(view.still_the_same());
-            assert_eq!(
-                view.generation_sameness(),
-                GenerationProof::Current,
-                "the fallback cannot tell a zombie from its live generation"
+            assert!(!view.still_the_same());
+            assert!(
+                matches!(view.life(), Life::Ended(proof) if !proof.number_taken_again()),
+                "a finished target that nobody collected has ended"
             );
-            assert_eq!(view.original_exited(), Ok(false));
-            assert_eq!(
-                view.original_generation_state(),
-                Ok(OriginalGenerationState::Current)
-            );
+            assert_eq!(view.original_exited(), Ok(true));
             assert_fallback_has_no_signal_authority(&view.pin);
             ack("zombie");
 
@@ -238,14 +227,9 @@
             assert_eq!(stale_view_ids(std::slice::from_ref(&view)), [view.id()]);
             match process_start_time(target) {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    assert_eq!(
-                        view.original_generation_state(),
-                        Ok(OriginalGenerationState::Exited)
-                    );
-                    assert_eq!(
-                        view.generation_sameness(),
-                        GenerationProof::Unknown,
-                        "an unreadable /proc entry proves no generation"
+                    assert!(
+                        matches!(view.life(), Life::Ended(_)),
+                        "a free number proves the end"
                     );
                     assert!(
                         PidPin::open(target).is_err(),
@@ -254,14 +238,9 @@
                 }
                 // A new process took the PID between reap and this check.
                 Ok(current) if current != start => {
-                    assert_eq!(
-                        view.original_generation_state(),
-                        Ok(OriginalGenerationState::Reused)
-                    );
-                    assert_eq!(
-                        view.generation_sameness(),
-                        GenerationProof::Changed,
-                        "a reused pid is a proven generation change"
+                    assert!(
+                        matches!(view.life(), Life::Ended(proof) if proof.number_taken_again()),
+                        "a reused pid is a proven end"
                     );
                 }
                 other => panic!("the reaped target's /proc identity persisted: {other:?}"),

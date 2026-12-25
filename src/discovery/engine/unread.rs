@@ -52,7 +52,7 @@ impl Engine {
         let (id, pid, admission) = (view.id(), view.pid(), view.view_admission());
         // A zombie is an exited generation even when the pin fell back to
         // /proc identity: silent like a reaped exit.
-        let gone = process::scan_failure_gone(view.original_exited() == Ok(true), pid);
+        let gone = view.runs_no_more();
         let row = self.publish.unreadable_member(pid, gone, detail)?;
         let unread = self.tick.unread_mut();
         let known = |(held, of): &(ProcessViewId, ViewAdmission)| {

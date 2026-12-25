@@ -380,7 +380,7 @@ impl ValidatedH0Birth {
 impl H0BirthCandidate {
     /// Whether the held pin proves that the candidate's own process ended.
     pub(super) fn process_ended(&self) -> bool {
-        self.receipt.pin.original_ended()
+        matches!(self.receipt.pin.life(), crate::process::Life::Ended(proof) if proof.by_pidfd())
     }
 }
 

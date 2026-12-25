@@ -2,6 +2,8 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! What a pin knows about its process.
 
+use crate::leader_exit::LeaderExitReadBudget;
+use crate::life::*;
 use crate::pidfd::*;
 use crate::pin::*;
 use crate::stat_readers::*;
@@ -13,58 +15,89 @@ use std::os::unix::process::ExitStatusExt as _;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-/// The `/proc` fallback mapping: only an equal start time is
-/// `Current`; an unreadable entry is `Unknown` even with no retained
-/// start time (the old bool answered "same" there via `None == None`),
-/// and a missing baseline never proves `Changed` (no retained value
-/// for the readable current one to differ from).
+/// End to end over a real child, under each kind of pin: it runs, it has
+/// finished and nobody collected it, it is collected. The start time of
+/// another process under the number is an end as well.
 #[test]
-fn proc_fallback_maps_unreadable_start_time_to_unknown() {
+fn life_follows_a_real_child_to_its_end() {
+    let (pin, mut child) = live_pin_and_child();
+    let by_start = PidPin::test_pidfd_fallback(pin.pid(), pin.start_time());
+    for pin in [&pin, &by_start] {
+        assert_eq!(pin.life(), Life::Runs);
+        assert_eq!(pin.life_metered(&mut || true), Some(Life::Runs));
+        assert!(pin.still_the_same());
+        assert_eq!(pin.original_exited(), Ok(false));
+    }
+    child.0.kill().expect("stop the child");
+    assert!(pin.wait_ready(Some(Duration::from_secs(10))).unwrap());
+    for collected in [false, true] {
+        if collected {
+            child.0.wait().expect("collect the child");
+        }
+        for pin in [&pin, &by_start] {
+            let what = (pin.has_pidfd(), collected);
+            let lives = [pin.life(), pin.life_metered(&mut || true).unwrap()];
+            for life in lives {
+                let Life::Ended(proof) = life else {
+                    panic!("{what:?}: {life:?}");
+                };
+                assert_eq!(proof.by_pidfd(), pin.has_pidfd());
+                assert!(!proof.number_taken_again(), "{what:?}");
+            }
+            assert!(!pin.still_the_same());
+            assert_eq!(pin.original_exited(), Ok(true));
+        }
+    }
+
+    let own = std::process::id();
+    let another = PidPin::test_pidfd_fallback(own, Some(u64::MAX));
+    assert!(matches!(another.life(), Life::Ended(proof) if proof.number_taken_again()));
+    let never = PidPin::test_pidfd_fallback(1_000_000_000, Some(1));
+    assert!(matches!(never.life(), Life::Ended(_)));
+    let unnamed = PidPin::test_pidfd_fallback(own, None);
     assert_eq!(
-        proc_generation_with(Some(7), Ok(7)),
-        GenerationProof::Current
-    );
-    assert_eq!(
-        proc_generation_with(Some(7), Ok(8)),
-        GenerationProof::Changed
-    );
-    assert_eq!(proc_generation_with(None, Ok(8)), GenerationProof::Unknown);
-    let missing = || Err(io::Error::from(io::ErrorKind::NotFound));
-    assert_eq!(
-        proc_generation_with(Some(7), missing()),
-        GenerationProof::Unknown
-    );
-    assert_eq!(
-        proc_generation_with(None, missing()),
-        GenerationProof::Unknown
+        unnamed.original_exited(),
+        Err("fallback process pin has no start time".to_string())
     );
 }
 
-/// End to end over a real child: a pidfd pin reads `Current` while
-/// the child lives and `Changed` once it is reaped. The fallback arm
-/// reads `Current` for the live test process with its real start
-/// time, `Changed` for a wrong one, and `Unknown` over a pid that can
-/// never exist (an unreadable `/proc` entry proves no generation; the
-/// reaped-pid shape stays with the pidfd-denial helper phases, which
-/// control the lifecycle instead of racing pid reuse).
+/// Spent work proves nothing, but a proof that is asked for after its caller's
+/// deadline has work of its own: an end seen late is no lost observation.
 #[test]
-fn generation_sameness_tracks_a_live_child_and_an_unreadable_proc_entry() {
+fn a_late_question_still_sees_the_end_and_spent_work_sees_nothing() {
     let (pin, mut child) = live_pin_and_child();
-    assert_eq!(pin.generation_sameness(), GenerationProof::Current);
-    assert!(pin.still_the_same());
-    child.0.kill().expect("stop the child");
-    child.0.wait().expect("reap the child");
-    assert_eq!(pin.generation_sameness(), GenerationProof::Changed);
-    assert!(!pin.still_the_same());
+    let by_start = PidPin::test_pidfd_fallback(pin.pid(), pin.start_time());
+    let late = || LeaderExitReadBudget::for_final_exit_proof(Some(1));
+    let spent = || LeaderExitReadBudget::for_test(0);
+    assert_eq!(pin.life_within(&mut late()), Life::Runs);
+    child.0.kill().unwrap();
+    assert!(pin.wait_ready(Some(Duration::from_secs(10))).unwrap());
+    assert!(matches!(pin.life_within(&mut late()), Life::Ended(_)));
+    assert!(matches!(pin.life_within(&mut spent()), Life::Unknown(_)));
+    assert!(matches!(
+        by_start.life_within(&mut late()),
+        Life::Unknown(_)
+    ));
+    child.0.wait().unwrap();
+    assert!(matches!(pin.life_within(&mut late()), Life::Ended(_)));
+    assert!(matches!(pin.life_within(&mut spent()), Life::Unknown(_)));
+    assert!(matches!(by_start.life_within(&mut late()), Life::Ended(_)));
+}
 
-    let own = std::process::id();
-    let own_start = process_start_time(own).expect("the test process start time");
-    let current = PidPin::test_pidfd_fallback(own, Some(own_start));
-    assert_eq!(current.generation_sameness(), GenerationProof::Current);
-    let wrong_start = PidPin::test_pidfd_fallback(own, Some(u64::MAX));
-    assert_eq!(wrong_start.generation_sameness(), GenerationProof::Changed);
-    let unallocated = PidPin::test_pidfd_fallback(1_000_000_000, Some(1));
-    assert_eq!(unallocated.generation_sameness(), GenerationProof::Unknown);
+/// A finished main thread is no end while another thread goes on, under
+/// neither kind of pin; it is the other question.
+#[test]
+fn a_finished_main_thread_is_not_the_end() {
+    let (pin, mut child) = live_pin_and_child();
+    assert!(!pin.main_thread_gone());
+    let another = PidPin::test_pidfd_fallback(pin.pid(), Some(u64::MAX));
+    child.0.kill().unwrap();
+    assert!(pin.wait_ready(Some(Duration::from_secs(10))).unwrap());
+    assert!(pin.main_thread_gone());
+    assert!(
+        !another.main_thread_gone(),
+        "the main thread of another process"
+    );
 }
 
 #[test]
@@ -139,11 +172,11 @@ int main(int argc, char **argv) {
         let child = SleepChild(command.spawn().unwrap());
         let pin = PidPin::open(child.0.id()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(2);
-        while !process_is_zombie(pin.pid()) && Instant::now() < deadline {
+        while !pin.main_thread_gone() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(1));
         }
         assert!(
-            process_is_zombie(pin.pid()),
+            pin.main_thread_gone(),
             "fixture reaches the real zombie-leader boundary"
         );
         assert_eq!(
@@ -152,74 +185,12 @@ int main(int argc, char **argv) {
             "two_workers={two}"
         );
         assert_eq!(pin.original_exited(), Ok(false));
+        let by_start = PidPin::test_pidfd_fallback(pin.pid(), pin.start_time());
+        for pin in [&pin, &by_start] {
+            assert_eq!(pin.life(), Life::Runs, "two_workers={two}");
+            assert!(pin.main_thread_gone());
+        }
     }
-}
-
-/// Mutation caught: classifying a changed `/proc` start time as an exit
-/// would grant a later process at the reused numeric PID terminal authority.
-#[test]
-fn original_generation_state_distinguishes_exit_from_pid_reuse() {
-    let current_reads = Cell::new(0);
-    assert_eq!(
-        original_generation_state_with(Some(Ok(false)), None, || {
-            current_reads.set(current_reads.get() + 1);
-            Ok(10)
-        })
-        .unwrap(),
-        OriginalGenerationState::Current
-    );
-    assert_eq!(
-        current_reads.get(),
-        0,
-        "a live pidfd is already exact generation evidence"
-    );
-
-    assert_eq!(
-        original_generation_state_with(None, Some(10), || Ok(10)).unwrap(),
-        OriginalGenerationState::Current
-    );
-    assert_eq!(
-        original_generation_state_with(None, Some(10), || Ok(11)).unwrap(),
-        OriginalGenerationState::Reused
-    );
-    assert_eq!(
-        original_generation_state_with(None, Some(10), || {
-            Err(io::Error::from(io::ErrorKind::NotFound))
-        })
-        .unwrap(),
-        OriginalGenerationState::Exited
-    );
-    assert_eq!(
-        original_generation_state_with(Some(Ok(true)), Some(10), || Ok(10)).unwrap(),
-        OriginalGenerationState::Exited,
-        "an exited pidfd can still have a same-generation zombie in /proc"
-    );
-
-    assert_eq!(
-        original_generation_state_with(
-            Some(Err(io::Error::from(io::ErrorKind::Interrupted))),
-            Some(10),
-            || Ok(10)
-        )
-        .unwrap_err()
-        .kind(),
-        io::ErrorKind::Interrupted
-    );
-    assert_eq!(
-        original_generation_state_with(None, Some(10), || {
-            Err(io::Error::from(io::ErrorKind::PermissionDenied))
-        })
-        .unwrap_err()
-        .kind(),
-        io::ErrorKind::PermissionDenied
-    );
-    assert_eq!(
-        original_generation_state_with(None, None, || Ok(10))
-            .unwrap_err()
-            .kind(),
-        io::ErrorKind::Other,
-        "missing retained start time is unknown, never exit"
-    );
 }
 
 #[test]
@@ -272,20 +243,20 @@ fn a_name_that_is_not_utf8_hides_nothing_about_the_process() {
         process_stat_pair(pid),
         (Some(start), Some(std::process::id()))
     );
-    assert!(leader_stat_live(pid));
-    assert!(!process_is_zombie(pid));
+    assert!(matches!(look(pid), Look::Held(stat) if !stat.dead()));
     assert_eq!(tgid_of(pid), Some(pid));
     let pin = PidPin::open(pid).unwrap();
     assert_eq!(pin.start_time(), Some(start));
 
     child.kill().unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !process_is_zombie(pid) && Instant::now() < deadline {
+    while !look(pid).gone() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(generation_dead(pid), "the killed child is unreaped");
+    assert!(!look(pid).is_free(), "the killed child is unreaped");
+    assert!(look(pid).gone());
     child.wait().unwrap();
-    assert!(generation_dead(pid));
+    assert!(look(pid).is_free());
 }
 
 #[test]
@@ -396,7 +367,7 @@ fn a_finished_uncollected_process_still_pins_with_its_start_time() {
     let held = PidPin::open(pid).expect("pin the live child");
     child.0.kill().expect("end the child");
     assert!(held.wait_ready(Some(Duration::from_secs(10))).unwrap());
-    assert!(process_is_zombie(pid), "the child is not collected yet");
+    assert!(held.main_thread_gone(), "the child is not collected yet");
     let pin = PidPin::open(pid).expect("an uncollected process can be pinned");
     assert_eq!(pin.start_time(), Some(start));
     assert_eq!(

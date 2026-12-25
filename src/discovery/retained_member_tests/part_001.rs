@@ -735,7 +735,7 @@ fn retained_group_member_refuses_original_exit() {
         .validate(test_deadline())
         .expect("live group validates");
     child.kill_and_reap();
-    assert!(generation_gone(pid), "reaped child is gone");
+    assert!(look(pid).is_free(), "reaped child is gone");
     let err = member
         .validate(test_deadline())
         .expect_err("dead group must not validate");
@@ -746,7 +746,7 @@ fn retained_group_member_refuses_original_exit() {
     let pid = child.pid;
     let original = Arc::new(PidPin::open(pid).expect("child pins"));
     child.kill_and_reap();
-    assert!(generation_gone(pid), "reaped child is gone");
+    assert!(look(pid).is_free(), "reaped child is gone");
     let err = RetainedGroupMember::acquire(&original, pid, &owner, &mut work, test_deadline())
         .expect_err("dead group must not mint");
     assert!(err.contains("exit"), "unexpected refusal: {err}");

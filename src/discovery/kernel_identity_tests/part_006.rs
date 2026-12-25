@@ -645,7 +645,7 @@ impl super::super::sweep_attribution::ConfirmIo for MemberIo {
         // A leader-path read for a zombie pid fails like the real kernel
         // (ESRCH): only the member path serves it. Live pids keep the
         // canned identity, so the existing twins are unchanged.
-        if self.stashed.is_none() && crate::process::process_is_zombie(pid) {
+        if self.stashed.is_none() && crate::process::main_thread_finished(pid) {
             return Err(std::io::Error::from_raw_os_error(libc::ESRCH).to_string());
         }
         Ok(self.identity)

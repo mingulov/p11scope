@@ -12,7 +12,7 @@ fn zero_byte_snapshot_of_a_live_group_with_an_exited_member_keeps_the_read_wordi
     group.exit_one_worker();
     let pid = group.pid();
     assert!(
-        crate::process::process_is_zombie(pid),
+        crate::process::main_thread_finished(pid),
         "the leader really exited"
     );
     assert!(

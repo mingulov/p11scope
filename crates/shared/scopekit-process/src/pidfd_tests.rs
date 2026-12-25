@@ -3,7 +3,6 @@
 //! The pidfd probes and the waits on them.
 
 use crate::pidfd::*;
-use crate::pin::*;
 use crate::test_support::live_pin_and_child;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -12,21 +11,6 @@ use std::os::fd::OwnedFd;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// Mutation caught: treating a failed pidfd readiness check as `Ok(false)`
-/// would authorize a process generation whose identity could not be verified.
-#[test]
-fn a_pidfd_poll_error_is_never_generation_evidence() {
-    assert_eq!(
-        pidfd_generation_with(|| Ok(false)),
-        GenerationProof::Current
-    );
-    assert_eq!(pidfd_generation_with(|| Ok(true)), GenerationProof::Changed);
-    assert_eq!(
-        pidfd_generation_with(|| Err(io::Error::from(io::ErrorKind::Interrupted))),
-        GenerationProof::Unknown
-    );
-}
-
 #[test]
 fn root_fence_owned_poll_error_is_not_a_timeout() {
     // Own both pipe ends: dropping the reader makes poll report POLLERR.
@@ -34,28 +18,6 @@ fn root_fence_owned_poll_error_is_not_a_timeout() {
     drop(reader);
     let fd: OwnedFd = writer.into();
     assert!(pidfd_ready_with_timeout(&fd, 0).is_err());
-}
-
-#[test]
-fn original_exit_probe_distinguishes_exit_from_transport_failure() {
-    assert!(!pidfd_exited_with(|| Ok(false)).unwrap());
-    assert!(pidfd_exited_with(|| Ok(true)).unwrap());
-    assert_eq!(
-        pidfd_exited_with(|| Err(io::Error::from(io::ErrorKind::Interrupted)))
-            .unwrap_err()
-            .kind(),
-        io::ErrorKind::Interrupted
-    );
-
-    assert!(!proc_generation_exited(10, Ok(10)).unwrap());
-    assert!(proc_generation_exited(10, Ok(11)).unwrap());
-    assert!(proc_generation_exited(10, Err(io::Error::from(io::ErrorKind::NotFound)),).unwrap());
-    assert_eq!(
-        proc_generation_exited(10, Err(io::Error::from(io::ErrorKind::PermissionDenied)))
-            .unwrap_err()
-            .kind(),
-        io::ErrorKind::PermissionDenied
-    );
 }
 
 /// A no-op SIGURG disposition for EINTR injection, restored on drop.

@@ -80,7 +80,7 @@ pub(super) fn capture_with_host(
                 Err(error) => {
                     // A pid with no live process fails here with the one
                     // operator line: attach would refuse it below anyway.
-                    if crate::process::generation_gone(*p) {
+                    if crate::process::look(*p).is_free() {
                         return Err(crate::process::MissingNamedProcess { pid: *p }.into());
                     }
                     emit_capture_diagnostic(&named_view_open_fallback_line(*p, &error));
@@ -170,7 +170,7 @@ pub(super) fn capture_with_host(
     // A named pid that died after scope resolution fails below with the one
     // missing-process line instead; the hint would only restate it.
     let named_pid_gone =
-        matches!(&a.scope, ScopeArg::Pid(pid) if crate::process::generation_gone(*pid));
+        matches!(&a.scope, ScopeArg::Pid(pid) if crate::process::look(*pid).is_free());
     if engine.plan().modules.is_empty() && !named_pid_gone {
         // DR-K8S-5: a nested observer that found nothing cannot tell "no
         // providers" from "providers only on the invisible host" — but

@@ -107,7 +107,7 @@ pub(in crate::discovery::engine) fn skip_is_mid_scan_exit_refusal(skip: &Skipped
 }
 /// Whether the view's original thread group provably exited during its
 /// scan: the shared whole-group proof
-/// ([`process::whole_group_proven_exited`]), evaluated lazily and once
+/// ([`ProcessView::life_within`]), evaluated lazily and once
 /// after the scan. A reused pid, an exec, live members, an unresolved
 /// member walk, an exhausted proof budget, a transient check failure and
 /// an unprovable pin all read false and stay loud. Empty `/proc` maps
@@ -117,7 +117,7 @@ pub(in crate::discovery::engine) fn mid_scan_exit_proven(
     view: &ProcessView,
     until_ns: Option<u64>,
 ) -> bool {
-    process::whole_group_proven_exited(view, until_ns)
+    matches!(view.life_within(until_ns), Life::Ended(_))
 }
 /// A teardown in flight: the leader is `PF_EXITING`-not-zombie, so the
 /// census is unproven now but will prove once the page teardown lands.
@@ -145,7 +145,10 @@ pub(in crate::discovery::engine) fn teardown_wait_and_reprove(
     // the proof once unproven — loud as before.
     let allowed = teardown.remaining();
     if allowed.is_zero() {
-        return process::whole_group_proven_exited(view, budget.effective_deadline_ns());
+        return matches!(
+            view.life_within(budget.effective_deadline_ns()),
+            Life::Ended(_)
+        );
     }
     // A stop already set, or a budget already stopped, before the wait:
     // skip it (the excuse will be false anyway, so the wait would only
@@ -153,11 +156,15 @@ pub(in crate::discovery::engine) fn teardown_wait_and_reprove(
     if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
         || budget.stopped_reason().is_some()
     {
-        return process::whole_group_proven_exited(view, budget.effective_deadline_ns());
+        return matches!(
+            view.life_within(budget.effective_deadline_ns()),
+            Life::Ended(_)
+        );
     }
     let start = crate::clock::now();
     let deadline = start + allowed;
-    let pid = view.pid();
+    // The end of the main thread is what the proof below waits for.
+    let finished = || matches!(view.life(), Life::Ended(_)) || process::look(view.pid()).gone();
     let cancelled = || {
         cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
             || budget.stopped_reason().is_some()
@@ -166,11 +173,7 @@ pub(in crate::discovery::engine) fn teardown_wait_and_reprove(
     // 10 ms sleep-poll churn. Fallback pins (no pidfd): the stat poll.
     if view.retained_pin().pidfd().is_ok() {
         loop {
-            if view.original_exited() == Ok(true)
-                || crate::process::process_is_zombie(pid)
-                || crate::process::process_proven_exited(pid)
-                || cancelled()
-            {
+            if finished() || cancelled() {
                 break;
             }
             let now = crate::clock::now();
@@ -191,15 +194,14 @@ pub(in crate::discovery::engine) fn teardown_wait_and_reprove(
         // A passed deadline needs no verdict of its own: the proof below
         // reads the group's state either way.
         crate::process::child::poll_until(deadline, Duration::from_millis(10), || {
-            (view.original_exited() == Ok(true)
-                || crate::process::process_is_zombie(pid)
-                || crate::process::process_proven_exited(pid)
-                || cancelled())
-            .then_some(())
+            (finished() || cancelled()).then_some(())
         });
     }
     teardown.consume(crate::clock::elapsed(&start));
-    process::whole_group_proven_exited(view, budget.effective_deadline_ns())
+    matches!(
+        view.life_within(budget.effective_deadline_ns()),
+        Life::Ended(_)
+    )
 }
 /// One scan plus its pins plus its shape proof: the modules, the pins,
 /// the completeness verdict, the negative examined-file evidence, and

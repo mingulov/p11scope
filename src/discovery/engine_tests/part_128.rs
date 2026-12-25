@@ -460,7 +460,7 @@ fn mid_scan_exit_race_goes_silent_but_counted() {
         "the pin proves the original group exited"
     );
     assert!(
-        crate::process::generation_dead(pid),
+        crate::process::look(pid).gone(),
         "the pid names no live reuse"
     );
     for reason in mid_scan_exit_race_reasons() {
@@ -552,7 +552,7 @@ fn mid_scan_exit_race_with_reused_pid_stays_loud() {
         "the stale pin alone would claim an exit"
     );
     assert!(
-        !crate::process::generation_dead(pid),
+        !crate::process::look(pid).gone(),
         "the pid names a live process"
     );
     let counters = scan_view_with_outcome_skips(&view, mid_scan_exit_race_skips(), || {}, false);
@@ -620,7 +620,7 @@ fn mid_scan_proven_exit_keeps_non_exit_refusals_loud() {
         "the pin proves the original group exited"
     );
     assert!(
-        crate::process::generation_dead(pid),
+        crate::process::look(pid).gone(),
         "the pid names no live reuse"
     );
     for reason in &reasons {
@@ -673,7 +673,7 @@ fn mid_scan_exit_race_with_fallback_pinned_zombie_leader_stays_loud() {
     group.leave_leader();
     let pid = group.pid();
     assert!(
-        crate::process::process_is_zombie(pid),
+        crate::process::main_thread_finished(pid),
         "the leader is a real zombie"
     );
     group.call_three();
@@ -744,7 +744,7 @@ fn mid_scan_exit_race_with_pidfd_pinned_zombie_leader_stays_loud() {
     group.leave_leader();
     let pid = group.pid();
     assert!(
-        crate::process::process_is_zombie(pid),
+        crate::process::main_thread_finished(pid),
         "the leader is a real zombie"
     );
     group.call_three();
@@ -765,11 +765,11 @@ fn mid_scan_exit_race_with_pidfd_pinned_zombie_leader_stays_loud() {
         "the pidfd generation still runs"
     );
     assert!(
-        !view.final_exit_in_progress(None),
+        !matches!(view.life_within(None), crate::process::Life::Ended(_)),
         "a live member fails the final-exit walk"
     );
     assert!(
-        !crate::process::process_proven_exited(pid),
+        !crate::process::number_is_free(pid),
         "a zombie leader answers kill"
     );
     assert!(

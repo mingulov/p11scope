@@ -8,7 +8,6 @@ use scopekit_heldfile::{
     reopen_pinned_regular,
 };
 use scopekit_procfs::metered;
-use scopekit_procfs::stat::parse_stat;
 use scopekit_procfs::status::status_tgid;
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -73,9 +72,9 @@ pub(crate) fn snapshot_leader_is_zombie(
     let file = std::fs::File::open(format!("/proc/{pid}/stat"))
         .map_err(|error| format!("maps snapshot leader metadata unavailable: {error}"))?;
     let stat = read_bounded(file, STAT_LIMIT, work, deadline)?;
-    let fields =
-        parse_stat(stat.as_bytes()).map_err(|_| "maps snapshot leader stat is malformed")?;
-    Ok(fields.state == b"Z")
+    let stat =
+        TaskStat::parse(stat.as_bytes()).map_err(|_| "maps snapshot leader stat is malformed")?;
+    Ok(stat.state() == b'Z')
 }
 
 /// Advisory snapshots may hold fresh process custody, but return no view,
@@ -295,12 +294,10 @@ fn metered_group_current(
     pin: &PidPin,
     admit: &mut dyn FnMut() -> bool,
 ) -> Option<Result<(), String>> {
-    Some(match pin.metered_generation(admit)? {
-        GenerationProof::Current => Ok(()),
-        GenerationProof::Changed => {
-            Err("original process exited during cold filesystem proof".into())
-        }
-        GenerationProof::Unknown => {
+    Some(match pin.life_metered(admit)? {
+        Life::Runs => Ok(()),
+        Life::Ended(_) => Err("original process exited during cold filesystem proof".into()),
+        Life::Unknown(_) => {
             Err("cannot prove the original process generation during cold filesystem proof".into())
         }
     })

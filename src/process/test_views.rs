@@ -39,3 +39,9 @@ pub(crate) fn start_time_pinned_process_view_for_test(
     view.pin = Arc::new(PidPin::test_pidfd_fallback(pid, Some(retained)));
     Ok(view)
 }
+
+/// Whether the main thread under this number has finished and still waits to
+/// be collected, or for its other threads.
+pub(crate) fn main_thread_finished(pid: u32) -> bool {
+    matches!(look(pid), Look::Held(stat) if stat.dead())
+}

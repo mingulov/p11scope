@@ -69,9 +69,9 @@ impl Engine {
             .iter()
             .find(|held| held.id() == view)
         else {
-            return classify_retirement(false, Err("untracked".to_string()));
+            return classify_retirement(false, Life::Unknown("untracked".into()));
         };
-        classify_retirement(true, live.original_generation_state())
+        classify_retirement(true, live.life())
     }
 
     /// The ONE exit-proof decider for loader-work consequences: every
@@ -147,7 +147,7 @@ impl Engine {
         (view, modules, _): &InventoryNewView,
         candidate: &LiveCandidate,
     ) -> bool {
-        let gone = process::scan_failure_gone(view.original_exited() == Ok(true), view.pid());
+        let gone = view.runs_no_more();
         let whole = view.was_scanned_whole();
         let hooked = stale_views_own_no_delta_target(&BTreeSet::from([view.id()]), candidate);
         let counted =
@@ -269,12 +269,10 @@ impl Engine {
                 // A group in its final exit has ended even while its pidfd
                 // is not ready yet: retire it as an expected end, like a
                 // proven exit, instead of deferring with a gap.
-                Some(Ok(OriginalGenerationState::Current))
-                    if self.original_ending_within(view, work) =>
-                {
+                Some(Life::Runs) if self.original_ending_within(view, work) => {
                     cause = RetirementCause::ExpectedRemoval;
                 }
-                Some(Ok(OriginalGenerationState::Current)) | Some(Err(_)) | None => {
+                Some(Life::Runs | Life::Unknown(_)) | None => {
                     let admission = self.view_admission_of(view);
                     self.retire.doubt(view, admission);
                     self.mark_partial(UNCONFIRMED_STALE[0], UNCONFIRMED_STALE[1]);
@@ -283,7 +281,7 @@ impl Engine {
                 // The exit/reuse won the race after the stale report (or
                 // after the first exit check): retire as an expected end,
                 // mapped directly without a third pin read.
-                Some(Ok(OriginalGenerationState::Exited | OriginalGenerationState::Reused)) => {
+                Some(Life::Ended(_)) => {
                     cause = RetirementCause::ExpectedRemoval;
                 }
             }
@@ -366,11 +364,11 @@ impl Engine {
                     .iter()
                     .find(|candidate| candidate.id() == view);
                 let pid = retained.map_or(0, ProcessView::pid);
-                let original = match retained.map(ProcessView::original_generation_state) {
-                    Some(Ok(OriginalGenerationState::Current)) => "Current",
-                    Some(Ok(OriginalGenerationState::Exited)) => "Exited",
-                    Some(Ok(OriginalGenerationState::Reused)) => "Reused",
-                    Some(Err(_)) => "Unproven",
+                let original = match retained.map(ProcessView::life) {
+                    Some(Life::Runs) => "Current",
+                    Some(Life::Ended(proof)) if proof.number_taken_again() => "Reused",
+                    Some(Life::Ended(_)) => "Exited",
+                    Some(Life::Unknown(_)) => "Unproven",
                     None => "Missing",
                 };
                 self.mark_live_loss(
@@ -420,7 +418,7 @@ impl Engine {
             .views()
             .iter()
             .find(|candidate| candidate.id() == view)
-            .is_some_and(|retained| retained.final_exit_in_progress_within(work))
+            .is_some_and(|retained| matches!(retained.life_within_budget(work), Life::Ended(_)))
     }
 
     #[cfg(test)]
@@ -523,7 +521,7 @@ impl Engine {
     pub(in crate::discovery::engine) fn retained_generation_state(
         &self,
         view: ProcessViewId,
-    ) -> Option<Result<OriginalGenerationState, String>> {
+    ) -> Option<Life> {
         #[cfg(test)]
         if let Some(answer) = self.pop_pin_probe_state() {
             return answer;
@@ -532,7 +530,7 @@ impl Engine {
             .views()
             .iter()
             .find(|candidate| candidate.id() == view)
-            .map(|retained| retained.original_generation_state())
+            .map(ProcessView::life)
     }
 
     #[track_caller]

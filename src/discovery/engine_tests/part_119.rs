@@ -249,7 +249,7 @@ fn review_relief_keeps_live_group_after_leader_exit() {
     assert_eq!(engine.refresh_queue.len(), MAX_PENDING_REFRESH);
     group.leave_leader();
     assert!(
-        process::process_is_zombie(tgid),
+        process::main_thread_finished(tgid),
         "the leader is a real zombie"
     );
     assert_eq!(
@@ -303,7 +303,7 @@ fn review_relief_admits_live_group_after_leader_exit() {
     let pin = crate::process::PidPin::open(tgid).expect("pin the live group");
     group.leave_leader();
     assert!(
-        process::process_is_zombie(tgid),
+        process::main_thread_finished(tgid),
         "the leader is a real zombie"
     );
     assert_eq!(

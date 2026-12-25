@@ -150,7 +150,7 @@ impl ScriptedSource {
     /// The leader zombifies but stays unreaped: its pidfd and start
     /// time still name the same generation (the fallback pin still
     /// matches), while the stat state proves it dead. Production
-    /// `generation_dead` reads `Z` the same way.
+    /// `Look::gone` reads `Z` the same way.
     pub(crate) fn zombify(&self, pid: u32) {
         if let Some(process) = self.state.borrow_mut().processes.get_mut(&pid) {
             process.zombie = true;

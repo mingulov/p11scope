@@ -846,10 +846,10 @@ fn refresh_completion_clears_only_serviced_stale_requests() {
     // retained old generation. A later timestamp alone cannot establish
     // this distinction for an EXEC already matched by lifecycle_retirement.
     engine.view_table.views = vec![crate::process::reused_process_view_for_test(view, pid).unwrap()];
-    assert_eq!(
-        engine.view_table.views[0].original_generation_state(),
-        Ok(crate::process::OriginalGenerationState::Reused),
-    );
+    assert!(matches!(
+        engine.view_table.views[0].life(),
+        crate::process::Life::Ended(proof) if proof.number_taken_again()
+    ));
     let mut selection = successful_selection_record(pid, binding.id, 0);
     selection.hook_ts_ns = crate::attach::monotonic_ns().unwrap();
     assert!(selection.hook_ts_ns >= engine.view_table.views[0].admitted_ns());

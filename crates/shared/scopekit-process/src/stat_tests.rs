@@ -2,9 +2,9 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! The `stat` readers and the exit questions asked with a number.
 
-use crate::pidfd::*;
-use crate::pin::*;
+use crate::life::*;
 use crate::stat_readers::*;
+use crate::task_stat::TaskStat;
 use crate::test_support::{DieWithParent as _, compiled_sleeper};
 use scopekit_procfs::stat::{
     read_stat_bytes, start_time_from_stat, stat_pair_from_stat, stat_state_is_dead,
@@ -13,29 +13,6 @@ use scopekit_procfs::stat::{
 use std::io;
 use std::process::Command;
 use std::time::{Duration, Instant};
-
-/// fix5 review, finding 4. Exit proof has to *be* proof: a `/proc` entry
-/// that is refused (hidepid, a foreign user) or unparsable says nothing
-/// about whether the process is still there, and every other suppression
-/// in this family degrades to "still a loss" on error. Only NotFound —
-/// the pid names no process — is the proof.
-#[test]
-fn only_a_missing_process_is_proof_of_exit() {
-    assert!(gone_from(Err(io::Error::from(io::ErrorKind::NotFound))));
-    assert!(!gone_from(Ok(12345)));
-    assert!(
-        !gone_from(Err(io::Error::from_raw_os_error(libc::EACCES))),
-        "a refused /proc entry is not an exit"
-    );
-    assert!(
-        !gone_from(Err(io::Error::new(io::ErrorKind::InvalidData, "stat comm"))),
-        "an unparsable stat line is not an exit"
-    );
-    assert!(
-        !generation_gone(std::process::id()),
-        "this process is alive"
-    );
-}
 
 /// One parse of one stat line yields both the generation and its
 /// parent; a malformed ppid keeps the good start_time instead of
@@ -85,7 +62,7 @@ fn single_read_stat_matches_read_to_string() {
     let via_helper = read_proc_stat(me).unwrap();
     let via_std = std::fs::read_to_string(format!("/proc/{me}/stat")).unwrap();
     assert_eq!(stable(&via_helper), stable(&via_std));
-    assert!(!process_is_zombie(me));
+    assert!(!look(me).gone());
     assert!(process_start_time(me).is_ok());
     let missing = read_proc_stat(u32::MAX).unwrap_err();
     assert_eq!(missing.kind(), io::ErrorKind::NotFound);
@@ -205,20 +182,19 @@ fn stat_fields_survive_a_comm_with_parens_spaces_and_a_fake_state() {
     let own_start = process_start_time(std::process::id()).unwrap();
     let start = process_start_time(pid).unwrap();
     assert!(start >= own_start, "{start} < {own_start}: {stat}");
-    assert!(!process_is_zombie(pid), "a live process read as a zombie");
-    assert!(!generation_gone(pid));
+    assert!(!look(pid).gone(), "a live process read as a zombie");
 
     child.kill().unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !process_is_zombie(pid) && Instant::now() < deadline {
+    while !look(pid).gone() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(process_is_zombie(pid), "the killed child is unreaped");
+    assert!(look(pid).gone(), "the killed child is unreaped");
     assert_eq!(process_start_time(pid).unwrap(), start);
-    assert!(!generation_gone(pid));
+    assert!(!look(pid).is_free());
 
     child.wait().unwrap();
-    assert!(generation_gone(pid));
+    assert!(look(pid).is_free());
 }
 
 #[test]
@@ -239,49 +215,35 @@ fn a_stat_file_opened_before_the_reap_proves_the_exit() {
     )));
 }
 
+/// What a number shows while its process runs, has finished and is collected.
+/// Zero is no number of a process, but nothing proves it free.
 #[test]
-fn generation_dead_covers_reaped_and_zombie_but_not_live() {
-    assert!(!generation_dead(std::process::id()));
-    assert!(generation_dead(u32::MAX));
+fn a_look_at_a_number_follows_a_real_child() {
+    assert!(matches!(look(std::process::id()), Look::Held(stat) if !stat.dead()));
+    assert_eq!(look(u32::MAX), Look::Free);
+    assert_eq!(look(0), Look::Unknown);
     let mut child = Command::new("sleep")
         .arg("30")
         .die_with_parent()
         .spawn()
         .unwrap();
     let pid = child.id();
-    assert!(!generation_dead(pid), "a live child reads dead");
+    assert!(!look(pid).gone() && !look(pid).is_free() && !number_is_free(pid));
+    assert!(!runs_no_more(pid));
     child.kill().unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !process_is_zombie(pid) && Instant::now() < deadline {
+    while !look(pid).gone() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(process_is_zombie(pid), "the killed child is unreaped");
-    assert!(generation_dead(pid), "a zombie reads live");
+    assert!(matches!(look(pid), Look::Held(stat) if stat.dead()));
+    assert!(
+        !number_is_free(pid),
+        "a finished process still has its number"
+    );
+    assert!(runs_no_more(pid));
     child.wait().unwrap();
-    assert!(generation_dead(pid), "a reaped child reads live");
-}
-
-#[test]
-fn leader_stat_live_reports_live_but_not_zombie_reaped_or_absent_pids() {
-    assert!(leader_stat_live(std::process::id()));
-    assert!(!leader_stat_live(u32::MAX));
-    assert!(!leader_stat_live(0));
-    let mut child = Command::new("sleep")
-        .arg("30")
-        .die_with_parent()
-        .spawn()
-        .unwrap();
-    let pid = child.id();
-    assert!(leader_stat_live(pid), "a live child reads not-live");
-    child.kill().unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !process_is_zombie(pid) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(process_is_zombie(pid), "the killed child is unreaped");
-    assert!(!leader_stat_live(pid), "a zombie reads live");
-    child.wait().unwrap();
-    assert!(!leader_stat_live(pid), "a reaped child reads live");
+    assert_eq!(look(pid), Look::Free);
+    assert!(number_is_free(pid) && runs_no_more(pid));
 }
 
 #[test]
@@ -322,30 +284,14 @@ fn dead_states_cover_zombie_and_dead_only() {
     }
 }
 
+/// A number that can be no process is free, and none of them may address a
+/// process group: `kill` takes a signed number, and zero is our own group.
 #[test]
-fn proven_exited_proves_reaped_and_never_lived_pids() {
-    // A reaped child and a pid that never lived both answer
-    // `ESRCH` (`i32::MAX` is far above the kernel's pid ceiling).
-    let mut child = Command::new("sleep")
-        .arg("30")
-        .die_with_parent()
-        .spawn()
-        .unwrap();
-    let pid = child.id();
-    child.kill().unwrap();
-    child.wait().unwrap();
-    assert!(process_proven_exited(pid), "a reaped child proves live");
-    assert!(
-        process_proven_exited(i32::MAX as u32),
-        "a pid that never lived proves live"
-    );
-}
-
-#[test]
-fn proven_exited_fails_closed_on_live_and_unrepresentable_pids() {
-    assert!(!process_proven_exited(std::process::id()));
-    assert!(!process_proven_exited(0));
-    assert!(!process_proven_exited(u32::MAX));
+fn numbers_no_process_can_have_are_free_and_zero_proves_nothing() {
+    assert!(!number_is_free(std::process::id()));
+    assert!(!number_is_free(0));
+    assert!(number_is_free(i32::MAX as u32));
+    assert!(number_is_free(u32::MAX));
 }
 
 /// One read showing the only thread in `do_exit` proves nothing: the
@@ -353,63 +299,19 @@ fn proven_exited_fails_closed_on_live_and_unrepresentable_pids() {
 #[test]
 fn an_exiting_process_needs_two_matching_reads() {
     let stat = |flags: u32, threads: u32, birth: u64| {
-        format!("7 (a b) R 1 7 7 0 -1 {flags} 0 0 0 0 0 0 0 0 20 0 {threads} 0 {birth} 0 0 0")
+        let record =
+            format!("7 (a b) R 1 7 7 0 -1 {flags} 0 0 0 0 0 0 0 0 20 0 {threads} 0 {birth} 0 0 0");
+        TaskStat::parse(record.as_bytes()).unwrap()
     };
     let exiting = scopekit_procfs::stat::PF_EXITING;
     let sole = stat(exiting, 1, 50);
-    assert!(sole_task_exiting(&sole, &sole));
+    assert!(leaves_for_good(&sole, &sole));
     assert!(
-        sole_task_exiting(&sole, &stat(exiting, 0, 50)),
+        leaves_for_good(&sole, &stat(exiting, 0, 50)),
         "released between the reads"
     );
-    for other in [
-        stat(0, 1, 50),
-        stat(exiting, 2, 50),
-        stat(exiting, 1, 51),
-        "garbage".to_string(),
-    ] {
-        assert!(!sole_task_exiting(&sole, &other), "{other}");
-        assert!(!sole_task_exiting(&other, &sole), "{other}");
+    for other in [stat(0, 1, 50), stat(exiting, 2, 50), stat(exiting, 1, 51)] {
+        assert!(!leaves_for_good(&sole, &other), "{other:?}");
+        assert!(!leaves_for_good(&other, &sole), "{other:?}");
     }
-}
-
-#[test]
-fn scan_failure_gone_covers_fallback_pinned_zombie() {
-    assert!(
-        !scan_failure_gone(false, std::process::id()),
-        "a live pid reads gone at a scan-failure skip site"
-    );
-    assert!(
-        scan_failure_gone(false, u32::MAX),
-        "a reaped pid reads live at a scan-failure skip site"
-    );
-    let mut child = Command::new("sleep")
-        .arg("30")
-        .die_with_parent()
-        .spawn()
-        .unwrap();
-    let pid = child.id();
-    child.kill().unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !process_is_zombie(pid) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(process_is_zombie(pid), "the killed child is unreaped");
-    // A faithful FD-pressure fallback pin: no pidfd, real start time.
-    let pin = PidPin {
-        pid,
-        pidfd: None,
-        start_time: process_start_time(pid).ok(),
-        shared_charge: None,
-    };
-    let original_exited = pin.original_exited() == Ok(true);
-    assert!(
-        !original_exited,
-        "the fallback pin must see the zombie as its generation (test setup)"
-    );
-    assert!(
-        scan_failure_gone(original_exited, pid),
-        "a zombie reads live at a scan-failure skip site without pidfd"
-    );
-    child.wait().unwrap();
 }

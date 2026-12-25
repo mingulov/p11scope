@@ -291,7 +291,9 @@ pub(super) fn lost_with_its_process(
 ) -> CurrentReceiptRefusal {
     use CurrentReceiptRefusal as Refusal;
     match refusal {
-        Refusal::Epoch | Refusal::Audit if pin.original_ended() => Refusal::Custody,
+        Refusal::Epoch | Refusal::Audit if matches!(pin.life(), crate::process::Life::Ended(proof) if proof.by_pidfd()) => {
+            Refusal::Custody
+        }
         refusal => refusal,
     }
 }

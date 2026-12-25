@@ -27,8 +27,10 @@ impl Engine {
         }
         let pid = self.view_table.views()[position].pid();
         if Self::loader_exe_is_gone(pid)
-            && !(process::process_is_zombie(pid)
-                && self.view_table.views()[position].original_exited() == Ok(false))
+            && !(self.view_table.views()[position]
+                .retained_pin()
+                .main_thread_gone()
+                && self.view_table.views()[position].still_the_same())
         {
             return Err(LoaderArmFailure::NotArmable);
         }

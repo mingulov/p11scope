@@ -448,10 +448,9 @@ pub(crate) fn resolve_pid_caller(
     resolve_pid_caller_with(
         pid,
         read_exe_observation,
-        // A zombie still answers `kill(pid, 0)`, so the signal proof
-        // alone would mislabel an unreaped exit as hidepid: the stat
-        // verdict covers it (a fallback pin cannot see zombies either).
-        |pid| crate::process::process_proven_exited(pid) || crate::process::generation_dead(pid),
+        // A finished program that nobody has collected still has its number:
+        // it has ended too, and is not hidden.
+        |pid| crate::process::number_is_free(pid) || crate::process::look(pid).gone(),
         || pin.is_none_or(|pin| pin.still_the_same()),
     )
 }

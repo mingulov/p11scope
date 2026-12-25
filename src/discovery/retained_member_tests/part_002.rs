@@ -12,7 +12,7 @@ fn retained_group_member_refuses_member_death_group_alive() {
     assert_ne!(tid, tgid, "survivor is a nonleader thread");
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        if process_is_zombie(tgid) {
+        if main_thread_finished(tgid) {
             break;
         }
         assert!(
@@ -685,7 +685,7 @@ fn retained_group_member_zombie_survivor_serves_tid_map_files() {
     assert_ne!(tid, tgid, "survivor is a nonleader thread");
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        if process_is_zombie(tgid) {
+        if main_thread_finished(tgid) {
             break;
         }
         assert!(

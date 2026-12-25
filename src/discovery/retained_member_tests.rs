@@ -9,7 +9,7 @@ use crate::discovery::caller_registry;
 use crate::discovery::scan::{CaptureWorkBudget, WORK_CEILING_REASON};
 use crate::discovery::sweep_attribution::{FD_RESOURCE_REASON, SegmentPolicy};
 use crate::fixture_guard::DieWithParent as _;
-use crate::process::{PidPin, generation_gone, process_is_zombie};
+use crate::process::{PidPin, look, main_thread_finished};
 use scopekit_hostenv::lease::ReservationOwner;
 use std::cell::RefCell;
 use std::io::Read as _;

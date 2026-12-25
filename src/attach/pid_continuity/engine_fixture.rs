@@ -107,8 +107,7 @@ pub(crate) struct PidSessionFixture {
     pub(crate) native_clocks: std::collections::VecDeque<Option<u64>>,
     pub(crate) completion_clocks: std::collections::VecDeque<Option<u64>>,
     pub(crate) detach_clocks: std::collections::VecDeque<Option<u64>>,
-    pub(crate) ended_original_state:
-        Option<Result<crate::process::OriginalGenerationState, String>>,
+    pub(crate) ended_original_life: Option<crate::process::Life>,
     pub(crate) detach_delay: std::time::Duration,
     pub(crate) completion_delay: std::time::Duration,
 }
@@ -160,7 +159,7 @@ impl PidSessionFixture {
             native_clocks: VecDeque::new(),
             completion_clocks: VecDeque::new(),
             detach_clocks: VecDeque::new(),
-            ended_original_state: None,
+            ended_original_life: None,
             detach_delay: std::time::Duration::ZERO,
             completion_delay: std::time::Duration::ZERO,
         }
@@ -387,8 +386,8 @@ impl PidSessionFixture {
         });
         let ended = ended
             .filter(|_| !self.stopped())
-            .and_then(|(owner, proof)| match &self.ended_original_state {
-                Some(state) => proof.check_with_original_state(
+            .and_then(|(owner, proof)| match &self.ended_original_life {
+                Some(state) => proof.check_with_original_life(
                     &self.tap.0.domain,
                     self.uprobe_scope,
                     owner,

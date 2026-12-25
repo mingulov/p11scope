@@ -62,14 +62,14 @@ impl ScanPassOwner {
         if let Some(&live) = self.decode.liveness.get(&(pid, start_time)) {
             return Some(live);
         }
-        let proof = crate::process::metered_pid_generation(pid, start_time, &mut || {
+        let life = crate::process::life_by_start_metered(pid, start_time, &mut || {
             self.admit_resume_syscall()
         })?;
         #[cfg(test)]
         {
             self.decode.probes = self.decode.probes.saturating_add(1);
         }
-        let live = generation_live_from(proof);
+        let live = generation_live_from(&life);
         self.decode.liveness.insert((pid, start_time), live);
         Some(live)
     }

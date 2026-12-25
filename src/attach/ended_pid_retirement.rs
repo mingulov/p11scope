@@ -6,7 +6,7 @@ use super::pid_continuity::{PairBook, RegistrationId, current_pair};
 use super::{RegisteredLink, RetainedStaticTarget, current_static_sides_from, plan_group_rebuild};
 use crate::events::DiscoveryDomain;
 use crate::plan::Slot;
-use crate::process::{OriginalGenerationState, PidPin, ProcessView, ProcessViewId, ViewAdmission};
+use crate::process::{Life, PidPin, ProcessView, ProcessViewId, ViewAdmission};
 use aya::programs::uprobe::UProbeScope;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -32,8 +32,9 @@ pub(super) struct CheckedEndedPidRetirement {
     affected: BTreeSet<u32>,
 }
 
-fn original_group_ended(state: Result<OriginalGenerationState, String>) -> bool {
-    state == Ok(OriginalGenerationState::Exited)
+/// Whether the process has ended and no other one has its number by now.
+fn original_group_ended(life: Life) -> bool {
+    matches!(life, Life::Ended(proof) if !proof.number_taken_again())
 }
 
 /// Whether a plan slot names the probe the Session attached for its index:
@@ -146,13 +147,13 @@ impl EndedPidRetirement {
         retained: &BTreeMap<u32, RetainedStaticTarget>,
     ) -> Option<Self> {
         if !matches!(scope, UProbeScope::OneProcess(pid) if pid.get() == view.pid())
-            || !original_group_ended(view.original_generation_state())
+            || !original_group_ended(view.life())
             || view.retained_pin().pidfd().is_err()
         {
             return None;
         }
         let original = view.retained_pin().try_clone().ok()?;
-        if !original_group_ended(original.original_generation_state()) {
+        if !original_group_ended(original.life()) {
             return None;
         }
         Some(Self {
@@ -173,13 +174,13 @@ impl EndedPidRetirement {
         links: &[RegisteredLink],
         retained: &BTreeMap<u32, RetainedStaticTarget>,
     ) -> Option<CheckedEndedPidRetirement> {
-        self.check_with_original_state(domain, scope, view, slots, links, retained, || {
-            self.original.original_generation_state()
+        self.check_with_original_life(domain, scope, view, slots, links, retained, || {
+            self.original.life()
         })
     }
 
     #[allow(clippy::too_many_arguments)] // Exact owner/registry facts plus the fallible original-pin read.
-    pub(super) fn check_with_original_state(
+    pub(super) fn check_with_original_life(
         &self,
         domain: &DiscoveryDomain,
         scope: UProbeScope,
@@ -187,15 +188,15 @@ impl EndedPidRetirement {
         slots: &[Slot],
         links: &[RegisteredLink],
         retained: &BTreeMap<u32, RetainedStaticTarget>,
-        original_state: impl FnOnce() -> Result<OriginalGenerationState, String>,
+        original_life: impl FnOnce() -> Life,
     ) -> Option<CheckedEndedPidRetirement> {
         if !self.domain.same_allocation(domain)
             || !self.admission.same_allocation(&view.view_admission())
             || self.view != view.id()
             || self.original.pid() != view.pid()
             || !matches!(scope, UProbeScope::OneProcess(pid) if pid.get() == view.pid())
-            || !original_group_ended(view.original_generation_state())
-            || !original_group_ended(original_state())
+            || !original_group_ended(view.life())
+            || !original_group_ended(original_life())
             || self.pairs != retiring_pairs(slots, links, retained)?
         {
             return None;

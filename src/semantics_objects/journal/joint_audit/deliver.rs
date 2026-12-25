@@ -228,7 +228,7 @@ impl IngestedJointQuantum {
                 .split()
                 .2
                 .get(target.caller())
-                .is_some_and(|binding| binding.pin().original_ended());
+                .is_some_and(|binding| matches!(binding.pin().life(), crate::process::Life::Ended(proof) if proof.by_pidfd()));
         #[cfg(test)]
         {
             let (_, owner, _, _, _) = ports.split();

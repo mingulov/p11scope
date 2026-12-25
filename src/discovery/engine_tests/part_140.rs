@@ -95,7 +95,7 @@ fn teardown_stat_state_and_flags(pid: u32) -> Option<(String, u32)> {
 fn teardown_wait_zombie(pid: u32) {
     use std::time::{Duration, Instant};
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !crate::process::process_is_zombie(pid) {
+    while !crate::process::main_thread_finished(pid) {
         assert!(
             Instant::now() < deadline,
             "pid {pid} never reached Z after SIGKILL"
@@ -123,7 +123,7 @@ fn teardown_wait_window_or_zombie(pid: u32) -> bool {
         if exiting && proc_tgid_maps_is_empty(pid) {
             return true;
         }
-        if crate::process::process_is_zombie(pid) || crate::process::process_proven_exited(pid) {
+        if crate::process::main_thread_finished(pid) || crate::process::number_is_free(pid) {
             return false;
         }
         assert!(
@@ -167,9 +167,9 @@ fn teardown_spawn_until_window_hit(id: ProcessViewId) -> (TeardownChild, u32, Pr
         // zombie landed between the window observation and these reads, treat
         // as a miss and retry rather than failing.
         let pidfd_unready = view.original_exited() == Ok(false);
-        let kill_succeeds = !crate::process::process_proven_exited(pid);
-        let census_unproven = !crate::process::whole_group_proven_exited(&view, None);
-        let still_window = crate::process::leader_exiting_not_zombie(&view);
+        let kill_succeeds = !crate::process::number_is_free(pid);
+        let census_unproven = !matches!(view.life_within(None), crate::process::Life::Ended(_));
+        let still_window = view.main_thread_is_leaving();
         let fresh = killed_at.elapsed() < std::time::Duration::from_millis(50);
         if pidfd_unready && kill_succeeds && census_unproven && still_window && fresh {
             return (holder, pid, view);
@@ -217,7 +217,7 @@ fn teardown_large_child_scan_during_exit_holds_refusals_until_proven() {
         // verified them to select this attempt; re-assert the window shape
         // here so the test fails, not the helper, if the shape regresses).
         assert!(
-            crate::process::leader_exiting_not_zombie(&view),
+            view.main_thread_is_leaving(),
             "the scan starts in the teardown window"
         );
         assert_eq!(
@@ -226,11 +226,11 @@ fn teardown_large_child_scan_during_exit_holds_refusals_until_proven() {
             "the pidfd is not ready during teardown"
         );
         assert!(
-            !crate::process::process_proven_exited(pid),
+            !crate::process::number_is_free(pid),
             "kill still succeeds during teardown"
         );
         assert!(
-            !crate::process::whole_group_proven_exited(&view, None),
+            !matches!(view.life_within(None), crate::process::Life::Ended(_)),
             "the census is unproven before the zombie (control)"
         );
         // The exact refusal a real scan files when its initial maps read races
@@ -286,12 +286,12 @@ fn teardown_large_child_scan_during_exit_holds_refusals_until_proven() {
         }
         teardown_wait_zombie(pid);
         assert!(
-            crate::process::whole_group_proven_exited(&view, None) || view.original_exited() == Ok(true),
+            matches!(view.life_within(None), crate::process::Life::Ended(_)) || view.original_exited() == Ok(true),
             "the zombie proves the exit by the verdict"
         );
         holder.child.inner_mut().wait().unwrap();
         assert!(
-            crate::process::process_proven_exited(pid),
+            crate::process::number_is_free(pid),
             "the reaped pid names no process"
         );
         // A silence with no span came from the scan-start excuse (zombie
@@ -382,7 +382,7 @@ fn teardown_mem_gone_holds_latch_until_proven() {
     teardown_wait_zombie(pid);
     holder.child.inner_mut().wait().unwrap();
     assert!(
-        crate::process::process_proven_exited(pid),
+        crate::process::number_is_free(pid),
         "the reaped pid names no process"
     );
     assert_eq!(
@@ -479,7 +479,7 @@ fn exit_finding_mem_failure_then_exit_latches_nothing(id: ProcessViewId, message
         );
     }
     assert!(
-        crate::process::process_proven_exited(pid),
+        crate::process::number_is_free(pid),
         "the reaped pid names no process"
     );
     assert_eq!(
@@ -586,7 +586,7 @@ fn teardown_deferral_keeps_zombie_leader_with_live_member_loud() {
     group.leave_leader();
     let pid = group.pid();
     assert!(
-        crate::process::process_is_zombie(pid),
+        crate::process::main_thread_finished(pid),
         "the leader is a real zombie"
     );
     let member = group.tids[0];
@@ -602,7 +602,7 @@ fn teardown_deferral_keeps_zombie_leader_with_live_member_loud() {
         "the pin proves the group alive"
     );
     assert!(
-        !crate::process::whole_group_proven_exited(&view, None),
+        !matches!(view.life_within(None), crate::process::Life::Ended(_)),
         "a live member keeps the group unproven"
     );
     let refusal = Skipped {
@@ -660,7 +660,7 @@ fn teardown_deferral_keeps_zombie_leader_with_live_member_loud() {
         "a live group never enters the deferral, so it records no teardown_wait span: {stage:?}"
     );
     assert!(
-        crate::process::process_is_zombie(pid) && proc_task_is_live(pid, member),
+        crate::process::main_thread_finished(pid) && proc_task_is_live(pid, member),
         "leader and member are still in their loud shape at the verdict"
     );
     group.call_three();
@@ -782,7 +782,7 @@ fn teardown_shared_budget_caps_total_wait_and_keeps_later_loud() {
     let (mut holder2, pid2, counters2, second_elapsed) = 'second: {
         for _ in 1..=3 {
             let (mut holder, pid, view) = teardown_spawn_until_window_hit(ProcessViewId::for_test(9104));
-            if !crate::process::leader_exiting_not_zombie(&view) || view.final_exit_in_progress(None) {
+            if !view.main_thread_is_leaving() || matches!(view.life_within(None), crate::process::Life::Ended(_)) {
                 teardown_wait_zombie(pid);
                 holder.child.inner_mut().wait().unwrap();
                 continue;

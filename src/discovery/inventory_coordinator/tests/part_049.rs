@@ -322,12 +322,12 @@ fn successful_incomplete_prune_consumes_its_charge_plus_one_proof() {
     );
     assert_ne!(collection.outcome(), ScopedCollectionOutcome::Complete);
     let mut proof_units = 0usize;
-    assert_eq!(
-        crate::process::metered_pid_generation(DEPARTED_TEST_PID, 9, &mut || {
-            proof_units += 1;
-            true
-        }),
-        Some(crate::process::GenerationProof::Changed),
+    let life = crate::process::life_by_start_metered(DEPARTED_TEST_PID, 9, &mut || {
+        proof_units += 1;
+        true
+    });
+    assert!(
+        matches!(life, Some(crate::process::Life::Ended(_))),
         "setup: the fixture pid is provably gone"
     );
     let extent = coordinator.cgroup_pass.cgroup_file_facts.decode_prune_extent();

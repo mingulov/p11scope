@@ -100,10 +100,7 @@ pub(super) fn close_bracket(
                     .as_ref()
                     .err()
                     .is_none_or(|reason| bracket_keep_exhaustion(reason));
-            if resource_starved
-                && closing.verdict(|admit| view.metered_generation(admit))
-                    == GenerationProof::Current
-            {
+            if resource_starved && closing.verdict(|admit| view.life_metered(admit)) == Life::Runs {
                 // A module the check PROVED changed is dropped with its
                 // mapping-changed row, like the healthy arm; only passed
                 // and never-validated modules keep. Kept modules never
@@ -153,9 +150,7 @@ pub(super) fn close_bracket(
                         .as_ref()
                         .err()
                         .is_none_or(|reason| bracket_budget_exhaustion(reason));
-                if budget_starved
-                    && closing.verdict(|admit| view.metered_generation(admit))
-                        == GenerationProof::Current
+                if budget_starved && closing.verdict(|admit| view.life_metered(admit)) == Life::Runs
                 {
                     for (index, module) in modules.iter().enumerate() {
                         let verdict = bracket_verdicts.get(index).copied().flatten();
@@ -172,8 +167,10 @@ pub(super) fn close_bracket(
                 // failed check that proves nothing (a denied namespace
                 // read, a poll error) keeps the carried cursors.
                 if budget.resume_armed()
-                    && closing.verdict(|admit| view.metered_generation(admit))
-                        == GenerationProof::Changed
+                    && matches!(
+                        closing.verdict(|admit| view.life_metered(admit)),
+                        Life::Ended(_)
+                    )
                 {
                     budget.drop_decode_cursors_for_pid(pid);
                 }

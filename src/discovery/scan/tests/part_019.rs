@@ -840,7 +840,7 @@ fn resume_exec_read_is_refused_once_the_pass_stops() {
     assert_eq!(
         resume_view_exec(
             &mut budget,
-            |admit| admit().then_some(GenerationProof::Current),
+            |admit| admit().then_some(Life::Runs),
             |admit| {
                 if !admit() {
                     return None;
@@ -857,7 +857,7 @@ fn resume_exec_read_is_refused_once_the_pass_stops() {
     assert_eq!(
         resume_view_exec(
             &mut budget,
-            |admit| admit().then_some(GenerationProof::Current),
+            |admit| admit().then_some(Life::Runs),
             |admit| {
                 if !admit() {
                     return None;

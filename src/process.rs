@@ -31,14 +31,10 @@ pub(crate) use self::loader_pid::*;
 pub(crate) use self::mount_table::*;
 pub use self::process_view::*;
 pub use self::tracker::*;
-#[cfg(test)]
-pub(crate) use scopekit_process::leader_is_sole_task;
 pub(crate) use scopekit_process::{
-    ClosingProof, GenerationProof, OriginalGenerationState, ProcPin, StatRefusal, TaskStat,
-    WeakProcessCustody, ended_generation_dead, generation_dead, generation_gone, leader_exit,
-    leader_stat_live, metered_pid_generation, pid_generation_ended, process_is_kthread,
-    process_is_zombie, process_proven_exited, process_start_time, process_stat_pair,
-    read_proc_stat, relative_proc_open, scan_failure_gone,
+    ClosingProof, Life, Look, ProcPin, StatRefusal, TaskStat, WeakProcessCustody, leader_exit,
+    life_by_start, life_by_start_metered, look, number_is_free, process_is_kthread,
+    process_start_time, process_stat_pair, relative_proc_open, runs_no_more,
 };
 pub use scopekit_process::{MissingNamedProcess, PidPin};
 pub(crate) use view_filesystem::{
@@ -76,13 +72,15 @@ pub(crate) mod cold_view_tests;
 #[path = "process/test_views.rs"]
 mod test_views;
 #[cfg(test)]
+pub(crate) use scopekit_process::EndProof;
+#[cfg(test)]
 pub(crate) use test_views::{
-    reused_process_view_for_test, start_time_pinned_process_view_for_test,
+    main_thread_finished, reused_process_view_for_test, start_time_pinned_process_view_for_test,
     unprovable_process_view_for_test,
 };
 
 /// Test-only observer for live generation probes
-/// (`PidPin::generation_sameness`: one pidfd poll, or one
+/// (`PidPin::life`: one pidfd poll, or one
 /// `/proc/<pid>/stat` read on the fallback pin), so twins can count the
 /// probes a code path issues.
 #[cfg(test)]

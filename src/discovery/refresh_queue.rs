@@ -41,16 +41,16 @@ pub enum RetirementProof {
 /// fail closed (keep pins + named gap at the call site).
 pub(crate) fn classify_retirement(
     tracked: bool,
-    state: Result<crate::process::OriginalGenerationState, String>,
+    life: crate::process::Life,
 ) -> Option<RetirementProof> {
-    use crate::process::OriginalGenerationState::{Current, Exited, Reused};
+    use crate::process::Life;
     if !tracked {
         return Some(RetirementProof::OperatorRemoval);
     }
-    match state {
-        Ok(Exited) | Ok(Reused) => Some(RetirementProof::Exited),
-        Ok(Current) => Some(RetirementProof::OperatorRemoval),
-        Err(_) => None,
+    match life {
+        Life::Ended(_) => Some(RetirementProof::Exited),
+        Life::Runs => Some(RetirementProof::OperatorRemoval),
+        Life::Unknown(_) => None,
     }
 }
 

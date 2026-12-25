@@ -212,7 +212,7 @@ pub(in crate::discovery::engine) fn start_retained_with<S>(
         // live process fails typed, so the caller passes the one line
         // through instead of wrapping it in attach context.
         if let Scope::Pid(pid) = discovered.inputs.scope()
-            && crate::process::generation_gone(*pid)
+            && crate::process::look(*pid).is_free()
         {
             return Err(crate::process::MissingNamedProcess { pid: *pid }.into());
         }

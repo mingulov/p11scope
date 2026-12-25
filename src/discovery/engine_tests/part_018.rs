@@ -95,11 +95,11 @@ fn sibling_silent_abort_defers_loader_arm_without_recording() {
     sibling.inner_mut().kill().unwrap();
     let sibling_pid = sibling.pid();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while !process::process_is_zombie(sibling_pid) && std::time::Instant::now() < deadline {
+    while !process::main_thread_finished(sibling_pid) && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     assert!(
-        process::process_is_zombie(sibling_pid),
+        process::main_thread_finished(sibling_pid),
         "the killed sibling is unreaped"
     );
     assert!(
@@ -107,7 +107,7 @@ fn sibling_silent_abort_defers_loader_arm_without_recording() {
         "the zombied sibling reads stale"
     );
     assert_eq!(engine.view_table.views[0].original_exited(), Ok(true));
-    assert!(process::generation_dead(sibling_pid));
+    assert!(process::look(sibling_pid).gone());
     assert!(
         engine.view_table.views[1].still_the_same(),
         "the victim stays a live generation"

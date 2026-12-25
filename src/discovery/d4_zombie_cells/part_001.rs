@@ -659,7 +659,7 @@ impl Drop for ZombieLeaderGroup {
 /// Wait until `tgid` reads as a zombie leader.
 fn wait_leader_zombie(tgid: u32) {
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !crate::process::process_is_zombie(tgid) {
+    while !crate::process::main_thread_finished(tgid) {
         assert!(
             Instant::now() < deadline,
             "leader {tgid} never reached zombie state"

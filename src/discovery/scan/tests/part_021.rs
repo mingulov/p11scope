@@ -468,8 +468,7 @@ fn resume_io_sites_admit_every_syscall() {
         (
             "process.rs",
             &[
-                "metered_generation",
-                "metered_pid_generation",
+                "life_metered",
                 "metered_closing_proof",
                 "cold_closing_proof",
             ],
@@ -546,7 +545,7 @@ fn resume_io_sites_admit_every_syscall() {
         let site = &site[..site.find("let fingerprint").unwrap_or(site.len())];
         raw_free("cursor-key exec site", site, &mut violations);
         if !(site.contains("resume_view_exec(")
-            && site.contains("view.metered_generation(admit)")
+            && site.contains("view.life_metered(admit)")
             && site.contains("io.exe_link(view, admit)"))
         {
             violations.push("cursor-key exec site: metered generation and bounded readlink".into());
@@ -559,9 +558,9 @@ fn resume_io_sites_admit_every_syscall() {
         let bracket = &bracket[..bracket.find("examined.clear();").unwrap_or(bracket.len())];
         raw_free("closing bracket", bracket, &mut violations);
         let verdicts = bracket
-            .matches("closing.verdict(|admit| view.metered_generation(admit))")
+            .matches("closing.verdict(|admit| view.life_metered(admit))")
             .count();
-        if verdicts == 0 || verdicts != bracket.matches("metered_generation(").count() {
+        if verdicts == 0 || verdicts != bracket.matches("life_metered(").count() {
             violations.push("closing bracket: probes only through the reserved verdict".into());
         }
     } else {

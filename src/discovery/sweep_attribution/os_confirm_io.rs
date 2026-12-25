@@ -376,7 +376,7 @@ impl ConfirmIo for OsConfirmIo<'_> {
         {
             return false;
         }
-        crate::process::generation_dead(pid)
+        crate::process::look(pid).gone()
     }
 
     fn mint_member(
@@ -405,7 +405,7 @@ impl ConfirmIo for OsConfirmIo<'_> {
         }
         self.handed = None;
         self.handed_minter = None;
-        if !crate::process::process_is_zombie(pid) {
+        if !pin.main_thread_gone() {
             return Ok(());
         }
         if let Some(reason) = budget.check_deadline_now() {

@@ -138,10 +138,7 @@ impl SemanticCapture {
                     && retained.image == proof.image()
                     && Arc::ptr_eq(&retained.pin, &pin)
             })
-            || !matches!(
-                pin.original_generation_state(),
-                Ok(crate::process::OriginalGenerationState::Current)
-            )
+            || !pin.still_the_same()
         {
             return Err(Refusal::CustodyLost);
         }
@@ -720,7 +717,8 @@ impl SemanticCapture {
             // An ended process has no state to re-read, and nothing more
             // can happen to the load its scan proved: only what the rest of
             // this check covers can still take the proof away.
-            Err(Refusal::Custody) if receipt.pin.original_ended() => {
+            Err(Refusal::Custody) if matches!(receipt.pin.life(), crate::process::Life::Ended(proof) if proof.by_pidfd()) =>
+            {
                 if io.endpoint(receipt.attachment_slot) != Some(receipt.endpoint) {
                     return Err(Refusal::Attachment);
                 }

@@ -652,17 +652,9 @@ impl FinalExitIo for OsExitIo<'_> {
 }
 
 impl PidPin {
-    /// Bounded final-exit proof for this retained generation (see
-    /// `final_exit_with`). A start-time fallback pin never qualifies.
-    pub fn final_exit_in_progress(&self, work: &mut LeaderExitReadBudget) -> bool {
-        if self.pidfd().is_err() || !work.spend(1) {
-            return false;
-        }
-        match self.original_exited() {
-            Ok(true) => return true,
-            Ok(false) => {}
-            Err(_) => return false,
-        }
+    /// Whether every thread is past its last instruction (see
+    /// `final_exit_with`), for a process whose pidfd was just quiet.
+    pub(crate) fn every_thread_is_done(&self, work: &mut LeaderExitReadBudget) -> bool {
         let Some(birth) = self.start_time() else {
             return false;
         };

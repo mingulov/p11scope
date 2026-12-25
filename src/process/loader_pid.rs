@@ -49,8 +49,11 @@ impl LoaderPid {
     /// drain captured. Any read failure — including the process being
     /// gone — is a mismatch: doubt refuses, never consults.
     pub(crate) fn verify(&self) -> Result<(), LoaderPidMismatch> {
-        let current_start = process_start_time(self.pid).ok();
-        if current_start != Some(self.start_time) {
+        let same = matches!(
+            look(self.pid),
+            Look::Held(stat) if stat.start_time() == self.start_time
+        );
+        if !same {
             return Err(LoaderPidMismatch::ExitedOrReused);
         }
         let current_namespace = mount_namespace_id(self.pid).ok();

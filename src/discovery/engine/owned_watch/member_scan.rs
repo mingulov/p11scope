@@ -45,7 +45,7 @@ impl Engine {
                 self.release_view_id(id);
                 if self.budget.stopped_now().is_some() {
                     self.backoff_owned_watch_member(pid, now_ns, u64::MAX);
-                } else if crate::process::process_proven_exited(pid) {
+                } else if crate::process::number_is_free(pid) {
                     self.owned_watch.owned_watch_unproven.remove(&pid);
                 }
                 // Otherwise the member is alive and the open lost a race

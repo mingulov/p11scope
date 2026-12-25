@@ -32,7 +32,7 @@ pub(in crate::discovery::scan) fn wrapped_mem_failure_names_exit(text: &str) -> 
 /// leader or a kernel thread); `ENOENT` is taken as gone here and
 /// re-proven hidepid-safe by the caller; anything else (a wrapped
 /// validation failure, which carries no errno) is re-proven fresh
-/// from the pid via `generation_dead`. Reuse-safe: a live pid — the
+/// from the pid with one [`look`](crate::process::look). Reuse-safe: a live pid — the
 /// original generation or a reused one — keeps its loud refusal.
 /// Reaching this site proves `/proc` access worked moments ago (maps
 /// were just read, or cold was just proven), so a fresh `NotFound`
@@ -41,7 +41,7 @@ pub(in crate::discovery::scan) fn mem_open_exited(pid: u32, error: &std::io::Err
     if matches!(error.raw_os_error(), Some(libc::ESRCH | libc::ENOENT)) {
         return true;
     }
-    crate::process::generation_dead(pid)
+    crate::process::look(pid).gone()
 }
 
 /// Cold-proof failures that name transitional exit churn: the census
@@ -77,12 +77,12 @@ pub(in crate::discovery::scan) fn cold_exit_churn_message(text: &str) -> bool {
 ///   but a leader that completed `exit_mm` answers `ESRCH` while
 ///   members still hold the mm and run user code, so it silences only
 ///   on the shared whole-group proof
-///   ([`crate::process::whole_group_proven_exited`]).
+///   ([`ProcessView::life_within`]).
 /// * `ENOENT` proves nothing by itself: a live target whose `/proc`
 ///   visibility changes between the maps read and the mem open (a
 ///   committed setuid under hidepid) surfaces the same errno as a
 ///   reaped child. It silences only on the shared whole-group proof
-///   ([`crate::process::whole_group_proven_exited`]).
+///   ([`ProcessView::life_within`]).
 /// * Any other errno'd refusal (`EACCES`, `EPERM`, `EIO`, ...) proves
 ///   the task existed at open time, so it silences only on that same
 ///   shared proof: a dead leader with live members reads unproven,
@@ -105,16 +105,10 @@ pub(in crate::discovery::scan) fn mem_open_exited_for_view(
     error: &std::io::Error,
     until_ns: Option<u64>,
 ) -> bool {
-    if error.raw_os_error() == Some(libc::ESRCH) {
-        return crate::process::whole_group_proven_exited(view, until_ns);
-    }
-    if error.raw_os_error() == Some(libc::ENOENT) {
-        return crate::process::whole_group_proven_exited(view, until_ns);
-    }
     if error.raw_os_error().is_none() {
         return cold_exit_churn_message(&error.to_string()) && mem_open_exited(pid, error);
     }
-    crate::process::whole_group_proven_exited(view, until_ns)
+    matches!(view.life_within(until_ns), Life::Ended(_))
 }
 
 /// The scan-level exited outcome: the engine proves the end through the

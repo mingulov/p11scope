@@ -199,7 +199,7 @@ fn final_exit_without_pidfd_ready_renames_zero_reads_and_silences_mem_refusals()
     wait_exit_event(leader, libc::PTRACE_EVENT_EXIT, "the leader exit");
     ptrace_op(libc::PTRACE_CONT, leader, 0);
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !crate::process::process_is_zombie(pid) {
+    while !crate::process::main_thread_finished(pid) {
         assert!(
             Instant::now() < deadline,
             "the leader never became a zombie"
@@ -242,7 +242,7 @@ fn final_exit_without_pidfd_ready_renames_zero_reads_and_silences_mem_refusals()
         "an unreaped worker keeps the pidfd unready"
     );
     assert!(
-        crate::process::whole_group_proven_exited(&view, None),
+        matches!(view.life_within(None), crate::process::Life::Ended(_)),
         "the /proc walk proves the final exit before the pidfd is ready"
     );
     assert!(

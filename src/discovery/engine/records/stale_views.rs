@@ -73,11 +73,9 @@ pub(in crate::discovery::engine) fn stale_process_views(
 }
 
 /// True when every stale view names an original generation that is
-/// provably gone two ways: the retained pin answers exited (no live
-/// generation, no poll error) and the pid has no live generation right
-/// now (reaped, zombie, or dead) — the ordinary end of those processes.
-/// Reuse-safe: a pid reused by a live process reads live, and an
-/// unreadable pid, an unanswerable pin, or an unknown view reads
+/// provably gone: it has ended, and no other process has its number by
+/// now — the ordinary end of those processes. A number taken again, an
+/// unreadable one, an unanswerable pin, or an unknown view reads
 /// unproven — all fail closed (loud). The caller holds a non-empty
 /// stale set.
 pub(in crate::discovery::engine) fn stale_views_all_dead(
@@ -90,9 +88,9 @@ pub(in crate::discovery::engine) fn stale_views_all_dead(
             .iter()
             .chain(extra_views.iter().copied())
             .find(|view| view.id() == *id)
-            .is_some_and(|view| {
-                view.original_exited() == Ok(true) && process::ended_generation_dead(view.pid())
-            })
+            .is_some_and(
+                |view| matches!(view.life(), Life::Ended(proof) if !proof.number_taken_again()),
+            )
     })
 }
 

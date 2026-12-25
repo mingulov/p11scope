@@ -193,7 +193,7 @@ pub(super) fn manifest_object_key(manifest: &Manifest, object: u32) -> Option<(O
 /// exited, or the PID never named one), or it is alive but unscannable
 /// and its modules stay unknown rather than absent.
 pub(super) fn missing_named_process_message(pid: u32) -> String {
-    if crate::process::generation_gone(pid) {
+    if crate::process::look(pid).is_free() {
         crate::process::MissingNamedProcess { pid }.to_string()
     } else {
         format!("process with PID {pid} could not be scanned; its modules are unknown, not absent")

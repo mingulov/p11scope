@@ -127,52 +127,53 @@ fn mixed_missing_owner_falls_back_to_pid_proof() {
     }
 }
 
-/// Killing twin: a fallback-pinned (start-time-only) owner that is
-/// an unreaped zombie still matches its weak pin, but its recorded
-/// exit always wins — relief skips it (the victim stays queued) and
+/// Killing twin: a fallback-pinned (start-time-only) owner with a
+/// recorded exit has ended, whether or not its weak pin still matches a
+/// running process: the recorded exit always wins — relief skips it (the victim stays queued) and
 /// the refusal files the R2 loss instead of attributing dead work to
 /// a live generation.
 #[test]
 fn mixed_weak_owned_zombie_with_exit_files_loss() {
-    let (mut engine, _proc) = relief_full_queue_engine();
-    let mut child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
-    let pid = child.pid();
-    wait_sleep_child_settled(pid);
-    let view = ProcessViewId::for_test(6_021);
-    let weak =
-        crate::process::start_time_pinned_process_view_for_test(view, pid).expect("weak view");
-    assert!(
-        !weak.retained_pin().has_pidfd(),
-        "fixture precondition: the owner pin is a weak fallback"
-    );
-    engine.view_table.views.push(weak);
-    child
-        .inner_mut()
-        .kill()
-        .expect("kill the owner without reaping it");
-    wait_sleep_child_zombie(pid);
-    assert!(
-        engine.view_table.views[0].still_the_same(),
-        "fixture precondition: the weak pin still matches the zombie"
-    );
-    let victim = FAKE_PID_FLOOR;
-    engine.leader_exit.order.exits.insert((pid, 6_000));
-    let accepted = engine.request_refresh_consumed_for_matched(pid, Some(4_000_000), view, 5_000);
-    assert_eq!(
-        r2_refusal(&engine, accepted),
-        R2Refusal {
-            accepted: false,
-            truncated: 1,
-            dropped: 0,
-            dropped_unknown: 1,
-            max_dropped_age_ms: None,
-            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+    for finished in [true, false] {
+        let (mut engine, _proc) = relief_full_queue_engine();
+        let mut child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+        let pid = child.pid();
+        wait_sleep_child_settled(pid);
+        let view = ProcessViewId::for_test(6_021);
+        let weak =
+            crate::process::start_time_pinned_process_view_for_test(view, pid).expect("weak view");
+        assert!(
+            !weak.retained_pin().has_pidfd(),
+            "fixture precondition: the owner pin is a weak fallback"
+        );
+        engine.view_table.views.push(weak);
+        if finished {
+            child
+                .inner_mut()
+                .kill()
+                .expect("kill the owner without reaping it");
+            wait_sleep_child_zombie(pid);
         }
-    );
-    assert!(
-        engine.refresh_queue.contains_key(&victim),
-        "relief skipped the weak dead owner: the victim stays queued"
-    );
+        assert_eq!(engine.view_table.views[0].still_the_same(), !finished);
+        let victim = FAKE_PID_FLOOR;
+        engine.leader_exit.order.exits.insert((pid, 6_000));
+        let accepted = engine.request_refresh_consumed_for_matched(pid, Some(4_000_000), view, 5_000);
+        assert_eq!(
+            r2_refusal(&engine, accepted),
+            R2Refusal {
+                accepted: false,
+                truncated: 1,
+                dropped: 0,
+                dropped_unknown: 1,
+                max_dropped_age_ms: None,
+                refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+            }
+        );
+        assert!(
+            engine.refresh_queue.contains_key(&victim),
+            "relief skipped the weak dead owner: the victim stays queued"
+        );
+    }
 }
 
 /// Killing twin, victimless: same weak-zombie owner without relief

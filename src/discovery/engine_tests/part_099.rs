@@ -272,7 +272,9 @@ fn midfinal_residual_late_proven_exit_settles_in_empty_terminal_batch() {
     engine.loader.pin_probe_script.borrow_mut().extend([
         PinProbeAnswer::Exited(Ok(false)),
         PinProbeAnswer::Exited(Ok(false)),
-        PinProbeAnswer::State(Some(Ok(crate::process::OriginalGenerationState::Exited))),
+        PinProbeAnswer::State(Some(crate::process::Life::Ended(
+            crate::process::EndProof::for_test(1, false),
+        ))),
     ]);
     engine
         .apply_quiesced_discovery(&mut session, Vec::new(), 0)

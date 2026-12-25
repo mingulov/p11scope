@@ -196,7 +196,7 @@ fn maps_of(pid: u32, key: ObjectKey, deadline: std::time::Instant) -> Maps {
     match pin.as_ref().and_then(|pin| pin_maps(pin, key, deadline)) {
         Some(true) => Maps::Yes,
         Some(false) => Maps::No,
-        None if crate::process::process_proven_exited(pid)
+        None if crate::process::number_is_free(pid)
             || pin.is_some_and(|pin| pin.original_exited() == Ok(true)) =>
         {
             Maps::ProcessGone

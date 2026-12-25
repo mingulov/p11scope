@@ -19,7 +19,7 @@ fn resume_exec_bracket_admits_each_generation_check_and_the_read() {
                     return None;
                 }
                 operations.set(operations.get() + 1);
-                Some(GenerationProof::Current)
+                Some(Life::Runs)
             },
             |admit| {
                 if !admit() {
@@ -45,47 +45,49 @@ fn resume_exec_bracket_admits_each_generation_check_and_the_read() {
             );
         }
     }
+    let ended = || Life::Ended(crate::process::EndProof::for_test(1, false));
+    let unknown = || Life::Unknown("refused".into());
     for (opening, closing, link, expected) in [
         (
-            GenerationProof::Changed,
-            GenerationProof::Current,
+            ended(),
+            Life::Runs,
             LinkRead::Target(b"/bin/sh".to_vec()),
             None,
         ),
         (
-            GenerationProof::Unknown,
-            GenerationProof::Current,
+            unknown(),
+            Life::Runs,
             LinkRead::Target(b"/bin/sh".to_vec()),
             None,
         ),
         (
-            GenerationProof::Current,
-            GenerationProof::Unknown,
+            Life::Runs,
+            unknown(),
             LinkRead::Target(b"/bin/sh".to_vec()),
             None,
         ),
         (
-            GenerationProof::Current,
-            GenerationProof::Changed,
+            Life::Runs,
+            ended(),
             LinkRead::Target(b"/bin/sh".to_vec()),
             None,
         ),
         (
-            GenerationProof::Current,
-            GenerationProof::Current,
+            Life::Runs,
+            Life::Runs,
             LinkRead::Unknown,
             None,
         ),
         (
-            GenerationProof::Current,
-            GenerationProof::Current,
+            Life::Runs,
+            Life::Runs,
             LinkRead::Target(b"/bin/sh".to_vec()),
             Some(Some(b"/bin/sh".to_vec())),
         ),
     ] {
         let (mut budget, _) = credited_resume_budget(3);
         let reads = std::cell::Cell::new(0u64);
-        let mut probes = [opening, closing].into_iter();
+        let mut probes = [opening.clone(), closing.clone()].into_iter();
         let got = resume_view_exec(
             &mut budget,
             |admit| admit().then(|| probes.next().unwrap()),
@@ -100,7 +102,7 @@ fn resume_exec_bracket_admits_each_generation_check_and_the_read() {
             got, expected,
             "opening {opening:?}, closing {closing:?}, link {link:?}"
         );
-        if opening != GenerationProof::Current {
+        if opening != Life::Runs {
             assert_eq!(reads.get(), 0, "no readlink after a failed opening probe");
         }
     }
@@ -151,7 +153,7 @@ fn metered_primitives_issue_one_native_call_per_admitted_unit() {
             ))
     });
     run("pidfd generation", 1, &mut |admit| {
-        pidfd.metered_generation(admit) == Some(GenerationProof::Current)
+        pidfd.life_metered(admit) == Some(Life::Runs)
     });
     run("fstat", 1, &mut |admit| {
         matches!(
@@ -180,27 +182,28 @@ fn metered_primitives_issue_one_native_call_per_admitted_unit() {
 fn generation_verdicts_distinguish_change_from_unknown() {
     let pid = std::process::id();
     let reused = crate::process::reused_process_view_for_test(ProcessViewId::for_test(92), pid).unwrap();
-    assert_eq!(
-        reused.metered_generation(&mut || true),
-        Some(GenerationProof::Changed)
-    );
+    assert!(matches!(
+        reused.life_metered(&mut || true),
+        Some(Life::Ended(proof)) if proof.number_taken_again()
+    ));
     let unprovable =
         crate::process::unprovable_process_view_for_test(ProcessViewId::for_test(93), pid).unwrap();
-    assert_eq!(
-        unprovable.metered_generation(&mut || true),
-        Some(GenerationProof::Unknown)
-    );
+    assert!(matches!(
+        unprovable.life_metered(&mut || true),
+        Some(Life::Unknown(_))
+    ));
     let current =
         crate::process::start_time_pinned_process_view_for_test(ProcessViewId::for_test(94), pid).unwrap();
     assert_eq!(
-        current.metered_generation(&mut || true),
-        Some(GenerationProof::Current)
+        current.life_metered(&mut || true),
+        Some(Life::Runs)
     );
 
     let mut budget =
         CaptureWorkBudget::default().with_retained_file_facts(RetainedFileFacts::default());
     let mut closing = ClosingGeneration::reserve(&mut budget).expect("credit");
     let mut probes = 0;
+    let ended = || Life::Ended(crate::process::EndProof::for_test(1, false));
     let starved = closing.verdict(|admit| {
         probes += 1;
         for _ in 0..CLOSING_GENERATION_UNITS + 1 {
@@ -208,17 +211,13 @@ fn generation_verdicts_distinguish_change_from_unknown() {
                 return None;
             }
         }
-        Some(GenerationProof::Changed)
+        Some(ended())
     });
-    assert_eq!(
-        starved,
-        GenerationProof::Unknown,
+    assert!(
+        matches!(starved, Life::Unknown(_)),
         "an over-budget probe proves nothing"
     );
-    assert_eq!(
-        closing.verdict(|_| Some(GenerationProof::Changed)),
-        GenerationProof::Unknown
-    );
+    assert_eq!(closing.verdict(|_| Some(ended())), starved);
     assert_eq!(probes, 1, "one probe, its verdict shared");
     let mut refused =
         CaptureWorkBudget::default().with_retained_file_facts(RetainedFileFacts::default());
@@ -370,11 +369,10 @@ fn procfs_enoent_on_a_live_process_proves_nothing() {
     let pinned =
         crate::process::start_time_pinned_process_view_for_test(ProcessViewId::for_test(95), pid).unwrap();
     syscall_test::fail_nth(NativeOp::Open, 0, libc::ENOENT);
-    let verdict = pinned.metered_generation(&mut || true);
+    let verdict = pinned.life_metered(&mut || true);
     syscall_test::disarm();
-    assert_eq!(
-        verdict,
-        Some(GenerationProof::Unknown),
+    assert!(
+        matches!(verdict, Some(Life::Unknown(_))),
         "a hidden stat on a live pid is no exit"
     );
     syscall_test::fail_nth(NativeOp::Readlink, 0, libc::ENOENT);
@@ -396,9 +394,8 @@ fn procfs_enoent_on_a_live_process_proves_nothing() {
             .unwrap();
     child.kill().unwrap();
     child.wait().unwrap();
-    assert_eq!(
-        reaped.metered_generation(&mut || true),
-        Some(GenerationProof::Changed),
+    assert!(
+        matches!(reaped.life_metered(&mut || true), Some(Life::Ended(_))),
         "a reaped child is a proved change"
     );
 
@@ -767,7 +764,7 @@ fn every_metered_entry_point_issues_one_native_call_per_debit() {
         (
             "poll_ready_once",
             Box::new(|admit| {
-                let _ = view.metered_generation(admit);
+                let _ = view.life_metered(admit);
             }),
         ),
         (
@@ -795,9 +792,9 @@ fn every_metered_entry_point_issues_one_native_call_per_debit() {
             }),
         ),
         (
-            "metered_pid_generation",
+            "life_by_start_metered",
             Box::new(|admit| {
-                let _ = crate::process::metered_pid_generation(pid, start, admit);
+                let _ = crate::process::life_by_start_metered(pid, start, admit);
             }),
         ),
         (

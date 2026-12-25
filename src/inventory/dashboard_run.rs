@@ -100,7 +100,7 @@ pub fn run(
     // line, before budgets, sinks, or scans: there is nothing to observe.
     // The inner run fns keep their own flows for unit-test seams.
     if let crate::cli::ScopeArg::Pid(pid) = &scope
-        && crate::process::generation_gone(*pid)
+        && crate::process::look(*pid).is_free()
     {
         return Err(crate::process::MissingNamedProcess { pid: *pid }.into());
     }

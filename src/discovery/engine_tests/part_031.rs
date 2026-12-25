@@ -163,7 +163,7 @@ impl ShWrappedSleep {
         for pid in grandchildren.into_iter().chain(recorded) {
             let mut gone = false;
             for _ in 0..500 {
-                if crate::process::process_proven_exited(pid as u32) {
+                if crate::process::number_is_free(pid as u32) {
                     gone = true;
                     break;
                 }
@@ -265,7 +265,7 @@ fn sh_wrapped_sleep_close_fails_closed_on_unreadable_children() {
         "named failure reason, got {message:?}"
     );
     assert!(
-        crate::process::process_proven_exited(pid),
+        crate::process::number_is_free(pid),
         "the error path still reaps the shell"
     );
 }
@@ -313,7 +313,7 @@ fn sh_wrapped_sleep_drop_covers_an_unlistable_shell() {
     guard.grandchildren = vec![(i32::MAX, 0)];
     drop(guard);
     assert!(
-        crate::process::process_proven_exited(pid),
+        crate::process::number_is_free(pid),
         "drop still reaps an unlistable shell"
     );
 }
@@ -335,7 +335,7 @@ fn wait_for_zombie_state(pid: u32) {
 /// land asynchronously.
 fn wait_for_pid_gone(pid: u32, what: &str) {
     for _ in 0..500 {
-        if crate::process::process_proven_exited(pid) {
+        if crate::process::number_is_free(pid) {
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(2));
@@ -403,7 +403,7 @@ fn sh_wrapped_sleep_failed_proof_leaves_no_process() {
     assert!(loud.is_err(), "a never-forking shell must fail the proof");
     drop(guard);
     assert!(
-        crate::process::process_proven_exited(pid),
+        crate::process::number_is_free(pid),
         "a failed proof still cleans up its shell"
     );
 }
@@ -510,12 +510,12 @@ fn parked_sleep_spawns_parked_and_closes_loudly() {
     let sleeper = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
     let pid = sleeper.pid();
     assert!(
-        !crate::process::process_proven_exited(pid),
+        !crate::process::number_is_free(pid),
         "a just-spawned sleeper is alive"
     );
     sleeper.close();
     assert!(
-        crate::process::process_proven_exited(pid),
+        crate::process::number_is_free(pid),
         "close reaps the sleeper"
     );
 }
@@ -528,7 +528,7 @@ fn parked_sleep_drop_kills_without_a_close() {
     let first_pid = first.pid();
     drop(first);
     assert!(
-        crate::process::process_proven_exited(first_pid),
+        crate::process::number_is_free(first_pid),
         "drop kills an unparked sleeper"
     );
     let adoptee = ParkedSleep::adopt_proven(
@@ -540,7 +540,7 @@ fn parked_sleep_drop_kills_without_a_close() {
     let second_pid = adoptee.pid();
     drop(adoptee);
     assert!(
-        crate::process::process_proven_exited(second_pid),
+        crate::process::number_is_free(second_pid),
         "drop kills an adopted sleeper"
     );
 }
@@ -560,7 +560,7 @@ fn parked_sleep_failed_proof_leaves_no_process() {
     assert!(loud.is_err(), "a never-parking child must fail the proof");
     drop(guard);
     assert!(
-        crate::process::process_proven_exited(pid),
+        crate::process::number_is_free(pid),
         "a failed proof still cleans up its child"
     );
 }
@@ -611,12 +611,12 @@ fn parked_sleep_into_inner_transfers_custody_once() {
     let pid = guard.pid();
     let mut receiver = SystemScopeChildGuard::new(guard.into_inner());
     assert!(
-        !crate::process::process_proven_exited(pid),
+        !crate::process::number_is_free(pid),
         "relinquished child stays alive under its new owner"
     );
     receiver.reap().expect("receiver reaps");
     assert!(
-        crate::process::process_proven_exited(pid),
+        crate::process::number_is_free(pid),
         "receiver owns cleanup"
     );
 }

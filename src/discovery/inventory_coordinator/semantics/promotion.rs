@@ -497,9 +497,11 @@ fn consume_in_storage<Source: ProcessSource>(
             (AdmissionScope::Pid(pid), None) if pid != candidate.pin.pid() => false,
             // The scan behind this receipt read the live process through
             // this very pin, so its end since then changes no owner.
-            (AdmissionScope::Pid(_) | AdmissionScope::System, None) => {
-                candidate.pin.still_the_same() || candidate.pin.original_ended()
-            }
+            (AdmissionScope::Pid(_) | AdmissionScope::System, None) => match candidate.pin.life() {
+                Life::Runs => true,
+                Life::Ended(proof) => proof.by_pidfd(),
+                Life::Unknown(_) => false,
+            },
             _ => false,
         };
         if !guarded {

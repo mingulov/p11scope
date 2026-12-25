@@ -17,7 +17,7 @@ fn mid_scan_exit_race_with_live_leader_and_member_stays_loud() {
     let pid = group.pid();
     let member = group.tids[0];
     assert!(
-        !crate::process::process_is_zombie(pid),
+        !crate::process::main_thread_finished(pid),
         "the leader is running"
     );
     assert!(proc_task_is_live(pid, member), "the member thread is live");
@@ -38,11 +38,11 @@ fn mid_scan_exit_race_with_live_leader_and_member_stays_loud() {
         "the live group proves nothing exited"
     );
     assert!(
-        !view.final_exit_in_progress(None),
+        !matches!(view.life_within(None), crate::process::Life::Ended(_)),
         "a running leader fails the final-exit walk"
     );
     assert!(
-        !crate::process::process_proven_exited(pid),
+        !crate::process::number_is_free(pid),
         "a live group answers kill"
     );
     assert!(
@@ -75,7 +75,7 @@ fn mid_scan_exit_race_with_live_leader_and_member_stays_loud() {
         "the scan-start excuse claimed nothing"
     );
     assert!(
-        !crate::process::process_is_zombie(pid) && proc_task_is_live(pid, member),
+        !crate::process::main_thread_finished(pid) && proc_task_is_live(pid, member),
         "leader and member are still live at the verdict"
     );
 }
@@ -102,11 +102,11 @@ fn mid_scan_exit_proof_exhausted_budget_proves_nothing() {
         "the reaped group is gone by its pidfd"
     );
     assert!(
-        view.final_exit_in_progress_within(&mut LeaderExitReadBudget::for_final_exit_proof(None)),
+        matches!(view.life_within_budget(&mut LeaderExitReadBudget::for_final_exit_proof(None)), crate::process::Life::Ended(_)),
         "a fresh budget proves the reaped exit (control)"
     );
     assert!(
-        !view.final_exit_in_progress_within(&mut LeaderExitReadBudget::for_test(0)),
+        !matches!(view.life_within_budget(&mut LeaderExitReadBudget::for_test(0)), crate::process::Life::Ended(_)),
         "an exhausted budget never proves an exit, even a real one"
     );
 
@@ -115,7 +115,7 @@ fn mid_scan_exit_proof_exhausted_budget_proves_nothing() {
     wait_sleep_child_settled(live.pid());
     let live_view = ProcessView::open(ProcessViewId::for_test(722), live.pid()).unwrap();
     assert!(
-        !live_view.final_exit_in_progress_within(&mut LeaderExitReadBudget::for_test(0)),
+        !matches!(live_view.life_within_budget(&mut LeaderExitReadBudget::for_test(0)), crate::process::Life::Ended(_)),
         "an exhausted budget reads unproven on a live group"
     );
     assert!(
@@ -149,7 +149,7 @@ fn mid_scan_exit_race_with_unreaped_exit_goes_silent_but_counted() {
         || {
             child.inner_mut().kill().unwrap();
             let deadline = Instant::now() + Duration::from_secs(3);
-            while !crate::process::process_is_zombie(pid) {
+            while !crate::process::main_thread_finished(pid) {
                 assert!(Instant::now() < deadline, "the victim did not reach Z");
                 std::thread::sleep(Duration::from_millis(1));
             }
@@ -157,7 +157,7 @@ fn mid_scan_exit_race_with_unreaped_exit_goes_silent_but_counted() {
         false,
     );
     assert!(
-        crate::process::process_is_zombie(pid),
+        crate::process::main_thread_finished(pid),
         "the group is an unreaped zombie at the verdict"
     );
     assert_eq!(
@@ -166,7 +166,7 @@ fn mid_scan_exit_race_with_unreaped_exit_goes_silent_but_counted() {
         "pidfd: a zombie with no live members is a gone group"
     );
     assert!(
-        view.final_exit_in_progress(None),
+        matches!(view.life_within(None), crate::process::Life::Ended(_)),
         "leader and sole member past user mode prove the final exit"
     );
     for reason in mid_scan_exit_race_reasons() {

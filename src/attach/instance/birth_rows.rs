@@ -210,8 +210,9 @@ pub(super) fn common_retained_birth_words(
         return Err(BirthObservationRefusal::BindingMismatch);
     }
     let custody = binding.pin();
-    match custody.original_generation_state() {
-        Ok(state) if (state == crate::process::OriginalGenerationState::Current) == live => {}
+    match custody.life() {
+        crate::process::Life::Runs if live => {}
+        crate::process::Life::Ended(_) if !live => {}
         _ => return Err(BirthObservationRefusal::CustodyLost),
     }
     let custody_word = custody

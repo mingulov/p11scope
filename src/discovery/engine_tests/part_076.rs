@@ -405,7 +405,7 @@ fn refresh_queue_full_retry_of_a_gone_member_stays_unfinished() {
 /// an immediate read would race it.
 fn wait_sleep_child_zombie(pid: u32) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while !crate::process::process_is_zombie(pid) {
+    while !crate::process::main_thread_finished(pid) {
         assert!(
             std::time::Instant::now() < deadline,
             "the waiter must zombify within the deadline"

@@ -146,7 +146,7 @@ pub(super) fn pin_module_only(
         }
         None => {
             if let Scope::Pid(pid) = scope {
-                if crate::process::generation_gone(*pid) {
+                if crate::process::look(*pid).is_free() {
                     let skipped = Skipped {
                         subject: "process view".into(),
                         reason: "the named process exited before discovery; module-only capture retained no view of it"

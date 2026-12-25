@@ -733,7 +733,7 @@
             }
         };
         wait_for("zombie leader with the gated worker", &|| {
-            crate::process_is_zombie(pid) && task_tids(pid).len() == 2
+            crate::look(pid).gone() && task_tids(pid).len() == 2
         });
         let before = task_tids(pid);
         let worker = *before.iter().find(|tid| **tid != pid).unwrap();
@@ -749,7 +749,7 @@
         assert_eq!(old.state, b'Z');
         assert_eq!(old.start_time, birth);
         assert!(
-            !pin.final_exit_in_progress(&mut LeaderExitReadBudget::for_test(512)),
+            !matches!(pin.life_within(&mut LeaderExitReadBudget::for_test(512)), Life::Ended(_)),
             "a live worker keeps the zombie-leader group live"
         );
 
@@ -760,7 +760,7 @@
         assert_eq!(ready, *b"R", "the new image is up");
         wait_for("exec'd leader leaves, its thread lives", &|| {
             let tids = task_tids(pid);
-            crate::process_is_zombie(pid) && tids.len() == 2 && !tids.contains(&worker)
+            crate::look(pid).gone() && tids.len() == 2 && !tids.contains(&worker)
         });
         let after = task_tids(pid);
         let live = *after.iter().find(|tid| **tid != pid).unwrap();
@@ -796,7 +796,7 @@
             "an unlisted live thread after a non-leader exec keeps the group unproven"
         );
         assert!(
-            !pin.final_exit_in_progress(&mut LeaderExitReadBudget::for_test(512)),
+            !matches!(pin.life_within(&mut LeaderExitReadBudget::for_test(512)), Life::Ended(_)),
             "the listed live thread keeps the group live"
         );
 
@@ -870,10 +870,10 @@ int main(int argc, char **argv) {
             .unwrap();
         let pin = PidPin::open(child.id()).unwrap();
         assert!(pin.pidfd().is_ok(), "the proof needs a pidfd pin");
-        assert!(!pin.final_exit_in_progress(&mut LeaderExitReadBudget::for_test(512)));
+        assert!(!matches!(pin.life_within(&mut LeaderExitReadBudget::for_test(512)), Life::Ended(_)));
         child.kill().unwrap();
         child.wait().unwrap();
-        assert!(pin.final_exit_in_progress(&mut LeaderExitReadBudget::for_test(512)));
+        assert!(matches!(pin.life_within(&mut LeaderExitReadBudget::for_test(512)), Life::Ended(_)));
     }
 
     /// The real `/proc` walk arm of the final-exit proof, against a real

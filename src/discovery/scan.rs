@@ -25,7 +25,7 @@ use crate::discovery::scan_pass::{
 };
 use crate::discovery::sweep_attribution::is_caller_range;
 use crate::process::leader_exit::LeaderExitReadBudget;
-use crate::process::{ClosingProof, GenerationProof};
+use crate::process::{ClosingProof, Life};
 use crate::process::{
     MappedOpenError, MountNamespaceId, MountTableCache, PidPin, ProcessView, ProcessViewId,
 };

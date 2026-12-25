@@ -48,13 +48,12 @@ impl Engine {
         // Tri-state generation: a proven change mismatches (the binding
         // moved on); an UNPROVEN generation fails per-process (a poll or
         // /proc read error is not evidence the loader moved).
-        let sameness = self.view_table.views()[position].generation_sameness();
-        match sameness {
-            GenerationProof::Current => {}
-            GenerationProof::Changed => {
+        match self.view_table.views()[position].life() {
+            Life::Runs => {}
+            Life::Ended(_) => {
                 return AuthorityOutcome::Mismatch(AuthorityMismatch::GenerationChanged);
             }
-            GenerationProof::Unknown => {
+            Life::Unknown(_) => {
                 return AuthorityOutcome::Failed(classify_loader_step_error(
                     LoaderStep::Pin,
                     LoaderHelper::PinRevalidate,

@@ -103,7 +103,7 @@ impl ProcessView {
     /// field read, no probe): callers use it to price a liveness probe
     /// before issuing it — one unit for a pidfd poll, worst-case five
     /// for a fallback `/proc` start-time proof (see
-    /// `metered_pid_generation`).
+    /// `life_by_start_metered`).
     pub(crate) fn uses_pidfd_pin(&self) -> bool {
         self.pin.has_pidfd()
     }
@@ -322,28 +322,24 @@ impl ProcessView {
         self.pin.still_the_same()
     }
 
-    /// Tri-state generation sameness of this view's original process (see
-    /// [`PidPin::generation_sameness`]): authority re-proof's generation
-    /// check, where `Unknown` fails per-process instead of mismatching.
-    pub(crate) fn generation_sameness(&self) -> GenerationProof {
-        self.pin.generation_sameness()
+    /// Whether this view's original process runs (see [`PidPin::life`]).
+    pub(crate) fn life(&self) -> Life {
+        self.pin.life()
     }
 
     pub(crate) fn original_exited(&self) -> Result<bool, String> {
         self.pin.original_exited()
     }
 
-    /// One metered generation probe of this view's original process (see
-    /// [`PidPin::metered_generation`]).
-    pub(crate) fn metered_generation(
-        &self,
-        admit: &mut dyn FnMut() -> bool,
-    ) -> Option<GenerationProof> {
-        self.pin.metered_generation(admit)
+    /// Whether the process has ended or its main thread runs no more: then a
+    /// scan of it that failed is its end, and no gap.
+    pub(crate) fn runs_no_more(&self) -> bool {
+        matches!(self.life(), Life::Ended(_)) || runs_no_more(self.pid())
     }
 
-    pub(crate) fn original_generation_state(&self) -> Result<OriginalGenerationState, String> {
-        self.pin.original_generation_state()
+    /// [`Self::life`] within a budget (see [`PidPin::life_metered`]).
+    pub(crate) fn life_metered(&self, admit: &mut dyn FnMut() -> bool) -> Option<Life> {
+        self.pin.life_metered(admit)
     }
 
     /// Whether this view already crossed into the cold retained-member
@@ -356,7 +352,7 @@ impl ProcessView {
     /// The closing generation proof of a warm view through the metered
     /// primitives: one `stat` of the mount-namespace link (compared with
     /// the namespace retained at admission), then one generation probe
-    /// ([`Self::metered_generation`]), so the namespace read is proven to
+    /// ([`Self::life_metered`]), so the namespace read is proven to
     /// be the original process's. Each native call is one admitted unit
     /// and none retries. `None` is a refused admission.
     pub(crate) fn metered_closing_proof(
@@ -382,12 +378,12 @@ impl ProcessView {
         if let Err(reason) = ensure_same_mount_namespace(self.mount_namespace, namespace) {
             return Some(ClosingProof::Failed(reason));
         }
-        Some(match self.metered_generation(admit)? {
-            GenerationProof::Current => ClosingProof::Current,
-            GenerationProof::Changed => {
+        Some(match self.life_metered(admit)? {
+            Life::Runs => ClosingProof::Current,
+            Life::Ended(_) => {
                 ClosingProof::Failed("original process exited during filesystem access".into())
             }
-            GenerationProof::Unknown => ClosingProof::Failed(
+            Life::Unknown(_) => ClosingProof::Failed(
                 "cannot prove the original process generation during filesystem access".into(),
             ),
         })
@@ -411,21 +407,9 @@ impl ProcessView {
         })
     }
 
-    /// Whether this view's original thread group has exited or can never
-    /// run user code again (see `PidPin::final_exit_in_progress`).
-    /// `until_ns` is the caller's own deadline.
-    pub(crate) fn final_exit_in_progress(&self, until_ns: Option<u64>) -> bool {
-        self.final_exit_in_progress_within(
-            &mut leader_exit::LeaderExitReadBudget::for_final_exit_proof(until_ns),
-        )
-    }
-
-    /// [`Self::final_exit_in_progress`] charged to a caller-owned budget.
-    pub(crate) fn final_exit_in_progress_within(
-        &self,
-        work: &mut leader_exit::LeaderExitReadBudget,
-    ) -> bool {
-        self.pin.final_exit_in_progress(work)
+    /// [`Self::life_within`] charged to a caller-owned budget.
+    pub(crate) fn life_within_budget(&self, work: &mut leader_exit::LeaderExitReadBudget) -> Life {
+        self.pin.life_within(work)
     }
 
     pub(crate) fn run_while_same<T>(&self, action: impl FnOnce() -> T) -> Result<T, String> {

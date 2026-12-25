@@ -271,6 +271,6 @@ impl ScanPassOwner {
 /// work would stall churn under cap pressure. Only a proof reclaims (a
 /// different start time, or no process holding the pid); an unknown
 /// verdict sorts live (never evict on missing proof).
-pub(super) fn generation_live_from(proof: crate::process::GenerationProof) -> bool {
-    proof != crate::process::GenerationProof::Changed
+pub(super) fn generation_live_from(life: &crate::process::Life) -> bool {
+    !matches!(life, crate::process::Life::Ended(_))
 }

@@ -580,11 +580,11 @@ impl ProcessSource for OsProcessSource {
 
     fn gone(&self, pid: u32) -> bool {
         // One stat read classifies both a reaped and an unreaped exit.
-        generation_dead(pid)
+        look(pid).gone()
     }
 
     fn proven_exited(&self, pid: u32) -> bool {
-        process_proven_exited(pid)
+        number_is_free(pid)
     }
 
     fn leader_proven_live(&self, pid: u32, pin: &PidPin) -> bool {
@@ -594,10 +594,11 @@ impl ProcessSource for OsProcessSource {
         // between the pin's open and this read (the tgid cannot name
         // another process while its group lives), so the live state is
         // the pinned leader's. A fallback pin never proves: equal
-        // ticks cannot distinguish two generations. The same two reads
-        // as the legacy composition (one stat, one pidfd poll), never
-        // a native query.
-        leader_stat_live(pid) && pin.has_pidfd() && pin.still_the_same()
+        // ticks cannot distinguish two generations. One stat and one
+        // pidfd poll, never a native query.
+        pin.has_pidfd()
+            && matches!(look(pid), Look::Held(stat) if !stat.dead())
+            && pin.still_the_same()
     }
 
     fn leader_exit_observation(
@@ -609,7 +610,7 @@ impl ProcessSource for OsProcessSource {
     }
 
     fn cold_zombie_exe(&self, pin: &Arc<PidPin>) -> Result<Option<ExeIdentity>, String> {
-        if !process_is_zombie(pin.pid()) {
+        if !pin.main_thread_gone() {
             return Ok(None);
         }
         // A scratch budget bounds the mint's own charges; the mint is a

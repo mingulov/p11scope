@@ -2,6 +2,16 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! exit_proof_tests.rs.
 use super::*;
+use crate::process::{Life, Look};
+
+/// `None`: it runs. Otherwise whether its number is another one's now.
+fn ended(pid: u32, start_time: u64) -> Option<bool> {
+    match crate::process::life_by_start(pid, start_time) {
+        Life::Runs => None,
+        Life::Ended(proof) => Some(proof.number_taken_again()),
+        Life::Unknown(why) => panic!("{why}"),
+    }
+}
 
 /// Capture end with the view still held: the pin's whole-group proof
 /// decides (the start-time fallback is for dropped views only). A held
@@ -96,21 +106,17 @@ fn a_released_view_id_never_decides_another_process_record() {
 
 /// Capture end, dropped view: an unreaped zombie leader of the retained
 /// generation with no member left is a whole group that exited; the
-/// sole-task read is the leader's own tid only (a multi-threaded
-/// process, like this test binary, never passes it).
+/// thread count of its record says so.
 #[test]
 fn capture_end_proves_an_unreaped_single_task_zombie() {
     use crate::discovery::exit_rescan::{ExitProof, ExitRescan};
     let mut child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
     let pid = child.pid();
     let start_time = crate::process::process_start_time(pid).unwrap();
-    assert!(
-        !crate::process::pid_generation_ended(pid, start_time),
-        "live"
-    );
+    assert!(ended(pid, start_time).is_none(), "live");
     child.inner_mut().kill().unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while !crate::process::process_is_zombie(pid) {
+    while !crate::process::main_thread_finished(pid) {
         assert!(std::time::Instant::now() < deadline, "never reached zombie");
         std::thread::yield_now();
     }
@@ -128,19 +134,18 @@ fn capture_end_proves_an_unreaped_single_task_zombie() {
         engine.budget.exit_rescans().records()[0].proof,
         ExitProof::Proven
     );
-    assert!(crate::process::leader_is_sole_task(pid));
+    assert!(matches!(crate::process::look(pid), Look::Held(stat) if stat.threads() == Some(1)));
+    assert_eq!(ended(pid, start_time), Some(false));
     child.inner_mut().wait().unwrap();
     drop(child);
-    // This multi-threaded test process is no sole-task zombie.
-    std::thread::scope(|scope| {
-        let (tx, rx) = std::sync::mpsc::channel::<()>();
-        scope.spawn(move || rx.recv().ok());
-        assert!(!crate::process::leader_is_sole_task(std::process::id()));
-        drop(tx);
-    });
     let me = std::process::id();
     let my_start = crate::process::process_start_time(me).unwrap();
-    assert!(!crate::process::pid_generation_ended(me, my_start));
+    assert_eq!(ended(me, my_start), None);
+    assert_eq!(
+        ended(me, my_start + 1),
+        Some(true),
+        "another process has it"
+    );
 }
 
 /// Capture end, dropped view: a zombie leader of the retained generation
@@ -154,12 +159,12 @@ fn capture_end_keeps_a_zombie_leader_with_a_live_member_unproven() {
     group.leave_leader();
     let pid = group.pid();
     assert!(
-        crate::process::process_is_zombie(pid),
+        crate::process::main_thread_finished(pid),
         "a real zombie leader"
     );
     assert!(proc_task_is_live(pid, group.tids[0]), "a live member");
     let start_time = crate::process::process_start_time(pid).unwrap();
-    assert!(!crate::process::leader_is_sole_task(pid));
+    assert_eq!(ended(pid, start_time), None);
     let mut engine = Engine::empty();
     engine.budget.exit_rescans_mut().hold(ExitRescan::new(
         ProcessViewId::for_test(9902),

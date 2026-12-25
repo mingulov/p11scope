@@ -559,7 +559,7 @@ fn prepared_provider_binds_a_process_that_ended_after_its_scan() {
     assert_eq!(fixture.admit_ended(0), Ok(()));
     let bindings = fixture.scene.coordinator.semantic_bindings();
     let binding = bindings.get(caller).expect("the ended caller is bound");
-    assert!(binding.pin().original_ended());
+    assert_eq!(binding.pin().original_exited(), Ok(true));
 }
 
 #[test]

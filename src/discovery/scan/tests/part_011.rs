@@ -351,7 +351,7 @@ impl ScanMemory for ExitMidScanMemory {
                 // A start-time fallback pin never flips for an
                 // unreaped zombie, so the zombie state itself is the
                 // wait condition; the test asserts the pin blindness.
-                while !crate::process::process_is_zombie(self.pid) {
+                while !crate::process::main_thread_finished(self.pid) {
                     assert!(
                         std::time::Instant::now() < deadline,
                         "the killed scan target must become a zombie promptly"
@@ -367,7 +367,7 @@ impl ScanMemory for ExitMidScanMemory {
                     std::thread::sleep(std::time::Duration::from_millis(1));
                 }
                 assert!(
-                    crate::process::process_is_zombie(self.pid),
+                    crate::process::main_thread_finished(self.pid),
                     "the mid-scan target exits, it is not reused"
                 );
             }
@@ -606,11 +606,10 @@ fn module_with_only_executable_mappings_keeps_its_no_table_row() {
 }
 
 /// Fallback-pin twin: the target exits mid-scan under a start-time
-/// fallback pin, which reads the unreaped zombie as alive. Tier-3
-/// review I1 (`opus-rv-zero-byte-snapshot-t3`): a fallback pin cannot
-/// prove a whole-group exit — a zombie leader with live members reads
-/// identically — so the zero-byte snapshots keep the read wording
-/// instead of naming an exit they cannot prove. No vacuous no-table
+/// fallback pin. The wording rests on the count of the threads
+/// ([`ProcessView::life_within`]), which needs a pidfd: without one only a
+/// free number proves the end, and this one is not collected yet. So the
+/// zero-byte snapshots keep the read wording. No vacuous no-table
 /// row either way.
 #[test]
 fn zero_byte_snapshot_of_a_fallback_pinned_zombie_keeps_the_read_wording() {
@@ -630,11 +629,11 @@ fn zero_byte_snapshot_of_a_fallback_pinned_zombie_keeps_the_read_wording() {
     )
     .expect("a mid-scan exit names its gaps, it does not error");
     assert!(
-        view.still_the_same(),
-        "the fallback pin reads the zombie as alive"
+        !view.still_the_same() && !matches!(view.life_within(None), Life::Ended(_)),
+        "it has finished, and its threads cannot be counted"
     );
     assert!(
-        crate::process::process_is_zombie(view.pid()),
+        crate::process::main_thread_finished(view.pid()),
         "the mid-scan exit really happened"
     );
     let reasons: Vec<&str> = outcome
@@ -688,7 +687,7 @@ fn zero_byte_snapshot_of_an_exiting_leader_with_a_live_member_keeps_the_read_wor
     let pid = group.pid();
     let worker = group.tids[0];
     assert!(
-        !crate::process::process_is_zombie(pid),
+        !crate::process::main_thread_finished(pid),
         "the leader is still alive"
     );
     assert!(
@@ -735,7 +734,7 @@ fn zero_byte_snapshot_with_an_exhausted_exit_budget_keeps_the_read_wording() {
     group.leave_leader();
     let pid = group.pid();
     assert!(
-        crate::process::process_is_zombie(pid),
+        crate::process::main_thread_finished(pid),
         "the leader really exited"
     );
     assert!(
@@ -779,7 +778,7 @@ fn zero_byte_snapshot_of_a_pidfd_pinned_reaped_process_names_the_exit() {
     child.kill().expect("the child dies on demand");
     child.wait().expect("the child is reaped");
     assert!(
-        crate::process::process_proven_exited(pid),
+        crate::process::number_is_free(pid),
         "fixture precondition: the pid names no process"
     );
     assert_eq!(
@@ -808,7 +807,7 @@ fn zero_byte_snapshot_of_a_fallback_pinned_reaped_process_names_the_exit() {
     child.kill().expect("the child dies on demand");
     child.wait().expect("the child is reaped");
     assert!(
-        crate::process::process_proven_exited(pid),
+        crate::process::number_is_free(pid),
         "fixture precondition: the pid names no process"
     );
     assert_eq!(
@@ -833,7 +832,7 @@ fn zero_byte_snapshot_of_a_reused_pid_keeps_the_read_wording() {
         "a start-time mismatch reads exited through the pin"
     );
     assert!(
-        !crate::process::process_proven_exited(pid),
+        !crate::process::number_is_free(pid),
         "the current occupant is live"
     );
     assert!(

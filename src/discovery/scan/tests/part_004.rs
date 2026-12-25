@@ -847,11 +847,11 @@ fn mem_eacces_on_dead_leader_with_live_member_stays_unavailable() {
     group.leave_leader();
     let pid = group.pid();
     assert!(
-        crate::process::process_is_zombie(pid),
+        crate::process::main_thread_finished(pid),
         "fixture precondition: the leader is Z"
     );
     assert!(
-        crate::process::generation_dead(pid),
+        crate::process::look(pid).gone(),
         "fixture precondition: leader-Z reads dead via the bare pid"
     );
     let view = ProcessView::open(ProcessViewId::for_test(77), pid)

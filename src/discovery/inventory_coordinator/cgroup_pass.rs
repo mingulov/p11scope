@@ -305,12 +305,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                             if !probing {
                                 return false;
                             }
-                            let gone = match crate::process::metered_pid_generation(
+                            let gone = match crate::process::life_by_start_metered(
                                 pid,
                                 start_time,
                                 &mut || work.try_charge(1),
                             ) {
-                                Some(crate::process::GenerationProof::Changed) => true,
+                                Some(crate::process::Life::Ended(_)) => true,
                                 Some(_) => false,
                                 None => {
                                     probing = false;

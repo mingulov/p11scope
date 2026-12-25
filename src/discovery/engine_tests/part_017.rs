@@ -410,11 +410,61 @@ fn an_ordinary_dynamic_target_binds_its_live_loader_context() {
 #[test]
 fn arming_a_view_without_an_executable_is_not_armable_not_partial() {
     assert_no_executable_loader_arm(false);
+    assert_no_executable_loader_arm(true);
 }
 
+/// Its main thread has finished while another one runs, so the program goes on
+/// without an executable link; a start time is not enough to arm it.
 #[test]
 fn a_start_time_only_zombie_cannot_bypass_full_image_custody() {
-    assert_no_executable_loader_arm(true);
+    let mut group = crate::process::cold_view_tests::ColdLeaderSubject::spawn(1);
+    group.leave_leader();
+    let pid = group.pid();
+    let view =
+        crate::process::start_time_pinned_process_view_for_test(ProcessViewId::for_test(0), pid)
+            .unwrap();
+    assert!(process::main_thread_finished(pid));
+    assert!(view.still_the_same(), "another thread runs");
+    assert_eq!(
+        std::fs::read_link(format!("/proc/{pid}/exe")).map_err(|error| error.kind()),
+        Err(std::io::ErrorKind::NotFound)
+    );
+
+    let mut engine = Engine::empty();
+    engine.view_table.views.push(view);
+    let mut session = ScriptedSession::default();
+    let armed = engine.arm_loader_or_partial(
+        0,
+        &mut session,
+        &mut true,
+        &mut PendingViewRetirements::new(),
+    );
+    assert!(!armed.unwrap(), "weak custody never arms the dead leader");
+    assert_eq!(
+        engine.publish.counters.object_skips,
+        [Skipped {
+            subject: "live loader arming".into(),
+            reason: "full-image custody requires the original pidfd".into(),
+        }]
+    );
+    assert_eq!(
+        engine.getter.loader_contexts,
+        BTreeMap::from([(
+            (ProcessViewId::for_test(0), LoaderAggregateKey::Unbound, false),
+            LoaderContextClass {
+                bound: false,
+                initial_set: false,
+            }
+        ),])
+    );
+    assert!(
+        engine
+            .loader_registry
+            .ids_for_view(ProcessViewId::for_test(0))
+            .is_empty()
+    );
+    assert_eq!(engine.loader_discovery().strategies.unavailable, 1);
+    group.call_three();
 }
 
 fn assert_no_executable_loader_arm(start_time_only: bool) {
@@ -452,7 +502,7 @@ fn assert_no_executable_loader_arm(start_time_only: bool) {
     // pidfd's final readiness. Wait for the actual claimed zombie within the
     // same total bound. Never reap: the weak twin needs its unreaped start time.
     let exe = format!("/proc/{pid}/exe");
-    while std::fs::read_link(&exe).is_ok() || !process::process_is_zombie(pid) {
+    while std::fs::read_link(&exe).is_ok() || !process::main_thread_finished(pid) {
         assert!(
             std::time::Instant::now() < deadline,
             "SIGKILLed child did not become an unreaped zombie"
@@ -475,49 +525,15 @@ fn assert_no_executable_loader_arm(start_time_only: bool) {
         "the zombie fixture must present exe-ENOENT"
     );
     assert!(
-        process::process_is_zombie(pid),
+        process::main_thread_finished(pid),
         "the fixture must retain stat Z"
     );
-    assert_eq!(view.still_the_same(), start_time_only);
-    assert_eq!(view.original_exited(), Ok(!start_time_only));
+    assert!(!view.still_the_same());
+    assert_eq!(view.original_exited(), Ok(true));
 
     let mut engine = Engine::empty();
     engine.view_table.views.push(view);
     let mut session = ScriptedSession::default();
-    if start_time_only {
-        let armed = engine.arm_loader_or_partial(
-            0,
-            &mut session,
-            &mut true,
-            &mut PendingViewRetirements::new(),
-        );
-        assert!(!armed.unwrap(), "weak custody never arms the dead leader");
-        assert_eq!(
-            engine.publish.counters.object_skips,
-            [Skipped {
-                subject: "live loader arming".into(),
-                reason: "full-image custody requires the original pidfd".into(),
-            }]
-        );
-        assert_eq!(
-            engine.getter.loader_contexts,
-            BTreeMap::from([(
-                (ProcessViewId::for_test(0), LoaderAggregateKey::Unbound, false),
-                LoaderContextClass {
-                    bound: false,
-                    initial_set: false,
-                }
-            ),])
-        );
-        assert!(
-            engine
-                .loader_registry
-                .ids_for_view(ProcessViewId::for_test(0))
-                .is_empty()
-        );
-        assert_eq!(engine.loader_discovery().strategies.unavailable, 1);
-        return;
-    }
     assert!(matches!(
         engine.arm_loader_for_view(
             0,

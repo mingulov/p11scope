@@ -304,9 +304,9 @@ pub(in crate::discovery::engine) fn discover_plan(
                 // resolution and discovery gaps like a cgroup member and
                 // reports an empty PARTIAL plan. A missing view for a live
                 // pid stays a programmer error (fatal). A zombie named pid
-                // stays fatal too (deferred): generation_gone is false for
-                // zombies, only reaped exits take the gap path above.
-                if process::generation_gone(*pid) {
+                // stays fatal too (deferred): its number is not free,
+                // and only collected exits take the gap path above.
+                if process::look(*pid).is_free() {
                     if let Some(skipped) = discovered.cgroup.unreadable_member(
                         *pid,
                         true,
@@ -328,7 +328,7 @@ pub(in crate::discovery::engine) fn discover_plan(
                 }
                 // A zombie is an exited generation: silent like a reaped
                 // exit instead of an unreadable-member skip.
-                let gone = process::scan_failure_gone(false, *pid);
+                let gone = process::runs_no_more(*pid);
                 if let Some(skipped) = discovered.cgroup.unreadable_member(
                     *pid,
                     gone,
@@ -557,7 +557,7 @@ pub(in crate::discovery::engine) fn discover_plan(
                 // A zombie is an exited generation even when the pin fell
                 // back to /proc identity: silent like a reaped exit
                 // instead of an unreadable-member skip.
-                let gone = process::scan_failure_gone(view.original_exited() == Ok(true), *pid);
+                let gone = view.runs_no_more();
                 if let Some(skipped) = discovered.cgroup.unreadable_member(
                     *pid,
                     gone,

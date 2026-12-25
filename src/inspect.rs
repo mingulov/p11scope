@@ -727,7 +727,7 @@ fn run_with_view(
         Err(reason) => {
             // A pid with no live process fails with the one operator line;
             // anything else keeps the cause-naming hard error below.
-            if crate::process::generation_gone(pid) {
+            if crate::process::look(pid).is_free() {
                 return Err(crate::process::MissingNamedProcess { pid }.into());
             }
             return Err(unreadable_target_error(pid, &reason));

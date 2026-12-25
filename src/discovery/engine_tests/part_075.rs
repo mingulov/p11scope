@@ -826,12 +826,12 @@ fn same_batch_inline_exit_for_weak_zombie_owner_counts_the_original_loss() {
 }
 
 /// hg#2 retained-pid healthy twin: a stale inline exit (before the record
-/// hook) proves nothing about the weak owner's generation, so the matched
+/// hook) proves nothing about the weak owner, which runs, so the matched
 /// refusal still defers.
 #[test]
-fn same_batch_stale_inline_exit_for_weak_zombie_owner_still_defers_unfinished() {
+fn same_batch_stale_inline_exit_for_weak_owner_still_defers_unfinished() {
     let (mut engine, proc_root) = hg2_full_queue_engine();
-    let mut child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     let pid = child.pid();
     wait_sleep_child_settled(pid);
     let view = ProcessViewId::for_test(6_033);
@@ -840,11 +840,6 @@ fn same_batch_stale_inline_exit_for_weak_zombie_owner_still_defers_unfinished() 
     let admitted = weak.admitted_ns();
     engine.view_table.views.push(weak);
     engine.view_table.ids.set_next(6_034);
-    child
-        .inner_mut()
-        .kill()
-        .expect("kill the owner without reaping it");
-    wait_sleep_child_zombie(pid);
     std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
     let mut exec = exec_record_for(pid);
     exec.hook_ts_ns = admitted + 2_000_000;
@@ -871,4 +866,5 @@ fn same_batch_stale_inline_exit_for_weak_zombie_owner_still_defers_unfinished() 
             refresh_rows: vec![R2_UNFINISHED.to_string(), R2_RETRY_UNFINISHED.to_string(),],
         }
     );
+    child.close();
 }

@@ -12,7 +12,7 @@
 //! Failure policy: every refusal is fail-closed (`Err`/`None`), FDs close
 //! before their leases return, and leases are reserved before any FD opens,
 //! so a refusal path never opens anything. Unused-API note: `try_clone` and
-//! `process_is_zombie` are deliberately not consumed — a dup'd pidfd cannot
+//! `main_thread_gone` are deliberately not consumed — a dup'd pidfd cannot
 //! gate minting, and the member zombie check rides the same single stat read
 //! as the birth bracket (atomic where two reads would race).
 
@@ -27,7 +27,7 @@ use std::time::Instant;
 use crate::discovery::caller_registry::ExeIdentity;
 use crate::discovery::scan::CaptureWorkBudget;
 use crate::discovery::sweep_attribution::{RANGE_NOT_MAPPED, lease_refusal};
-use crate::process::{PidPin, TaskStat, generation_gone, process_start_time};
+use crate::process::{Look, PidPin, TaskStat, look, process_start_time};
 use scopekit_hostenv::lease::{FdLease, ReservationOwner};
 use scopekit_identity::file::keys::StatFileId;
 use scopekit_identity::file::map_files::map_files_entry_identity;
@@ -171,12 +171,13 @@ impl RetainedGroupMember {
         let retained = resources.pin().map_err(lease_refusal)?;
         let transient = resources.transient().map_err(lease_refusal)?;
         let tgid = original.pid();
-        if generation_gone(tgid) || !original.still_the_same() {
+        let Look::Held(leader) = look(tgid) else {
+            return Err("original process exited before member mint".to_string());
+        };
+        if !original.still_the_same() {
             return Err("original process exited before member mint".to_string());
         }
-        let leader_live = process_start_time(tgid)
-            .map_err(|_| "original process exited before member mint".to_string())?;
-        if original.start_time() != Some(leader_live) {
+        if original.start_time() != Some(leader.start_time()) {
             return Err(
                 "process generation changed before member mint (pid reuse or exec)".to_string(),
             );
@@ -251,7 +252,7 @@ impl RetainedGroupMember {
             tgid,
             tid: tid_hint,
             member_birth: birth1,
-            leader_birth: leader_live,
+            leader_birth: leader.start_time(),
         })
     }
 

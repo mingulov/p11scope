@@ -11,7 +11,7 @@ use super::*;
 #[derive(Debug)]
 pub(crate) enum PinProbeAnswer {
     Exited(Result<bool, String>),
-    State(Option<Result<OriginalGenerationState, String>>),
+    State(Option<Life>),
 }
 
 impl Engine {
@@ -36,9 +36,7 @@ impl Engine {
     /// Pops the next scripted generation-state answer, if the test armed
     /// one. A queued answer of the other kind is a script/code desync and
     /// panics loudly.
-    pub(crate) fn pop_pin_probe_state(
-        &self,
-    ) -> Option<Option<Result<OriginalGenerationState, String>>> {
+    pub(crate) fn pop_pin_probe_state(&self) -> Option<Option<Life>> {
         let mut script = self.loader.pin_probe_script.borrow_mut();
         match script.front() {
             None => None,

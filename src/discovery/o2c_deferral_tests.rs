@@ -155,11 +155,11 @@ fn deferred_apply_denied_arm_traces_the_apply_denied_site() {
     sibling.inner_mut().kill().unwrap();
     let sibling_pid = sibling.pid();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while !process::process_is_zombie(sibling_pid) && std::time::Instant::now() < deadline {
+    while !process::main_thread_finished(sibling_pid) && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     assert!(
-        process::process_is_zombie(sibling_pid),
+        process::main_thread_finished(sibling_pid),
         "the killed sibling is unreaped"
     );
     assert!(

@@ -198,7 +198,7 @@ impl Engine {
                     // pressure service passes keep their episode accounting.
                     if self.pressure.selected().is_none()
                         && self.exploratory_evictable_views().is_empty()
-                        && !process::generation_dead(pid)
+                        && !process::look(pid).gone()
                     {
                         self.mark_partial(CAPACITY_NO_VICTIM_SUBJECT, CAPACITY_NO_VICTIM_REASON);
                     }
@@ -270,7 +270,7 @@ impl Engine {
                     }
                     // A zombie is an exited generation: silent like a reaped
                     // exit instead of an unreadable-member skip.
-                    let gone = process::scan_failure_gone(false, pid);
+                    let gone = process::runs_no_more(pid);
                     skipped.extend(self.unread_newcomer(
                         pid,
                         gone,
@@ -488,7 +488,7 @@ impl Engine {
                     // A zombie is an exited generation even when the pin fell
                     // back to /proc identity: silent like a reaped exit
                     // instead of an unreadable-member skip.
-                    let gone = process::scan_failure_gone(view.original_exited() == Ok(true), pid);
+                    let gone = view.runs_no_more();
                     skipped.extend(self.unread_newcomer(
                         pid,
                         gone,

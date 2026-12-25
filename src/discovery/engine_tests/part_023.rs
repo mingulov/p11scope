@@ -204,7 +204,7 @@ fn refresh_newcomer_zombie_is_silent_like_a_reaped_exit() {
     // The third member arrives already dead but unreaped: a zombie newcomer.
     children.0[2].kill().unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while !process::process_is_zombie(pids[2]) {
+    while !process::main_thread_finished(pids[2]) {
         assert!(
             std::time::Instant::now() < deadline,
             "SIGKILLed child did not become an unreaped zombie"

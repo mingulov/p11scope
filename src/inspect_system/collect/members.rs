@@ -781,7 +781,7 @@ pub(in crate::inspect_system) fn member_not_scanned(
 ) -> MemberResult {
     // A zombie is an exited generation: silent like a reaped exit
     // instead of an unreadable-member gap.
-    let gone = crate::process::scan_failure_gone(false, pid);
+    let gone = crate::process::runs_no_more(pid);
     let status = match unreadable_member_skip(pid, gone, detail, noise) {
         Some(skip) => {
             gaps.push(PidGap::generic_member(pid, skip));

@@ -426,20 +426,19 @@ impl Engine {
             .is_none()
             .then(|| self.ordinary_selection_view(record, &binding, hook_matches))
             .flatten()
-            .map(|view| (view.id(), view.original_generation_state()));
+            .map(|view| (view.id(), view.life()));
         let authorized = if let Some(owner) = queued.terminal_owner {
             binding.attached
                 && hook_matches
                 && owner == binding.context
                 && queued.terminal_exports.contains(&identity)
         } else {
-            matches!(
-                ordinary_generation.as_ref(),
-                Some((_, Ok(OriginalGenerationState::Current)))
-            )
+            matches!(ordinary_generation.as_ref(), Some((_, Life::Runs)))
         };
         if !authorized {
-            if let Some((view, Ok(OriginalGenerationState::Exited))) = ordinary_generation {
+            if let Some((view, Life::Ended(proof))) = ordinary_generation
+                && !proof.number_taken_again()
+            {
                 return Ok(DiscoveryRecordOutcome::TerminalSelectionHandoff {
                     view,
                     owner: binding.context,

@@ -143,7 +143,7 @@
         wait_exit_event(leader, libc::PTRACE_EVENT_EXIT, "the leader exit");
         ptrace_op(libc::PTRACE_CONT, leader, 0);
         let deadline = Instant::now() + Duration::from_secs(10);
-        while !crate::process_is_zombie(leader as u32) {
+        while !crate::look(leader as u32).gone() {
             assert!(
                 Instant::now() < deadline,
                 "the leader never became a zombie"
@@ -156,7 +156,7 @@
         assert!(pin.pidfd().is_ok(), "the proof needs a pidfd pin");
         assert_eq!(pin.original_exited(), Ok(false));
         assert!(
-            !pin.final_exit_in_progress(&mut LeaderExitReadBudget::for_test(512)),
+            !matches!(pin.life_within(&mut LeaderExitReadBudget::for_test(512)), Life::Ended(_)),
             "two live workers keep the zombie-leader group live"
         );
 
@@ -170,7 +170,7 @@
         at("proof with one live worker");
         assert_eq!(pin.original_exited(), Ok(false));
         assert!(
-            !pin.final_exit_in_progress(&mut LeaderExitReadBudget::for_test(512)),
+            !matches!(pin.life_within(&mut LeaderExitReadBudget::for_test(512)), Life::Ended(_)),
             "one live worker keeps the group live"
         );
 
@@ -183,7 +183,7 @@
         wait_exit_event(tid1, libc::PTRACE_EVENT_EXIT, "worker 1 exit");
         assert_eq!(pin.original_exited(), Ok(false));
         assert!(
-            !pin.final_exit_in_progress(&mut LeaderExitReadBudget::for_test(512)),
+            !matches!(pin.life_within(&mut LeaderExitReadBudget::for_test(512)), Life::Ended(_)),
             "a worker stopped before PF_EXITING is not past user mode"
         );
         at("last worker an unreaped zombie");
@@ -212,7 +212,7 @@
         );
         at("proof with every thread past user mode");
         assert!(
-            pin.final_exit_in_progress(&mut LeaderExitReadBudget::for_test(512)),
+            matches!(pin.life_within(&mut LeaderExitReadBudget::for_test(512)), Life::Ended(_)),
             "the /proc walk proves the final exit before the pidfd is ready"
         );
 

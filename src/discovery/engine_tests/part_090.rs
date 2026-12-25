@@ -839,8 +839,8 @@ fn assert_proven_named_exit_has_no_new_physical_gap(queued_exit: bool) {
     fixture.child.kill().unwrap();
     fixture.child.wait().unwrap();
     assert_eq!(
-        engine.view_table.views[0].original_generation_state().unwrap(),
-        crate::process::OriginalGenerationState::Exited,
+        engine.view_table.views[0].original_exited(),
+        Ok(true),
         "the retained original group ended before the retirement"
     );
 

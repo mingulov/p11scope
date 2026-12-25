@@ -125,7 +125,7 @@ pub(in crate::discovery::scan) fn acquire_cold_survivor_maps(
     budget: &mut CaptureWorkBudget,
     io: &mut impl ScanIo,
 ) -> Option<Vec<MapEntry>> {
-    if !crate::process::process_is_zombie(view.pid()) {
+    if !view.retained_pin().main_thread_gone() {
         return None;
     }
     // Scripted IOs never take the stash, so never mint a real member

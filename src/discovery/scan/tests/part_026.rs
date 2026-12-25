@@ -585,7 +585,7 @@ impl WarmZombieView {
             libc::close(ready[0]);
         }
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !crate::process::process_is_zombie(tgid) {
+        while !crate::process::main_thread_finished(tgid) {
             assert!(
                 std::time::Instant::now() < deadline,
                 "leader {tgid} never reached zombie state"

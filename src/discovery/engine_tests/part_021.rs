@@ -34,7 +34,7 @@ fn initial_scan_zombie_member_is_silent_like_a_reaped_exit() {
     }
     children.0[1].kill().unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while !process::process_is_zombie(zombie) {
+    while !process::main_thread_finished(zombie) {
         assert!(
             std::time::Instant::now() < deadline,
             "SIGKILLed child did not become an unreaped zombie"
@@ -42,7 +42,7 @@ fn initial_scan_zombie_member_is_silent_like_a_reaped_exit() {
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
     assert!(
-        !process::generation_gone(zombie),
+        !process::look(zombie).is_free(),
         "the unreaped zombie still has /proc stat"
     );
     let dir = tempfile::tempdir().expect("a scope directory");

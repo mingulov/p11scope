@@ -47,7 +47,7 @@ fn collect_members_identity_forwards_take_anchors_to_custody_capacity() {
 fn zombie_member_not_scanned_reports_exited_not_unreadable() {
     use crate::discovery::noise::DiscoveryNoiseAggregator;
     use crate::fixture_guard::DieWithParent as _;
-    use crate::process::{ProcessViewId, generation_gone, process_is_zombie};
+    use crate::process::{ProcessViewId, look, main_thread_finished};
 
     struct ChildGuard(std::process::Child);
     impl Drop for ChildGuard {
@@ -66,7 +66,7 @@ fn zombie_member_not_scanned_reports_exited_not_unreadable() {
     let pid = child.0.id();
     child.0.kill().unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while !process_is_zombie(pid) {
+    while !main_thread_finished(pid) {
         assert!(
             std::time::Instant::now() < deadline,
             "SIGKILLed child did not become an unreaped zombie"
@@ -74,7 +74,7 @@ fn zombie_member_not_scanned_reports_exited_not_unreadable() {
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
     assert!(
-        !generation_gone(pid),
+        !look(pid).is_free(),
         "the unreaped zombie still has /proc stat"
     );
     let mut noise = DiscoveryNoiseAggregator::default();

@@ -35,19 +35,16 @@ pub(crate) fn classify_empty_maps_snapshot(
         Ok(Err(_)) => return Ok(EmptyMapsClass::Refuse),
         Ok(Ok(stat)) => stat,
     };
-    let flags = match scopekit_procfs::stat::stat_flags_from_stat_text(&stat) {
-        Some(flags) => flags,
-        None => return Ok(EmptyMapsClass::Refuse),
+    let Ok(stat) = crate::process::TaskStat::parse(stat.as_bytes()) else {
+        return Ok(EmptyMapsClass::Refuse);
     };
     // Byte-level generation binding: the stat line must describe the
     // view's own pinned generation. Flags from a recycled pid — however
     // kernel-thread-shaped — refuse instead of classifying.
-    let bound = scopekit_procfs::stat::start_time_from_stat(&stat)
-        .is_ok_and(|start| Some(start) == view.start_time());
-    if !bound {
+    if view.start_time() != Some(stat.start_time()) {
         return Ok(EmptyMapsClass::Refuse);
     }
-    if flags & scopekit_procfs::stat::PF_KTHREAD != 0 {
+    if stat.flags() & scopekit_procfs::stat::PF_KTHREAD != 0 {
         return Ok(EmptyMapsClass::KernelThread);
     }
     // Not a kernel thread: only a missing executable (zombie/exiting)

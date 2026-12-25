@@ -24,6 +24,8 @@ mod exe_generation_tail;
 mod exit_proof;
 #[path = "inventory_claims_tests.rs"]
 mod inventory_claims;
+#[path = "life_work_tests.rs"]
+mod life_work;
 #[path = "member_stop_charge_tests.rs"]
 pub(super) mod member_stop_charge;
 #[path = "o2c_deferral_tests.rs"]

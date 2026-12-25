@@ -159,7 +159,7 @@ const GATED_LINGER_SOURCE: &str =
 /// Test mirror of the production exit proof in [`resolve_pid_caller`],
 /// so gated twins exercise the real proof through the injected seam.
 fn twin_proven_exited(pid: u32) -> bool {
-    crate::process::process_proven_exited(pid) || crate::process::generation_dead(pid)
+    crate::process::number_is_free(pid) || crate::process::look(pid).gone()
 }
 
 #[test]

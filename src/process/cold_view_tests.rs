@@ -157,7 +157,7 @@ impl ColdLeaderSubject {
     pub(crate) fn leave_leader(&mut self) {
         self.input.write_all(b"l").unwrap();
         let deadline = Instant::now() + Duration::from_secs(3);
-        while !process_is_zombie(self.pid()) {
+        while !main_thread_finished(self.pid()) {
             assert!(Instant::now() < deadline, "leader did not reach Z");
             std::thread::sleep(Duration::from_millis(1));
         }

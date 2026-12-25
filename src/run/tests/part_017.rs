@@ -758,11 +758,11 @@ fn resolve_pid_caller_names_unreaped_zombie_exited() {
     let pin = crate::process::PidPin::open(pid).expect("pinning the live child");
     child.kill().expect("killing the zombie fixture");
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !crate::process::process_is_zombie(pid) && Instant::now() < deadline {
+    while !crate::process::main_thread_finished(pid) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(
-        crate::process::process_is_zombie(pid),
+        crate::process::main_thread_finished(pid),
         "the killed child is unreaped"
     );
     let caller = resolve_pid_caller(pid, None);

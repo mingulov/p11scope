@@ -112,6 +112,8 @@ pub(crate) fn pidfd_poll_retry_with(
 }
 
 pub(crate) fn poll_pidfd_once(fd: BorrowedFd<'_>, timeout_ms: i32) -> io::Result<bool> {
+    #[cfg(any(test, feature = "test-hook"))]
+    generation_probe_test::note_poll();
     let mut pollfd = libc::pollfd {
         fd: fd.as_raw_fd(),
         events: libc::POLLIN,
@@ -147,38 +149,4 @@ pub(crate) fn pidfd_send_signal(fd: &OwnedFd, signal: i32) -> io::Result<()> {
     } else {
         Err(io::Error::last_os_error())
     }
-}
-
-/// Whether this pid names no process at all right now. It is the only exit
-/// proof available for a generation that was never pinned: a pid that still
-/// answers is not proven gone — it may even have been reused — so a caller
-/// that cannot prove the end keeps its loss.
-pub fn generation_gone(pid: u32) -> bool {
-    gone_from(process_start_time(pid))
-}
-
-/// True when `pid` provably names no process at all: a `kill(pid, 0)`
-/// that answers `ESRCH`. Unlike `/proc` reads this channel is
-/// unaffected by `hidepid` mounts, so it proves an exit where
-/// `/proc` `ENOENT` is ambiguous. Anything else answers false: a
-/// live pid (signal delivered or `EPERM`), a zombie (still answers),
-/// an unrepresentable pid, or an unexpected error. Only `ESRCH` is
-/// proof, never the absence of a `/proc` entry. The caller must pass
-/// a TGID: a non-leader TID answers `ESRCH` once its thread is
-/// reaped while the group lives ([`PidPin::open`] refuses TID views).
-pub fn process_proven_exited(pid: u32) -> bool {
-    // `kill` takes a `pid_t`: convert exactly, never wrapping — a
-    // negative `pid_t` would address a process GROUP. Zero addresses
-    // the caller's own group, so it proves nothing either.
-    let Ok(target) = libc::pid_t::try_from(pid) else {
-        return false;
-    };
-    if target <= 0 {
-        return false;
-    }
-    // SAFETY: signal 0 only asks.
-    if unsafe { libc::kill(target, 0) } == 0 {
-        return false;
-    }
-    std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 }

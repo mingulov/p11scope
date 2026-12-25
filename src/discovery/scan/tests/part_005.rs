@@ -12,11 +12,11 @@ fn mem_eacces_on_dead_leader_with_fallback_pin_stays_unavailable() {
     group.leave_leader();
     let pid = group.pid();
     assert!(
-        crate::process::process_is_zombie(pid),
+        crate::process::main_thread_finished(pid),
         "fixture precondition: the leader is Z"
     );
     assert!(
-        crate::process::generation_dead(pid),
+        crate::process::look(pid).gone(),
         "fixture precondition: leader-Z reads dead via the bare pid"
     );
     let view = crate::process::start_time_pinned_process_view_for_test(ProcessViewId::for_test(78), pid)
@@ -73,11 +73,11 @@ fn mem_non_exit_cold_proof_failures_stay_loud() {
     group.leave_leader();
     let pid = group.pid();
     assert!(
-        crate::process::process_is_zombie(pid),
+        crate::process::main_thread_finished(pid),
         "fixture precondition: the leader is Z"
     );
     assert!(
-        crate::process::generation_dead(pid),
+        crate::process::look(pid).gone(),
         "fixture precondition: leader-Z reads dead via the bare pid"
     );
     let view = ProcessView::open(ProcessViewId::for_test(79), pid)
@@ -172,7 +172,7 @@ fn mem_known_exit_churn_stays_silent() {
     group.leave_leader();
     let pid = group.pid();
     assert!(
-        crate::process::process_is_zombie(pid),
+        crate::process::main_thread_finished(pid),
         "fixture precondition: the leader is Z"
     );
     let view = ProcessView::open(ProcessViewId::for_test(80), pid)
@@ -236,7 +236,7 @@ fn mem_enoent_after_reap_takes_the_exited_path() {
     child.kill().expect("the child dies on demand");
     child.wait().expect("the child is reaped");
     assert!(
-        crate::process::process_proven_exited(pid),
+        crate::process::number_is_free(pid),
         "fixture precondition: the pid names no process"
     );
     assert_eq!(
@@ -270,7 +270,7 @@ fn mem_enoent_on_a_fallback_pinned_reaped_pid_takes_the_exited_path() {
     child.kill().expect("the child dies on demand");
     child.wait().expect("the child is reaped");
     assert!(
-        crate::process::process_proven_exited(pid),
+        crate::process::number_is_free(pid),
         "fixture precondition: the pid names no process"
     );
     assert_eq!(
@@ -322,7 +322,7 @@ fn mem_eacces_on_a_fallback_pinned_reaped_pid_takes_the_exited_path() {
     child.kill().expect("the child dies on demand");
     child.wait().expect("the child is reaped");
     assert!(
-        crate::process::process_proven_exited(pid),
+        crate::process::number_is_free(pid),
         "fixture precondition: the pid names no process"
     );
     assert!(
@@ -344,7 +344,7 @@ fn mem_enoent_on_a_reused_pid_stays_unavailable() {
         "a start-time mismatch reads exited through the pin"
     );
     assert!(
-        !crate::process::process_proven_exited(pid),
+        !crate::process::number_is_free(pid),
         "the current occupant is live"
     );
     assert!(
@@ -363,7 +363,7 @@ fn mem_esrch_on_dead_leader_with_live_member_stays_unavailable() {
     group.leave_leader();
     let pid = group.pid();
     assert!(
-        crate::process::process_is_zombie(pid),
+        crate::process::main_thread_finished(pid),
         "the leader really exited"
     );
     let worker = group.tids[0];
@@ -383,7 +383,7 @@ fn mem_esrch_on_dead_leader_with_live_member_stays_unavailable() {
         "a pidfd-backed pin, not the fallback"
     );
     assert!(
-        !crate::process::whole_group_proven_exited(&view, None),
+        !matches!(view.life_within(None), crate::process::Life::Ended(_)),
         "a live member keeps the group unproven"
     );
     assert!(
@@ -634,7 +634,7 @@ fn hold_traced_group_in_proven_final_exit(
     traced_wait_exit_event(leader, libc::PTRACE_EVENT_EXIT, "the leader exit");
     traced_ptrace_op(libc::PTRACE_CONT, leader, 0);
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !crate::process::process_is_zombie(pid) {
+    while !crate::process::main_thread_finished(pid) {
         assert!(
             Instant::now() < deadline,
             "the leader never became a zombie"
@@ -677,7 +677,7 @@ fn hold_traced_group_in_proven_final_exit(
         "an unreaped worker keeps the pidfd unready"
     );
     assert!(
-        crate::process::whole_group_proven_exited(&view, None),
+        matches!(view.life_within(None), crate::process::Life::Ended(_)),
         "the /proc walk proves the final exit before the pidfd is ready"
     );
     assert!(

@@ -412,7 +412,7 @@ impl D4ThreadChild {
         assert_eq!(ready.tgid, pid);
         let start_time = crate::process::process_start_time(pid).expect("owned helper is alive");
         assert!(
-            !crate::process::process_is_zombie(pid),
+            !crate::process::main_thread_finished(pid),
             "the leader must remain live"
         );
         for tid in [pid, ready.tid] {

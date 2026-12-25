@@ -66,7 +66,7 @@ pub(in crate::discovery::scan) fn zero_read_names_exit(
 ///
 /// Whether a zero-length mapping read names the exit exactly: the whole
 /// group provably exited
-/// ([`crate::process::whole_group_proven_exited`]), or a live re-read
+/// ([`ProcessView::life_within`]), or a live re-read
 /// shows the mm gone while the leader and every member are past user
 /// mode. A transient stat failure or missing start time proves nothing
 /// — a live, mapped process keeps the established wording. A
@@ -83,13 +83,13 @@ pub(in crate::discovery::scan) fn zero_read_names_exit_with(
     maps_now_empty: impl FnOnce() -> bool,
     work: &mut LeaderExitReadBudget,
 ) -> bool {
-    if crate::process::whole_group_proven_exited(view, work.until_ns()) {
+    if matches!(view.life_within(work.until_ns()), Life::Ended(_)) {
         return true;
     }
     // The second walk runs only for a zero-byte read against empty maps
     // with no proven exit yet — rare — and reuses the caller's budget so
     // an exhausted proof keeps the read wording.
-    maps_now_empty() && view.final_exit_in_progress_within(work)
+    maps_now_empty() && matches!(view.life_within_budget(work), Life::Ended(_))
 }
 
 /// One foreign-root open failure held for its own per-object gap record.

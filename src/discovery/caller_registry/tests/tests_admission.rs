@@ -380,7 +380,7 @@ pub(super) fn zombies_are_gone_and_refuse_admission() {
     let mut child = std::process::Command::new("true").spawn().unwrap();
     let pid = child.id();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while !process_is_zombie(pid) {
+    while !main_thread_finished(pid) {
         assert!(
             std::time::Instant::now() < deadline,
             "spawned `true` never became observable as exited"
@@ -390,7 +390,7 @@ pub(super) fn zombies_are_gone_and_refuse_admission() {
     // The generation is dead but `/proc` still parses — exactly the
     // case that used to re-admit every pass as "PID reuse".
     assert!(process_start_time(pid).is_ok());
-    assert!(!crate::process::generation_gone(pid));
+    assert!(!crate::process::look(pid).is_free());
     let source = OsProcessSource;
     assert!(source.gone(pid));
     let mut adapter = CallerAdapter::new(
@@ -429,7 +429,7 @@ pub(super) fn affirmative_leader_proof_needs_a_pidfd_a_live_pin_and_a_live_stat(
     let mut child = std::process::Command::new("true").spawn().unwrap();
     let dead = child.id();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while !process_is_zombie(dead) {
+    while !main_thread_finished(dead) {
         assert!(
             std::time::Instant::now() < deadline,
             "spawned `true` never became observable as exited"

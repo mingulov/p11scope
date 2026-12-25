@@ -1,27 +1,27 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! split-from: src/output.rs
+//! split-from: crates/shared/scopekit-resultfile/src/lib.rs
 
 use super::*;
 
 /// The recovery dir for finished captures whose `-o` save fails.
-/// Tests override it with `P11SCOPE_TEST_RECOVERED_DIR`; production
-/// always uses the per-euid `/var/tmp/p11scope-recovered-<euid>`
+/// Tests override it in process; production
+/// always uses the per-euid `/var/tmp/<program>-recovered-<euid>`
 /// (fixed behaviour, no knob), so one user's fallback never blocks
 /// another's.
-pub(crate) fn recovered_base_dir() -> PathBuf {
-    #[cfg(test)]
-    if let Some(dir) = std::env::var_os("P11SCOPE_TEST_RECOVERED_DIR") {
-        return PathBuf::from(dir);
+pub fn recovered_base_dir<N: Names>() -> PathBuf {
+    #[cfg(any(test, feature = "test-hook"))]
+    if let Some(dir) = recovered_override() {
+        return dir;
     }
-    recovered_production_base(unsafe { libc::geteuid() } as u32)
+    recovered_production_base::<N>(unsafe { libc::geteuid() } as u32)
 }
 
 /// The production recovery dir for one euid: a per-user name under
 /// `/var/tmp`, so an unprivileged run can never own root's fallback
 /// dir out from under it (or the reverse).
-pub(super) fn recovered_production_base(euid: u32) -> PathBuf {
-    PathBuf::from(format!("/var/tmp/p11scope-recovered-{euid}"))
+pub(super) fn recovered_production_base<N: Names>(euid: u32) -> PathBuf {
+    PathBuf::from(format!("/var/tmp/{}-recovered-{euid}", N::PROGRAM))
 }
 
 /// The ordered recovery parents production tries for `base`: the fixed
@@ -29,21 +29,21 @@ pub(super) fn recovered_production_base(euid: u32) -> PathBuf {
 /// `$TMPDIR`, then `/tmp`. Each label names the parent in diagnostics.
 /// A test override or a caller-supplied non-production base stays exact:
 /// refusal twins must not gain a fallback the production chain owns.
-pub(crate) fn recovery_base_chain(base: &Path) -> Vec<(PathBuf, &'static str)> {
-    #[cfg(test)]
-    if std::env::var_os("P11SCOPE_TEST_RECOVERED_DIR").is_some_and(|dir| dir == base.as_os_str()) {
+pub fn recovery_base_chain<N: Names>(base: &Path) -> Vec<(PathBuf, &'static str)> {
+    #[cfg(any(test, feature = "test-hook"))]
+    if recovered_override().is_some_and(|dir| dir.as_os_str() == base.as_os_str()) {
         return vec![(base.to_path_buf(), "the test recovery parent")];
     }
-    recovery_base_chain_with_tmpdir(base, crate::env_switches::var_os("TMPDIR").as_deref())
+    recovery_base_chain_with_tmpdir::<N>(base, std::env::var_os("TMPDIR").as_deref())
 }
 
 /// The pure chain selection behind [`recovery_base_chain`], split so the
 /// order and de-duplication twins need no process-global env mutation.
-pub(super) fn recovery_base_chain_with_tmpdir(
+pub(super) fn recovery_base_chain_with_tmpdir<N: Names>(
     base: &Path,
     tmpdir: Option<&OsStr>,
 ) -> Vec<(PathBuf, &'static str)> {
-    let production = recovered_production_base(unsafe { libc::geteuid() } as u32);
+    let production = recovered_production_base::<N>(unsafe { libc::geteuid() } as u32);
     if base != production {
         return vec![(base.to_path_buf(), "the recovery parent")];
     }
@@ -152,7 +152,7 @@ pub(super) fn open_recovered_dir(base: &Path) -> Result<std::fs::File, String> {
 /// Derefs to the step's message text, which keeps the existing
 /// combined-failure assertions compiling unchanged.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RecoveryAttemptError {
+pub struct RecoveryAttemptError {
     pub(super) attempted: PathBuf,
     pub(super) message: String,
 }
@@ -163,12 +163,12 @@ impl RecoveryAttemptError {
     }
 
     /// The directory the failed step attempted. For `saving to` slots.
-    pub(crate) fn attempted(&self) -> &Path {
+    pub fn attempted(&self) -> &Path {
         &self.attempted
     }
 
     /// The step's full cause text. For `also failed` slots.
-    pub(crate) fn message(&self) -> &str {
+    pub fn message(&self) -> &str {
         &self.message
     }
 }
@@ -196,15 +196,14 @@ impl std::fmt::Display for RecoveryAttemptError {
 /// production sibling path; production always falls back, so another
 /// user can never block this caller's recovery, not even by squatting
 /// its per-euid name.
-pub(super) fn open_recovered_dir_or_sibling_fallback(
+pub(super) fn open_recovered_dir_or_sibling_fallback<N: Names>(
     base: &Path,
 ) -> Result<(std::fs::File, PathBuf), RecoveryAttemptError> {
     match open_recovered_dir(base) {
         Ok(dir) => Ok((dir, base.to_path_buf())),
         Err(first) => {
-            #[cfg(test)]
-            if std::env::var_os("P11SCOPE_TEST_RECOVERED_DIR")
-                .is_some_and(|dir| dir == base.as_os_str())
+            #[cfg(any(test, feature = "test-hook"))]
+            if recovered_override().is_some_and(|dir| dir.as_os_str() == base.as_os_str())
                 && !test_recovery_fallback_enabled()
             {
                 return Err(RecoveryAttemptError::new(base.to_path_buf(), first));
@@ -215,10 +214,11 @@ pub(super) fn open_recovered_dir_or_sibling_fallback(
                     format!("{first}; recovery fallback also failed: {second}"),
                 )
             })?;
-            let _ = crate::sink::try_stderr_line(&crate::render::escape_controls(&format!(
-                "p11scope: warning: {first}; using {} instead",
+            N::warn(&format!(
+                "{}: warning: {first}; using {} instead",
+                N::PROGRAM,
                 fallback.display()
-            )));
+            ));
             Ok((dir, fallback))
         }
     }
@@ -239,12 +239,13 @@ pub(super) fn open_recovered_dir_or_sibling_fallback(
 /// Names every skipped chain root and its reason before naming the
 /// parent actually used. Shared by the whole-save and staging-fill
 /// chains so the operator line stays identical.
-pub(super) fn warn_chain_fallback(skipped: &[String], used: &Path) {
+pub(super) fn warn_chain_fallback<N: Names>(skipped: &[String], used: &Path) {
     let parent = used.parent().unwrap_or_else(|| Path::new("/")).display();
-    let _ = crate::sink::try_stderr_line(&crate::render::escape_controls(&format!(
-        "p11scope: warning: {}; using {parent} instead",
+    N::warn(&format!(
+        "{}: warning: {}; using {parent} instead",
+        N::PROGRAM,
         skipped.join("; ")
-    )));
+    ));
 }
 
 /// The attempted dir for an exhausted multi-root chain: the primary
@@ -430,7 +431,7 @@ pub(super) fn create_fallback_recovered_dir(
 /// from days per Howard Hinnant's `civil_from_days` (same construction
 /// as the run report clock, without a date dependency).
 pub(super) fn fallback_timestamp() -> String {
-    let secs = crate::clock::system_now()
+    let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();

@@ -8,7 +8,7 @@
 # crates/clippy.toml keeps the list away from the member crates.
 
 disallowed-methods = [
-    { path = "p11scope::output::AtomicFile::commit", reason = "an -o report is committed through run's commit_streamed_report, which keeps a recovery-dir save apart from a lost capture" },
+    { path = "scopekit_resultfile::AtomicFile::commit", reason = "an -o report is committed through run's commit_streamed_report, which keeps a recovery-dir save apart from a lost capture" },
     { path = "std::time::Instant::now", reason = "owner: src/clock.rs (clock::now)" },
     { path = "std::time::Instant::elapsed", reason = "owner: src/clock.rs (clock::elapsed)" },
     { path = "std::time::SystemTime::now", reason = "owner: src/clock.rs (clock::system_now)" },

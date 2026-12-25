@@ -1,41 +1,4 @@
 
-/// Retains an owned private test directory directly, so transport tests can
-/// exercise real AtomicFile publication even on a sandbox whose `/` has an
-/// untrusted mapped owner. Production callers always use `AtomicFile::create`.
-pub(crate) fn atomic_file_test_fixture(path: &Path) -> AtomicFile {
-    let directory_path = path.parent().unwrap();
-    let directory = std::fs::File::open(directory_path).unwrap();
-    validate_trusted_directory(&directory, directory_path).unwrap();
-    let final_name = c_name(path.file_name().unwrap(), "test output name").unwrap();
-    check_final_name(&directory, &final_name, path).unwrap();
-    let temp_name = CString::new(format!(".p11scope.{}.fixture.tmp", std::process::id())).unwrap();
-    let temp_file = openat_profile(&directory, &temp_name).unwrap();
-    let identity = FileIdentity::from_metadata(&temp_file.metadata().unwrap());
-    AtomicFile {
-        directory,
-        temp_file,
-        temp_name,
-        final_name,
-        final_path: path.to_path_buf(),
-        identity,
-        owner: unsafe { libc::geteuid() },
-        handover: None,
-        cleanup: true,
-        fail_sync_with: None,
-        fail_write_with: None,
-        fail_write_after: None,
-    }
-}
-
-pub(crate) fn atomic_file_test_fixture_read_only(output: &mut AtomicFile) {
-    let temporary = output
-        .final_path
-        .parent()
-        .unwrap()
-        .join(output.temp_name.to_str().unwrap());
-    output.temp_file = std::fs::File::open(temporary).unwrap();
-}
-
 fn private_tempdir() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -145,7 +108,7 @@ fn recovery_copy_paths_use_bounded_scratch_only() {
             .unwrap_or_else(|| panic!("{name} end moved"))
             .0
     }
-    let production = crate::test_support::split_sources::production("src/output.rs");
+    let production = PRODUCTION;
     let copy = body_of(production, "copy_journal_chunked");
     assert!(
         copy.contains("[0u8; 8 * 1024]"),
@@ -180,20 +143,6 @@ fn recovery_copy_paths_use_bounded_scratch_only() {
         body_of(production, "save_serialized_report").contains("to_writer_pretty"),
         "serialized saves stream through the bounded serializer"
     );
-    let recover = crate::test_support::split_sources::item_body(
-        "src/run.rs",
-        "fn recover_failed_streamed_write",
-    );
-    assert!(
-        recover.contains("save_serialized_report"),
-        "the streamed routine saves through the bounded serializer"
-    );
-    for banned in ["to_vec_pretty", "to_vec("] {
-        assert!(
-            !recover.contains(banned),
-            "the streamed routine must not render whole: found {banned}"
-        );
-    }
 }
 
 /// Mechanical pin: every report-stream open in this module is
@@ -202,7 +151,7 @@ fn recovery_copy_paths_use_bounded_scratch_only() {
 /// comments. A new write-only report open fails here.
 #[test]
 fn report_stream_opens_are_read_write_only() {
-    let production = crate::test_support::split_sources::production("src/output.rs");
+    let production = PRODUCTION;
     let hits: Vec<&str> = production
         .lines()
         .filter(|line| line.contains("O_WRONLY") && !line.trim_start().starts_with('/'))
@@ -224,7 +173,7 @@ fn report_stream_opens_are_read_write_only() {
 fn every_buffered_report_sink_finishes_explicitly() {
     fn assert_finish<T: FinishReportStream>() {}
     assert_finish::<TraceFileWriter>();
-    let production = crate::test_support::split_sources::production("src/output.rs");
+    let production = PRODUCTION;
     let lines: Vec<&str> = production.lines().collect();
     let mut sinks = Vec::new();
     for (index, line) in lines.iter().enumerate() {
@@ -263,14 +212,14 @@ fn every_buffered_report_sink_finishes_explicitly() {
     );
     // Full text, not production: the per-sink `assert_finish`
     // instantiations live in test code.
-    let source = crate::test_support::split_sources::read("src/output.rs");
+    let source = WITH_TESTS;
     for name in &sinks {
         assert!(
             source.contains(&format!("assert_finish::<{name}>")),
             "buffered report sink {name} implements no explicit finish"
         );
         assert!(
-            production.contains(&format!("impl Drop for {name}")),
+            production.contains(&format!("impl<N: Names> Drop for {name}<N>")),
             "buffered report sink {name} has no drop guard"
         );
     }
@@ -283,7 +232,7 @@ fn every_buffered_report_sink_finishes_explicitly() {
 /// `new_for_tests`, which this production scan does not see.)
 #[test]
 fn trace_sink_constructor_is_scope_only() {
-    let production = crate::test_support::split_sources::production("src/output.rs");
+    let production = PRODUCTION;
     let lines: Vec<&str> = production.lines().collect();
     let hits: Vec<usize> = lines
         .iter()
@@ -350,7 +299,7 @@ fn trace_scope_body_error_and_finish_failure_report_both() {
         .open(&out_path)
         .unwrap();
     let recovered_parent = tempfile::tempdir().unwrap();
-    let recovered_base = recovered_parent.path().join("p11scope-recovered");
+    let recovered_base = recovered_parent.path().join("probe-tool-recovered");
     let _override = hold_recovered_override(&recovered_base);
     let _arm = fault_seam::arm_trace(fault_seam::TraceFault::FlushN(0));
     let result: anyhow::Result<()> = with_trace_file_sink(
@@ -398,7 +347,7 @@ fn trace_scope_body_success_and_finish_failure_reports_finish() {
         .open(&out_path)
         .unwrap();
     let recovered_parent = tempfile::tempdir().unwrap();
-    let recovered_base = recovered_parent.path().join("p11scope-recovered");
+    let recovered_base = recovered_parent.path().join("probe-tool-recovered");
     let _override = hold_recovered_override(&recovered_base);
     let _arm = fault_seam::arm_trace(fault_seam::TraceFault::FlushN(0));
     let result: anyhow::Result<()> = with_trace_file_sink(
@@ -442,7 +391,7 @@ fn trace_scope_success_lands_and_reports_clean() {
         .open(&out_path)
         .unwrap();
     let recovered_parent = tempfile::tempdir().unwrap();
-    let recovered_base = recovered_parent.path().join("p11scope-recovered");
+    let recovered_base = recovered_parent.path().join("probe-tool-recovered");
     let _override = hold_recovered_override(&recovered_base);
     let _arm = fault_seam::arm_trace(fault_seam::TraceFault::FlushN(usize::MAX));
     let result: anyhow::Result<()> = with_trace_file_sink(
@@ -517,7 +466,7 @@ fn an_unbegun_unnamed_stream_never_unlinks_a_name_it_did_not_create() {
     let path = dir.path().join("trace.log");
     let stream = create_private_stream(&path).unwrap();
     if stream.origin != StreamOrigin::Unnamed {
-        let _ = crate::sink::try_stderr_line("skipped: this filesystem has no O_TMPFILE");
+        stderr_line("skipped: this filesystem has no O_TMPFILE");
         return;
     }
     // Someone else named the same inode (through its descriptor link).
@@ -554,16 +503,16 @@ fn an_unresolvable_link_source_fails_the_preflight_by_name() {
     assert!(elsewhere.contains("does not name"), "{elsewhere}");
     // The preflight checks the very path the link uses, for every
     // unnamed stream.
-    let source = crate::test_support::split_sources::read("src/output.rs");
+    let source = WITH_TESTS;
     let preflight = source
-        .split_once("fn private_stream_at(")
+        .split_once("fn private_stream_at<")
         .unwrap()
         .1
         .split_once("\n}\n")
         .unwrap()
         .0;
     assert!(preflight.contains(
-        "if origin == StreamOrigin::Unnamed {\n        check_link_source(&unnamed_link_source(&file), identity, &final_path)?;"
+        "if origin == StreamOrigin::Unnamed {\n        check_link_source::<N>(&unnamed_link_source(&file), identity, &final_path)?;"
     ));
     let link = source.split_once("fn linkat_unnamed(").unwrap().1;
     assert!(link[..400].contains("CString::new(unnamed_link_source(file)"));
@@ -643,7 +592,7 @@ fn commit_publishes_atomically_and_replaces_stale_content() {
 
 /// An abandoned file unlinks its temp on drop: an early error
 /// after the sink opened (a startup stop, a refused path) leaves
-/// no orphan `.p11scope.<pid>.*.tmp` behind, and a previous
+/// no orphan `.probe-tool.<pid>.*.tmp` behind, and a previous
 /// report stays untouched.
 #[test]
 fn abandoning_unlinks_the_temp_and_keeps_any_previous_report() {
@@ -687,7 +636,7 @@ fn commit_accepts_bytes_appended_through_a_reopened_temp_path() {
             path.file_name()
                 .unwrap()
                 .to_string_lossy()
-                .starts_with(".p11scope.")
+                .starts_with(".probe-tool.")
         })
         .expect("the live temp exists beside the final name during the capture");
     let mut reopened = std::fs::OpenOptions::new()
@@ -717,7 +666,7 @@ fn temp_litter(dir: &Path) -> Vec<String> {
     std::fs::read_dir(dir)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|name| name.starts_with(".p11scope."))
+        .filter(|name| name.starts_with(".probe-tool."))
         .collect()
 }
 
@@ -769,7 +718,7 @@ fn atomic_file_refuses_a_non_regular_final_name_up_front() {
     assert_eq!(temp_litter(&captures), Vec::<String>::new());
 }
 
-/// RB-1 as root: `sudo p11scope profile ... -o /dev/null` must never
+/// RB-1 as root: `sudo probe-tool profile ... -o /dev/null` must never
 /// replace the host's `/dev/null`. Refused by kind before the temp file
 /// is created, whatever the privilege.
 #[test]

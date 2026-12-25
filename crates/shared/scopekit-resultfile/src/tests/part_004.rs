@@ -10,7 +10,7 @@ fn write_failure_with_refused_recovery_reports_lost() {
     let plant = private_tempdir();
     let target = plant.path().join("target");
     std::fs::create_dir(&target).unwrap();
-    let link = plant.path().join("p11scope-recovered");
+    let link = plant.path().join("probe-tool-recovered");
     std::os::unix::fs::symlink(&target, &link).unwrap();
     let mut a = AtomicFile::create(&path).unwrap();
     a.set_fail_write_with(libc::ENOSPC);
@@ -50,7 +50,7 @@ fn write_failure_with_refused_recovery_reports_lost() {
 fn streaming_double_failure_with_unreadable_journal_names_the_retried_root() {
     let dir = private_tempdir();
     let path = dir.path().join("observed.json");
-    let base = dir.path().join("p11scope-recovered");
+    let base = dir.path().join("probe-tool-recovered");
     let _override = hold_recovered_override(&base);
     let mut staging = RecoveryStaging::create_exact(&path, &base).unwrap();
     // A deterministic journal failure: an O_PATH handle, whose
@@ -96,7 +96,7 @@ fn streaming_double_failure_on_a_squatted_base_names_the_fallback_sibling() {
     let plant = private_tempdir();
     let target = plant.path().join("target");
     std::fs::create_dir(&target).unwrap();
-    let squatted = plant.path().join("p11scope-recovered");
+    let squatted = plant.path().join("probe-tool-recovered");
     std::os::unix::fs::symlink(&target, &squatted).unwrap();
     let _override = hold_recovered_override(&squatted);
     let _fallback = hold_recovery_fallback();
@@ -121,7 +121,7 @@ fn streaming_double_failure_on_a_squatted_base_names_the_fallback_sibling() {
         "a double failure saves nothing"
     );
     let message = failure.into_message();
-    let sibling_shape = format!("in {}/p11scope-recovered.", plant.path().display());
+    let sibling_shape = format!("in {}/probe-tool-recovered.", plant.path().display());
     assert!(
         message.contains(&sibling_shape),
         "the loss names the random sibling actually attempted: {message}"
@@ -180,7 +180,7 @@ fn buffered_double_failure_with_failed_file_creation_names_the_sibling() {
     let plant = private_tempdir();
     let target = plant.path().join("target");
     std::fs::create_dir(&target).unwrap();
-    let refused = plant.path().join("p11scope-recovered");
+    let refused = plant.path().join("probe-tool-recovered");
     std::os::unix::fs::symlink(&target, &refused).unwrap();
     let mut a = AtomicFile::create(&path).unwrap();
     a.set_fail_write_with(libc::ENOSPC);
@@ -206,7 +206,7 @@ fn buffered_double_failure_with_failed_file_creation_names_the_sibling() {
     );
     let cause = std::io::Error::from_raw_os_error(libc::EDQUOT).to_string();
     let expected = format!(
-        "writing {} failed: {write_error}; saving to {} also failed: creating recovery file p11scope-test-create-fault.json in {} failed: {cause}; capture lost",
+        "writing {} failed: {write_error}; saving to {} also failed: creating recovery file probe-tool-test-create-fault.json in {} failed: {cause}; capture lost",
         path.display(),
         actual.display(),
         actual.display(),
@@ -236,7 +236,7 @@ fn buffered_double_failure_with_failed_copy_names_the_sibling() {
     let plant = private_tempdir();
     let target = plant.path().join("target");
     std::fs::create_dir(&target).unwrap();
-    let refused = plant.path().join("p11scope-recovered");
+    let refused = plant.path().join("probe-tool-recovered");
     std::os::unix::fs::symlink(&target, &refused).unwrap();
     let mut a = AtomicFile::create(&path).unwrap();
     a.set_fail_write_with(libc::ENOSPC);
@@ -263,7 +263,7 @@ fn buffered_double_failure_with_failed_copy_names_the_sibling() {
     );
     let cause = std::io::Error::from_raw_os_error(libc::EDQUOT).to_string();
     let expected = format!(
-        "writing {} failed: {write_error}; saving to {} also failed: writing recovery file p11scope-test-staging.json in {} failed: {cause}; capture lost",
+        "writing {} failed: {write_error}; saving to {} also failed: writing recovery file probe-tool-test-staging.json in {} failed: {cause}; capture lost",
         path.display(),
         actual.display(),
         actual.display(),
@@ -293,7 +293,7 @@ fn buffered_double_failure_with_failed_file_sync_names_the_sibling() {
     let plant = private_tempdir();
     let target = plant.path().join("target");
     std::fs::create_dir(&target).unwrap();
-    let refused = plant.path().join("p11scope-recovered");
+    let refused = plant.path().join("probe-tool-recovered");
     std::os::unix::fs::symlink(&target, &refused).unwrap();
     let mut a = AtomicFile::create(&path).unwrap();
     a.set_fail_write_with(libc::ENOSPC);
@@ -320,7 +320,7 @@ fn buffered_double_failure_with_failed_file_sync_names_the_sibling() {
     );
     let cause = std::io::Error::from_raw_os_error(libc::EBADF).to_string();
     let expected = format!(
-        "writing {} failed: {write_error}; saving to {} also failed: syncing recovery file p11scope-test-staging.json in {} failed: {cause}; capture lost",
+        "writing {} failed: {write_error}; saving to {} also failed: syncing recovery file probe-tool-test-staging.json in {} failed: {cause}; capture lost",
         path.display(),
         actual.display(),
         actual.display(),
@@ -346,7 +346,7 @@ fn buffered_double_failure_with_failed_file_sync_names_the_sibling() {
 fn buffered_double_failure_with_failed_file_sync_names_the_base() {
     let dir = private_tempdir();
     let path = dir.path().join("observed.json");
-    let base = dir.path().join("p11scope-recovered");
+    let base = dir.path().join("probe-tool-recovered");
     let mut a = AtomicFile::create(&path).unwrap();
     a.set_fail_write_with(libc::ENOSPC);
     let error = a.write_document(b"{\"ok\":true}").unwrap_err();
@@ -359,7 +359,7 @@ fn buffered_double_failure_with_failed_file_sync_names_the_base() {
     assert_eq!(failure.kind(), CommitFailureKind::RecoveryFailed);
     let cause = std::io::Error::from_raw_os_error(libc::EBADF).to_string();
     let expected = format!(
-        "writing {} failed: {write_error}; saving to {} also failed: syncing recovery file p11scope-test-staging.json in {} failed: {cause}; capture lost",
+        "writing {} failed: {write_error}; saving to {} also failed: syncing recovery file probe-tool-test-staging.json in {} failed: {cause}; capture lost",
         path.display(),
         base.display(),
         base.display(),
@@ -383,7 +383,7 @@ fn buffered_double_failure_with_failed_dir_sync_names_the_sibling() {
     let plant = private_tempdir();
     let target = plant.path().join("target");
     std::fs::create_dir(&target).unwrap();
-    let refused = plant.path().join("p11scope-recovered");
+    let refused = plant.path().join("probe-tool-recovered");
     std::os::unix::fs::symlink(&target, &refused).unwrap();
     let mut a = AtomicFile::create(&path).unwrap();
     a.set_fail_write_with(libc::ENOSPC);
@@ -436,7 +436,7 @@ fn buffered_double_failure_with_failed_dir_sync_names_the_sibling() {
 fn buffered_double_failure_with_failed_dir_sync_names_the_base() {
     let dir = private_tempdir();
     let path = dir.path().join("observed.json");
-    let base = dir.path().join("p11scope-recovered");
+    let base = dir.path().join("probe-tool-recovered");
     let mut a = AtomicFile::create(&path).unwrap();
     a.set_fail_write_with(libc::ENOSPC);
     let error = a.write_document(b"{\"ok\":true}").unwrap_err();
@@ -501,7 +501,7 @@ fn commit_double_failure_with_failed_file_creation_names_the_sibling() {
     let plant = private_tempdir();
     let target = plant.path().join("target");
     std::fs::create_dir(&target).unwrap();
-    let refused = plant.path().join("p11scope-recovered");
+    let refused = plant.path().join("probe-tool-recovered");
     std::os::unix::fs::symlink(&target, &refused).unwrap();
     let mut a = AtomicFile::create(&path).unwrap();
     std::io::Write::write_all(a.file(), b"{\"ok\":true}").unwrap();
@@ -529,7 +529,7 @@ fn commit_double_failure_with_failed_file_creation_names_the_sibling() {
     );
     let cause = std::io::Error::from_raw_os_error(libc::EDQUOT).to_string();
     let expected = format!(
-        "writing {} failed: {first}; saving to {} also failed: creating recovery file p11scope-test-create-fault.json in {} failed: {cause}; capture lost",
+        "writing {} failed: {first}; saving to {} also failed: creating recovery file probe-tool-test-create-fault.json in {} failed: {cause}; capture lost",
         path.display(),
         actual.display(),
         actual.display(),
@@ -552,7 +552,7 @@ fn commit_double_failure_with_failed_file_creation_names_the_sibling() {
 fn streaming_double_failure_on_an_unwritable_root_reports_the_fresh_cause() {
     let dir = private_tempdir();
     let path = dir.path().join("observed.json");
-    let base = dir.path().join("p11scope-recovered");
+    let base = dir.path().join("probe-tool-recovered");
     let _override = hold_recovered_override(&base);
     let mut staging = RecoveryStaging::create_exact(&path, &base).unwrap();
     std::io::Write::write_all(&mut staging, b"{\"ok\":true}").unwrap();
@@ -590,15 +590,15 @@ fn streaming_double_failure_on_an_unwritable_root_reports_the_fresh_cause() {
 fn recovered_production_base_carries_the_euid() {
     assert_eq!(
         recovered_production_base(0),
-        PathBuf::from("/var/tmp/p11scope-recovered-0")
+        PathBuf::from("/var/tmp/probe-tool-recovered-0")
     );
     assert_eq!(
         recovered_production_base(1000),
-        PathBuf::from("/var/tmp/p11scope-recovered-1000")
+        PathBuf::from("/var/tmp/probe-tool-recovered-1000")
     );
     assert_eq!(
         recovered_production_base(65534),
-        PathBuf::from("/var/tmp/p11scope-recovered-65534")
+        PathBuf::from("/var/tmp/probe-tool-recovered-65534")
     );
 }
 
@@ -615,13 +615,13 @@ fn recovery_parent_chain_orders_and_deduplicates_roots() {
         .expect("the production base has a leaf")
         .to_os_string();
     let chain =
-        recovery_base_chain_with_tmpdir(&base, Some(OsStr::new("/var/tmp/p11scope-test-tmp")));
+        recovery_base_chain_with_tmpdir(&base, Some(OsStr::new("/var/tmp/probe-tool-test-tmp")));
     assert_eq!(
         chain,
         vec![
             (base.clone(), "/var/tmp"),
             (
-                Path::new("/var/tmp/p11scope-test-tmp").join(&leaf),
+                Path::new("/var/tmp/probe-tool-test-tmp").join(&leaf),
                 "$TMPDIR"
             ),
             (Path::new("/tmp").join(&leaf), "/tmp"),

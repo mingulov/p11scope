@@ -5,7 +5,7 @@
 #[test]
 fn handover_probe_failure_aborts_before_capture_without_litter() {
     if unsafe { libc::geteuid() } == 0 {
-        let _ = crate::sink::try_stderr_line("skipped: needs a non-root caller (fchown must fail)");
+        stderr_line("skipped: needs a non-root caller (fchown must fail)");
         return;
     }
     let dir = private_tempdir();
@@ -39,7 +39,7 @@ fn handover_probe_failure_aborts_before_capture_without_litter() {
 #[test]
 fn handover_probe_to_self_succeeds_and_removes_its_file() {
     if unsafe { libc::geteuid() } == 0 {
-        let _ = crate::sink::try_stderr_line(
+        stderr_line(
             "skipped: needs a non-root caller (root hands over for real)",
         );
         return;
@@ -65,9 +65,9 @@ fn handover_probe_to_self_succeeds_and_removes_its_file() {
 /// over until commit (see `handover_happens_at_commit_not_at_create`).
 #[test]
 fn create_probes_the_handover_on_a_throwaway_before_the_temp_exists() {
-    let production = crate::test_support::split_sources::production("src/output.rs");
+    let production = PRODUCTION;
     let create = production
-        .split_once("pub fn create(path: &Path) -> Result<AtomicFile, String>")
+        .split_once("pub fn create(path: &Path) -> Result<Self, String>")
         .unwrap()
         .1
         .split_once("pub fn file(")
@@ -84,7 +84,7 @@ fn create_probes_the_handover_on_a_throwaway_before_the_temp_exists() {
         "the probe runs before the real temp exists, so a refusal aborts before any capture"
     );
     let helper = production
-        .split_once("fn probe_handover(")
+        .split_once("fn probe_handover<")
         .expect("the probe helper exists")
         .1
         .split_once("\n}\n")
@@ -144,13 +144,13 @@ fn commit_publish_failure_keeps_the_temp_naming_it() {
 #[test]
 fn commit_handover_and_publish_failures_fall_back_to_recovered_dir() {
     if unsafe { libc::geteuid() } == 0 {
-        let _ = crate::sink::try_stderr_line("skipped: needs a non-root caller (fchown must fail)");
+        stderr_line("skipped: needs a non-root caller (fchown must fail)");
         return;
     }
     let dir = private_tempdir();
     let path = dir.path().join("observed.json");
     let recovered_parent = private_tempdir();
-    let recovered_base = recovered_parent.path().join("p11scope-recovered");
+    let recovered_base = recovered_parent.path().join("probe-tool-recovered");
     std::fs::write(&path, b"old").unwrap();
     let mut a = atomic_file_test_fixture(&path);
     let foreign = if unsafe { libc::geteuid() } == 65534 {
@@ -190,7 +190,7 @@ fn commit_handover_and_publish_failures_fall_back_to_recovered_dir() {
 /// unhanded or unlinked.
 #[test]
 fn hand_over_at_commit_fails_on_chmod_and_sync_failures() {
-    let production = crate::test_support::split_sources::production("src/output.rs");
+    let production = PRODUCTION;
     let handover = production
         .split_once("fn hand_over_at_commit(")
         .unwrap()
@@ -213,9 +213,9 @@ fn hand_over_at_commit_fails_on_chmod_and_sync_failures() {
 /// refusal and success paths name the probe removal.
 #[test]
 fn probe_handover_reports_its_cleanup_failure() {
-    let production = crate::test_support::split_sources::production("src/output.rs");
+    let production = PRODUCTION;
     let helper = production
-        .split_once("fn probe_handover(")
+        .split_once("fn probe_handover<")
         .expect("the probe helper exists")
         .1
         .split_once("\n}\n")
@@ -238,11 +238,11 @@ fn probe_handover_reports_its_cleanup_failure() {
 // path lookup that could follow a symlinked ancestor.
 #[test]
 fn final_name_is_only_stated_through_the_retained_directory() {
-    let production = crate::test_support::split_sources::production("src/output.rs");
+    let production = PRODUCTION;
     // The one exemption: `check_link_source` resolves the procfs
     // descriptor link `linkat_unnamed` will use (DR-RETRO-C6-2). That is
     // this process's own fd, never the output name or its directory.
-    let (before, exempt) = production.split_once("fn check_link_source(").unwrap();
+    let (before, exempt) = production.split_once("fn check_link_source<").unwrap();
     let after = exempt.split_once("\n}\n").unwrap().1;
     assert_eq!(exempt.matches("fs::metadata(source)").count(), 1);
     let production = format!("{before}{after}");
@@ -284,9 +284,9 @@ fn final_name_is_only_stated_through_the_retained_directory() {
 /// keep their at-create handover: they have no commit point.)
 #[test]
 fn handover_happens_at_commit_not_at_create() {
-    let production = crate::test_support::split_sources::production("src/output.rs");
+    let production = PRODUCTION;
     let create = production
-        .split_once("pub fn create(path: &Path) -> Result<AtomicFile, String>")
+        .split_once("pub fn create(path: &Path) -> Result<Self, String>")
         .unwrap()
         .1
         .split_once("pub fn file(")
@@ -322,17 +322,17 @@ fn recovered_files(dir: &Path) -> Vec<String> {
     }
 }
 
-/// A fallback name is `p11scope-<yyyymmddThhmmssZ>-<pid>[.<seq>].<ext>`.
+/// A fallback name is `probe-tool-<yyyymmddThhmmssZ>-<pid>[.<seq>].<ext>`.
 fn assert_recovered_name(name: &str, ext: &str) {
     assert!(
-        name.starts_with("p11scope-"),
+        name.starts_with("probe-tool-"),
         "fallback name prefix: {name}"
     );
     assert!(
         name.ends_with(&format!(".{ext}")),
         "fallback name ext: {name}"
     );
-    let rest = &name["p11scope-".len()..name.len() - ext.len() - 1];
+    let rest = &name["probe-tool-".len()..name.len() - ext.len() - 1];
     let (timestamp, pid_part) = rest.split_once('-').expect("fallback name has a pid part");
     assert_eq!(timestamp.len(), 16, "fallback timestamp length: {name}");
     assert!(
@@ -361,7 +361,7 @@ fn commit_sync_failure_falls_back_to_recovered_dir() {
     let dir = private_tempdir();
     let path = dir.path().join("observed.json");
     let recovered_parent = private_tempdir();
-    let recovered_base = recovered_parent.path().join("p11scope-recovered");
+    let recovered_base = recovered_parent.path().join("probe-tool-recovered");
     let mut a = AtomicFile::create(&path).unwrap();
     std::io::Write::write_all(a.file(), b"{\"ok\":true}").unwrap();
     a.fail_sync_with = Some(libc::EIO);
@@ -397,7 +397,7 @@ fn commit_saved_line_names_the_actual_owner() {
     let dir = private_tempdir();
     let path = dir.path().join("observed.json");
     let recovered_parent = private_tempdir();
-    let recovered_base = recovered_parent.path().join("p11scope-recovered");
+    let recovered_base = recovered_parent.path().join("probe-tool-recovered");
     let mut a = AtomicFile::create(&path).unwrap();
     std::io::Write::write_all(a.file(), b"{\"ok\":true}").unwrap();
     a.fail_sync_with = Some(libc::EIO);
@@ -437,7 +437,7 @@ fn commit_with_outcome_reports_a_saved_fallback() {
     let dir = private_tempdir();
     let path = dir.path().join("observed.json");
     let recovered_parent = private_tempdir();
-    let recovered_base = recovered_parent.path().join("p11scope-recovered");
+    let recovered_base = recovered_parent.path().join("probe-tool-recovered");
     let mut a = AtomicFile::create(&path).unwrap();
     std::io::Write::write_all(a.file(), b"{\"ok\":true}").unwrap();
     a.fail_sync_with = Some(libc::EIO);
@@ -512,7 +512,7 @@ fn commit_with_outcome_prints_no_recovery_line_itself() {
     let dir = private_tempdir();
     let path = dir.path().join("observed.json");
     let recovered_parent = private_tempdir();
-    let recovered_base = recovered_parent.path().join("p11scope-recovered");
+    let recovered_base = recovered_parent.path().join("probe-tool-recovered");
     let mut a = AtomicFile::create(&path).unwrap();
     std::io::Write::write_all(a.file(), b"{\"ok\":true}").unwrap();
     a.fail_sync_with = Some(libc::EIO);
@@ -548,7 +548,7 @@ fn commit_with_outcome_reports_a_double_failure_as_lost() {
     let plant = private_tempdir();
     let target = plant.path().join("target");
     std::fs::create_dir(&target).unwrap();
-    let link = plant.path().join("p11scope-recovered");
+    let link = plant.path().join("probe-tool-recovered");
     std::os::unix::fs::symlink(&target, &link).unwrap();
     let mut a = AtomicFile::create(&path).unwrap();
     std::io::Write::write_all(a.file(), b"{\"ok\":true}").unwrap();
@@ -602,7 +602,7 @@ fn commit_enospc_at_write_falls_back_to_recovered_dir() {
     let dir = private_tempdir();
     let path = dir.path().join("observed.json");
     let recovered_parent = private_tempdir();
-    let recovered_base = recovered_parent.path().join("p11scope-recovered");
+    let recovered_base = recovered_parent.path().join("probe-tool-recovered");
     let mut a = AtomicFile::create(&path).unwrap();
     std::io::Write::write_all(a.file(), b"{\"ok\":true}").unwrap();
     a.fail_sync_with = Some(libc::ENOSPC);
@@ -636,7 +636,7 @@ fn commit_publish_io_failure_falls_back_to_recovered_dir() {
     let dir = private_tempdir();
     let path = dir.path().join("observed.json");
     let recovered_parent = private_tempdir();
-    let recovered_base = recovered_parent.path().join("p11scope-recovered");
+    let recovered_base = recovered_parent.path().join("probe-tool-recovered");
     let mut a = AtomicFile::create(&path).unwrap();
     std::io::Write::write_all(a.file(), b"{\"ok\":true}").unwrap();
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
@@ -666,7 +666,7 @@ fn recovered_dir_refuses_a_symlink() {
     let plant = private_tempdir();
     let target = plant.path().join("target");
     std::fs::create_dir(&target).unwrap();
-    let link = plant.path().join("p11scope-recovered");
+    let link = plant.path().join("probe-tool-recovered");
     std::os::unix::fs::symlink(&target, &link).unwrap();
     let mut a = AtomicFile::create(&path).unwrap();
     std::io::Write::write_all(a.file(), b"{\"ok\":true}").unwrap();
@@ -692,7 +692,7 @@ fn recovered_dir_refuses_a_symlink() {
 #[test]
 fn recovered_dir_refuses_a_foreign_owned_dir() {
     if unsafe { libc::geteuid() } == 0 {
-        let _ = crate::sink::try_stderr_line(
+        stderr_line(
             "skipped: needs a non-root caller (the base must be foreign)",
         );
         return;
@@ -719,7 +719,7 @@ fn recovered_dir_refuses_a_permissive_dir() {
     let dir = private_tempdir();
     let path = dir.path().join("observed.json");
     let plant = private_tempdir();
-    let base = plant.path().join("p11scope-recovered");
+    let base = plant.path().join("probe-tool-recovered");
     std::fs::create_dir(&base).unwrap();
     std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o777)).unwrap();
     let mut a = AtomicFile::create(&path).unwrap();
@@ -751,7 +751,7 @@ fn commit_both_fail_reports_both_errors_and_loses_capture() {
     let plant = private_tempdir();
     let target = plant.path().join("target");
     std::fs::create_dir(&target).unwrap();
-    let link = plant.path().join("p11scope-recovered");
+    let link = plant.path().join("probe-tool-recovered");
     std::os::unix::fs::symlink(&target, &link).unwrap();
     let mut a = AtomicFile::create(&path).unwrap();
     std::io::Write::write_all(a.file(), b"{\"ok\":true}").unwrap();
@@ -783,9 +783,9 @@ fn commit_both_fail_reports_both_errors_and_loses_capture() {
 /// (the warning is printed, not returned).
 #[test]
 fn create_warns_when_the_destination_may_not_fit() {
-    let production = crate::test_support::split_sources::production("src/output.rs");
+    let production = PRODUCTION;
     let create = production
-        .split_once("pub fn create(path: &Path) -> Result<AtomicFile, String>")
+        .split_once("pub fn create(path: &Path) -> Result<Self, String>")
         .unwrap()
         .1
         .split_once("pub fn file(")
@@ -808,9 +808,9 @@ fn create_warns_when_the_destination_may_not_fit() {
 /// behavioral twins above.
 #[test]
 fn commit_routes_io_failures_to_the_recovery_dir() {
-    let production = crate::test_support::split_sources::production("src/output.rs");
+    let production = PRODUCTION;
     assert!(
-        production.contains("p11scope-recovered"),
+        production.contains("{}-recovered-"),
         "the commit fallback must target the recovery dir"
     );
     assert!(
@@ -845,7 +845,7 @@ fn write_failure_saves_bytes_to_recovered_dir() {
     let dir = private_tempdir();
     let path = dir.path().join("observed.json");
     let recovered_parent = private_tempdir();
-    let recovered_base = recovered_parent.path().join("p11scope-recovered");
+    let recovered_base = recovered_parent.path().join("probe-tool-recovered");
     let mut a = AtomicFile::create(&path).unwrap();
     a.set_fail_write_with(libc::ENOSPC);
     let error = a.write_document(b"{\"ok\":true}").unwrap_err();

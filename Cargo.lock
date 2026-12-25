@@ -608,6 +608,7 @@ dependencies = [
  "scopekit-identity",
  "scopekit-process",
  "scopekit-procfs",
+ "scopekit-resultfile",
  "scopekit-uprobe-multi",
  "serde",
  "serde_json",
@@ -934,6 +935,18 @@ version = "0.0.0"
 dependencies = [
  "libc",
  "scopekit-credit",
+]
+
+[[package]]
+name = "scopekit-resultfile"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "scopekit-heldfile",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

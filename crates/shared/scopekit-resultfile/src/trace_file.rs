@@ -1,6 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! split-from: src/output.rs
+//! split-from: crates/shared/scopekit-resultfile/src/lib.rs
 
 use super::*;
 
@@ -11,7 +11,7 @@ use super::*;
 /// sinks also carry a test-build drop guard; the
 /// `every_buffered_report_sink_finishes_explicitly` test pins both
 /// halves mechanically.
-pub(crate) trait FinishReportStream {
+pub trait FinishReportStream {
     /// Flushes the buffered tail, saving through the shared routine
     /// on failure; marks the stream finished even when it fails (the
     /// error propagates, so only a never-attempted finish trips the
@@ -32,18 +32,19 @@ pub(crate) trait FinishReportStream {
 /// line live), so nothing is suppressed. Every stream ends with an
 /// explicit checked [`FinishReportStream::finish`]: drop never does
 /// the last write.
-pub(crate) struct TraceFileWriter {
+pub struct TraceFileWriter<N: Names> {
+    pub(super) names: PhantomData<N>,
     pub(super) inner: std::io::BufWriter<std::fs::File>,
     pub(super) dest: PathBuf,
     pub(super) saved: bool,
     /// Test-build drop-guard latch, set when `finish` is attempted
     /// (even when it fails): a sink dropped without `finish` is a
     /// lost-tail bug and fails the test loudly.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-hook"))]
     pub(super) finished: bool,
 }
 
-impl TraceFileWriter {
+impl<N: Names> TraceFileWriter<N> {
     /// Wraps a begun `-o` file; `dest` names it in the typed note.
     /// The file starts empty in every stream origin, so the save
     /// always holds exactly this run's prefix. Private: production
@@ -51,18 +52,19 @@ impl TraceFileWriter {
     /// so every stream ends with its checked finish.
     pub(super) fn new(inner: std::io::BufWriter<std::fs::File>, dest: PathBuf) -> Self {
         Self {
+            names: PhantomData,
             inner,
             dest,
             saved: false,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-hook"))]
             finished: false,
         }
     }
 
     /// Test-only direct construction for the writer unit table (fault
     /// points below the scope layer). Production uses the scope.
-    #[cfg(test)]
-    pub(crate) fn new_for_tests(inner: std::io::BufWriter<std::fs::File>, dest: PathBuf) -> Self {
+    #[cfg(any(test, feature = "test-hook"))]
+    pub fn new_for_tests(inner: std::io::BufWriter<std::fs::File>, dest: PathBuf) -> Self {
         Self::new(inner, dest)
     }
 
@@ -82,7 +84,7 @@ impl TraceFileWriter {
             return cause;
         }
         self.saved = true;
-        let failure = crate::output::save_report_file_to_recovery(
+        let failure = save_report_file_to_recovery::<N>(
             self.inner.get_ref(),
             self.inner.buffer(),
             in_flight,
@@ -93,9 +95,9 @@ impl TraceFileWriter {
     }
 }
 
-impl std::io::Write for TraceFileWriter {
+impl<N: Names> std::io::Write for TraceFileWriter<N> {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-hook"))]
         if fault_seam::trace_note_write(bytes) {
             // The seam records every handed byte (the exact oracle)
             // and fails this write before anything lands: nothing
@@ -111,7 +113,7 @@ impl std::io::Write for TraceFileWriter {
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-hook"))]
         if fault_seam::trace_note_flush() {
             let error = std::io::Error::new(std::io::ErrorKind::StorageFull, "trace seam flush");
             return Err(self.noted_error(b"", error));
@@ -123,12 +125,12 @@ impl std::io::Write for TraceFileWriter {
     }
 }
 
-impl FinishReportStream for TraceFileWriter {
+impl<N: Names> FinishReportStream for TraceFileWriter<N> {
     /// Ends the stream through the same write-or-recover flush as
     /// every mid-stream flush, so a final failure saves with the
     /// typed note instead of dying silently in the destructor.
     fn finish(&mut self) -> std::io::Result<()> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-hook"))]
         {
             self.finished = true;
         }
@@ -136,8 +138,8 @@ impl FinishReportStream for TraceFileWriter {
     }
 }
 
-#[cfg(test)]
-impl Drop for TraceFileWriter {
+#[cfg(any(test, feature = "test-hook"))]
+impl<N: Names> Drop for TraceFileWriter<N> {
     /// Test-build pin: a report sink dropped without `finish` is a
     /// lost-tail bug (destructor flush errors are ignored), so the
     /// test fails loudly. Production keeps the silent best-effort
@@ -174,9 +176,9 @@ impl FinishReportStream for std::io::Sink {
 /// and when both fail the finish joins the body error (the typed
 /// note survives in the chain). The exit reflects the worse outcome:
 /// `Ok` only when both succeeded.
-pub(crate) fn with_trace_file_sink<T>(
+pub fn with_trace_file_sink<N: Names, T>(
     out: Option<(PathBuf, std::io::BufWriter<std::fs::File>)>,
-    body: impl FnOnce(&mut Option<TraceFileWriter>) -> anyhow::Result<T>,
+    body: impl FnOnce(&mut Option<TraceFileWriter<N>>) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
     let mut sink = out.map(|(dest, file)| TraceFileWriter::new(file, dest));
     let body = body(&mut sink);

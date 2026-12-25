@@ -52,6 +52,7 @@ scopekit-hostenv = { version = "0.0.0", path = "crates/shared/scopekit-hostenv" 
 scopekit-identity = { version = "0.0.0", path = "crates/shared/scopekit-identity" }
 scopekit-process = { version = "0.0.0", path = "crates/shared/scopekit-process" }
 scopekit-procfs = { version = "0.0.0", path = "crates/shared/scopekit-procfs" }
+scopekit-resultfile = { version = "0.0.0", path = "crates/shared/scopekit-resultfile" }
 scopekit-uprobe-multi = { version = "0.0.0", path = "crates/shared/scopekit-uprobe-multi" }
 p11scope-ebpf-common = { version = "0.0.0", path = "crates/ebpf-common", features = ["user"] }
 p11scope-manifest = { version = "0.0.0", path = "crates/manifest", features = ["identify"] }
@@ -70,6 +71,7 @@ scopekit-hostenv = { version = "0.0.0", path = "crates/shared/scopekit-hostenv",
 scopekit-identity = { version = "0.0.0", path = "crates/shared/scopekit-identity", features = ["test-hook"] }
 scopekit-process = { version = "0.0.0", path = "crates/shared/scopekit-process", features = ["test-hook"] }
 scopekit-procfs = { version = "0.0.0", path = "crates/shared/scopekit-procfs", features = ["test-hook"] }
+scopekit-resultfile = { version = "0.0.0", path = "crates/shared/scopekit-resultfile", features = ["test-hook"] }
 jsonschema = { version = "0.60", default-features = false }
 object = { version = "0.39", default-features = false, features = ["read", "std"] }
 p11scope-discover = { version = "0.8.2", path = "crates/discover" }
@@ -86,7 +88,7 @@ toml = { version = "1", default-features = false, features = ["parse", "std"] }
 sha2 = "=0.11.0"
 
 [workspace]
-members = ["crates/discover", "crates/manifest", "crates/model", "crates/ebpf-common", "crates/shared/scopekit-hostenv", "crates/shared/scopekit-procfs", "crates/shared/scopekit-credit", "crates/shared/scopekit-cgroup", "crates/shared/scopekit-heldfile", "crates/shared/scopekit-uprobe-multi", "crates/shared/scopekit-identity", "crates/shared/scopekit-process", "crates/shared/scopekit-elf"]
+members = ["crates/discover", "crates/manifest", "crates/model", "crates/ebpf-common", "crates/shared/scopekit-hostenv", "crates/shared/scopekit-procfs", "crates/shared/scopekit-credit", "crates/shared/scopekit-cgroup", "crates/shared/scopekit-heldfile", "crates/shared/scopekit-uprobe-multi", "crates/shared/scopekit-identity", "crates/shared/scopekit-process", "crates/shared/scopekit-elf", "crates/shared/scopekit-resultfile"]
 exclude = ["third-party/src/aya-0.14.0-p2", "third-party/src/aya-obj-0.3.0-p2"]
 
 [patch.crates-io]

@@ -1,46 +1,52 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! split-from: src/output.rs
+//! split-from: crates/shared/scopekit-resultfile/src/lib.rs
 
 use super::*;
 use scopekit_heldfile::publish::PublishError;
 
-impl AtomicFile {
+impl<N: Names> AtomicFile<N> {
     /// Opens the parent directory, refuses a final name that exists and is
-    /// not a regular file, and creates `.p11scope.<pid>.<seq>.tmp` beside
+    /// not a regular file, and creates `.<program>.<pid>.<seq>.tmp` beside
     /// `path` with `openat(O_CREAT|O_EXCL|O_RDWR|O_NOFOLLOW|O_CLOEXEC, 0o600)`,
     /// retrying seq 0..128 on collision. The handover target is decided
     /// here but applied at commit, so the live temp stays creator-owned
     /// 0600 for the whole capture; before the temp exists the target is
     /// proven on a throwaway sibling (fchown + unlink, same directory),
     /// so a refusal aborts before any capture instead of after it.
-    pub fn create(path: &Path) -> Result<AtomicFile, String> {
+    pub fn create(path: &Path) -> Result<Self, String> {
         if path.as_os_str().as_bytes().last() == Some(&b'/') {
             return Err(format!(
-                "output {} ends in `/`, so it names a directory; -o names the report file \
-                 to write (for example {}observed-profile.json)",
+                "output {} ends in `/`, so it names a directory; {} names the report file \
+                 to write (for example {}{})",
                 path.display(),
-                path.display()
+                N::OUTPUT_FLAG,
+                path.display(),
+                N::EXAMPLE_FILE
             ));
         }
         let final_path = normalize_output_path(path.to_path_buf())?;
         let directory_path = final_path
             .parent()
             .ok_or_else(|| format!("output {} has no parent", final_path.display()))?;
-        let directory = open_output_directory(directory_path)?;
+        let directory = open_output_directory::<N>(directory_path)?;
         let final_name = final_path
             .file_name()
             .ok_or_else(|| format!("output {} has no file name", final_path.display()))?;
         let final_name = c_name(final_name, "output file name")?;
-        check_final_name(&directory, &final_name, &final_path)?;
+        check_final_name::<N>(&directory, &final_name, &final_path)?;
         let handover = handover_target_for(&directory, &final_path)?;
         if let Some(target) = handover {
-            probe_handover(&directory, target, &final_path)?;
+            probe_handover::<N>(&directory, target, &final_path)?;
         }
         for sequence in 0..128u32 {
-            let temp_name =
-                CString::new(format!(".p11scope.{}.{}.tmp", std::process::id(), sequence))
-                    .expect("generated temporary output name has no NUL");
+            let temp_name = CString::new(format!(
+                ".{}.{}.{}.tmp",
+                N::PROGRAM,
+                std::process::id(),
+                sequence
+            ))
+            .expect("generated temporary output name has no NUL");
             match openat_profile(&directory, &temp_name) {
                 Ok(temp_file) => {
                     let metadata = temp_file.metadata().map_err(|error| {
@@ -75,16 +81,16 @@ impl AtomicFile {
                             let statvfs = unsafe { statvfs.assume_init() };
                             let free = statvfs.f_bavail.saturating_mul(statvfs.f_frsize);
                             if free < FREE_SPACE_FLOOR {
-                                let _ = crate::sink::try_stderr_line(
-                                    &crate::render::escape_controls(&format!(
-                                        "p11scope: warning: only {free} bytes free on the filesystem for {}; the report may not fit",
-                                        final_path.display()
-                                    )),
-                                );
+                                N::warn(&format!(
+                                    "{}: warning: only {free} bytes free on the filesystem for {}; the report may not fit",
+                                    N::PROGRAM,
+                                    final_path.display()
+                                ));
                             }
                         }
                     }
                     return Ok(Self {
+                        names: PhantomData,
                         directory,
                         temp_file,
                         temp_name,
@@ -94,11 +100,11 @@ impl AtomicFile {
                         owner,
                         handover,
                         cleanup: true,
-                        #[cfg(test)]
+                        #[cfg(any(test, feature = "test-hook"))]
                         fail_sync_with: None,
-                        #[cfg(test)]
+                        #[cfg(any(test, feature = "test-hook"))]
                         fail_write_with: None,
-                        #[cfg(test)]
+                        #[cfg(any(test, feature = "test-hook"))]
                         fail_write_after: None,
                     });
                 }
@@ -124,8 +130,8 @@ impl AtomicFile {
     /// Test-only: every `write_document` on this sink fails with
     /// `errno` instead of writing, so `-o` write-failure twins pin
     /// the recovery fallback without filling a disk.
-    #[cfg(test)]
-    pub(crate) fn set_fail_write_with(&mut self, errno: i32) {
+    #[cfg(any(test, feature = "test-hook"))]
+    pub fn set_fail_write_with(&mut self, errno: i32) {
         self.fail_write_with = Some(errno);
         self.fail_write_after = None;
     }
@@ -133,8 +139,8 @@ impl AtomicFile {
     /// Test-only: swaps the temp handle, so streamed-write twins can
     /// fail temp writes deterministically (a `/dev/full` handle) and
     /// drive the recovery dispatch without filling a disk.
-    #[cfg(test)]
-    pub(crate) fn set_temp_file_for_test(&mut self, temp: std::fs::File) {
+    #[cfg(any(test, feature = "test-hook"))]
+    pub fn set_temp_file_for_test(&mut self, temp: std::fs::File) {
         self.temp_file = temp;
     }
 
@@ -142,8 +148,8 @@ impl AtomicFile {
     /// then every later call fails with `errno`. Pins mid-stream
     /// short writes (a confirmed primary prefix plus a failing tail)
     /// without filling a disk.
-    #[cfg(test)]
-    pub(crate) fn set_fail_write_after(&mut self, successes: usize, errno: i32) {
+    #[cfg(any(test, feature = "test-hook"))]
+    pub fn set_fail_write_after(&mut self, successes: usize, errno: i32) {
         self.fail_write_with = Some(errno);
         self.fail_write_after = Some(successes);
     }
@@ -154,7 +160,7 @@ impl AtomicFile {
     /// `fail_write_with_recovery` with the complete bytes instead of
     /// dropping the capture.
     pub fn write_document(&mut self, bytes: &[u8]) -> std::io::Result<()> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-hook"))]
         if let Some(errno) = self.fail_write_with {
             if let Some(remaining) = self.fail_write_after.as_mut() {
                 if *remaining > 0 {
@@ -166,7 +172,7 @@ impl AtomicFile {
                 return Err(std::io::Error::from_raw_os_error(errno));
             }
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-hook"))]
         if let Some(remaining) = test_write_budget_remaining() {
             if bytes.len() as u64 > remaining {
                 return Err(std::io::Error::from_raw_os_error(libc::ENOSPC));
@@ -187,8 +193,8 @@ impl AtomicFile {
     /// failure as `commit_with_outcome` with the same operator lines,
     /// so callers treat a saved fallback identically.
     pub fn fail_write_with_recovery(self, bytes: &[u8], write_error: String) -> CommitFailure {
-        let base = recovered_base_dir();
-        match save_recovered_bytes(bytes, &self.final_path, &base) {
+        let base = recovered_base_dir::<N>();
+        match save_recovered_bytes::<N>(bytes, &self.final_path, &base) {
             Ok(saved) => {
                 let euid = unsafe { libc::geteuid() } as u32;
                 let note = recovery_saved_note(euid, account_name(euid).as_deref());
@@ -224,14 +230,14 @@ impl AtomicFile {
     /// Reports through the shared typed constructor. The caller
     /// checks cancellation before calling: a cancelled export aborts
     /// its staging instead of finishing it.
-    pub(crate) fn fail_streaming_write_with_recovery(
+    pub fn fail_streaming_write_with_recovery(
         self,
-        staging: RecoveryStaging,
+        staging: RecoveryStaging<N>,
         write_error: String,
     ) -> CommitFailure {
-        let base = recovered_base_dir();
-        let chain = recovery_base_chain(&base);
-        let saved = finish_staging_over_chain(&chain, staging, &self.final_path);
+        let base = recovered_base_dir::<N>();
+        let chain = recovery_base_chain::<N>(&base);
+        let saved = finish_staging_over_chain::<N>(&chain, staging, &self.final_path);
         commit_failure_for_recovery_save(&self.final_path, write_error, saved)
     }
 
@@ -242,8 +248,8 @@ impl AtomicFile {
 
     /// Identity of the existing final name in the retained directory. This
     /// remains the actual publication target if its parent pathname moves.
-    pub(crate) fn destination_identity(&self) -> Result<Option<(u64, u64)>, String> {
-        if !check_final_name(&self.directory, &self.final_name, &self.final_path)? {
+    pub fn destination_identity(&self) -> Result<Option<(u64, u64)>, String> {
+        if !check_final_name::<N>(&self.directory, &self.final_name, &self.final_path)? {
             return Ok(None);
         }
         match metadata_at(&self.directory, &self.final_name) {
@@ -262,8 +268,8 @@ impl AtomicFile {
     /// of the final name, rename — twice: the first I/O failure retries
     /// once for transient NFS/FUSE hiccups, and a second failure saves
     /// the finished capture to the per-euid recovery dir
-    /// (`/var/tmp/p11scope-recovered-<euid>/`, 0700 owner-only, file 0600
-    /// `p11scope-<yyyymmddThhmmssZ>-<pid>.<ext>`) instead of unlinking
+    /// (`/var/tmp/<program>-recovered-<euid>/`, 0700 owner-only, file 0600
+    /// `<program>-<yyyymmddThhmmssZ>-<pid>.<ext>`) instead of unlinking
     /// it, and fails (exit 1: the requested `-o` does not exist). Only a
     /// final-name security refusal keeps the temp beside the destination
     /// with a warning naming it, without a fallback. A tampered temp
@@ -320,8 +326,8 @@ impl AtomicFile {
                 })
             }
             AttemptFailure::Failed(e1) => {
-                let base = recovered_base_dir();
-                match save_recovered_capture(&self.temp_file, &self.final_path, &base) {
+                let base = recovered_base_dir::<N>();
+                match save_recovered_capture::<N>(&self.temp_file, &self.final_path, &base) {
                     Ok(saved) => {
                         let euid = unsafe { libc::geteuid() } as u32;
                         let note = recovery_saved_note(euid, account_name(euid).as_deref());
@@ -357,7 +363,7 @@ impl AtomicFile {
     /// success the temp is published and cleanup is disarmed. On failure
     /// the temp is untouched for the retry and the fallback.
     pub(super) fn try_commit_once(&mut self) -> Result<(), AttemptFailure> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-hook"))]
         if let Some(errno) = self.fail_sync_with {
             return Err(AttemptFailure::Failed(format!(
                 "syncing temporary output beside {} failed: {}",
@@ -383,7 +389,7 @@ impl AtomicFile {
     /// (retry, then fall back).
     pub(super) fn publish(&self) -> Result<(), AttemptFailure> {
         let check = || {
-            check_final_name(&self.directory, &self.final_name, &self.final_path)
+            check_final_name::<N>(&self.directory, &self.final_name, &self.final_path)
                 .map_err(AttemptFailure::Refused)
         };
         match scopekit_heldfile::publish::publish(
@@ -505,7 +511,7 @@ impl AtomicFile {
 /// re-rendered streamed reports, partial trace prefixes) reports
 /// through here, so the save line, the loss line, the kind and the
 /// saved path stay identical across sites.
-pub(crate) fn commit_failure_for_recovery_save(
+pub fn commit_failure_for_recovery_save(
     dest: &Path,
     write_error: String,
     saved: Result<PathBuf, RecoveryAttemptError>,
@@ -546,7 +552,7 @@ pub(crate) fn commit_failure_for_recovery_save(
 /// on flush failures). Re-read per chain root, so arbitrarily large
 /// partials stay bounded. Same typed failure as
 /// [`AtomicFile::fail_write_with_recovery`].
-pub(crate) fn save_report_file_to_recovery(
+pub fn save_report_file_to_recovery<N: Names>(
     source: &std::fs::File,
     buffered: &[u8],
     in_flight: &[u8],
@@ -574,26 +580,26 @@ pub(crate) fn save_report_file_to_recovery(
             }
         }
     }
-    let base = recovered_base_dir();
-    let chain = recovery_base_chain(&base);
-    let saved = save_over_chain(&chain, &mut |candidate| {
+    let base = recovered_base_dir::<N>();
+    let chain = recovery_base_chain::<N>(&base);
+    let saved = save_over_chain::<N>(&chain, &mut |candidate| {
         let reader = OffsetReader {
             file: source,
             offset: 0,
         };
         let mut src = reader.chain(buffered).chain(in_flight);
-        save_stream_at(&mut src, dest, candidate)
+        save_stream_at::<N>(&mut src, dest, candidate)
     });
     commit_failure_for_recovery_save(dest, write_error, saved)
 }
 
-impl Drop for AtomicFile {
+impl<N: Names> Drop for AtomicFile<N> {
     /// Unlinks the temp name only while it is still this run's private
     /// file: Drop must not unlink a file it did not create. The check and
     /// the `unlinkat` are two steps (J-02sp#7), and that window is the
     /// trusted-directory boundary, accepted: only a writer the directory
     /// check already admits (its owner, root, or in a sticky directory the
-    /// entry's own owner) can swap `.p11scope.<pid>.<seq>.tmp` in between,
+    /// entry's own owner) can swap `.<program>.<pid>.<seq>.tmp` in between,
     /// and then only loses an entry it could remove itself — `unlinkat`
     /// never follows a symlink and touches nothing but that name.
     fn drop(&mut self) {

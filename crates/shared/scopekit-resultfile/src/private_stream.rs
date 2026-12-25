@@ -1,6 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! split-from: src/output.rs
+//! split-from: crates/shared/scopekit-resultfile/src/lib.rs
 
 use super::trusted_dir::validate_trusted_directory;
 use super::*;
@@ -21,7 +21,8 @@ use super::*;
 /// already admits). A file that existed is left byte-for-byte and
 /// mode-for-mode as it was.
 #[must_use = "a PrivateStream that never begins leaves the previous file untouched; call begin() once the capture starts"]
-pub struct PrivateStream {
+pub struct PrivateStream<N: Names> {
+    pub(super) names: PhantomData<N>,
     pub(super) directory: std::fs::File,
     pub(super) file: Option<std::fs::File>,
     pub(super) final_name: CString,
@@ -46,15 +47,15 @@ pub(super) enum StreamOrigin {
     Created,
 }
 
-impl PrivateStream {
+impl<N: Names> PrivateStream<N> {
     /// The `-o` path this stream writes, for recovery notes.
-    pub(crate) fn final_path(&self) -> &Path {
+    pub fn final_path(&self) -> &Path {
         &self.final_path
     }
 
     /// The directory the stream was opened in, to rename within it later
     /// whatever has happened to its path since.
-    pub(crate) fn held_directory(&self) -> std::io::Result<std::fs::File> {
+    pub fn held_directory(&self) -> std::io::Result<std::fs::File> {
         self.directory.try_clone()
     }
 
@@ -135,7 +136,7 @@ impl PrivateStream {
     }
 }
 
-impl std::fmt::Debug for PrivateStream {
+impl<N: Names> std::fmt::Debug for PrivateStream<N> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("PrivateStream")
@@ -146,7 +147,7 @@ impl std::fmt::Debug for PrivateStream {
     }
 }
 
-impl Drop for PrivateStream {
+impl<N: Names> Drop for PrivateStream<N> {
     fn drop(&mut self) {
         let expected = self
             .handover_target
@@ -173,16 +174,16 @@ impl Drop for PrivateStream {
 /// An existing target must be a regular file owned by the caller (or, after
 /// a sudo handover, by the invoker); it is only truncated and made private
 /// by [`PrivateStream::begin`].
-pub fn create_private_stream(path: &Path) -> Result<PrivateStream, String> {
-    create_private_stream_with(path, true)
+pub fn create_private_stream<N: Names>(path: &Path) -> Result<PrivateStream<N>, String> {
+    create_private_stream_with::<N>(path, true)
 }
 
 /// [`create_private_stream`], with `O_TMPFILE` use selectable so tests
 /// cover the fallback a filesystem without it takes.
-pub(super) fn create_private_stream_with(
+pub(super) fn create_private_stream_with<N: Names>(
     path: &Path,
     unnamed: bool,
-) -> Result<PrivateStream, String> {
+) -> Result<PrivateStream<N>, String> {
     if path.as_os_str().as_bytes().last() == Some(&b'/') {
         return Err(format!("output {} has no file name", path.display()));
     }
@@ -191,37 +192,37 @@ pub(super) fn create_private_stream_with(
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let directory = open_output_directory(directory_path)?;
-    private_stream_at(directory, final_path, unnamed)
+    let directory = open_output_directory::<N>(directory_path)?;
+    private_stream_at::<N>(directory, final_path, unnamed)
 }
 
 /// [`create_private_stream`] for the file name of `path` inside a directory
 /// already held, whatever its path names by now. The directory is checked
 /// again.
-pub(crate) fn create_private_stream_in(
+pub fn create_private_stream_in<N: Names>(
     directory: &std::fs::File,
     path: &Path,
-) -> Result<PrivateStream, String> {
+) -> Result<PrivateStream<N>, String> {
     // A bare name has an empty parent; the refusal must still name a directory.
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    validate_trusted_directory(directory, parent).map_err(|error| error.to_string())?;
+    validate_trusted_directory::<N>(directory, parent).map_err(|error| error.to_string())?;
     let directory = directory.try_clone().map_err(|error| {
         format!(
             "holding the directory of {} failed: {error}",
             path.display()
         )
     })?;
-    private_stream_at(directory, path.to_path_buf(), true)
+    private_stream_at::<N>(directory, path.to_path_buf(), true)
 }
 
-fn private_stream_at(
+fn private_stream_at<N: Names>(
     directory: std::fs::File,
     final_path: PathBuf,
     unnamed: bool,
-) -> Result<PrivateStream, String> {
+) -> Result<PrivateStream<N>, String> {
     let final_name = final_path
         .file_name()
         .ok_or_else(|| format!("output {} has no file name", final_path.display()))?;
@@ -239,9 +240,10 @@ fn private_stream_at(
     )?;
     let identity = check_stream_file(&file, &final_path, handover.map(|(uid, _)| uid))?;
     if origin == StreamOrigin::Unnamed {
-        check_link_source(&unnamed_link_source(&file), identity, &final_path)?;
+        check_link_source::<N>(&unnamed_link_source(&file), identity, &final_path)?;
     }
     Ok(PrivateStream {
+        names: PhantomData,
         directory,
         identity,
         file: Some(file),

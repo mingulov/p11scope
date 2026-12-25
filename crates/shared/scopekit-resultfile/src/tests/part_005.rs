@@ -247,10 +247,10 @@ fn journal_migration_reports_a_read_error_with_its_own_cause() {
 #[test]
 fn serialized_save_single_root_failure_reports_the_raw_error() {
     let dir = private_tempdir();
-    let base = dir.path().join("p11scope-recovered");
+    let base = dir.path().join("probe-tool-recovered");
     let _override = hold_recovered_override(&base);
     let dest = Path::new("observed.json");
-    let doc = serde_json::json!({"schema": "p11scope/observed-profile/v3"});
+    let doc = serde_json::json!({"schema": "probe-tool/observed-profile/v3"});
     let _fault = hold_staging_fail_next_create(libc::ENOSPC);
     let error = save_serialized_report(dest, &doc).unwrap_err();
     assert_eq!(error.attempted(), base);
@@ -258,7 +258,7 @@ fn serialized_save_single_root_failure_reports_the_raw_error() {
     assert_eq!(
         error.message(),
         format!(
-            "creating recovery file p11scope-test-create-fault.json in {} failed: {cause}",
+            "creating recovery file probe-tool-test-create-fault.json in {} failed: {cause}",
             base.display()
         )
     );
@@ -429,7 +429,7 @@ fn staging_chain_stops_before_the_first_root_when_cancelled() {
 fn recovery_parent_preflight_names_absent_and_unwritable_parents() {
     use std::os::unix::fs::PermissionsExt as _;
     let dir = private_tempdir();
-    let absent = recovery_parent_unusable(&dir.path().join("absent/p11scope-recovered-test"))
+    let absent = recovery_parent_unusable(&dir.path().join("absent/probe-tool-recovered-test"))
         .expect("an absent parent is unavailable");
     assert!(absent.contains("opening recovery parent"), "{absent}");
     assert!(absent.contains("failed"), "{absent}");
@@ -439,7 +439,7 @@ fn recovery_parent_preflight_names_absent_and_unwritable_parents() {
     let closed = dir.path().join("closed");
     std::fs::create_dir(&closed).unwrap();
     std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o555)).unwrap();
-    let unwritable = recovery_parent_unusable(&closed.join("p11scope-recovered-test"))
+    let unwritable = recovery_parent_unusable(&closed.join("probe-tool-recovered-test"))
         .expect("a mode-0555 parent is unavailable to an unprivileged caller");
     assert!(unwritable.contains("is not writable"), "{unwritable}");
 }
@@ -477,18 +477,18 @@ fn foreign_recovery_base_falls_back_to_a_fresh_sibling() {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let plant = private_tempdir();
-    let file_base = plant.path().join("p11scope-recovered-file");
+    let file_base = plant.path().join("probe-tool-recovered-file");
     std::fs::write(&file_base, b"not a directory").unwrap();
     let target = plant.path().join("target");
     std::fs::create_dir(&target).unwrap();
-    let link_base = plant.path().join("p11scope-recovered-link");
+    let link_base = plant.path().join("probe-tool-recovered-link");
     std::os::unix::fs::symlink(&target, &link_base).unwrap();
-    let loose_base = plant.path().join("p11scope-recovered-loose");
+    let loose_base = plant.path().join("probe-tool-recovered-loose");
     std::fs::create_dir(&loose_base).unwrap();
     std::fs::set_permissions(&loose_base, std::fs::Permissions::from_mode(0o777)).unwrap();
     let mut bases = vec![file_base, link_base, loose_base];
     if unsafe { libc::geteuid() } == 0 {
-        let foreign_base = plant.path().join("p11scope-recovered-foreign");
+        let foreign_base = plant.path().join("probe-tool-recovered-foreign");
         std::fs::create_dir(&foreign_base).unwrap();
         std::fs::set_permissions(&foreign_base, std::fs::Permissions::from_mode(0o700))
             .unwrap();
@@ -501,7 +501,7 @@ fn foreign_recovery_base_falls_back_to_a_fresh_sibling() {
         );
         bases.push(foreign_base);
     } else {
-        let _ = crate::sink::try_stderr_line(
+        stderr_line(
             "foreign-owned leg skipped: needs root (file, symlink and permissive legs run)",
         );
     }
@@ -536,7 +536,7 @@ fn foreign_recovery_base_falls_back_to_a_fresh_sibling() {
         assert_eq!(file_metadata.permissions().mode() & 0o777, 0o600);
     }
     assert_eq!(
-        std::fs::read(plant.path().join("p11scope-recovered-file")).unwrap(),
+        std::fs::read(plant.path().join("probe-tool-recovered-file")).unwrap(),
         b"not a directory",
         "the planted file base is untouched"
     );
@@ -546,7 +546,7 @@ fn foreign_recovery_base_falls_back_to_a_fresh_sibling() {
         "nothing is written through the refused symlink"
     );
     std::fs::set_permissions(
-        plant.path().join("p11scope-recovered-loose"),
+        plant.path().join("probe-tool-recovered-loose"),
         std::fs::Permissions::from_mode(0o700),
     )
     .unwrap();
@@ -564,7 +564,7 @@ fn recovery_fallback_failure_reports_both_errors() {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let plant = private_tempdir();
-    let base = plant.path().join("p11scope-recovered");
+    let base = plant.path().join("probe-tool-recovered");
     std::fs::set_permissions(plant.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
     let error =
         save_recovered_bytes(b"{\"ok\":true}", Path::new("observed.json"), &base).unwrap_err();
@@ -588,7 +588,7 @@ fn recovery_long_suffix_saves_with_a_bounded_name() {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let plant = private_tempdir();
-    let base = plant.path().join("p11scope-recovered");
+    let base = plant.path().join("probe-tool-recovered");
     // `r.` + 253 `x`: a 255-byte basename, valid on disk.
     let long_dest = plant.path().join(format!("r.{}", "x".repeat(253)));
     assert_eq!(

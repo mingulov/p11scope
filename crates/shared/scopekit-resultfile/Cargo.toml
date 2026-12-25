@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+[package]
+name = "scopekit-resultfile"
+version = "0.0.0"
+authors = ["Denis Mingulov <denis@mingulov.com>"]
+edition = "2024"
+rust-version = "1.101"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/mingulov/p11scope"
+description = "Writing a result file safely: private staging, trusted folder, atomic publication, recovery, line streams, handover"
+publish = false
+
+[features]
+# Fault seams and the recovery-folder override, for tests only.
+test-hook = []
+
+[dependencies]
+anyhow = "1"
+libc = "0.2"
+scopekit-heldfile = { version = "0.0.0", path = "../scopekit-heldfile" }
+serde = "1"
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

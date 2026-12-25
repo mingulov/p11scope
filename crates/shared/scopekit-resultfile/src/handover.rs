@@ -1,6 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! split-from: src/output.rs
+//! split-from: crates/shared/scopekit-resultfile/src/lib.rs
 
 use super::*;
 
@@ -31,7 +31,7 @@ pub(super) fn handover_new_file(
 
 /// Proves the handover target can receive a file in this directory
 /// before the capture starts: creates a throwaway
-/// `.p11scope.<pid>.probe.<seq>.tmp` sibling with the same private
+/// `.<program>.<pid>.probe.<seq>.tmp` sibling with the same private
 /// create as the real temp, hands it over with the same helper as
 /// commit, and unlinks it again. A refusal (a vfat/exfat gid,
 /// FUSE/NFS, a quota move) therefore aborts in `create`, before any
@@ -41,14 +41,15 @@ pub(super) fn handover_new_file(
 /// saves the finished capture to the recovery dir instead of unlinking
 /// it. A throwaway the probe cannot remove is reported, never left
 /// silently.
-pub(super) fn probe_handover(
+pub(super) fn probe_handover<N: Names>(
     directory: &std::fs::File,
     target: (u32, u32),
     final_path: &Path,
 ) -> Result<(), String> {
     for sequence in 0..128u32 {
         let probe_name = CString::new(format!(
-            ".p11scope.{}.probe.{}.tmp",
+            ".{}.{}.probe.{}.tmp",
+            N::PROGRAM,
             std::process::id(),
             sequence
         ))
@@ -178,7 +179,7 @@ pub(super) fn unnamed_link_source(file: &std::fs::File) -> PathBuf {
 /// link: that needs `CAP_DAC_READ_SEARCH` on older kernels, and an observer
 /// whose `/proc` cannot resolve itself cannot run its other self-checks
 /// either, so the capture would fail later, after attaching, anyway.
-pub(super) fn check_link_source(
+pub(super) fn check_link_source<N: Names>(
     source: &Path,
     identity: FileIdentity,
     final_path: &Path,
@@ -186,19 +187,22 @@ pub(super) fn check_link_source(
     let resolved = std::fs::metadata(source).map_err(|error| {
         format!(
             "output {}: this observer's /proc cannot name its own files ({}: {error}); \
-             trace -o links its file through /proc/self/fd, so mount a procfs of this \
-             observer's PID namespace (nsenter: -p with -m) or omit -o",
+             {} {flag} links its file through /proc/self/fd, so mount a procfs of this \
+             observer's PID namespace (nsenter: -p with -m) or omit {flag}",
             final_path.display(),
-            source.display()
+            source.display(),
+            N::STREAM_COMMAND,
+            flag = N::OUTPUT_FLAG
         )
     })?;
     if FileIdentity::from_metadata(&resolved) != identity {
         return Err(format!(
             "output {}: {} does not name this observer's output file, so this /proc does \
              not serve this process; mount a procfs of this observer's PID namespace \
-             (nsenter: -p with -m) or omit -o",
+             (nsenter: -p with -m) or omit {}",
             final_path.display(),
-            source.display()
+            source.display(),
+            N::OUTPUT_FLAG
         ));
     }
     Ok(())
@@ -283,7 +287,7 @@ pub(super) fn metadata_at(
 /// Whether the final name exists as a regular file (`Ok(true)`), is absent
 /// (`Ok(false)`), or is something `-o` must never replace (`Err`). Stated
 /// through the retained directory with `AT_SYMLINK_NOFOLLOW`, never by path.
-pub(super) fn check_final_name(
+pub(super) fn check_final_name<N: Names>(
     directory: &std::fs::File,
     final_name: &CString,
     final_path: &Path,
@@ -302,9 +306,11 @@ pub(super) fn check_final_name(
         libc::S_IFREG => return Ok(true),
         libc::S_IFDIR => {
             return Err(format!(
-                "output {0} is a directory; -o names the report file to write (for example \
-                 {0}/observed-profile.json)",
-                final_path.display()
+                "output {0} is a directory; {1} names the report file to write (for example \
+                 {0}/{2})",
+                final_path.display(),
+                N::OUTPUT_FLAG,
+                N::EXAMPLE_FILE
             ));
         }
         libc::S_IFCHR => "a character device",
@@ -315,10 +321,11 @@ pub(super) fn check_final_name(
         _ => "not a regular file",
     };
     Err(format!(
-        "output {} exists and is {kind}; refusing to replace it (-o publishes the report by \
-         renaming a new file over that name). Name a new or regular file, or leave out -o to \
+        "output {} exists and is {kind}; refusing to replace it ({flag} publishes the report by \
+         renaming a new file over that name). Name a new or regular file, or leave out {flag} to \
          write no report file",
-        final_path.display()
+        final_path.display(),
+        flag = N::OUTPUT_FLAG
     ))
 }
 

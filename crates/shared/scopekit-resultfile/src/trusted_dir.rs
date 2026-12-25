@@ -1,10 +1,10 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! split-from: src/output.rs
+//! split-from: crates/shared/scopekit-resultfile/src/lib.rs
 
 use super::*;
 
-pub(crate) fn normalize_output_path(path: PathBuf) -> Result<PathBuf, String> {
+pub fn normalize_output_path(path: PathBuf) -> Result<PathBuf, String> {
     let absolute = if path.is_absolute() {
         path
     } else {
@@ -35,11 +35,11 @@ pub(super) fn c_name(name: &OsStr, label: &str) -> Result<CString, String> {
     CString::new(name.as_bytes()).map_err(|_| format!("{label} contains a NUL byte"))
 }
 
-pub(super) fn open_output_directory(path: &Path) -> Result<std::fs::File, String> {
-    open_output_directory_with(path, openat2_directory)
+pub(super) fn open_output_directory<N: Names>(path: &Path) -> Result<std::fs::File, String> {
+    open_output_directory_with::<N, _>(path, openat2_directory)
 }
 
-pub(super) fn open_output_directory_with<F>(
+pub(super) fn open_output_directory_with<N: Names, F>(
     path: &Path,
     openat2: F,
 ) -> Result<std::fs::File, String>
@@ -49,7 +49,7 @@ where
     let display = path.display().to_string();
     match openat2(path) {
         Ok(opened) => {
-            let walked = open_directory_nofollow_walk(path)
+            let walked = open_directory_nofollow_walk::<N>(path)
                 .map_err(|error| format!("opening output directory {display} failed: {error}"))?;
             let opened_identity =
                 FileIdentity::from_metadata(&opened.metadata().map_err(|error| {
@@ -67,7 +67,7 @@ where
             Ok(opened)
         }
         Err(error) if matches!(error.raw_os_error(), Some(code) if code == libc::ENOSYS || code == libc::EPERM) => {
-            open_directory_nofollow_walk(path)
+            open_directory_nofollow_walk::<N>(path)
                 .map_err(|error| format!("opening output directory {display} failed: {error}"))
         }
         Err(error) => Err(format!(
@@ -102,7 +102,9 @@ pub(super) fn openat2_directory(path: &Path) -> std::io::Result<std::fs::File> {
     }
 }
 
-pub(super) fn open_directory_nofollow_walk(path: &Path) -> std::io::Result<std::fs::File> {
+pub(super) fn open_directory_nofollow_walk<N: Names>(
+    path: &Path,
+) -> std::io::Result<std::fs::File> {
     if !path.is_absolute() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -116,7 +118,7 @@ pub(super) fn open_directory_nofollow_walk(path: &Path) -> std::io::Result<std::
         return Err(std::io::Error::last_os_error());
     }
     let mut directory = unsafe { std::fs::File::from_raw_fd(fd) };
-    validate_trusted_directory(&directory, Path::new("/"))?;
+    validate_trusted_directory::<N>(&directory, Path::new("/"))?;
     let mut current = PathBuf::from("/");
     for component in path.components() {
         let std::path::Component::Normal(name) = component else {
@@ -143,13 +145,13 @@ pub(super) fn open_directory_nofollow_walk(path: &Path) -> std::io::Result<std::
         }
         let next = unsafe { std::fs::File::from_raw_fd(fd) };
         current.push(OsStr::from_bytes(name.as_bytes()));
-        validate_trusted_directory(&next, &current)?;
+        validate_trusted_directory::<N>(&next, &current)?;
         directory = next;
     }
     Ok(directory)
 }
 
-pub(super) fn validate_trusted_directory(
+pub(super) fn validate_trusted_directory<N: Names>(
     directory: &std::fs::File,
     path: &Path,
 ) -> std::io::Result<()> {
@@ -178,9 +180,10 @@ pub(super) fn validate_trusted_directory(
                 "output directory ancestor {0} is untrusted: writable by {who} (mode {1:04o}) \
                  without the sticky bit, so someone else could replace the report before or \
                  after it is written. Write into a directory only its owner can write, for \
-                 example after `chmod g-w,o-w {0}`, or choose another -o directory",
+                 example after `chmod g-w,o-w {0}`, or choose another {2} directory",
                 path.display(),
-                mode & 0o7777
+                mode & 0o7777,
+                N::OUTPUT_FLAG
             ),
         ));
     }
@@ -189,7 +192,7 @@ pub(super) fn validate_trusted_directory(
     if !directory_owner_trusted(owner, euid, sudo_uid(), output_owner()) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
-            owner_refusal_message(path, owner, euid),
+            owner_refusal_message::<N>(path, owner, euid),
         ));
     }
     Ok(())
@@ -199,7 +202,7 @@ pub(super) fn sudo_uid() -> Option<u32> {
     if unsafe { libc::geteuid() } != 0 {
         return None;
     }
-    let uid = parse_sudo_id(&crate::env_switches::var_os("SUDO_UID")?)?;
+    let uid = parse_sudo_id(&std::env::var_os("SUDO_UID")?)?;
     if !uid_has_account(uid) {
         return None;
     }
@@ -234,7 +237,7 @@ pub(super) fn account_primary_gid(uid: u32) -> Option<u32> {
 /// Parses one `SUDO_*` identity value: all digits, non-empty, and a
 /// non-root id below `u32::MAX`. Anything else (unset, blank,
 /// non-numeric, root, `u32::MAX`) is not an invoker.
-pub(super) fn parse_sudo_id(value: &OsStr) -> Option<u32> {
+pub fn parse_sudo_id(value: &OsStr) -> Option<u32> {
     let bytes = value.as_bytes();
     if bytes.is_empty() || !bytes.iter().all(u8::is_ascii_digit) {
         return None;
@@ -248,7 +251,7 @@ pub(super) fn parse_sudo_id(value: &OsStr) -> Option<u32> {
 
 /// Whether an output directory owned by `owner` passes the ownership
 /// leg: the caller, root, the validated sudo uid (root only), or the
-/// explicit `--output-owner` uid (root only, exact match — the gid
+/// explicit named uid (root only, exact match — the gid
 /// plays no role in trust). The mode, type and symlink checks are
 /// separate and unchanged.
 pub(super) fn directory_owner_trusted(
@@ -273,7 +276,7 @@ pub(super) const OVERFLOW_UID: u32 = 65534;
 /// ancestor's owner. Away from root the text is byte-identical to the
 /// legacy shape. The overflow uid is never suggested: it cannot
 /// receive the report, so the hint names the real remedy instead.
-pub(super) fn owner_refusal_message(path: &Path, owner: u32, euid: u32) -> String {
+pub(super) fn owner_refusal_message<N: Names>(path: &Path, owner: u32, euid: u32) -> String {
     let base = format!(
         "output directory ancestor {} is untrusted: owned by uid {}",
         path.display(),
@@ -284,16 +287,18 @@ pub(super) fn owner_refusal_message(path: &Path, owner: u32, euid: u32) -> Strin
     }
     if owner == OVERFLOW_UID {
         return format!(
-            "{base}. Uid 65534 is the overflow id, so --output-owner cannot hand the report to them; give the directory a real owner first"
+            "{base}. Uid 65534 is the overflow id, so {} cannot hand the report to them; give the directory a real owner first",
+            N::OWNER_FLAG
         );
     }
     format!(
-        "{base}. To write here as root, repeat with --output-owner {owner} to trust that owner and hand the report to them"
+        "{base}. To write here as root, repeat with {} {owner} to trust that owner and hand the report to them",
+        N::OWNER_FLAG
     )
 }
 
 /// The handover target for newly created sink files: the explicit
-/// `--output-owner` wins over the ambient sudo pair (root only, with
+/// named owner wins over the ambient sudo pair (root only, with
 /// no parent-ownership tie — the operator named this handover),
 /// otherwise the sudo rule decides.
 pub(super) fn handover_target(
@@ -308,12 +313,11 @@ pub(super) fn handover_target(
 }
 
 /// The validated sudo invoker: root only, and `SUDO_UID`/`SUDO_GID`
-/// name one existing non-root account (the `run` account-pair rule,
-/// without `run`'s set-id continuity check — a setuid install is
-/// unsupported). Anything else hands nothing over.
-pub(crate) fn sudo_invoker() -> Option<(u32, u32)> {
+/// name one existing non-root account. There is no set-id continuity
+/// check: a setuid install is unsupported. Anything else hands nothing over.
+pub fn sudo_invoker() -> Option<(u32, u32)> {
     let uid = sudo_uid()?;
-    let gid = parse_sudo_id(&crate::env_switches::var_os("SUDO_GID")?)?;
+    let gid = parse_sudo_id(&std::env::var_os("SUDO_GID")?)?;
     if account_primary_gid(uid)? != gid {
         return None;
     }
@@ -342,7 +346,7 @@ pub(super) fn sudo_output_target(
 }
 
 /// The handover target for a sink in `directory`: root plus the
-/// explicit `--output-owner` (which wins) or a validated sudo pair
+/// explicit named owner (which wins) or a validated sudo pair
 /// with a parent the invoker owns. The parent owner comes from the
 /// retained directory descriptor, never from a path lookup.
 pub(super) fn handover_target_for(

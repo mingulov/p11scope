@@ -147,14 +147,15 @@ fn privileged_forced_file_change_keeps_the_program_named() {
             "{who}: calls given to another program"
         );
         let all: u64 = named.iter().sum();
-        if program.change == Some(Change::Rewrite) {
+        let right = if program.change == Some(Change::Rewrite) {
             // Hooks in the old bytes end and hooks in the new ones begin.
-            if named.len() != 2 || named.contains(&0) || all > program.made {
-                wrong.push(format!("{who}: {named:?} of {}", program.made));
-            }
-        } else if all != program.made && !program.later {
-            wrong.push(format!("{who}: {named:?} of {}", program.made));
-        } else if program.later && (all == 0 || all > program.made) {
+            named.len() == 2 && !named.contains(&0) && all <= program.made
+        } else if program.later {
+            all > 0 && all <= program.made
+        } else {
+            all == program.made
+        };
+        if !right {
             wrong.push(format!("{who}: {named:?} of {}", program.made));
         }
     }

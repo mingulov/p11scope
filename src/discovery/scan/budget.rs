@@ -292,6 +292,12 @@ impl CaptureWorkBudget {
         self.retained_mapped.identity_for(file)
     }
 
+    pub(crate) fn retained_mapped_identities(
+        &self,
+    ) -> &crate::discovery::identity::RetainedMappedIdentities {
+        &self.retained_mapped
+    }
+
     pub(crate) fn with_kernel_anchor_exclusions(
         mut self,
         exclusions: crate::discovery::kernel_identity::KernelAnchorExclusions,

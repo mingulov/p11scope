@@ -151,7 +151,7 @@ impl CaptureBook {
     pub(super) fn begin_last_readings(&mut self) {
         if self.stopping {
             self.last_reading_until
-                .get_or_insert_with(|| Instant::now() + LAST_READING_TIME);
+                .get_or_insert_with(|| crate::clock::now() + LAST_READING_TIME);
         }
     }
 }

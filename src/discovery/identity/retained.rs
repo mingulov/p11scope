@@ -268,6 +268,9 @@ pub(crate) struct RetainedInventoryTarget {
 #[derive(Debug, Default)]
 pub(crate) struct RetainedMappedIdentities {
     pub(super) files: BTreeMap<StatFileId, RetainedMappedIdentity>,
+    /// The targets themselves, by the file that the kernel shows for a
+    /// mapping of each.
+    held: BTreeMap<StatFileId, Entry>,
 }
 
 #[derive(Debug)]
@@ -287,6 +290,12 @@ impl RetainedMappedIdentities {
             if target.changed.get() {
                 continue;
             }
+            if let Some(mapped) = entry.mapped.filter(|_| entry.readable_again()) {
+                result
+                    .held
+                    .entry(mapped.identity)
+                    .or_insert_with(|| entry.clone());
+            }
             let Some(mapped) = entry.reusable_mapped_file() else {
                 continue;
             };
@@ -303,6 +312,23 @@ impl RetainedMappedIdentities {
                 });
         }
         result
+    }
+
+    /// The held file of a mapping whose path is gone, as after an update of
+    /// the package: programs that run go on with the old file. `mapped` is
+    /// what the scan proved for the mapping. The held file cannot be another
+    /// one under the same number, because it is open.
+    pub(super) fn held_entry(
+        &self,
+        raw: &RawObjectInstance,
+        mapped: Option<StatFileId>,
+    ) -> Option<Entry> {
+        if raw.pre_copy_up || !scopekit_identity::file::guard::path_is_deleted_marker(&raw.path) {
+            return None;
+        }
+        let mut entry = self.held.get(&mapped?)?.clone();
+        entry.raw = raw.clone();
+        Some(entry)
     }
 
     pub(crate) fn identity_for(&self, file: &std::fs::File) -> Option<MappedFile> {
@@ -376,7 +402,7 @@ impl RetainedInventoryTarget {
     /// The same with a short wait, enough for a file of usual size: for a hook
     /// that is to be placed now.
     pub(crate) fn file_answer_soon(&self) -> Result<FileAnswer, String> {
-        self.file_answer_until(std::time::Instant::now() + SOON)
+        self.file_answer_until(crate::clock::now() + SOON)
     }
 
     fn latched(&self, answer: Result<FileAnswer, String>) -> Result<FileAnswer, String> {

@@ -115,7 +115,7 @@ impl PinnedObjects {
     /// that are being read again; one without an answer in time stands as
     /// changed in the report.
     pub fn check_unchanged_at_end(&self) -> Result<bool, String> {
-        let deadline = std::time::Instant::now() + LAST_READING_TIME;
+        let deadline = crate::clock::now() + LAST_READING_TIME;
         for entry in self.by_id.values() {
             if entry.ask_until(deadline) == Ok(FileAnswer::Reading) {
                 self.changed.set(true);

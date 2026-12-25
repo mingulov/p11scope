@@ -63,7 +63,7 @@ impl Reading {
     fn of(pin: Pin) -> Self {
         Self {
             pin,
-            since: Instant::now(),
+            since: crate::clock::now(),
             at: 0,
             digest: RunningDigest::default(),
         }
@@ -76,13 +76,13 @@ impl Reading {
         } else {
             TICK
         };
-        self.at > 0 || self.since.elapsed() >= tick
+        self.at > 0 || crate::clock::elapsed(&self.since) >= tick
     }
 
     /// One step. `Some` is the digest of all bytes there were.
     fn step(&mut self, file: &std::fs::File) -> std::io::Result<Option<String>> {
         let (_, size, _) = self.pin.parts();
-        let started = Instant::now();
+        let started = crate::clock::now();
         let mut buffer = vec![0; CHUNK_BYTES];
         while self.at < size {
             let read = match file.read_at(&mut buffer, self.at) {
@@ -96,7 +96,7 @@ impl Reading {
             }
             self.digest.update(&buffer[..read]);
             self.at += read as u64;
-            if started.elapsed() >= STEP_TIME && self.at < size {
+            if crate::clock::elapsed(&started) >= STEP_TIME && self.at < size {
                 return Ok(None);
             }
         }
@@ -242,12 +242,12 @@ impl FileProof {
     ) -> Result<FileAnswer, String> {
         loop {
             let answer = self.ask(file, digest, readable_again)?;
-            if answer != FileAnswer::Reading || Instant::now() >= deadline {
+            if answer != FileAnswer::Reading || crate::clock::now() >= deadline {
                 return Ok(answer);
             }
             let starts = self.standing().reading.as_ref().map(Reading::may_start);
             if starts != Some(true) {
-                std::thread::sleep(Duration::from_millis(2));
+                crate::clock::sleep(Duration::from_millis(2));
             }
         }
     }

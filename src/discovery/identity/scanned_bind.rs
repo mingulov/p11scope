@@ -248,6 +248,15 @@ pub(super) fn pin_scanned_view_objects_with(
             break;
         }
         let scanned = scanned_files.get(&raw).copied();
+        if !matches!(filing, Filing::Scratch)
+            && let Some(entry) = budget
+                .retained_mapped_identities()
+                .held_entry(&raw, scanned)
+        {
+            let entry = Ok(entry);
+            record_scanned_candidate(&mut pinned, view.id(), raw, entry, &mut skipped, retries);
+            continue;
+        }
         let pre_open = pre_opens.get(&raw).copied();
         let candidate = pin_scanned_object(
             view,

@@ -871,3 +871,41 @@
         assert_eq!(held.file_answer(), Ok(FileAnswer::Changed));
         assert_eq!(held.share().file_answer(), Ok(FileAnswer::Changed));
     }
+
+    /// A program that runs on after a package update maps "<path> (deleted)".
+    /// Only the file that is held and proven answers for that, and only when
+    /// the kernel says that the mapping is this file.
+    #[test]
+    fn a_deleted_mapping_of_a_held_file_is_that_file() {
+        let key = ObjectKey {
+            device: Device { major: 8, minor: 1 },
+            inode: INODE,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let (mut staged, path, file) = staged_real_pin(&dir, "provider.so", key);
+        let kernel_file = StatFileId::from_metadata(&file.metadata().unwrap());
+        for entry in staged.by_id.values_mut() {
+            entry.overlay = false;
+            entry.mapped = Some(MappedFile {
+                identity: kernel_file,
+                fs_magic: None,
+            });
+        }
+        let id = staged.pinned().next().unwrap().id;
+        let held = staged.retain_inventory_target(id).unwrap();
+        let mut raw = held.entry.raw.clone();
+        // The new link count is new metadata: the file has to be read again.
+        std::fs::remove_file(&path).unwrap();
+        let targets = RetainedMappedIdentities::from_targets([&held]);
+        assert!(targets.held_entry(&raw, Some(kernel_file)).is_none());
+        raw.path.push_str(" (deleted)");
+        let entry = targets.held_entry(&raw, Some(kernel_file)).unwrap();
+        assert_eq!(entry.raw, raw);
+        assert_eq!(entry.ask(), Ok(FileAnswer::Reading));
+        assert!(targets.held_entry(&raw, None).is_none());
+        let other = StatFileId::from_metadata(&dir.path().metadata().unwrap());
+        assert!(targets.held_entry(&raw, Some(other)).is_none());
+        held.changed.set(true);
+        let targets = RetainedMappedIdentities::from_targets([&held]);
+        assert!(targets.held_entry(&raw, Some(kernel_file)).is_none());
+    }

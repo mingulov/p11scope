@@ -50,12 +50,15 @@ fn no_witness_integrity_reason_carries_a_process_number() {
 }
 
 /// What one read delivers of row `key(1, 0)`: the first-sight count, the later
-/// counts, and the calls told apart as those of a changed file.
+/// counts, the calls told apart as those of a changed file, and whether some
+/// wait.
+type OneRead = (Vec<u64>, Vec<u64>, Vec<(u64, u64)>, bool);
+
 fn read_while(
     book: &mut CaptureBook,
     rows: &mut FakeRows,
     answer: FileAnswer,
-) -> (Vec<u64>, Vec<u64>, Vec<(u64, u64)>, bool) {
+) -> OneRead {
     let window = ReadWindow::new(16, Instant::now() + Duration::from_secs(5)).unwrap();
     let mut batch = read_witnesses_from(None, book, CapturePhase::Active, window);
     read_rows_asking(rows, book, &mut batch, window, 8, &mut monotonic_ns, &|_| {

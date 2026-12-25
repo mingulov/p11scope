@@ -754,7 +754,7 @@ fn cnt1_pid_exit_custody_does_not_survive_lifecycle_loss_object_drift_or_stop() 
 #[test]
 fn calls_before_a_file_change_stay_and_those_after_it_are_named_in_a_gap() {
     let mut scene = pid_tail_scene();
-    let endpoint = scene.native.scene.delta.endpoints[0].clone();
+    let endpoint = scene.native.scene.delta.endpoints[0];
     for count in [1950, 2002] {
         let NativeBatch::Witness(mut batch) =
             scene.native.stamps.read(scene.native.domain, Vec::new())

@@ -189,12 +189,15 @@ fn refresh_until_provider_mapped(engine: &mut Engine, pid: u32) {
     for _ in 1..=MAX_REFRESHES {
         engine.request_refresh(pid, None);
         refresh_inventory_once(engine);
+        // Pre-arm already lists the provider with its table read from the
+        // file; only a module found in the target's mappings counts here.
         if engine.publish.modules.iter().any(|module| {
-            module
-                .scanned
-                .tables
-                .iter()
-                .any(|table| table.entries.len() == 68)
+            !module.scanned.is_read_from_file()
+                && module
+                    .scanned
+                    .tables
+                    .iter()
+                    .any(|table| table.entries.len() == 68)
         }) {
             return;
         }

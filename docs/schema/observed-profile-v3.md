@@ -1460,7 +1460,7 @@ Run-tree scope gaps file under their own subject. Each record is
 
 Learned-file gaps file under their own subject. Each record is
 `{name: "learned provider file", reason}` with `reason` exactly one of
-the twenty-one reasons below:
+the twenty-two reasons below:
 
 - `a provider file was learned after its first use; its earlier calls
   were not observed`: the fanotify drain staged a provider file after
@@ -1494,15 +1494,25 @@ the twenty-one reasons below:
   where the file tells it, and otherwise from a process that uses the
   file. Filed when such a scan found functions beyond the exports, or
   when none was made before the capture ended.
-- `the function tables of a learned provider file are known from the file
-  only; calls through a table made at run time may be missing`: the
-  functions of the tables in the file are hooked, but no process that uses
-  the file could be scanned before the capture ended. A provider can also
-  make a table while it runs, which its file does not show.
-- `a learned provider file holds far fewer bytes than its size, so the
-  search for its function tables ended early; calls through them may be
-  missing`: a file with holes can claim any length. The search goes on for
-  64 MiB and four times the bytes that the file occupies on its disk.
+- `no program was seen receiving the function table of a learned
+  provider file; calls through another table than the ones in the file
+  may be missing`: the functions of the tables in the file are hooked.
+  A provider can hand out another table that it makes while it runs.
+  Neither the file nor a scan that finds the file's tables in memory
+  tells that. Filed unless a getter was seen returning a table, when
+  the file's tables lead to functions that are not exported or no
+  process that uses the file could be scanned.
+- `the search for function tables in a learned provider file used up
+  its allowance before the end of the file; calls through a table it
+  did not reach may be missing`: the allowance is 64 MiB and four times
+  the bytes that the file occupies on its disk. Holes in the file and
+  repeated readings of many relocations use it up.
+- `a learned provider file has more relocations or function tables than
+  p11scope reads from a file; calls of very short tools through its
+  tables may be missing`: more than about a million filled-in words,
+  four million relocations, four tables that no interface names, or 64
+  tables or interfaces. A living process that uses the file is scanned
+  as before.
 - `file learning was unavailable; short-lived first loads of new
   provider files were not learned`: fanotify could not start, the
   drain thread could not spawn, or no filesystem could be marked —

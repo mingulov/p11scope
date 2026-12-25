@@ -79,8 +79,15 @@ says so.
 What stays: a file does not tell every table. One that names functions of
 another library, or that the provider makes or changes while it runs, is still
 read from a running program. When only very short tools use the provider, calls
-through such a table can be missing. The report then says partial and names the
-gap.
+through such a table can be missing. If a provider hands out another table than
+the one in its file, calls of short tools that reach the functions of the file
+are shown under the names of the file's table, which can be wrong for them.
+
+The report says partial and names the reason: no program was seen receiving the
+table, the search used up its allowance before the end of the file, or the file
+has more than p11scope reads from a file (1,048,576 filled-in words, 4,194,304
+relocations, four tables that no interface names, 64 tables). In the last two
+cases calls of very short tools can be missing as in 0.8.2.
 
 Haskoki 0.7.0.0 makes the tables of its interfaces while it runs. Its calls are
 counted through the older table in its file, but that table alone does not
@@ -1185,10 +1192,10 @@ are not counted. The `learned provider file` gap `the function table of
 a learned provider file was read late or not at all; calls through it
 to functions that are not exported may be missing before that` names it.
 Since 0.8.3 a table that stands in the file itself is read from there, and
-its functions are hooked at once. As long as no running program has shown
-its table, the gap is `the function tables of a learned provider file are
-known from the file only; calls through a table made at run time may be
-missing`.
+its functions are hooked at once. As long as no program was seen receiving
+its table, the gap is `no program was seen receiving the function table of a
+learned provider file; calls through another table than the ones in the file
+may be missing`.
 
 ### File learning sees only the observer's mount namespace
 

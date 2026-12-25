@@ -14,7 +14,7 @@ const KEY: ObjectKey = ObjectKey {
 fn search(path: &Path) -> Option<(FileTableSearch, File)> {
     let file = File::open(path).unwrap();
     let hooks = HookRegistry::builtin();
-    let search = FileTableSearch::start(&file, KEY, path.to_str().unwrap(), &hooks, VIEW)?;
+    let search = FileTableSearch::start(&file, KEY, path.to_str().unwrap(), &hooks, VIEW).ok()?;
     Some((search, file))
 }
 
@@ -26,7 +26,7 @@ fn read_in_steps(path: &Path, size: usize) -> (Option<ScannedModule>, usize) {
     let steps = (0..100_000)
         .take_while(|_| !search.step(&file, size))
         .count();
-    (search.finish(), steps)
+    (search.finish().0, steps)
 }
 
 fn read(path: &Path) -> Option<ScannedModule> {
@@ -138,13 +138,16 @@ fn a_file_full_of_tables_is_given_up() {
     let found = search.module.tables.len();
     assert!((65..70).contains(&found), "{found} after {steps} steps");
     assert!(!search.for_interfaces);
+    assert_eq!(search.finish(), (None, Some(EarlyEnd::MoreThanAProvider)));
 }
 
 /// Its relocations name more than any real file's.
 #[test]
 fn a_file_that_asks_for_too_much_work_is_not_searched() {
     let files = HalfLoadable::with_a_huge_relocation_table();
-    assert!(search(&files.provider).is_none());
+    let file = File::open(&files.provider).unwrap();
+    let end = FileTableSearch::start(&file, KEY, "/p.so", &HookRegistry::builtin(), VIEW);
+    assert_eq!(end.err(), Some(Some(EarlyEnd::MoreThanAProvider)));
 }
 
 /// A file that claims a terabyte and holds a few pages: the search ends, and
@@ -155,11 +158,12 @@ fn the_search_grows_with_the_bytes_that_a_file_holds() {
     let (mut holes, file) = search(&files.provider).unwrap();
     let steps = (0..1000).take_while(|_| !holes.step(&file, STEP)).count();
     assert!((64..70).contains(&steps), "{steps}");
-    assert!(holes.gave_up());
-    assert_eq!(holes.finish().unwrap().tables.len(), 1);
+    let (module, end) = holes.finish();
+    assert_eq!(end, Some(EarlyEnd::AllowanceSpent));
+    assert_eq!(module.unwrap().tables.len(), 1);
     let (mut held, file) = search(&HalfLoadable::new(Symbols::None).provider).unwrap();
     while !held.step(&file, STEP) {}
-    assert!(!held.gave_up());
+    assert_eq!(held.finish().1, None);
 }
 
 /// A search that rested finds the same. It keeps the little that a usual file
@@ -175,8 +179,7 @@ fn a_search_goes_on_after_a_rest() {
             search.rest();
             assert_eq!(search.data.is_some(), kept);
         }
-        assert!(!search.gave_up());
-        assert_eq!(search.finish(), read(&files.provider));
+        assert_eq!(search.finish(), (read(&files.provider), None));
     }
 }
 
@@ -191,7 +194,7 @@ fn many_rests_do_not_make_more_work() {
         readings += 1;
         assert!(readings < 10);
     }
-    assert!(search.gave_up());
+    assert_eq!(search.finish().1, Some(EarlyEnd::AllowanceSpent));
 }
 
 /// A file of any size is read to its end in small steps, and a table that lies

@@ -259,7 +259,7 @@ pub(crate) const PAUSE_RELEASE_UNPROVEN_REASON: &str = "the release after a fail
 pub(crate) const MEMBER_STOP_SKIP_SUBJECT: &str = "run first-map stop";
 pub(crate) const MEMBER_STOP_UNAVAILABLE_REASON: &str =
     "the run first-map stop was unavailable; descendants ran without first-map protection";
-/// Learned-file gaps file under this subject with twenty-one finite reasons
+/// Learned-file gaps file under this subject with twenty-two finite reasons
 /// (schema v3): the staged-file count rides in
 /// `evidence.learned_staged_files`, the loss in
 /// `evidence.learned_event_loss`, the cap excess in
@@ -277,12 +277,14 @@ pub(crate) const LEARNED_TABLE_CAP_REASON: &str = "table learning reached its 32
 pub(crate) const LEARNED_TABLE_UNBOUND_REASON: &str =
     "a learned provider's tables lost their pinned identity; its calls were not observed";
 pub(crate) const LEARNED_TABLE_LATE_REASON: &str = "the function table of a learned provider file was read late or not at all; calls through it to functions that are not exported may be missing before that";
-/// A provider can hand out a table that it makes while it runs. The file does
-/// not tell, so its own tables are not the last word.
-pub(crate) const LEARNED_TABLE_FILE_ONLY_REASON: &str = "the function tables of a learned provider file are known from the file only; calls through a table made at run time may be missing";
-/// A file full of holes can claim any length. The search ends at a limit that
-/// grows with the bytes that the file holds.
-pub(crate) const LEARNED_TABLE_SEARCH_ENDED_REASON: &str = "a learned provider file holds far fewer bytes than its size, so the search for its function tables ended early; calls through them may be missing";
+/// A provider can hand out a table that it makes while it runs. Neither the
+/// file nor a scan that finds the file's tables in memory tells that. Only a
+/// getter seen returning one does.
+pub(crate) const LEARNED_TABLE_FILE_ONLY_REASON: &str = "no program was seen receiving the function table of a learned provider file; calls through another table than the ones in the file may be missing";
+/// The allowance grows with the bytes that the file occupies. Holes and
+/// repeated readings use it up, and some file systems name no bytes at all.
+pub(crate) const LEARNED_TABLE_SEARCH_ENDED_REASON: &str = "the search for function tables in a learned provider file used up its allowance before the end of the file; calls through a table it did not reach may be missing";
+pub(crate) const LEARNED_TABLE_TOO_MANY_REASON: &str = "a learned provider file has more relocations or function tables than p11scope reads from a file; calls of very short tools through its tables may be missing";
 pub(crate) const LEARNED_UNAVAILABLE_REASON: &str =
     "file learning was unavailable; short-lived first loads of new provider files were not learned";
 pub(crate) const LEARNED_REPLACED_DELETED_REASON: &str =

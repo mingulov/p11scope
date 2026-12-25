@@ -167,6 +167,20 @@ impl UnreadTable {
     }
 }
 
+/// What a scan told of the table of a learned file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReadTable {
+    /// It leads to functions that neither the exports nor the file's own
+    /// tables name.
+    Beyond,
+    /// All its functions are known.
+    Known,
+    /// The same, but the file has functions that only its tables name, and no
+    /// program was seen receiving a table. It can be another one, on the heap,
+    /// where no scan finds it.
+    NotReturned,
+}
+
 /// Whether a process maps a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Maps {
@@ -217,7 +231,8 @@ impl Engine {
         identity: (u64, u64),
         openers: &BTreeSet<u32>,
     ) {
-        if self.learn.unread_tables.contains_key(&key) || self.table_beyond_exports(key).is_some() {
+        let settled = |read| matches!(read, Some(ReadTable::Beyond | ReadTable::Known));
+        if self.learn.unread_tables.contains_key(&key) || settled(self.read_table(key)) {
             return;
         }
         if self.learn.unread_tables.len() >= crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP {
@@ -251,9 +266,8 @@ impl Engine {
             .collect()
     }
 
-    /// `None` while no scan has read the table of `key`. Then whether it leads
-    /// to functions that neither the exports nor the file's own tables name.
-    fn table_beyond_exports(&self, key: ObjectKey) -> Option<bool> {
+    /// `None` while no scan has read the table of `key`.
+    fn read_table(&self, key: ObjectKey) -> Option<ReadTable> {
         let modules = self.publish.modules();
         // Several processes can have the file; it is one object all the same.
         let planned: BTreeSet<_> = modules.iter().map(|module| module.object).collect();
@@ -263,21 +277,30 @@ impl Engine {
             .resolve_exact_note_target(key, &planned)
             .or_else(|| pins.resolve_split_note_target(key, &planned))?;
         let mut known = self.proved_exports(key);
+        let exported = known.len();
         let from_file = self.learn.tables_read_from_file(key);
         known.extend(from_file.flat_map(|table| table.entries.iter().map(|it| it.file_offset)));
+        // The file may tell more as long as it is searched.
+        let only_in_tables = known.len() > exported || self.learn.is_searched(key);
         let mut read = false;
         let mut beyond = false;
+        let mut returned = false;
         let scanned = |module: &&ReconciledModule| !module.scanned.is_read_from_file();
         let modules = modules.iter().filter(scanned);
         for module in modules.filter(|module| module.object == file) {
             for (table, objects) in module.scanned.tables.iter().zip(&module.entry_objects) {
+                returned |= table.live_return;
                 for (entry, object) in table.entries.iter().zip(objects) {
                     read = true;
                     beyond |= *object != file || !known.contains(&entry.file_offset);
                 }
             }
         }
-        read.then_some(beyond)
+        read.then_some(match (beyond, only_in_tables && !returned) {
+            (true, _) => ReadTable::Beyond,
+            (false, true) => ReadTable::NotReturned,
+            (false, false) => ReadTable::Known,
+        })
     }
 
     /// Asks for a scan of a process that has a learned file whose table is
@@ -295,8 +318,16 @@ impl Engine {
         let mut looks = LOOKS_PER_TICK;
         let deadline = crate::clock::now() + MAPS_TIME;
         for (_, key) in due {
-            if self.settle_read_table(key) {
-                continue;
+            match self.settle_read_table(key) {
+                None => {}
+                // Another scan would show the same.
+                Some(ReadTable::NotReturned) => {
+                    if let Some(file) = self.learn.unread_tables.get_mut(&key) {
+                        file.due = now.saturating_add(SECOND);
+                    }
+                    continue;
+                }
+                Some(_) => continue,
             }
             if scans == 0
                 || looks == 0
@@ -329,18 +360,19 @@ impl Engine {
 
     /// Ends what is owed for a file whose table was read. Calls through a table
     /// that leads elsewhere were missing until then.
-    fn settle_read_table(&mut self, key: ObjectKey) -> bool {
-        let Some(beyond) = self.table_beyond_exports(key) else {
-            return false;
-        };
-        self.learn.unread_tables.remove(&key);
-        if beyond {
+    fn settle_read_table(&mut self, key: ObjectKey) -> Option<ReadTable> {
+        let read = self.read_table(key)?;
+        if read != ReadTable::NotReturned {
+            self.learn.unread_tables.remove(&key);
+        }
+        if read == ReadTable::Beyond {
             self.name_unread_table();
         }
-        true
+        Some(read)
     }
 
-    /// The capture ends: a table that was never read is a gap.
+    /// The capture ends: a table that was never read is a gap, and so is one
+    /// that no program was seen receiving.
     pub(super) fn name_unread_tables(&mut self) {
         let keys: Vec<_> = self.learn.unread_tables.keys().copied().collect();
         for key in keys {

@@ -13,8 +13,8 @@
 
 use super::*;
 use scopekit_elf::{
-    FileMapping, LoadSegment, LoaderFilledSpan, is_program_file, read_file_filled,
-    read_loaded_segments,
+    FileMapping, LoadSegment, LoaderFilledError, LoaderFilledSpan, is_program_file,
+    read_file_filled, read_loaded_segments,
 };
 
 /// Data searched in one step.
@@ -117,6 +117,15 @@ impl ScanMemory for FileMemory<'_> {
     }
 }
 
+/// Why the tables of a file are not all known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EarlyEnd {
+    /// The search used up what it may do for one file.
+    AllowanceSpent,
+    /// The file has more relocations or tables than are read of a provider.
+    MoreThanAProvider,
+}
+
 /// A search through one file's data that can stop between two steps.
 #[derive(Debug)]
 pub(crate) struct FileTableSearch {
@@ -136,7 +145,10 @@ pub(crate) struct FileTableSearch {
 }
 
 /// The writable data of `maps`, with the words that the loader fills in.
-fn filled_data(file: &File, maps: &[MapEntry]) -> Option<Vec<(usize, LoaderFilledSpan)>> {
+fn filled_data(
+    file: &File,
+    maps: &[MapEntry],
+) -> Result<Vec<(usize, LoaderFilledSpan)>, LoaderFilledError> {
     let written = |entry: &MapEntry| entry.permissions[1..3] == *b"w-";
     let spans: Vec<_> = (maps.iter().filter(|entry| written(entry)))
         .map(|entry| (entry.start, entry.end - entry.start))
@@ -148,37 +160,41 @@ fn filled_data(file: &File, maps: &[MapEntry]) -> Option<Vec<(usize, LoaderFille
             offset: entry.file_offset,
         })
         .collect();
-    let filled = read_file_filled(file, &mappings, &spans).ok()?;
+    let filled = read_file_filled(file, &mappings, &spans)?;
     let data = (0..maps.len()).filter(|index| written(&maps[*index]));
-    Some(data.zip(filled).collect())
+    Ok(data.zip(filled).collect())
 }
 
 impl FileTableSearch {
-    /// `None` when this way tells nothing about the file: it is a program, it
-    /// cannot be read as a loader would map it, or it asks for more work than
-    /// a real provider.
+    /// An error when this way tells nothing about the file: it is a program,
+    /// it cannot be read as a loader would map it, or, with a reason to name,
+    /// it asks for more work than a real provider.
     pub(crate) fn start(
         file: &File,
         key: ObjectKey,
         path: &str,
         hooks: &HookRegistry,
         view: ProcessViewId,
-    ) -> Option<Self> {
+    ) -> Result<Self, Option<EarlyEnd>> {
         if is_program_file(file) != Ok(false) {
-            return None;
+            return Err(None);
         }
-        let segments = read_loaded_segments(file).ok()?;
-        let (maps, backed_ends): (Vec<_>, Vec<_>) =
-            mappings_of(&segments.loads, segments.abi, key)?
-                .into_iter()
-                .unzip();
-        let data = filled_data(file, &maps)?;
-        let held = std::os::unix::fs::MetadataExt::blocks(&file.metadata().ok()?) * 512;
+        let segments = read_loaded_segments(file).map_err(|_| None)?;
+        let (maps, backed_ends): (Vec<_>, Vec<_>) = mappings_of(&segments.loads, segments.abi, key)
+            .ok_or(None)?
+            .into_iter()
+            .unzip();
+        let data = filled_data(file, &maps).map_err(|error| match error {
+            LoaderFilledError::TooMuchWork => Some(EarlyEnd::MoreThanAProvider),
+            LoaderFilledError::Unreadable(_) => None,
+        })?;
+        let held = file.metadata().map_err(|_| None)?;
+        let held = std::os::unix::fs::MetadataExt::blocks(&held) * 512;
         let mut wanted = hooks.names();
         wanted.extend(standard_function_names());
         wanted.sort_unstable();
         wanted.dedup();
-        let facts = provider_facts_for(file, key, &wanted, &mut step_budget()).ok()?;
+        let facts = provider_facts_for(file, key, &wanted, &mut step_budget()).map_err(|_| None)?;
         let exports = (facts.exports.iter())
             .filter(|(name, _)| hooks.abi(name).is_some())
             .map(|(name, _)| name.clone())
@@ -202,7 +218,7 @@ impl FileTableSearch {
             tables: Vec::new(),
             interfaces: Vec::new(),
         };
-        Some(Self {
+        Ok(Self {
             maps,
             backed_ends,
             data: Some(data),
@@ -240,11 +256,6 @@ impl FileTableSearch {
         }
     }
 
-    /// Whether the search ended before the end of the file.
-    pub(crate) fn gave_up(&self) -> bool {
-        self.left == 0
-    }
-
     /// Searches the next `size` bytes. Says whether the search is at its end.
     fn step(&mut self, file: &File, size: usize) -> bool {
         // More than that is no provider. What was found is not used then.
@@ -260,7 +271,7 @@ impl FileTableSearch {
             return true;
         }
         if self.data.is_none() {
-            self.data = filled_data(file, &self.maps);
+            self.data = filled_data(file, &self.maps).ok();
         }
         let Some(data) = &self.data else {
             // It could be read before, so it is no longer what it was.
@@ -378,18 +389,23 @@ impl FileTableSearch {
         false
     }
 
-    /// The tables found by a search that is at its end.
-    pub(crate) fn finish(mut self) -> Option<ScannedModule> {
+    /// The tables found by a search that is at its end, and why there can be
+    /// more.
+    pub(crate) fn finish(mut self) -> (Option<ScannedModule>, Option<EarlyEnd>) {
         let (tables, interfaces) = (&self.module.tables, &self.module.interfaces);
         let named: BTreeSet<_> = interfaces.iter().filter_map(|it| it.table).collect();
         // A proxy keeps its templates in its data too, many more than a
         // provider has tables. Its calls are seen at the provider behind it.
         let templates = tables.len() - named.len();
-        if tables.is_empty()
-            || templates > crate::plan::MAX_TABLES_PER_OBJECT
-            || tables.len().max(interfaces.len()) > MAX_MERGED_TABLES_PER_MODULE
-        {
-            return None;
+        let too_many = templates > crate::plan::MAX_TABLES_PER_OBJECT
+            || tables.len().max(interfaces.len()) > MAX_MERGED_TABLES_PER_MODULE;
+        let end = if self.left == 0 {
+            Some(EarlyEnd::AllowanceSpent)
+        } else {
+            too_many.then_some(EarlyEnd::MoreThanAProvider)
+        };
+        if tables.is_empty() || too_many {
+            return (None, end);
         }
         for table in &mut self.module.tables {
             // The addresses are of a process that does not exist. The place in
@@ -399,7 +415,7 @@ impl FileTableSearch {
                 entry.object_path.clone_from(&self.module.path);
             }
         }
-        Some(self.module)
+        (Some(self.module), end)
     }
 }
 

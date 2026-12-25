@@ -23,9 +23,10 @@ struct list { unsigned long version; void *slots[68]; };
 extern KIND struct list table;
 #ifdef COPY
 static unsigned long fast(void) { return 77; }
-static struct list copy;
+extern void *malloc(unsigned long);
 unsigned long C_GetFunctionList(struct list **out) {
-  copy = table; copy.slots[42] = (void *)fast; *out = &copy; return 0;
+  struct list *copy = malloc(sizeof *copy);
+  *copy = table; copy->slots[42] = (void *)fast; *out = copy; return 0;
 }
 #else
 unsigned long C_GetFunctionList(struct list **out) { *out = (struct list *)&table; return 0; }
@@ -239,7 +240,8 @@ impl HalfLoadable {
         Self::built(Symbols::None, &["-DFOREIGN_ENTRY"])
     }
 
-    /// The getter hands out a changed copy of the list in the file.
+    /// The getter hands out a changed copy of the list in the file, on the
+    /// heap, where no scan finds it.
     pub(crate) fn with_a_changed_copy() -> Self {
         Self::built(Symbols::None, &["-DCOPY"])
     }

@@ -271,6 +271,7 @@ pub(super) fn cause_fragments(
                     LEARNED_TABLE_LATE_REASON,
                     LEARNED_TABLE_FILE_ONLY_REASON,
                     LEARNED_TABLE_SEARCH_ENDED_REASON,
+                    LEARNED_TABLE_TOO_MANY_REASON,
                     LEARNED_UNAVAILABLE_REASON,
                     LEARNED_REPLACED_DELETED_REASON,
                     LEARNED_DISABLED_REASON,

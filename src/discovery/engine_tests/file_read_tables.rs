@@ -29,7 +29,9 @@ fn learned(files: &HalfLoadable) -> (Engine, ScriptedSession) {
     let mut engine = system_engine();
     report(&mut engine, &[files]);
     for _ in 0..2 {
-        engine.service_learned_files();
+        engine.service_learned_files_inner(8);
+        // All in one turn, also on a slow machine.
+        engine.go_on_with_file_tables_for(std::time::Duration::from_secs(60));
     }
     let mut session = ScriptedSession::default();
     engine.apply_learned_staging(&mut session);
@@ -131,32 +133,76 @@ fn a_table_known_from_the_file_only_is_named() {
     assert_eq!(rows(&engine), [true, true, false]);
 }
 
-/// A living process has the same table: nothing more can be missing.
+/// Scans a process that has the file until its module is known.
+fn scan(engine: &mut Engine, session: &mut ScriptedSession, pid: u32, files: &HalfLoadable) {
+    let view = ProcessView::open(ProcessViewId::for_test(0), pid).unwrap();
+    engine.view_table.views.push(view);
+    engine.request_look(pid, Some(1));
+    for _ in 0..60 {
+        apply_ordinary_batch(engine, session, Vec::new()).unwrap();
+        engine.service_learned_files();
+        if scanned_table(engine, files).is_some() {
+            return;
+        }
+    }
+    panic!("the process was not scanned");
+}
+
+/// The table of `files` that a scan found in a process.
+fn scanned_table<'a>(engine: &'a mut Engine, files: &HalfLoadable) -> Option<&'a mut ScannedTable> {
+    let path = files.provider.to_string_lossy();
+    let mut modules = engine.publish.modules.iter_mut();
+    let found = modules.find(|it| it.scanned.path == path && !it.scanned.is_read_from_file());
+    found?.scanned.tables.first_mut()
+}
+
+/// The process got a changed copy on the heap. The scan finds the list of the
+/// file in its memory all the same, which proves nothing.
 #[test]
-fn a_living_process_confirms_the_table_of_a_file() {
+fn a_scan_that_finds_the_list_of_the_file_is_not_the_last_word() {
+    let files = HalfLoadable::with_a_changed_copy();
+    let (mut engine, mut session) = learned(&files);
+    let dir = tempfile::tempdir().unwrap();
+    let mut process = LazyLoader::spawn(dir.path(), &files.provider);
+    process.send(b'L');
+    process.wait_for(b"P11SCOPE_LAZY loaded\n");
+    scan(&mut engine, &mut session, process.pid(), &files);
+    engine.shutdown_file_learning();
+    assert_eq!(rows(&engine), [true, true, false]);
+}
+
+/// A program was seen receiving the table of the file: nothing more can be
+/// missing.
+#[test]
+fn a_returned_table_confirms_the_table_of_a_file() {
     let files = HalfLoadable::new(Symbols::None);
     let (mut engine, mut session) = learned(&files);
     let mut process = files.start();
     process.fill_half();
     process.fill_half();
-    let view = ProcessView::open(ProcessViewId::for_test(0), process.pid()).unwrap();
-    engine.view_table.views.push(view);
-    engine.request_look(process.pid(), Some(1));
-    for _ in 0..60 {
-        apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
-        engine.service_learned_files();
-        if engine.learn.table_scans_asked().is_empty() {
-            break;
-        }
-    }
+    scan(&mut engine, &mut session, process.pid(), &files);
     assert_eq!(hooks(&engine, &files), hooks_of_a_living_process(&files));
     // Both show the same table, which is listed once.
     let path = files.provider.to_string_lossy();
     let mut modules = engine.publish.plan.modules.iter();
     let module = modules.find(|module| module.path == path).unwrap();
     assert_eq!((module.tables.len(), module.source), (1, "scan+prearm"));
+    scanned_table(&mut engine, &files).unwrap().live_return = true;
     engine.shutdown_file_learning();
     assert_eq!(rows(&engine), [true, false, false]);
+}
+
+/// A file with more tables than are read is named with that reason.
+#[test]
+fn a_file_with_too_many_tables_is_named() {
+    let files = HalfLoadable::with_many_lists();
+    let (mut engine, _) = learned(&files);
+    engine.shutdown_file_learning();
+    assert_eq!(hooks(&engine, &files).len(), 1);
+    assert!(has_row(
+        &engine,
+        crate::render::LEARNED_TABLE_TOO_MANY_REASON
+    ));
 }
 
 /// A search that needs several ticks, and a file that waits behind it. Their

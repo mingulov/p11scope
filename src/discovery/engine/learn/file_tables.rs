@@ -7,7 +7,7 @@
 //! process is still looked at: only that shows a table made at run time.
 
 use super::*;
-use crate::discovery::scan::FileTableSearch;
+use crate::discovery::scan::{EarlyEnd, FileTableSearch};
 
 /// The time that the search takes from one tick, after a step at least.
 const TIME_PER_TICK: std::time::Duration = std::time::Duration::from_millis(20);
@@ -35,6 +35,10 @@ impl WaitingFile {
 }
 
 impl LearnState {
+    pub(super) fn is_searched(&self, key: ObjectKey) -> bool {
+        self.file_searches.iter().any(|waiting| waiting.key == key)
+    }
+
     /// How many files have a search that is not at its end.
     #[cfg(test)]
     pub(in crate::discovery::engine) fn files_searched(&self) -> usize {
@@ -64,7 +68,7 @@ impl Engine {
     /// The tables of a staged file are to be looked for in the file itself.
     pub(super) fn search_file(&mut self, key: ObjectKey, path: &str) {
         let known = self.learn.tables_read_from_file(key).next().is_some();
-        if known || self.learn.file_searches.iter().any(|it| it.key == key) {
+        if known || self.learn.is_searched(key) {
             return;
         }
         self.learn.file_searches.push(WaitingFile {
@@ -120,8 +124,11 @@ impl Engine {
             None => {
                 let (hooks, view) = (self.inputs.hooks(), Self::RUN_LEARNED_VIEW_ID);
                 match FileTableSearch::start(file, key, path, hooks, view) {
-                    Some(search) => search,
-                    None => return true,
+                    Ok(search) => search,
+                    Err(end) => {
+                        self.name_early_end(end);
+                        return true;
+                    }
                 }
             }
         };
@@ -129,7 +136,7 @@ impl Engine {
             waiting.search = Some(search);
             return false;
         }
-        let gave_up = search.gave_up();
+        let (module, end) = search.finish();
         let pins = self.inputs.prearm_input().map(|input| &input.pins);
         let same = pins.is_some_and(|pins| {
             let changed = pins.changed_among([id]);
@@ -137,13 +144,8 @@ impl Engine {
         });
         let full =
             self.learn.run_learned_modules.len() >= crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP;
-        if gave_up {
-            self.mark_partial(
-                crate::render::LEARNED_SKIP_SUBJECT,
-                crate::render::LEARNED_TABLE_SEARCH_ENDED_REASON,
-            );
-        }
-        let Some(module) = search.finish().filter(|_| same && !full) else {
+        self.name_early_end(end);
+        let Some(module) = module.filter(|_| same && !full) else {
             return true;
         };
         if crate::run::capture_diagnostics_on() {
@@ -163,6 +165,15 @@ impl Engine {
         self.learn.learned_unapplied = true;
         self.learn.learned_frame_owed = true;
         true
+    }
+
+    fn name_early_end(&mut self, end: Option<EarlyEnd>) {
+        let reason = match end {
+            None => return,
+            Some(EarlyEnd::AllowanceSpent) => crate::render::LEARNED_TABLE_SEARCH_ENDED_REASON,
+            Some(EarlyEnd::MoreThanAProvider) => crate::render::LEARNED_TABLE_TOO_MANY_REASON,
+        };
+        self.mark_partial(crate::render::LEARNED_SKIP_SUBJECT, reason);
     }
 
     /// Reads the files named by `--prearm-module` to their end, before the

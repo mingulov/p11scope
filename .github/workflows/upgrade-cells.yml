@@ -5,52 +5,73 @@ name: upgrade-cells
 # reports read by this tree). The new side is built only through the official
 # release path, never by packaging a local debug binary.
 on:
+  # Work branches (test/**) and pull requests run what is not yet covered.
+  # A push to main or dev/** of content that is already green only plans.
   push:
-    # Direct pushes to split/** run only split-proof.yml (plan r1 T5).
-    # task/** pushes start nothing here (ci-speed approach B).
     branches:
-      - '**'
-      - '!split/**'
-      - '!task/**'
-      # Updates to an open integration PR are qualified by that PR, once.
-      - '!integration/**'
+      - main
+      - 'dev/**'
+      - 'test/**'
     tags-ignore:
       - '**'
   pull_request:
   merge_group:
     types: [checks_requested]
-  # Daily full tier (ci-speed approach B). Schedules run only on the
-  # default branch, so until these files merge there this fires post-merge;
-  # during the split the daily full runs via workflow_dispatch full=true.
+  # One weekly full run with reuse off: kernels and packages change.
   schedule:
-    - cron: '7 5 * * *'
+    - cron: '52 9 * * 0'
   workflow_dispatch:
     inputs:
-      full:
-        description: Run the full tier even on a working dev/v* branch
+      reuse:
+        description: Skip groups that an earlier run already passed with the same content
         type: boolean
-        default: false
+        default: true
 permissions:
   contents: read
-# Supersede only disposable working pushes to the same dev/v* ref.
-# PRs test a synthetic merge; exact-ref, nightly and manual runs are separate.
+# A newer commit cancels the older run of the same kind on the same pull
+# request or branch. A cancelled run stores no key.
 concurrency:
-  group: upgrade-cells-${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/dev/v') && format('work-{0}', github.ref) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/dev/v') }}
+  group: >-
+    ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{
+    (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.reuse)) && 'weekly' || 'change' }}
+  cancel-in-progress: true
 env:
   CI_TOOL_BPF_LINKER: 0.10.4
   BUILD_JOBS: '2'
 jobs:
-  package-v072:
-    name: ${{ (!startsWith(github.ref, 'refs/heads/dev/v') || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true))) && 'package-v072' || 'package-v072 (not requested)' }}
-    # ci-speed B: dev/v* fast-lane runs (pushes and default dispatches)
-    # skip this whole workflow; schedule, full=true and other refs run it.
-    if: ${{ !startsWith(github.ref, 'refs/heads/dev/v') || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+  # One short job decides what has to run. scripts/ci/reuse-groups.json names
+  # each group's paths; a group whose key an earlier run stored is covered.
+  plan:
     runs-on: ubuntu-26.04
-    # Timeout guarantee (tests/python/test_release_timeout_budget.py
-    # asserts the sum): stages 6000s + worst kill-after 120s + report
-    # 60s + healthy setup 1200s + failure-path upload 300s = 7680s
-    # accounted, 1320s margin below this cap.
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      state: ${{ steps.plan.outputs.state }}
+      keys: ${{ steps.plan.outputs.keys }}
+      gate: ${{ steps.plan.outputs.gate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REUSE_OFF: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.reuse) }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=()
+          [ "$REUSE_OFF" != true ] || args+=(--no-reuse)
+          python3 -I scripts/ci/reuse_plan.py plan --workflow upgrade-cells "${args[@]}"
+      - name: "covered: gate"
+        if: steps.plan.outputs.gate == 'covered'
+        run: echo "every group of this gate is covered by an earlier run"
+  package-v072:
+    needs: plan
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' &&
+      fromJSON(needs.plan.outputs.state).upgrade == 'run' }}
+    runs-on: ubuntu-26.04
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -139,109 +160,31 @@ jobs:
           path: ${{ runner.temp }}/release-evidence/public/
           if-no-files-found: error
           retention-days: 14
-
-  upgrade-deb:
-    name: ${{ (!startsWith(github.ref, 'refs/heads/dev/v') || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true))) && 'upgrade-deb' || 'upgrade-deb (not requested)' }}
-    needs: package-v072
-    # ci-speed B: dev/v* fast-lane runs skip this workflow.
-    if: ${{ !startsWith(github.ref, 'refs/heads/dev/v') || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+  # Report compatibility, the RPM and DEB upgrades and the /usr/local shadow,
+  # in this order on one runner: the DEB leg uninstalls what it installed and
+  # the shadow leg leaves the package in place, so it is last.
+  upgrade-checks:
+    needs: [plan, package-v072]
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' &&
+      fromJSON(needs.plan.outputs.state).upgrade == 'run' &&
+      needs.package-v072.result == 'success' }}
     runs-on: ubuntu-26.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        id: packages
         with:
           name: upgrade-v072-official-package
           path: ${{ runner.temp }}/new-pkgs
       - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y python3 softhsm2
-      - name: Verify and download packages
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          (cd "$RUNNER_TEMP/new-pkgs" && sha256sum --check SHA256SUMS)
-          mkdir -p "$RUNNER_TEMP/old-pkgs"
-          gh release download v0.7.1 --repo "${{ github.repository }}" \
-            --pattern 'p11scope_0.7.1_amd64.deb' --pattern 'SHA256SUMS' \
-            --dir "$RUNNER_TEMP/old-pkgs" --clobber
-          (cd "$RUNNER_TEMP/old-pkgs" && sha256sum --check --ignore-missing SHA256SUMS)
-      - name: Gate 5 DEB upgrade
-        run: |
-          set -euo pipefail
-          sudo scripts/upgrade-gate5.sh --format deb \
-            --old "$RUNNER_TEMP/old-pkgs/p11scope_0.7.1_amd64.deb" \
-            --new "$RUNNER_TEMP/new-pkgs/p11scope_0.8.2_amd64.deb" \
-            --workdir "$RUNNER_TEMP/gate5-deb"
-      - name: Show DEB result
-        if: always()
-        run: cat "$RUNNER_TEMP/gate5-deb/gate5-result.json"
-
-  upgrade-rpm:
-    name: ${{ (!startsWith(github.ref, 'refs/heads/dev/v') || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true))) && 'upgrade-rpm' || 'upgrade-rpm (not requested)' }}
-    needs: package-v072
-    # ci-speed B: dev/v* fast-lane runs skip this workflow.
-    if: ${{ !startsWith(github.ref, 'refs/heads/dev/v') || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: upgrade-v072-official-package
-          path: ${{ runner.temp }}/new-pkgs
-      - name: Verify and download packages
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          (cd "$RUNNER_TEMP/new-pkgs" && sha256sum --check SHA256SUMS)
-          mkdir -p "$RUNNER_TEMP/old-pkgs" "$RUNNER_TEMP/gate5-rpm"
-          gh release download v0.7.1 --repo "${{ github.repository }}" \
-            --pattern 'p11scope-0.7.1-1.x86_64.rpm' --pattern 'SHA256SUMS' \
-            --dir "$RUNNER_TEMP/old-pkgs" --clobber
-          (cd "$RUNNER_TEMP/old-pkgs" && sha256sum --check --ignore-missing SHA256SUMS)
-      - name: Gate 5 RPM upgrade
-        run: |
-          set -euo pipefail
-          docker run --rm --pid=host --privileged \
-            -v "$GITHUB_WORKSPACE:/src:ro" \
-            -v "$RUNNER_TEMP/old-pkgs:/old-pkgs:ro" \
-            -v "$RUNNER_TEMP/new-pkgs:/new-pkgs:ro" \
-            -v "$RUNNER_TEMP/gate5-rpm:/gate5-rpm" \
-            fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e \
-            bash -c '
-              set -euo pipefail
-              dnf install -y python3 softhsm
-              /src/scripts/upgrade-gate5.sh --format rpm \
-                --old /old-pkgs/p11scope-0.7.1-1.x86_64.rpm \
-                --new /new-pkgs/p11scope-0.8.2-1.x86_64.rpm \
-                --workdir /gate5-rpm
-            '
-      - name: Show RPM result
-        if: always()
-        run: cat "$RUNNER_TEMP/gate5-rpm/gate5-result.json"
-
-  report-compat:
-    name: ${{ (!startsWith(github.ref, 'refs/heads/dev/v') || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true))) && 'report-compat' || 'report-compat (not requested)' }}
-    needs: package-v072
-    # ci-speed B: dev/v* fast-lane runs skip this workflow.
-    if: ${{ !startsWith(github.ref, 'refs/heads/dev/v') || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: upgrade-v072-official-package
-          path: ${{ runner.temp }}/new-pkgs
-      - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y python3 softhsm2
-      - name: Extract official binaries and record hashes
+      - if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        name: Extract official binaries and record hashes
+        id: gate6
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -263,11 +206,13 @@ jobs:
           sha256sum "$RUNNER_TEMP/old-bin/p11scope" | tee "$RUNNER_TEMP/old-bin/official-v071.sha256"
           "$RUNNER_TEMP/old-bin/p11scope" --version
           "$RUNNER_TEMP/new-bin/p11scope" --version
-      - name: Extract v0.7.1 schema file set
+      - if: ${{ !cancelled() && steps.packages.outcome == 'success' && steps.gate6.outcome == 'success' }}
+        name: Extract v0.7.1 schema file set
         run: |
           set -euo pipefail
           ./scripts/extract-era-schema-dir.sh v0.7.1 "$RUNNER_TEMP/v071-schema"
-      - name: Gate 6 report compat
+      - if: ${{ !cancelled() && steps.packages.outcome == 'success' && steps.gate6.outcome == 'success' }}
+        name: Gate 6 report compat
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/gate6"
@@ -282,25 +227,68 @@ jobs:
             --old-schema-dir "$RUNNER_TEMP/v071-schema" \
             --new-schema-dir docs/schema
       - name: Show Gate 6 result
-        if: always()
+        if: ${{ !cancelled() }}
         run: cat "$RUNNER_TEMP/gate6/gate6-result.json"
-
-  usr-local-shadow-deb:
-    name: ${{ (!startsWith(github.ref, 'refs/heads/dev/v') || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true))) && 'usr-local-shadow-deb' || 'usr-local-shadow-deb (not requested)' }}
-    needs: package-v072
-    # ci-speed B: dev/v* fast-lane runs skip this workflow.
-    if: ${{ !startsWith(github.ref, 'refs/heads/dev/v') || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: upgrade-v072-official-package
-          path: ${{ runner.temp }}/new-pkgs
-      - name: Install the shadow then the package and identify what runs
+      - if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        name: Verify and download packages
+        id: rpm
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/new-pkgs" && sha256sum --check SHA256SUMS)
+          mkdir -p "$RUNNER_TEMP/old-pkgs" "$RUNNER_TEMP/gate5-rpm"
+          gh release download v0.7.1 --repo "${{ github.repository }}" \
+            --pattern 'p11scope-0.7.1-1.x86_64.rpm' --pattern 'SHA256SUMS' \
+            --dir "$RUNNER_TEMP/old-pkgs" --clobber
+          (cd "$RUNNER_TEMP/old-pkgs" && sha256sum --check --ignore-missing SHA256SUMS)
+      - if: ${{ !cancelled() && steps.packages.outcome == 'success' && steps.rpm.outcome == 'success' }}
+        name: Gate 5 RPM upgrade
+        run: |
+          set -euo pipefail
+          docker run --rm --pid=host --privileged \
+            -v "$GITHUB_WORKSPACE:/src:ro" \
+            -v "$RUNNER_TEMP/old-pkgs:/old-pkgs:ro" \
+            -v "$RUNNER_TEMP/new-pkgs:/new-pkgs:ro" \
+            -v "$RUNNER_TEMP/gate5-rpm:/gate5-rpm" \
+            fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e \
+            bash -c '
+              set -euo pipefail
+              dnf install -y python3 softhsm
+              /src/scripts/upgrade-gate5.sh --format rpm \
+                --old /old-pkgs/p11scope-0.7.1-1.x86_64.rpm \
+                --new /new-pkgs/p11scope-0.8.2-1.x86_64.rpm \
+                --workdir /gate5-rpm
+            '
+      - name: Show RPM result
+        if: ${{ !cancelled() }}
+        run: cat "$RUNNER_TEMP/gate5-rpm/gate5-result.json"
+      - if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        name: Verify and download packages
+        id: deb
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/new-pkgs" && sha256sum --check SHA256SUMS)
+          mkdir -p "$RUNNER_TEMP/old-pkgs"
+          gh release download v0.7.1 --repo "${{ github.repository }}" \
+            --pattern 'p11scope_0.7.1_amd64.deb' --pattern 'SHA256SUMS' \
+            --dir "$RUNNER_TEMP/old-pkgs" --clobber
+          (cd "$RUNNER_TEMP/old-pkgs" && sha256sum --check --ignore-missing SHA256SUMS)
+      - if: ${{ !cancelled() && steps.packages.outcome == 'success' && steps.deb.outcome == 'success' }}
+        name: Gate 5 DEB upgrade
+        run: |
+          set -euo pipefail
+          sudo scripts/upgrade-gate5.sh --format deb \
+            --old "$RUNNER_TEMP/old-pkgs/p11scope_0.7.1_amd64.deb" \
+            --new "$RUNNER_TEMP/new-pkgs/p11scope_0.8.2_amd64.deb" \
+            --workdir "$RUNNER_TEMP/gate5-deb"
+      - name: Show DEB result
+        if: ${{ !cancelled() }}
+        run: cat "$RUNNER_TEMP/gate5-deb/gate5-result.json"
+      - if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        name: Install the shadow then the package and identify what runs
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -339,3 +327,25 @@ jobs:
       - name: Clean the shadow binary
         if: always()
         run: sudo rm -f /usr/local/bin/p11scope
+  # The one verdict of this workflow: every group ran green or is covered.
+  # It stores the key of each group that ran green.
+  gate:
+    needs: [plan, package-v072, upgrade-checks]
+    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.gate == 'run') }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: judge
+        env:
+          PLAN_STATE: ${{ needs.plan.outputs.state }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 -I scripts/ci/reuse_gate.py --workflow upgrade-cells --gate gate --markers "$RUNNER_TEMP/reuse"
+      - if: ${{ !cancelled() && steps.judge.outputs.green_upgrade == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: reuse-upgrade-cells-upgrade-${{ fromJSON(needs.plan.outputs.keys).upgrade }}
+          path: ${{ runner.temp }}/reuse/upgrade.txt
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true

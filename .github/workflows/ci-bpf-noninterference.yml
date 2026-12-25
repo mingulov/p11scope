@@ -1,0 +1,298 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+name: ci-bpf-noninterference
+# The default BPF objects against the released ones (called by ci.yml).
+on:
+  workflow_call:
+permissions:
+  contents: read
+# The cargo-installed CI tools. Each version is read by both the install step
+# and its cache key, so a version bump can never be served an older binary.
+env:
+  CI_TOOL_BPF_LINKER: 0.10.4
+  CI_TOOL_LLVM_COV: 0.9.1
+  CI_TOOL_AUDIT: 0.22.2
+  CI_TOOL_DENY: 0.20.2
+jobs:
+  # Reuse the tests runner slot. Failure of tests still permits this independent
+  # diagnostic, while cancellation and a deduplicated run suppress it.
+  bpf-noninterference:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal
+      - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y clang-18 gcc libseccomp-dev llvm python3
+      - run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
+      # Ubuntu 26 packages bpftool separately; older images use a versioned
+      # linux-tools executable. Select the package-owned binary, not the
+      # common wrapper that dispatches by the runner's Azure kernel name.
+      # The BTF-order fallback shells to bpftool for its canonical C dump.
+      - name: Install packaged bpftool
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y linux-tools-generic
+          if bpftool_files=$(dpkg-query -L bpftool 2>/dev/null); then
+            bpftool_source=$(printf '%s\n' "$bpftool_files" | grep -Ex '/usr/(sbin|bin)/bpftool')
+          else
+            status=$?
+            [[ "$status" -eq 1 ]]
+            tools_package=$(dpkg-query -W -f='${Depends}' linux-tools-generic)
+            [[ "$tools_package" =~ ^linux-tools-[0-9]+\.[0-9]+\.[0-9]+-[0-9]+-generic$ ]]
+            bpftool_source="/usr/lib/linux-tools/${tools_package#linux-tools-}/bpftool"
+            bpftool_files=$(dpkg-query -L "$tools_package")
+            grep -Fxq -- "$bpftool_source" <<< "$bpftool_files"
+          fi
+          test -f "$bpftool_source"
+          test -x "$bpftool_source"
+          sudo install -m 0755 "$bpftool_source" /usr/local/bin/bpftool
+          bpftool version
+          sudo bpftool version
+      # Baseline v0.6.0 tag (release commit 105497f4): the v0.6.0
+      # release objects. Since the 3681a1ab7 pin the BPF inputs gained the
+      # pre-arm witness native unit (19953ee1f plus the witness verdict
+      # series), the Stage3 vma_identity groundwork and the build.rs object
+      # wiring; the Cargo version lines moved 0.5.0 to 0.6.0 with no code
+      # effect. Allowed transition to the v0.7.0 rc line, recorded in
+      # scripts/bpf-noninterference-allowed.json: the PQC parameter-set
+      # lane (405739005) adds CKA_PARAMETER_SET as shared classifier kind
+      # 7. The default Detailed object gains .text (+416 B) and uprobe
+      # (+40 B) from the new classifier arms; both Inventory objects are
+      # byte-identical, and maps, license and .BTF are unchanged.
+      # A second recorded transition covers the run-tree cgroup scope
+      # and the inventory-callers exe identity: scope_auth's cgroup arm
+      # reads PID_FILTER[owned child] as its generation token (Detailed
+      # .text +88 B, cumulative +504 B, one new .rel.text entry), the
+      # inventory gating compiles that read only for non-inventory
+      # builds (plain Inventory stays code-identical), and the Callers
+      # flavor accepts the exe-identity bit (Callers .text +64 B). No
+      # other BPF input changed since v0.6.0.
+      # A third recorded transition covers the v0.7.0 copyright-header
+      # pass: every BPF input gains only SPDX/copyright comment lines
+      # (68 added across 65 files, none removed), so code-section sizes
+      # stay exactly the transition-2 values (.text +504/+64 B, uprobe
+      # +40 B) and only .BTF.ext line info and .debug_* move with the
+      # added lines. No section is added or removed, and the shape is
+      # verified run-independent across two snapshot builds.
+      # An eleventh recorded transition covers the v0.8.0 keymeta R2
+      # creation-template facts (Task 1): the Montgomery/Edwards
+      # curve codes and the 11-byte EC-params scratch join the shared
+      # object classifier/reader, which compile into the default
+      # Detailed object only. The Detailed object gains .text (+712 B,
+      # cumulative +2040) with matching .BTF.ext line info and
+      # debug/reloc moves; uprobe, maps, .BTF and the symbol tables
+      # are unchanged, and no section is added or removed. Both
+      # Inventory objects keep exactly the transition-10 code sizes
+      # (.text +112/+176 B, uprobe +128 B, maps +28 B, .BTF +37 B);
+      # only DWARF bytes move with the added source lines.
+      # A twelfth recorded transition covers the v0.8.0 integration
+      # batch 1 shape (keymeta R2 plus the in-place downgrade switch
+      # and journal plumbing plus the banked-RV evidence): the
+      # SLOT_COUNT_ONLY map and count-only branches plus EVIDENCE
+      # references join the Detailed object (.text +208 B over R2,
+      # cumulative +2248; uprobe +408, maps +28, .BTF +132 grow;
+      # no section added or removed). Both Inventory objects keep
+      # exactly the R2 code sizes; only DWARF bytes move.
+      # Allowed-change process: when kernel code changes on purpose, run
+      # scripts/check-bpf-noninterference.py locally for the baseline tag
+      # versus the candidate, take the per-section size deltas of the two
+      # receipts' objects (llvm-readelf --sections on each side), and
+      # record exactly that transition (with the lane and rationale) in
+      # the record above; object hashes vary across runs (Cargo bakes the
+      # work path into the disambiguator), so the record pins the common
+      # shape and the DWARF string sizes (.debug_str family) must be
+      # confirmed from CI output. The repeat-baseline control stays
+      # strict and any unrecorded byte still fails loudly.
+      # Earlier pin 3681a1ab7, the integrated keygen pick (BPF inputs final since
+      # b27149d51; the pin commit itself only guards the canary strip),
+      # on top of 873adf5c4:
+      # the round-10 inventory lifecycle ring raise (805a596ae, 2 MiB to
+      # 8 MiB) changes one word in each Inventory object's `maps` (the
+      # DISCOVERY ring size); both Inventory objects keep byte-identical
+      # code, symbols and .maps (keygen compiles out of the Inventory
+      # flavors), with unchanged file sizes. The keygen return-path
+      # publication gate (991e36dd5, f3cab1ce2) grows the default
+      # Detailed .text by 128 B (ordinary_return and
+      # object_return_ordinary, +64 B each, where capture_return_facts
+      # inlines); every other Detailed code section differs only in
+      # subprogram call offsets, .rel.text moves with the calls, the
+      # symbol set is unchanged, .maps is unchanged, and no map or
+      # program is added. The unsafe entry flag compiles out of default
+      # builds (unsafe-unvalidated-metadata cfg). The journal object,
+      # which this gate does not compare, reshapes two .text
+      # subprograms only (register allocation from the gate
+      # restructure); its membership gate, return-code gate and flag
+      # sets are identical and it keeps withholding unregistered ids.
+      # No other BPF input changed since 873adf5c4.
+      # Earlier pin 873adf5c4, the round-9 integration tip, on top of cf46fc5e:
+      # the 6.14 Option A exit-time mapping summaries (3107325eb) add a
+      # Detailed-only kind-7 arm to emit_lifecycle, a kind selection to
+      # the exit hook, and link the native exit-summary reader. The
+      # default Detailed object gains .text (+424 B) and
+      # raw_tp/sched_process_exit (+32 B), one new symbol and a grown
+      # .text relocation table; every other Detailed code section is
+      # identical modulo subprogram call offsets, .maps is unchanged,
+      # and no map or program is added. Both Inventory objects keep
+      # byte-identical code, maps and BTF meaning; only .debug_* (+80 B)
+      # and .BTF.ext line info move with the added source lines, and
+      # five statics rename by crate disambiguator only. a670f5599 is
+      # test-only. The pkcs11 0.2.3 repin (559cf089e) changes no code
+      # bytes or BTF meaning; it does not itself build (mid-round
+      # call-site drift, repaired by 1048aad51), so the pin absorbs
+      # through this tip instead. No other BPF input changed since
+      # cf46fc5e.
+      # Earlier pin cf46fc5e, the gate-1 loader frame and bank series on
+      # top of b200e06f: the image-bank allocator narrowing, the bank-B
+      # cookie qualification at the image query seam, the verifier-visible
+      # bank indexes, the 512-byte p11_return fit and the witness-pass
+      # refusal count are all inside the gate-1 (P11SCOPE_LOADER_GATE)
+      # regions of image_identity.c, image_identity.h and
+      # image_identity_query.c. The default objects keep every allocated
+      # and executable section, symbol, relocation and .BTF byte
+      # (scripts/check-gate0-identity.py, journal object included); only
+      # .BTF.ext line info and .debug_* move with the shifted source
+      # lines. No other BPF input changed since b200e06f.
+      # Earlier pin b200e06f, the PID-scope birth witness on top of 4dbdf106 (the
+      # picked d0bfdfcf, which is not an ancestor of this pin): the birth
+      # marker compares the target leader's start time with the
+      # published PID_START_TICK value before it mints a READY row, so a
+      # process that reuses the target PID number gets no record. The
+      # default Detailed object gains the PID_START_TICK map (.maps +28 B),
+      # raw_tp/sched_process_exec passes the PID-scope tgid to the birth
+      # (+144 B) and .text takes the witness inside p11_instance_exec_birth
+      # (+272 B); uprobe, uretprobe and sched_process_exit differ only in
+      # subprogram call offsets, and no program is added. Both Inventory
+      # objects keep their code, symbols and .maps; only debug line data
+      # and .BTF.ext line info move. The journal object, which this gate
+      # does not compare, gains the same map and witness. No other BPF
+      # input changed since 4dbdf106.
+      # Earlier pin d0bfdfcf, the verifier-cost series on top of 8b7ee11a: the
+      # 7.4-rc1 Detailed load fix (87fd5ed0, getter slots classified by one
+      # outlined helper with a packed scalar result), the outlined GetID
+      # return facts (f7553014), the bpf_loop discovery-directory scan
+      # (cb5f4c35) and the bpf_loop default cleanup sweep (d0bfdfcf). The
+      # default Detailed object changes code in .text (+992 B) and uprobe
+      # (+6848 B); uretprobe and the sched, task, iter, fentry and fexit
+      # sections keep their instructions and differ only in subprogram call
+      # offsets, .maps is unchanged, and no map or program is added. Both
+      # Inventory objects change .text (-232 B; the directory scan becomes a
+      # bpf_loop callback) and uprobe (+24 B); their other code sections
+      # differ only in call offsets and .maps is unchanged. The journal
+      # object, which this gate does not compare, takes the same changes.
+      # No other BPF input changed since 8b7ee11a.
+      # Earlier pin 8b7ee11a, the 7.3 exec-release and 6/7-argument copy_vma hooks
+      # (the picked hook-set series 9fb2c1fb..df782cfc plus the refused-helper
+      # fault 8b7ee11a): the default Detailed object gains the fexit/exec_mmap
+      # section (p11_image_mmap_release) and p11_inst_vma_retcopy in
+      # fexit/copy_vma; p11_inst_vma_copy and every other code section are
+      # byte-identical (only relocation, symbol, string, BTF and debug
+      # sections move), .maps is unchanged, and both Inventory objects are
+      # byte-identical to 55101d3c. The journal object, which this gate does
+      # not compare, gains the same two programs. No other BPF input changed
+      # since 55101d3c.
+      # Earlier pin 55101d3c, the journal READY writer (picked 54693889) plus its
+      # comment corrections: the default Detailed object differs from 6641123f
+      # only in debug sections (54693889 changes .debug_line through the
+      # instance_epoch.c source checksum; 55101d3c also rewraps a
+      # journal_marker.h comment, which shifts .debug_info line numbers);
+      # code, maps and size are unchanged and both Inventory objects are
+      # byte-identical. The journal object, which this gate does
+      # not compare, gains p11_instance_exec_birth and its exec-root call.
+      # No other BPF input changed since 6641123f.
+      # Earlier pin 6641123f, the async control value flags: the default Detailed
+      # object marks an unreadable C_AsyncJoin id argument at entry and an OK
+      # C_AsyncGetID with a null output pointer at return as
+      # ASYNC_VALUE_UNREADABLE (p11_entry +32 B, ordinary_return +160 B,
+      # object_return_ordinary +80 B; .text +240 B, uprobe +32 B; no new map
+      # or program, .maps unchanged); both Inventory objects are
+      # byte-identical to 16a7bd53. No other BPF input changed since 16a7bd53.
+      # Earlier pin 16a7bd53, the default journal and birth-marker lane (FULL and P0
+      # builds carry the marker unless P11SCOPE_BIRTH_MARKER=0): the default
+      # Detailed object gains JOURNAL_MARKER_CTL (one map, no new program) plus
+      # the p11_instance_exec_birth and p11_instance_scope_gap bodies and their
+      # calls from the exec, exit, uprobe and uretprobe hooks (.text +4304 B,
+      # .maps +32 B); both Inventory objects are byte-identical to b3b75346.
+      # No other BPF input changed since b3b75346.
+      # Earlier pin b3b75346, the reviewed exec-witness health-counter fix: the native
+      # witness no longer counts allocator misses, and emit_lifecycle stamps the
+      # EXEC ticket in Detailed only while short-lived tracking is armed outside
+      # aggregate captures (counter objects compile the ticket out), a code
+      # change in the Detailed and InventoryCallers objects. No other BPF input
+      # changed since 9a0b277a.
+      # Earlier pin 9a0b277a, the reviewed PID-scope EXEC ticket fix: emit_lifecycle no
+      # longer takes the EXEC task ticket under PID scope, a code change in the
+      # Detailed and InventoryCallers objects (the inventory object should differ
+      # only in line info). No other BPF input changed since 30208b48.
+      # Earlier pin 30208b48, the post-loader-gate-wiring tree. Since 90b8cf9f the BPF
+      # inputs changed in 76098298, a785b4a3 and d63208ac (objects still
+      # matched 90b8cf9f at d63208ac), then 5f67b34f, 32e7dd9a and 523323e0:
+      # at 30208b48 only .debug_* and .BTF.ext line info differ in all three
+      # objects (switched-off loader-gate cfg lines shift source lines);
+      # code, map and BTF type sections are byte-identical.
+      # Earlier pin 90b8cf9f: the BPF input changes
+      # since ba92b4e2 are exactly these 12 reviewed commits (loader
+      # hit-transaction series, bank identity/fold lifecycle, journal
+      # caller/header parity, staged kind-7 notes, birth-marker build
+      # derivation):
+      #   11accb2b feat: derive birth marker selection from P11SCOPE_BIRTH_MARKER
+      #   5cdfcb23 docs: mark the kind-7 exit-mappings ABI staged
+      #   ac35d1cc fix: restore journal header parity and check flag conversion
+      #   c4d87451 fix: migrate object_return journal caller to Option reason
+      #   054dc38f test: cover loader acknowledgement, bank cutover and token records
+      #   81fef0a2 feat: add loader transition counters, native acknowledgement and bank cutover
+      #   4f48d083 fix: select loader path before ring reservation
+      #   083455fc test: cover loader hit transaction, contention and retained charging
+      #   f2432aa2 fix: serialize loader admission through a hit transaction
+      #   4c905928 test: cover bank identity qualification and fold lifecycle
+      #   81794750 fix: qualify bank identities and complete the fold lifecycle
+      #   2f09b7d3 fix: scope finite_increment to single-bank builds
+      # Compare complete objects, including metadata, from this baseline forward.
+      # Object parity does not establish installed/live acceptance.
+      # The checker reconstructs and explicitly fetches each immutable snapshot,
+      # then builds it offline (including nested nightly Cargo). No target cache.
+      - name: Compare complete default objects
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASELINE_TAG=v0.6.0
+          BASELINE=$(git rev-parse --verify "refs/tags/${BASELINE_TAG}^{commit}")
+          echo "bpf-noninterference baseline: ${BASELINE_TAG} -> ${BASELINE}"
+          comparison_root="$RUNNER_TEMP/bpf-noninterference"
+          mkdir -m 700 "$comparison_root"
+          python3 -I scripts/check-bpf-noninterference.py \
+            --repo "$GITHUB_WORKSPACE" --baseline "$BASELINE" --candidate "$BASELINE" \
+            --work "$comparison_root/repeat-baseline" --repeat-baseline
+          if [ "$BASELINE" = "$GITHUB_SHA" ]; then
+            echo "bpf-noninterference: candidate $GITHUB_SHA equals baseline ${BASELINE_TAG} (${BASELINE})"
+            if [ "${GITHUB_REF_TYPE:-}" = tag ] && [ "${GITHUB_REF_NAME:-}" = "$BASELINE_TAG" ]; then
+              echo "on the baseline tag itself: the repeat-baseline control above is the evidence"
+              exit 0
+            fi
+            echo "refusing a vacuous self-comparison off the baseline tag" >&2
+            exit 1
+          fi
+          python3 -I scripts/check-bpf-noninterference.py \
+            --repo "$GITHUB_WORKSPACE" --baseline "$BASELINE" --candidate "$GITHUB_SHA" \
+            --allowed-change-record "$GITHUB_WORKSPACE/scripts/bpf-noninterference-allowed.json" \
+            --work "$comparison_root/integration"
+          test -s "$comparison_root/repeat-baseline/comparison.json"
+          test -s "$comparison_root/integration/comparison.json"
+      - name: Retain available comparison evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bpf-noninterference
+          path: |
+            ${{ runner.temp }}/bpf-noninterference/*/*.json
+            ${{ runner.temp }}/bpf-noninterference/*/*.jsonl
+            ${{ runner.temp }}/bpf-noninterference/*/*.stdout
+            ${{ runner.temp }}/bpf-noninterference/*/*.stderr
+            ${{ runner.temp }}/bpf-noninterference/*/baseline/
+            ${{ runner.temp }}/bpf-noninterference/*/candidate/
+          if-no-files-found: error
+          retention-days: 90

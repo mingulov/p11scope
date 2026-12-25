@@ -1,0 +1,960 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+name: privileged-kernels
+# The command-line cells and the BPF load checks on every supported kernel
+# (called by privileged-tests.yml). Two runners at most.
+on:
+  workflow_call:
+permissions:
+  contents: read
+env:
+  CI_TOOL_BPF_LINKER: 0.10.4
+  CI_VNG_VERSION: "1.41"
+  # The default build emits the counter and journal objects; the load
+  # checks refuse anything else.
+  BPF_EXPECT_COUNTER_OBJECTS: "1"
+  BPF_EXPECT_JOURNAL: "1"
+jobs:
+  # One job per kernel: the public CLI cells, run-tree (not on 7.4 or Rocky),
+  # module-only and witness (not on Rocky) and the loader-gate journal load
+  # (guests only). Each family is its own step with its own result rows. The
+  # host leg runs them on the runner kernel, the others in virtme-ng guests.
+  kernel:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        kernel: [host, v6.6.157, v6.12.111, v6.18.58, v7.3.1, v7.4]
+        include:
+          - kernel: rocky-9.9-5.14.0-741.29.1.el9_9.x86_64
+            rocky: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo -n apt-get update && sudo -n apt-get install -y gcc jq libcap2-bin libsofthsm2 procps python3 softhsm2 util-linux
+      - name: Enable KVM and install pinned virtme-ng
+        if: matrix.kernel != 'host'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          # cpio/kmod/rpm extract the Rocky RPMs on the rocky leg, and
+          # virtiofsd serves its guest rootfs (no 9p in 5.14); harmless
+          # elsewhere.
+          sudo apt-get install -y --no-install-recommends -o Acquire::Retries=5 busybox-static cpio kmod qemu-system-x86 qemu-utils rpm seabios ipxe-qemu virtiofsd
+          # The qemu install re-applies its udev rule/service state, which
+          # resets /dev/kvm to 0660 root:kvm - so KVM is enabled only after
+          # it, with a udev rule that survives udev reprocessing.
+          sudo udevadm settle || true
+          printf '%s\n' 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-p11scope-kvm.rules >/dev/null
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sudo chmod 0666 /dev/kvm
+          ls -l /dev/kvm
+          python3 -c 'import os; fd = os.open("/dev/kvm", os.O_RDWR); os.close(fd)' \
+            || { echo "KVM_UNUSABLE_FOR_RUNNER_USER: the runner user cannot open /dev/kvm O_RDWR" >&2; exit 1; }
+          pipx install "virtme-ng==$CI_VNG_VERSION"
+          bindir=$(pipx environment --value PIPX_BIN_DIR)
+          test "$("$bindir/vng" --version)" = "virtme-ng $CI_VNG_VERSION"
+          echo "$bindir" >>"$GITHUB_PATH"
+      - name: Cache keys
+        id: keys
+        shell: bash
+        run: |
+          test -n "${ImageOS:-}"
+          test -n "${ImageVersion:-}"
+          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
+      - if: matrix.kernel != 'host'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/virtme-ng/${{ matrix.kernel }}
+          key: vng-kernel-${{ matrix.kernel }}-vng-${{ env.CI_VNG_VERSION }}-${{ steps.keys.outputs.image }}
+      - name: Verify the kernel download
+        if: matrix.kernel != 'host' && matrix.rocky != true
+        shell: bash
+        run: |
+          vng --dry-run --run "${{ matrix.kernel }}" >/dev/null
+          VNGD="$HOME/.cache/virtme-ng/${{ matrix.kernel }}/amd64"
+          SUMS="$GITHUB_WORKSPACE/tests/fixtures/vng-kernel-sha256sums/${{ matrix.kernel }}.sums"
+          (cd "$VNGD" && sha256sum --check "$SUMS") || { echo "kernel integrity check failed: ${{ matrix.kernel }}" >&2; exit 1; }
+          test "$(cd "$VNGD" && ls -1q *.deb | wc -l)" -eq "$(wc -l < "$SUMS")" || { echo "kernel deb set changed: ${{ matrix.kernel }}" >&2; exit 1; }
+      # The Rocky leg fetches its RPMs from the Rocky mirror instead
+      # (pinned by sha256, verified on every run, cache hit or not)
+      # and lays out the vng cache entry from the payloads.
+      - name: Fetch and verify the Rocky kernel
+        if: matrix.rocky == true
+        shell: bash
+        run: |
+          scripts/ci/vng-rocky-kernel.sh fetch "${{ matrix.kernel }}"
+      - name: Download the release observer
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: release-inputs
+          # Under the workspace (hence under /home): vng hides host /tmp
+          # and /var/tmp from the guest.
+          path: release-inputs
+      - name: Download the command-line tests
+        if: matrix.rocky != true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: cli-test-inputs
+          path: cli-test-inputs
+      - name: Put the command-line tests where they were built
+        if: matrix.rocky != true
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd cli-test-inputs && sha256sum --check SHA256SUMS)
+          mkdir -p target/debug/deps
+          install -m 0755 cli-test-inputs/p11scope cli-test-inputs/p11scope-discover target/debug/
+          for name in run_tree module_only_cli prearm_witness_cli; do
+            install -m 0755 "cli-test-inputs/$name" "target/debug/deps/$name-shipped"
+          done
+          {
+            echo "RUNTREE_TESTBIN=$GITHUB_WORKSPACE/target/debug/deps/run_tree-shipped"
+            echo "MODULE_ONLY_TESTBIN=$GITHUB_WORKSPACE/target/debug/deps/module_only_cli-shipped"
+            echo "WITNESS_TESTBIN=$GITHUB_WORKSPACE/target/debug/deps/prearm_witness_cli-shipped"
+          } >>"$GITHUB_ENV"
+      - if: ${{ matrix.rocky != true && matrix.kernel != 'host' }}
+        name: Download the gate-1 observer and probe
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bpf-load-gate1-inputs
+          # Under the workspace (hence under $HOME): vng hides host /tmp
+          # and /var/tmp from the guest, and the driver passes these
+          # paths into the guest command.
+          path: bpf-load-gate1-inputs
+      # Each family below runs although an earlier one failed.
+      - name: Kernel job prepared
+        id: ready
+        run: echo ready
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        name: Run the public CLI cells
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 022
+          in="$GITHUB_WORKSPACE/release-inputs"
+          (cd "$in" && sha256sum --check SHA256SUMS)
+          chmod +x "$in/p11scope" "$in/p11scope-discover"
+          out="$GITHUB_WORKSPACE/cli-out"
+          kf_host=github
+          if [ "${{ matrix.kernel }}" != host ]; then kf_host=vng; fi
+          rc=0
+          if [ "${{ matrix.kernel }}" = host ]; then
+            uname -a
+            # Ruling CI-GAP-1: the hosted host system cell discloses shared-
+            # runner descendant exits as runner noise. VNG guests accept the
+            # single disclosed gap on the system and mt-system cells
+            # (scripts/public-cli-oracle.py lone-gap arm; no flag on the
+            # guest leg below).
+            # Template proof: the host leg runs through run-cell-script.sh,
+            # which validates with check-cell-results.py (smoke allow-listed).
+            # The system cell runs with -v: a refused-file gap row is only
+            # diagnosable from the line that names it (system.stderr).
+            qual_rc=0
+            sudo -n env RUNUID="$(id -u)" RUNGID="$(id -g)" P11SCOPE_ALLOW_PID_DESCENDANT_GAPS=1 P11SCOPE_QUALIFY_VERBOSE=1 scripts/ci/run-cell-script.sh public-cli-host "$in/p11scope" "$out/cells" \
+              --allow-nonqualifying trace-pid --allow-nonqualifying mt-trace \
+              --expected-failure profile-cgroup --expected-failure trace-cgroup \
+              --expected-failure profile-pid-ia32 --expected-failure run-ia32 \
+              --require doctor --require profile-pid --require names-pid --require verdict-pid \
+              --require metrics-pid --require trace-pid --require run-short --require run-cover \
+              --require mt-exact --require system --require sigint --require second-sigint \
+              --require mt-metrics --require mt-errors --require mt-shared --require mt-churn \
+              --require mt-trace --require counter-latency-mt --require mt-system \
+              --require mt-system-metrics \
+              --require metrics-shortlived-scope \
+              --require inventory-mt-pid --require inventory-mt-system \
+              --require inventory-provider-info-pid \
+              --require fifo-refused --require inventory-event-stdout \
+              --require run-prearm --require parent-chain \
+              --require metrics-cgroup --require inventory-cgroup \
+              --require counter-counts-pid --require counter-timestamps-pid \
+              --require counter-latency-pid \
+              --require counter-prearm-overlay \
+              --intermittent-failure counter-counts-system=task/v072-c16 \
+              --intermittent-failure counter-timestamps-system=task/v072-c16 \
+              --intermittent-failure counter-latency-system=task/v072-c16 \
+              --require select-endpoint-pid \
+              --intermittent-failure select-endpoint-system=task/v072-c16 \
+              --require startup-to-capturing \
+              --known-failing-results "$out/cells/known-failing-results.json" \
+              --known-failing-runner cell:scripts/qualify-public-cli.sh \
+              --known-failing-host "$kf_host" \
+              >"$RUNNER_TEMP/qual.log" 2>&1 || qual_rc=$?
+            sudo -n chown -R "$(id -un):$(id -gn)" "$out"
+            tail -40 "$RUNNER_TEMP/qual.log"
+            # Least-privilege leg on the host kernel: the observer as
+            # `nobody` with exactly the minimal setcap set. Guests run
+            # the same leg inside qualify-public-cli-vng.sh.
+            minimal_rc=0
+            sudo -n env RUNUID="$(id -u)" RUNGID="$(id -g)" scripts/ci/run-cell-script.sh minimal-setcap "$in/p11scope" "$out/minimal-cells" \
+              --require doctor-minimal-p4 --require doctor-minimal-p3 \
+              --require profile-pid-p4 --require profile-pid-p3 \
+              --require missing-cap-cap_bpf-p4 --require missing-cap-cap_bpf-p3 \
+              --require missing-cap-cap_perfmon-p4 --require missing-cap-cap_perfmon-p3 \
+              --require missing-cap-cap_checkpoint_restore-p4 --require missing-cap-cap_checkpoint_restore-p3 \
+              --require missing-cap-cap_dac_read_search-p4 --require missing-cap-cap_dac_read_search-p3 \
+              --require missing-cap-cap_sys_ptrace-p4 --require missing-cap-cap_sys_ptrace-p3 \
+              --require inventory-system --require run-minimal \
+              --require run-child-drops-caps --require postsetup-drops-sysadmin \
+              --require postsetup-inventory-drops-sysadmin \
+              --require run-sudo --require run-user-nobody \
+              --require run-kill-on-timeout --require trace-sudo-out \
+              --require inventory-sudo-event-log \
+              --require inventory-sudo-fifo-out \
+              --require profile-sudo-fifo-out \
+              --require inventory-diff-sudo-fifo-out \
+              --require inventory-sudo-stderr-fifo \
+              --require daemonset-doctor --require daemonset-profile \
+              --require daemonset-inventory \
+              --require-file "$out/minimal-cells/dynamic-selection.txt" \
+              --known-failing-results "$out/minimal-cells/known-failing-results.json" \
+              --known-failing-runner cell:scripts/ci/minimal-setcap.sh \
+              --known-failing-host "$kf_host" \
+              >"$RUNNER_TEMP/minimal.log" 2>&1 || minimal_rc=$?
+            sudo -n chown -R "$(id -un):$(id -gn)" "$out"
+            tail -20 "$RUNNER_TEMP/minimal.log"
+            # Nested calls on the host kernel: counts and key sizes against
+            # the drivers' own ledger. Guests run the same leg inside
+            # qualify-public-cli-vng.sh.
+            nest_rc=0
+            sudo -n env LOCK="$RUNNER_TEMP/nest.lock" flock "$RUNNER_TEMP/nest.lock" \
+              scripts/ci/run-cell-script.sh nest-verify-keysize "$in/p11scope" "$out/nest-cells" \
+              --require nest-keysize-shaped --require nest-keysize-relayed \
+              --known-failing-results "$out/nest-cells/known-failing-results.json" \
+              --known-failing-runner cell:scripts/ci/nest-verify-keysize.sh \
+              --known-failing-host "$kf_host" \
+              >"$RUNNER_TEMP/nest.log" 2>&1 || nest_rc=$?
+            sudo -n chown -R "$(id -un):$(id -gn)" "$out"
+            tail -20 "$RUNNER_TEMP/nest.log"
+            if [ "$qual_rc" -ne 0 ]; then
+              rc="$qual_rc"
+            elif [ "$minimal_rc" -ne 0 ]; then
+              rc="$minimal_rc"
+            elif [ "$nest_rc" -ne 0 ]; then
+              rc="$nest_rc"
+            fi
+          else
+            scripts/qualify-public-cli-vng.sh "${{ matrix.kernel }}" "$in/p11scope" "$out" || rc=$?
+            tail -40 "$out/qual.log" || true
+            cat "$out/uname.txt" || true
+          fi
+          echo "qualify rc=$rc"
+          if [ "${{ matrix.kernel }}" = host ]; then
+            test "$rc" -eq 0
+          elif [ "${{ matrix.rocky }}" = true ]; then
+            # The Rocky leg fails exactly the two F1 vendor-kernel
+            # cells, so rc 1 reaches the rocky judge below, which
+            # decides on typed records. Any other rc still fails here.
+            case "$rc" in
+              0|1|2) ;;
+              *) exit 1 ;;
+            esac
+          else
+            case "$rc" in
+              0|2) ;;
+              *) exit 1 ;;
+            esac
+          fi
+          # The minimal-setcap gate, uniform for the host and guest
+          # legs: every row must pass qualified (the paranoid-parametric
+          # names always cover 3 and 4; the current value adds bonus
+          # rows when it is neither).
+          python3 -I scripts/ci/check-cell-results.py "$out/minimal-cells/results.jsonl" \
+            --require doctor-minimal-p4 --require doctor-minimal-p3 \
+            --require profile-pid-p4 --require profile-pid-p3 \
+            --require missing-cap-cap_bpf-p4 --require missing-cap-cap_bpf-p3 \
+            --require missing-cap-cap_perfmon-p4 --require missing-cap-cap_perfmon-p3 \
+            --require missing-cap-cap_checkpoint_restore-p4 --require missing-cap-cap_checkpoint_restore-p3 \
+            --require missing-cap-cap_dac_read_search-p4 --require missing-cap-cap_dac_read_search-p3 \
+            --require missing-cap-cap_sys_ptrace-p4 --require missing-cap-cap_sys_ptrace-p3 \
+            --require inventory-system --require run-minimal \
+            --require run-child-drops-caps --require postsetup-drops-sysadmin \
+            --require postsetup-inventory-drops-sysadmin \
+            --require run-sudo --require run-user-nobody \
+            --known-failing-results "$out/minimal-cells/known-failing-results.json" \
+            --known-failing-runner cell:scripts/ci/minimal-setcap.sh \
+            --known-failing-host "$kf_host" \
+            --require run-kill-on-timeout --require trace-sudo-out \
+            --require inventory-sudo-event-log \
+            --require inventory-sudo-fifo-out \
+            --require profile-sudo-fifo-out \
+            --require inventory-diff-sudo-fifo-out \
+            --require inventory-sudo-stderr-fifo \
+            --require daemonset-doctor --require daemonset-profile \
+            --require daemonset-inventory \
+            --require-file "$out/minimal-cells/dynamic-selection.txt"
+          # The nested calls, uniform for the host and the mainline guests.
+          # The Rocky leg does not run them: not proven on that kernel yet.
+          if [ "${{ matrix.rocky }}" != true ]; then
+            python3 -I scripts/ci/check-cell-results.py "$out/nest-cells/results.jsonl" \
+              --require nest-keysize-shaped --require nest-keysize-relayed \
+              --known-failing-results "$out/nest-cells/known-failing-results.json" \
+              --known-failing-runner cell:scripts/ci/nest-verify-keysize.sh \
+              --known-failing-host "$kf_host"
+          fi
+          # The Rocky leg carries the F1 carve-out (system/mt-system land
+          # expected-failure on the oracle's typed F1 record there): the
+          # rocky judge runs the uniform check-cell-results gate with the
+          # rocky declaration and decides the two carved cells on their
+          # records, while the shared mainline declaration below cannot
+          # express the carve-out and stays mainline-only. The inline
+          # public-CLI gate runs on every leg with the rocky expected
+          # set extended. A failing judge fails the step (set -e).
+          if [ "${{ matrix.rocky }}" = true ]; then
+            python3 -I scripts/ci/judge-rocky-public-cli.py "$out/cells"
+          fi
+          # Closed-set qualification and proof check uniformly over every
+          # host and guest public CLI run before the full 44-cell gate.
+          # Mainline-only declaration (the rocky leg ran the same gate
+          # with its declaration inside the rocky judge above).
+          if [ "${{ matrix.rocky }}" != true ]; then
+          python3 -I scripts/ci/check-cell-results.py "$out/cells/results.jsonl" \
+            --allow-nonqualifying trace-pid --allow-nonqualifying mt-trace \
+            --expected-failure profile-cgroup --expected-failure trace-cgroup \
+            --expected-failure profile-pid-ia32 --expected-failure run-ia32 \
+            --require doctor --require profile-pid --require names-pid --require verdict-pid \
+            --require metrics-pid --require trace-pid --require run-short --require run-cover \
+            --require mt-exact --require system --require sigint --require second-sigint \
+            --require mt-metrics --require mt-errors --require mt-shared --require mt-churn \
+            --require mt-trace --require counter-latency-mt --require mt-system \
+            --require mt-system-metrics \
+            --require metrics-shortlived-scope \
+            --require inventory-mt-pid --require inventory-mt-system \
+            --require inventory-provider-info-pid \
+            --require fifo-refused --require inventory-event-stdout \
+            --require run-prearm --require parent-chain \
+            --require metrics-cgroup --require inventory-cgroup \
+            --require counter-counts-pid --require counter-timestamps-pid \
+            --require counter-latency-pid \
+            --require counter-prearm-overlay \
+            --intermittent-failure counter-counts-system=task/v072-c16 \
+            --intermittent-failure counter-timestamps-system=task/v072-c16 \
+            --intermittent-failure counter-latency-system=task/v072-c16 \
+            --require select-endpoint-pid \
+            --intermittent-failure select-endpoint-system=task/v072-c16 \
+            --require startup-to-capturing \
+            --known-failing-results "$out/cells/known-failing-results.json" \
+            --known-failing-runner cell:scripts/qualify-public-cli.sh \
+            --known-failing-host "$kf_host"
+          fi
+          # The wrapper translates the documented nonqualifying-smoke exit 2
+          # to 0 when results exist; the per-cell checks below still decide.
+          python3 -I - "$out/cells/results.jsonl" <<'PY'
+          import importlib.util
+          import json
+          import sys
+          from pathlib import Path
+
+          rows = [json.loads(line) for line in Path(sys.argv[1]).read_text().splitlines() if line.strip()]
+          cells = {row["cell"]: row for row in rows}
+          need = {"doctor", "profile-pid", "names-pid", "verdict-pid", "metrics-pid", "trace-pid",
+                  "run-short", "run-cover", "run-prearm", "parent-chain", "mt-exact", "system", "sigint", "second-sigint",
+                  "mt-metrics", "mt-errors", "mt-shared", "mt-churn", "mt-trace",
+                  "counter-latency-mt", "mt-system", "mt-system-metrics", "metrics-shortlived-scope",
+                  "inventory-mt-pid", "inventory-mt-system",
+                  "inventory-provider-info-pid",
+                  "fifo-refused", "inventory-event-stdout",
+                  "profile-cgroup", "metrics-cgroup", "trace-cgroup", "inventory-cgroup",
+                  "counter-counts-pid", "counter-timestamps-pid", "counter-latency-pid",
+                  "counter-prearm-overlay",
+                  "counter-counts-system", "counter-timestamps-system", "counter-latency-system",
+                  "select-endpoint-pid", "select-endpoint-system",
+                  "profile-pid-ia32", "run-ia32", "startup-to-capturing"}
+          problems = sorted("missing cell " + name for name in need - set(cells))
+          # trace-pid and mt-trace stay nonqualifying smoke; the gap cells below are
+          # declared expected-failures with named product reasons.
+          # run-short, run-cover and inventory-cgroup are qualified now
+          # that their observation gaps closed; metrics-cgroup stays
+          # required with its documented PARTIAL fork gap (KI-38),
+          # which the oracle pins exactly. The harness emits expected
+          # only on the known signatures, qualified on pass.
+          smoke_cells = {"trace-pid", "mt-trace"}
+          # The wide default build carries counter objects, so the 9
+          # counter/select-endpoint cells run positive (a SMALL-build
+          # refusal would record expected-failure, undeclared here).
+          expected_cells = {"profile-cgroup", "trace-cgroup",
+                            "profile-pid-ia32", "run-ia32"}
+          if "${{ matrix.rocky }}" == "true":
+              # The Rocky leg carves system/mt-system on the oracle's
+              # typed F1 record; the uniform gate admits their
+              # expected-failure rows here, and verifies each record
+              # below (never on the judge having run).
+              expected_cells = expected_cells | {"system", "mt-system"}
+          # KI-47: the four --system counter/select cells are intermittent:
+          # PASS with the single gap, KNOWN-FAILING on an ambient burst.
+          intermittent_cells = {"counter-counts-system",
+                                "counter-timestamps-system",
+                                "counter-latency-system",
+                                "select-endpoint-system"}
+          # The exact oracle F1 record (scripts/public-cli-oracle.py
+          # rocky_f1_gap_signature; pinned against the rocky judge's
+          # copy, so an oracle change fails there until re-pinned).
+          f1_record = {"branch": "rocky_f1_known_gap", "lane": "profile",
+                       "mode": "profile", "known_gap": "rocky_f1",
+                       "all_other_checks": "pass"}
+          actual_expected = set()
+          actual_smoke = set()
+          for row in rows:
+              cell, qual = row["cell"], row["qualification"]
+              if qual == "expected-failure":
+                  actual_expected.add(cell)
+                  if row["pass"]:
+                      status = "UNEXPECTED PASS"
+                      problems.append("unexpected pass " + cell)
+                  elif cell in expected_cells:
+                      status = "EXPECTED"
+                  elif cell in intermittent_cells:
+                      status = "INTERMITTENT"
+                  else:
+                      status = "UNDECLARED EXPECTED"
+                      problems.append("undeclared expected " + cell)
+              elif qual == "nonqualifying":
+                  if cell in smoke_cells:
+                      actual_smoke.add(cell)
+                      status = "SMOKE"
+                  else:
+                      status = "FAIL"
+                      problems.append("non-smoke nonqualifying " + cell)
+              elif row["pass"] and qual == "failed":
+                  status = "INCONSISTENT"
+                  problems.append("inconsistent row " + cell)
+              elif not row["pass"]:
+                  status = "FAIL"
+                  problems.append("failed cell " + cell)
+              else:
+                  status = "PASS"
+              print(status, cell, row["detail"][:200])
+          for name in sorted(expected_cells - actual_expected):
+              problems.append("missing expected " + name)
+          for name in sorted(actual_expected - expected_cells - intermittent_cells):
+              problems.append("extra expected " + name)
+          for name in sorted(smoke_cells - actual_smoke):
+              problems.append("missing smoke " + name)
+          for name in sorted(actual_smoke - smoke_cells):
+              problems.append("extra smoke " + name)
+          # Carved cells need verified records (this gate never depends
+          # on the judge above having run).
+          if "${{ matrix.rocky }}" == "true":
+              spec = importlib.util.spec_from_file_location(
+                  "inline_uniform_checker", "scripts/ci/check-cell-results.py")
+              checker = importlib.util.module_from_spec(spec)
+              try:
+                  spec.loader.exec_module(checker)
+              except (OSError, ImportError) as exc:
+                  problems.append("cannot load the record checker: %s" % exc)
+                  checker = None
+              if checker is not None:
+                  cells_dir = Path(sys.argv[1]).parent
+                  for cell in ("system", "mt-system"):
+                      row = cells.get(cell)
+                      if row is None:
+                          continue
+                      if row.get("pass") is not False or row.get("qualification") != "expected-failure":
+                          continue
+                      signature, error = checker.cell_sidecar_signature(
+                          cells_dir, cell, row.get("run_id"))
+                      if error is not None or signature != dict(f1_record, cell=cell):
+                          problems.append("carved cell %s lacks a verified F1 record" % cell)
+          if problems:
+              raise SystemExit("\n".join(problems))
+          PY
+          if [ "${{ matrix.kernel }}" = host ]; then
+            # Workflow-side doctor check (the lane script belongs to WP-4):
+            # the same two functional rows must read ok on the host.
+            python3 -I - "$out/cells/doctor.out" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+          lines = Path(sys.argv[1]).read_text().splitlines()
+          for name in ("uprobe-multi attach (own libc)", "uretprobe vs seccomp"):
+              rows = [line for line in lines if line.startswith(name)]
+              if len(rows) != 1 or re.fullmatch(re.escape(name) + r" \.* ok(?:[ \t].*)?", rows[0]) is None:
+                  raise RuntimeError("functional doctor row missing, duplicated or not ok: " + name)
+          print("doctor functional rows ok (public-cli host)")
+          PY
+          fi
+      - name: Upload the CLI results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: public-cli-${{ matrix.kernel }}
+          path: |
+            ${{ github.workspace }}/cli-out/cells/results.jsonl
+            ${{ github.workspace }}/cli-out/cells/summary.txt
+            ${{ github.workspace }}/cli-out/cells/doctor.out
+            ${{ github.workspace }}/cli-out/cells/*.stderr
+            ${{ github.workspace }}/cli-out/cells/*.json
+            ${{ github.workspace }}/cli-out/qual.log
+            ${{ github.workspace }}/cli-out/minimal.log
+            ${{ github.workspace }}/cli-out/minimal-cells/results.jsonl
+            ${{ github.workspace }}/cli-out/minimal-cells/known-failing-results.json
+            ${{ github.workspace }}/cli-out/minimal-cells/dynamic-selection.txt
+            ${{ github.workspace }}/cli-out/minimal-cells/logs/*.out
+            ${{ github.workspace }}/cli-out/minimal-cells/logs/*.err
+            ${{ github.workspace }}/cli-out/minimal-cells/logs/*.json
+            ${{ github.workspace }}/cli-out/nest.log
+            ${{ github.workspace }}/cli-out/nest-cells/results.jsonl
+            ${{ github.workspace }}/cli-out/nest-cells/known-failing-results.json
+            ${{ github.workspace }}/cli-out/nest-cells/out.json
+            ${{ github.workspace }}/cli-out/nest-cells/observer.stderr
+            ${{ github.workspace }}/cli-out/nest-cells/drivers.log
+            ${{ github.workspace }}/cli-out/vng-console.log
+            ${{ runner.temp }}/qual.log
+            ${{ runner.temp }}/minimal.log
+            ${{ runner.temp }}/nest.log
+          if-no-files-found: warn
+          retention-days: 7
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.rocky != true && matrix.kernel != 'v7.4' }}
+        name: Run the run-tree cells
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 022
+          out="$GITHUB_WORKSPACE/run-tree-out"
+          kf_host=github
+          if [ "${{ matrix.kernel }}" != host ]; then kf_host=vng; fi
+          if [ "${{ matrix.kernel }}" = host ]; then
+            uname -a
+            cell_rc=0
+            sudo -n scripts/ci/run-run-tree.sh "$RUNTREE_TESTBIN" "$out/cells" || cell_rc=$?
+            sudo -n chown -R "$(id -un):$(id -gn)" "$out"
+            if [ "$cell_rc" -ne 0 ]; then exit "$cell_rc"; fi
+          else
+            scripts/ci/run-tree-vng.sh "$RUNTREE_TESTBIN" "$out" "${{ matrix.kernel }}"
+          fi
+          # The shared closed-set gate: the same 10 cells on every leg,
+          # all exact-positive except two declared intermittent failures
+          # (run-run-tree.sh EXPECTED_FAILURES): each may pass, or fail
+          # only with one of its known signatures; any other failure or
+          # a timeout fails the gate. The cells judge exact per-call
+          # accounting (every call that entered after its own function's
+          # first attach observed). arming_exhaustion and
+          # descendants_reach_high_coverage carry PLAN-REPLACE-GAP (a
+          # miss the report ties to a replace: a second slot row or a
+          # failed replacement, within the calls before the last
+          # re-attach). never_pause_still_learns and parallel_never_pause
+          # passed 5/5 strictly on fedora at the run-start-race tip, so
+          # they are --require again (their old PLAN-REPLACE-GAP /
+          # SLOT-RECLAIM entries were dropped, not because those lanes
+          # landed — restore them if another leg fails). Any other miss
+          # fails. When PLAN-REPLACE-GAP lands, delete the two remaining
+          # EXPECTED_FAILURES entries and turn the arming_exhaustion and
+          # descendants cells into --require. Each declaration names its
+          # owning lane; the run-tree-intermittent-bounds job fails the
+          # gate once a cell has gone 10 runs without passing anywhere.
+          python3 -I scripts/ci/check-cell-results.py "$out/cells/results.jsonl" \
+            --require privileged_run_tree_shell_wrapper_shows_grandchild_calls \
+            --require privileged_run_tree_double_fork_shows_reparented_calls \
+            --require privileged_run_tree_outliving_child_is_disclosed \
+            --require privileged_run_tree_many_children_land_exact \
+            --intermittent-failure privileged_run_tree_unprearmed_shortlived_descendants_reach_high_coverage=task/v080-replace-inplace \
+            --require privileged_run_tree_unprearmed_shortlived_never_pause_still_learns \
+            --require privileged_run_tree_unprearmed_shortlived_never_pause_holds_first_mappers \
+            --require privileged_run_tree_unprearmed_shortlived_parallel_never_pause_covers_waves \
+            --intermittent-failure privileged_run_tree_arming_exhaustion_still_stages_and_counts=task/v080-replace-inplace \
+            --require privileged_run_tree_non_member_provider_is_never_staged \
+            --known-failing-results "$out/cells/known-failing-results.json" \
+            --known-failing-runner cell:scripts/ci/run-run-tree.sh \
+            --known-failing-host "$kf_host"
+      - name: Upload the run-tree results
+        if: ${{ !cancelled() && matrix.rocky != true && matrix.kernel != 'v7.4' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: run-tree-${{ matrix.kernel }}
+          path: |
+            ${{ github.workspace }}/run-tree-out/cells/results.jsonl
+            ${{ github.workspace }}/run-tree-out/cells/summary.txt
+            ${{ github.workspace }}/run-tree-out/cells/*.log
+            ${{ github.workspace }}/run-tree-out/uname.txt
+            ${{ github.workspace }}/run-tree-out/guest-stage-local.proof
+            ${{ github.workspace }}/run-tree-out/run.log
+            ${{ github.workspace }}/run-tree-out/vng-console.log
+          if-no-files-found: warn
+          retention-days: 7
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.rocky != true }}
+        name: Run the module-only CLI cells
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 022
+          out="$GITHUB_WORKSPACE/module-only-cli-out"
+          kf_host=github
+          if [ "${{ matrix.kernel }}" != host ]; then kf_host=vng; fi
+          if [ "${{ matrix.kernel }}" = host ]; then
+            uname -a
+            cell_rc=0
+            sudo -n scripts/ci/run-module-only-cli.sh "$MODULE_ONLY_TESTBIN" "$out/cells" || cell_rc=$?
+            sudo -n chown -R "$(id -un):$(id -gn)" "$out"
+            if [ "$cell_rc" -ne 0 ]; then exit "$cell_rc"; fi
+          else
+            scripts/ci/module-only-cli-vng.sh "$MODULE_ONLY_TESTBIN" "$out" "${{ matrix.kernel }}"
+          fi
+          # The shared closed-set gate: the same 5 cells on every leg,
+          # all exact-positive.
+          python3 -I scripts/ci/check-cell-results.py "$out/cells/results.jsonl" \
+            --require privileged_profile_pid_module_only_exact_counts \
+            --require privileged_profile_pid_module_only_target_exit_ends_capture \
+            --require privileged_profile_system_module_only_exact_counts \
+            --require privileged_profile_system_module_only_unlisted_zero_records \
+            --require privileged_run_module_only_exact_counts \
+            --known-failing-results "$out/cells/known-failing-results.json" \
+            --known-failing-runner cell:scripts/ci/run-module-only-cli.sh \
+            --known-failing-host "$kf_host"
+      - name: Upload the module-only CLI results
+        if: ${{ !cancelled() && matrix.rocky != true }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: module-only-cli-${{ matrix.kernel }}
+          path: |
+            ${{ github.workspace }}/module-only-cli-out/cells/results.jsonl
+            ${{ github.workspace }}/module-only-cli-out/cells/summary.txt
+            ${{ github.workspace }}/module-only-cli-out/cells/*.log
+            ${{ github.workspace }}/module-only-cli-out/uname.txt
+            ${{ github.workspace }}/module-only-cli-out/run.log
+            ${{ github.workspace }}/module-only-cli-out/vng-console.log
+          if-no-files-found: warn
+          retention-days: 7
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.rocky != true }}
+        name: Run the witness CLI cells
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 022
+          out="$GITHUB_WORKSPACE/witness-cli-out"
+          kf_host=github
+          if [ "${{ matrix.kernel }}" != host ]; then kf_host=vng; fi
+          if [ "${{ matrix.kernel }}" = host ]; then
+            uname -a
+            cell_rc=0
+            sudo -n scripts/ci/run-witness-cli.sh "$WITNESS_TESTBIN" "$out/cells" || cell_rc=$?
+            sudo -n chown -R "$(id -un):$(id -gn)" "$out"
+            if [ "$cell_rc" -ne 0 ]; then exit "$cell_rc"; fi
+          else
+            scripts/ci/witness-cli-vng.sh "$WITNESS_TESTBIN" "$out" "${{ matrix.kernel }}"
+          fi
+          # The shared closed-set gate: the same 9 cells on every leg,
+          # all exact-positive except the pid prearm cell, which is
+          # intermittent (KI-46): it may pass, or land expected-failure
+          # only with the exact Keep/withheld-proof typed signature.
+          python3 -I scripts/ci/check-cell-results.py "$out/cells/results.jsonl" \
+            --intermittent-failure privileged_profile_pid_prearm_clean_exact_counts=task/v072-c16 \
+            --require privileged_profile_cgroup_prearm_clean_exact_counts \
+            --require privileged_profile_system_prearm_clean_exact_counts \
+            --require privileged_profile_metrics_system_prearm_clean_exact_counts \
+            --require privileged_profile_pid_prearm_twin_exact_window \
+            --require privileged_trace_system_prearm_clean_exact_counts \
+            --require privileged_profile_system_learned_provider_second_round_catches_oneshots \
+            --require privileged_trace_system_prearm_shared_provider_honest_accounting \
+            --require privileged_profile_system_learned_provider_private_mount_is_learned_and_counted \
+            --known-failing-results "$out/cells/known-failing-results.json" \
+            --known-failing-runner cell:scripts/ci/run-witness-cli.sh \
+            --known-failing-host "$kf_host"
+      - name: Upload the witness CLI results
+        if: ${{ !cancelled() && matrix.rocky != true }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: witness-cli-${{ matrix.kernel }}
+          path: |
+            ${{ github.workspace }}/witness-cli-out/cells/results.jsonl
+            ${{ github.workspace }}/witness-cli-out/cells/summary.txt
+            ${{ github.workspace }}/witness-cli-out/cells/*.log
+            ${{ github.workspace }}/witness-cli-out/uname.txt
+            ${{ github.workspace }}/witness-cli-out/run.log
+            ${{ github.workspace }}/witness-cli-out/vng-console.log
+          if-no-files-found: warn
+          retention-days: 7
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.rocky != true && matrix.kernel != 'host' }}
+        name: Run the gate-1 journal load check for this kernel
+        shell: bash
+        run: |
+          set -o pipefail
+          chmod +x "$GITHUB_WORKSPACE/bpf-load-gate1-inputs/p11scope-discover"
+          module=$(python3 -I scripts/release-matrix-contract.py --select-module)
+          test -f "$module"
+          mkdir -p "$GITHUB_WORKSPACE/bpf-load-gate1-journal/out"
+          "$GITHUB_WORKSPACE/bpf-load-gate1-inputs/p11scope-discover" --module "$module" \
+            -o "$GITHUB_WORKSPACE/bpf-load-gate1-journal/manifest.json"
+          scripts/check-bpf-load-journal.sh --object journal-gate1 \
+            --expect-journal "$BPF_EXPECT_JOURNAL" \
+            --key-sizes 1 \
+            "$GITHUB_WORKSPACE/bpf-load-gate1-inputs/p11scope" \
+            "$GITHUB_WORKSPACE/bpf-load-gate1-inputs/verifier-stats-probe.so" \
+            "$GITHUB_WORKSPACE/bpf-load-gate1-journal/manifest.json" \
+            "$GITHUB_WORKSPACE/bpf-load-gate1-journal/out" "${{ matrix.kernel }}" 2>&1 | tee "$GITHUB_WORKSPACE/bpf-load-gate1-journal/table-${{ matrix.kernel }}.txt"
+          grep -q '^# object: journal-gate1$' "$GITHUB_WORKSPACE/bpf-load-gate1-journal/table-${{ matrix.kernel }}.txt"
+          grep -q '^# OVERALL: PASS$' "$GITHUB_WORKSPACE/bpf-load-gate1-journal/table-${{ matrix.kernel }}.txt"
+          # Geometry note: the journal-gate1/ rows were recorded on the
+          # FULL-512 journal and bind the wide journal too (width changes
+          # only map sizes and compare immediates): budgeted PASS on all
+          # five kernels in run 42976254421 @4cd90db22, min headroom
+          # 65.59% (v7.3.1); the policy-wiring follow-up has no BPF delta.
+          # A gate-1 journal row must be budgeted, never the unbudgeted
+          # loaded-plus-headroom fallback.
+          grep -q '"pass": true' "$GITHUB_WORKSPACE/bpf-load-gate1-journal/out/results.jsonl"
+          if grep -q 'unbudgeted' "$GITHUB_WORKSPACE/bpf-load-gate1-journal/out/results.jsonl"; then
+            echo "gate-1 journal row is unbudgeted" >&2
+            exit 1
+          fi
+      - if: ${{ !cancelled() && matrix.rocky != true && matrix.kernel != 'host' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bpf-load-gate1-journal-${{ matrix.kernel }}
+          path: |
+            ${{ github.workspace }}/bpf-load-gate1-journal/table-${{ matrix.kernel }}.txt
+            ${{ github.workspace }}/bpf-load-gate1-journal/out/
+          if-no-files-found: warn
+          retention-days: 7
+  # The load checks that need no installed program, all kernels and the host in
+  # one job; then the bound on the intermittent run-tree cells over the runs of
+  # this ref.
+  load-checks:
+    needs: kernel
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Scripts only (driver + report); no custody test runs here.
+          fetch-depth: 1
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y --no-install-recommends -o Acquire::Retries=5 busybox-static qemu-system-x86 qemu-utils seabios ipxe-qemu
+      - name: Enable KVM for the runner user
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          # The qemu install above re-applies its udev rule/service state,
+          # which resets /dev/kvm to 0660 root:kvm - so KVM is enabled only
+          # after it, with a udev rule that survives udev reprocessing.
+          sudo udevadm settle || true
+          printf '%s\n' 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-p11scope-kvm.rules >/dev/null
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sudo chmod 0666 /dev/kvm
+          ls -l /dev/kvm
+          python3 -c 'import os; fd = os.open("/dev/kvm", os.O_RDWR); os.close(fd)' \
+            || { echo "KVM_UNUSABLE_FOR_RUNNER_USER: the runner user cannot open /dev/kvm O_RDWR" >&2; exit 1; }
+      - name: Install pinned virtme-ng
+        id: guest
+        shell: bash
+        run: |
+          pipx install "virtme-ng==$CI_VNG_VERSION"
+          bindir=$(pipx environment --value PIPX_BIN_DIR)
+          test "$("$bindir/vng" --version)" = "virtme-ng $CI_VNG_VERSION"
+          echo "$bindir" >>"$GITHUB_PATH"
+      # Cache keys (as in ci.yml): the runner image, so an image update
+      # starts the kernel cache cold.
+      - name: Cache keys
+        id: keys
+        shell: bash
+        run: |
+          test -n "${ImageOS:-}"
+          test -n "${ImageVersion:-}"
+          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
+      - name: Install the Rocky kernel tools
+        run: sudo apt-get install -y --no-install-recommends -o Acquire::Retries=5 cpio kmod rpm virtiofsd
+      # One cache entry per kernel (that kernel's Ubuntu mainline debs,
+      # or the Rocky RPMs on the rocky leg, plus vng's extracted
+      # boot/lib trees, ~370-590 MB, ~215 MB for the Rocky leg).
+      # A miss costs a download, never a build. Exact key only, no
+      # restore-keys (as in ci.yml).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/virtme-ng/v6.6.157
+          key: vng-kernel-v6.6.157-vng-${{ env.CI_VNG_VERSION }}-${{ steps.keys.outputs.image }}
+      # One cache entry per kernel (that kernel's Ubuntu mainline debs,
+      # or the Rocky RPMs on the rocky leg, plus vng's extracted
+      # boot/lib trees, ~370-590 MB, ~215 MB for the Rocky leg).
+      # A miss costs a download, never a build. Exact key only, no
+      # restore-keys (as in ci.yml).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/virtme-ng/v6.12.111
+          key: vng-kernel-v6.12.111-vng-${{ env.CI_VNG_VERSION }}-${{ steps.keys.outputs.image }}
+      # One cache entry per kernel (that kernel's Ubuntu mainline debs,
+      # or the Rocky RPMs on the rocky leg, plus vng's extracted
+      # boot/lib trees, ~370-590 MB, ~215 MB for the Rocky leg).
+      # A miss costs a download, never a build. Exact key only, no
+      # restore-keys (as in ci.yml).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/virtme-ng/v6.18.58
+          key: vng-kernel-v6.18.58-vng-${{ env.CI_VNG_VERSION }}-${{ steps.keys.outputs.image }}
+      # One cache entry per kernel (that kernel's Ubuntu mainline debs,
+      # or the Rocky RPMs on the rocky leg, plus vng's extracted
+      # boot/lib trees, ~370-590 MB, ~215 MB for the Rocky leg).
+      # A miss costs a download, never a build. Exact key only, no
+      # restore-keys (as in ci.yml).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/virtme-ng/v7.3.1
+          key: vng-kernel-v7.3.1-vng-${{ env.CI_VNG_VERSION }}-${{ steps.keys.outputs.image }}
+      # One cache entry per kernel (that kernel's Ubuntu mainline debs,
+      # or the Rocky RPMs on the rocky leg, plus vng's extracted
+      # boot/lib trees, ~370-590 MB, ~215 MB for the Rocky leg).
+      # A miss costs a download, never a build. Exact key only, no
+      # restore-keys (as in ci.yml).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/virtme-ng/v7.4
+          key: vng-kernel-v7.4-vng-${{ env.CI_VNG_VERSION }}-${{ steps.keys.outputs.image }}
+      # One cache entry per kernel (that kernel's Ubuntu mainline debs,
+      # or the Rocky RPMs on the rocky leg, plus vng's extracted
+      # boot/lib trees, ~370-590 MB, ~215 MB for the Rocky leg).
+      # A miss costs a download, never a build. Exact key only, no
+      # restore-keys (as in ci.yml).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/virtme-ng/v6.1.188
+          key: vng-kernel-v6.1.188-vng-${{ env.CI_VNG_VERSION }}-${{ steps.keys.outputs.image }}
+      # One cache entry per kernel (that kernel's Ubuntu mainline debs,
+      # or the Rocky RPMs on the rocky leg, plus vng's extracted
+      # boot/lib trees, ~370-590 MB, ~215 MB for the Rocky leg).
+      # A miss costs a download, never a build. Exact key only, no
+      # restore-keys (as in ci.yml).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/virtme-ng/v5.15.221
+          key: vng-kernel-v5.15.221-vng-${{ env.CI_VNG_VERSION }}-${{ steps.keys.outputs.image }}
+      # One cache entry per kernel (that kernel's Ubuntu mainline debs,
+      # or the Rocky RPMs on the rocky leg, plus vng's extracted
+      # boot/lib trees, ~370-590 MB, ~215 MB for the Rocky leg).
+      # A miss costs a download, never a build. Exact key only, no
+      # restore-keys (as in ci.yml).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/virtme-ng/rocky-9.9-5.14.0-741.29.1.el9_9.x86_64
+          key: vng-kernel-rocky-9.9-5.14.0-741.29.1.el9_9.x86_64-vng-${{ env.CI_VNG_VERSION }}-${{ steps.keys.outputs.image }}
+      - name: Download the observer, probe and lib tests
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bpf-load-inputs
+          # Under the workspace (hence under $HOME): vng hides host /tmp
+          # and /var/tmp from the guest, and the driver passes these
+          # paths into the guest command.
+          path: bpf-load-inputs
+      - name: Download the gate-1 observer and probe
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bpf-load-gate1-inputs
+          # Under the workspace (hence under $HOME): vng hides host /tmp
+          # and /var/tmp from the guest, and the driver passes these
+          # paths into the guest command.
+          path: bpf-load-gate1-inputs
+      - name: Run the load checks on every kernel
+        if: ${{ !cancelled() && steps.guest.outcome == 'success' }}
+        run: scripts/ci/load-all-kernels.sh bpf-load-inputs bpf-load-gate1-inputs bpf-load-out bpf-load-gate1-out
+      - name: Upload the load tables and doctor output
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bpf-load-guests
+          path: |
+            ${{ github.workspace }}/bpf-load-out/
+            ${{ github.workspace }}/bpf-load-gate1-out/
+          if-no-files-found: warn
+          retention-days: 7
+      - if: ${{ !cancelled() }}
+        name: Load every program on the host kernel
+        shell: bash
+        run: |
+          set -o pipefail
+          (cd "$GITHUB_WORKSPACE/bpf-load-inputs" && sha256sum --check SHA256SUMS)
+          # Artifacts do not keep the executable bit.
+          chmod +x "$GITHUB_WORKSPACE/bpf-load-inputs/p11scope"
+          mkdir -p "$GITHUB_WORKSPACE/bpf-load-host-out"
+          OUT="$GITHUB_WORKSPACE/bpf-load-host-out"
+          OBSERVER="$GITHUB_WORKSPACE/bpf-load-inputs/p11scope"
+          PROBE="$GITHUB_WORKSPACE/bpf-load-inputs/verifier-stats-probe.so"
+          # The redirects happen inside the root shell: sudo closes file
+          # descriptors past stderr (the process-substitution precedent), so
+          # an outer 9> file would never reach the probe. `env` sets the
+          # variables after sudo's own environment strip; plain
+          # `sudo VAR=...` needs a SETENV sudoers tag the runner lacks.
+          rc=0
+          # LD_PRELOAD is set inside the root shell for the observer only,
+          # as in the guest driver; preloading the probe into the shell too
+          # left the stats file empty on the first hosted run.
+          sudo bash -c 'LD_PRELOAD="$3" P11SCOPE_VERIFIER_STATS_FD=9 "$0" doctor -v 9>"$1" >"$2" 2>&1' \
+            "$OBSERVER" "$OUT/probe-host.jsonl" "$OUT/doctor-host.txt" "$PROBE" || rc=$?
+          echo "doctor rc=$rc"
+          for f in "$OUT/probe-host.jsonl" "$OUT/doctor-host.txt"; do
+            if [ -e "$f" ]; then
+              sudo chown "$(id -un):$(id -gn)" "$f"
+            fi
+          done
+          grep 'host program preflight' "$OUT/doctor-host.txt" | head -1 || echo "no host program preflight line"
+          # The witness leg: /bin/true is a universal identified ELF for
+          # --prearm-module (any identified file pins; the load gate
+          # scores BPF loads, never verdicts), so no provider install.
+          # Cgroup scope: the only scope that loads p11_pw_migrate.
+          wrc=0
+          sudo bash -c 'LD_PRELOAD="$3" P11SCOPE_VERIFIER_STATS_FD=9 "$0" profile --cgroup /sys/fs/cgroup --prearm-module /bin/true --attach-backend multi --duration 5s 9>"$1" >"$2" 2>&1' \
+            "$OBSERVER" "$OUT/witness-probe-host.jsonl" "$OUT/witness-host.txt" "$PROBE" || wrc=$?
+          echo "witness rc=$wrc"
+          for f in "$OUT/witness-probe-host.jsonl" "$OUT/witness-host.txt"; do
+            if [ -e "$f" ]; then
+              sudo chown "$(id -un):$(id -gn)" "$f"
+            fi
+          done
+          SHA=$(sha256sum "$OBSERVER" | cut -d' ' -f1)
+          # Stable kernel label: the future budgets file keys the host leg
+          # as `host` (guests use the vX.Y.Z matrix value). Never
+          # `host-$(uname -r)` here: the runner release changes under us
+          # and the report's exact-string budget lookup would fail every
+          # host root. The real release is recorded below for attribution.
+          # Budgets name every expected root, so a program doctor no
+          # longer loads fails this leg too.
+          python3 -I scripts/bpf-load-report.py --object detailed --kernel host \
+            --budgets tests/bpf-verifier-budgets.json \
+            --observer-sha256 "$SHA" "$OUT/probe-host.jsonl" 2>&1 | tee "$OUT/table-host.txt"
+          test -s "$OUT/table-host.txt"
+          echo "# host-release: $(uname -r)" >>"$OUT/table-host.txt"
+          python3 -I scripts/bpf-load-report.py --object prearm-witness --kernel host \
+            --budgets tests/bpf-verifier-budgets.json \
+            --observer-sha256 "$SHA" "$OUT/witness-probe-host.jsonl" 2>&1 | tee "$OUT/table-witness-host.txt"
+          test -s "$OUT/table-witness-host.txt"
+          echo "# host-release: $(uname -r)" >>"$OUT/table-witness-host.txt"
+          test "$rc" -eq 0
+          test "$wrc" -eq 0
+      - name: Upload the table and doctor output
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bpf-load-host
+          path: |
+            ${{ github.workspace }}/bpf-load-host-out/table-host.txt
+            ${{ github.workspace }}/bpf-load-host-out/doctor-host.txt
+            ${{ github.workspace }}/bpf-load-host-out/probe-host.jsonl
+            ${{ github.workspace }}/bpf-load-host-out/table-witness-host.txt
+            ${{ github.workspace }}/bpf-load-host-out/witness-host.txt
+            ${{ github.workspace }}/bpf-load-host-out/witness-probe-host.jsonl
+          if-no-files-found: error
+          retention-days: 7
+      - if: ${{ !cancelled() }}
+        name: Take this run's run-tree results
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: run-tree-*
+          path: ${{ runner.temp }}/current-run-tree
+      - if: ${{ !cancelled() }}
+        name: Bound the intermittent cells over this ref's runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF_NAME: ${{ github.head_ref || github.ref_name }}
+        run: |
+          set -euo pipefail
+          python3 -I scripts/ci/check-intermittent-bounds.py \
+            --repo "${{ github.repository }}" --window 10 \
+            --ref "$REF_NAME" --current-run-id "${{ github.run_id }}" \
+            --current-results "$RUNNER_TEMP/current-run-tree" \
+            --cell privileged_run_tree_unprearmed_shortlived_descendants_reach_high_coverage=task/v080-replace-inplace \
+            --cell privileged_run_tree_arming_exhaustion_still_stages_and_counts=task/v080-replace-inplace

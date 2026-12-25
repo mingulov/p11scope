@@ -1,0 +1,890 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+name: privileged-installed
+# The cells that run the shipped observer on the runner itself (called by
+# privileged-tests.yml): one job after the other, one runner.
+on:
+  workflow_call:
+permissions:
+  contents: read
+env:
+  CI_TOOL_BPF_LINKER: 0.10.4
+  CI_VNG_VERSION: "1.41"
+  # The default build emits the counter and journal objects; the load
+  # checks refuse anything else.
+  BPF_EXPECT_COUNTER_OBJECTS: "1"
+  BPF_EXPECT_JOURNAL: "1"
+  CI_PLAYWRIGHT_VERSION: 1.64.0
+  CI_PYYAML_VERSION: 6.0.2
+jobs:
+  # System-scale, p11-kit, spy, OpenSSL, legacy32, the pkcs11-check smoke and
+  # provider cells, and last the ia32 cells. Every family is its own step.
+  installed-cells:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+      - name: Prepare owned test storage
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 022
+          work=/var/tmp/p11scope-ws-tmp
+          if [[ ! -e "$work" ]]; then mkdir -m 700 "$work"; fi
+          test -d "$work" && test ! -L "$work" && test -O "$work"
+          test "$(stat -c %a "$work")" = 700
+          echo "TMPDIR=$work" >>"$GITHUB_ENV"
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo -n apt-get update && sudo -n apt-get install -y gcc gnutls-bin jq libengine-pkcs11-openssl libpcsclite1 opensc opensc-pkcs11 openssl p11-kit-modules pkcs11-provider procps python3 softhsm2 util-linux
+      - name: Download the release observer
+        id: ready
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: release-inputs
+          path: ${{ runner.temp }}/release-inputs
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        name: Run four system-scale cells
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 022
+          ulimit -n 65536
+          in="$RUNNER_TEMP/release-inputs"
+          (cd "$in" && sha256sum --check SHA256SUMS)
+          chmod +x "$in/p11scope" "$in/p11scope-discover"
+          uname -a
+          test -r /sys/kernel/btf/vmlinux
+          doctor_status=0
+          sudo -n env TMPDIR="$TMPDIR" "$in/p11scope" doctor -v >"$TMPDIR/doctor.txt" 2>&1 || doctor_status=$?
+          printf "%s\n" "$doctor_status" >"$TMPDIR/doctor-status.txt"
+          cat "$TMPDIR/doctor.txt"
+          python3 -I - "$TMPDIR/doctor.txt" "$doctor_status" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+          if int(sys.argv[2]) not in (0, 1):
+              raise RuntimeError("doctor did not finish with a supported verdict")
+          lines = Path(sys.argv[1]).read_text().splitlines()
+          for name in ("uprobe-multi attach (own libc)", "uretprobe vs seccomp"):
+              rows = [line for line in lines if line.startswith(name)]
+              if len(rows) != 1 or re.fullmatch(re.escape(name) + r" \.* ok(?:[ \t].*)?", rows[0]) is None:
+                  raise RuntimeError("functional doctor row missing, duplicated or not ok: " + name)
+          print("doctor functional rows ok")
+          PY
+          scripts/system-scope-measure.sh --scope both --mode both \
+            --duration 8 --n-calls 20000 --binary "$in/p11scope" --no-build \
+            --work "$TMPDIR/system-scale"
+      # A named capture starting beside an unpublished p11-kit closure array:
+      # the observer must start PARTIAL with the closure gap named, then
+      # attach the three providers the holder loads after attach and count
+      # exactly the holder's calls over 242 slots (18, or 19-21 when live
+      # attach precedes opensc's load-time calls). The pre-fix observer
+      # refuses to start here, so this cell guards that startup rule.
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        name: Run p11-kit pid-startup cell
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 022
+          scripts/verify-p11kit-pid-startup.sh \
+            --binary "$RUNNER_TEMP/release-inputs/p11scope" \
+            --work "$TMPDIR/p11kit-pid-startup"
+      # pkcs11-spy in front of SoftHSM: every provider keeps its calls, so
+      # the total is twice the direct baseline, with or without the accepted
+      # --forwarding-module, and a spy with a dead backend must name the
+      # failure (error rows) or the miss (PARTIAL coverage), never crash.
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        name: Run pkcs11-spy forwarding cell
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 022
+          scripts/verify-spy-forwarding.sh \
+            --binary "$RUNNER_TEMP/release-inputs/p11scope" \
+            --work "$TMPDIR/spy-forwarding"
+      # OpenSSL through PKCS#11: provider/engine/proxy signs, TLS, and the
+      # pkcs11-tool/p11tool self-test cells, all against SoftHSM under the
+      # release observer in strict mode (a missing prerequisite fails).
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        name: Run OpenSSL PKCS#11 cells (strict)
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 022
+          in="$RUNNER_TEMP/release-inputs"
+          chmod +x "$in/p11scope"
+          mkdir -m 700 "$TMPDIR/openssl-tmp"
+          P11SCOPE_BIN="$in/p11scope" P11SCOPE_OPENSSL_STRICT=1 TMPDIR="$TMPDIR/openssl-tmp" \
+            python3 -I tests/python/test_openssl_pkcs11_cells.py -v 2>&1 | tee "$TMPDIR/openssl-cells.log"
+      - if: ${{ !cancelled() }}
+        name: Validate the four capture records
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I - "$TMPDIR/system-scale/matrix.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          def require(ok, reason):
+              if not ok:
+                  raise RuntimeError(reason)
+
+          matrix = json.loads(Path(sys.argv[1]).read_text())
+          require(matrix.get("schema") == "p11scope/system-scope-matrix/v1", "matrix schema")
+          expected = {"pid/metrics", "pid/profile", "system/metrics", "system/profile"}
+          records = matrix["records"]
+          require(set(records) == expected, "four distinct capture records required")
+          for key in sorted(expected):
+              row = records[key]
+              condition = row["condition"]
+              require(key == condition["scope"] + "/" + condition["mode"], "cell identity")
+              require(condition["n_calls"] == 20000, "expected workload size")
+              truth = row["truth_vs_observed"]
+              require(truth["truth"]["C_GenerateRandom"] == 20000, "nonzero workload truth")
+              require(truth["counts_match"] is True, key + ": expected-count oracle failed")
+              require(row["window"]["window_valid"] is True, key + ": capture window oracle failed")
+              harness = row["harness"]
+              require(harness["observer_exit"] == 0, key + ": observer exit")
+              require(harness["observer_timed_out"] is False, key + ": observer timeout")
+              require(harness["observer_signal"] is None, key + ": observer signal")
+              evidence = row["evidence"]
+              for name in ("event_loss", "semantic_capture_failures"):
+                  value = evidence["counters"][name]
+                  require(type(value) is int and value == 0, key + ": capture loss counter " + name)
+              pending = evidence["in_flight_at_end"]
+              require(type(pending) is int and pending == 0, key + ": calls remain in flight")
+              report = json.loads(Path(row["artifacts"]["report"]).read_text())
+              require(report["evidence"]["drain_proven"] is True, key + ": final drain unproven")
+              print("PASS " + key + " expected_random_calls=20000")
+          PY
+      - name: Upload the system-scale results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: system-scale
+          path: |
+            /var/tmp/p11scope-ws-tmp/doctor.txt
+            /var/tmp/p11scope-ws-tmp/doctor-status.txt
+            /var/tmp/p11scope-ws-tmp/openssl-cells.log
+            /var/tmp/p11scope-ws-tmp/system-scale/matrix.json
+            /var/tmp/p11scope-ws-tmp/system-scale/*/summary.txt
+            /var/tmp/p11scope-ws-tmp/system-scale/*/stderr.txt
+            /var/tmp/p11scope-ws-tmp/p11kit-pid-startup/observed.json
+            /var/tmp/p11scope-ws-tmp/p11kit-pid-startup/*.log
+          if-no-files-found: warn
+          retention-days: 7
+      - if: ${{ !cancelled() }}
+        run: scripts/ci/apt-disable-ms-source.sh && sudo -n apt-get update && sudo -n apt-get install -y binutils gcc jq procps python3 softhsm2 util-linux
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        name: Run the legacy32 shape cells
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 022
+          in="$RUNNER_TEMP/release-inputs"
+          (cd "$in" && sha256sum --check SHA256SUMS)
+          chmod +x "$in/p11scope" "$in/p11scope-discover"
+          stock_ver=$(dpkg-query -W -f='${Version}' softhsm2)
+          echo "stock SoftHSM: $stock_ver"
+          case "$stock_ver" in
+            2.6.*) ;;
+            *) echo "stock control needs SoftHSM 2.6.x, have $stock_ver" >&2; exit 1 ;;
+          esac
+          out="$GITHUB_WORKSPACE/legacy32-out"
+          # Ruling CI-GAP-1, as in the public-cli host leg: the system
+          # cells disclose shared-runner descendant exits as runner noise.
+          cell_rc=0
+          sudo -n env RUNUID="$(id -u)" RUNGID="$(id -g)" P11SCOPE_ALLOW_PID_DESCENDANT_GAPS=1 scripts/ci/legacy32-shape.sh "$in/p11scope" "$out" || cell_rc=$?
+          sudo -n chown -R "$(id -un):$(id -gn)" "$out"
+          if [ "$cell_rc" -ne 0 ]; then exit "$cell_rc"; fi
+          python3 -I - "$out/results.jsonl" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          rows = [json.loads(line) for line in Path(sys.argv[1]).read_text().splitlines() if line.strip()]
+          cells = {row["cell"]: row for row in rows}
+          need = {"legacy32-pid", "legacy32-system", "stock-pid", "stock-system"}
+          problems = sorted("missing cell " + name for name in need - set(cells))
+          problems += sorted("extra cell " + name for name in set(cells) - need)
+          for row in rows:
+              status = "PASS" if row["pass"] else "FAIL"
+              print(status, row["cell"], row["qualification"], row["detail"][:200])
+              if not row["pass"] or row["qualification"] != "qualified":
+                  problems.append("unqualified cell " + row["cell"])
+          if problems:
+              raise SystemExit("\n".join(problems))
+          PY
+      - name: Upload the legacy32 results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: legacy32-shape
+          path: |
+            ${{ github.workspace }}/legacy32-out/results.jsonl
+            ${{ github.workspace }}/legacy32-out/legacy32/qual.log
+            ${{ github.workspace }}/legacy32-out/legacy32/results.jsonl
+            ${{ github.workspace }}/legacy32-out/legacy32/system.json
+            ${{ github.workspace }}/legacy32-out/legacy32/system.stderr
+            ${{ github.workspace }}/legacy32-out/legacy32/profile-pid.json
+            ${{ github.workspace }}/legacy32-out/stock/qual.log
+            ${{ github.workspace }}/legacy32-out/stock/results.jsonl
+            ${{ github.workspace }}/legacy32-out/stock/system.json
+            ${{ github.workspace }}/legacy32-out/stock/system.stderr
+            ${{ github.workspace }}/legacy32-out/stock/profile-pid.json
+          if-no-files-found: warn
+          retention-days: 7
+      - if: ${{ !cancelled() }}
+        run: scripts/ci/apt-disable-ms-source.sh && sudo -n apt-get update && sudo -n apt-get install -y python3 python3-venv softhsm2 util-linux
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        name: Install pinned pkcs11-check
+        id: pkcs11_check
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/p11check"
+          # Pinned pkcs11-check==0.3.5 plus its exact dependency closure, by
+          # artifact hash (tests/privileged-campaign.json pkcs11_check pins).
+          "$RUNNER_TEMP/p11check/bin/pip" install --quiet --require-hashes \
+            -r scripts/ci/pkcs11-check-requirements.txt
+          test "$("$RUNNER_TEMP/p11check/bin/pkcs11-check" version)" = 'pkcs11-check 0.3.5'
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' && steps.pkcs11_check.outcome == 'success' }}
+        name: Run the smoke cell
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 022
+          in="$RUNNER_TEMP/release-inputs"
+          (cd "$in" && sha256sum --check SHA256SUMS)
+          chmod +x "$in/p11scope" "$in/p11scope-discover"
+          out="$GITHUB_WORKSPACE/pkcs11-check-smoke-out"
+          # Throwaway token PINs (same values as qualify-public-cli.sh).
+          sudo -n env RUNUID="$(id -u)" RUNGID="$(id -g)" P11TEST_PIN=1234 P11TEST_SO_PIN=5678 \
+            P11CHECK_MODE=smoke P11CHECK_BIN="$RUNNER_TEMP/p11check/bin/pkcs11-check" \
+            scripts/ci/run-cell-script.sh pkcs11-check-cell "$in/p11scope" "$out/cells" \
+            --require pkcs11-check-identical-results \
+            --require pkcs11-check-observer-clean \
+            --require pkcs11-check-manifest-exact \
+            --require pkcs11-check-default-coverage \
+            --require pkcs11-check-counter-equality \
+            --known-failing-results "$out/cells/known-failing-results.json" \
+            --known-failing-runner cell:scripts/ci/pkcs11-check-cell.sh \
+            --known-failing-host github
+      - name: Take back the smoke outputs
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$GITHUB_WORKSPACE/pkcs11-check-smoke-out"
+          if [ -d "$out" ]; then
+            sudo -n chown -R "$(id -un):$(id -gn)" "$out"
+            rm -rf "$out/cells/leg-a/tokens" "$out/cells/leg-b/tokens" "$out/cells/leg-c/tokens"
+          fi
+      - name: Upload the smoke results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pkcs11-check-smoke
+          path: ${{ github.workspace }}/pkcs11-check-smoke-out/
+          if-no-files-found: warn
+          retention-days: 7
+      - if: ${{ !cancelled() }}
+        run: scripts/ci/apt-disable-ms-source.sh && sudo -n apt-get update && sudo -n apt-get install -y python3 python3-venv softhsm2 util-linux opensc rpm libnss3
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' && steps.pkcs11_check.outcome == 'success' }}
+        name: Fetch the pinned provider
+        id: fetch_kry
+        shell: bash
+        run: |
+          set -euo pipefail
+          # NSS softokn is a system library (libnss3 above), not a pinned
+          # artifact: only the task dir needs creating for its cell.
+          if [ "kryoptic" = "nss-softokn" ]; then
+            mkdir -p "$RUNNER_TEMP/prov"
+          else
+            scripts/ci/fetch-provider.sh "kryoptic" "$RUNNER_TEMP/prov"
+          fi
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' && steps.pkcs11_check.outcome == 'success' && steps.fetch_kry.outcome == 'success' }}
+        name: Run the kryoptic provider cell
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 022
+          in="$RUNNER_TEMP/release-inputs"
+          (cd "$in" && sha256sum --check SHA256SUMS)
+          chmod +x "$in/p11scope" "$in/p11scope-discover"
+          out_kry="$GITHUB_WORKSPACE/pkcs11-check-providers-kryoptic-out"
+          # Throwaway token PINs (same values as qualify-public-cli.sh).
+          cell_rc=0
+          sudo -n env RUNUID="$(id -u)" RUNGID="$(id -g)" P11TEST_PIN=1234 P11TEST_SO_PIN=5678 \
+            PROVIDER="kryoptic" TASK_DIR="$RUNNER_TEMP/prov" \
+            P11CHECK_MODE=smoke P11CHECK_BIN="$RUNNER_TEMP/p11check/bin/pkcs11-check" \
+            scripts/ci/run-cell-script.sh provider-matrix-cell "$in/p11scope" "$out_kry/cells" \
+            --require "kryoptic-identical-results" \
+            --require "kryoptic-observer-clean" \
+            --require "kryoptic-run-observed" \
+            --require "kryoptic-default-run-coverage" \
+            --require "kryoptic-inventory-pid" \
+            --require "kryoptic-multi-table" \
+            --known-failing-results "$out_kry/cells/known-failing-results.json" \
+            --known-failing-runner cell:scripts/ci/provider-matrix-cell.sh \
+            --known-failing-host github || cell_rc=$?
+          sudo -n chown -R "$(id -un):$(id -gn)" "$out_kry"
+          if [ "$cell_rc" -ne 0 ]; then exit "$cell_rc"; fi
+      - name: Upload the provider results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pkcs11-check-providers-kryoptic
+          path: ${{ github.workspace }}/pkcs11-check-providers-kryoptic-out/
+          if-no-files-found: warn
+          retention-days: 7
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' && steps.pkcs11_check.outcome == 'success' }}
+        name: Fetch the pinned provider
+        id: fetch_has
+        shell: bash
+        run: |
+          set -euo pipefail
+          # NSS softokn is a system library (libnss3 above), not a pinned
+          # artifact: only the task dir needs creating for its cell.
+          if [ "haskoki" = "nss-softokn" ]; then
+            mkdir -p "$RUNNER_TEMP/prov"
+          else
+            scripts/ci/fetch-provider.sh "haskoki" "$RUNNER_TEMP/prov"
+          fi
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' && steps.pkcs11_check.outcome == 'success' && steps.fetch_has.outcome == 'success' }}
+        name: Run the haskoki provider cell
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 022
+          in="$RUNNER_TEMP/release-inputs"
+          (cd "$in" && sha256sum --check SHA256SUMS)
+          chmod +x "$in/p11scope" "$in/p11scope-discover"
+          out_has="$GITHUB_WORKSPACE/pkcs11-check-providers-haskoki-out"
+          # Throwaway token PINs (same values as qualify-public-cli.sh).
+          cell_rc=0
+          sudo -n env RUNUID="$(id -u)" RUNGID="$(id -g)" P11TEST_PIN=1234 P11TEST_SO_PIN=5678 \
+            PROVIDER="haskoki" TASK_DIR="$RUNNER_TEMP/prov" \
+            P11CHECK_MODE=smoke P11CHECK_BIN="$RUNNER_TEMP/p11check/bin/pkcs11-check" \
+            scripts/ci/run-cell-script.sh provider-matrix-cell "$in/p11scope" "$out_has/cells" \
+            --require "haskoki-identical-results" \
+            --require "haskoki-observer-clean" \
+            --require "haskoki-run-observed" \
+            --require "haskoki-default-run-coverage" \
+            --require "haskoki-inventory-pid" \
+            --require "haskoki-discover" \
+            --known-failing-results "$out_has/cells/known-failing-results.json" \
+            --known-failing-runner cell:scripts/ci/provider-matrix-cell.sh \
+            --known-failing-host github || cell_rc=$?
+          sudo -n chown -R "$(id -un):$(id -gn)" "$out_has"
+          if [ "$cell_rc" -ne 0 ]; then exit "$cell_rc"; fi
+      - name: Upload the provider results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pkcs11-check-providers-haskoki
+          path: ${{ github.workspace }}/pkcs11-check-providers-haskoki-out/
+          if-no-files-found: warn
+          retention-days: 7
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' && steps.pkcs11_check.outcome == 'success' }}
+        name: Fetch the pinned provider
+        id: fetch_nss
+        shell: bash
+        run: |
+          set -euo pipefail
+          # NSS softokn is a system library (libnss3 above), not a pinned
+          # artifact: only the task dir needs creating for its cell.
+          if [ "nss-softokn" = "nss-softokn" ]; then
+            mkdir -p "$RUNNER_TEMP/prov"
+          else
+            scripts/ci/fetch-provider.sh "nss-softokn" "$RUNNER_TEMP/prov"
+          fi
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' && steps.pkcs11_check.outcome == 'success' && steps.fetch_nss.outcome == 'success' }}
+        name: Run the nss-softokn provider cell
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 022
+          in="$RUNNER_TEMP/release-inputs"
+          (cd "$in" && sha256sum --check SHA256SUMS)
+          chmod +x "$in/p11scope" "$in/p11scope-discover"
+          out_nss="$GITHUB_WORKSPACE/pkcs11-check-providers-nss-softokn-out"
+          # No suite probes this one: identical-results is recorded, not gated.
+          allow_extra=(--allow-nonqualifying "nss-softokn-identical-results")
+          # Throwaway token PINs (same values as qualify-public-cli.sh).
+          cell_rc=0
+          sudo -n env RUNUID="$(id -u)" RUNGID="$(id -g)" P11TEST_PIN=1234 P11TEST_SO_PIN=5678 \
+            PROVIDER="nss-softokn" TASK_DIR="$RUNNER_TEMP/prov" \
+            P11CHECK_MODE=smoke P11CHECK_BIN="$RUNNER_TEMP/p11check/bin/pkcs11-check" \
+            scripts/ci/run-cell-script.sh provider-matrix-cell "$in/p11scope" "$out_nss/cells" \
+            "${allow_extra[@]}" \
+            --require "nss-softokn-identical-results" \
+            --require "nss-softokn-observer-clean" \
+            --require "nss-softokn-run-observed" \
+            --require "nss-softokn-default-run-coverage" \
+            --require "nss-softokn-inventory-pid" \
+            --require "nss-softokn-discover" \
+            --known-failing-results "$out_nss/cells/known-failing-results.json" \
+            --known-failing-runner cell:scripts/ci/provider-matrix-cell.sh \
+            --known-failing-host github || cell_rc=$?
+          sudo -n chown -R "$(id -un):$(id -gn)" "$out_nss"
+          if [ "$cell_rc" -ne 0 ]; then exit "$cell_rc"; fi
+      - name: Upload the provider results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pkcs11-check-providers-nss-softokn
+          path: ${{ github.workspace }}/pkcs11-check-providers-nss-softokn-out/
+          if-no-files-found: warn
+          retention-days: 7
+      - if: ${{ !cancelled() }}
+        run: scripts/ci/apt-disable-ms-source.sh && sudo -n dpkg --add-architecture i386 && sudo -n apt-get update && sudo -n apt-get install -y gcc jq procps python3 libsofthsm2:i386 softhsm2:i386 gcc-multilib libc6-dev-i386
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        name: Run the ia32 cells
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 022
+          in="$RUNNER_TEMP/release-inputs"
+          (cd "$in" && sha256sum --check SHA256SUMS)
+          chmod +x "$in/p11scope" "$in/p11scope-discover"
+          out="$GITHUB_WORKSPACE/cli-ia32-out"
+          cell_rc=0
+          sudo -n env RUNUID="$(id -u)" RUNGID="$(id -g)" P11SCOPE_PUBLIC_CLI_ONLY_IA32=1 scripts/qualify-public-cli.sh "$in/p11scope" "$out/cells" || cell_rc=$?
+          sudo -n chown -R "$(id -un):$(id -gn)" "$out"
+          if [ "$cell_rc" -ne 0 ]; then exit "$cell_rc"; fi
+          # The shared closed-set gate (as the host leg): the ia32 cells
+          # route through judge and pass with owned-provider-counts.
+          python3 -I scripts/ci/check-cell-results.py "$out/cells/results.jsonl" \
+            --require profile-pid-ia32 --require run-ia32 \
+            --known-failing-results "$out/cells/known-failing-results.json" \
+            --known-failing-runner cell:scripts/qualify-public-cli.sh \
+            --known-failing-host github
+      - name: Upload the ia32 results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: public-cli-ia32
+          path: |
+            ${{ github.workspace }}/cli-ia32-out/cells/results.jsonl
+            ${{ github.workspace }}/cli-ia32-out/cells/summary.txt
+            ${{ github.workspace }}/cli-ia32-out/cells/*.stderr
+            ${{ github.workspace }}/cli-ia32-out/cells/*.json
+          if-no-files-found: warn
+          retention-days: 7
+  # Real browsers: Firefox and Chromium started through Playwright with
+  # a SoftHSM token, observed by the release binary as root, in strict
+  # mode (a missing prerequisite fails instead of skipping).
+  browser-cells:
+    needs: installed-cells
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo -n apt-get update && sudo -n apt-get install -y gcc libnss3-tools openssl opensc python3 python3-venv softhsm2
+      - name: Download the release observer
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: release-inputs
+          path: ${{ runner.temp }}/release-inputs
+      - name: Qualify NSS FIPS observation on this host
+        id: nss_fips
+        # Do not let a FIPS failure suppress the independent browsers. The
+        # explicit gate after both artifacts makes the final result red.
+        continue-on-error: true
+        timeout-minutes: 25
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          in="$RUNNER_TEMP/release-inputs"
+          (cd "$in" && sha256sum --status --check SHA256SUMS)
+          chmod +x "$in/p11scope" "$in/p11scope-discover"
+          observer_sha=$(sha256sum "$in/p11scope" | cut -d' ' -f1)
+          discover_sha=$(sha256sum "$in/p11scope-discover" | cut -d' ' -f1)
+          nss_version=$(dpkg-query -W -f='${Version}' libnss3)
+          softokn=$(dpkg-query -L libnss3 | awk '/\/libsoftokn3\.so$/ { print }')
+          if [[ "$softokn" == *$'\n'* || ! -f "$softokn" ]]; then
+            echo '::error::Expected one Ubuntu NSS Softoken module.'
+            exit 1
+          fi
+          private=$(mktemp -d "$RUNNER_TEMP/nss-fips.XXXXXXXX")
+          trap 'sudo -n rm -rf -- "$private"' EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          mkdir -m 700 "$private/out"
+          rc=0
+          if [ ! -r /sys/kernel/btf/vmlinux ]; then
+            rc=77
+          else
+            sudo -n env TMPDIR="$private" timeout --kill-after=15s 23m \
+              scripts/fips-double-count-cell.sh "$in/p11scope" "$private/out" \
+              >"$private/harness.log" 2>&1 || rc=$?
+          fi
+          sudo -n python3 -I scripts/ci/fips-ci-receipt.py "$private/out" "$rc" \
+            "$GITHUB_SHA" "$observer_sha" "$discover_sha" "$(uname -r)" "$nss_version" "$softokn" \
+            >"$RUNNER_TEMP/nss-fips-receipt.json" || {
+              echo '::error::NSS FIPS host observation did not qualify; see the safe receipt.'
+              exit 1
+            }
+      - name: Install pinned Playwright and its browsers
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/pw"
+          "$RUNNER_TEMP/pw/bin/pip" install --quiet "playwright==$CI_PLAYWRIGHT_VERSION" "pyyaml==$CI_PYYAML_VERSION"
+          "$RUNNER_TEMP/pw/bin/python" -m playwright install --with-deps chromium firefox
+      - name: Run the browser cells (strict, typed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 022
+          in="$RUNNER_TEMP/release-inputs"
+          (cd "$in" && sha256sum --check SHA256SUMS)
+          chmod +x "$in/p11scope" "$in/p11scope-discover"
+          mkdir -m 700 "$RUNNER_TEMP/browser-tmp"
+          # Typed strict-browser stream: the runner executes the suite under
+          # typed-python-suite.py, merges one result document with the
+          # strict-browser runner identity, and judges it against the
+          # known-failing ledger. A matching KnownFailure is absorbed as an
+          # expected failure; any other failure, error or skip stays red.
+          P11SCOPE_BIN="$in/p11scope" P11SCOPE_BROWSER_STRICT=1 TMPDIR="$RUNNER_TEMP/browser-tmp" \
+          P11SCOPE_KNOWN_FAILING_RESULTS="$RUNNER_TEMP/browser-kf.json" \
+          P11SCOPE_KNOWN_FAILING_HOST=github \
+          P11SCOPE_KNOWN_FAILING_RUNNER=python-suite-strict-browser \
+            "$RUNNER_TEMP/pw/bin/python" -I scripts/run-python-suites.py test_browser_cells.py 2>&1 | tee "$RUNNER_TEMP/browser.log"
+      - name: Upload the browser log
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: browser-cells
+          path: |
+            ${{ runner.temp }}/browser.log
+            ${{ runner.temp }}/browser-kf.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Upload the safe FIPS receipt
+        if: ${{ !cancelled() && (steps.nss_fips.outcome == 'success' || steps.nss_fips.outcome == 'failure') }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: nss-fips-receipt
+          path: ${{ runner.temp }}/nss-fips-receipt.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Reject an unqualified NSS FIPS result
+        if: ${{ !cancelled() && steps.nss_fips.outcome != 'success' }}
+        run: exit 1
+  # Dual-outcome integration tests as root with the positive branch
+  # required: run_lifecycle, pause, t2_cold_start, ux_journeys and
+  # output_owner cells plus the second-SIGINT report cell (19 rows,
+  # all qualified; the script judges the branch of each cell, not just
+  # its exit code). Root-required, consistent with the cell template.
+  root-integration:
+    needs: browser-cells
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
+      - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy
+      - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y btrfs-progs clang-18 gcc gcc-multilib jq libseccomp-dev llvm python3 shellcheck softhsm2
+      - name: Cache keys
+        id: keys
+        shell: bash
+        run: |
+          test -n "${ImageOS:-}"
+          test -n "${ImageVersion:-}"
+          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
+          cc=$(dpkg-query -W -f='${Package}=${Version}\n' clang-18 gcc gcc-multilib libseccomp-dev llvm | sha256sum | cut -c1-16)
+          echo "cc=$cc" >>"$GITHUB_OUTPUT"
+      - id: bpf-linker
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/bpf-linker
+          key: bpf-linker-${{ env.CI_TOOL_BPF_LINKER }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
+      - if: steps.bpf-linker.outputs.cache-hit != 'true'
+        run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
+      - name: Reconstruct pinned dependency sources
+        run: python3 -I scripts/prepare-dependencies.py
+      - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path Cargo.toml
+      - run: cargo +nightly-2026-05-20 fetch --locked --manifest-path crates/ebpf/Cargo.toml
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/debug/.fingerprint
+            target/debug/build
+            target/debug/deps
+            target/debug/incremental
+          key: target-root-integration-${{ steps.keys.outputs.image }}-cc-${{ steps.keys.outputs.cc }}-${{ hashFiles('.release-rust-version', 'crates/ebpf/rust-toolchain.toml', 'Cargo.lock', 'crates/ebpf/Cargo.lock') }}
+      - name: Download the release observer
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: release-inputs
+          path: ${{ runner.temp }}/release-inputs
+      - name: Build the seven integration test targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          toolchain=$(cat .release-rust-version)
+          cargo +"$toolchain" test --locked --offline --no-run \
+            --test run_lifecycle --test pause --test t2_cold_start \
+            --test ux_journeys --test run_abandon_report \
+            --test output_owner --test output_recovery_process \
+            --message-format=json >"$RUNNER_TEMP/root-build.jsonl"
+          bindir="$GITHUB_WORKSPACE/root-test-bins"
+          mkdir -p "$bindir"
+          for target in run_lifecycle pause t2_cold_start ux_journeys run_abandon_report output_owner output_recovery_process; do
+            exe=$(jq -r --arg t "$target" 'select(.reason == "compiler-artifact" and .target.name == $t and (.target.kind | any(. == "test"))) | .executable' "$RUNNER_TEMP/root-build.jsonl" | grep -v '^null$' | tail -1)
+            test -x "$exe"
+            cp -p "$exe" "$bindir/$target"
+          done
+          ls -l "$bindir"
+      - name: Run the root-integration cells
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 022
+          in="$RUNNER_TEMP/release-inputs"
+          (cd "$in" && sha256sum --check SHA256SUMS)
+          chmod +x "$in/p11scope" "$in/p11scope-discover"
+          out="$GITHUB_WORKSPACE/root-integration-out"
+          cell_rc=0
+          sudo -n scripts/ci/run-root-integration.sh "$in/p11scope" "$out" "$GITHUB_WORKSPACE/root-test-bins" || cell_rc=$?
+          sudo -n chown -R "$(id -un):$(id -gn)" "$out"
+          if [ "$cell_rc" -ne 0 ]; then exit "$cell_rc"; fi
+          # Inline exact-set check (the WP-1 checker takes this over
+          # with --require when that lane ports; same 20 cells).
+          python3 -I - "$out/results.jsonl" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          rows = [json.loads(line) for line in Path(sys.argv[1]).read_text().splitlines() if line.strip()]
+          cells = {row["cell"]: row for row in rows}
+          need = {"run_lifecycle::an_owned_run_reports_the_exact_child_status_and_reaps_it",
+                  "run_lifecycle::a_signalled_child_reports_the_signal_status_the_shell_would",
+                  "run_lifecycle::duration_expiry_hands_back_a_running_child_unless_kill_on_timeout_was_asked_for",
+                  "run_lifecycle::the_run_only_evidence_field_reaches_the_written_document",
+                  "pause::explicit_never_publishes_the_neutral_lattice",
+                  "pause::explicit_auto_falls_back_to_a_partial_attempt_instead_of_failing",
+                  "pause::explicit_always_refuses_rather_than_completing_unpaused",
+                  "pause::explicit_always_pauses_on_an_available_capture_lane",
+                  "t2_cold_start::cold_start_profile_lane_is_honest_without_ambient_state",
+                  "t2_cold_start::cold_start_run_lane_is_honest_without_ambient_state",
+                  "ux_journeys::b6_doctor_reports_rows_and_verdict",
+                  "ux_journeys::b7_run_refuses_without_capture_lane",
+                  "ux_journeys::t3_f3_doctor_verdict_ends_with_newline",
+                  "ux_journeys::j3_script_target_runs_like_any_program",
+                  "run_abandon_report::second_sigint_during_teardown_publishes_truthful_report_and_exits_130",
+                  "output_owner::foreign_owned_directory_refuses_without_the_flag_and_names_it",
+                  "output_owner::flag_trusts_the_named_owner_and_hands_the_files_over",
+                  "output_owner::symlink_and_mode_protections_hold_with_the_flag",
+                  "output_owner::trace_stream_is_handed_over_and_reused_by_a_second_run",
+                  "output_owner::inventory_scan_hands_the_report_over",
+                  "output_recovery_process::profile_enospc_recovery_is_one_stderr_line",
+                  "output_recovery_process::profile_write_enospc_recovery_is_one_stderr_line",
+                  "output_recovery_process::metrics_write_enospc_recovery_is_one_stderr_line",
+                  "output_recovery_process::trace_write_enospc_recovery_is_one_stderr_line"}
+          problems = sorted("missing cell " + name for name in need - set(cells))
+          problems += sorted("extra cell " + name for name in set(cells) - need)
+          for row in rows:
+              status = "PASS" if row["pass"] else "FAIL"
+              print(status, row["cell"], row["qualification"], row["detail"][:200])
+              if not row["pass"] or row["qualification"] != "qualified":
+                  problems.append("unqualified cell " + row["cell"])
+          if problems:
+              raise SystemExit("\n".join(problems))
+          PY
+      # Ignored integration cells that need root, the identity pair also
+      # its fixtures on btrfs. Each selector must run exactly one test, so a
+      # renamed cell fails here.
+      - name: Run the ignored integration cells as root
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 022
+          toolchain=$(cat .release-rust-version)
+          img="$RUNNER_TEMP/identity-btrfs.img"
+          mnt="$RUNNER_TEMP/identity-btrfs-mnt"
+          test "$(sudo -n scripts/ci/prepare-btrfs-tmpdir.sh "$img" "$mnt")" = "$mnt"
+          trap 'sudo -n scripts/ci/prepare-btrfs-tmpdir.sh --teardown "$img" "$mnt" || true' EXIT
+          failed=0
+          for cell in \
+              trace_pid_target:privileged_trace_pid_names_target_on_stderr \
+              identity_iter_standalone:identity_loader_strict_gate_requires_btf_and_both_programs \
+              identity_iter_standalone:none_btf_load_never_verifies_programs \
+              exec_task_continuity:exec_task_core_shapes_kernel_load_without_attachment \
+              object_producer_activation:counter_bank_btf_maps_and_programs_load \
+              inventory_identity:kernel_identity_positive_cell_rejects_refusal \
+              inventory_identity:d4_btrfs_scan_backends_match_exact_fixture_population; do
+            target=${cell%%:*}
+            name=${cell#*:}
+            cargo +"$toolchain" test --locked --offline --no-run --test "$target" --message-format=json >"$RUNNER_TEMP/$target.jsonl"
+            exe=$(jq -r --arg t "$target" 'select(.reason == "compiler-artifact" and .target.name == $t and (.target.kind | any(. == "test"))) | .executable' "$RUNNER_TEMP/$target.jsonl" | grep -v '^null$' | tail -1)
+            test -x "$exe"
+            log="$RUNNER_TEMP/$name.log"
+            fixtures=()
+            if [ "$target" = inventory_identity ]; then fixtures=(P11SCOPE_IDENTITY_FIXTURE_DIR="$mnt"); fi
+            sudo -n env TMPDIR="$TMPDIR" "${fixtures[@]}" "$exe" "$name" --exact --ignored --test-threads=1 --nocapture 2>&1 | tee "$log" || failed=1
+            grep -q '^test result: ok\. 1 passed' "$log" || failed=1
+          done
+          test "$failed" -eq 0
+      - name: Upload the root-integration results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: root-integration
+          path: |
+            ${{ github.workspace }}/root-integration-out/results.jsonl
+            ${{ github.workspace }}/root-integration-out/summary.txt
+            ${{ github.workspace }}/root-integration-out/*.log
+          if-no-files-found: warn
+          retention-days: 7
+  # Privacy canaries (gate G3) on this commit's own builds: hostile
+  # argument values across the whole capture-policy matrix. The script
+  # builds as the runner user and escalates for the live lanes itself.
+  # Output is withheld: its logs hold the planted values.
+  privacy-canaries:
+    needs: root-integration
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+      - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
+      - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal
+      - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y clang-18 gcc libseccomp-dev llvm python3
+      - run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
+      - name: Install packaged bpftool
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y linux-tools-generic
+          if bpftool_files=$(dpkg-query -L bpftool 2>/dev/null); then
+            bpftool_source=$(printf '%s\n' "$bpftool_files" | grep -Ex '/usr/(sbin|bin)/bpftool')
+          else
+            status=$?
+            [[ "$status" -eq 1 ]]
+            tools_package=$(dpkg-query -W -f='${Depends}' linux-tools-generic)
+            [[ "$tools_package" =~ ^linux-tools-[0-9]+\.[0-9]+\.[0-9]+-[0-9]+-generic$ ]]
+            bpftool_source="/usr/lib/linux-tools/${tools_package#linux-tools-}/bpftool"
+            bpftool_files=$(dpkg-query -L "$tools_package")
+            grep -Fxq -- "$bpftool_source" <<< "$bpftool_files"
+          fi
+          test -f "$bpftool_source"
+          test -x "$bpftool_source"
+          sudo install -m 0755 "$bpftool_source" /usr/local/bin/bpftool
+          bpftool version
+          sudo bpftool version
+      - name: Reconstruct pinned dependency sources
+        run: python3 -I scripts/prepare-dependencies.py
+      - name: Run the privacy canary matrix
+        run: scripts/ci/run-private.sh --canary $RUNNER_TEMP/canary.summary -- env P11SCOPE_RECEIPT_WORK=${{ runner.temp }}/private-tmp/canaries scripts/verify-canaries.sh
+      - name: Upload the canary summary
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: privacy-canary-summary
+          path: ${{ runner.temp }}/canary.summary
+          if-no-files-found: error
+          retention-days: 7
+  # Permanent container-image cell: the observer image built from this
+  # commit's musl binary captures a SoftHSM workload on the runner host
+  # and inside a second container (exact counts attributed to the right
+  # provider file) and proves the missing-PID-namespace and missing-cap
+  # refusals. The musl build is self-contained (parallel with
+  # release-build, delaying none of its consumers); the binary never
+  # leaves this runner. No vng leg: containers share the host kernel by
+  # design, so kernel coverage for this observer binary already comes
+  # from the public-cli vng legs, and a private dockerd inside the guest
+  # (which shares the host's /var/lib/docker) is not something the
+  # harness provides.
+  container-image:
+    needs: privacy-canaries
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
+      - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy
+      - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
+      - run: rustup target add --toolchain "$(cat .release-rust-version)" x86_64-unknown-linux-musl
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y clang-18 file gcc jq llvm musl-tools python3 softhsm2
+      - name: Cache keys
+        id: keys
+        shell: bash
+        run: |
+          test -n "${ImageOS:-}"
+          test -n "${ImageVersion:-}"
+          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
+      - id: bpf-linker
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/bpf-linker
+          key: bpf-linker-${{ env.CI_TOOL_BPF_LINKER }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
+      - if: steps.bpf-linker.outputs.cache-hit != 'true'
+        run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
+      - name: Reconstruct pinned dependency sources
+        run: python3 -I scripts/prepare-dependencies.py
+      - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path Cargo.toml
+      - run: cargo +nightly-2026-05-20 fetch --locked --manifest-path crates/ebpf/Cargo.toml
+      - name: Prove the default build environment
+        shell: bash
+        run: |
+          if env | grep -E '^(P11SCOPE_SMALL_|P11SCOPE_JOURNAL=|P11SCOPE_JOURNAL_PROOF=|P11SCOPE_BIRTH_MARKER=|RUSTFLAGS=|CARGO_ENCODED_RUSTFLAGS=)'; then
+            echo "refusing: size-override or flavor environment is set" >&2
+            exit 1
+          fi
+      - name: Build the musl observer for the image
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 022
+          export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc
+          cargo +"$(cat .release-rust-version)" build --locked --offline --release \
+            --target x86_64-unknown-linux-musl --bin p11scope
+          file target/x86_64-unknown-linux-musl/release/p11scope | grep -q "static-pie linked"
+      - name: Run the container-image cell
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 022
+          bash scripts/matrix/verify-container-image.sh \
+            --observer-bin "$PWD/target/x86_64-unknown-linux-musl/release/p11scope" \
+            --out "$GITHUB_WORKSPACE/container-image-out"
+          test -s "$GITHUB_WORKSPACE/container-image-out/results.jsonl"
+      - name: Judge the cell rows
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I scripts/ci/check-cell-results.py "$GITHUB_WORKSPACE/container-image-out/results.jsonl" \
+            --require host-exact --require container-exact \
+            --require refusal-pidns --require refusal-cap \
+            --require five-cap-exact --require recovery-var-tmp \
+            --known-failing-results "$GITHUB_WORKSPACE/container-image-out/known-failing-results.json" \
+            --known-failing-runner cell:scripts/matrix/verify-container-image.sh \
+            --known-failing-host github
+      - name: Upload the container-image results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: container-image
+          path: ${{ github.workspace }}/container-image-out/
+          if-no-files-found: warn
+          retention-days: 7

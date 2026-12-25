@@ -1,0 +1,213 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+name: ci-scripts
+# The script self-tests, the live checks and the Python suites (called by ci.yml).
+on:
+  workflow_call:
+permissions:
+  contents: read
+# The cargo-installed CI tools. Each version is read by both the install step
+# and its cache key, so a version bump can never be served an older binary.
+env:
+  CI_TOOL_BPF_LINKER: 0.10.4
+  CI_TOOL_LLVM_COV: 0.9.1
+  CI_TOOL_AUDIT: 0.22.2
+  CI_TOOL_DENY: 0.20.2
+jobs:
+  # Every validator --self-test, the two container-less live lanes and every
+  # tests/python suite.
+  scripts:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Offline/source custody tests require a self-contained commit graph.
+          fetch-depth: 0
+      # Private TMPDIR on the runner disk: /tmp is a small tmpfs and the test
+      # trees exceed its quota (EDQUOT); later steps inherit this via the env.
+      - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
+      # Catch stale source pins and runner input declarations before setup.
+      # These narrow source-only tests do not replace the complete suites below.
+      - name: Check pinned offline inputs and release runner inputs
+        shell: bash
+        run: |
+          python3 -IB tests/python/test_offline_dependencies.py OfflineDependenciesTests.test_maintained_recipe_matches_repository_inputs_and_both_shared_lock_identities
+          python3 -IB tests/python/test_release_matrix_contract.py MatrixContract.test_every_runner_mode_declares_exactly_what_it_reads
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm python3 python3-yaml rpm shellcheck softhsm2
+      - name: Check the workflow rules, the reuse plan and the delivery routes
+        run: |
+          python3 -I tests/python/test_ci_reuse.py
+          python3 -I tests/python/test_hosted_delivery_dispatch.py
+      - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy
+      - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
+      # Cache keys (see the header): the runner image, and the apt C toolchain
+      # that build scripts invoke.
+      - name: Cache keys
+        id: keys
+        shell: bash
+        run: |
+          test -n "${ImageOS:-}"
+          test -n "${ImageVersion:-}"
+          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
+          cc=$(dpkg-query -W -f='${Package}=${Version}\n' clang-18 gcc gcc-multilib libseccomp-dev llvm | sha256sum | cut -c1-16)
+          echo "cc=$cc" >>"$GITHUB_OUTPUT"
+      # bpf-linker (default feature rust-llvm-22) proxies to the LLVM bundled with the
+      # toolchain that runs it (nightly); clang-18 compiles native CO-RE bitcode.
+      - id: bpf-linker
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/bpf-linker
+          key: bpf-linker-${{ env.CI_TOOL_BPF_LINKER }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
+      - if: steps.bpf-linker.outputs.cache-hit != 'true'
+        run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
+      # Ubuntu 26 packages bpftool separately; older images use a versioned
+      # linux-tools executable. Select the package-owned binary, not the
+      # common wrapper that dispatches by the runner's Azure kernel name.
+      # The gate-0 identity twins shell to bpftool for their raw BTF dumps.
+      - name: Install packaged bpftool
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y linux-tools-generic
+          if bpftool_files=$(dpkg-query -L bpftool 2>/dev/null); then
+            bpftool_source=$(printf '%s\n' "$bpftool_files" | grep -Ex '/usr/(sbin|bin)/bpftool')
+          else
+            status=$?
+            [[ "$status" -eq 1 ]]
+            tools_package=$(dpkg-query -W -f='${Depends}' linux-tools-generic)
+            [[ "$tools_package" =~ ^linux-tools-[0-9]+\.[0-9]+\.[0-9]+-[0-9]+-generic$ ]]
+            bpftool_source="/usr/lib/linux-tools/${tools_package#linux-tools-}/bpftool"
+            bpftool_files=$(dpkg-query -L "$tools_package")
+            grep -Fxq -- "$bpftool_source" <<< "$bpftool_files"
+          fi
+          test -f "$bpftool_source"
+          test -x "$bpftool_source"
+          sudo install -m 0755 "$bpftool_source" /usr/local/bin/bpftool
+          bpftool version
+          sudo bpftool version
+      - name: Reconstruct pinned dependency sources
+        run: python3 -I scripts/prepare-dependencies.py
+      # Network acquisition is explicit and precedes every offline validation.
+      - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path Cargo.toml
+      - run: cargo +nightly-2026-05-20 fetch --locked --manifest-path crates/ebpf/Cargo.toml
+      # The split-sources query tool (scripts/lib/splitsources.py) is a
+      # detached crate too: prime it here, like the others.
+      - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path crates/devtools/split-tool/Cargo.toml
+      - run: cargo +"$(cat .release-rust-version)" clippy --locked --offline --manifest-path crates/devtools/split-tool/Cargo.toml --bins -- -D warnings
+      - run: uname -r; cat /proc/sys/kernel/perf_event_paranoid; cat /proc/sys/kernel/yama/ptrace_scope
+      # Unprivileged validator self-tests: every gate oracle, plus the frozen
+      # evidence/object/receipt validators and the matrix oracles: every
+      # self-test-capable script except scripts/gates.sh, the local entry point
+      # that only invokes these (mechanical rule, pinned by
+      # hosted_pipeline_runs_every_unprivileged_self_test). None needs sudo,
+      # docker or bpftool; the two check-*-evidence.py --self-test steps
+      # shell to the cargo split tool via scripts/cargo.sh. Two are not
+      # pure model checks:
+      # verify-receipt-lane02.sh compiles spike/harness.c with gcc, reads it with
+      # readelf, runs it under `timeout 5`, and needs a non-root caller (the
+      # runner is one); qualify-inventory-native.sh compiles the ledgered
+      # inventory workload and runs every mode against the softhsm2 package
+      # installed above. The two container-less live lanes follow the block.
+      - run: scripts/verify-inspect-doctor.sh --self-test
+      - run: scripts/verify-attach-e2e.sh --self-test
+      - run: scripts/verify-induced-gaps.sh --self-test
+      - run: scripts/verify-discover-containers.sh --self-test
+      - run: scripts/verify-capability-tier.sh --self-test
+      - run: scripts/verify-live-discovery-preflight.sh --self-test
+      - run: scripts/verify-p11kit-pid-startup.sh --self-test
+      - run: scripts/verify-p11kit-remote.sh --self-test
+      - run: scripts/verify-canaries.sh --self-test
+      - run: scripts/verify-provider-matrix.sh --self-test
+      - run: scripts/release-gate.sh --self-test
+      - run: scripts/verify-receipt-lane02.sh --self-test
+      - run: scripts/verify-receipt-lane16.sh --self-test
+      - run: scripts/verify-spy-forwarding.sh --self-test
+      - run: scripts/verify-unidentified-exe-name.sh --self-test
+      - run: scripts/attach-pod.sh --self-test
+      - run: scripts/build-release.sh --self-test
+      - run: scripts/bench-overhead.sh --self-test
+      - run: scripts/bench-stagea-overhead.sh --self-test
+      - run: scripts/bench-marker-cost.sh --self-test
+      - run: scripts/bench-v070-overhead.sh --self-test
+      - run: scripts/bench-count-overhead.sh --self-test
+      - run: scripts/bench-profile-overhead.sh --self-test
+      - run: scripts/bench-discovery.sh --self-test
+      - run: scripts/bench-profile-overhead.sh --self-test
+      - run: scripts/k8s-profile-entry.sh --self-test
+      - run: scripts/kind-e2e.sh --self-test
+      - run: scripts/kind-attach-pod-e2e.sh --self-test
+      - run: scripts/cold-pod-e2e.sh --self-test
+      - run: scripts/knative-e2e.sh --self-test
+      - run: scripts/docker-copyup-changed-e2e.sh --self-test
+      - run: scripts/docker-shared-layer-e2e.sh --self-test
+      - run: scripts/demo.sh --self-test
+      - run: scripts/late-provider-negative.sh --self-test
+      - run: scripts/tsprobe.sh --self-test
+      - run: scripts/qualify-inventory-native.sh --self-test
+        timeout-minutes: 10
+      - run: scripts/bench-inventory-native.sh --self-test
+      - run: scripts/measure-c5-campaign.sh --self-test
+      - run: scripts/qualify-release-matrix.sh --self-test
+      - run: scripts/qualify-stop-races.sh --self-test
+      - run: scripts/upgrade-gate5.sh --self-test
+      - run: scripts/matrix/verify-fork-scope.sh --self-test
+      - run: scripts/matrix/verify-ia32-compat.sh --self-test
+      - run: scripts/matrix/verify-oracle.sh --self-test
+      - run: scripts/matrix/verify-shared-layer.sh --self-test
+      - run: scripts/matrix/verify-uretprobe-seccomp.sh --self-test
+      - run: scripts/ci/build-counter-fixtures.sh --self-test
+      - run: scripts/ci/build-wrap-fixtures.sh --self-test
+      - run: scripts/ci/joint-stall-live.sh --self-test
+      - run: scripts/ci/key-operations-shortlived.sh --self-test
+      - run: scripts/ci/key-operations-system.sh --self-test
+      - run: scripts/ci/nest-verify-keysize.sh --self-test
+      - run: scripts/ci/run-root-integration.sh --self-test
+      - run: scripts/ci/run-witness-cli.sh --self-test
+      - run: scripts/ci/run-module-only-cli.sh --self-test
+      - run: scripts/ci/run-run-tree.sh --self-test
+      - run: python3 -I scripts/check-bpf-map-defs.py --self-test
+      - run: python3 -I scripts/check-canary-evidence.py --self-test
+      - run: python3 -I scripts/check-capture-evidence.py --self-test
+      - run: python3 -I scripts/check-counter-object.py --self-test
+      - run: python3 -I scripts/check-live-discovery-object.py --self-test
+      - run: python3 -I scripts/dump-owned-bpf-maps.py --self-test
+      - run: python3 -I scripts/check-live-discovery-evidence.py --self-test
+      - run: python3 -I scripts/lane-attach-e2e-oracle.py --self-test
+      - run: python3 -I scripts/kind-e2e-oracle.py --self-test
+      - run: python3 -I scripts/container-cells-oracle.py --self-test
+      - run: python3 -I scripts/lane-inspect-doctor-oracle.py --self-test
+      - run: python3 -I scripts/lane-induced-gaps-oracle-1.py --self-test
+      - run: python3 -I scripts/lane-induced-gaps-oracle-2.py --self-test
+      - run: python3 -I scripts/lane-induced-gaps-oracle-3.py --self-test
+      - run: python3 -I scripts/lane-induced-gaps-oracle-4.py --self-test
+      - run: python3 -I scripts/lane-bench-overhead-oracle-1.py --self-test
+      - run: python3 -I scripts/lane-bench-overhead-oracle-3.py --self-test
+      - run: python3 -I scripts/bench-stagea-overhead-analyze.py --self-test
+      - run: python3 -I scripts/bench-marker-cost-analyze.py --self-test
+      - run: python3 -I scripts/bench-count-overhead-analyze.py --self-test
+      - run: python3 -I scripts/bench-discovery-stats.py --self-test
+      - run: python3 -I scripts/task-1.6-lane-a.py --self-test
+      - run: python3 -I scripts/task-1.6-lane-b-sparse-model.py --self-test
+      - run: python3 -I scripts/inventory-native-oracle.py --self-test
+      - run: python3 -I scripts/bench-inventory-native-stats.py --self-test
+      - run: python3 -I scripts/measure-c5-analysis.py --self-test
+      - run: python3 -I scripts/qualify-e16-surfaces.py --self-test
+      - run: python3 -I scripts/ci-test-partition.py --self-test
+      - run: python3 -I scripts/system-scope-soak-oracle.py --self-test
+      - run: python3 -I scripts/lib/splitsources.py --self-test
+      - run: scripts/verify-inspect-doctor.sh
+      - run: scripts/ci/run-private.sh $RUNNER_TEMP/attach-full.summary -- scripts/verify-attach-e2e.sh --diagnose-skips
+      # Static known-failing ledger check, with executable discovery: the
+      # typed --results judgment below trusts this step, so it runs first.
+      - run: python3 -I scripts/check-known-failing.py
+      # Every tests/python suite (F-62): the runner checks that each file is
+      # registered exactly once (run here, driven by a named cargo test or
+      # self-test, or excluded with a reason), fails on any unregistered or
+      # vanished suite, and runs the standalone ones, including help-drift
+      # (test_help_usage_drift.py), schema, release-notice, packaging and
+      # residual-gate suites. `--list` prints the registry.
+      - name: tests/python suites (help-drift, schema, residual gates, every standalone suite)
+        run: python3 -I scripts/run-python-suites.py
+        env:
+          P11SCOPE_KNOWN_FAILING_RESULTS: ${{ github.workspace }}/known-failing-results/python.json
+          P11SCOPE_KNOWN_FAILING_HOST: github

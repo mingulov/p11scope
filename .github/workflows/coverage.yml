@@ -1,0 +1,141 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+name: coverage
+# Line coverage against the floor in .coverage-floor: weekly and on request,
+# not a condition for a release. The suite runs partitioned like the test
+# gate (rest plus every contracts shard), each under cargo llvm-cov
+# --no-report; coverage-report merges the profiles and executables and
+# applies the floor. The coverage build is never cached: cargo llvm-cov cleans
+# every workspace member before each run, and stale instrumented executables
+# or profiles must never reach the merged report.
+on:
+  schedule:
+    - cron: '37 2 * * 6'
+  workflow_dispatch:
+permissions:
+  contents: read
+# A newer commit cancels the older run of the same kind on the same pull
+# request or branch. A cancelled run stores no key.
+concurrency:
+  group: >-
+    ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{
+    'coverage' }}
+  cancel-in-progress: true
+# The cargo-installed CI tools. Each version is read by both the install step
+# and its cache key, so a version bump can never be served an older binary.
+env:
+  CI_TOOL_BPF_LINKER: 0.10.4
+  CI_TOOL_LLVM_COV: 0.9.1
+  CI_TOOL_AUDIT: 0.22.2
+  CI_TOOL_DENY: 0.20.2
+jobs:
+  # The floor lives in .coverage-floor (raise it, never lower it).
+  coverage:
+    runs-on: ubuntu-26.04
+    env:
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        partition: [rest, "contracts:1/6", "contracts:2/6", "contracts:3/6", "contracts:4/6", "contracts:5/6", "contracts:6/6"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # Private TMPDIR on the runner disk: /tmp is a small tmpfs and the test
+      # trees exceed its quota (EDQUOT); later steps inherit this via the env.
+      - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
+      - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy,llvm-tools-preview
+      - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm python3 softhsm2
+      # Cache keys (see the header): the runner image.
+      - name: Cache keys
+        id: keys
+        shell: bash
+        run: |
+          test -n "${ImageOS:-}"
+          test -n "${ImageVersion:-}"
+          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
+      - id: bpf-linker
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/bpf-linker
+          key: bpf-linker-${{ env.CI_TOOL_BPF_LINKER }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
+      - if: steps.bpf-linker.outputs.cache-hit != 'true'
+        run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
+      - id: cargo-llvm-cov
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-llvm-cov
+          key: cargo-llvm-cov-${{ env.CI_TOOL_LLVM_COV }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
+      - if: steps.cargo-llvm-cov.outputs.cache-hit != 'true'
+        run: cargo +"$(cat .release-rust-version)" install cargo-llvm-cov --version "$CI_TOOL_LLVM_COV" --locked
+      - name: Reconstruct pinned dependency sources
+        run: python3 -I scripts/prepare-dependencies.py
+      - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path Cargo.toml
+      - run: cargo +nightly-2026-05-20 fetch --locked --manifest-path crates/ebpf/Cargo.toml
+      - name: Prepare host coverage linker
+        shell: bash
+        run: |
+          umask 077
+          cat > "$RUNNER_TEMP/coverage-linker" <<'SH'
+          #!/bin/sh
+          exec cc -Wl,--compress-debug-sections=zlib "$@"
+          SH
+          chmod 0700 "$RUNNER_TEMP/coverage-linker"
+      - run: python3 -I scripts/ci-test-partition.py run --partition "${{ matrix.partition }}" -- cargo +"$(cat .release-rust-version)" llvm-cov --locked --offline --workspace --all-targets --no-report --no-fail-fast
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ runner.temp }}/coverage-linker
+      # The packer refuses when a test pins the test binary instead of
+      # the small owned fixture (the source guard, not a size check);
+      # intermediate .rlib files are not objects.
+      - run: python3 -I scripts/ci-test-partition.py coverage-pack --partition "${{ matrix.partition }}" --target-dir target/llvm-cov-target --output "$RUNNER_TEMP/coverage"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: coverage-shard-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/coverage/
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
+  coverage-report:
+    needs: coverage
+    runs-on: ubuntu-26.04
+    env:
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # Private TMPDIR on the runner disk: /tmp is a small tmpfs and the test
+      # trees exceed its quota (EDQUOT); later steps inherit this via the env.
+      - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
+      - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy,llvm-tools-preview
+      # Cache keys (see the header): the runner image.
+      - name: Cache keys
+        id: keys
+        shell: bash
+        run: |
+          test -n "${ImageOS:-}"
+          test -n "${ImageVersion:-}"
+          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
+      - id: cargo-llvm-cov
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-llvm-cov
+          key: cargo-llvm-cov-${{ env.CI_TOOL_LLVM_COV }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
+      - if: steps.cargo-llvm-cov.outputs.cache-hit != 'true'
+        run: cargo +"$(cat .release-rust-version)" install cargo-llvm-cov --version "$CI_TOOL_LLVM_COV" --locked
+      - name: Reconstruct pinned dependency sources
+        run: python3 -I scripts/prepare-dependencies.py
+      - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path Cargo.toml
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: coverage-shard-*
+          path: ${{ runner.temp }}/coverage
+      # Fails unless every partition's archive is present exactly once.
+      - run: python3 -I scripts/ci-test-partition.py coverage-unpack --contracts-shards 6 --target-dir target/llvm-cov-target "$RUNNER_TEMP/coverage"
+      # --workspace, as in the single-run gate this replaces: without it the
+      # merged report measures the root package alone and drops every other
+      # workspace member from the line count.
+      - run: cargo +"$(cat .release-rust-version)" llvm-cov report --locked --offline --workspace --fail-under-lines "$(cat .coverage-floor)"

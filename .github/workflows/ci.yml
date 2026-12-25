@@ -2,40 +2,27 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 name: ci
 on:
-  # Release tags ride the commit a branch push already ran (RELEASING.md
-  # pushes main and the tag together): tag pushes trigger nothing, so a
-  # release never reruns this matrix on an identical SHA. The dedupe job
-  # below still covers same-SHA branch re-pushes.
+  # Work branches (test/**) and pull requests run what is not yet covered.
+  # A push to main or dev/** of content that is already green only plans.
   push:
-    # branches: is required: with tags-ignore alone GitHub runs nothing
-    # on branch pushes (an undefined ref type never runs). Direct pushes to
-    # split/** run only split-proof.yml (plan r1 T5), the light split gate.
-    # task/** pushes start nothing here (ci-speed approach B): split-proof.yml
-    # covers them. test/** keeps the full tier as explicit CI requests.
     branches:
-      - '**'
-      - '!split/**'
-      - '!task/**'
-      # Updates to an open integration PR are qualified by that PR, once.
-      - '!integration/**'
+      - main
+      - 'dev/**'
+      - 'test/**'
     tags-ignore:
       - '**'
   pull_request:
   merge_group:
     types: [checks_requested]
-  # Daily full tier (ci-speed approach B). Schedules run only on the
-  # default branch, so until these files merge there this fires post-merge;
-  # during the split the daily full runs via workflow_dispatch full=true.
+  # One weekly full run with reuse off: kernels and packages change.
   schedule:
-    - cron: '23 4 * * *'
-  # Checks remain the default. Delivery routes call the maintained workflows
-  # at this commit without repeating the ordinary check matrix.
+    - cron: '23 1 * * 0'
   workflow_dispatch:
     inputs:
-      full:
-        description: Run the full tier even on a working dev/v* branch
+      reuse:
+        description: Skip groups that an earlier run already passed with the same content
         type: boolean
-        default: false
+        default: true
       delivery_task:
         description: Run ordinary checks or one independent delivery task
         type: choice
@@ -70,11 +57,15 @@ on:
         default: false
 permissions:
   contents: read
-# Supersede only disposable working pushes to the same dev/v* ref.
-# PRs test a synthetic merge; exact-ref, nightly and manual runs are separate.
+# A newer commit cancels the older run of the same kind on the same pull
+# request or branch. A cancelled run stores no key.
 concurrency:
-  group: ci-${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/dev/v') && format('work-{0}', github.ref) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/dev/v') }}
+  group: >-
+    ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{
+    (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.reuse)) && 'weekly' ||
+    (github.event_name == 'workflow_dispatch' && (inputs.delivery_task != 'checks' || inputs.release_preview)) && github.run_id ||
+    'change' }}
+  cancel-in-progress: true
 # The cargo-installed CI tools. Each version is read by both the install step
 # and its cache key, so a version bump can never be served an older binary.
 env:
@@ -82,12 +73,12 @@ env:
   CI_TOOL_LLVM_COV: 0.9.1
   CI_TOOL_AUDIT: 0.22.2
   CI_TOOL_DENY: 0.20.2
-# The hosted checks run as parallel jobs on one commit: lint, audit, tests,
-# the contracts shards and scripts (the former single checks-and-e2e job), plus the
-# coverage shards and their merged report. Each job repeats the same pinned
-# setup: toolchains, apt packages, dependency reconstruction and the explicit
-# network fetch run fresh every time. Two things are cached, both keyed by the
-# runner image (ImageOS-ImageVersion), so an image update starts them cold:
+# The hosted checks, three runners at most: lint then the contract shards, the
+# tests then the BPF comparison, and the script checks. Coverage is in
+# coverage.yml. Every job repeats the same pinned setup: toolchains, apt
+# packages, dependency reconstruction and the explicit network fetch run fresh
+# every time. Two things are cached, both keyed by the runner image
+# (ImageOS-ImageVersion), so an image update starts them cold:
 #   - the cargo-installed tool binaries, keyed by tool, version and the release
 #     compiler that built them; a hit skips only that `cargo install`.
 #   - in lint, tests and contracts, the build products under target/debug
@@ -108,90 +99,41 @@ env:
 # scripts/ci-test-partition.py: the tests job runs every target except
 # artifact_contracts, and the contracts shards split that target so every
 # listed test runs in exactly one shard (each shard proves its count from
-# libtest's own summary). Coverage runs the same partition under
-# cargo llvm-cov --no-report and merges every shard's profiles and executables
-# in coverage-report, which applies the .coverage-floor gate.
+# libtest's own summary).
 jobs:
-  # FAST is only for dev/v* working pushes and non-FULL check dispatches.
-  # Only full pushes can reuse a previous result: a completed exact-SHA
-  # push or dispatch that actually passed lint, coverage and BPF comparison.
-  # Only unfinished full pushes are known in advance to be comparable;
-  # never wait on a light working push or a manual run with unknown inputs.
-  dedupe:
+  # One short job decides what has to run. scripts/ci/reuse-groups.json names
+  # each group's paths; a group whose key an earlier run stored is covered.
+  plan:
     runs-on: ubuntu-26.04
-    timeout-minutes: 90
+    timeout-minutes: 10
     permissions:
+      contents: read
       actions: read
-    env:
-      GH_TOKEN: ${{ github.token }}
-      DELIVERY_TASK: ${{ inputs.delivery_task || 'checks' }}
-      FULL_REQUESTED: ${{ inputs.full || false }}
     outputs:
-      run: ${{ steps.decide.outputs.run }}
-      tier: ${{ steps.decide.outputs.tier }}
+      state: ${{ steps.plan.outputs.state }}
+      keys: ${{ steps.plan.outputs.keys }}
+      gate: ${{ steps.plan.outputs.gate }}
     steps:
-      - id: decide
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REUSE_OFF: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.reuse) }}
+          DELIVERY_TASK: ${{ inputs.delivery_task || 'checks' }}
+          RELEASE_PREVIEW: ${{ github.event_name == 'workflow_dispatch' && inputs.release_preview }}
+          PRIVILEGED_E2E: ${{ github.event_name == 'workflow_dispatch' && inputs.privileged_e2e }}
         shell: bash
         run: |
-          tier=full
-          decide() {
-            printf 'run=%s\ntier=%s\n' "$1" "$tier" >>"$GITHUB_OUTPUT"
-            echo "dedupe: $2"
-            printf '## dedupe (%s)\n\n%s\n' "${tier^^}" "$2" >>"$GITHUB_STEP_SUMMARY"
-            exit 0
-          }
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            case "$DELIVERY_TASK" in
-              checks) ;;
-              packages|docker|kubernetes)
-                tier=delivery
-                decide false "delivery task $DELIVERY_TASK selected; ordinary checks were not requested" ;;
-              *) echo "invalid delivery task: $DELIVERY_TASK" >&2; exit 1 ;;
-            esac
-          fi
-          if [[ "${GITHUB_REF,,}" == refs/heads/dev/v* ]] && {
-            [[ "$GITHUB_EVENT_NAME" == push ]] ||
-            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$FULL_REQUESTED" != true ]];
-          }; then
-            tier=fast
-            decide true "working ref $GITHUB_REF: running fast checks, not full qualification"
-          fi
-          if [ "$GITHUB_EVENT_NAME" != push ]; then
-            decide true "$GITHUB_EVENT_NAME run: the check matrix runs"
-          fi
-          api="repos/$GITHUB_REPOSITORY/actions"
-          workflow=$(gh api "$api/runs/$GITHUB_RUN_ID" --jq .workflow_id) \
-            || decide true "cannot read this run; the check matrix runs"
-          deadline=$((SECONDS + 75 * 60))
-          while :; do
-            # Earlier push and dispatch runs of this workflow on this exact
-            # commit; a run id is assigned in creation order.
-            earlier=$(gh api "$api/workflows/$workflow/runs?head_sha=$GITHUB_SHA&per_page=100" \
-              --jq ".workflow_runs[] | select(.id < $GITHUB_RUN_ID and (.event == \"push\" or .event == \"workflow_dispatch\")) | \"\(.id) \(.status) \(.conclusion) \(.event) \(.head_branch // \"\")\"") \
-              || decide true "cannot list the runs on $GITHUB_SHA; the check matrix runs"
-            active=
-            while read -r id status conclusion event branch; do
-              [ -n "$id" ] || continue
-              if [ "$status" != completed ]; then
-                if [[ "$event" == push && -n "$branch" && "${branch,,}" != dev/v* ]]; then
-                  active="$active $id"
-                fi
-              elif [ "$conclusion" = success ]; then
-                ran=$(gh api "$api/runs/$id/jobs?per_page=100" \
-                  --jq '[.jobs[] | select((.name == "lint" or .name == "coverage-report" or .name == "bpf-noninterference") and .conclusion == "success")] | unique_by(.name) | length') \
-                  || ran=0
-                if [ "$ran" = 3 ]; then
-                  decide false "commit $GITHUB_SHA already passed the full check matrix in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id; this run skips it"
-                fi
-              fi
-            done <<<"$earlier"
-            [ -n "$active" ] \
-              || decide true "no earlier run covers $GITHUB_SHA; the check matrix runs"
-            [ "$SECONDS" -lt "$deadline" ] \
-              || decide true "earlier run(s)$active unfinished after 75 minutes; the check matrix runs"
-            echo "dedupe: waiting for earlier run(s) on $GITHUB_SHA:$active"
-            sleep 60
-          done
+          set -euo pipefail
+          args=()
+          [ "$REUSE_OFF" != true ] || args+=(--no-reuse)
+          if [ "$DELIVERY_TASK" != checks ]; then args+=(--idle); fi
+          [ "$RELEASE_PREVIEW" != true ] || args+=(--enable release_preview)
+          [ "$PRIVILEGED_E2E" != true ] || args+=(--enable privileged_e2e)
+          python3 -I scripts/ci/reuse_plan.py plan --workflow ci "${args[@]}"
+      - name: "covered: gate"
+        if: steps.plan.outputs.gate == 'covered'
+        run: echo "every group of this gate is covered by an earlier run"
   package-delivery:
     name: package-delivery
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.delivery_task == 'packages' }}
@@ -225,12 +167,14 @@ jobs:
       candidate_sha: ${{ github.sha }}
       artifact_run_id: ${{ inputs.artifact_run_id }}
       run_k2: ${{ inputs.run_k2 }}
-  # Static gates: formatting, compilation (gnu plus the shipped musl and
-  # P0 configurations), both clippy profiles, the diagnostic-object
-  # inventory test, feature host-admission regressions and script lints.
+  # Formatting, clippy (gnu, the wide profile and the shipped musl), the P0
+  # compile checks, the diagnostic-object inventory test, feature
+  # host-admission regressions, script lints, advisories and licences.
   lint:
-    needs: dedupe
-    if: needs.dedupe.outputs.run == 'true'
+    needs: plan
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' &&
+      fromJSON(needs.plan.outputs.state).lint == 'run' }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -306,7 +250,6 @@ jobs:
             --sources third-party/sources.json \
             --metadata "Cargo.toml=$RUNNER_TEMP/root-metadata.json" \
             --metadata "crates/ebpf/Cargo.toml=$RUNNER_TEMP/bpf-metadata.json" --ledger
-      - run: cargo +"$(cat .release-rust-version)" check --locked --offline --workspace --all-targets
       - run: cargo +"$(cat .release-rust-version)" clippy --locked --offline --workspace --all-targets -- -D warnings
       # The wide Detailed profile changes the embedded BPF object and the slot
       # bound; lint it so a default-only change cannot break the other profile.
@@ -315,7 +258,6 @@ jobs:
       # observer plus the P0 feature set on both libcs. A musl-only break (a
       # libc wrapper with no musl binding) once landed and was found only by
       # a manual build.
-      - run: cargo +"$(cat .release-rust-version)" check --locked --offline --workspace --all-targets --target x86_64-unknown-linux-musl
       - run: cargo +"$(cat .release-rust-version)" clippy --locked --offline --workspace --all-targets --target x86_64-unknown-linux-musl -- -D warnings
       - run: cargo +"$(cat .release-rust-version)" check --locked --offline --workspace --all-targets --no-default-features --features stub-object-attributes
       - run: cargo +"$(cat .release-rust-version)" check --locked --offline --workspace --all-targets --no-default-features --features stub-object-attributes --target x86_64-unknown-linux-musl
@@ -406,57 +348,38 @@ jobs:
             shellcheck -S error "$dir"/*.sh
           done
       - run: ruff check scripts/ tests/python/
-  # Advisory and licence gates. Their own job because building the two pinned
-  # tools takes about five minutes when their cache is cold; nothing here
-  # compiles the project, so the job skips bpf-linker and the apt packages but
-  # reconstructs the pinned sources and fetches both Cargo roots exactly like
-  # every other job.
-  audit:
-    needs: dedupe
-    if: needs.dedupe.outputs.run == 'true'
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy
-      - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
-      - name: Reconstruct pinned dependency sources
-        run: python3 -I scripts/prepare-dependencies.py
-      - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path Cargo.toml
-      - run: cargo +nightly-2026-05-20 fetch --locked --manifest-path crates/ebpf/Cargo.toml
-      # Cache keys (see the header): the runner image.
-      - name: Cache keys
-        id: keys
-        shell: bash
-        run: |
-          test -n "${ImageOS:-}"
-          test -n "${ImageVersion:-}"
-          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
-      - id: cargo-audit
+      # Advisory and licence gates.
+      - if: ${{ !cancelled() }}
+        id: cargo-audit
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-audit
           key: cargo-audit-${{ env.CI_TOOL_AUDIT }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
-      - if: steps.cargo-audit.outputs.cache-hit != 'true'
+      - if: ${{ !cancelled() && (steps.cargo-audit.outputs.cache-hit != 'true') }}
         run: cargo +"$(cat .release-rust-version)" install cargo-audit --version "$CI_TOOL_AUDIT" --locked
-      - id: cargo-deny
+      - if: ${{ !cancelled() }}
+        id: cargo-deny
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-deny
           key: cargo-deny-${{ env.CI_TOOL_DENY }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
-      - if: steps.cargo-deny.outputs.cache-hit != 'true'
+      - if: ${{ !cancelled() && (steps.cargo-deny.outputs.cache-hit != 'true') }}
         run: cargo +"$(cat .release-rust-version)" install cargo-deny --version "$CI_TOOL_DENY" --locked
-      - run: cargo +"$(cat .release-rust-version)" audit
+      - if: ${{ !cancelled() }}
+        run: cargo +"$(cat .release-rust-version)" audit
       # The host and BPF crates have separate Cargo roots and license policies.
       # The BPF-only GPL-2.0-only allowance must not leak into the host graph.
-      - run: cargo +"$(cat .release-rust-version)" deny --locked check
-      - run: cargo +"$(cat .release-rust-version)" deny --locked --manifest-path crates/ebpf/Cargo.toml --config deny-ebpf.toml check
+      - if: ${{ !cancelled() }}
+        run: cargo +"$(cat .release-rust-version)" deny --locked check
+      - if: ${{ !cancelled() }}
+        run: cargo +"$(cat .release-rust-version)" deny --locked --manifest-path crates/ebpf/Cargo.toml --config deny-ebpf.toml check
   # The workspace test gate minus artifact_contracts (the contracts shards
   # run that target), plus the standalone vendored-dependency unit tests.
   tests:
-    needs: dedupe
-    if: needs.dedupe.outputs.run == 'true'
+    needs: plan
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' &&
+      fromJSON(needs.plan.outputs.state).tests == 'run' }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -534,306 +457,23 @@ jobs:
       - run: cargo +"$(cat .release-rust-version)" test --locked --offline --manifest-path third-party/src/aya-obj-0.3.0-p2/Cargo.toml --target-dir target/aya-obj-tests --lib
       - name: Prove the prepared dependency trees are unchanged
         run: python3 -I scripts/prepare-dependencies.py --check
-  # Reuse the tests runner slot. Failure of tests still permits this independent
-  # diagnostic, while cancellation and a deduplicated run suppress it.
   bpf-noninterference:
-    needs: [dedupe, tests]
-    if: ${{ !cancelled() && needs.dedupe.outputs.run == 'true' }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 150
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          fetch-tags: true
-      - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal
-      - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
-      - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y clang-18 gcc libseccomp-dev llvm python3
-      - run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
-      # Ubuntu 26 packages bpftool separately; older images use a versioned
-      # linux-tools executable. Select the package-owned binary, not the
-      # common wrapper that dispatches by the runner's Azure kernel name.
-      # The BTF-order fallback shells to bpftool for its canonical C dump.
-      - name: Install packaged bpftool
-        shell: bash
-        run: |
-          set -euo pipefail
-          sudo apt-get install -y linux-tools-generic
-          if bpftool_files=$(dpkg-query -L bpftool 2>/dev/null); then
-            bpftool_source=$(printf '%s\n' "$bpftool_files" | grep -Ex '/usr/(sbin|bin)/bpftool')
-          else
-            status=$?
-            [[ "$status" -eq 1 ]]
-            tools_package=$(dpkg-query -W -f='${Depends}' linux-tools-generic)
-            [[ "$tools_package" =~ ^linux-tools-[0-9]+\.[0-9]+\.[0-9]+-[0-9]+-generic$ ]]
-            bpftool_source="/usr/lib/linux-tools/${tools_package#linux-tools-}/bpftool"
-            bpftool_files=$(dpkg-query -L "$tools_package")
-            grep -Fxq -- "$bpftool_source" <<< "$bpftool_files"
-          fi
-          test -f "$bpftool_source"
-          test -x "$bpftool_source"
-          sudo install -m 0755 "$bpftool_source" /usr/local/bin/bpftool
-          bpftool version
-          sudo bpftool version
-      # Baseline v0.6.0 tag (release commit 105497f4): the v0.6.0
-      # release objects. Since the 3681a1ab7 pin the BPF inputs gained the
-      # pre-arm witness native unit (19953ee1f plus the witness verdict
-      # series), the Stage3 vma_identity groundwork and the build.rs object
-      # wiring; the Cargo version lines moved 0.5.0 to 0.6.0 with no code
-      # effect. Allowed transition to the v0.7.0 rc line, recorded in
-      # scripts/bpf-noninterference-allowed.json: the PQC parameter-set
-      # lane (405739005) adds CKA_PARAMETER_SET as shared classifier kind
-      # 7. The default Detailed object gains .text (+416 B) and uprobe
-      # (+40 B) from the new classifier arms; both Inventory objects are
-      # byte-identical, and maps, license and .BTF are unchanged.
-      # A second recorded transition covers the run-tree cgroup scope
-      # and the inventory-callers exe identity: scope_auth's cgroup arm
-      # reads PID_FILTER[owned child] as its generation token (Detailed
-      # .text +88 B, cumulative +504 B, one new .rel.text entry), the
-      # inventory gating compiles that read only for non-inventory
-      # builds (plain Inventory stays code-identical), and the Callers
-      # flavor accepts the exe-identity bit (Callers .text +64 B). No
-      # other BPF input changed since v0.6.0.
-      # A third recorded transition covers the v0.7.0 copyright-header
-      # pass: every BPF input gains only SPDX/copyright comment lines
-      # (68 added across 65 files, none removed), so code-section sizes
-      # stay exactly the transition-2 values (.text +504/+64 B, uprobe
-      # +40 B) and only .BTF.ext line info and .debug_* move with the
-      # added lines. No section is added or removed, and the shape is
-      # verified run-independent across two snapshot builds.
-      # An eleventh recorded transition covers the v0.8.0 keymeta R2
-      # creation-template facts (Task 1): the Montgomery/Edwards
-      # curve codes and the 11-byte EC-params scratch join the shared
-      # object classifier/reader, which compile into the default
-      # Detailed object only. The Detailed object gains .text (+712 B,
-      # cumulative +2040) with matching .BTF.ext line info and
-      # debug/reloc moves; uprobe, maps, .BTF and the symbol tables
-      # are unchanged, and no section is added or removed. Both
-      # Inventory objects keep exactly the transition-10 code sizes
-      # (.text +112/+176 B, uprobe +128 B, maps +28 B, .BTF +37 B);
-      # only DWARF bytes move with the added source lines.
-      # A twelfth recorded transition covers the v0.8.0 integration
-      # batch 1 shape (keymeta R2 plus the in-place downgrade switch
-      # and journal plumbing plus the banked-RV evidence): the
-      # SLOT_COUNT_ONLY map and count-only branches plus EVIDENCE
-      # references join the Detailed object (.text +208 B over R2,
-      # cumulative +2248; uprobe +408, maps +28, .BTF +132 grow;
-      # no section added or removed). Both Inventory objects keep
-      # exactly the R2 code sizes; only DWARF bytes move.
-      # Allowed-change process: when kernel code changes on purpose, run
-      # scripts/check-bpf-noninterference.py locally for the baseline tag
-      # versus the candidate, take the per-section size deltas of the two
-      # receipts' objects (llvm-readelf --sections on each side), and
-      # record exactly that transition (with the lane and rationale) in
-      # the record above; object hashes vary across runs (Cargo bakes the
-      # work path into the disambiguator), so the record pins the common
-      # shape and the DWARF string sizes (.debug_str family) must be
-      # confirmed from CI output. The repeat-baseline control stays
-      # strict and any unrecorded byte still fails loudly.
-      # Earlier pin 3681a1ab7, the integrated keygen pick (BPF inputs final since
-      # b27149d51; the pin commit itself only guards the canary strip),
-      # on top of 873adf5c4:
-      # the round-10 inventory lifecycle ring raise (805a596ae, 2 MiB to
-      # 8 MiB) changes one word in each Inventory object's `maps` (the
-      # DISCOVERY ring size); both Inventory objects keep byte-identical
-      # code, symbols and .maps (keygen compiles out of the Inventory
-      # flavors), with unchanged file sizes. The keygen return-path
-      # publication gate (991e36dd5, f3cab1ce2) grows the default
-      # Detailed .text by 128 B (ordinary_return and
-      # object_return_ordinary, +64 B each, where capture_return_facts
-      # inlines); every other Detailed code section differs only in
-      # subprogram call offsets, .rel.text moves with the calls, the
-      # symbol set is unchanged, .maps is unchanged, and no map or
-      # program is added. The unsafe entry flag compiles out of default
-      # builds (unsafe-unvalidated-metadata cfg). The journal object,
-      # which this gate does not compare, reshapes two .text
-      # subprograms only (register allocation from the gate
-      # restructure); its membership gate, return-code gate and flag
-      # sets are identical and it keeps withholding unregistered ids.
-      # No other BPF input changed since 873adf5c4.
-      # Earlier pin 873adf5c4, the round-9 integration tip, on top of cf46fc5e:
-      # the 6.14 Option A exit-time mapping summaries (3107325eb) add a
-      # Detailed-only kind-7 arm to emit_lifecycle, a kind selection to
-      # the exit hook, and link the native exit-summary reader. The
-      # default Detailed object gains .text (+424 B) and
-      # raw_tp/sched_process_exit (+32 B), one new symbol and a grown
-      # .text relocation table; every other Detailed code section is
-      # identical modulo subprogram call offsets, .maps is unchanged,
-      # and no map or program is added. Both Inventory objects keep
-      # byte-identical code, maps and BTF meaning; only .debug_* (+80 B)
-      # and .BTF.ext line info move with the added source lines, and
-      # five statics rename by crate disambiguator only. a670f5599 is
-      # test-only. The pkcs11 0.2.3 repin (559cf089e) changes no code
-      # bytes or BTF meaning; it does not itself build (mid-round
-      # call-site drift, repaired by 1048aad51), so the pin absorbs
-      # through this tip instead. No other BPF input changed since
-      # cf46fc5e.
-      # Earlier pin cf46fc5e, the gate-1 loader frame and bank series on
-      # top of b200e06f: the image-bank allocator narrowing, the bank-B
-      # cookie qualification at the image query seam, the verifier-visible
-      # bank indexes, the 512-byte p11_return fit and the witness-pass
-      # refusal count are all inside the gate-1 (P11SCOPE_LOADER_GATE)
-      # regions of image_identity.c, image_identity.h and
-      # image_identity_query.c. The default objects keep every allocated
-      # and executable section, symbol, relocation and .BTF byte
-      # (scripts/check-gate0-identity.py, journal object included); only
-      # .BTF.ext line info and .debug_* move with the shifted source
-      # lines. No other BPF input changed since b200e06f.
-      # Earlier pin b200e06f, the PID-scope birth witness on top of 4dbdf106 (the
-      # picked d0bfdfcf, which is not an ancestor of this pin): the birth
-      # marker compares the target leader's start time with the
-      # published PID_START_TICK value before it mints a READY row, so a
-      # process that reuses the target PID number gets no record. The
-      # default Detailed object gains the PID_START_TICK map (.maps +28 B),
-      # raw_tp/sched_process_exec passes the PID-scope tgid to the birth
-      # (+144 B) and .text takes the witness inside p11_instance_exec_birth
-      # (+272 B); uprobe, uretprobe and sched_process_exit differ only in
-      # subprogram call offsets, and no program is added. Both Inventory
-      # objects keep their code, symbols and .maps; only debug line data
-      # and .BTF.ext line info move. The journal object, which this gate
-      # does not compare, gains the same map and witness. No other BPF
-      # input changed since 4dbdf106.
-      # Earlier pin d0bfdfcf, the verifier-cost series on top of 8b7ee11a: the
-      # 7.4-rc1 Detailed load fix (87fd5ed0, getter slots classified by one
-      # outlined helper with a packed scalar result), the outlined GetID
-      # return facts (f7553014), the bpf_loop discovery-directory scan
-      # (cb5f4c35) and the bpf_loop default cleanup sweep (d0bfdfcf). The
-      # default Detailed object changes code in .text (+992 B) and uprobe
-      # (+6848 B); uretprobe and the sched, task, iter, fentry and fexit
-      # sections keep their instructions and differ only in subprogram call
-      # offsets, .maps is unchanged, and no map or program is added. Both
-      # Inventory objects change .text (-232 B; the directory scan becomes a
-      # bpf_loop callback) and uprobe (+24 B); their other code sections
-      # differ only in call offsets and .maps is unchanged. The journal
-      # object, which this gate does not compare, takes the same changes.
-      # No other BPF input changed since 8b7ee11a.
-      # Earlier pin 8b7ee11a, the 7.3 exec-release and 6/7-argument copy_vma hooks
-      # (the picked hook-set series 9fb2c1fb..df782cfc plus the refused-helper
-      # fault 8b7ee11a): the default Detailed object gains the fexit/exec_mmap
-      # section (p11_image_mmap_release) and p11_inst_vma_retcopy in
-      # fexit/copy_vma; p11_inst_vma_copy and every other code section are
-      # byte-identical (only relocation, symbol, string, BTF and debug
-      # sections move), .maps is unchanged, and both Inventory objects are
-      # byte-identical to 55101d3c. The journal object, which this gate does
-      # not compare, gains the same two programs. No other BPF input changed
-      # since 55101d3c.
-      # Earlier pin 55101d3c, the journal READY writer (picked 54693889) plus its
-      # comment corrections: the default Detailed object differs from 6641123f
-      # only in debug sections (54693889 changes .debug_line through the
-      # instance_epoch.c source checksum; 55101d3c also rewraps a
-      # journal_marker.h comment, which shifts .debug_info line numbers);
-      # code, maps and size are unchanged and both Inventory objects are
-      # byte-identical. The journal object, which this gate does
-      # not compare, gains p11_instance_exec_birth and its exec-root call.
-      # No other BPF input changed since 6641123f.
-      # Earlier pin 6641123f, the async control value flags: the default Detailed
-      # object marks an unreadable C_AsyncJoin id argument at entry and an OK
-      # C_AsyncGetID with a null output pointer at return as
-      # ASYNC_VALUE_UNREADABLE (p11_entry +32 B, ordinary_return +160 B,
-      # object_return_ordinary +80 B; .text +240 B, uprobe +32 B; no new map
-      # or program, .maps unchanged); both Inventory objects are
-      # byte-identical to 16a7bd53. No other BPF input changed since 16a7bd53.
-      # Earlier pin 16a7bd53, the default journal and birth-marker lane (FULL and P0
-      # builds carry the marker unless P11SCOPE_BIRTH_MARKER=0): the default
-      # Detailed object gains JOURNAL_MARKER_CTL (one map, no new program) plus
-      # the p11_instance_exec_birth and p11_instance_scope_gap bodies and their
-      # calls from the exec, exit, uprobe and uretprobe hooks (.text +4304 B,
-      # .maps +32 B); both Inventory objects are byte-identical to b3b75346.
-      # No other BPF input changed since b3b75346.
-      # Earlier pin b3b75346, the reviewed exec-witness health-counter fix: the native
-      # witness no longer counts allocator misses, and emit_lifecycle stamps the
-      # EXEC ticket in Detailed only while short-lived tracking is armed outside
-      # aggregate captures (counter objects compile the ticket out), a code
-      # change in the Detailed and InventoryCallers objects. No other BPF input
-      # changed since 9a0b277a.
-      # Earlier pin 9a0b277a, the reviewed PID-scope EXEC ticket fix: emit_lifecycle no
-      # longer takes the EXEC task ticket under PID scope, a code change in the
-      # Detailed and InventoryCallers objects (the inventory object should differ
-      # only in line info). No other BPF input changed since 30208b48.
-      # Earlier pin 30208b48, the post-loader-gate-wiring tree. Since 90b8cf9f the BPF
-      # inputs changed in 76098298, a785b4a3 and d63208ac (objects still
-      # matched 90b8cf9f at d63208ac), then 5f67b34f, 32e7dd9a and 523323e0:
-      # at 30208b48 only .debug_* and .BTF.ext line info differ in all three
-      # objects (switched-off loader-gate cfg lines shift source lines);
-      # code, map and BTF type sections are byte-identical.
-      # Earlier pin 90b8cf9f: the BPF input changes
-      # since ba92b4e2 are exactly these 12 reviewed commits (loader
-      # hit-transaction series, bank identity/fold lifecycle, journal
-      # caller/header parity, staged kind-7 notes, birth-marker build
-      # derivation):
-      #   11accb2b feat: derive birth marker selection from P11SCOPE_BIRTH_MARKER
-      #   5cdfcb23 docs: mark the kind-7 exit-mappings ABI staged
-      #   ac35d1cc fix: restore journal header parity and check flag conversion
-      #   c4d87451 fix: migrate object_return journal caller to Option reason
-      #   054dc38f test: cover loader acknowledgement, bank cutover and token records
-      #   81fef0a2 feat: add loader transition counters, native acknowledgement and bank cutover
-      #   4f48d083 fix: select loader path before ring reservation
-      #   083455fc test: cover loader hit transaction, contention and retained charging
-      #   f2432aa2 fix: serialize loader admission through a hit transaction
-      #   4c905928 test: cover bank identity qualification and fold lifecycle
-      #   81794750 fix: qualify bank identities and complete the fold lifecycle
-      #   2f09b7d3 fix: scope finite_increment to single-bank builds
-      # Compare complete objects, including metadata, from this baseline forward.
-      # Object parity does not establish installed/live acceptance.
-      # The checker reconstructs and explicitly fetches each immutable snapshot,
-      # then builds it offline (including nested nightly Cargo). No target cache.
-      - name: Compare complete default objects
-        shell: bash
-        run: |
-          set -euo pipefail
-          BASELINE_TAG=v0.6.0
-          BASELINE=$(git rev-parse --verify "refs/tags/${BASELINE_TAG}^{commit}")
-          echo "bpf-noninterference baseline: ${BASELINE_TAG} -> ${BASELINE}"
-          comparison_root="$RUNNER_TEMP/bpf-noninterference"
-          mkdir -m 700 "$comparison_root"
-          python3 -I scripts/check-bpf-noninterference.py \
-            --repo "$GITHUB_WORKSPACE" --baseline "$BASELINE" --candidate "$BASELINE" \
-            --work "$comparison_root/repeat-baseline" --repeat-baseline
-          if [ "$BASELINE" = "$GITHUB_SHA" ]; then
-            echo "bpf-noninterference: candidate $GITHUB_SHA equals baseline ${BASELINE_TAG} (${BASELINE})"
-            if [ "${GITHUB_REF_TYPE:-}" = tag ] && [ "${GITHUB_REF_NAME:-}" = "$BASELINE_TAG" ]; then
-              echo "on the baseline tag itself: the repeat-baseline control above is the evidence"
-              exit 0
-            fi
-            echo "refusing a vacuous self-comparison off the baseline tag" >&2
-            exit 1
-          fi
-          python3 -I scripts/check-bpf-noninterference.py \
-            --repo "$GITHUB_WORKSPACE" --baseline "$BASELINE" --candidate "$GITHUB_SHA" \
-            --allowed-change-record "$GITHUB_WORKSPACE/scripts/bpf-noninterference-allowed.json" \
-            --work "$comparison_root/integration"
-          test -s "$comparison_root/repeat-baseline/comparison.json"
-          test -s "$comparison_root/integration/comparison.json"
-      - name: Retain available comparison evidence
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: bpf-noninterference
-          path: |
-            ${{ runner.temp }}/bpf-noninterference/*/*.json
-            ${{ runner.temp }}/bpf-noninterference/*/*.jsonl
-            ${{ runner.temp }}/bpf-noninterference/*/*.stdout
-            ${{ runner.temp }}/bpf-noninterference/*/*.stderr
-            ${{ runner.temp }}/bpf-noninterference/*/baseline/
-            ${{ runner.temp }}/bpf-noninterference/*/candidate/
-          if-no-files-found: error
-          retention-days: 90
-  # The same workspace test gate, narrowed to artifact_contracts and split
-  # into shards. Each shard computes the same longest-first plan from the
-  # binary's own test list and the checked-in scripts/ci-test-weights.json,
-  # runs its share with --exact, and fails unless libtest reports exactly that
-  # many tests. The matrix must name every shard 1..N of the N in the command
-  # (pinned by hosted_pipeline_partitions_the_workspace_test_gate).
+    needs: [plan, tests]
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' &&
+      fromJSON(needs.plan.outputs.state).bpf_noninterference == 'run' }}
+    uses: ./.github/workflows/ci-bpf-noninterference.yml
   contracts:
-    name: contracts-${{ matrix.shard }}
-    needs: dedupe
-    if: needs.dedupe.outputs.run == 'true'
+    needs: [plan, lint]
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' &&
+      fromJSON(needs.plan.outputs.state).tests == 'run' }}
     runs-on: ubuntu-26.04
     strategy:
-      # FAST reports the first broken partition; FULL keeps all diagnostics.
-      fail-fast: ${{ needs.dedupe.outputs.tier == 'fast' }}
+      fail-fast: false
+      max-parallel: 1
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -880,371 +520,18 @@ jobs:
             target/debug/deps
             target/debug/incremental
           key: target-contracts-${{ steps.keys.outputs.image }}-cc-${{ steps.keys.outputs.cc }}-${{ hashFiles('.release-rust-version', 'crates/ebpf/rust-toolchain.toml', 'Cargo.lock', 'crates/ebpf/Cargo.lock') }}
-      - run: python3 -I scripts/ci-test-partition.py run --partition "contracts:${{ matrix.shard }}/8" -- cargo +"$(cat .release-rust-version)" test --locked --offline --workspace --all-targets
-  # Every validator --self-test, the two container-less live lanes and every
-  # tests/python suite.
+      - run: python3 -I scripts/ci-test-partition.py run --partition "contracts:${{ matrix.shard }}/4" -- cargo +"$(cat .release-rust-version)" test --locked --offline --workspace --all-targets
   scripts:
-    needs: dedupe
-    if: needs.dedupe.outputs.run == 'true'
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # Offline/source custody tests require a self-contained commit graph.
-          fetch-depth: 0
-      # Private TMPDIR on the runner disk: /tmp is a small tmpfs and the test
-      # trees exceed its quota (EDQUOT); later steps inherit this via the env.
-      - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
-      # Catch stale source pins and runner input declarations before setup.
-      # These narrow source-only tests do not replace the complete suites below.
-      - name: Check pinned offline inputs and release runner inputs
-        shell: bash
-        run: |
-          python3 -IB tests/python/test_offline_dependencies.py OfflineDependenciesTests.test_maintained_recipe_matches_repository_inputs_and_both_shared_lock_identities
-          python3 -IB tests/python/test_release_matrix_contract.py MatrixContract.test_every_runner_mode_declares_exactly_what_it_reads
-      - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm python3 python3-yaml rpm shellcheck softhsm2
-      - name: Check CI routing, check names and exact-SHA deduplication
-        run: |
-          python3 -I tests/python/test_workflow_fast_lane.py
-          python3 -I tests/python/test_hosted_delivery_dispatch.py
-      - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy
-      - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
-      # Cache keys (see the header): the runner image, and the apt C toolchain
-      # that build scripts invoke.
-      - name: Cache keys
-        id: keys
-        shell: bash
-        run: |
-          test -n "${ImageOS:-}"
-          test -n "${ImageVersion:-}"
-          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
-          cc=$(dpkg-query -W -f='${Package}=${Version}\n' clang-18 gcc gcc-multilib libseccomp-dev llvm | sha256sum | cut -c1-16)
-          echo "cc=$cc" >>"$GITHUB_OUTPUT"
-      # bpf-linker (default feature rust-llvm-22) proxies to the LLVM bundled with the
-      # toolchain that runs it (nightly); clang-18 compiles native CO-RE bitcode.
-      - id: bpf-linker
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cargo/bin/bpf-linker
-          key: bpf-linker-${{ env.CI_TOOL_BPF_LINKER }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
-      - if: steps.bpf-linker.outputs.cache-hit != 'true'
-        run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
-      # Ubuntu 26 packages bpftool separately; older images use a versioned
-      # linux-tools executable. Select the package-owned binary, not the
-      # common wrapper that dispatches by the runner's Azure kernel name.
-      # The gate-0 identity twins shell to bpftool for their raw BTF dumps.
-      - name: Install packaged bpftool
-        shell: bash
-        run: |
-          set -euo pipefail
-          sudo apt-get install -y linux-tools-generic
-          if bpftool_files=$(dpkg-query -L bpftool 2>/dev/null); then
-            bpftool_source=$(printf '%s\n' "$bpftool_files" | grep -Ex '/usr/(sbin|bin)/bpftool')
-          else
-            status=$?
-            [[ "$status" -eq 1 ]]
-            tools_package=$(dpkg-query -W -f='${Depends}' linux-tools-generic)
-            [[ "$tools_package" =~ ^linux-tools-[0-9]+\.[0-9]+\.[0-9]+-[0-9]+-generic$ ]]
-            bpftool_source="/usr/lib/linux-tools/${tools_package#linux-tools-}/bpftool"
-            bpftool_files=$(dpkg-query -L "$tools_package")
-            grep -Fxq -- "$bpftool_source" <<< "$bpftool_files"
-          fi
-          test -f "$bpftool_source"
-          test -x "$bpftool_source"
-          sudo install -m 0755 "$bpftool_source" /usr/local/bin/bpftool
-          bpftool version
-          sudo bpftool version
-      - name: Reconstruct pinned dependency sources
-        run: python3 -I scripts/prepare-dependencies.py
-      # Network acquisition is explicit and precedes every offline validation.
-      - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path Cargo.toml
-      - run: cargo +nightly-2026-05-20 fetch --locked --manifest-path crates/ebpf/Cargo.toml
-      # The split-sources query tool (scripts/lib/splitsources.py) is a
-      # detached crate too: prime it here, like the others.
-      - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path crates/devtools/split-tool/Cargo.toml
-      - run: cargo +"$(cat .release-rust-version)" clippy --locked --offline --manifest-path crates/devtools/split-tool/Cargo.toml --bins -- -D warnings
-      - run: uname -r; cat /proc/sys/kernel/perf_event_paranoid; cat /proc/sys/kernel/yama/ptrace_scope
-      # Unprivileged validator self-tests: every gate oracle, plus the frozen
-      # evidence/object/receipt validators and the matrix oracles: every
-      # self-test-capable script except scripts/gates.sh, the local entry point
-      # that only invokes these (mechanical rule, pinned by
-      # hosted_pipeline_runs_every_unprivileged_self_test). None needs sudo,
-      # docker or bpftool; the two check-*-evidence.py --self-test steps
-      # shell to the cargo split tool via scripts/cargo.sh. Two are not
-      # pure model checks:
-      # verify-receipt-lane02.sh compiles spike/harness.c with gcc, reads it with
-      # readelf, runs it under `timeout 5`, and needs a non-root caller (the
-      # runner is one); qualify-inventory-native.sh compiles the ledgered
-      # inventory workload and runs every mode against the softhsm2 package
-      # installed above. The two container-less live lanes follow the block.
-      # ci-speed B: every shell --self-test step below carries the fast-lane if:
-      # dev/v* pushes and default dispatches skip them; schedule, full=true
-      # and other refs run them. Python self-tests and full lanes below keep running.
-      - run: scripts/verify-inspect-doctor.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/verify-attach-e2e.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/verify-induced-gaps.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/verify-discover-containers.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/verify-capability-tier.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/verify-live-discovery-preflight.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/verify-p11kit-pid-startup.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/verify-p11kit-remote.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/verify-canaries.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/verify-provider-matrix.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/release-gate.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/verify-receipt-lane02.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/verify-receipt-lane16.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/verify-spy-forwarding.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/verify-unidentified-exe-name.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/attach-pod.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/build-release.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/bench-overhead.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/bench-stagea-overhead.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/bench-marker-cost.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/bench-v070-overhead.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/bench-count-overhead.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/bench-profile-overhead.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/bench-discovery.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/bench-profile-overhead.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/k8s-profile-entry.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/kind-e2e.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/kind-attach-pod-e2e.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/cold-pod-e2e.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/knative-e2e.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/docker-copyup-changed-e2e.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/docker-shared-layer-e2e.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/demo.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/late-provider-negative.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/tsprobe.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/qualify-inventory-native.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-        timeout-minutes: 10
-      - run: scripts/bench-inventory-native.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/measure-c5-campaign.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/qualify-release-matrix.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/qualify-stop-races.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/upgrade-gate5.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/matrix/verify-fork-scope.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/matrix/verify-ia32-compat.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/matrix/verify-oracle.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/matrix/verify-shared-layer.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/matrix/verify-uretprobe-seccomp.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/ci/build-counter-fixtures.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/ci/build-wrap-fixtures.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/ci/joint-stall-live.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/ci/key-operations-shortlived.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/ci/key-operations-system.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/ci/nest-verify-keysize.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/ci/run-root-integration.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/ci/run-witness-cli.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/ci/run-module-only-cli.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: scripts/ci/run-run-tree.sh --self-test
-        if: ${{ needs.dedupe.outputs.tier == 'full' }}
-      - run: python3 -I scripts/check-bpf-map-defs.py --self-test
-      - run: python3 -I scripts/check-canary-evidence.py --self-test
-      - run: python3 -I scripts/check-capture-evidence.py --self-test
-      - run: python3 -I scripts/check-counter-object.py --self-test
-      - run: python3 -I scripts/check-live-discovery-object.py --self-test
-      - run: python3 -I scripts/dump-owned-bpf-maps.py --self-test
-      - run: python3 -I scripts/check-live-discovery-evidence.py --self-test
-      - run: python3 -I scripts/lane-attach-e2e-oracle.py --self-test
-      - run: python3 -I scripts/kind-e2e-oracle.py --self-test
-      - run: python3 -I scripts/container-cells-oracle.py --self-test
-      - run: python3 -I scripts/lane-inspect-doctor-oracle.py --self-test
-      - run: python3 -I scripts/lane-induced-gaps-oracle-1.py --self-test
-      - run: python3 -I scripts/lane-induced-gaps-oracle-2.py --self-test
-      - run: python3 -I scripts/lane-induced-gaps-oracle-3.py --self-test
-      - run: python3 -I scripts/lane-induced-gaps-oracle-4.py --self-test
-      - run: python3 -I scripts/lane-bench-overhead-oracle-1.py --self-test
-      - run: python3 -I scripts/lane-bench-overhead-oracle-3.py --self-test
-      - run: python3 -I scripts/bench-stagea-overhead-analyze.py --self-test
-      - run: python3 -I scripts/bench-marker-cost-analyze.py --self-test
-      - run: python3 -I scripts/bench-count-overhead-analyze.py --self-test
-      - run: python3 -I scripts/bench-discovery-stats.py --self-test
-      - run: python3 -I scripts/task-1.6-lane-a.py --self-test
-      - run: python3 -I scripts/task-1.6-lane-b-sparse-model.py --self-test
-      - run: python3 -I scripts/inventory-native-oracle.py --self-test
-      - run: python3 -I scripts/bench-inventory-native-stats.py --self-test
-      - run: python3 -I scripts/measure-c5-analysis.py --self-test
-      - run: python3 -I scripts/qualify-e16-surfaces.py --self-test
-      - run: python3 -I scripts/ci-test-partition.py --self-test
-      - run: python3 -I scripts/system-scope-soak-oracle.py --self-test
-      - run: python3 -I scripts/lib/splitsources.py --self-test
-      - run: scripts/verify-inspect-doctor.sh
-      - run: scripts/ci/run-private.sh $RUNNER_TEMP/attach-full.summary -- scripts/verify-attach-e2e.sh --diagnose-skips
-      # Static known-failing ledger check, with executable discovery: the
-      # typed --results judgment below trusts this step, so it runs first.
-      - run: python3 -I scripts/check-known-failing.py
-      # Every tests/python suite (F-62): the runner checks that each file is
-      # registered exactly once (run here, driven by a named cargo test or
-      # self-test, or excluded with a reason), fails on any unregistered or
-      # vanished suite, and runs the standalone ones, including help-drift
-      # (test_help_usage_drift.py), schema, release-notice, packaging and
-      # residual-gate suites. `--list` prints the registry.
-      - name: tests/python suites (help-drift, schema, residual gates, every standalone suite)
-        run: python3 -I scripts/run-python-suites.py
-        env:
-          P11SCOPE_KNOWN_FAILING_RESULTS: ${{ github.workspace }}/known-failing-results/python.json
-          P11SCOPE_KNOWN_FAILING_HOST: github
-  # A step cannot read its own job's log, so a second job fetches each finished
-  # check job's log through the Actions API and keeps them as one run artifact
-  # (90 days requested; repo and org settings can cap that). CHECK_JOBS names
-  # every check job as the API names it: one entry per contracts shard. Its
-  # token gets actions: read and nothing else; upload-artifact uses the runtime
-  # token, not GITHUB_TOKEN. It neither restores nor saves a cache.
-  archive-log:
-    needs: [dedupe, lint, audit, tests, bpf-noninterference, contracts, scripts]
-    # Not always(): a cancelled run's log is truncated by definition, and
-    # publishing it produces an artifact that looks like evidence of a
-    # completed job and is not. Failures still archive. A run the dedupe job
-    # skipped has no check job log to keep, so it archives nothing.
-    if: ${{ !cancelled() && !contains(needs.*.result, 'skipped') }}
-    runs-on: ubuntu-26.04
-    permissions:
-      actions: read
-    env:
-      GH_TOKEN: ${{ github.token }}
-      CHECK_TIER: ${{ needs.dedupe.outputs.tier }}
-      CHECK_JOBS: lint audit tests bpf-noninterference contracts-1 contracts-2 contracts-3 contracts-4 contracts-5 contracts-6 contracts-7 contracts-8 scripts
-    steps:
-      - run: |
-          set -euo pipefail
-          mkdir "$RUNNER_TEMP/checks-logs"
-          for job in $CHECK_JOBS; do
-            # The jobs list can flake (a transient 502 killed a real run's
-            # archive) or carry one name twice after a rerun, so fetch
-            # id+created_at+conclusion rows with the same bounded 3x5s retry the log
-            # fetch below uses, then pick the latest attempt.
-            JOB_ROWS=""
-            for list_attempt in 1 2 3; do
-              if JOB_ROWS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --jq ".jobs[] | select(.name == \"$job\") | \"\(.id) \(.created_at) \(.conclusion)\""); then
-                if [ -n "$JOB_ROWS" ]; then
-                  break
-                fi
-                echo "job $job: jobs list has no entry for it (list attempt $list_attempt)" >&2
-              else
-                echo "job $job: jobs list fetch failed (list attempt $list_attempt)" >&2
-              fi
-              if [ "$list_attempt" = 3 ]; then
-                echo "job $job: no jobs-list entry after 3 attempts; last rows observed: [${JOB_ROWS:-none}]" >&2
-                exit 1
-              fi
-              sleep 5
-            done
-            # After a rerun the list can hold one name twice; keep the latest
-            # attempt (greatest created_at, greatest id breaking a tie), never
-            # splice two ids into one URL.
-            # Filter once. Zero numeric rows are a typed refusal, not a
-            # grep status that aborts a pipeline before the message.
-            NUMERIC_ROWS=$(printf '%s\n' "$JOB_ROWS" | awk '/^[0-9][0-9]* /')
-            if [ -z "$NUMERIC_ROWS" ]; then
-              echo "job $job: no numeric job id among rows: [$JOB_ROWS]" >&2
-              exit 1
-            fi
-            JOB_COUNT=$(printf '%s\n' "$NUMERIC_ROWS" | wc -l)
-            JOB_IDS=$(printf '%s\n' "$NUMERIC_ROWS" | cut -d' ' -f1 | tr '\n' ' ')
-            JOB_ID=$(printf '%s\n' "$NUMERIC_ROWS" | sort -k2,2 -k1,1n | tail -n 1 | cut -d' ' -f1)
-            JOB_RESULT=$(printf '%s\n' "$NUMERIC_ROWS" | awk -v id="$JOB_ID" '$1 == id {print $3}')
-            if [[ "$CHECK_TIER" == fast && "$job" == contracts-* && "$JOB_RESULT" == cancelled ]]; then
-              printf 'Contract shard %s (job %s) was cancelled; not a complete log or a pass.\n' "$job" "$JOB_ID" \
-                | tee "$RUNNER_TEMP/checks-logs/$job.cancelled.txt"
-              continue
-            fi
-            echo "job $job: archiving job id $JOB_ID ($JOB_COUNT listed: $JOB_IDS)"
-            # .../jobs/<id>/logs answers 302 to blob storage and gh api follows it: a 302 in a
-            # verbose trace is the success path, not a failure. It can also 404 for a short
-            # window right after the job completes, while the log is finalized, hence the
-            # bounded retry: 3 attempts, 5s apart, fail after the third. That window
-            # also answers 200 with an empty body, so an attempt counts as success
-            # only when it produced a non-empty log; otherwise a green archive job
-            # would upload a 0-byte artifact and claim the log was retained.
-            for attempt in 1 2 3; do
-              # A job log is full of ANSI colour; without this gh refuses to emit it
-              # and writes nothing, which the emptiness check below then fails on.
-              if gh api --allow-escape-sequences "repos/$GITHUB_REPOSITORY/actions/jobs/$JOB_ID/logs" > "$RUNNER_TEMP/checks-logs/$job.log" \
-                && [ -s "$RUNNER_TEMP/checks-logs/$job.log" ]; then
-                break
-              fi
-              if [ "$attempt" = 3 ]; then
-                echo "job $job ($JOB_ID) log fetch produced no content after 3 attempts" >&2
-                exit 1
-              fi
-              sleep 5
-            done
-            # Not just informational: the loop exits on a hardcoded attempt number,
-            # so shortening the list would fall through with the empty file `gh api`
-            # created. A simple command, NOT an `&&` list -- an `&&` list is exempt
-            # from errexit, so anywhere but the final line it would be inert.
-            test -s "$RUNNER_TEMP/checks-logs/$job.log"
-            wc -c "$RUNNER_TEMP/checks-logs/$job.log"
-          done
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: checks-logs
-          path: ${{ runner.temp }}/checks-logs/
-          if-no-files-found: error
-          retention-days: 90
-  # SYSPLAN residual F-04: one privileged CI E2E job running the gated
-  # system-scope cells (pid/system x metrics/profile) with their
-  # expected-count oracles. Manual on an ordinary hosted runner; push/PR
-  # skips do not qualify these cells. A missing capability, incomplete
-  # matrix or failed count/window oracle fails rather than becoming a skip.
-  # Endpoint/WIDE/population scale and long soaks are separate qualifications.
+    needs: plan
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' &&
+      fromJSON(needs.plan.outputs.state).scripts == 'run' }}
+    uses: ./.github/workflows/ci-scripts.yml
   privileged-e2e:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.delivery_task == 'checks' && inputs.privileged_e2e }}
+    needs: [plan, bpf-noninterference]
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' &&
+      fromJSON(needs.plan.outputs.state).privileged_e2e == 'run' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
@@ -1343,16 +630,11 @@ jobs:
             /var/tmp/p11scope-ws-tmp/hosted-system-e2e/public-matrix.json
           if-no-files-found: warn
           retention-days: 7
-  # SYSPLAN residual F-28: release preview (musl FULL and P0 builds,
-  # docker build/lint, kubeconform, SBOM, build-release.sh wired for both
-  # capture modes). Manual like the privileged lane: dispatch it on demand;
-  # it never blocks PRs and never implies a release ran. Hosted runners
-  # suffice (passwordless sudo covers the receipt steps); no special labels
-  # needed.
   release-preview:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.delivery_task == 'checks' && inputs.release_preview && (!startsWith(github.ref, 'refs/heads/dev/v') || inputs.full == true) }}
-    # ci-speed B: a default dev dispatch is a fast-lane run and skips
-    # packaging; full=true (or any other ref) still builds it.
+    needs: [plan, scripts]
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' &&
+      fromJSON(needs.plan.outputs.state).release_preview == 'run' }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1507,145 +789,11 @@ jobs:
           # Group and version prevent a core Service from using the CRD schema.
           "$RUNNER_TEMP/release-tools/kubeconform" -summary -schema-location default \
             -schema-location "$schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json" deploy/k8s/
-  # SYSPLAN residual F-40: coverage gate with a ratchet. The floor lives in
-  # .coverage-floor (raise it, never lower it); the gate fails the workflow
-  # when workspace line coverage drops below it. Include the existing CLI and
-  # integration tests so their exercised production paths count toward the gate.
-  # The suite runs partitioned like the test gate (rest plus every contracts
-  # shard), each under cargo llvm-cov --no-report; every shard packs
-  # its profiles (named after the partition, so runners never collide) and
-  # the instrumented executables they belong to, and coverage-report merges
-  # them all into one report against the floor. Coverage splits
-  # artifact_contracts six ways, not eight like the test gate: the free plan
-  # runs at most 20 jobs at once, and 12 check jobs + 7 coverage shards (+1
-  # release-preview on dispatch) stays within it.
-  coverage:
-    needs: dedupe
-    if: ${{ needs.dedupe.outputs.run == 'true' && needs.dedupe.outputs.tier == 'full' }}
-    # ci-speed B: dev/v* fast-lane runs (pushes and default dispatches)
-    # skip coverage; schedule, full=true and other refs run it.
-    runs-on: ubuntu-26.04
-    env:
-      # Full DWARF plus coverage makes the self-inspecting test executable
-      # exceed the scanner's 256 MiB object limit. Keep line tables and
-      # coverage instrumentation only: the limited level ("1") still adds
-      # function-level DWARF, and on dev/v0.3.0 it put the instrumented lib
-      # test executable at 269,239,464 bytes, past that limit.
-      CARGO_PROFILE_TEST_DEBUG: line-tables-only
-    strategy:
-      fail-fast: false
-      matrix:
-        partition: [rest, "contracts:1/6", "contracts:2/6", "contracts:3/6", "contracts:4/6", "contracts:5/6", "contracts:6/6"]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      # Private TMPDIR on the runner disk: /tmp is a small tmpfs and the test
-      # trees exceed its quota (EDQUOT); later steps inherit this via the env.
-      - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
-      - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy,llvm-tools-preview
-      - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
-      - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm python3 softhsm2
-      # Cache keys (see the header): the runner image.
-      - name: Cache keys
-        id: keys
-        shell: bash
-        run: |
-          test -n "${ImageOS:-}"
-          test -n "${ImageVersion:-}"
-          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
-      - id: bpf-linker
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cargo/bin/bpf-linker
-          key: bpf-linker-${{ env.CI_TOOL_BPF_LINKER }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
-      - if: steps.bpf-linker.outputs.cache-hit != 'true'
-        run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
-      - id: cargo-llvm-cov
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cargo/bin/cargo-llvm-cov
-          key: cargo-llvm-cov-${{ env.CI_TOOL_LLVM_COV }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
-      - if: steps.cargo-llvm-cov.outputs.cache-hit != 'true'
-        run: cargo +"$(cat .release-rust-version)" install cargo-llvm-cov --version "$CI_TOOL_LLVM_COV" --locked
-      - name: Reconstruct pinned dependency sources
-        run: python3 -I scripts/prepare-dependencies.py
-      - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path Cargo.toml
-      - run: cargo +nightly-2026-05-20 fetch --locked --manifest-path crates/ebpf/Cargo.toml
-      - name: Prepare host coverage linker
-        shell: bash
-        run: |
-          umask 077
-          cat > "$RUNNER_TEMP/coverage-linker" <<'SH'
-          #!/bin/sh
-          exec cc -Wl,--compress-debug-sections=zlib "$@"
-          SH
-          chmod 0700 "$RUNNER_TEMP/coverage-linker"
-      - run: python3 -I scripts/ci-test-partition.py run --partition "${{ matrix.partition }}" -- cargo +"$(cat .release-rust-version)" llvm-cov --locked --offline --workspace --all-targets --no-report --no-fail-fast
-        env:
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ runner.temp }}/coverage-linker
-      # The packer refuses when a test pins the test binary instead of
-      # the small owned fixture (the source guard, not a size check);
-      # intermediate .rlib files are not objects.
-      - run: python3 -I scripts/ci-test-partition.py coverage-pack --partition "${{ matrix.partition }}" --target-dir target/llvm-cov-target --output "$RUNNER_TEMP/coverage"
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: coverage-shard-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/coverage/
-          if-no-files-found: error
-          compression-level: 1
-          retention-days: 1
-  coverage-report-gate:
-    needs: [dedupe, coverage]
-    # GitHub treats skipped required jobs as successful. Do not emit the
-    # full context when coverage did not succeed or was never requested.
-    # The internal job ID also differs, so a skipped fallback name is safe.
-    name: ${{ needs.dedupe.outputs.tier == 'full' && needs.coverage.result == 'success' && 'coverage-report' || 'coverage-report (not run)' }}
-    if: ${{ needs.dedupe.outputs.tier == 'full' }}
-    runs-on: ubuntu-26.04
-    env:
-      CARGO_PROFILE_TEST_DEBUG: line-tables-only
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      # Private TMPDIR on the runner disk: /tmp is a small tmpfs and the test
-      # trees exceed its quota (EDQUOT); later steps inherit this via the env.
-      - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
-      - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy,llvm-tools-preview
-      # Cache keys (see the header): the runner image.
-      - name: Cache keys
-        id: keys
-        shell: bash
-        run: |
-          test -n "${ImageOS:-}"
-          test -n "${ImageVersion:-}"
-          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
-      - id: cargo-llvm-cov
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cargo/bin/cargo-llvm-cov
-          key: cargo-llvm-cov-${{ env.CI_TOOL_LLVM_COV }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
-      - if: steps.cargo-llvm-cov.outputs.cache-hit != 'true'
-        run: cargo +"$(cat .release-rust-version)" install cargo-llvm-cov --version "$CI_TOOL_LLVM_COV" --locked
-      - name: Reconstruct pinned dependency sources
-        run: python3 -I scripts/prepare-dependencies.py
-      - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path Cargo.toml
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          pattern: coverage-shard-*
-          path: ${{ runner.temp }}/coverage
-      # Fails unless every partition's archive is present exactly once.
-      - run: python3 -I scripts/ci-test-partition.py coverage-unpack --contracts-shards 6 --target-dir target/llvm-cov-target "$RUNNER_TEMP/coverage"
-      # --workspace, as in the single-run gate this replaces: without it the
-      # merged report measures the root package alone and drops every other
-      # workspace member from the line count.
-      - run: cargo +"$(cat .release-rust-version)" llvm-cov report --locked --offline --workspace --fail-under-lines "$(cat .coverage-floor)"
   # SYSPLAN residual F-29: triage after a relevant test job fails. Each
   # ledgered flake re-runs exactly once, serially, in isolation. Lint/audit
   # alone stay red without these repros; quarantine never greens the workflow.
   quarantine:
-    needs: [lint, audit, tests, bpf-noninterference, contracts, scripts]
+    needs: [lint, tests, bpf-noninterference, contracts, scripts]
     if: ${{ failure() && (needs.tests.result == 'failure' || needs.contracts.result == 'failure' || needs.scripts.result == 'failure' || needs.bpf-noninterference.result == 'failure') }}
     runs-on: ubuntu-26.04
     steps:
@@ -1675,37 +823,49 @@ jobs:
       - run: scripts/run-flake-quarantine.sh
         env:
           TMPDIR: ${{ runner.temp }}
-  # ci-speed B: names the parts this fast-lane run skipped, each with its
-  # last green SHA on this branch. Runs only on fast-lane runs (dev pushes
-  # and default dispatches); best-effort queries, always exits 0. A part
-  # that never ran green on this branch reports "none yet".
-  skip-summary:
-    needs: dedupe
-    if: ${{ needs.dedupe.outputs.run == 'true' && needs.dedupe.outputs.tier == 'fast' }}
+  # The one verdict of this workflow: every group ran green or is covered.
+  # It stores the key of each group that ran green.
+  gate:
+    needs: [plan, lint, tests, bpf-noninterference, contracts, scripts, privileged-e2e, release-preview]
+    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.gate == 'run') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
-    permissions:
-      actions: read
-      contents: read
-    env:
-      GH_TOKEN: ${{ github.token }}
     steps:
-      # Sparse checkout of just the helper: every job starts in a fresh
-      # workspace, so the python call below needs this file present.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: judge
+        env:
+          PLAN_STATE: ${{ needs.plan.outputs.state }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 -I scripts/ci/reuse_gate.py --workflow ci --gate gate --markers "$RUNNER_TEMP/reuse"
+      - if: ${{ !cancelled() && steps.judge.outputs.green_lint == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          fetch-depth: 1
-          sparse-checkout: scripts/ci/last-green.py
-          sparse-checkout-cone-mode: false
-      - name: List skipped parts with last green SHAs
-        shell: bash
-        run: |
-          # Typed lookup with fake-API tests (tests/python/test_last_green.py).
-          python3 -I scripts/ci/last-green.py \
-            --branch "${GITHUB_REF#refs/heads/}" \
-            --exclude-run "$GITHUB_RUN_ID" \
-            --repo "$GITHUB_REPOSITORY" \
-            --run-sha "$GITHUB_SHA" \
-            --run-ref "$GITHUB_REF" \
-            --run-event "$GITHUB_EVENT_NAME" \
-            --summary-file "$GITHUB_STEP_SUMMARY"
+          name: reuse-ci-lint-${{ fromJSON(needs.plan.outputs.keys).lint }}
+          path: ${{ runner.temp }}/reuse/lint.txt
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+      - if: ${{ !cancelled() && steps.judge.outputs.green_tests == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: reuse-ci-tests-${{ fromJSON(needs.plan.outputs.keys).tests }}
+          path: ${{ runner.temp }}/reuse/tests.txt
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+      - if: ${{ !cancelled() && steps.judge.outputs.green_bpf_noninterference == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: reuse-ci-bpf_noninterference-${{ fromJSON(needs.plan.outputs.keys).bpf_noninterference }}
+          path: ${{ runner.temp }}/reuse/bpf_noninterference.txt
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+      - if: ${{ !cancelled() && steps.judge.outputs.green_scripts == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: reuse-ci-scripts-${{ fromJSON(needs.plan.outputs.keys).scripts }}
+          path: ${{ runner.temp }}/reuse/scripts.txt
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true

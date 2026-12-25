@@ -26,7 +26,7 @@ HEADER = (
     "# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>",
     "# Pinned pkcs11-check install for the CI cell (scripts/ci/pkcs11-check-cell.sh).",
     "# Installed with `pip install --require-hashes -r scripts/ci/pkcs11-check-requirements.txt` by the pkcs11-check-smoke and",
-    "# pkcs11-check-full jobs in .github/workflows/privileged-tests.yml. Every requirement",
+    "# pkcs11-check-full jobs of the privileged workflows (privileged-*.yml). Every requirement",
     "# carries the sha256 of each published artifact (all wheels plus the sdist),",
     "# so any runner Python resolves the same bytes. Generated 2026-12-05 from the",
     "# working 0.3.5 closure via the PyPI JSON API; to regenerate on a version bump,",

@@ -7,20 +7,14 @@
 //! decodes them against the frozen receipt-bound table and carries the
 //! private validated tail through the owned H3 routed call into the
 //! consuming admission result. No model construction, no public object
-//! projection. These tests pin the emission preconditions (a)-(d), the
-//! lane gate and the absence properties; the full-record cursor/pending
+//! projection. The full-record cursor/pending
 //! behavior lives in `object_producer_full_record_mixed_cursor_and_pending`.
 
-use object_producer_strip_lexer::strip_rust_prose;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 #[path = "support/object_adapter.rs"]
 mod adapter;
-#[path = "support/transport_boundaries.rs"]
-mod transport_boundaries;
-
-mod object_producer_strip_lexer;
 #[path = "../src/test_support/split_sources.rs"]
 mod split_sources;
 include!("object_producer_activation/part_001.rs");

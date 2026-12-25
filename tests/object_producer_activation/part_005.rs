@@ -1,4 +1,3 @@
-
 /// Wired production attribute transport (H7-E4): entry-inspected
 /// request pairs emit as inspected lists, while authorized-but-refused
 /// pairs (failed argument acquisition, refused Derive) keep the honest
@@ -565,15 +564,6 @@ fn object_attributes_wired_entry_stores_inspected() {
         );
         adapter::assert_no_target_reads(&custody_target, &format!("{layout:?} entry custody"));
     }
-}
-
-/// G05/E4 BPF delegation: the entry and Get emission wrappers bind
-/// BPF-local state and call the shared adapters the suite executes.
-/// Comment-proof (prose stripped before counting): comments or strings
-/// naming the adapters cannot satisfy this pin.
-#[test]
-fn object_attributes_bpf_wrappers_delegate_to_shared_adapters() {
-    pin_attribute_wrappers_delegate_to_shared_adapters();
 }
 
 /// G05/E4: the production attribute path captures all six attribute

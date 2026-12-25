@@ -35,7 +35,7 @@ const GENERIC_COPY: (&str, &str) = (
 /// A refused continuity join still retires the START, faults object
 /// continuity, emits only the base record and counts by what happened:
 /// lost output is ring loss, a failed retirement is an unmatched return,
-/// and no result is read before the join.
+/// and no result is read before the image check and the join.
 #[test]
 fn object_journal_refused_joins_keep_the_base_and_count_the_loss() {
     let main = probe_code("crates/ebpf/src/main.rs");
@@ -80,6 +80,7 @@ fn object_journal_refused_joins_keep_the_base_and_count_the_loss() {
             in_order(
                 body,
                 &[
+                    "image_pair_matches",
                     "continuity_joins(",
                     "return 0;",
                     "object_fill_return(",

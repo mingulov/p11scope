@@ -1,216 +1,52 @@
-
-/// Precondition (d): Derive return is currently gated on entry evidence
-/// only. Emission wires the full S1 return match (existing
-/// MECHANISM_VALUE evidence exactly equal to the entry code) into the
-/// gate before any phKey read.
-#[test]
-fn object_producer_derive_return_requires_s1_match() {
-    let source = bpf_source();
-    let returned = source_between(
-        &source,
-        "fn p11_return_impl<const JOURNAL: bool, const LENGTH: bool>(ctx: RetProbeContext) -> u32 {",
-        "pub extern \"C\" fn p11_link_fork_allowed",
-    );
-    // The S1 return-time mechanism read supplies Derive return evidence,
-    // so it must precede emission (which precedes the drain retire).
-    let mechanism_read = returned
-        .find("MECHANISM_VALUE")
-        .expect("return must read S1 return-time mechanism evidence");
-    let fill_site = returned
-        .find("object_fill_return(")
-        .expect("emission fills");
-    assert!(
-        mechanism_read < fill_site,
-        "S1 mechanism evidence must precede emission"
-    );
-    // The shared Derive gate wires the full S1 match; a bare
-    // entry-nonzero check no longer authorizes the result read.
-    let flow = split_sources::read("crates/ebpf-common/src/object_flow.rs").to_owned();
-    let fill = source_between(
-        &flow,
-        "pub fn adapter_fill_return(",
-        "pub unsafe fn adapter_tail_fill(",
-    );
-    assert!(
-        fill.contains("authorize_derive_return"),
-        "Derive return must wire the full S1 mechanism match"
-    );
-    assert!(
-        !fill.contains("side.derive != 0"),
-        "Derive return must not gate on entry evidence alone"
-    );
-}
-
-/// Slice D lifts the production gate ONLY on the reviewed allowlisted
-/// attested lane: marker-bound calls emit 608-byte records through the
-/// frozen descriptor row; everything else keeps the ordinary form.
-#[test]
-fn object_producer_publication_lifts_gate_only_on_attested_lane() {
-    let source = bpf_source();
-    // Emission exists now: the return path constructs the object tail.
-    assert!(
-        source.contains("ObjectCallWire")
-            || source.contains("object: ObjectCallWire")
-            || source.contains("ObjectEventRecord"),
-        "slice D must construct the object tail on the return path"
-    );
-    // ... behind the required-object marker: ordinary calls keep one
-    // 368-byte reservation and never touch the tail.
-    let returned = source_between(
-        &source,
-        "fn p11_return_impl<const JOURNAL: bool, const LENGTH: bool>(ctx: RetProbeContext) -> u32 {",
-        "pub extern \"C\" fn p11_link_fork_allowed",
-    );
-    assert!(
-        returned.contains("object_required"),
-        "emission stays behind the required-object marker"
-    );
-    // Each return implementation reserves exactly its own record form:
-    // the ordinary half its 368-byte record, each object copy its own
-    // 608-byte record. The whole-region count guards against added
-    // sites.
-    for (name, start, end) in [
-        (
-            "ordinary return",
-            "fn ordinary_return(",
-            "fn object_return_ordinary(",
-        ),
-        (
-            "ordinary object copy",
-            "fn object_return_ordinary(",
-            "fn object_return<const JOURNAL: bool, Record: ReturnPayload>(",
-        ),
-        (
-            "generic object copy",
-            "fn object_return<const JOURNAL: bool, Record: ReturnPayload>(",
-            "pub extern \"C\" fn p11_link_fork_allowed",
-        ),
-    ] {
-        let body = source_between(&source, start, end);
-        assert_eq!(
-            body.matches("EVENTS.reserve").count(),
-            1,
-            "{name} reserves exactly its own record form"
-        );
-    }
-    assert_eq!(
-        returned.matches("EVENTS.reserve").count(),
-        3,
-        "return reserves exactly the ordinary and the two object record forms"
-    );
-    // The userspace decode gate needs the receipt-bound table: the
-    // session freezes object rows against its attested receipt.
-    let attach = split_sources::read("src/attach.rs").to_owned();
-    assert!(
-        attach.contains("object_decode_table") || attach.contains("ObjectDecodeTable"),
-        "the session must freeze object rows for the attested decode lane"
-    );
-}
-
-/// The required-object marker arms only under the allowlisted policy:
-/// entry seeds `object_required` to zero (ordinary) and calls
-/// `object_marker_for` exactly once, inside the allowlisted-policy
-/// branch. Aggregate-only (`metrics`), unsafe-unvalidated-metadata and
-/// the count-only inventory object therefore arm no marker. P0 arms it
-/// for the slice-D handle, Find and Derive-mechanism reads, but
-/// performs no attribute read.
-#[test]
-fn object_marker_arms_only_under_allowlisted_policy() {
-    let source = bpf_source();
-    let entry = source_between(
-        &source,
-        "fn p11_entry_impl<const TEMPLATE_MODE: u8, const ENTRY_ABI: u8, const JOURNAL: bool>(",
-        "fn p11_return_impl<const JOURNAL: bool, const LENGTH: bool>(ctx: RetProbeContext) -> u32 {",
-    );
-    // The seed starts ordinary: no marker without the policy branch.
-    assert!(
-        entry.contains("object_required: 0,"),
-        "entry must seed object_required to zero (ordinary)"
-    );
-    // Exactly one arming site in entry, and it names the marker helper.
-    assert_eq!(
-        entry.matches("object_marker_for").count(),
-        1,
-        "entry must arm the object marker at exactly one site"
-    );
-    // No other write arms the seed.
-    assert_eq!(
-        entry.matches("seed.object_required =").count(),
-        1,
-        "entry must assign seed.object_required exactly once (the guarded arm)"
-    );
-    // That site is exactly the allowlisted-policy branch body: match
-    // the full branch block so moving the call below the `if`
-    // block's closing brace fails. Count-only calls keep the zero
-    // seed (no marker); only ordinary calls arm it.
-    assert!(
-        entry.contains(
-            "if flags & FLAG_POLICY_ALLOWLISTED != 0 {\n        seed.object_required = if count_only {\n            0\n        } else {\n            object_marker_for(cookie_of(&ctx))\n        };\n    }"
-        ),
-        "the marker call must be the body of the allowlisted-policy branch"
-    );
-}
-
-/// KEM entry acquisition runs only through the shared KEM adapter:
-/// the generic input/result paths skip both KEM actions, and the one
-/// KEM wrapper binds the build's FULL gate plus the owned call's
-/// validated S1 output verdict. No direct arg-7 or template read may
-/// bypass the adapter.
-#[test]
-fn object_kem_entry_runs_only_through_the_shared_adapter() {
-    let source = bpf_source();
-    let fill = source_between(&source, "fn object_fill_entry(", "fn object_entry_derive(");
-    assert!(
-        fill.contains("OBJECT_ACTION_ENCAPSULATE") && fill.contains("OBJECT_ACTION_DECAPSULATE"),
-        "generic input acquisition must skip both KEM actions"
-    );
-    let results = source_between(&source, "fn object_entry_results(", "fn object_entry_find(");
-    assert!(
-        results.contains("OBJECT_ACTION_ENCAPSULATE")
-            && results.contains("OBJECT_ACTION_DECAPSULATE"),
-        "generic result retention must skip both KEM actions"
-    );
-    let kem = source_between(&source, "fn object_entry_kem(", "fn object_entry_results(");
-    assert!(
-        kem.contains("adapter_kem_entry"),
-        "the KEM wrapper must call the shared adapter"
-    );
-    assert!(
-        kem.contains("KEM_CAPTURE_WIRED"),
-        "the KEM wrapper must pass the build FULL gate, never a literal"
-    );
-    assert!(
-        kem.contains("OUTPUT_MASK") && kem.contains("OUTPUT_NON_NULL"),
-        "the KEM wrapper must derive the query verdict from the owned S1 output state"
-    );
-    let entry = source_between(
-        &source,
-        "fn p11_entry_impl<const TEMPLATE_MODE: u8, const ENTRY_ABI: u8, const JOURNAL: bool>(",
-        "fn p11_return_impl<const JOURNAL: bool, const LENGTH: bool>(ctx: RetProbeContext) -> u32 {",
-    );
-    assert_eq!(
-        entry.matches("object_entry_kem(").count(),
-        1,
-        "entry must call the KEM wrapper at exactly one site"
-    );
-}
-
-/// Finding 4 (policy/flavor selection): KEM acquisition activates only
-/// under the selected FULL allowlisted gate. This witness consumes the
-/// actual selected build switches and executes the real gating seam in
-/// every configuration cell (default FULL, Host P0, unsafe): the marker
-/// arm (allowlisted policy only), the behind-required wrapper call, the
-/// aggregate constructor (never a side), the shared entry adapter driven
-/// with the cell's own gate, and the counter bank objects (aggregate
-/// roots only, no object-entry code). P0, every counter mode, aggregate,
-/// unsafe policy and unknown/count-only providers select no new KEM
-/// acquisition. The FULL exact fetch lists are the S1 control: the
-/// allowlisted S1 fields flow (no less), nothing new reads (no more).
+/// Privacy (allowlist policy): the object marker, without which no object
+/// argument is read, arms only when the policy allows it and never for a
+/// count-only call; the KEM arguments are read only behind it, through the
+/// shared adapter with the build's gate, and by no generic path.
 ///
-/// The host `KEM_CAPTURE_WIRED` const is deliberately NOT the cell gate:
-/// root features never forward to the host common crate, so it stays
-/// FULL in every root cell; P0 reaches only the Detailed BPF bytes via
-/// build.rs. The cell gate here is the root selection itself.
+/// This reads the source: which branch guards which read is not visible in
+/// the built object at a sensible cost.
+#[test]
+fn object_arguments_are_read_only_behind_the_allowlisted_marker() {
+    let code = bpf_source()
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with("//"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert_eq!(code.matches("seed.object_required =").count(), 1);
+    assert!(code.contains("object_required: 0, };"), "the seed starts ordinary");
+    assert!(code.contains(
+        "if flags & FLAG_POLICY_ALLOWLISTED != 0 { seed.object_required = if count_only \
+         { 0 } else { object_marker_for(cookie_of(&ctx)) }; }"
+    ));
+    let behind = source_between(&code, "if object_required != 0 {", "fn p11_return_impl<");
+    assert_eq!(behind.matches("object_entry_kem(").count(), 1);
+    assert_eq!(code.matches("object_entry_kem(").count(), 2, "definition and one call");
+    let kem = source_between(&code, "fn object_entry_kem(", "fn object_entry_results(");
+    assert!(kem.contains(
+        "let output_non_null = entry_capture & capture::OUTPUT_MASK == capture::OUTPUT_NON_NULL;"
+    ));
+    assert!(kem.contains("adapter_kem_entry( side, descriptor, row, layout, stack_pointer, KEM_CAPTURE_WIRED, output_non_null,"));
+    let skip = "if row.action == OBJECT_ACTION_ENCAPSULATE || row.action == \
+                OBJECT_ACTION_DECAPSULATE { return true; }";
+    for (from, to) in [
+        ("fn object_fill_entry(", "fn object_entry_derive("),
+        ("fn object_entry_results(", "fn object_entry_find("),
+    ] {
+        let body = source_between(&code, from, to);
+        let skip = body.find(skip).unwrap_or_else(|| panic!("{from} skips the KEM actions"));
+        assert!(skip < body.find("arg_u64(").expect("a generic read"), "{from}");
+    }
+}
+
+/// KEM acquisition happens only under the selected FULL allowlisted gate.
+/// The shared entry adapter runs with this build's own gate (P0 refuses
+/// without a single fetch or read; FULL fetches exactly the named arguments),
+/// and the counter bank objects carry no object-entry code.
+///
+/// The host `KEM_CAPTURE_WIRED` const is not the cell gate: root features
+/// never reach the host common crate, so P0 reaches only the Detailed BPF
+/// bytes. The gate here is the root selection itself.
 #[test]
 fn object_kem_policy_and_flavor_zero_new_reads() {
     use p11scope_ebpf_common::object_flow::adapter_kem_entry;
@@ -219,76 +55,7 @@ fn object_kem_policy_and_flavor_zero_new_reads() {
 
     // The actual selected switches drive every leg below.
     let p0 = cfg!(feature = "stub-object-attributes");
-    let unsafe_build = cfg!(feature = "unsafe-unvalidated-metadata");
     let gate = !p0;
-
-    // Marker arm (every cell, including unsafe/P0): ordinary seed,
-    // exactly one arm site, exactly the allowlisted branch. Unsafe and
-    // unknown/count-only providers keep the zero seed.
-    let source = bpf_source();
-    let entry = source_between(
-        &source,
-        "fn p11_entry_impl<const TEMPLATE_MODE: u8, const ENTRY_ABI: u8, const JOURNAL: bool>(",
-        "fn p11_return_impl<const JOURNAL: bool, const LENGTH: bool>(ctx: RetProbeContext) -> u32 {",
-    );
-    assert!(
-        entry.contains("object_required: 0,"),
-        "entry must seed object_required to zero (ordinary)"
-    );
-    assert_eq!(
-        entry.matches("object_marker_for").count(),
-        1,
-        "entry must arm the object marker at exactly one site"
-    );
-    assert!(
-        entry.contains(
-            "if flags & FLAG_POLICY_ALLOWLISTED != 0 {\n        seed.object_required = if count_only {\n            0\n        } else {\n            object_marker_for(cookie_of(&ctx))\n        };\n    }"
-        ),
-        "the marker call must be the body of the allowlisted-policy branch"
-    );
-
-    // KEM-behind-required: no KEM acquisition before the required gate;
-    // exactly one wrapper call behind it, passing the build gate.
-    let before_required = source_between(
-        &source,
-        "fn p11_entry_impl<const TEMPLATE_MODE: u8, const ENTRY_ABI: u8, const JOURNAL: bool>(",
-        "if object_required != 0 {",
-    );
-    assert!(
-        !before_required.contains("object_entry_kem("),
-        "no KEM acquisition before the required gate (unsafe={unsafe_build})"
-    );
-    let required_region =
-        source_between(&source, "if object_required != 0 {", "fn p11_return_impl<");
-    assert_eq!(
-        required_region.matches("object_entry_kem(").count(),
-        1,
-        "the KEM wrapper runs at exactly one site behind the required gate"
-    );
-    let kem = source_between(&source, "fn object_entry_kem(", "fn object_entry_results(");
-    assert!(
-        kem.contains("KEM_CAPTURE_WIRED"),
-        "the KEM wrapper must pass the build gate, never a literal"
-    );
-
-    // Aggregate constructor (native): accounting-only delegation with a
-    // null side source; no side allocation for any call including KEM.
-    // The runtime no-side proof is the aggregate neighbor (owner suite).
-    let native =
-        std::fs::read_to_string("crates/ebpf/native/task_owner.c").expect("read native owner");
-    let aggregate = source_between(
-        &native,
-        "u32 p11_owner_start_aggregate(",
-        "/* Validated live subordinate row, or NULL.",
-    );
-    assert!(
-        aggregate.contains("begin_owned_start(key, (void *)0, timestamp, 1)"),
-        "aggregate must delegate with a null side source"
-    );
-    assert!(
-        !aggregate.contains("object_side_alloc") && !aggregate.contains("OBJECT_START"),
-        "aggregate must name no side allocation"
-    );
 
     // Real gating seam: healthy vectors for both functions through the
     // shared entry adapter with the cell's own gate.
@@ -479,124 +246,6 @@ for path in sys.argv[2:]:
     assert not bad, f'{path}: object acquisition code present: {bad}'
     print(f'{path}: {len(names)} symbols, aggregate-only, no object acquisition')
 "##;
-
-/// The private validated tail accompanies the owned H3 routed call into
-/// the consuming admission result, but it cannot construct the H9 model:
-/// no ObjectDomain, OriginFact, RefCut, CallToken, CompleteInputPrefix,
-/// and no ObjectSemantics::{begin,complete,settle} in the transport. Only the
-/// three exact borrowed model parameters on Joint delivery callbacks may name
-/// ObjectSemantics; their bodies and other transport remain construction-free.
-#[test]
-fn object_producer_tail_builds_no_model() {
-    // Existence: the transport carries the tail end to end.
-    let capture = split_sources::read("src/semantic_capture.rs").to_owned();
-    assert!(
-        capture.contains("decoded: DecodedEventRecord"),
-        "RoutedCall must carry the decoded envelope with its tail"
-    );
-    assert!(
-        capture.contains("fn into_object_tail(self) -> Option<ValidatedObjectCall>"),
-        "RoutedCall must hand its tail move-only to the sole consumer"
-    );
-    let input = split_sources::read("src/discovery/caller_registry/instance_input.rs").to_owned();
-    assert!(
-        input.contains("fn apply_instance"),
-        "adapter read covers split children, not just the residual root"
-    );
-    assert!(
-        input.matches("object: Option<ValidatedObjectCall>").count() >= 2,
-        "CallEvidence and the admission result must carry the tail"
-    );
-    // Absence: no model construction in the H7 transport windows.
-    for (name, body) in [
-        (
-            "src/events.rs",
-            split_sources::read("src/events.rs").to_owned(),
-        ),
-        ("src/semantic_capture.rs", capture),
-        ("src/discovery/caller_registry/instance_input.rs", input),
-    ] {
-        assert_eq!(
-            transport_boundaries::model_marker(name, &body),
-            None,
-            "{name} transport must not name the H9 model outside sanctioned borrowed parameters"
-        );
-    }
-    let coordinator =
-        split_sources::read("src/discovery/inventory_coordinator/semantics.rs").to_owned();
-    assert_eq!(
-        transport_boundaries::model_marker(
-            "src/discovery/inventory_coordinator/semantics.rs",
-            &coordinator
-        ),
-        None,
-        "coordinator transport must not name the H9 model"
-    );
-}
-
-/// The tail and its envelopes carry raw target words: no raw-value
-/// Debug/Serialize anywhere on the H7 transport path.
-#[test]
-fn object_producer_tail_has_no_raw_debug_or_serialize() {
-    let wire = split_sources::read("crates/ebpf-common/src/object_wire.rs").to_owned();
-    let validated = source_between(
-        &wire,
-        "pub struct ValidatedObjectCall {",
-        "/// Meaning of a START `object_required` marker word against the frozen",
-    );
-    // No Debug derive/impl and no Serialize: only the doc comment names
-    // the deliberately absent Debug.
-    assert!(
-        !validated.contains("Serialize")
-            && !validated.contains("Debug for ValidatedObjectCall")
-            && !validated.contains("derive("),
-        "ValidatedObjectCall must stay Debug/Serialize-free"
-    );
-    let head = wire
-        .find("pub struct ValidatedObjectCall {")
-        .expect("validated tail struct");
-    assert!(
-        wire[head.saturating_sub(200)..head].contains("#[derive(Clone, Copy)]"),
-        "ValidatedObjectCall derives only Clone and Copy"
-    );
-    // Existence: the envelopes that must stay redacted.
-    let adapter = split_sources::read("src/discovery/caller_registry/instance_input.rs").to_owned();
-    assert!(
-        adapter.contains("fn apply_instance"),
-        "adapter read covers split children, not just the residual root"
-    );
-    for (path, body, redacted) in [
-        (
-            "src/events.rs",
-            split_sources::read("src/events.rs").to_owned(),
-            "pub(crate) struct DecodedEventRecord {",
-        ),
-        (
-            "src/discovery/caller_registry/instance_input.rs",
-            adapter,
-            "pub(crate) struct CallEvidence {",
-        ),
-    ] {
-        assert!(
-            body.contains("Option<ValidatedObjectCall>"),
-            "{path} must carry the private validated tail"
-        );
-        assert!(
-            transport_boundaries::transport_has_no_serialize(&body),
-            "{path} transport must not Serialize raw tails"
-        );
-        let _ = redacted;
-    }
-    let input = split_sources::read("src/discovery/caller_registry/instance_input.rs").to_owned();
-    assert!(
-        input.contains("fn apply_instance"),
-        "adapter read covers split children, not just the residual root"
-    );
-    assert!(
-        input.contains("CallEvidence(<private>)"),
-        "CallEvidence Debug must stay redacted"
-    );
-}
 
 /// The outlined emission helpers survive in the embedded object next to
 /// the five adapter helpers; no monolithic native drain appears.

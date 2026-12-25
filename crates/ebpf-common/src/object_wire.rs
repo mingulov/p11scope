@@ -249,6 +249,19 @@ pub struct ValidatedObjectCall {
     tail: [u8; OBJECT_TAIL_BYTES],
 }
 
+/// Raw target words are never printed: implementing `Debug` for the validated
+/// call makes this ambiguous, so it stops compiling. That also keeps every
+/// envelope holding one from deriving it.
+const _: () = {
+    trait NotDebug<Marker> {
+        fn holds() {}
+    }
+    impl<T> NotDebug<()> for T {}
+    struct IsDebug;
+    impl<T: core::fmt::Debug> NotDebug<IsDebug> for T {}
+    let _ = <ValidatedObjectCall as NotDebug<_>>::holds;
+};
+
 impl ValidatedObjectCall {
     /// Validate one complete tail against its frozen descriptor row.
     pub fn validate(tail: &[u8], descriptor: &ObjectDescriptorWire) -> Option<Self> {

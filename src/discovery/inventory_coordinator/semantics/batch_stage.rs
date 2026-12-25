@@ -505,15 +505,23 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.name_lost_images(domain, images, CallLoss::Unrouted);
     }
 
-    /// Name the process of each image with its lost calls.
+    /// Name the process of each image with its lost calls. Unrouted calls of
+    /// unknown processes have a total of their own; the others get it here.
     pub(super) fn name_lost_images(
         &mut self,
         domain: NativeDomainId,
-        images: BTreeMap<(u64, u64), u64>,
+        mut images: BTreeMap<(u64, u64), u64>,
         why: CallLoss,
     ) {
+        let mut unknown: u64 = images.values().sum();
+        // A zero cookie is no process at all.
+        images.retain(|(cookie, _), _| *cookie != 0);
         for (caller, calls) in self.semantic_bindings.callers_of_images(domain, images) {
             self.registry.count_lost_calls(caller, None, calls, why);
+            unknown -= calls;
+        }
+        if why != CallLoss::Unrouted {
+            self.registry.count_lost_calls_of_unknown(unknown, why);
         }
     }
 

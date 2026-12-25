@@ -97,8 +97,8 @@ pub(crate) fn unjoined_shed_counts(outcomes: &[TickOutcome]) -> BTreeMap<&'stati
 }
 
 /// The calls that go with a dropped batch or report: the shed ones by route
-/// label, and all of them by the program image that made them, so that the
-/// drop can still name the process.
+/// label, and all of them by the program image that made them (zero when it
+/// is not known), so that the drop can still name the process.
 #[derive(Default)]
 pub(crate) struct DroppedCalls {
     pub(crate) shed: BTreeMap<&'static str, u64>,
@@ -117,9 +117,6 @@ impl DroppedCalls {
                 continue;
             };
             let image = call.image();
-            if image.task_cookie == 0 {
-                continue;
-            }
             let images = match call.route() {
                 Route::Joined(_) => &mut dropped.joined_images,
                 Route::Unknown(_) | Route::Pending => &mut dropped.shed_images,

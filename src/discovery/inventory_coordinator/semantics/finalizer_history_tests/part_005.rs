@@ -615,6 +615,8 @@ fn calls_of_a_dropped_batch_name_their_process() {
             unrouted_call(domain, 41, 2),
             joined_call(domain, 41, 3),
             unrouted_call(domain, 77, 4),
+            joined_call(domain, 77, 6),
+            joined_call(domain, 0, 7),
             unrouted_call(domain, 41, 5),
         ];
         let report = TickReport::scripted_with_disposition(outcomes, Vec::new(), None, None, false);
@@ -628,6 +630,16 @@ fn calls_of_a_dropped_batch_name_their_process() {
     coordinator.abandon_stranded_semantic_batches(&mut lane);
     assert_eq!(lane.shed_calls_disclosed(), 3);
     assert_eq!(missing_calls_of(&mut coordinator, CallerId(9)), expected);
+    let gaps = coordinator.registry().settled_gaps_for_test();
+    let unknown: Vec<_> = gaps
+        .iter()
+        .filter(|gap| gap.subject == NO_ROW && gap.caller.is_none())
+        .map(|gap| (gap.pid, gap.reason.as_str()))
+        .collect();
+    assert_eq!(
+        unknown,
+        [(None, "2 calls of unknown processes: the batch that held them was dropped")]
+    );
     // Refused when it came, and told by the next commit.
     let (mut coordinator, mut lane, domain) = drop_test_lanes();
     coordinator.semantic_finalizer = Some(SessionFinalizerState::new(domain));
@@ -669,8 +681,8 @@ fn unrouted_calls_of_a_process_with_a_refused_key_history_are_its_own() {
     assert_eq!(coordinator.registry().foreign_unrouted_calls(), 2);
 }
 
-/// A call whose record does not fit its process and provider gets no row, so
-/// the report names the process with it.
+/// A call of a function that key operations cannot use gets no row, so the
+/// report names the process with it.
 #[test]
 fn a_call_with_a_refused_record_names_its_process() {
     let (mut coordinator, mut lane, domain) = drop_test_lanes();
@@ -686,7 +698,8 @@ fn a_call_with_a_refused_record_names_its_process() {
         missing_calls_of(&mut coordinator, CallerId(9)),
         [(
             NO_ROW.to_string(),
-            "2 calls: they could not be matched to the process and its provider".to_string()
+            "2 calls: the function they called could not be matched to a key operation"
+                .to_string()
         )]
     );
 }

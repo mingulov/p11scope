@@ -60,6 +60,15 @@ impl CallerRegistry {
         *total = total.saturating_add(calls);
     }
 
+    /// Calls that got no row, of processes that are not known: one row for
+    /// each cause has them all.
+    pub(crate) fn count_lost_calls_of_unknown(&mut self, calls: u64, why: CallLoss) {
+        if calls != 0 {
+            let unknown = &mut self.gap_log.lost_calls.entry(why).or_default().unknown;
+            *unknown = unknown.saturating_add(calls);
+        }
+    }
+
     /// The account above as it stands: caller, calls and why, only of the
     /// calls that have a row.
     #[cfg(test)]
@@ -162,7 +171,11 @@ impl CallerRegistry {
                 .iter()
                 // The unrouted total above has these already.
                 .filter(|(why, _)| **why != CallLoss::Unrouted)
-                .map(|(_, lost)| lost.named.len() as u64 + u64::from(lost.further != 0))
+                .map(|(_, lost)| {
+                    lost.named.len() as u64
+                        + u64::from(lost.further != 0)
+                        + u64::from(lost.unknown != 0)
+                })
                 .sum::<u64>()
             + u64::from(self.gap_log.exhaustion_aggregate.is_some())
             + self.gap_log.demoted_placed_aggregates.len() as u64
@@ -367,6 +380,13 @@ impl CallerRegistry {
                     None,
                     lost.further,
                     " of further processes",
+                )))
+                .chain((lost.unknown != 0).then_some((
+                    None,
+                    None,
+                    None,
+                    lost.unknown,
+                    " of unknown processes",
                 )));
             for (caller, module, pid, calls, whose) in rows {
                 let gap = RegistryGap {

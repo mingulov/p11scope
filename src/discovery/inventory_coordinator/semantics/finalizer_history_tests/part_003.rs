@@ -652,6 +652,16 @@ fn a_lost_call_of_a_followed_process_barriers_also_after_an_old_refusal() {
             matches!(evidence, H3DispositionEvidence::StagedLoss { barrier: 3 }),
             "{fence_passed}: {evidence:?}"
         );
+        // They are its own calls, not those of an unknown other.
+        assert_eq!(coordinator.registry().foreign_unrouted_calls(), 0);
+        assert_eq!(
+            missing_calls_of(&mut coordinator, CallerId(10)),
+            [(
+                NAMED.to_string(),
+                "2 calls: no scan proved the provider load they used".to_string()
+            )]
+        );
+        assert_eq!(unrouted_subject_calls(&coordinator, OTHER), 0);
     }
 }
 

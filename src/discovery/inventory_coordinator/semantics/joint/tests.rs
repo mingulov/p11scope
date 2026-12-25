@@ -293,10 +293,10 @@ fn stage_peek_skips_custody_refused_input() {
 /// its named gap for its caller.
 #[test]
 fn stage_next_sheds_only_genuine_refusals() {
-    use crate::discovery::caller_registry::CallerId;
     use crate::discovery::caller_registry::instance_input::{
         ConversionRefusal, JointRegistrationWindow,
     };
+    use crate::discovery::caller_registry::{CALLS_WITHOUT_ROW_SUBJECT, CallerId};
 
     fn batch(entries: &[(u64, ConversionRefusal)]) -> PreparedSemanticBatch {
         PreparedSemanticBatch::new(
@@ -335,6 +335,23 @@ fn stage_next_sheds_only_genuine_refusals() {
             .into_iter()
             .map(|gap| (gap.caller, gap.subject, gap.reason))
             .collect();
+        // Each real loss is counted for its process; a setup call is none.
+        registry.stage_settled_aggregates();
+        registry.publish();
+        let missing: Vec<_> = registry
+            .settled_gaps_for_test()
+            .iter()
+            .filter(|gap| gap.subject == CALLS_WITHOUT_ROW_SUBJECT)
+            .map(|gap| gap.reason.clone())
+            .collect();
+        let refused = |reason| entries.iter().filter(|(_, why)| *why == reason).count();
+        let slot = "1 calls: the function they called could not be matched to a key operation";
+        assert_eq!(
+            missing.iter().any(|row| row == slot),
+            refused(ConversionRefusal::Slot) == 1
+        );
+        let setup = refused(ConversionRefusal::CountOnlyIrrelevant);
+        assert_eq!(missing.is_empty(), setup == entries.len());
         (batch.into_h3().shed_floor, gaps)
     }
     let gap = |reason: &str| {

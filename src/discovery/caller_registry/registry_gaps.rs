@@ -42,6 +42,8 @@ pub(crate) enum CallLoss {
     InstanceRefused,
     /// Their record could not be matched to the process and its provider.
     RecordRefused,
+    /// The function they called is not one that key operations can use.
+    FunctionNotUsable,
     /// The batch that held them was dropped before it was applied.
     BatchDropped,
     /// More calls came in one step than it takes.
@@ -52,9 +54,11 @@ impl CallLoss {
     pub(crate) const fn subject(self) -> &'static str {
         match self {
             Self::Unrouted => UNROUTED_CALLER_SUBJECT,
-            Self::InstanceRefused | Self::RecordRefused | Self::BatchDropped | Self::PastLimit => {
-                CALLS_WITHOUT_ROW_SUBJECT
-            }
+            Self::InstanceRefused
+            | Self::RecordRefused
+            | Self::FunctionNotUsable
+            | Self::BatchDropped
+            | Self::PastLimit => CALLS_WITHOUT_ROW_SUBJECT,
             Self::ReceiptCut
             | Self::BirthNotChecked
             | Self::InstanceRetired
@@ -78,6 +82,9 @@ impl CallLoss {
             Self::CommitGivenUp => "the commit that held them was given up",
             Self::InstanceRefused => "the provider load they used could not be confirmed in time",
             Self::RecordRefused => "they could not be matched to the process and its provider",
+            Self::FunctionNotUsable => {
+                "the function they called could not be matched to a key operation"
+            }
             Self::BatchDropped => "the batch that held them was dropped",
             Self::PastLimit => "more calls came at once than one step takes",
         }
@@ -85,11 +92,13 @@ impl CallLoss {
 }
 
 /// The lost calls of one cause: by process and provider, with the pid of the
-/// process, and the calls of the processes past the bound.
+/// process, the calls of the processes past the bound, and those of processes
+/// that were not known.
 #[derive(Default)]
 pub(crate) struct LostCalls {
     named: BTreeMap<(CallerId, Option<ModuleId>), (Option<u32>, u64)>,
     further: u64,
+    unknown: u64,
 }
 
 owned_state! {

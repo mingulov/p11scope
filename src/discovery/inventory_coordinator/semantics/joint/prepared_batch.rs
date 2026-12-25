@@ -450,7 +450,11 @@ impl PreparedSemanticBatch {
                     );
                     // One with no caller was named by its image before.
                     if let Some(caller) = entry.caller {
-                        registry.count_lost_calls(caller, None, 1, CallLoss::RecordRefused);
+                        let why = match reason {
+                            ConversionRefusal::Slot => CallLoss::FunctionNotUsable,
+                            _ => CallLoss::RecordRefused,
+                        };
+                        registry.count_lost_calls(caller, None, 1, why);
                     }
                 }
                 registry.record_gap(RegistryGap {

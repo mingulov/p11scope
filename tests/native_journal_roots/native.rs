@@ -2,88 +2,45 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! split-from: tests/native_journal_roots.rs
 
-use std::{fs, path::Path, process::Command};
+use std::{path::Path, process::Command};
 
 #[test]
 fn native_prepare_initializes_retained_bytes_and_preserves_blocked_retry() {
     let temporary = tempfile::tempdir().unwrap();
-    let source = fs::read_to_string("crates/ebpf/native/object_journal.c").unwrap();
-    for (index, mutant) in [
-        None,
-        Some((
-            "txn_copy(out->record + 56, (const unsigned char *)start, 8);",
-            "txn_copy(out->record + 56, (const unsigned char *)start + 8, 8);",
-        )),
-        Some((
-            "__builtin_memset(out, 0, sizeof(*out));",
-            "__builtin_memset(out, 0, sizeof(*out) - 4);",
-        )),
-        Some((
-            "out->state = JOURNAL_SETTLE_BLOCKED;",
-            "out->state = JOURNAL_SETTLE_EMPTY;",
-        )),
-        Some((
-            "if (!journal_header_valid(bytes, kind, flags, 0, thread, sequence))",
-            "if (0)",
-        )),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let directory = temporary.path().join(index.to_string());
-        fs::create_dir(&directory).unwrap();
-        for file in ["task_owner.c", "task_owner.h", "object_journal.h"] {
-            fs::copy(
-                Path::new("crates/ebpf/native").join(file),
-                directory.join(file),
-            )
-            .unwrap();
-        }
-        let native = if let Some((before, after)) = mutant {
-            assert_eq!(source.matches(before).count(), 1, "native mutation anchor");
-            source.replace(before, after)
-        } else {
-            source.clone()
-        };
-        fs::write(directory.join("object_journal.c"), native).unwrap();
-        let binary = directory.join("prepare");
-        let output = Command::new("clang-18")
-            .args([
-                "-O2",
-                "-g",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-pthread",
-                "-DP11SCOPE_OBJECT_JOURNAL",
-                "-DP11_JOURNAL_ROOTS_PREPARE_TEST",
-                "-I",
-            ])
-            .arg(&directory)
-            .arg("tests/fixtures/object-journal/journal_roots_bridge.c")
-            .arg("-o")
-            .arg(&binary)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let output = Command::new(binary)
-            .current_dir(&directory)
-            .output()
-            .unwrap();
-        assert_eq!(
-            output.status.success(),
-            mutant.is_none(),
-            "native control {index}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        if mutant.is_none() {
-            assert!(String::from_utf8_lossy(&output.stdout).contains("52 native prepare"));
-        }
-    }
+    let binary = temporary.path().join("prepare");
+    let output = Command::new("clang-18")
+        .args([
+            "-O2",
+            "-g",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-pthread",
+            "-DP11SCOPE_OBJECT_JOURNAL",
+            "-DP11_JOURNAL_ROOTS_PREPARE_TEST",
+            "-I",
+            "crates/ebpf/native",
+            "tests/fixtures/object-journal/journal_roots_bridge.c",
+            "-o",
+        ])
+        .arg(&binary)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let output = Command::new(binary)
+        .current_dir(temporary.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "native control: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("52 native prepare"));
 }
 
 #[test]

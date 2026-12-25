@@ -526,6 +526,22 @@ pub(super) fn key_operation_calls(
     (rows, named)
 }
 
+/// Print each wait of the key history that its watchdog had to end.
+pub(super) fn print_waits(report: &serde_json::Value) {
+    let waits: Vec<_> = list(report, "gaps")
+        .iter()
+        .filter(|gap| {
+            gap["subject"]
+                .as_str()
+                .is_some_and(|it| it.contains("no progress"))
+        })
+        .collect();
+    eprintln!("waits ended by the watchdog: {}", waits.len());
+    for gap in waits {
+        eprintln!("  {}: {}", gap["subject"], gap["reason"]);
+    }
+}
+
 /// The processes the key-operation rows of one library file name, and when
 /// each last used a mechanism.
 pub(super) fn mechanism_use(report: &serde_json::Value, inode: u64) -> Vec<(u32, u64)> {

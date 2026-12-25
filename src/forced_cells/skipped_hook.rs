@@ -85,8 +85,10 @@ fn record_skips() -> Recording {
     signer.finish(Duration::from_secs(60));
     // The passes after its end settle what it called.
     std::thread::sleep(Duration::from_secs(3));
+    let stop = std::time::Instant::now();
     observer.interrupt();
     let status = observer.wait(Duration::from_secs(90));
+    eprintln!("stop took {:.1} s", stop.elapsed().as_secs_f64());
     let mut made: Vec<u64> = counter
         .stop(&folder)
         .into_iter()
@@ -220,6 +222,7 @@ fn privileged_forced_skipped_program_change_hook_leaves_a_clean_stop() {
         .iter()
         .filter(|made| **made >= recording.gate_ns)
         .count() as u64;
+    pkcs11::print_waits(&recording.report);
     let (rows, named) =
         pkcs11::key_operation_calls(&recording.report, recording.inode, recording.signer);
     eprintln!("made {made} of them {after_gate} after the gate: rows {rows} named {named}");

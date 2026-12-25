@@ -87,6 +87,7 @@ impl WeakProcessCustody {
             .is_some_and(|held| Arc::ptr_eq(&held, original))
     }
 
+    #[cfg(any(test, feature = "test-hook"))]
     pub fn over(pin: &Arc<PidPin>, charge: KeptWith) -> Self {
         Self {
             original: Arc::downgrade(pin),

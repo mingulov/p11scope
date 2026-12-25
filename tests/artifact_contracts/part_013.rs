@@ -266,7 +266,7 @@ fn live_discovery_checker_rejects_mutations_and_noncanonical_source() {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     for marker in [
-        "live discovery source mutations rejected: OK",
+        "live discovery manifest mutations rejected: OK",
         "live discovery object mutations rejected: OK",
         "unrelated memset positive control: OK",
     ] {

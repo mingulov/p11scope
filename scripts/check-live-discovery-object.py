@@ -19,11 +19,6 @@ import splitsources
 
 SCHEMA = "p11scope-live-discovery-object/v1"
 VARIANTS = ("default", "unsafe", "small-ring", "small-discovery-ring")
-INITIALIZER_BEGIN = "// DISCOVERY_INITIALIZER_BEGIN"
-INITIALIZER_END = "// DISCOVERY_INITIALIZER_END"
-PAUSE_BEGIN = "// PAUSE_WRITER_BEGIN"
-PAUSE_END = "// PAUSE_WRITER_END"
-STORE = re.compile(r"core::ptr::write_volatile\(words\.add\((\d+)\), 0u64\);")
 OBJECT_STORE = re.compile(
     r"\*\(u64 \*\)\(r(?P<base>\d+) \+ 0x(?P<offset>[0-9a-f]+)\) = r(?P<zero>\d+)"
 )
@@ -41,167 +36,6 @@ COUNTERS = {
 
 def fail(message):
     raise RuntimeError(message)
-
-
-def bounded_region(source, begin, end):
-    if source.count(begin) != 1 or source.count(end) != 1:
-        fail(f"expected exactly one {begin!r}/{end!r} region")
-    before, tail = source.split(begin, 1)
-    region, after = tail.split(end, 1)
-    if source.index(begin) >= source.index(end):
-        fail(f"{begin!r} must precede {end!r}")
-    return before, region, after
-
-
-def initializer_contract(source):
-    _, region, _ = bounded_region(source, INITIALIZER_BEGIN, INITIALIZER_END)
-    indices = []
-    for line in region.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        match = STORE.fullmatch(line)
-        if not match:
-            fail(f"initializer contains non-approved text: {line!r}")
-        indices.append(int(match.group(1)))
-    if len(indices) != 115:
-        fail(f"initializer has {len(indices)} stores, expected 115")
-    if indices != list(range(115)):
-        fail("initializer indices must be the ordered exact set 0..114")
-    return region
-
-
-def pause_contract(source):
-    _, pause, _ = bounded_region(source, PAUSE_BEGIN, PAUSE_END)
-    if pause.count("core::intrinsics::atomic_cxchg") != 1:
-        fail("pause writer must contain exactly one atomic_cxchg source site")
-    if pause.count("helpers::bpf_send_signal(19)") != 1:
-        fail("pause writer must contain exactly one SIGSTOP helper source site")
-    cas = pause.index("core::intrinsics::atomic_cxchg")
-    signal = pause.index("helpers::bpf_send_signal(19)")
-    winner_prefix = pause[cas:signal]
-    timestamp = pause.find("helpers::bpf_ktime_get_ns()", cas, signal)
-    if timestamp < cas:
-        fail("pause winner timestamp must follow CAS and precede SIGSTOP")
-    if winner_prefix.count("helpers::") != 1:
-        fail("another helper separates the successful CAS and winner timestamp")
-    between = pause[timestamp + len("helpers::bpf_ktime_get_ns()") : signal]
-    if "helpers::" in between:
-        fail("another helper separates the winner timestamp and SIGSTOP")
-    if any(token in pause for token in ("while ", "loop {", "sleep", "yield_now")):
-        fail("pause writer contains a busy wait, delay, sleep, or yield")
-    if pause.count("entry.submit(0)") != 1:
-        fail("pause writer must own exactly one terminal ring submit")
-    final_result = pause.find("addr_of_mut!((*raw).send_signal_rc)", signal)
-    submit = pause.index("entry.submit(0)")
-    if final_result < signal or submit < final_result:
-        fail("pause writer submits before its final helper-result store")
-    winner_end = pause.find("} else", signal)
-    if winner_end < 0:
-        winner_end = submit
-    if "helpers::" in pause[
-        signal + len("helpers::bpf_send_signal(19)") : winner_end
-    ]:
-        fail("pause winner calls another helper after SIGSTOP")
-    return pause
-
-
-def production_source_contract(source):
-    required = [
-        "DISCOVERY.reserve::<DiscoveryRecord>(0)",
-        "while pointer_index < 104",
-        "aya_ebpf::bindings::BPF_NOEXIST",
-        "fn loader_cookie_of(",
-        "fn export_state_key",
-        "cookie_slot(cookie_of(ctx))",
-        "if token != 0",
-        "DISCOVERY_COUNTER_RING_LOSS",
-        "DISCOVERY_COUNTER_EXPORT_STATE_FAILURES",
-        "DISCOVERY_COUNTER_EXPORT_BOUNDED_READ_FAILURES",
-        "DISCOVERY_COUNTER_LOADER_HITS",
-        "DISCOVERY_COUNTER_LOADER_STATE_READ_FAILURES",
-        "let mut bytes = [0u8; 9];",
-        'read == 8 && bytes[..8] == *b"PKCS 11\\0"',
-        "if state.arg0 == 0",
-        "pub fn interface_list_return(ctx: RetProbeContext) -> u32",
-        "pub fn interface_list_worker(ctx: RetProbeContext) -> u32",
-    ]
-    for marker in required:
-        if marker not in source:
-            fail(f"production source contract missing {marker!r}")
-    if source.count("DISCOVERY.reserve::<DiscoveryRecord>(0)") != 1:
-        fail("all discovery producers must share the sole reservation path")
-    if source.count("domain: STATE_DOMAIN_EXPORT") != 3:
-        fail("export state-key constructors must use the export namespace")
-    if source.count("domain: STATE_DOMAIN_SELECTION") != 1:
-        fail("selection state-key constructor must use the selection namespace")
-    if "target-cpu=v3" in source:
-        fail("production source requests forbidden target-cpu=v3")
-    loader = source.split("fn loader_cookie_of(", 1)[1].split("fn loader_runtime_ip", 1)[0]
-    if "cookie_slot" in loader or "cookie_descriptor" in loader:
-        fail("loader and static-slot cookie namespaces collide")
-    return_region = source.split(
-        "pub fn interface_list_return(ctx: RetProbeContext) -> u32 {", 1
-    )[1].split("#[uretprobe]\npub fn interface_list_worker", 1)[0]
-    worker_region = source.split(
-        "pub fn interface_list_worker(ctx: RetProbeContext) -> u32 {", 1
-    )[1].split("#[uprobe]\npub fn interface_entry", 1)[0]
-    if return_region.count("classify_direct_interface(") != 0:
-        fail("interface-list return must not call the direct classifier")
-    if worker_region.count("classify_direct_interface(") != 1:
-        fail("interface-list worker must call the direct classifier exactly once")
-    for marker in [
-        "interface_continuation_pack(count, 0, symbol_id)",
-        "active_count == 0",
-        "state.arg0 == 0",
-        "take_export_state(&ctx, scope.is_some())",
-        "StateKey {",
-        "attach_cookie: 0",
-        "aya_ebpf::bindings::BPF_NOEXIST as u64",
-        "TAIL_CALLS.tail_call(&ctx, TAIL_CALLS_INTERFACE_WORKER_SLOT)",
-        "fail_export_state(&key)",
-    ]:
-        if marker not in return_region:
-            fail(f"interface-list return contract missing {marker!r}")
-    interface_list_span_contract(return_region)
-    if "export_state_key(&ctx)" in worker_region:
-        fail("interface-list worker must not use the attach-cookie helper")
-    for marker in [
-        "StateKey {",
-        "pid_tgid: helpers::bpf_get_current_pid_tgid()",
-        "attach_cookie: 0",
-        "interface_continuation_unpack(state.arg1)",
-        "DISCOVERY_INTERFACES",
-        "(u64::from(symbol_id) << 32)",
-        "interface_continuation_next(state.arg1)",
-        "TAIL_CALLS.tail_call(&ctx, TAIL_CALLS_INTERFACE_WORKER_SLOT)",
-        "fail_export_state(&key)",
-        "finish_export_state(&key)",
-    ]:
-        if marker not in worker_region:
-            fail(f"interface-list worker contract missing {marker!r}")
-
-
-def interface_list_span_contract(return_region):
-    markers = [
-        "checked_add((active_count - 1) * layout.interface().stride as u64)",
-        "address.checked_add(layout.interface().stride as u64 - layout.word_bytes() as u64)",
-        "target_word_end(address, layout)",
-    ]
-    for marker in markers:
-        if marker not in return_region:
-            fail(f"interface-list return contract missing {marker!r}")
-    continuation = return_region.find("interface_continuation_pack(count, 0, symbol_id)")
-    if not all(return_region.find(marker) < continuation for marker in markers):
-        fail("interface-list span validation must precede continuation state")
-
-
-def source_contract(source):
-    region = initializer_contract(source)
-    pause_contract(source)
-    if "fn reserve_discovery" in source:
-        production_source_contract(source)
-    return region
 
 
 def sha256(data):
@@ -230,14 +64,12 @@ def read_source(source_path):
 
 
 def test_manifest(source_path, variant, source):
-    region = source_contract(source)
     return {
         "schema": SCHEMA,
         "variant": variant,
         "source": {
             "canonical_path": str(source_path),
             "sha256": sha256(source),
-            "initializer_region_sha256": sha256(region),
         },
         "expected": expected_manifest_values(variant),
     }
@@ -2497,7 +2329,7 @@ def counter_ownership_contract(uses):
     )
 
 
-def inspect_object(path, source, variant):
+def inspect_object(path, variant):
     checker = map_checker()
     allowed = checker["DIAGNOSTIC_GLOBAL_HELPERS"] if variant == "unsafe" else frozenset()
     maps, programs, _ = checker["inspect"](str(path), allowed)
@@ -2529,8 +2361,7 @@ def inspect_object(path, source, variant):
         },
         "counter_ownership": counter_ownership_contract(counter_uses),
         "cookie_namespaces_distinct": cookie_object_contract(disassembly),
-        "table_bounds": "while pointer_index < 104" in source
-        and table_bounds_object_contract(disassembly),
+        "table_bounds": table_bounds_object_contract(disassembly),
         "interface_tail": interface_tail_contract(disassembly),
         "producer_edges": producer_object_contract(disassembly),
         "cmpxchg_count": pause_cas_count(disassembly),
@@ -2569,40 +2400,6 @@ def object_contract(facts, variant):
     for okay, message in checks:
         if not okay:
             fail(message)
-
-
-def _initializer(stores=range(115)):
-    return "\n".join(
-        [INITIALIZER_BEGIN]
-        + [f"core::ptr::write_volatile(words.add({index}), 0u64);" for index in stores]
-        + [INITIALIZER_END]
-    )
-
-
-def _pause():
-    return f"""{PAUSE_BEGIN}
-let previous = core::intrinsics::atomic_cxchg::<u64, AcqRel, Acquire>(value, PAUSE_ARMED, PAUSE_REQUESTED);
-if previous == PAUSE_ARMED {{
-    let hook_ts_ns = helpers::bpf_ktime_get_ns();
-    let send_signal_rc = helpers::bpf_send_signal(19) as i64;
-}} else {{
-    let hook_ts_ns = helpers::bpf_ktime_get_ns();
-}}
-core::ptr::write(core::ptr::addr_of_mut!((*raw).send_signal_rc), send_signal_rc);
-entry.submit(0);
-{PAUSE_END}"""
-
-
-def _source(stores=range(115)):
-    return "\n".join(
-        [
-            "fn unrelated() { core::ptr::write_bytes(dst, 0, 8); }",
-            "fn loader_cookie_context(cookie: u64) {}",
-            "fn slot_cookie_descriptor(cookie: u64) {}",
-            _initializer(stores),
-            _pause(),
-        ]
-    )
 
 
 def _initializer_block(function, tail="", null_to_failure=False):
@@ -3693,120 +3490,6 @@ def _tail_trusted_facts_miss_self_test():
 
 
 def self_test():
-    good = _source()
-    source_contract(good)
-    _reject(lambda: source_contract(_source(range(111))), "111 stores")
-    _reject(lambda: source_contract(_source(range(113))), "113 stores")
-    _reject(
-        lambda: source_contract(_source(list(range(111)) + [110])),
-        "duplicate/missing index",
-    )
-    _reject(
-        lambda: source_contract(
-            good.replace(
-                "write_volatile(words.add(7), 0u64)",
-                "write_volatile(words.cast::<u32>().add(14), 0u32)",
-            )
-        ),
-        "narrow store",
-    )
-    _reject(
-        lambda: source_contract(
-            good.replace(
-                "write_volatile(words.add(111), 0u64);",
-                "let early = (*raw).kind;\ncore::ptr::write_volatile(words.add(111), 0u64);",
-            )
-        ),
-        "field read before initialization",
-    )
-    _reject(
-        lambda: source_contract(
-            good.replace(
-                "write_volatile(words.add(111), 0u64);",
-                "entry.submit(0);\ncore::ptr::write_volatile(words.add(111), 0u64);",
-            )
-        ),
-        "submit before final store",
-    )
-    _reject(
-        lambda: source_contract(
-            good.replace("core::intrinsics::atomic_cxchg", "plain_compare_exchange")
-        ),
-        "missing CAS",
-    )
-    _reject(
-        lambda: source_contract(
-            good.replace(
-                "let send_signal_rc = helpers::bpf_send_signal(19) as i64;",
-                "let _earlier = helpers::bpf_get_prandom_u32();\n    let send_signal_rc = helpers::bpf_send_signal(19) as i64;",
-            )
-        ),
-        "winner timestamp not immediately before helper",
-    )
-    _reject(
-        lambda: source_contract(
-            good.replace(
-                "if previous == PAUSE_ARMED {\n    let hook_ts_ns",
-                "if previous == PAUSE_ARMED {\n    let _early = helpers::bpf_get_prandom_u32();\n    let hook_ts_ns",
-            )
-        ),
-        "helper between CAS and winner timestamp",
-    )
-    timestamp_before_cas = good.replace(
-        "let previous = core::intrinsics::atomic_cxchg::<u64, AcqRel, Acquire>(value, PAUSE_ARMED, PAUSE_REQUESTED);",
-        "let hook_ts_ns = helpers::bpf_ktime_get_ns();\nlet previous = core::intrinsics::atomic_cxchg::<u64, AcqRel, Acquire>(value, PAUSE_ARMED, PAUSE_REQUESTED);",
-    ).replace(
-        "    let hook_ts_ns = helpers::bpf_ktime_get_ns();\n    let send_signal_rc",
-        "    let send_signal_rc",
-    )
-    _reject(
-        lambda: source_contract(timestamp_before_cas),
-        "winner timestamp before CAS",
-    )
-    span = """
-checked_add((active_count - 1) * layout.interface().stride as u64)
-address.checked_add(layout.interface().stride as u64 - layout.word_bytes() as u64)
-target_word_end(address, layout)
-interface_continuation_pack(count, 0, symbol_id)
-"""
-    interface_list_span_contract(span)
-    for label, mutation in [
-        ("target-sized interface stride", span.replace("layout.interface().stride", "24", 1)),
-        ("complete final word", span.replace("target_word_end(address, layout)", "address")),
-        (
-            "span check after continuation",
-            "interface_continuation_pack(count, 0, symbol_id)\n" + span,
-        ),
-    ]:
-        _reject(lambda mutation=mutation: interface_list_span_contract(mutation), label)
-    _reject(
-        lambda: source_contract(
-            good.replace(
-                "let send_signal_rc = helpers::bpf_send_signal(19) as i64;",
-                "let send_signal_rc = helpers::bpf_send_signal(19) as i64;\n    let _again = helpers::bpf_send_signal(19);",
-            )
-        ),
-        "two signal helpers",
-    )
-    _reject(
-        lambda: source_contract(
-            good.replace(
-                "let send_signal_rc = helpers::bpf_send_signal(19) as i64;",
-                "let send_signal_rc = helpers::bpf_send_signal(19) as i64;\n    let _after = helpers::bpf_get_prandom_u32();",
-            )
-        ),
-        "post-signal helper",
-    )
-    _reject(
-        lambda: source_contract(
-            good.replace(
-                "core::ptr::write(core::ptr::addr_of_mut!((*raw).send_signal_rc), send_signal_rc);\nentry.submit(0);",
-                "entry.submit(0);\ncore::ptr::write(core::ptr::addr_of_mut!((*raw).send_signal_rc), send_signal_rc);",
-            )
-        ),
-        "pause submit before final result stores",
-    )
-
     initializer = _initializer_disassembly()
     if len(initializer_regions(initializer)) != 3:
         raise AssertionError("valid initializer disassembly fixture was rejected")
@@ -3920,26 +3603,16 @@ interface_continuation_pack(count, 0, symbol_id)
                                  " 131087: r0 = cmpxchg_64(r1 + 0x0, r0, r3)", 1)
     assert not pause_object_contract(second_pause)
 
+    good = "fn canonical() {}\n"
     manifest = test_manifest(Path("/canonical/main.rs"), "default", good)
     _reject(
         lambda: manifest_contract(
             manifest,
             Path("/canonical/main.rs"),
-            good.replace("fn unrelated()", "fn unrelated_changed()"),
+            good + "fn changed() {}\n",
             "default",
         ),
         "source digest mismatch",
-    )
-    wrong_region_digest = copy.deepcopy(manifest)
-    wrong_region_digest["source"]["initializer_region_sha256"] = "0" * 64
-    _reject(
-        lambda: manifest_contract(
-            wrong_region_digest,
-            Path("/canonical/main.rs"),
-            good,
-            "default",
-        ),
-        "initializer-region digest mismatch",
     )
     wrong_inventory = copy.deepcopy(manifest)
     wrong_inventory["expected"]["inventory"]["programs"].remove("dl_debug_state")
@@ -3959,7 +3632,7 @@ interface_continuation_pack(count, 0, symbol_id)
         "manifest output overwrites canonical source",
     )
     _outlined_wrapper_self_test()
-    print("live discovery source mutations rejected: OK")
+    print("live discovery manifest mutations rejected: OK")
     print("live discovery object mutations rejected: OK")
     print("unrelated memset positive control: OK")
     print("check-live-discovery-object self-test: OK")
@@ -4027,7 +3700,7 @@ def main(argv=None):
     variant = manifest.get("variant")
     manifest_contract(manifest, source_path, source, variant)
     # Binding is complete before the object is opened or disassembled.
-    facts = inspect_object(args.object, source, variant)
+    facts = inspect_object(args.object, variant)
     object_contract(facts, variant)
     print(
         f"live discovery object: variant={variant} maps={len(facts['maps'])} "

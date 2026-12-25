@@ -177,12 +177,11 @@ pub(in crate::inventory) fn module_json(
                     // The EXEC-joined kernel word, published decoded like
                     // `modules[].identity.device` — never the raw word and
                     // never the stat-domain `callers[].image.exe.dev`.
-                    let device =
-                        scopekit_identity::dev::KernelDev::from_word(pid.exe.dev).decode();
+                    let device = pid.exe.id.device();
                     serde_json::json!({
                         "exe": pid.exe.path,
                         "dev": {"major": device.major, "minor": device.minor},
-                        "ino": pid.exe.ino,
+                        "ino": pid.exe.id.ino(),
                         "resolution": pid.exe.resolution.json_label(),
                         "identity_ambiguous": pid.exe.identity_ambiguous(),
                         "identity_candidates": pid.exe.identity_candidates,

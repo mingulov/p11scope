@@ -1,11 +1,10 @@
 
 fn watched(path: &Path, soname: &[u8]) -> WatchedProvider {
-    let (dev, ino) = record_identity_of(path);
+    let id = record_identity_of(path);
     WatchedProvider {
         path: path.to_path_buf(),
         soname: soname.to_vec(),
-        dev,
-        ino,
+        id: Some(id),
     }
 }
 
@@ -18,43 +17,14 @@ fn analyzed(
     let mut state = ExtensiveState::new();
     state.set_enabled(true);
     state.set_watched_for_test(watched);
-    state.learn_scan_path(cache_key_of(exe), exe);
+    state.learn_scan_path(record_identity_of(exe), exe);
     for lib in libs {
-        state.learn_scan_path(cache_key_of(lib), lib);
+        state.learn_scan_path(record_identity_of(lib), lib);
     }
-    let (dev, ino) = record_identity_of(exe);
-    let hint = state.analyze_executable(dev, ino);
+    let id = record_identity_of(exe);
+    let hint = state.analyze_executable(id);
     let _ = dir;
     (hint, state)
-}
-
-#[test]
-fn kdev_key_decodes_kernel_dev() {
-    assert_eq!(
-        kdev_key(0x103_00001, 802),
-        ObjectKey {
-            device: Device {
-                major: 0x103,
-                minor: 1
-            },
-            inode: 802
-        }
-    );
-    assert_eq!(
-        kdev_key(0, 0),
-        ObjectKey {
-            device: Device { major: 0, minor: 0 },
-            inode: 0
-        }
-    );
-    // Live round-trip: the recorded pair decodes back to the
-    // scan-learned key on this machine's filesystem.
-    let dir = tempfile::tempdir().unwrap();
-    let exe = write_elf(dir.path(), "rt", &build_elf(&ElfSpec::exe(&[])));
-    let (dev, ino) = record_identity_of(&exe);
-    assert_eq!(kdev_key(dev, ino), cache_key_of(&exe));
-    assert!(!ExeIdentity { dev, ino }.absent());
-    assert!(ExeIdentity { dev: 0, ino: 0 }.absent());
 }
 
 #[test]
@@ -63,10 +33,7 @@ fn learn_scan_path_bounds_cache() {
     state.set_enabled(true);
     // Disabled captures learn nothing (zero footprint when off).
     let mut off = ExtensiveState::new();
-    let key = |inode| ObjectKey {
-        device: Device { major: 8, minor: 1 },
-        inode,
-    };
+    let key = |ino| KernelExeId::from_record((8 << 20) | 1, ino);
     off.learn_scan_path(key(7), Path::new("/z"));
     assert_eq!(off.path_cache_len_for_test(), 0);
     state.learn_scan_path(key(0), Path::new("/x"));
@@ -443,19 +410,19 @@ fn elf_needed_capture_byte_budget_voids_analysis() {
     let exe2 = write_elf(dir.path(), "exe2", &build_elf(&ElfSpec::exe(&[])));
     let mut state = ExtensiveState::new();
     state.set_enabled(true);
-    state.learn_scan_path(cache_key_of(&exe), &exe);
-    state.learn_scan_path(cache_key_of(&exe2), &exe2);
-    let (dev, ino) = record_identity_of(&exe);
+    state.learn_scan_path(record_identity_of(&exe), &exe);
+    state.learn_scan_path(record_identity_of(&exe2), &exe2);
+    let id = record_identity_of(&exe);
     assert_eq!(
-        state.analyze_executable(dev, ino),
+        state.analyze_executable(id),
         StaticHint::NoStaticLinkWithinScope
     );
     assert_eq!(state.analyses_run_for_test(), 1);
     // A spent capture budget refuses the next miss before any
     // work; the earlier analysis is unaffected.
     state.capture_bytes_charged = HINT_MAX_BYTES_PER_CAPTURE;
-    let (dev2, ino2) = record_identity_of(&exe2);
-    assert_eq!(state.analyze_executable(dev2, ino2), StaticHint::Unknown);
+    let id2 = record_identity_of(&exe2);
+    assert_eq!(state.analyze_executable(id2), StaticHint::Unknown);
     assert_eq!(state.analyses_run_for_test(), 1);
 }
 
@@ -523,15 +490,15 @@ fn elf_needed_verdict_cache_hit_skips_reparse() {
     let mut state = ExtensiveState::new();
     state.set_enabled(true);
     state.set_watched_for_test(vec![watched(&provider, b"libprov.so.1")]);
-    state.learn_scan_path(cache_key_of(&exe), &exe);
-    state.learn_scan_path(cache_key_of(&provider), &provider);
-    let (dev, ino) = record_identity_of(&exe);
+    state.learn_scan_path(record_identity_of(&exe), &exe);
+    state.learn_scan_path(record_identity_of(&provider), &provider);
+    let id = record_identity_of(&exe);
     assert_eq!(
-        state.analyze_executable(dev, ino),
+        state.analyze_executable(id),
         StaticHint::LinksProvider
     );
     assert_eq!(
-        state.analyze_executable(dev, ino),
+        state.analyze_executable(id),
         StaticHint::LinksProvider
     );
     assert_eq!(state.analyses_run_for_test(), 1);
@@ -544,17 +511,17 @@ fn elf_needed_changed_file_refuses_cache_hit() {
     let exe = write_elf(dir.path(), "exe", &build_elf(&ElfSpec::exe(&[])));
     let mut state = ExtensiveState::new();
     state.set_enabled(true);
-    state.learn_scan_path(cache_key_of(&exe), &exe);
-    let (dev, ino) = record_identity_of(&exe);
+    state.learn_scan_path(record_identity_of(&exe), &exe);
+    let id = record_identity_of(&exe);
     assert_eq!(
-        state.analyze_executable(dev, ino),
+        state.analyze_executable(id),
         StaticHint::NoStaticLinkWithinScope
     );
     // Same path and inode, new bytes: the snapshot mismatches,
     // so the hit is refused and the file is re-analyzed.
     std::fs::write(&exe, build_elf(&ElfSpec::exe(&[]))).unwrap();
     assert_eq!(
-        state.analyze_executable(dev, ino),
+        state.analyze_executable(id),
         StaticHint::NoStaticLinkWithinScope
     );
     assert_eq!(state.analyses_run_for_test(), 2);
@@ -566,16 +533,16 @@ fn elf_needed_replaced_path_refuses_stale_key() {
     let exe = write_elf(dir.path(), "exe", &build_elf(&ElfSpec::exe(&[])));
     let mut state = ExtensiveState::new();
     state.set_enabled(true);
-    state.learn_scan_path(cache_key_of(&exe), &exe);
-    let (dev, ino) = record_identity_of(&exe);
+    state.learn_scan_path(record_identity_of(&exe), &exe);
+    let id = record_identity_of(&exe);
     // Atomic rename-over replacement: the path resolves to a
     // provably different inode on every filesystem (remove+create
     // reuses the freed inode on ext4, voiding the premise below).
     let fresh = write_elf(dir.path(), "exe.new", &build_elf(&ElfSpec::exe(&[])));
     std::fs::rename(&fresh, &exe).unwrap();
-    let (new_dev, new_ino) = record_identity_of(&exe);
-    assert_ne!((dev, ino), (new_dev, new_ino), "replacement kept identity");
-    assert_eq!(state.analyze_executable(dev, ino), StaticHint::Unknown);
+    let new_id = record_identity_of(&exe);
+    assert_ne!(id, new_id, "replacement kept identity");
+    assert_eq!(state.analyze_executable(id), StaticHint::Unknown);
     assert_eq!(state.analyses_run_for_test(), 1);
 }
 
@@ -617,21 +584,21 @@ fn elf_needed_changed_exe_snapshot_voids_publication() {
     state.set_enabled(true);
     state.set_watched_for_test(vec![watched(&provider, b"libprov.so.1")]);
     for candidate in [&exe_stable, &exe_changed, &exe_unavail, &provider] {
-        state.learn_scan_path(cache_key_of(candidate), candidate);
+        state.learn_scan_path(record_identity_of(candidate), candidate);
     }
 
     // Stable twin: proper hint, cached.
-    let (sdev, sino) = record_identity_of(&exe_stable);
+    let sid = record_identity_of(&exe_stable);
     assert_eq!(
-        state.analyze_executable(sdev, sino),
+        state.analyze_executable(sid),
         StaticHint::LinksProvider
     );
     assert_eq!(state.verdicts_len_for_test(), 1);
 
     // Changed mid-analysis (append between brackets): Unknown, no insert.
     state.test_exe_mutator = Some(append_byte);
-    let (cdev, cino) = record_identity_of(&exe_changed);
-    assert_eq!(state.analyze_executable(cdev, cino), StaticHint::Unknown);
+    let cid = record_identity_of(&exe_changed);
+    assert_eq!(state.analyze_executable(cid), StaticHint::Unknown);
     assert_eq!(
         state.verdicts_len_for_test(),
         1,
@@ -641,8 +608,8 @@ fn elf_needed_changed_exe_snapshot_voids_publication() {
     // Unavailable post snapshot: Unknown, no insert.
     state.test_exe_mutator = None;
     state.test_fail_exe_post_snapshot = true;
-    let (udev, uino) = record_identity_of(&exe_unavail);
-    assert_eq!(state.analyze_executable(udev, uino), StaticHint::Unknown);
+    let uid = record_identity_of(&exe_unavail);
+    assert_eq!(state.analyze_executable(uid), StaticHint::Unknown);
     assert_eq!(state.verdicts_len_for_test(), 1);
     state.test_fail_exe_post_snapshot = false;
 
@@ -653,15 +620,15 @@ fn elf_needed_changed_exe_snapshot_voids_publication() {
         "pre",
         &build_elf(&ElfSpec::exe(&[b"libprov.so.1"])),
     );
-    state.learn_scan_path(cache_key_of(&exe_pre), &exe_pre);
-    let (pdev, pino) = record_identity_of(&exe_pre);
-    assert_eq!(state.analyze_executable(pdev, pino), StaticHint::Unknown);
+    state.learn_scan_path(record_identity_of(&exe_pre), &exe_pre);
+    let pid = record_identity_of(&exe_pre);
+    assert_eq!(state.analyze_executable(pid), StaticHint::Unknown);
     assert_eq!(state.verdicts_len_for_test(), 1);
     state.test_fail_exe_pre_snapshot = false;
 
     // Stable twin still hints after the failures (cache hit).
     assert_eq!(
-        state.analyze_executable(sdev, sino),
+        state.analyze_executable(sid),
         StaticHint::LinksProvider
     );
     assert_eq!(state.analyses_run_for_test(), 4);
@@ -670,15 +637,15 @@ fn elf_needed_changed_exe_snapshot_voids_publication() {
     let mut full = ExtensiveState::new();
     full.set_enabled(true);
     full.set_watched_for_test(vec![watched(&provider, b"libprov.so.1")]);
-    full.learn_scan_path(cache_key_of(&exe_stable), &exe_stable);
-    full.learn_scan_path(cache_key_of(&provider), &provider);
-    let (fdev, fino) = record_identity_of(&exe_stable);
+    full.learn_scan_path(record_identity_of(&exe_stable), &exe_stable);
+    full.learn_scan_path(record_identity_of(&provider), &provider);
+    let fid = record_identity_of(&exe_stable);
     assert_eq!(
-        full.analyze_executable(fdev, fino),
+        full.analyze_executable(fid),
         StaticHint::LinksProvider
     );
     for index in 0..HINT_MAX_VERDICT_CACHE_ENTRIES - 1 {
-        let key = (
+        let key = KernelExeId::from_record(
             0xffff_ffff_0000_0000u64 + index as u64,
             0xffff_ffff_0000_0000u64 + index as u64,
         );
@@ -699,7 +666,7 @@ fn elf_needed_changed_exe_snapshot_voids_publication() {
     }
     assert_eq!(full.verdicts_len_for_test(), HINT_MAX_VERDICT_CACHE_ENTRIES);
     assert_eq!(
-        full.analyze_executable(fdev, fino),
+        full.analyze_executable(fid),
         StaticHint::LinksProvider
     );
     assert_eq!(full.analyses_run_for_test(), 1);
@@ -708,10 +675,10 @@ fn elf_needed_changed_exe_snapshot_voids_publication() {
         "newstable",
         &build_elf(&ElfSpec::exe(&[b"libprov.so.1"])),
     );
-    full.learn_scan_path(cache_key_of(&exe_new), &exe_new);
-    let (ndev, nino) = record_identity_of(&exe_new);
+    full.learn_scan_path(record_identity_of(&exe_new), &exe_new);
+    let nid = record_identity_of(&exe_new);
     assert_eq!(
-        full.analyze_executable(ndev, nino),
+        full.analyze_executable(nid),
         StaticHint::LinksProvider
     );
     assert_eq!(full.verdicts_len_for_test(), HINT_MAX_VERDICT_CACHE_ENTRIES);
@@ -761,11 +728,11 @@ fn elf_needed_changed_intermediate_voids_required_chain() {
     stable.set_enabled(true);
     stable.set_watched_for_test(vec![watched(&provider, b"libprov.so.1")]);
     for candidate in [&exe, &helper, &provider, &exe_direct] {
-        stable.learn_scan_path(cache_key_of(candidate), candidate);
+        stable.learn_scan_path(record_identity_of(candidate), candidate);
     }
-    let (edev, eino) = record_identity_of(&exe);
+    let eid = record_identity_of(&exe);
     assert_eq!(
-        stable.analyze_executable(edev, eino),
+        stable.analyze_executable(eid),
         StaticHint::LinksProvider
     );
 
@@ -773,16 +740,16 @@ fn elf_needed_changed_intermediate_voids_required_chain() {
     changed.set_enabled(true);
     changed.set_watched_for_test(vec![watched(&provider, b"libprov.so.1")]);
     for candidate in [&exe, &helper, &provider, &exe_direct] {
-        changed.learn_scan_path(cache_key_of(candidate), candidate);
+        changed.learn_scan_path(record_identity_of(candidate), candidate);
     }
     changed.test_intermediate_mutator = Some(append_if_helper);
-    assert_eq!(changed.analyze_executable(edev, eino), StaticHint::Unknown);
+    assert_eq!(changed.analyze_executable(eid), StaticHint::Unknown);
     assert_eq!(changed.verdicts_len_for_test(), 0);
 
     // Neighbor: the direct chain avoids the changed helper.
-    let (ddev, dino) = record_identity_of(&exe_direct);
+    let did = record_identity_of(&exe_direct);
     assert_eq!(
-        changed.analyze_executable(ddev, dino),
+        changed.analyze_executable(did),
         StaticHint::LinksProvider
     );
     assert_eq!(changed.verdicts_len_for_test(), 1);

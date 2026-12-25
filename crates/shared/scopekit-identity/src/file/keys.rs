@@ -175,6 +175,14 @@ impl KernelFileId {
             ino,
         }
     }
+
+    /// The key of a maps row that shows these numbers.
+    pub fn row_key(self) -> scopekit_procfs::maps::ObjectKey {
+        scopekit_procfs::maps::ObjectKey {
+            device: self.dev.decode(),
+            inode: self.ino,
+        }
+    }
 }
 
 #[cfg(test)]

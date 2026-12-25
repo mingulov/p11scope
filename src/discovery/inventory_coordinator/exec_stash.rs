@@ -3,6 +3,7 @@
 //! split-from: src/discovery/inventory_coordinator.rs
 
 use super::*;
+use scopekit_identity::KernelExeId;
 
 owned_state! {
     /// Executable identities taken from EXEC records, and the paths learned for them.
@@ -35,7 +36,7 @@ owned_state! {
         /// refusal: each distinct path probes once per capture, so
         /// backfills and staging batches rebuild the learned map without
         /// re-probing. Bounded; a full cache stops retaining.
-        exe_probe_cache: HashMap<String, Option<(u64, u64)>>,
+        exe_probe_cache: HashMap<String, Option<KernelExeId>>,
         /// Cached observer-timems boottime gate for live-process reads
         /// (the observer's time namespace never changes mid-process).
         timens_boottime_ok: Option<bool>,
@@ -88,7 +89,7 @@ impl ExecStash {
             ),
             counter_row(
                 self.exe_probe_cache.len(),
-                size_of::<(String, Option<(u64, u64)>)>(),
+                size_of::<(String, Option<KernelExeId>)>(),
                 crate::memory_counters::HEAP_MODULE_KEY,
             ),
         ]
@@ -166,8 +167,7 @@ pub(super) const DEFAULT_MAX_EXE_PROBE_CACHE_ENTRIES: usize = 4_096;
 /// hook instant and pid that resolution (a) verifies against.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct StashedExec {
-    pub(super) dev: u64,
-    pub(super) ino: u64,
+    pub(super) id: KernelExeId,
     pub(super) hook_ts_ns: u64,
     pub(super) pid_host: u32,
     /// When the pid was first observed gone: the departed-stash grace
@@ -179,8 +179,8 @@ pub(super) struct StashedExec {
 /// maps-domain `(dev, ino)` to path map plus every teacher
 /// spelling per pair (sorted, deduped).
 pub(super) type LearnedExeMaps = (
-    HashMap<(u64, u64), String>,
-    HashMap<(u64, u64), Vec<String>>,
+    HashMap<KernelExeId, String>,
+    HashMap<KernelExeId, Vec<String>>,
 );
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
@@ -223,7 +223,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// resolution also sees every teacher spelling (see
     /// [`Self::scan_exe_candidates_cached`]).
     #[cfg(test)]
-    pub(crate) fn scan_learned_exe_map(&mut self) -> std::collections::HashMap<(u64, u64), String> {
+    pub(crate) fn scan_learned_exe_map(
+        &mut self,
+    ) -> std::collections::HashMap<KernelExeId, String> {
         Self::scan_exe_identities_cached(
             &self.adapter,
             &mut self.exec_stash.exe_probe_cache,
@@ -257,8 +259,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             };
             let cookie = DomainCookie::new(batch.domain, ticket);
             let exec = StashedExec {
-                dev: record.pointers[0],
-                ino: record.pointers[1],
+                id: KernelExeId::from_record(record.pointers[0], record.pointers[1]),
                 hook_ts_ns: record.hook_ts_ns,
                 pid_host: (record.pid_tgid >> 32) as u32,
                 gone_since: None,
@@ -297,8 +298,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     pub(super) fn resolve_unbound_exe(
         &mut self,
         exec: StashedExec,
-        learned: &HashMap<(u64, u64), String>,
-        all_learned: &HashMap<(u64, u64), Vec<String>>,
+        learned: &HashMap<KernelExeId, String>,
+        all_learned: &HashMap<KernelExeId, Vec<String>>,
     ) -> UnboundExe {
         let trusted = self.proc_reads_trusted();
         let mono_now = crate::attach::monotonic_ns();
@@ -318,14 +319,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             verify: Box::new(crate::discovery::unbound_exe::real_maps_identity),
             all_by_identity: Some(all_learned),
         };
-        self.exec_stash.exe_resolver.resolve(
-            exec.pid_host,
-            exec.dev,
-            exec.ino,
-            exec.hook_ts_ns,
-            &proc,
-            &scan,
-        )
+        self.exec_stash
+            .exe_resolver
+            .resolve(exec.pid_host, exec.id, exec.hook_ts_ns, &proc, &scan)
     }
 
     /// Live-process reads are trusted only under agreeing pidns
@@ -356,9 +352,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     #[cfg(test)]
     pub(super) fn scan_exe_identities_cached(
         adapter: &CallerAdapter<Source>,
-        cache: &mut HashMap<String, Option<(u64, u64)>>,
-        probe: impl Fn(&str) -> Option<(u64, u64)>,
-    ) -> HashMap<(u64, u64), String> {
+        cache: &mut HashMap<String, Option<KernelExeId>>,
+        probe: impl Fn(&str) -> Option<KernelExeId>,
+    ) -> HashMap<KernelExeId, String> {
         Self::scan_exe_candidates_cached(adapter, cache, |_| true, probe).0
     }
 
@@ -370,12 +366,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// executables `wanted` asks for are probed.
     pub(super) fn scan_exe_candidates_cached(
         adapter: &CallerAdapter<Source>,
-        cache: &mut HashMap<String, Option<(u64, u64)>>,
+        cache: &mut HashMap<String, Option<KernelExeId>>,
         wanted: impl Fn(&crate::discovery::caller_registry::ExeIdentity) -> bool,
-        probe: impl Fn(&str) -> Option<(u64, u64)>,
+        probe: impl Fn(&str) -> Option<KernelExeId>,
     ) -> LearnedExeMaps {
         let mut learned = HashMap::new();
-        let mut all: HashMap<(u64, u64), Vec<String>> = HashMap::new();
+        let mut all: HashMap<KernelExeId, Vec<String>> = HashMap::new();
         for record in adapter.records() {
             let Some(exe) = record.exe.as_ref().and_then(|exe| exe.shown()) else {
                 continue;

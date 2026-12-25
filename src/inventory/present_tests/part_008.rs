@@ -526,8 +526,7 @@ fn concise_never_sampled_historical_counts_unknown() {
 
 fn ambiguous_exe(shown: &str, candidates: &[&str]) -> UnboundExe {
     UnboundExe {
-        dev: 35,
-        ino: 99,
+        id: scopekit_identity::KernelExeId::from_record(35, 99),
         path: Some(shown.to_string()),
         resolution: ExeResolution::ScanLearned,
         identity_candidates: candidates.iter().map(|path| path.to_string()).collect(),
@@ -616,8 +615,7 @@ fn concise_ambiguous_marker_uses_richest_member_when_members_disagree() {
 
 fn resolved_exe(path: &str) -> UnboundExe {
     UnboundExe {
-        dev: 8,
-        ino: 99,
+        id: scopekit_identity::KernelExeId::from_record(8, 99),
         path: Some(path.to_string()),
         resolution: ExeResolution::SystemIndex,
         identity_candidates: vec![path.to_string()],

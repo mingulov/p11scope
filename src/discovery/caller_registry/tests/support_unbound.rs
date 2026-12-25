@@ -26,8 +26,7 @@ pub(super) fn unbound_exe(
     resolution: ExeResolution,
 ) -> UnboundExe {
     UnboundExe {
-        dev,
-        ino,
+        id: scopekit_identity::KernelExeId::from_record(dev, ino),
         path: path.map(str::to_string),
         resolution,
         identity_candidates: path.map(|path| vec![path.to_string()]).unwrap_or_default(),

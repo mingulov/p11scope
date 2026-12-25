@@ -35,8 +35,7 @@ fn concise_oldest_pids_survive_the_exe_group_bound() {
         1000,
         1,
         UnboundExe {
-            dev: 0,
-            ino: 0,
+            id: scopekit_identity::KernelExeId::from_record(0, 0),
             path: None,
             resolution: ExeResolution::NoExecRecord,
             identity_candidates: Vec::new(),

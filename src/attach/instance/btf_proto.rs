@@ -272,16 +272,7 @@ pub(in crate::attach) fn maps_keys_for_watch(
     mut raw: Vec<ObjectKey>,
     calib: InstanceFileKey,
 ) -> Vec<ObjectKey> {
-    // The hook reports the raw kernel `s_dev`, not a userspace `st_dev`,
-    // so `libc::major`/`libc::minor` would misread it.
-    let device = scopekit_identity::KernelDev::from_word(calib.dev).decode();
-    raw.push(ObjectKey {
-        device: Device {
-            major: device.major,
-            minor: device.minor,
-        },
-        inode: calib.ino,
-    });
+    raw.push(scopekit_identity::KernelFileId::from_word(calib.dev, calib.ino).row_key());
     raw.sort();
     raw.dedup();
     raw

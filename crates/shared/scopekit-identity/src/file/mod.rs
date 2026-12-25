@@ -10,6 +10,11 @@
 //!   [`KernelFileId`](keys::KernelFileId): the fstat identity and the
 //!   kernel/BPF identity. The third domain, the key of a maps row, is
 //!   `scopekit_procfs::maps::ObjectKey`. No equality across them.
+//! - Module [`kernel_exe`][]:
+//!   [`KernelExeId`](kernel_exe::KernelExeId), the numbers the kernel
+//!   records for a started program, from the record or from the file.
+//! - Module [`mount_key`][]: the row key of an opened file from the
+//!   mount table.
 //! - Module [`rows`][]: [`row_hint`](rows::row_hint) and
 //!   [`row_means`](rows::row_means): a maps row against an opened file.
 //! - Module [`change`][]: the [`Pin`](change::Pin) change detector.
@@ -29,10 +34,13 @@
 pub mod allowlist;
 pub mod change;
 pub mod guard;
+pub mod kernel_exe;
 pub mod keys;
 pub mod map_files;
 pub mod mapped;
+pub mod mount_key;
 pub mod probe;
 pub mod rows;
 
+pub use kernel_exe::KernelExeId;
 pub use keys::{KernelFileId, StatFileId};

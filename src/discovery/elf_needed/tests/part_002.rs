@@ -25,11 +25,11 @@ fn elf_needed_capture_budget_checked_before_span_reads() {
     measure.set_enabled(true);
     measure.set_watched_for_test(vec![watched(&provider, b"libprov.so.1")]);
     for candidate in [&exe, &helper, &provider] {
-        measure.learn_scan_path(cache_key_of(candidate), candidate);
+        measure.learn_scan_path(record_identity_of(candidate), candidate);
     }
-    let (edev, eino) = record_identity_of(&exe);
+    let eid = record_identity_of(&exe);
     assert_eq!(
-        measure.analyze_executable(edev, eino),
+        measure.analyze_executable(eid),
         StaticHint::LinksProvider
     );
     let total = measure.capture_bytes_charged_for_test();
@@ -41,11 +41,11 @@ fn elf_needed_capture_budget_checked_before_span_reads() {
     starved.set_enabled(true);
     starved.set_watched_for_test(vec![watched(&provider, b"libprov.so.1")]);
     for candidate in [&exe, &helper, &provider] {
-        starved.learn_scan_path(cache_key_of(candidate), candidate);
+        starved.learn_scan_path(record_identity_of(candidate), candidate);
     }
     starved.capture_bytes_charged = HINT_MAX_BYTES_PER_CAPTURE - 63;
     let before = starved.capture_bytes_charged_for_test();
-    assert_eq!(starved.analyze_executable(edev, eino), StaticHint::Unknown);
+    assert_eq!(starved.analyze_executable(eid), StaticHint::Unknown);
     assert_eq!(
         starved.capture_bytes_charged_for_test(),
         before + 64,
@@ -59,11 +59,11 @@ fn elf_needed_capture_budget_checked_before_span_reads() {
     exact.set_enabled(true);
     exact.set_watched_for_test(vec![watched(&provider, b"libprov.so.1")]);
     for candidate in [&exe, &helper, &provider] {
-        exact.learn_scan_path(cache_key_of(candidate), candidate);
+        exact.learn_scan_path(record_identity_of(candidate), candidate);
     }
     exact.capture_bytes_charged = HINT_MAX_BYTES_PER_CAPTURE - total;
     assert_eq!(
-        exact.analyze_executable(edev, eino),
+        exact.analyze_executable(eid),
         StaticHint::LinksProvider
     );
     assert_eq!(
@@ -79,15 +79,15 @@ fn elf_needed_capture_budget_checked_before_span_reads() {
     let mut failed = ExtensiveState::new();
     failed.set_enabled(true);
     failed.set_watched_for_test(vec![watched(&provider, b"libprov.so.1")]);
-    failed.learn_scan_path(cache_key_of(&exe_trunc), &exe_trunc);
-    failed.learn_scan_path(cache_key_of(&provider), &provider);
-    let (tdev, tino) = record_identity_of(&exe_trunc);
+    failed.learn_scan_path(record_identity_of(&exe_trunc), &exe_trunc);
+    failed.learn_scan_path(record_identity_of(&provider), &provider);
+    let tid = record_identity_of(&exe_trunc);
     let before_fail = failed.capture_bytes_charged_for_test();
-    assert_eq!(failed.analyze_executable(tdev, tino), StaticHint::Unknown);
+    assert_eq!(failed.analyze_executable(tid), StaticHint::Unknown);
     let after_first = failed.capture_bytes_charged_for_test();
     assert!(after_first > before_fail, "failed parse must charge");
     assert_eq!(failed.verdicts_len_for_test(), 0);
-    assert_eq!(failed.analyze_executable(tdev, tino), StaticHint::Unknown);
+    assert_eq!(failed.analyze_executable(tid), StaticHint::Unknown);
     assert!(
         failed.capture_bytes_charged_for_test() > after_first,
         "duplicate failed work must charge again"
@@ -104,18 +104,18 @@ fn elf_needed_capture_budget_checked_before_span_reads() {
     preserve.set_enabled(true);
     preserve.set_watched_for_test(vec![watched(&provider, b"libprov.so.1")]);
     for candidate in [&exe, &helper, &provider, &exe_direct] {
-        preserve.learn_scan_path(cache_key_of(candidate), candidate);
+        preserve.learn_scan_path(record_identity_of(candidate), candidate);
     }
-    let (ddev, dino) = record_identity_of(&exe_direct);
+    let did = record_identity_of(&exe_direct);
     assert_eq!(
-        preserve.analyze_executable(ddev, dino),
+        preserve.analyze_executable(did),
         StaticHint::LinksProvider
     );
     assert_eq!(preserve.verdicts_len_for_test(), 1);
     preserve.capture_bytes_charged = HINT_MAX_BYTES_PER_CAPTURE - 63;
-    assert_eq!(preserve.analyze_executable(edev, eino), StaticHint::Unknown);
+    assert_eq!(preserve.analyze_executable(eid), StaticHint::Unknown);
     assert!(
-        preserve.verdicts.contains_key(&(ddev, dino)),
+        preserve.verdicts.contains_key(&did),
         "earlier verdict preserved"
     );
 }
@@ -142,21 +142,21 @@ fn elf_needed_capture_budget_gates_provider_and_empty_closure() {
     let mut measure_direct = ExtensiveState::new();
     measure_direct.set_enabled(true);
     measure_direct.set_watched_for_test(vec![watched(&provider, b"libprov.so.1")]);
-    measure_direct.learn_scan_path(cache_key_of(&exe_direct), &exe_direct);
-    measure_direct.learn_scan_path(cache_key_of(&provider), &provider);
-    let (ddev, dino) = record_identity_of(&exe_direct);
+    measure_direct.learn_scan_path(record_identity_of(&exe_direct), &exe_direct);
+    measure_direct.learn_scan_path(record_identity_of(&provider), &provider);
+    let did = record_identity_of(&exe_direct);
     assert_eq!(
-        measure_direct.analyze_executable(ddev, dino),
+        measure_direct.analyze_executable(did),
         StaticHint::LinksProvider
     );
     let total_direct = measure_direct.capture_bytes_charged_for_test();
 
     let mut measure_empty = ExtensiveState::new();
     measure_empty.set_enabled(true);
-    measure_empty.learn_scan_path(cache_key_of(&exe_empty), &exe_empty);
-    let (edev, eino) = record_identity_of(&exe_empty);
+    measure_empty.learn_scan_path(record_identity_of(&exe_empty), &exe_empty);
+    let eid = record_identity_of(&exe_empty);
     assert_eq!(
-        measure_empty.analyze_executable(edev, eino),
+        measure_empty.analyze_executable(eid),
         StaticHint::NoStaticLinkWithinScope
     );
     let total_empty = measure_empty.capture_bytes_charged_for_test();
@@ -165,12 +165,12 @@ fn elf_needed_capture_budget_gates_provider_and_empty_closure() {
     let mut starved_direct = ExtensiveState::new();
     starved_direct.set_enabled(true);
     starved_direct.set_watched_for_test(vec![watched(&provider, b"libprov.so.1")]);
-    starved_direct.learn_scan_path(cache_key_of(&exe_direct), &exe_direct);
-    starved_direct.learn_scan_path(cache_key_of(&provider), &provider);
+    starved_direct.learn_scan_path(record_identity_of(&exe_direct), &exe_direct);
+    starved_direct.learn_scan_path(record_identity_of(&provider), &provider);
     starved_direct.capture_bytes_charged = HINT_MAX_BYTES_PER_CAPTURE - 63;
     let before_direct = starved_direct.capture_bytes_charged_for_test();
     assert_eq!(
-        starved_direct.analyze_executable(ddev, dino),
+        starved_direct.analyze_executable(did),
         StaticHint::Unknown
     );
     assert_eq!(
@@ -182,11 +182,11 @@ fn elf_needed_capture_budget_gates_provider_and_empty_closure() {
     // Starved empty closure: Unknown, no excess read.
     let mut starved_empty = ExtensiveState::new();
     starved_empty.set_enabled(true);
-    starved_empty.learn_scan_path(cache_key_of(&exe_empty), &exe_empty);
+    starved_empty.learn_scan_path(record_identity_of(&exe_empty), &exe_empty);
     starved_empty.capture_bytes_charged = HINT_MAX_BYTES_PER_CAPTURE - 63;
     let before_empty = starved_empty.capture_bytes_charged_for_test();
     assert_eq!(
-        starved_empty.analyze_executable(edev, eino),
+        starved_empty.analyze_executable(eid),
         StaticHint::Unknown
     );
     assert_eq!(
@@ -199,11 +199,11 @@ fn elf_needed_capture_budget_gates_provider_and_empty_closure() {
     let mut exact_direct = ExtensiveState::new();
     exact_direct.set_enabled(true);
     exact_direct.set_watched_for_test(vec![watched(&provider, b"libprov.so.1")]);
-    exact_direct.learn_scan_path(cache_key_of(&exe_direct), &exe_direct);
-    exact_direct.learn_scan_path(cache_key_of(&provider), &provider);
+    exact_direct.learn_scan_path(record_identity_of(&exe_direct), &exe_direct);
+    exact_direct.learn_scan_path(record_identity_of(&provider), &provider);
     exact_direct.capture_bytes_charged = HINT_MAX_BYTES_PER_CAPTURE - total_direct;
     assert_eq!(
-        exact_direct.analyze_executable(ddev, dino),
+        exact_direct.analyze_executable(did),
         StaticHint::LinksProvider
     );
     assert_eq!(
@@ -213,10 +213,10 @@ fn elf_needed_capture_budget_gates_provider_and_empty_closure() {
 
     let mut exact_empty = ExtensiveState::new();
     exact_empty.set_enabled(true);
-    exact_empty.learn_scan_path(cache_key_of(&exe_empty), &exe_empty);
+    exact_empty.learn_scan_path(record_identity_of(&exe_empty), &exe_empty);
     exact_empty.capture_bytes_charged = HINT_MAX_BYTES_PER_CAPTURE - total_empty;
     assert_eq!(
-        exact_empty.analyze_executable(edev, eino),
+        exact_empty.analyze_executable(eid),
         StaticHint::NoStaticLinkWithinScope
     );
     assert_eq!(
@@ -228,15 +228,15 @@ fn elf_needed_capture_budget_gates_provider_and_empty_closure() {
     let mut cached = ExtensiveState::new();
     cached.set_enabled(true);
     cached.set_watched_for_test(vec![watched(&provider, b"libprov.so.1")]);
-    cached.learn_scan_path(cache_key_of(&exe_direct), &exe_direct);
-    cached.learn_scan_path(cache_key_of(&provider), &provider);
+    cached.learn_scan_path(record_identity_of(&exe_direct), &exe_direct);
+    cached.learn_scan_path(record_identity_of(&provider), &provider);
     assert_eq!(
-        cached.analyze_executable(ddev, dino),
+        cached.analyze_executable(did),
         StaticHint::LinksProvider
     );
     cached.capture_bytes_charged = HINT_MAX_BYTES_PER_CAPTURE - 63;
     assert_eq!(
-        cached.analyze_executable(ddev, dino),
+        cached.analyze_executable(did),
         StaticHint::LinksProvider,
         "cache hit needs no reads"
     );
@@ -249,14 +249,14 @@ fn elf_needed_capture_budget_gates_provider_and_empty_closure() {
     // Revalidation neighbor: same inode, new bytes refuse the stale hit.
     let mut reval = ExtensiveState::new();
     reval.set_enabled(true);
-    reval.learn_scan_path(cache_key_of(&exe_empty), &exe_empty);
+    reval.learn_scan_path(record_identity_of(&exe_empty), &exe_empty);
     assert_eq!(
-        reval.analyze_executable(edev, eino),
+        reval.analyze_executable(eid),
         StaticHint::NoStaticLinkWithinScope
     );
     std::fs::write(&exe_empty, build_elf(&ElfSpec::exe(&[]))).unwrap();
     assert_eq!(
-        reval.analyze_executable(edev, eino),
+        reval.analyze_executable(eid),
         StaticHint::NoStaticLinkWithinScope
     );
     assert_eq!(reval.analyses_run_for_test(), 2);
@@ -275,17 +275,17 @@ fn elf_needed_capture_budget_gates_provider_and_empty_closure() {
     let mut late = ExtensiveState::new();
     late.set_enabled(true);
     late.set_watched_for_test(vec![watched(&provider, b"libprov.so.1")]);
-    late.learn_scan_path(cache_key_of(&exe_loader_mixed), &exe_loader_mixed);
-    late.learn_scan_path(cache_key_of(&exe_provider_mixed), &exe_provider_mixed);
-    late.learn_scan_path(cache_key_of(&provider), &provider);
-    let (ldev, lino) = record_identity_of(&exe_loader_mixed);
+    late.learn_scan_path(record_identity_of(&exe_loader_mixed), &exe_loader_mixed);
+    late.learn_scan_path(record_identity_of(&exe_provider_mixed), &exe_provider_mixed);
+    late.learn_scan_path(record_identity_of(&provider), &provider);
+    let lid = record_identity_of(&exe_loader_mixed);
     assert_eq!(
-        late.analyze_executable(ldev, lino),
+        late.analyze_executable(lid),
         StaticHint::LinksPkcs11Loader
     );
-    let (pdev, pino) = record_identity_of(&exe_provider_mixed);
+    let pid = record_identity_of(&exe_provider_mixed);
     assert_eq!(
-        late.analyze_executable(pdev, pino),
+        late.analyze_executable(pid),
         StaticHint::LinksProvider
     );
 }
@@ -346,9 +346,9 @@ fn elf_needed_failed_candidates_consume_object_budget() {
             std::fs::create_dir(&sub).unwrap();
             paths.push(write_elf(&sub, base, &[0u8; 8]));
         }
-        let mut ordered: Vec<(ObjectKey, PathBuf)> = paths
+        let mut ordered: Vec<(KernelExeId, PathBuf)> = paths
             .iter()
-            .map(|path| (cache_key_of(path), path.clone()))
+            .map(|path| (record_identity_of(path), path.clone()))
             .collect();
         ordered.sort();
         let bad_body = if malformed {
@@ -400,7 +400,7 @@ fn transitive_state(provider: &Path, exe: &Path, helper: &Path) -> ExtensiveStat
     state.set_enabled(true);
     state.set_watched_for_test(vec![watched(provider, b"libprov.so.1")]);
     for candidate in [exe, helper, provider] {
-        state.learn_scan_path(cache_key_of(candidate), candidate);
+        state.learn_scan_path(record_identity_of(candidate), candidate);
     }
     state
 }
@@ -428,14 +428,14 @@ fn elf_needed_transitive_cache_revalidates_changed_helper() {
         &build_elf(&ElfSpec::exe(&[b"libhelper.so.1"])),
     );
     let mut state = transitive_state(&provider, &exe, &helper);
-    let (dev, ino) = record_identity_of(&exe);
+    let id = record_identity_of(&exe);
     assert_eq!(
-        state.analyze_executable(dev, ino),
+        state.analyze_executable(id),
         StaticHint::NoStaticLinkWithinScope
     );
     // Stable helper: the hit serves without re-analysis.
     assert_eq!(
-        state.analyze_executable(dev, ino),
+        state.analyze_executable(id),
         StaticHint::NoStaticLinkWithinScope
     );
     assert_eq!(state.analyses_run_for_test(), 1);
@@ -447,14 +447,14 @@ fn elf_needed_transitive_cache_revalidates_changed_helper() {
     )
     .unwrap();
     assert_eq!(
-        state.analyze_executable(dev, ino),
+        state.analyze_executable(id),
         StaticHint::LinksProvider,
         "changed helper must refuse the cached transitive negative"
     );
     assert_eq!(state.analyses_run_for_test(), 2);
     let mut fresh = transitive_state(&provider, &exe, &helper);
     assert_eq!(
-        fresh.analyze_executable(dev, ino),
+        fresh.analyze_executable(id),
         StaticHint::LinksProvider
     );
 }
@@ -481,14 +481,14 @@ fn elf_needed_transitive_cache_refuses_removed_or_replaced_helper() {
         &build_elf(&ElfSpec::exe(&[b"libhelper.so.1"])),
     );
     let mut removed = transitive_state(&provider, &exe, &helper);
-    let (dev, ino) = record_identity_of(&exe);
+    let id = record_identity_of(&exe);
     assert_eq!(
-        removed.analyze_executable(dev, ino),
+        removed.analyze_executable(id),
         StaticHint::NoStaticLinkWithinScope
     );
     std::fs::remove_file(&helper).unwrap();
     assert_eq!(
-        removed.analyze_executable(dev, ino),
+        removed.analyze_executable(id),
         StaticHint::Unknown,
         "removed helper must refuse the cached transitive negative"
     );
@@ -503,17 +503,17 @@ fn elf_needed_transitive_cache_refuses_removed_or_replaced_helper() {
     .unwrap();
     let mut replaced = transitive_state(&provider, &exe, &helper);
     assert_eq!(
-        replaced.analyze_executable(dev, ino),
+        replaced.analyze_executable(id),
         StaticHint::LinksProvider
     );
     assert_eq!(
-        replaced.analyze_executable(dev, ino),
+        replaced.analyze_executable(id),
         StaticHint::LinksProvider
     );
     assert_eq!(replaced.analyses_run_for_test(), 1);
     std::fs::write(&helper, build_elf(&ElfSpec::lib(b"libhelper.so.1", &[]))).unwrap();
     assert_eq!(
-        replaced.analyze_executable(dev, ino),
+        replaced.analyze_executable(id),
         StaticHint::NoStaticLinkWithinScope,
         "replaced helper must refuse the cached transitive positive"
     );
@@ -584,11 +584,11 @@ fn fifo_case_exe_cold(dir: &Path) {
     let mut state = ExtensiveState::new();
     state.set_enabled(true);
     state.set_watched_for_test(vec![watched(&provider, b"libprov.so.1")]);
-    state.learn_scan_path(cache_key_of(&exe), &exe);
-    state.learn_scan_path(cache_key_of(&provider), &provider);
-    let (dev, ino) = record_identity_of(&exe);
+    state.learn_scan_path(record_identity_of(&exe), &exe);
+    state.learn_scan_path(record_identity_of(&provider), &provider);
+    let id = record_identity_of(&exe);
     replace_with_fifo(&exe);
-    assert_eq!(state.analyze_executable(dev, ino), StaticHint::Unknown);
+    assert_eq!(state.analyze_executable(id), StaticHint::Unknown);
     assert_eq!(
         state.capture_bytes_charged_for_test(),
         0,
@@ -608,18 +608,18 @@ fn fifo_case_exe_cached(dir: &Path) {
     let mut state = ExtensiveState::new();
     state.set_enabled(true);
     state.set_watched_for_test(vec![watched(&provider, b"libprov.so.1")]);
-    state.learn_scan_path(cache_key_of(&exe), &exe);
-    state.learn_scan_path(cache_key_of(&provider), &provider);
-    let (dev, ino) = record_identity_of(&exe);
+    state.learn_scan_path(record_identity_of(&exe), &exe);
+    state.learn_scan_path(record_identity_of(&provider), &provider);
+    let id = record_identity_of(&exe);
     assert_eq!(
-        state.analyze_executable(dev, ino),
+        state.analyze_executable(id),
         StaticHint::LinksProvider
     );
     let charged = state.capture_bytes_charged_for_test();
     assert!(charged > 0);
     assert_eq!(state.verdicts_len_for_test(), 1);
     replace_with_fifo(&exe);
-    assert_eq!(state.analyze_executable(dev, ino), StaticHint::Unknown);
+    assert_eq!(state.analyze_executable(id), StaticHint::Unknown);
     assert_eq!(
         state.capture_bytes_charged_for_test(),
         charged,
@@ -646,20 +646,20 @@ fn fifo_case_helper_cold(dir: &Path) {
     let mut twin = ExtensiveState::new();
     twin.set_enabled(true);
     twin.set_watched_for_test(vec![watched(&provider, b"libprov.so.1")]);
-    twin.learn_scan_path(cache_key_of(&exe), &exe);
-    twin.learn_scan_path(cache_key_of(&provider), &provider);
-    let (dev, ino) = record_identity_of(&exe);
-    assert_eq!(twin.analyze_executable(dev, ino), StaticHint::Unknown);
+    twin.learn_scan_path(record_identity_of(&exe), &exe);
+    twin.learn_scan_path(record_identity_of(&provider), &provider);
+    let id = record_identity_of(&exe);
+    assert_eq!(twin.analyze_executable(id), StaticHint::Unknown);
     let twin_charged = twin.capture_bytes_charged_for_test();
 
     let mut state = ExtensiveState::new();
     state.set_enabled(true);
     state.set_watched_for_test(vec![watched(&provider, b"libprov.so.1")]);
-    state.learn_scan_path(cache_key_of(&exe), &exe);
-    state.learn_scan_path(cache_key_of(&helper), &helper);
-    state.learn_scan_path(cache_key_of(&provider), &provider);
+    state.learn_scan_path(record_identity_of(&exe), &exe);
+    state.learn_scan_path(record_identity_of(&helper), &helper);
+    state.learn_scan_path(record_identity_of(&provider), &provider);
     replace_with_fifo(&helper);
-    assert_eq!(state.analyze_executable(dev, ino), StaticHint::Unknown);
+    assert_eq!(state.analyze_executable(id), StaticHint::Unknown);
     assert_eq!(
         state.capture_bytes_charged_for_test(),
         twin_charged,
@@ -684,12 +684,12 @@ fn fifo_case_helper_cached(dir: &Path) {
     let mut state = ExtensiveState::new();
     state.set_enabled(true);
     state.set_watched_for_test(vec![watched(&provider, b"libprov.so.1")]);
-    state.learn_scan_path(cache_key_of(&exe), &exe);
-    state.learn_scan_path(cache_key_of(&helper), &helper);
-    state.learn_scan_path(cache_key_of(&provider), &provider);
-    let (dev, ino) = record_identity_of(&exe);
+    state.learn_scan_path(record_identity_of(&exe), &exe);
+    state.learn_scan_path(record_identity_of(&helper), &helper);
+    state.learn_scan_path(record_identity_of(&provider), &provider);
+    let id = record_identity_of(&exe);
     assert_eq!(
-        state.analyze_executable(dev, ino),
+        state.analyze_executable(id),
         StaticHint::LinksProvider
     );
     let charged = state.capture_bytes_charged_for_test();
@@ -700,12 +700,12 @@ fn fifo_case_helper_cached(dir: &Path) {
     let mut twin = ExtensiveState::new();
     twin.set_enabled(true);
     twin.set_watched_for_test(vec![watched(&provider, b"libprov.so.1")]);
-    twin.learn_scan_path(cache_key_of(&exe), &exe);
-    twin.learn_scan_path(cache_key_of(&provider), &provider);
-    assert_eq!(twin.analyze_executable(dev, ino), StaticHint::Unknown);
+    twin.learn_scan_path(record_identity_of(&exe), &exe);
+    twin.learn_scan_path(record_identity_of(&provider), &provider);
+    assert_eq!(twin.analyze_executable(id), StaticHint::Unknown);
     let exe_only = twin.capture_bytes_charged_for_test();
     replace_with_fifo(&helper);
-    assert_eq!(state.analyze_executable(dev, ino), StaticHint::Unknown);
+    assert_eq!(state.analyze_executable(id), StaticHint::Unknown);
     assert_eq!(
         state.capture_bytes_charged_for_test(),
         charged + exe_only,
@@ -780,16 +780,16 @@ fn elf_needed_reopen_symlink_and_regular_controls() {
     let mut state = ExtensiveState::new();
     state.set_enabled(true);
     state.set_watched_for_test(vec![watched(&provider, b"libprov.so.1")]);
-    state.learn_scan_path(cache_key_of(&exe_link), &exe_link);
-    state.learn_scan_path(cache_key_of(&helper_link), &helper_link);
-    state.learn_scan_path(cache_key_of(&provider), &provider);
-    let (dev, ino) = record_identity_of(&exe_link);
+    state.learn_scan_path(record_identity_of(&exe_link), &exe_link);
+    state.learn_scan_path(record_identity_of(&helper_link), &helper_link);
+    state.learn_scan_path(record_identity_of(&provider), &provider);
+    let id = record_identity_of(&exe_link);
     assert_eq!(
-        state.analyze_executable(dev, ino),
+        state.analyze_executable(id),
         StaticHint::LinksProvider
     );
     assert_eq!(
-        state.analyze_executable(dev, ino),
+        state.analyze_executable(id),
         StaticHint::LinksProvider
     );
     assert_eq!(state.analyses_run_for_test(), 1);
@@ -803,7 +803,7 @@ fn elf_needed_reopen_symlink_and_regular_controls() {
         &build_elf(&ElfSpec::lib(b"libhelper.so.1", &[b"libprov.so.1"])),
     );
     std::fs::rename(&helper_fresh, &helper_real).unwrap();
-    assert_eq!(state.analyze_executable(dev, ino), StaticHint::Unknown);
+    assert_eq!(state.analyze_executable(id), StaticHint::Unknown);
     assert_eq!(state.analyses_run_for_test(), 2);
 }
 
@@ -837,12 +837,12 @@ fn elf_needed_reused_inode_reanalyzes_current_bytes() {
     let mut state = ExtensiveState::new();
     state.set_enabled(true);
     state.set_watched_for_test(vec![watched(&provider, b"libprov.so.1")]);
-    state.learn_scan_path(cache_key_of(&exe_link), &exe_link);
-    state.learn_scan_path(cache_key_of(&helper_link), &helper_link);
-    state.learn_scan_path(cache_key_of(&provider), &provider);
-    let (dev, ino) = record_identity_of(&exe_link);
+    state.learn_scan_path(record_identity_of(&exe_link), &exe_link);
+    state.learn_scan_path(record_identity_of(&helper_link), &helper_link);
+    state.learn_scan_path(record_identity_of(&provider), &provider);
+    let id = record_identity_of(&exe_link);
     assert_eq!(
-        state.analyze_executable(dev, ino),
+        state.analyze_executable(id),
         StaticHint::LinksProvider
     );
     assert_eq!(state.analyses_run_for_test(), 1);
@@ -858,7 +858,7 @@ fn elf_needed_reused_inode_reanalyzes_current_bytes() {
         "in-place rewrite must keep the helper identity"
     );
     assert_eq!(
-        state.analyze_executable(dev, ino),
+        state.analyze_executable(id),
         StaticHint::NoStaticLinkWithinScope
     );
     assert_eq!(state.analyses_run_for_test(), 2);

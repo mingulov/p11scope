@@ -234,13 +234,7 @@ pub(crate) fn lower_proven_key(
         LOWER_PROVEN_RESOLVED.with(|seam| seam.set(Some((metadata.dev(), metadata.ino()))));
     }
     match identity_of(file, budget) {
-        Ok(lower_mapping) => Ok(ObjectKey {
-            device: Device {
-                major: lower_mapping.device_major,
-                minor: lower_mapping.device_minor,
-            },
-            inode: lower_mapping.inode,
-        }),
+        Ok(lower_mapping) => Ok(lower_mapping.row_key()),
         Err(reason) => Err(format!("lower mapping identity unavailable: {reason}")),
     }
 }

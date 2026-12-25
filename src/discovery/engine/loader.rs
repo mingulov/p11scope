@@ -624,7 +624,10 @@ impl Engine {
         }
         elf_needed::learn_view_exe(&mut self.extensive, retained);
         self.extensive
-            .classify_target_exec(record.pointers[0], record.pointers[1]);
+            .classify_target_exec(scopekit_identity::KernelExeId::from_record(
+                record.pointers[0],
+                record.pointers[1],
+            ));
     }
 
     /// Whether an `exec` explains why this armed context can no longer resolve

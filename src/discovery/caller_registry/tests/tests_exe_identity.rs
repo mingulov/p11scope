@@ -18,7 +18,10 @@ pub(super) fn maps_exe_reader_takes_identity_from_the_probe() {
     let seen = std::cell::RefCell::new(Vec::new());
     let exe = read_exe_maps_identity_with(pid, |path| {
         seen.borrow_mut().push(path.to_string());
-        (path == proc_exe).then_some((0x0bad_1abe, 0xc0ffee))
+        (path == proc_exe).then_some(scopekit_identity::KernelExeId::from_record(
+            0x0bad_1abe,
+            0xc0ffee,
+        ))
     })
     .expect("our own exe reads");
     assert_eq!((exe.dev, exe.ino), (0x0bad_1abe, 0xc0ffee));
@@ -41,7 +44,7 @@ pub(super) fn maps_exe_reader_agrees_with_the_probe_on_self() {
     assert_eq!(exe.path.as_deref(), Some(link_text.as_str()));
     let probed =
         crate::discovery::unbound_exe::real_maps_identity(&link_text).expect("our own exe maps");
-    assert_eq!((exe.dev, exe.ino), probed);
+    assert_eq!((exe.dev, exe.ino), probed.words());
 }
 
 /// A symlink's own metadata is never an exe identity: the

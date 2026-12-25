@@ -143,7 +143,7 @@ fn scan_learned_exe_map_names_admitted_callers() {
         .unwrap();
     let map = native.scene.coordinator.scan_learned_exe_map();
     assert_eq!(
-        map.get(&(dev, ino)),
+        map.get(&scopekit_identity::KernelExeId::from_record(dev, ino)),
         Some(&path.to_string_lossy().into_owned()),
         "the admitted caller's probed maps identity is exposed: {map:?}"
     );
@@ -167,12 +167,11 @@ fn exe_probe_cache_probes_each_path_once() {
     let (path_b, _, _) = staged_tool(&dir, "tool-b");
     let (path_c, _, _) = staged_tool(&dir, "tool-c");
     let pair_of = |path: &std::path::PathBuf| {
-        (
-            path.to_string_lossy()
-                .bytes()
-                .fold(0u64, |sum, byte| sum.wrapping_add(u64::from(byte))),
-            7,
-        )
+        let sum = path
+            .to_string_lossy()
+            .bytes()
+            .fold(0u64, |sum, byte| sum.wrapping_add(u64::from(byte)));
+        scopekit_identity::KernelExeId::from_record(sum, 7)
     };
     let (mut native, _) = NativeScene::new();
     for (pid, path) in [(9u32, &path_a), (10, &path_a), (11, &path_b)] {
@@ -188,12 +187,12 @@ fn exe_probe_cache_probes_each_path_once() {
     let counts: RefCell<HashMap<String, usize>> = RefCell::new(HashMap::new());
     let probe = |path: &str| {
         *counts.borrow_mut().entry(path.to_string()).or_default() += 1;
-        Some((pair_of(&PathBuf::from(path)).0, 7))
+        Some(pair_of(&PathBuf::from(path)))
     };
     let mut cache = HashMap::new();
     let build = |native: &NativeScene,
-                 cache: &mut HashMap<String, Option<(u64, u64)>>,
-                 probe: &dyn Fn(&str) -> Option<(u64, u64)>| {
+                 cache: &mut HashMap<String, Option<scopekit_identity::KernelExeId>>,
+                 probe: &dyn Fn(&str) -> Option<scopekit_identity::KernelExeId>| {
         InventoryCoordinator::scan_exe_identities_cached(
             &native.scene.coordinator.adapter,
             cache,
@@ -256,7 +255,7 @@ fn exe_probe_cache_overflow_probes_per_build() {
     let probes = Cell::new(0usize);
     let probe = |path: &str| {
         probes.set(probes.get() + 1);
-        Some((path.len() as u64, 7))
+        Some(scopekit_identity::KernelExeId::from_record(path.len() as u64, 7))
     };
     for _ in 0..2 {
         let map = InventoryCoordinator::scan_exe_identities_cached(
@@ -294,7 +293,8 @@ fn staged_tool(dir: &tempfile::TempDir, name: &str) -> (std::path::PathBuf, u64,
     let path = dir.path().join(name);
     std::fs::write(&path, b"tool").unwrap();
     let (dev, ino) = crate::discovery::unbound_exe::real_maps_identity(path.to_str().unwrap())
-        .expect("the staged tool maps");
+        .expect("the staged tool maps")
+        .words();
     (path, dev, ino)
 }
 
@@ -349,7 +349,8 @@ fn concise_marks_an_ambiguous_executable_without_changing_counts() {
     let second = dir.path().join("tool-b");
     std::fs::hard_link(&first, &second).unwrap();
     let (dev, ino) = crate::discovery::unbound_exe::real_maps_identity(first.to_str().unwrap())
-        .expect("the staged tool maps");
+        .expect("the staged tool maps")
+        .words();
     let (mut native, _) = NativeScene::new();
     native.scene.coordinator.set_exe_index_dirs(Vec::new());
     for (pid, path) in [(20u32, &first), (21, &second)] {
@@ -401,7 +402,8 @@ fn verbose_ambiguous_executable_lists_every_candidate() {
     let second = dir.path().join("tool-b");
     std::fs::hard_link(&first, &second).unwrap();
     let (dev, ino) = crate::discovery::unbound_exe::real_maps_identity(first.to_str().unwrap())
-        .expect("the staged tool maps");
+        .expect("the staged tool maps")
+        .words();
     let (mut native, _) = NativeScene::new();
     native.scene.coordinator.set_exe_index_dirs(Vec::new());
     for (pid, path) in [(20u32, &first), (21, &second)] {
@@ -520,9 +522,11 @@ fn concise_disambiguates_shared_executable_names() {
     std::fs::write(&pa, b"a").unwrap();
     std::fs::write(&pb, b"b").unwrap();
     let (adev, aino) = crate::discovery::unbound_exe::real_maps_identity(pa.to_str().unwrap())
-        .expect("the first tool maps");
+        .expect("the first tool maps")
+        .words();
     let (bdev, bino) = crate::discovery::unbound_exe::real_maps_identity(pb.to_str().unwrap())
-        .expect("the second tool maps");
+        .expect("the second tool maps")
+        .words();
     let (mut native, _) = NativeScene::new();
     native
         .scene
@@ -575,7 +579,7 @@ fn concise_names_executables_across_split_devices() {
         .coordinator
         .set_scripted_maps_identities(std::collections::HashMap::from([(
             path_text,
-            (mapped_dev, meta.ino()),
+            scopekit_identity::KernelExeId::from_record(mapped_dev, meta.ino()),
         )]));
     native.execs(vec![exec_record(41, 9, 100, mapped_dev, meta.ino())]);
     native.witness(vec![native.row(41, 1, 9, 210, 0)]);
@@ -655,8 +659,7 @@ fn live_unadmitted_process_resolves_through_its_proc_reads() {
     assert_eq!(
         pids[0].exe,
         UnboundExe {
-            dev: 1,
-            ino: 100,
+            id: scopekit_identity::KernelExeId::from_record(1, 100),
             path: Some("/bin/driver".to_string()),
             resolution: ExeResolution::ProcAlive,
             identity_candidates: vec!["/bin/driver".to_string()],
@@ -685,8 +688,7 @@ fn live_process_resolves_through_maps_identity_not_stat() {
     assert_eq!(
         pids[0].exe,
         UnboundExe {
-            dev: 7,
-            ino: 700,
+            id: scopekit_identity::KernelExeId::from_record(7, 700),
             path: Some("/bin/maps-driver".to_string()),
             resolution: ExeResolution::ProcAlive,
             identity_candidates: vec!["/bin/maps-driver".to_string()],

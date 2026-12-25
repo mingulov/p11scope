@@ -497,8 +497,7 @@ fn cgroup_pass_prunes_departed_native_state() {
     coordinator.exec_stash.exec_exe.insert(
         DomainCookie::new(domain, 41),
         StashedExec {
-            dev: 8,
-            ino: 99,
+            id: scopekit_identity::KernelExeId::from_record(8, 99),
             hook_ts_ns: at,
             pid_host: departed,
             gone_since: None,

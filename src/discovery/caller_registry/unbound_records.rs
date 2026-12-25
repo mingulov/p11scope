@@ -104,7 +104,7 @@ pub(super) const UNBOUND_FOLD_SAMPLE: usize = 5;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum UnboundExeGroupKey {
     Path(String),
-    Unknown(ExeResolution, u64, u64),
+    Unknown(ExeResolution, scopekit_identity::KernelExeId),
 }
 
 impl UnboundExeGroupKey {
@@ -112,7 +112,7 @@ impl UnboundExeGroupKey {
     pub(super) fn of(exe: &UnboundExe) -> Self {
         match (&exe.path, exe.resolution) {
             (Some(path), resolution) if resolution.is_resolved() => Self::Path(path.clone()),
-            _ => Self::Unknown(exe.resolution, exe.dev, exe.ino),
+            _ => Self::Unknown(exe.resolution, exe.id),
         }
     }
 }

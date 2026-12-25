@@ -70,10 +70,12 @@ pub(in crate::inventory_present) fn unknown_exe_label(
 ) -> String {
     match exe.resolution {
         ExeResolution::PathUnknown => {
-            let device = scopekit_identity::dev::KernelDev::from_word(exe.dev).decode();
+            let device = exe.id.device();
             format!(
                 "unknown executable (dev {}:{}, ino {})",
-                device.major, device.minor, exe.ino
+                device.major,
+                device.minor,
+                exe.id.ino()
             )
         }
         ExeResolution::ExecRecordLost => "executable unknown (exec record lost)".to_string(),
@@ -264,14 +266,14 @@ pub(in crate::inventory_present) fn render_unidentified_executables(
     #[derive(Clone, Copy, PartialEq, Eq, Hash)]
     enum GroupKey<'a> {
         Path(&'a str),
-        Unknown(ExeResolution, u64, u64),
+        Unknown(ExeResolution, scopekit_identity::KernelExeId),
     }
     let mut members: std::collections::HashMap<GroupKey<'_>, Vec<&UnboundPid>> =
         std::collections::HashMap::new();
     for pid in pids {
         let key = match (&pid.exe.path, pid.exe.resolution) {
             (Some(path), resolution) if resolution.is_resolved() => GroupKey::Path(path),
-            _ => GroupKey::Unknown(pid.exe.resolution, pid.exe.dev, pid.exe.ino),
+            _ => GroupKey::Unknown(pid.exe.resolution, pid.exe.id),
         };
         members.entry(key).or_default().push(pid);
     }

@@ -348,8 +348,7 @@ fn drain_shares_the_pass_liveness_memo() {
     native.scene.coordinator.exec_stash.exec_exe.insert(
         DomainCookie::new(native.domain, 99),
         StashedExec {
-            dev: 8,
-            ino: 99,
+            id: scopekit_identity::KernelExeId::from_record(8, 99),
             hook_ts_ns: at,
             pid_host: pid,
             gone_since: None,

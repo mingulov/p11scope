@@ -35,7 +35,8 @@ pub(crate) const LOST_CALL_SUBJECTS: [&str; 5] = [
 fn name_program(reason: &mut String, exe: Option<&DepartedExe>) {
     use std::fmt::Write as _;
     let Some(exe) = exe else { return };
-    let _ = write!(reason, "; exe {}:{}", exe.dev, exe.ino);
+    let (dev, ino) = exe.id.words();
+    let _ = write!(reason, "; exe {dev}:{ino}");
     if let Some(path) = &exe.path {
         let _ = write!(reason, " ({path})");
     }

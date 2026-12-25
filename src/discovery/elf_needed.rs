@@ -21,7 +21,8 @@ use crate::discovery::identity::PinnedObjects;
 use crate::process::ProcessView;
 use p11scope_ebpf_common::DiscoveryRecord;
 use scopekit_heldfile::open_regular;
-use scopekit_procfs::maps::{Device, ObjectKey};
+use scopekit_identity::file::change::{Pin, pin_from_metadata};
+use scopekit_identity::{KernelExeId, StatFileId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::os::unix::ffi::OsStrExt as _;
@@ -114,38 +115,10 @@ impl GapExeHints {
     }
 }
 
-/// Raw kernel exe-file identity words from an EXEC record: the raw
-/// `s_dev` (`dev_t`, never a userspace `st_dev`) and `i_ino`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ExeIdentity {
-    pub dev: u64,
-    pub ino: u64,
-}
-
-impl ExeIdentity {
-    /// Both words zero means the kernel recorded nothing: extensive
-    /// mode off, an old producer, or a failed kernel read. A zero pair
-    /// never addresses a file.
-    pub(crate) fn absent(self) -> bool {
-        self.dev == 0 && self.ino == 0
-    }
-}
-
-/// Decode the kernel kdev_t `(major, minor)` pair from a raw `s_dev`
-/// word through the one shared decode ([`scopekit_identity::dev::KernelDev::decode`]), the
-/// same decode the watched-file calibration and the unidentified-caller
-/// maps probe use. `libc::major`/`libc::minor` would misread the raw word.
-pub(crate) fn kdev_key(dev: u64, ino: u64) -> ObjectKey {
-    ObjectKey {
-        device: scopekit_identity::dev::KernelDev::from_word(dev).decode(),
-        inode: ino,
-    }
-}
-
-/// Row A scan sink: learn one scanned view's executable `(dev, ino)`
-/// → path pair while its generation pin holds. The readlink and the
-/// `fstat` run inside the same `run_while_same` bracket as the scan's
-/// own exe read, so a reused PID fails the bracket instead of teaching
+/// Row A scan sink: learn one scanned view's executable: the numbers the
+/// kernel records for it, and its path, while its generation pin holds. The
+/// readlink and the open run inside the same `run_while_same` bracket as the
+/// scan's own exe read, so a reused PID fails the bracket instead of teaching
 /// a wrong pair; the analysis re-verifies on reopen either way.
 /// Silent on every failure: an unlearned binary classifies `unknown`,
 /// never guessed. A free function so scan sites holding
@@ -157,40 +130,28 @@ pub(crate) fn learn_view_exe(state: &mut ExtensiveState, view: &ProcessView) {
     let pid = view.pid();
     let learned = view.run_while_same(|| {
         let path = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
-        let meta = std::fs::metadata(&path).ok()?;
-        let key = cache_key_of_metadata(&meta);
-        Some((key, path))
+        let file = open_regular(&path).ok()?;
+        Some((file, path))
     });
-    if let Ok(Some((key, path))) = learned {
-        state.learn_scan_path(key, &path);
-    }
-}
-
-/// The scan-learned cache key for `fstat` metadata: the same
-/// major/minor/inode triple [`kdev_key`] decodes the kernel pair into,
-/// so a recorded pair meets its learned path.
-pub(crate) fn cache_key_of_metadata(meta: &std::fs::Metadata) -> ObjectKey {
-    ObjectKey {
-        device: Device {
-            major: u64::from(libc::major(meta.dev())),
-            minor: u64::from(libc::minor(meta.dev())),
-        },
-        inode: meta.ino(),
+    if let Ok(Some((file, path))) = learned
+        && let Some(id) = state.kernel_id(&file)
+    {
+        state.learn_scan_path(id, &path);
     }
 }
 
 /// One watched provider the Row B name test matches against: the pinned
 /// path plus its SONAME bytes, or the path basename when no SONAME is
 /// known. Snapshot at attach; SONAMEs and basenames are stable across
-/// file replacement, so the name test cannot go stale. The raw
-/// `(dev, ino)` pair re-verifies the pinned path on every reopen, so an
-/// edge followed into a replaced file voids instead of misreading.
+/// file replacement, so the name test cannot go stale. The kernel's
+/// numbers re-verify the pinned path on every reopen, so an edge followed
+/// into a replaced file voids instead of misreading; without them the
+/// provider is name-tested only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WatchedProvider {
     pub path: PathBuf,
     pub soname: Vec<u8>,
-    pub dev: u64,
-    pub ino: u64,
+    pub id: Option<KernelExeId>,
 }
 
 /// A pending exe identity: seeded from an EXEC record, consumed at most
@@ -200,8 +161,7 @@ pub(crate) struct WatchedProvider {
 /// requires the stash timestamp to precede the exit timestamp.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct StashedExe {
-    dev: u64,
-    ino: u64,
+    id: KernelExeId,
     exec_ts_ns: u64,
 }
 
@@ -211,8 +171,7 @@ struct StashedExe {
 /// every recorded snapshot exactly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct DepProof {
-    dev: u64,
-    ino: u64,
+    id: KernelExeId,
     size: u64,
     mtime_sec: i64,
     mtime_nsec: i64,
@@ -258,20 +217,6 @@ struct WalkProof {
     clean: bool,
 }
 
-/// The raw `(dev, ino)` pair the kernel records for the file behind an
-/// open handle: `fstat` major/minor recombined into the kernel kdev_t
-/// layout through the one shared encode ([`scopekit_identity::dev::KernelDev::of_pair`]) plus the
-/// inode. Comparing this against the recorded pair is the same-file
-/// proof; the path alone never is.
-fn identity_of(file: &File) -> std::io::Result<(u64, u64)> {
-    let meta = file.metadata()?;
-    let device = scopekit_identity::dev::StatDev::from_word(meta.dev()).decode();
-    Ok((
-        scopekit_identity::dev::KernelDev::of_pair(device).word(),
-        meta.ino(),
-    ))
-}
-
 fn snapshot_of(file: &File) -> std::io::Result<(u64, i64, i64, i64, i64)> {
     let meta = file.metadata()?;
     Ok((
@@ -303,8 +248,11 @@ pub(crate) struct ExtensiveState {
     /// ticket; PID scope never seeds the stash.
     seed_without_ticket: bool,
     stash: BTreeMap<u32, StashedExe>,
-    path_cache: BTreeMap<ObjectKey, PathBuf>,
-    verdicts: BTreeMap<(u64, u64), VerdictEntry>,
+    path_cache: BTreeMap<KernelExeId, PathBuf>,
+    /// The kernel's numbers of each opened file, asked once per state of the
+    /// file: asking maps a page of it.
+    kernel_ids: BTreeMap<(StatFileId, Pin), KernelExeId>,
+    verdicts: BTreeMap<KernelExeId, VerdictEntry>,
     watched: Vec<WatchedProvider>,
     hints: GapExeHints,
     /// 7.10b: the validated-target-exec split, published as
@@ -374,30 +322,45 @@ impl ExtensiveState {
         &self.target_hints
     }
 
+    /// The kernel's numbers of a file opened by its path. Comparing them with
+    /// the recorded pair is the same-file proof; the path alone never is.
+    pub(crate) fn kernel_id(&mut self, file: &File) -> Option<KernelExeId> {
+        let meta = file.metadata().ok()?;
+        let state = (StatFileId::from_metadata(&meta), pin_from_metadata(&meta));
+        if let Some(known) = self.kernel_ids.get(&state) {
+            return Some(*known);
+        }
+        let id = crate::discovery::unbound_exe::kernel_id_of_path_file(file)?;
+        if self.kernel_ids.len() < HINT_MAX_PATH_CACHE_ENTRIES {
+            self.kernel_ids.insert(state, id);
+        }
+        Some(id)
+    }
+
     /// Row A: learn one `(dev, ino)` → path pair from a live scan. First
     /// learned wins (bind-mounted aliases reopen the same file, and the
     /// reopen verify decides); inode 0 and a full cache retain nothing.
     /// Disabled captures learn nothing: the cache is extensive-mode
     /// scratch, and a wrong early learn would shadow a later right one.
-    pub(crate) fn learn_scan_path(&mut self, key: ObjectKey, path: &Path) {
+    pub(crate) fn learn_scan_path(&mut self, id: KernelExeId, path: &Path) {
         if !self.enabled {
             return;
         }
-        if key.inode == 0 || self.path_cache.contains_key(&key) {
+        if id.ino() == 0 || self.path_cache.contains_key(&id) {
             return;
         }
         if self.path_cache.len() >= HINT_MAX_PATH_CACHE_ENTRIES {
             return;
         }
-        self.path_cache.insert(key, path.to_path_buf());
+        self.path_cache.insert(id, path.to_path_buf());
     }
 
     /// Row B: snapshot every pinned object as a watched provider: the
     /// observer-openable attach path, the SONAME parsed from the pinned
-    /// handle, and the `fstat` identity for reopen verification.
+    /// handle, and the kernel's numbers for reopen verification.
     /// Degrades gracefully, never fails the capture: an unopenable path
     /// becomes empty (never a resolve candidate, still name-tested when
-    /// a SONAME parsed), an unreadable handle becomes `(0, 0)` with an
+    /// a SONAME parsed), an unreadable handle has no numbers and an
     /// empty SONAME (basename-tested only, never resolvable). Snapshot
     /// spans charge the capture byte budget like any examined spans.
     pub(crate) fn snapshot_watched(&mut self, pinned: &PinnedObjects) {
@@ -405,24 +368,19 @@ impl ExtensiveState {
         let mut watched = Vec::with_capacity(ids.len());
         for id in ids {
             let path = pinned.attach_path_for(id).unwrap_or_default();
-            let (dev, ino, soname) = match pinned.file_for(id) {
+            let (id, soname) = match pinned.file_for(id) {
                 Some(file) => {
-                    let identity = identity_of(file).unwrap_or((0, 0));
+                    let id = self.kernel_id(file);
                     let mut charge = 0u64;
                     let soname = read_elf_needed(file, &mut charge, self.capture_bytes_charged)
                         .map(|parsed| parsed.soname.unwrap_or_default())
                         .unwrap_or_default();
                     self.capture_bytes_charged = self.capture_bytes_charged.saturating_add(charge);
-                    (identity.0, identity.1, soname)
+                    (id, soname)
                 }
-                None => (0, 0, Vec::new()),
+                None => (None, Vec::new()),
             };
-            watched.push(WatchedProvider {
-                path,
-                soname,
-                dev,
-                ino,
-            });
+            watched.push(WatchedProvider { path, soname, id });
         }
         self.watched = watched;
     }
@@ -452,8 +410,7 @@ impl ExtensiveState {
         self.stash.insert(
             pid,
             StashedExe {
-                dev: record.pointers[0],
-                ino: record.pointers[1],
+                id: KernelExeId::from_record(record.pointers[0], record.pointers[1]),
                 exec_ts_ns: record.hook_ts_ns,
             },
         );

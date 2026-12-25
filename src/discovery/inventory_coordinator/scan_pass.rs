@@ -601,7 +601,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     #[cfg(test)]
     pub(crate) fn set_scripted_maps_identities(
         &mut self,
-        answers: std::collections::HashMap<String, (u64, u64)>,
+        answers: std::collections::HashMap<String, scopekit_identity::KernelExeId>,
     ) {
         self.exec_stash
             .exe_resolver

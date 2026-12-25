@@ -52,12 +52,12 @@ fn elf_needed_malformed_strtab_stays_unknown_uncached() {
     let exe = write_elf(dir.path(), "badstr", &bytes);
     let mut state = ExtensiveState::new();
     state.set_enabled(true);
-    state.learn_scan_path(cache_key_of(&exe), &exe);
-    let (dev, ino) = record_identity_of(&exe);
-    assert_eq!(state.analyze_executable(dev, ino), StaticHint::Unknown);
+    state.learn_scan_path(record_identity_of(&exe), &exe);
+    let id = record_identity_of(&exe);
+    assert_eq!(state.analyze_executable(id), StaticHint::Unknown);
     assert_eq!(state.verdicts_len_for_test(), 0);
     assert_eq!(state.analyses_run_for_test(), 1);
-    assert_eq!(state.analyze_executable(dev, ino), StaticHint::Unknown);
+    assert_eq!(state.analyze_executable(id), StaticHint::Unknown);
     assert_eq!(state.analyses_run_for_test(), 2, "unknown is never cached");
 }
 
@@ -119,8 +119,8 @@ fn exec_stash_seeds_only_on_bounded_ticket() {
     ));
     let stashed = state.stash.get(&4245).expect("boundary ticket seeds");
     assert_eq!(
-        (stashed.dev, stashed.ino, stashed.exec_ts_ns),
-        (0xD0, 0xE1, 900)
+        (stashed.id.words(), stashed.exec_ts_ns),
+        ((0xD0, 0xE1), 900)
     );
 }
 
@@ -147,11 +147,10 @@ fn aggregate_ticketless_exec_seeds_the_stash() {
     state.set_enabled(true);
     state.set_seed_without_ticket(true);
     state.set_watched_for_test(vec![watched(&provider, b"libagg.so.1")]);
-    state.learn_scan_path(cache_key_of(&exe), &exe);
-    let (dev, ino) = record_identity_of(&exe);
+    state.learn_scan_path(record_identity_of(&exe), &exe);
+    let id = record_identity_of(&exe);
     let mut exec = exec_record(4242, DISCOVERY_KIND_EXEC, 0);
-    exec.pointers[0] = dev;
-    exec.pointers[1] = ino;
+    (exec.pointers[0], exec.pointers[1]) = id.words();
     exec.hook_ts_ns = 100;
     state.note_exec_record(&exec);
     assert!(
@@ -183,4 +182,29 @@ fn detailed_ticketless_exec_still_refuses_the_stash() {
     exit.hook_ts_ns = 200;
     assert_eq!(state.classify_gap(&exit), StaticHint::Unknown);
     assert_eq!(state.analyses_run_for_test(), 0);
+}
+
+/// A started program is recorded under the numbers the kernel has for its
+/// file, which are those of a maps row. On btrfs `fstat` shows another device.
+#[test]
+fn a_program_is_learned_under_the_numbers_the_kernel_records() {
+    let own = std::process::id();
+    let view = ProcessView::open(crate::process::ProcessViewId::for_test(4305), own).unwrap();
+    let mut state = ExtensiveState::new();
+    state.set_enabled(true);
+    learn_view_exe(&mut state, &view);
+    let program = std::fs::read_link("/proc/self/exe").unwrap();
+    let maps = scopekit_procfs::maps_read::read_maps_file("/proc/self/maps").unwrap();
+    let named = |row: &&scopekit_procfs::maps::MapEntry| {
+        row.raw_path.as_deref() == Some(program.as_os_str().as_bytes())
+    };
+    let row = maps.iter().find(named).expect("the program is mapped");
+    // The two words of the record: the device as the kernel packs it.
+    let device = (row.device.major << 20) | row.device.minor;
+    let recorded = KernelExeId::from_record(device, row.inode);
+    assert!(
+        state.path_cache.contains_key(&recorded),
+        "learned {:?}, the kernel records {recorded:?}",
+        state.path_cache.keys()
+    );
 }

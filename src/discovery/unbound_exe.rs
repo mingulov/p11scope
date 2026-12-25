@@ -15,6 +15,7 @@
 //! stat alone. No argv, environ, key, PIN, or payload is ever read.
 
 use crate::discovery::caller_registry::{ExeIdentity, ExeResolution, UnboundExe};
+use scopekit_identity::KernelExeId;
 use scopekit_procfs::mountinfo;
 use std::collections::HashMap;
 use std::os::unix::fs::{DirEntryExt as _, MetadataExt as _, OpenOptionsExt as _};
@@ -23,7 +24,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 #[path = "unbound_exe/index_build.rs"]
 mod index_build;
-use index_build::{Index, IndexBuild, read_mounts};
+use index_build::{Index, IndexBuild, read_mounts, read_table};
 
 #[path = "unbound_exe/pass_tables.rs"]
 mod pass_tables;
@@ -74,7 +75,7 @@ pub(crate) struct ProcReads<'a> {
 
 /// A maps-domain `(dev, ino)` probe for learned paths: the
 /// scripted closure in tests, the mapping probe in production.
-type VerifyProbe<'a> = Box<dyn Fn(&str) -> Option<(u64, u64)> + 'a>;
+type VerifyProbe<'a> = Box<dyn Fn(&str) -> Option<KernelExeId> + 'a>;
 
 /// The canonical spelling of a verified path for dedupe: the
 /// canonicalized path, so a merged-`/usr` `/bin/x` vs `/usr/bin/x`
@@ -132,160 +133,31 @@ fn open_proc_exe_link(path: &str) -> Option<std::fs::File> {
         .ok()
 }
 
-/// The maps-domain identity of one path: privately map its first
-/// page and read the mapping's `(dev, ino)` from our own maps (no
-/// capability needed for our own mappings). This is the device
-/// domain the kernel's EXEC pair lives in (`i_sb->s_dev`): on btrfs
-/// it differs from `stat`'s subvolume device, so stat alone can
-/// never confirm an EXEC pair there. Fail-closed: any failure
-/// (unopenable, symlink, non-regular, empty, unmappable,
-/// unparsable) is `None`. Content is never read — the page is
-/// mapped, never touched.
-pub(crate) fn real_maps_identity(path: &str) -> Option<(u64, u64)> {
+/// The numbers a record of `path`'s program would hold
+/// ([`KernelExeId::of_path`]). Fail-closed: any failure (unopenable, symlink,
+/// non-regular, empty, unmappable) is `None`. Content is never read.
+pub(crate) fn real_maps_identity(path: &str) -> Option<KernelExeId> {
     let file = open_probe(path)?;
-    maps_identity_of_open_file(&file, "/proc/thread-self/mountinfo", true)
+    KernelExeId::of_path(&file, || pass_tables::table("/proc/thread-self/mountinfo"))
 }
 
-/// Source (a): the maps-domain identity of a live process's own
-/// executable, probed by opening its `/proc/<pid>/exe` link itself —
-/// never by opening the readlink target, which a user-writable dir
-/// could swap for a FIFO or a device between the link read and the
-/// open. Only `/proc/<digits>/exe` paths resolve here.
-pub(crate) fn real_maps_identity_proc_exe_link(path: &str) -> Option<(u64, u64)> {
+/// Source (a): the same for a live process's own executable, by opening its
+/// `/proc/<pid>/exe` link itself — never by opening the readlink target,
+/// which a user-writable dir could swap for a FIFO or a device between the
+/// link read and the open. Only `/proc/<digits>/exe` paths resolve here.
+pub(crate) fn real_maps_identity_proc_exe_link(path: &str) -> Option<KernelExeId> {
     let file = open_proc_exe_link(path)?;
     // A process in another mount namespace: its own table names the mount.
     let mounts = path.strip_suffix("exe")?.to_string() + "mountinfo";
-    maps_identity_of_open_file(&file, &mounts, false)
+    KernelExeId::of(&file, || pass_tables::table(&mounts))
 }
 
-/// The shared probe tail: `fstat` regularity (a real page to map)
-/// gates the private one-page mapping, whose `(dev, ino)` reads back
-/// from our own maps. An overlay file that names itself answers instead
-/// ([`exec_pair`]), with `mounts` as the table of its mount.
-fn maps_identity_of_open_file(
-    file: &std::fs::File,
-    mounts: &str,
-    by_path: bool,
-) -> Option<(u64, u64)> {
-    let meta = file.metadata().ok()?;
-    if !meta.is_file() || meta.len() == 0 {
-        return None;
-    }
-    let page = 4096usize;
-    // SAFETY: length is nonzero, the fd is open, the offset is 0;
-    // the mapping is never accessed, only looked up in our own maps.
-    let addr = unsafe {
-        libc::mmap(
-            std::ptr::null_mut(),
-            page,
-            libc::PROT_READ,
-            libc::MAP_PRIVATE,
-            std::os::fd::AsRawFd::as_raw_fd(file),
-            0,
-        )
-    };
-    if addr == libc::MAP_FAILED {
-        return None;
-    }
-    let addr = addr as u64;
-    let found = scopekit_procfs::maps_read::read_maps_bytes("/proc/self/maps")
-        .ok()
-        .and_then(|maps| maps_identity_at(&maps, addr));
-    // SAFETY: the exact pair of the mmap above.
-    unsafe {
-        libc::munmap(addr as *mut libc::c_void, page);
-    }
-    found.map(|mapped| exec_pair(mapped, overlay_file(file, &meta, mounts), by_path))
-}
-
-/// An opened overlay file: what `fstat` and `fdinfo` call it, and the device
-/// of the mount it was opened through.
-struct OverlayFile {
-    stat_dev: (u32, u32),
-    mount_dev: (u32, u32),
-    stat_ino: u64,
-    /// `i_ino`, the number the kernel's records hold.
-    kernel_ino: Option<u64>,
-    links: u64,
-}
-
-/// The inode number the kernel holds for an open file (`i_ino`).
-fn fdinfo_ino(file: &std::fs::File) -> Option<u64> {
-    let fd = std::os::fd::AsRawFd::as_raw_fd(file);
-    let info = std::fs::read_to_string(format!("/proc/self/fdinfo/{fd}")).ok()?;
-    let line = info.lines().find_map(|line| line.strip_prefix("ino:"))?;
-    line.trim().parse().ok()
-}
-
-fn overlay_file(
-    file: &std::fs::File,
-    meta: &std::fs::Metadata,
-    mounts: &str,
-) -> Option<OverlayFile> {
-    use scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC;
-    if crate::scope::filesystem_magic(file).ok()? != OVERLAYFS_SUPER_MAGIC {
-        return None;
-    }
-    let mounts = pass_tables::table(mounts)?;
-    let key = p11scope_manifest::identity::mapping_file_key_in_mountinfo(file, &mounts).ok()?;
-    Some(OverlayFile {
-        stat_dev: (libc::major(meta.dev()), libc::minor(meta.dev())),
-        mount_dev: (
-            u32::try_from(key.device_major).ok()?,
-            u32::try_from(key.device_minor).ok()?,
-        ),
-        stat_ino: meta.ino(),
-        kernel_ino: fdinfo_ino(file),
-        links: meta.nlink(),
+/// The same for a file somebody opened by its path, with a mount table read
+/// now: for callers that ask once per file and have no passes.
+pub(crate) fn kernel_id_of_path_file(file: &std::fs::File) -> Option<KernelExeId> {
+    KernelExeId::of_path(file, || {
+        read_table(std::fs::File::open("/proc/thread-self/mountinfo").ok()?)
     })
-}
-
-/// The pair the kernel's EXEC record holds for a probed file. Before Linux
-/// 6.8 the maps of an overlay file name the layer's file instead; from 6.8
-/// the mapped pair is the kernel's and stands. The record's inode number is
-/// the one `fdinfo` gives, which `stat` need not show. The device is proven
-/// only where `fstat` gives the overlay's own (layers on one file system, or
-/// xino); layers in two btrfs subvolumes can still share a number there
-/// (docs/known-limitations.md).
-///
-/// A path (`by_path`) stands for the file only while it is its one name: an
-/// overlay that breaks a hard link on copy-up leaves two inodes with one
-/// number, and `stat` shows another for the changed one.
-fn exec_pair(mapped: (u64, u64), overlay: Option<OverlayFile>, by_path: bool) -> (u64, u64) {
-    let Some(file) = overlay else {
-        return mapped;
-    };
-    let (major, minor) = file.mount_dev;
-    let device = scopekit_identity::dev::KernelDev::of_pair(scopekit_procfs::maps::Device {
-        major: u64::from(major),
-        minor: u64::from(minor),
-    })
-    .word();
-    if mapped.0 == device || file.stat_dev != file.mount_dev {
-        return mapped;
-    }
-    match file.kernel_ino {
-        Some(ino) if !by_path || (file.links == 1 && file.stat_ino == ino) => (device, ino),
-        _ => mapped,
-    }
-}
-
-/// Parse our own maps for the mapping covering `addr`: `(dev, ino)`
-/// with the device reconstructed from the hex major:minor pair
-/// through the one shared kernel encode ([`scopekit_identity::dev::KernelDev::of_pair`]), so the
-/// pair compares like for like with the kernel's raw `s_dev` word.
-/// `libc::makedev` builds the userspace `st_dev` layout instead and
-/// must never meet a maps pair. Malformed lines are skipped, never fatal.
-fn maps_identity_at(maps: &[u8], addr: u64) -> Option<(u64, u64)> {
-    maps.split(|byte| *byte == b'\n')
-        .filter_map(|line| scopekit_procfs::maps::parse_maps(line).ok()?.pop())
-        .find(|entry| (entry.start..entry.end).contains(&addr))
-        .map(|entry| {
-            (
-                scopekit_identity::dev::KernelDev::of_pair(entry.device).word(),
-                entry.inode,
-            )
-        })
 }
 
 /// Scan-learned identities for source (b): maps-domain
@@ -294,9 +166,9 @@ fn maps_identity_at(maps: &[u8], addr: u64) -> Option<(u64, u64)> {
 /// the teacher set is known (production); `None` means exactly
 /// `by_identity` (scripted single-path tests).
 pub(crate) struct ScanLearned<'a> {
-    pub by_identity: &'a HashMap<(u64, u64), String>,
+    pub by_identity: &'a HashMap<KernelExeId, String>,
     pub verify: VerifyProbe<'a>,
-    pub all_by_identity: Option<&'a HashMap<(u64, u64), Vec<String>>>,
+    pub all_by_identity: Option<&'a HashMap<KernelExeId, Vec<String>>>,
 }
 
 /// The directory's last change, if a later change is certain to move it: a
@@ -342,7 +214,7 @@ pub(crate) struct ExeResolver {
     now_override: Option<u64>,
     /// Scripted maps-domain answers by path (strict when set).
     #[cfg(test)]
-    maps_override: Option<HashMap<String, (u64, u64)>>,
+    maps_override: Option<HashMap<String, KernelExeId>>,
 }
 
 impl ExeResolver {
@@ -377,25 +249,22 @@ impl ExeResolver {
     pub(crate) fn resolve(
         &mut self,
         pid: u32,
-        dev: u64,
-        ino: u64,
+        id: KernelExeId,
         hook_ts_ns: u64,
         proc: &ProcReads<'_>,
         scan: &ScanLearned<'_>,
     ) -> UnboundExe {
-        if dev == 0 && ino == 0 {
+        if id.is_absent() {
             return UnboundExe {
-                dev,
-                ino,
+                id,
                 path: None,
                 resolution: ExeResolution::ExeUnavailable,
                 identity_candidates: Vec::new(),
             };
         }
-        if let Some(path) = Self::via_live_process(pid, dev, ino, hook_ts_ns, proc) {
+        if let Some(path) = Self::via_live_process(pid, id, hook_ts_ns, proc) {
             return UnboundExe {
-                dev,
-                ino,
+                id,
                 identity_candidates: vec![path.clone()],
                 path: Some(path),
                 resolution: ExeResolution::ProcAlive,
@@ -407,8 +276,8 @@ impl ExeResolver {
         // lists as a candidate, sorted. One candidate reads
         // unambiguous; two or more keep the shown path and read
         // ambiguous, never unknown.
-        let learned = Self::scan_learned_hits(dev, ino, scan);
-        let indexed = self.system_index_hits(dev, ino);
+        let learned = Self::scan_learned_hits(id, scan);
+        let indexed = self.system_index_hits(id);
         let mut seen = std::collections::HashSet::new();
         let mut candidates = Vec::new();
         for path in learned.iter().chain(indexed.iter()) {
@@ -422,8 +291,7 @@ impl ExeResolver {
             (None, Some(path)) => (path, ExeResolution::SystemIndex),
             (None, None) => {
                 return UnboundExe {
-                    dev,
-                    ino,
+                    id,
                     path: None,
                     resolution: ExeResolution::PathUnknown,
                     identity_candidates: Vec::new(),
@@ -431,8 +299,7 @@ impl ExeResolver {
             }
         };
         UnboundExe {
-            dev,
-            ino,
+            id,
             path: Some(path.clone()),
             resolution,
             identity_candidates: candidates,
@@ -447,8 +314,7 @@ impl ExeResolver {
     /// or environ.
     fn via_live_process(
         pid: u32,
-        dev: u64,
-        ino: u64,
+        id: KernelExeId,
         hook_ts_ns: u64,
         proc: &ProcReads<'_>,
     ) -> Option<String> {
@@ -476,7 +342,7 @@ impl ExeResolver {
             return None;
         }
         let live = (proc.exe_identity)(pid)?;
-        if live.dev != dev || live.ino != ino {
+        if KernelExeId::from_record(live.dev, live.ino) != id {
             return None;
         }
         live.path
@@ -486,13 +352,13 @@ impl ExeResolver {
     /// maps-domain `(dev, ino)` — the primary plus every known
     /// teacher spelling — re-verified by the mapping probe (a
     /// replaced file refuses), distinct by canonical path, sorted.
-    fn scan_learned_hits(dev: u64, ino: u64, scan: &ScanLearned<'_>) -> Vec<String> {
+    fn scan_learned_hits(id: KernelExeId, scan: &ScanLearned<'_>) -> Vec<String> {
         let mut spellings = Vec::new();
-        if let Some(path) = scan.by_identity.get(&(dev, ino)) {
+        if let Some(path) = scan.by_identity.get(&id) {
             spellings.push(path.clone());
         }
         if let Some(all) = scan.all_by_identity
-            && let Some(paths) = all.get(&(dev, ino))
+            && let Some(paths) = all.get(&id)
         {
             spellings.extend(paths.iter().cloned());
         }
@@ -502,7 +368,7 @@ impl ExeResolver {
         spellings.dedup();
         let verified: Vec<String> = spellings
             .into_iter()
-            .filter(|path| (scan.verify)(path).is_some_and(|pair| pair == (dev, ino)))
+            .filter(|path| (scan.verify)(path).is_some_and(|found| found == id))
             .collect();
         dedupe_canonical(verified)
     }
@@ -512,17 +378,14 @@ impl ExeResolver {
     /// domain (a deleted or replaced binary refuses, as does a
     /// stat-only pair on a split-device host); hits list distinct
     /// by canonical path, sorted.
-    fn system_index_hits(&mut self, dev: u64, ino: u64) -> Vec<String> {
+    fn system_index_hits(&mut self, id: KernelExeId) -> Vec<String> {
         self.refresh_index_if_stale();
-        let Some(candidates) = self.index.entries.get(&ino) else {
+        let Some(candidates) = self.index.entries.get(&id.ino()) else {
             return Vec::new();
         };
         let verified: Vec<String> = candidates
             .iter()
-            .filter(|path| {
-                self.maps_identity_of(path)
-                    .is_some_and(|pair| pair == (dev, ino))
-            })
+            .filter(|path| self.maps_identity_of(path).is_some_and(|found| found == id))
             .cloned()
             .collect();
         dedupe_canonical(verified)
@@ -531,7 +394,7 @@ impl ExeResolver {
     /// The maps-domain identity of one indexed path: the scripted
     /// answer in tests when set (strict: an unscripted path reads
     /// `None`), else the mapping probe.
-    fn maps_identity_of(&self, path: &str) -> Option<(u64, u64)> {
+    fn maps_identity_of(&self, path: &str) -> Option<KernelExeId> {
         #[cfg(test)]
         if let Some(answers) = &self.maps_override {
             return answers.get(path).copied();
@@ -636,7 +499,7 @@ impl ExeResolver {
     /// stat/maps devices of a btrfs-style host, or any mapped
     /// identity. Strict when set: an unscripted path reads `None`.
     #[cfg(test)]
-    pub(crate) fn set_scripted_maps_identities(&mut self, answers: HashMap<String, (u64, u64)>) {
+    pub(crate) fn set_scripted_maps_identities(&mut self, answers: HashMap<String, KernelExeId>) {
         self.maps_override = Some(answers);
     }
 

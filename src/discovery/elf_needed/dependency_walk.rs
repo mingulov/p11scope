@@ -20,15 +20,8 @@ impl ExtensiveState {
         let pid = (record.pid_tgid >> 32) as u32;
         let stashed = self.stash.remove(&pid);
         let hint = match stashed {
-            Some(stashed)
-                if stashed.exec_ts_ns < record.hook_ts_ns
-                    && !ExeIdentity {
-                        dev: stashed.dev,
-                        ino: stashed.ino,
-                    }
-                    .absent() =>
-            {
-                self.analyze_executable(stashed.dev, stashed.ino)
+            Some(stashed) if stashed.exec_ts_ns < record.hook_ts_ns && !stashed.id.is_absent() => {
+                self.analyze_executable(stashed.id)
             }
             _ => StaticHint::Unknown,
         };
@@ -41,14 +34,14 @@ impl ExtensiveState {
     /// and count exactly one target hint. An absent pair counts
     /// `unknown` without analysis. The PID consumer alone feeds this
     /// split; gap and disabled captures neither analyze nor count.
-    pub(crate) fn classify_target_exec(&mut self, dev: u64, ino: u64) -> StaticHint {
+    pub(crate) fn classify_target_exec(&mut self, id: KernelExeId) -> StaticHint {
         if !self.pid_active() {
             return StaticHint::Unknown;
         }
-        let hint = if (ExeIdentity { dev, ino }).absent() {
+        let hint = if id.is_absent() {
             StaticHint::Unknown
         } else {
-            self.analyze_executable(dev, ino)
+            self.analyze_executable(id)
         };
         self.target_hints.count(hint);
         hint
@@ -59,21 +52,21 @@ impl ExtensiveState {
     /// (no analysis counted); a verdict-cache hit with current same-file
     /// proof skips the reparse; anything else opens and verifies the
     /// executable (one analysis counted) and walks it.
-    pub(crate) fn analyze_executable(&mut self, dev: u64, ino: u64) -> StaticHint {
+    pub(crate) fn analyze_executable(&mut self, id: KernelExeId) -> StaticHint {
         if !self.enabled || self.capture_bytes_charged >= HINT_MAX_BYTES_PER_CAPTURE {
             return StaticHint::Unknown;
         }
-        if let Some(entry) = self.verdicts.get(&(dev, ino)).cloned()
+        if let Some(entry) = self.verdicts.get(&id).cloned()
             && entry.hint != StaticHint::Unknown
-            && self.verify_entry(dev, ino, &entry)
+            && self.verify_entry(id, &entry)
         {
             return entry.hint;
         }
         // A stale or non-cacheable entry never serves; drop it so a
         // voided re-analysis cannot resurrect it.
-        self.verdicts.remove(&(dev, ino));
+        self.verdicts.remove(&id);
         self.analyses_run = self.analyses_run.saturating_add(1);
-        let path = self.path_cache.get(&kdev_key(dev, ino)).cloned();
+        let path = self.path_cache.get(&id).cloned();
         let Some(path) = path else {
             return StaticHint::Unknown;
         };
@@ -83,10 +76,7 @@ impl ExtensiveState {
         let Ok(exe) = open_regular(&path) else {
             return StaticHint::Unknown;
         };
-        let Ok(identity) = identity_of(&exe) else {
-            return StaticHint::Unknown;
-        };
-        if identity != (dev, ino) {
+        if self.kernel_id(&exe) != Some(id) {
             return StaticHint::Unknown;
         }
         // Row A: the opened FD's stability bracket gates the
@@ -103,7 +93,7 @@ impl ExtensiveState {
         let Some(pre) = pre else {
             return StaticHint::Unknown;
         };
-        let (hint, proof) = self.walk_dependencies(&exe, dev, ino);
+        let (hint, proof) = self.walk_dependencies(&exe, id);
         #[cfg(test)]
         if let Some(mutate) = self.test_exe_mutator {
             mutate(&path);
@@ -131,7 +121,7 @@ impl ExtensiveState {
             && self.verdicts.len() < HINT_MAX_VERDICT_CACHE_ENTRIES
         {
             self.verdicts.insert(
-                (dev, ino),
+                id,
                 VerdictEntry {
                     hint,
                     size: pre.0,
@@ -150,13 +140,13 @@ impl ExtensiveState {
 
     /// The learned or pinned path for one recorded `(dev, ino)` pair,
     /// when this capture still knows one.
-    pub(super) fn learned_path(&self, dev: u64, ino: u64) -> Option<PathBuf> {
-        if let Some(path) = self.path_cache.get(&kdev_key(dev, ino)) {
+    pub(super) fn learned_path(&self, id: KernelExeId) -> Option<PathBuf> {
+        if let Some(path) = self.path_cache.get(&id) {
             return Some(path.clone());
         }
         self.watched
             .iter()
-            .find(|provider| (provider.dev, provider.ino) == (dev, ino))
+            .find(|provider| provider.id == Some(id))
             .map(|provider| provider.path.clone())
     }
 
@@ -167,12 +157,11 @@ impl ExtensiveState {
     /// The reopen is not a custody grant: it supplies no birth,
     /// admission, or absence authority.
     pub(super) fn verify_unchanged(
-        &self,
-        dev: u64,
-        ino: u64,
+        &mut self,
+        id: KernelExeId,
         snapshot: (u64, i64, i64, i64, i64),
     ) -> bool {
-        let Some(path) = self.learned_path(dev, ino) else {
+        let Some(path) = self.learned_path(id) else {
             return false;
         };
         // FIFO-safe open (see analyze_executable): a plain open would
@@ -180,10 +169,7 @@ impl ExtensiveState {
         let Ok(file) = open_regular(&path) else {
             return false;
         };
-        let Ok(identity) = identity_of(&file) else {
-            return false;
-        };
-        if identity != (dev, ino) {
+        if self.kernel_id(&file) != Some(id) {
             return false;
         }
         snapshot_of(&file).is_ok_and(|snap| snap == snapshot)
@@ -195,7 +181,7 @@ impl ExtensiveState {
     /// could shadow the recorded choice), the executable snapshot,
     /// and every intermediate dependency snapshot. Any mismatch,
     /// change or removal refuses the hit and the caller re-analyzes.
-    pub(super) fn verify_entry(&self, dev: u64, ino: u64, entry: &VerdictEntry) -> bool {
+    pub(super) fn verify_entry(&mut self, id: KernelExeId, entry: &VerdictEntry) -> bool {
         if self.effective_watched_names() != entry.watched_names {
             return false;
         }
@@ -213,11 +199,10 @@ impl ExtensiveState {
             entry.ctime_sec,
             entry.ctime_nsec,
         );
-        self.verify_unchanged(dev, ino, exe)
+        self.verify_unchanged(id, exe)
             && entry.deps.iter().all(|dep| {
                 self.verify_unchanged(
-                    dep.dev,
-                    dep.ino,
+                    dep.id,
                     (
                         dep.size,
                         dep.mtime_sec,
@@ -249,17 +234,16 @@ impl ExtensiveState {
     /// deterministic order resolution tries them: basename matches
     /// over the scan-learned path cache, then the pinned watched
     /// paths. No RUNPATH, no loader search, no directory walks.
-    pub(super) fn candidates_for(&self, name: &[u8]) -> Vec<(PathBuf, (u64, u64))> {
-        let mut candidates: Vec<(PathBuf, (u64, u64))> = Vec::new();
-        for (key, path) in &self.path_cache {
+    pub(super) fn candidates_for(&self, name: &[u8]) -> Vec<(PathBuf, Option<KernelExeId>)> {
+        let mut candidates: Vec<(PathBuf, Option<KernelExeId>)> = Vec::new();
+        for (id, path) in &self.path_cache {
             if path_basename(path).is_some_and(|base| base == name) {
-                let dev = scopekit_identity::dev::KernelDev::of_pair(key.device).word();
-                candidates.push((path.clone(), (dev, key.inode)));
+                candidates.push((path.clone(), Some(*id)));
             }
         }
         for provider in &self.watched {
             if path_basename(&provider.path).is_some_and(|base| base == name) {
-                candidates.push((provider.path.clone(), (provider.dev, provider.ino)));
+                candidates.push((provider.path.clone(), provider.id));
             }
         }
         candidates
@@ -290,7 +274,7 @@ impl ExtensiveState {
     /// bound on opened objects, never a post-parse discovery. When the
     /// allowance is spent, only an already-parsed candidate later in
     /// the order can still resolve the name. Each attempted candidate
-    /// is opened, `fstat`-verified against its learned/pinned identity,
+    /// is opened, verified against its learned/pinned numbers,
     /// stability-bracketed around its bounded parse, and SONAME-checked
     /// (a present SONAME must equal the needed name); the first candidate
     /// to survive all five wins, the rest are tried in deterministic order.
@@ -301,17 +285,17 @@ impl ExtensiveState {
     /// any failed attempt marks the walk unclean (uncacheable), since a
     /// rejected candidate is not part of that recorded proof.
     pub(super) fn resolve_needed(
-        &self,
+        &mut self,
         name: &[u8],
         charge: &mut u64,
-        visited: &mut BTreeSet<(u64, u64)>,
+        visited: &mut BTreeSet<KernelExeId>,
         capture_base: u64,
         proof: &mut WalkProof,
     ) -> Option<Option<ElfNeeded>> {
         let candidates = self.candidates_for(name);
         let candidate_count = candidates.len();
-        for (path, identity) in candidates {
-            if visited.contains(&identity) {
+        for (path, id) in candidates {
+            if id.is_some_and(|id| visited.contains(&id)) {
                 // Already parsed this analysis: the name is resolved
                 // and re-parsing would double-charge bytes.
                 proof.resolutions.push((name.to_vec(), candidate_count));
@@ -329,15 +313,11 @@ impl ExtensiveState {
                 proof.clean = false;
                 continue;
             };
-            let Ok(found) = identity_of(&file) else {
-                proof.clean = false;
-                continue;
-            };
-            if found != identity {
+            let Some(id) = id.filter(|id| self.kernel_id(&file) == Some(*id)) else {
                 // Path replaced since learning: not the file we knew.
                 proof.clean = false;
                 continue;
-            }
+            };
             // Row A: bracket the bounded parse. A change or an
             // unavailable snapshot voids this candidate like any other
             // failed read; span charges already taken are never refunded.
@@ -369,10 +349,9 @@ impl ExtensiveState {
             }
             // Marked only after a successful parse: a failed candidate
             // must not shadow an intact alias with the same identity.
-            visited.insert(identity);
+            visited.insert(id);
             proof.deps.push(DepProof {
-                dev: identity.0,
-                ino: identity.1,
+                id,
                 size: pre.0,
                 mtime_sec: pre.1,
                 mtime_nsec: pre.2,
@@ -403,8 +382,7 @@ impl ExtensiveState {
     pub(super) fn walk_dependencies(
         &mut self,
         exe: &File,
-        dev: u64,
-        ino: u64,
+        id: KernelExeId,
     ) -> (StaticHint, WalkProof) {
         // Row D: every span read checks the remaining per-capture
         // allowance before touching the file, so the direct-provider
@@ -418,7 +396,7 @@ impl ExtensiveState {
             clean: true,
         };
         let mut edges = 0usize;
-        let mut visited = BTreeSet::from([(dev, ino)]);
+        let mut visited = BTreeSet::from([id]);
         let exe_parsed = match read_elf_needed(exe, &mut charge, capture_base) {
             Ok(parsed) => parsed,
             Err(_) => {

@@ -647,16 +647,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         || self.exec_evidence_lost(cookie.domain()) =>
                     {
                         UnboundExe {
-                            dev: 0,
-                            ino: 0,
+                            id: scopekit_identity::KernelExeId::from_record(0, 0),
                             path: None,
                             resolution: ExeResolution::ExecRecordLost,
                             identity_candidates: Vec::new(),
                         }
                     }
                     _ => UnboundExe {
-                        dev: 0,
-                        ino: 0,
+                        id: scopekit_identity::KernelExeId::from_record(0, 0),
                         path: None,
                         resolution: ExeResolution::NoExecRecord,
                         identity_candidates: Vec::new(),

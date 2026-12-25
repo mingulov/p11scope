@@ -80,8 +80,7 @@ pub(super) fn folded_ambiguity_winner_is_stable_across_staging_orders() {
         );
         let domain = NativeDomainId::mint();
         let exe_for = |candidates: &[&str]| UnboundExe {
-            dev: 8,
-            ino: 99,
+            id: scopekit_identity::KernelExeId::from_record(8, 99),
             path: Some("/bin/x".to_string()),
             resolution: ExeResolution::SystemIndex,
             identity_candidates: candidates

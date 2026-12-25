@@ -302,12 +302,11 @@ fn pid_target_exec_learns_exe_at_validation_without_prelearn() {
     // The test process itself: its image links libc, and no scan ever
     // learned it here — only the validation-time learn may resolve it.
     let exe = std::fs::read_link(format!("/proc/{pid}/exe")).unwrap();
-    let (dev, ino) = exf::record_identity_of(&exe);
+    let (dev, ino) = exf::record_identity_of(&exe).words();
     engine.extensive.set_watched_for_test(vec![WatchedProvider {
         path: PathBuf::from("/nonexistent/libc.so.6"),
         soname: b"libc.so.6".to_vec(),
-        dev: 0,
-        ino: 0,
+        id: None,
     }]);
     assert_eq!(engine.extensive.path_cache_len_for_test(), 0);
     let ts = u64::MAX;

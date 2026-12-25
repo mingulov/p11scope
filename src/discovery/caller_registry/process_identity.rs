@@ -187,13 +187,13 @@ pub(crate) trait ProcessSource {
 /// metadata are read — no cwd, cmdline, or environ.
 pub(crate) fn read_exe_maps_identity_with(
     pid: u32,
-    maps: impl Fn(&str) -> Option<(u64, u64)>,
+    maps: impl Fn(&str) -> Option<scopekit_identity::KernelExeId>,
 ) -> Option<ExeIdentity> {
     let proc_exe = format!("/proc/{pid}/exe");
     let link = std::fs::read_link(&proc_exe).ok()?;
     let link_text = ExeIdentity::display_path(link.to_string_lossy().into_owned());
     let metadata = std::fs::metadata(&proc_exe).ok()?;
-    let (dev, ino) = maps(&proc_exe)?;
+    let (dev, ino) = maps(&proc_exe)?.words();
     Some(ExeIdentity {
         dev,
         ino,

@@ -38,7 +38,7 @@ use p11scope_ebpf_common::{
     InstanceCalib, InstanceCounters, InstanceFileKey, InstanceRecord, JournalAdmissionControl,
     instance,
 };
-use scopekit_procfs::maps::{Device, ObjectKey};
+use scopekit_procfs::maps::ObjectKey;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::mem::size_of_val;

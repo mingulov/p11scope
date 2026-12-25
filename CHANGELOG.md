@@ -10,6 +10,9 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- `--track-short-lived` on btrfs (the default of Fedora and openSUSE) showed
+  every program that ended early as `unknown`; it now says what the program
+  links to there as on other file systems.
 - `inventory --event-log` with a bare file name such as `events.jsonl`, in a
   directory where an earlier run had left rotated files, lost the event log
   at the first rotation: the run numbered its rotations from 1 again, found

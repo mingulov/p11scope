@@ -68,8 +68,7 @@ impl ExeResolution {
 /// unknown image carries no path and no candidates.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct UnboundExe {
-    pub dev: u64,
-    pub ino: u64,
+    pub id: scopekit_identity::KernelExeId,
     pub path: Option<String>,
     pub resolution: ExeResolution,
     pub identity_candidates: Vec<String>,

@@ -509,7 +509,9 @@ fn demand_exited_caller_is_named_by_its_program() {
     track_self_for_departed_exe(&mut coordinator);
     let exe_path = std::env::current_exe().expect("a test binary path");
     let path = exe_path.to_str().expect("a utf-8 test path");
-    let (dev, ino) = real_maps_identity(path).expect("the test binary probes");
+    let (dev, ino) = real_maps_identity(path)
+        .expect("the test binary probes")
+        .words();
     let dead = u32::MAX;
     read_lifecycle(
         &mut coordinator,
@@ -522,9 +524,9 @@ fn demand_exited_caller_is_named_by_its_program() {
     );
     let (exe, program) = exited_row(&mut coordinator, &entry_for(dead, 11, 1, NOW));
     let named = exe.expect("the program is proven");
-    assert_eq!((named.dev, named.ino), (dev, ino));
+    assert_eq!(named.id.words(), (dev, ino));
     let shown = named.path.expect("the path names the file");
-    assert_eq!(real_maps_identity(&shown), Some((dev, ino)));
+    assert_eq!(real_maps_identity(&shown), Some(named.id));
     assert_eq!(program, format!("{dev}:{ino} ({shown})"));
 }
 
@@ -545,8 +547,7 @@ fn demand_exited_caller_without_a_path_keeps_the_file() {
     assert_eq!(
         exe,
         Some(DepartedExe {
-            dev: 8,
-            ino: 99,
+            id: scopekit_identity::KernelExeId::from_record(8, 99),
             path: None
         })
     );
@@ -570,7 +571,7 @@ fn demand_exited_caller_keeps_the_program_before_its_exec() {
         200,
     );
     let (exe, _) = exited_row(&mut coordinator, &entry_for(dead, 17, 1, NOW));
-    assert_eq!(exe.map(|exe| (exe.dev, exe.ino)), Some((8, 1)));
+    assert_eq!(exe.map(|exe| exe.id.words()), Some((8, 1)));
 }
 
 /// Whatever leaves the calling program unproven leaves it unnamed.
@@ -637,7 +638,7 @@ fn demand_exited_caller_past_the_deadline_is_not_probed() {
         200,
     );
     let exe = coordinator.note_demand_exited(&entry_for(dead, 19, 1, NOW), Instant::now());
-    assert_eq!(exe.map(|exe| (exe.ino, exe.path)), Some((99, None)));
+    assert_eq!(exe.map(|exe| (exe.id.ino(), exe.path)), Some((99, None)));
     assert_eq!(coordinator.exe_index_builds(), 0);
 }
 

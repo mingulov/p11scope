@@ -232,7 +232,7 @@ pub(super) fn folded_exe_groups_reconcile_to_the_exact_total() {
         totals.1 = totals.1.saturating_add(group.calls);
         let pids: Vec<u32> = group.sample.iter().map(|pid| pid.pid_host).collect();
         match &group.key {
-            UnboundExeGroupKey::Unknown(ExeResolution::NoExecRecord, 0, 0) => {
+            UnboundExeGroupKey::Unknown(ExeResolution::NoExecRecord, id) if id.is_absent() => {
                 assert_eq!((group.images, group.calls), (600, 1200));
                 assert_eq!(pids, vec![1000, 1002, 1004, 1006, 1008]);
             }
@@ -379,7 +379,7 @@ pub(super) fn exec_loss_flip_moves_folded_buckets_to_lost() {
     assert_eq!(summary.groups.len(), 2);
     for group in &summary.groups {
         match &group.key {
-            UnboundExeGroupKey::Unknown(ExeResolution::ExecRecordLost, 0, 0) => {
+            UnboundExeGroupKey::Unknown(ExeResolution::ExecRecordLost, id) if id.is_absent() => {
                 assert_eq!((group.images, group.calls), (300, 600));
             }
             UnboundExeGroupKey::Path(path) => {
@@ -417,7 +417,7 @@ pub(super) fn late_backfill_past_the_retention_window_keeps_the_honest_unknown()
         .find(|group| {
             matches!(
                 group.key,
-                UnboundExeGroupKey::Unknown(ExeResolution::NoExecRecord, 0, 0)
+                UnboundExeGroupKey::Unknown(ExeResolution::NoExecRecord, id) if id.is_absent()
             )
         })
         .expect("the provisional group keeps its key");

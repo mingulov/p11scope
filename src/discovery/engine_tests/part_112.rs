@@ -47,20 +47,19 @@ fn gap_exe_hint_fixture(
         "gexe",
         &exf::build_elf(&exf::ElfSpec::exe(needed)),
     );
-    let (provider_dev, provider_ino) = exf::record_identity_of(&provider);
+    let provider_id = exf::record_identity_of(&provider);
     engine.extensive.set_watched_for_test(vec![WatchedProvider {
         path: provider.clone(),
         soname: soname.to_vec(),
-        dev: provider_dev,
-        ino: provider_ino,
+        id: Some(provider_id),
     }]);
     engine
         .extensive
-        .learn_scan_path(exf::cache_key_of(&exe), &exe);
+        .learn_scan_path(exf::record_identity_of(&exe), &exe);
     engine
         .extensive
-        .learn_scan_path(exf::cache_key_of(&provider), &provider);
-    exf::record_identity_of(&exe)
+        .learn_scan_path(exf::record_identity_of(&provider), &provider);
+    exf::record_identity_of(&exe).words()
 }
 
 #[test]
@@ -118,8 +117,8 @@ fn gap_exe_identity_changed_inode_refuses_stale_path() {
         &exf::build_elf(&exf::ElfSpec::exe(&[])),
     );
     std::fs::rename(&fresh, &exe).unwrap();
-    let (new_dev, new_ino) = exf::record_identity_of(&exe);
-    assert_ne!((dev, ino), (new_dev, new_ino), "replacement kept identity");
+    let new_id = exf::record_identity_of(&exe);
+    assert_ne!((dev, ino), new_id.words(), "replacement kept identity");
     dispatch_gap_exe(
         &mut engine,
         &gap_exe_exec_record(pid, 100, dev, ino, 7),
@@ -232,8 +231,8 @@ fn gap_exe_identity_over_budget_stays_unknown_with_earlier_hints_intact() {
     );
     engine
         .extensive
-        .learn_scan_path(exf::cache_key_of(&big), &big);
-    let (dev2, ino2) = exf::record_identity_of(&big);
+        .learn_scan_path(exf::record_identity_of(&big), &big);
+    let (dev2, ino2) = exf::record_identity_of(&big).words();
     dispatch_gap_exe(
         &mut engine,
         &gap_exe_exec_record(pid2, 300, dev2, ino2, 9),
@@ -597,22 +596,21 @@ fn pid_target_exec_reexec_between_record_and_learn_counts_unknown() {
         "rexec",
         &exf::build_elf(&exf::ElfSpec::exe(&[])),
     );
-    let (provider_dev, provider_ino) = exf::record_identity_of(&provider);
+    let provider_id = exf::record_identity_of(&provider);
     engine.extensive.set_watched_for_test(vec![WatchedProvider {
         path: provider.clone(),
         soname: b"libgap.so.1".to_vec(),
-        dev: provider_dev,
-        ino: provider_ino,
+        id: Some(provider_id),
     }]);
     // The learn resolves the re-exec'd image under the recorded
     // pair's key; the reopen re-verify must refuse the mismatch.
     engine
         .extensive
-        .learn_scan_path(exf::cache_key_of(&recorded), &relearned);
+        .learn_scan_path(exf::record_identity_of(&recorded), &relearned);
     engine
         .extensive
-        .learn_scan_path(exf::cache_key_of(&provider), &provider);
-    let (dev, ino) = exf::record_identity_of(&recorded);
+        .learn_scan_path(exf::record_identity_of(&provider), &provider);
+    let (dev, ino) = exf::record_identity_of(&recorded).words();
     // Past every admission bracket, deterministically.
     let ts = u64::MAX;
     let mut pending = PendingViewRetirements::new();

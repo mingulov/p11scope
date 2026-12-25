@@ -271,8 +271,7 @@ impl CallerRegistry {
     /// group with exact totals.
     pub(crate) fn flip_unbound_exec_loss(&mut self, domain: NativeDomainId) {
         let lost = UnboundExe {
-            dev: 0,
-            ino: 0,
+            id: scopekit_identity::KernelExeId::from_record(0, 0),
             path: None,
             resolution: ExeResolution::ExecRecordLost,
             identity_candidates: Vec::new(),
@@ -294,7 +293,7 @@ impl CallerRegistry {
                 key.domain == domain
                     && matches!(
                         key.group,
-                        UnboundExeGroupKey::Unknown(ExeResolution::NoExecRecord, _, _)
+                        UnboundExeGroupKey::Unknown(ExeResolution::NoExecRecord, _)
                     )
             })
             .cloned()
@@ -305,7 +304,7 @@ impl CallerRegistry {
             };
             let target = UnboundFoldKey {
                 domain,
-                group: UnboundExeGroupKey::Unknown(ExeResolution::ExecRecordLost, 0, 0),
+                group: UnboundExeGroupKey::Unknown(ExeResolution::ExecRecordLost, lost.id),
             };
             if let Some(lost_bucket) = self.unidentified.unidentified_folded.get_mut(&target) {
                 lost_bucket.merge(&bucket);

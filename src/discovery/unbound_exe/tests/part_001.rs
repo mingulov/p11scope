@@ -59,10 +59,15 @@ impl ScriptedProc {
     }
 }
 
+/// The numbers of a record.
+fn id(dev: u64, ino: u64) -> KernelExeId {
+    KernelExeId::from_record(dev, ino)
+}
+
 struct ScriptedScan {
-    map: HashMap<(u64, u64), String>,
-    multi: HashMap<(u64, u64), Vec<String>>,
-    verify_answers: HashMap<String, (u64, u64)>,
+    map: HashMap<KernelExeId, String>,
+    multi: HashMap<KernelExeId, Vec<String>>,
+    verify_answers: HashMap<String, KernelExeId>,
     verify_calls: Cell<usize>,
 }
 
@@ -77,9 +82,9 @@ impl ScriptedScan {
     }
 
     fn learned(&mut self, dev: u64, ino: u64, path: &str, verify: Option<(u64, u64)>) {
-        self.map.insert((dev, ino), path.to_string());
+        self.map.insert(id(dev, ino), path.to_string());
         if let Some(pair) = verify {
-            self.verify_answers.insert(path.to_string(), pair);
+            self.verify_answers.insert(path.to_string(), id(pair.0, pair.1));
         }
     }
 
@@ -87,14 +92,14 @@ impl ScriptedScan {
     /// collision): the first is also the primary map entry.
     fn learned_multi(&mut self, dev: u64, ino: u64, paths: &[&str]) {
         self.multi.insert(
-            (dev, ino),
+            id(dev, ino),
             paths.iter().map(|path| path.to_string()).collect(),
         );
         if let Some(first) = paths.first() {
-            self.map.insert((dev, ino), first.to_string());
+            self.map.insert(id(dev, ino), first.to_string());
         }
         for path in paths {
-            self.verify_answers.insert(path.to_string(), (dev, ino));
+            self.verify_answers.insert(path.to_string(), id(dev, ino));
         }
     }
 
@@ -123,19 +128,14 @@ fn live_process_with_matching_start_and_identity_resolves() {
     resolver.set_index_dirs(Vec::new());
     let proc = ScriptedProc::live(100, 8, 99, "/bin/x");
     let scan = ScriptedScan::empty();
-    let exe = resolver.resolve(
-        7,
-        8,
-        99,
-        2_000_000_000,
+    let exe = resolver.resolve(7, id(8, 99), 2_000_000_000,
         &proc.reads(true, Some(3_000_000_000), Some(3_000_000_000)),
         &scan.scan(),
     );
     assert_eq!(
         exe,
         UnboundExe {
-            dev: 8,
-            ino: 99,
+            id: id(8, 99),
             path: Some("/bin/x".to_string()),
             resolution: ExeResolution::ProcAlive,
             identity_candidates: vec!["/bin/x".to_string()],
@@ -151,19 +151,14 @@ fn reused_pid_with_later_start_is_never_used() {
     resolver.set_index_dirs(Vec::new());
     let proc = ScriptedProc::live(300, 8, 99, "/bin/x");
     let scan = ScriptedScan::empty();
-    let exe = resolver.resolve(
-        7,
-        8,
-        99,
-        2_000_000_000,
+    let exe = resolver.resolve(7, id(8, 99), 2_000_000_000,
         &proc.reads(true, Some(3_000_000_000), Some(3_000_000_000)),
         &scan.scan(),
     );
     assert_eq!(
         exe,
         UnboundExe {
-            dev: 8,
-            ino: 99,
+            id: id(8, 99),
             path: None,
             resolution: ExeResolution::PathUnknown,
             identity_candidates: Vec::new(),
@@ -179,16 +174,12 @@ fn live_process_with_changed_identity_falls_through() {
     resolver.set_index_dirs(Vec::new());
     let proc = ScriptedProc::live(100, 8, 1000, "/bin/other");
     let scan = ScriptedScan::empty();
-    let exe = resolver.resolve(
-        7,
-        8,
-        99,
-        2_000_000_000,
+    let exe = resolver.resolve(7, id(8, 99), 2_000_000_000,
         &proc.reads(true, Some(3_000_000_000), Some(3_000_000_000)),
         &scan.scan(),
     );
     assert_eq!(exe.resolution, ExeResolution::PathUnknown);
-    assert_eq!((exe.dev, exe.ino, exe.path), (8, 99, None));
+    assert_eq!((exe.id, exe.path), (id(8, 99), None));
 }
 
 /// (a) is skipped without trusted clocks/numbering even when the
@@ -200,19 +191,14 @@ fn untrusted_proc_reads_skip_to_scan() {
     let proc = ScriptedProc::live(100, 8, 99, "/bin/x");
     let mut scan = ScriptedScan::empty();
     scan.learned(8, 99, "/usr/bin/x", Some((8, 99)));
-    let exe = resolver.resolve(
-        7,
-        8,
-        99,
-        2_000_000_000,
+    let exe = resolver.resolve(7, id(8, 99), 2_000_000_000,
         &proc.reads(false, Some(3_000_000_000), Some(3_000_000_000)),
         &scan.scan(),
     );
     assert_eq!(
         exe,
         UnboundExe {
-            dev: 8,
-            ino: 99,
+            id: id(8, 99),
             path: Some("/usr/bin/x".to_string()),
             resolution: ExeResolution::ScanLearned,
             identity_candidates: vec!["/usr/bin/x".to_string()],
@@ -239,11 +225,7 @@ fn missing_clocks_skip_live_process() {
     let proc = ScriptedProc::live(100, 8, 99, "/bin/x");
     let mut scan = ScriptedScan::empty();
     scan.learned(8, 99, "/usr/bin/x", Some((8, 99)));
-    let exe = resolver.resolve(
-        7,
-        8,
-        99,
-        2_000_000_000,
+    let exe = resolver.resolve(7, id(8, 99), 2_000_000_000,
         &proc.reads(true, None, Some(3_000_000_000)),
         &scan.scan(),
     );
@@ -259,19 +241,14 @@ fn scan_learned_hit_resolves_after_exit() {
     let proc = ScriptedProc::dead();
     let mut scan = ScriptedScan::empty();
     scan.learned(8, 99, "/usr/bin/x", Some((8, 99)));
-    let exe = resolver.resolve(
-        7,
-        8,
-        99,
-        2_000_000_000,
+    let exe = resolver.resolve(7, id(8, 99), 2_000_000_000,
         &proc.reads(true, Some(3_000_000_000), Some(3_000_000_000)),
         &scan.scan(),
     );
     assert_eq!(
         exe,
         UnboundExe {
-            dev: 8,
-            ino: 99,
+            id: id(8, 99),
             path: Some("/usr/bin/x".to_string()),
             resolution: ExeResolution::ScanLearned,
             identity_candidates: vec!["/usr/bin/x".to_string()],
@@ -288,11 +265,7 @@ fn single_learned_path_resolves_unambiguous() {
     let proc = ScriptedProc::dead();
     let mut scan = ScriptedScan::empty();
     scan.learned(8, 99, "/usr/bin/x", Some((8, 99)));
-    let exe = resolver.resolve(
-        7,
-        8,
-        99,
-        2_000_000_000,
+    let exe = resolver.resolve(7, id(8, 99), 2_000_000_000,
         &proc.reads(true, Some(3_000_000_000), Some(3_000_000_000)),
         &scan.scan(),
     );
@@ -312,11 +285,7 @@ fn two_learned_paths_for_one_pair_resolve_ambiguous() {
     let proc = ScriptedProc::dead();
     let mut scan = ScriptedScan::empty();
     scan.learned_multi(82, 257, &["/snap/a/tool", "/snap/b/tool"]);
-    let exe = resolver.resolve(
-        7,
-        82,
-        257,
-        2_000_000_000,
+    let exe = resolver.resolve(7, id(82, 257), 2_000_000_000,
         &proc.reads(true, Some(3_000_000_000), Some(3_000_000_000)),
         &scan.scan(),
     );
@@ -353,16 +322,12 @@ fn two_system_index_paths_for_one_pair_resolve_ambiguous() {
     let mut resolver = ExeResolver::new();
     resolver.set_index_dirs(vec![dir.path().to_path_buf()]);
     resolver.set_scripted_maps_identities(HashMap::from([
-        (first_text.clone(), (82, ino)),
-        (second_text.clone(), (82, ino)),
+        (first_text.clone(), id(82, ino)),
+        (second_text.clone(), id(82, ino)),
     ]));
     let proc = ScriptedProc::dead();
     let scan = ScriptedScan::empty();
-    let exe = resolver.resolve(
-        7,
-        82,
-        ino,
-        2_000_000_000,
+    let exe = resolver.resolve(7, id(82, ino), 2_000_000_000,
         &proc.reads(true, Some(3_000_000_000), Some(3_000_000_000)),
         &scan.scan(),
     );
@@ -396,15 +361,11 @@ fn learned_spelling_is_preferred_over_an_index_spelling() {
     let learned = "/snap/learned/tool";
     let mut resolver = ExeResolver::new();
     resolver.set_index_dirs(vec![dir.path().to_path_buf()]);
-    resolver.set_scripted_maps_identities(HashMap::from([(indexed_text.clone(), (82, ino))]));
+    resolver.set_scripted_maps_identities(HashMap::from([(indexed_text.clone(), id(82, ino))]));
     let proc = ScriptedProc::dead();
     let mut scan = ScriptedScan::empty();
     scan.learned(82, ino, learned, Some((82, ino)));
-    let exe = resolver.resolve(
-        7,
-        82,
-        ino,
-        2_000_000_000,
+    let exe = resolver.resolve(7, id(82, ino), 2_000_000_000,
         &proc.reads(true, Some(3_000_000_000), Some(3_000_000_000)),
         &scan.scan(),
     );
@@ -434,11 +395,7 @@ fn canonical_aliases_of_one_file_read_unambiguous() {
     let proc = ScriptedProc::dead();
     let mut scan = ScriptedScan::empty();
     scan.learned_multi(82, 257, &[&direct, &aliased]);
-    let exe = resolver.resolve(
-        7,
-        82,
-        257,
-        2_000_000_000,
+    let exe = resolver.resolve(7, id(82, 257), 2_000_000_000,
         &proc.reads(true, Some(3_000_000_000), Some(3_000_000_000)),
         &scan.scan(),
     );
@@ -458,11 +415,7 @@ fn learned_primary_verifies_once() {
     let proc = ScriptedProc::dead();
     let mut scan = ScriptedScan::empty();
     scan.learned_multi(8, 99, &["/usr/bin/x", "/alt/bin/x"]);
-    let exe = resolver.resolve(
-        7,
-        8,
-        99,
-        2_000_000_000,
+    let exe = resolver.resolve(7, id(8, 99), 2_000_000_000,
         &proc.reads(true, Some(3_000_000_000), Some(3_000_000_000)),
         &scan.scan(),
     );
@@ -479,11 +432,7 @@ fn scan_learned_stale_path_refuses() {
     let proc = ScriptedProc::dead();
     let mut scan = ScriptedScan::empty();
     scan.learned(8, 99, "/usr/bin/x", Some((8, 1000)));
-    let exe = resolver.resolve(
-        7,
-        8,
-        99,
-        2_000_000_000,
+    let exe = resolver.resolve(7, id(8, 99), 2_000_000_000,
         &proc.reads(true, Some(3_000_000_000), Some(3_000_000_000)),
         &scan.scan(),
     );
@@ -499,24 +448,19 @@ fn system_index_resolves_after_exit() {
     let path = dir.path().join("tool");
     std::fs::write(&path, b"tool").unwrap();
     let path_text = path.to_string_lossy().into_owned();
-    let (dev, ino) = real_maps_identity(&path_text).expect("the staged tool maps");
+    let tool = real_maps_identity(&path_text).expect("the staged tool maps");
     let mut resolver = ExeResolver::new();
     resolver.set_index_dirs(vec![dir.path().to_path_buf()]);
     let proc = ScriptedProc::dead();
     let scan = ScriptedScan::empty();
-    let exe = resolver.resolve(
-        7,
-        dev,
-        ino,
-        2_000_000_000,
+    let exe = resolver.resolve(7, tool, 2_000_000_000,
         &proc.reads(true, Some(3_000_000_000), Some(3_000_000_000)),
         &scan.scan(),
     );
     assert_eq!(
         exe,
         UnboundExe {
-            dev,
-            ino,
+            id: tool,
             path: Some(path.to_string_lossy().into_owned()),
             resolution: ExeResolution::SystemIndex,
             identity_candidates: vec![path.to_string_lossy().into_owned()],
@@ -542,11 +486,7 @@ fn system_index_ignores_unlisted_dirs() {
     resolver.set_index_dirs(vec![listed.path().to_path_buf()]);
     let proc = ScriptedProc::dead();
     let scan = ScriptedScan::empty();
-    let exe = resolver.resolve(
-        7,
-        kdev_of(&meta),
-        meta.ino(),
-        2_000_000_000,
+    let exe = resolver.resolve(7, id(kdev_of(&meta), meta.ino()), 2_000_000_000,
         &proc.reads(true, Some(3_000_000_000), Some(3_000_000_000)),
         &scan.scan(),
     );
@@ -560,19 +500,14 @@ fn unknown_identity_reports_path_unknown() {
     resolver.set_index_dirs(Vec::new());
     let proc = ScriptedProc::dead();
     let scan = ScriptedScan::empty();
-    let exe = resolver.resolve(
-        7,
-        8,
-        99,
-        2_000_000_000,
+    let exe = resolver.resolve(7, id(8, 99), 2_000_000_000,
         &proc.reads(true, Some(3_000_000_000), Some(3_000_000_000)),
         &scan.scan(),
     );
     assert_eq!(
         exe,
         UnboundExe {
-            dev: 8,
-            ino: 99,
+            id: id(8, 99),
             path: None,
             resolution: ExeResolution::PathUnknown,
             identity_candidates: Vec::new(),
@@ -588,31 +523,23 @@ fn deleted_binary_stays_unknown() {
     let path = dir.path().join("tool");
     std::fs::write(&path, b"tool").unwrap();
     let path_text = path.to_string_lossy().into_owned();
-    let (dev, ino) = real_maps_identity(&path_text).expect("the staged tool maps");
+    let tool = real_maps_identity(&path_text).expect("the staged tool maps");
     let mut resolver = ExeResolver::new();
     resolver.set_index_dirs(vec![dir.path().to_path_buf()]);
     let proc = ScriptedProc::dead();
     let scan = ScriptedScan::empty();
-    let first = resolver.resolve(
-        7,
-        dev,
-        ino,
-        2_000_000_000,
+    let first = resolver.resolve(7, tool, 2_000_000_000,
         &proc.reads(true, Some(3_000_000_000), Some(3_000_000_000)),
         &scan.scan(),
     );
     assert_eq!(first.resolution, ExeResolution::SystemIndex);
     std::fs::remove_file(&path).unwrap();
-    let second = resolver.resolve(
-        7,
-        dev,
-        ino,
-        2_000_000_000,
+    let second = resolver.resolve(7, tool, 2_000_000_000,
         &proc.reads(true, Some(3_000_000_000), Some(3_000_000_000)),
         &scan.scan(),
     );
     assert_eq!(second.resolution, ExeResolution::PathUnknown);
-    assert_eq!((second.dev, second.ino), (dev, ino));
+    assert_eq!(second.id, tool);
 }
 
 /// A `(0, 0)` pair means the kernel read failed: unavailable
@@ -624,19 +551,14 @@ fn zero_pair_is_unavailable_without_reads() {
     let proc = ScriptedProc::live(100, 8, 99, "/bin/x");
     let mut scan = ScriptedScan::empty();
     scan.learned(8, 99, "/usr/bin/x", Some((8, 99)));
-    let exe = resolver.resolve(
-        7,
-        0,
-        0,
-        2_000_000_000,
+    let exe = resolver.resolve(7, id(0, 0), 2_000_000_000,
         &proc.reads(true, Some(3_000_000_000), Some(3_000_000_000)),
         &scan.scan(),
     );
     assert_eq!(
         exe,
         UnboundExe {
-            dev: 0,
-            ino: 0,
+            id: id(0, 0),
             path: None,
             resolution: ExeResolution::ExeUnavailable,
             identity_candidates: Vec::new(),
@@ -659,19 +581,11 @@ fn index_is_built_once_and_cached() {
     let proc = ScriptedProc::dead();
     let scan = ScriptedScan::empty();
     let reads = || proc.reads(true, Some(9_000_000_000), Some(9_000_000_000));
-    resolver.resolve(
-        7,
-        kdev_of(&meta),
-        meta.ino(),
-        2_000_000_000,
+    resolver.resolve(7, id(kdev_of(&meta), meta.ino()), 2_000_000_000,
         &reads(),
         &scan.scan(),
     );
-    resolver.resolve(
-        8,
-        kdev_of(&meta),
-        meta.ino(),
-        2_000_000_000,
+    resolver.resolve(8, id(kdev_of(&meta), meta.ino()), 2_000_000_000,
         &reads(),
         &scan.scan(),
     );
@@ -692,11 +606,7 @@ fn index_is_bounded() {
     resolver.set_index_cap(3);
     let proc = ScriptedProc::dead();
     let scan = ScriptedScan::empty();
-    resolver.resolve(
-        7,
-        8,
-        99,
-        2_000_000_000,
+    resolver.resolve(7, id(8, 99), 2_000_000_000,
         &proc.reads(true, Some(3_000_000_000), Some(3_000_000_000)),
         &scan.scan(),
     );
@@ -716,11 +626,7 @@ fn index_skips_final_component_symlinks() {
     resolver.set_index_dirs(vec![dir.path().to_path_buf()]);
     let proc = ScriptedProc::dead();
     let scan = ScriptedScan::empty();
-    resolver.resolve(
-        7,
-        8,
-        99,
-        2_000_000_000,
+    resolver.resolve(7, id(8, 99), 2_000_000_000,
         &proc.reads(true, Some(3_000_000_000), Some(3_000_000_000)),
         &scan.scan(),
     );
@@ -733,13 +639,13 @@ fn prepared_index_answers_the_first_miss() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("tool");
     std::fs::write(&path, b"tool").unwrap();
-    let (dev, ino) = real_maps_identity(path.to_str().unwrap()).unwrap();
+    let tool = real_maps_identity(path.to_str().unwrap()).unwrap();
     let mut resolver = ExeResolver::new();
     resolver.set_index_dirs(vec![dir.path().to_path_buf()]);
     resolver.set_now(1_000_000_000);
     resolver.prepare();
     assert_eq!(
-        resolver.system_index_hits(dev, ino),
+        resolver.system_index_hits(tool),
         [path.to_str().unwrap().to_owned()]
     );
     assert_eq!(resolver.index_builds(), 1);
@@ -844,14 +750,14 @@ fn index_refresh_is_gated_by_time() {
     let proc = ScriptedProc::dead();
     let scan = ScriptedScan::empty();
     let reads = || proc.reads(true, Some(9_000_000_000), Some(9_000_000_000));
-    resolver.resolve(7, 8, 99, 2_000_000_000, &reads(), &scan.scan());
+    resolver.resolve(7, id(8, 99), 2_000_000_000, &reads(), &scan.scan());
     assert_eq!(resolver.index_builds(), 1);
     resolver.set_now(1_000_000_000 + 1_000_000_000);
-    resolver.resolve(7, 8, 99, 2_000_000_000, &reads(), &scan.scan());
+    resolver.resolve(7, id(8, 99), 2_000_000_000, &reads(), &scan.scan());
     assert_eq!(resolver.index_builds(), 1, "no rebuild within the window");
     std::fs::write(dir.path().join("b"), b"x").unwrap();
     resolver.set_now(1_000_000_000 + 60_000_000_000);
-    resolver.resolve(7, 8, 99, 2_000_000_000, &reads(), &scan.scan());
+    resolver.resolve(7, id(8, 99), 2_000_000_000, &reads(), &scan.scan());
     assert_eq!(resolver.index_builds(), 2, "a stale index rebuilds");
     assert_eq!(resolver.index_len(), 2);
 }
@@ -877,23 +783,18 @@ fn system_index_bridges_split_stat_and_maps_devices() {
     resolver.set_index_dirs(vec![dir.path().to_path_buf()]);
     resolver.set_scripted_maps_identities(HashMap::from([(
         path_text.clone(),
-        (mapped_dev, meta.ino()),
+        id(mapped_dev, meta.ino()),
     )]));
     let proc = ScriptedProc::dead();
     let scan = ScriptedScan::empty();
-    let exe = resolver.resolve(
-        7,
-        mapped_dev,
-        meta.ino(),
-        2_000_000_000,
+    let exe = resolver.resolve(7, id(mapped_dev, meta.ino()), 2_000_000_000,
         &proc.reads(true, Some(3_000_000_000), Some(3_000_000_000)),
         &scan.scan(),
     );
     assert_eq!(
         exe,
         UnboundExe {
-            dev: mapped_dev,
-            ino: meta.ino(),
+            id: id(mapped_dev, meta.ino()),
             path: Some(path_text.clone()),
             resolution: ExeResolution::SystemIndex,
             identity_candidates: vec![path_text],
@@ -915,20 +816,16 @@ fn system_index_refuses_stat_only_pairs() {
     resolver.set_index_dirs(vec![dir.path().to_path_buf()]);
     resolver.set_scripted_maps_identities(HashMap::from([(
         path_text,
-        (meta.dev().wrapping_add(1), meta.ino()),
+        id(meta.dev().wrapping_add(1), meta.ino()),
     )]));
     let proc = ScriptedProc::dead();
     let scan = ScriptedScan::empty();
-    let exe = resolver.resolve(
-        7,
-        meta.dev(),
-        meta.ino(),
-        2_000_000_000,
+    let exe = resolver.resolve(7, id(meta.dev(), meta.ino()), 2_000_000_000,
         &proc.reads(true, Some(3_000_000_000), Some(3_000_000_000)),
         &scan.scan(),
     );
     assert_eq!(exe.resolution, ExeResolution::PathUnknown);
-    assert_eq!((exe.dev, exe.ino, exe.path), (meta.dev(), meta.ino(), None));
+    assert_eq!((exe.id, exe.path), (id(meta.dev(), meta.ino()), None));
 }
 
 /// The mapping probe names the file's own maps identity: the ino
@@ -942,7 +839,7 @@ fn maps_probe_names_the_file_it_maps() {
     let path_text = path.to_string_lossy().into_owned();
     let meta = std::fs::metadata(&path).unwrap();
     let first = real_maps_identity(&path_text).expect("the staged tool maps");
-    assert_eq!(first.1, meta.ino(), "the mapped ino is the file's ino");
+    assert_eq!(first.ino(), meta.ino(), "the mapped ino is the file's ino");
     let second = real_maps_identity(&path_text).expect("the probe is repeatable");
     assert_eq!(first, second, "the mapped identity is stable");
 }
@@ -968,29 +865,4 @@ fn maps_probe_fails_closed() {
         None,
         "a directory is not mappable"
     );
-}
-
-/// The maps parser finds the covering mapping (wide major/minor
-/// included) and skips malformed lines without failing the read.
-#[test]
-fn maps_parser_finds_the_covering_mapping() {
-    let maps = "\
-00400000-00401000 r--p 00000000 103:04 99 /bin/x
-malformed line without fields
-7f00-7g00 r--p 00000000 00:00 0
-7fab0000-7fab1000 r--p 00000000 00:2f 4242 /lib/y
-";
-    let expect = scopekit_identity::dev::KernelDev::of_pair(scopekit_procfs::maps::Device {
-        major: 0x103,
-        minor: 0x04,
-    })
-    .word();
-    assert_eq!(maps_identity_at(maps.as_bytes(), 0x0040_0000), Some((expect, 99)));
-    assert_eq!(maps_identity_at(maps.as_bytes(), 0x0040_0fff), Some((expect, 99)));
-    assert_eq!(maps_identity_at(maps.as_bytes(), 0x0040_1000), None);
-    assert_eq!(
-        maps_identity_at(maps.as_bytes(), 0x7fab_0000).map(|pair| pair.1),
-        Some(4242)
-    );
-    assert_eq!(maps_identity_at(b"", 0x0040_0000), None);
 }

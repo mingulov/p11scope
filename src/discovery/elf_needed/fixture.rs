@@ -179,16 +179,8 @@ pub(crate) fn write_elf(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
     path
 }
 
-/// The raw `(s_dev, ino)` pair the kernel would record for an
-/// executable at `path`: `fstat` major/minor recombined into the
-/// kernel kdev_t layout.
-pub(crate) fn record_identity_of(path: &Path) -> (u64, u64) {
+/// The numbers the kernel would record for an executable at `path`.
+pub(crate) fn record_identity_of(path: &Path) -> KernelExeId {
     let file = std::fs::File::open(path).expect("open ELF fixture");
-    super::identity_of(&file).expect("stat ELF fixture")
-}
-
-/// The scan-learned cache key for the file at `path`.
-pub(crate) fn cache_key_of(path: &Path) -> ObjectKey {
-    let meta = std::fs::metadata(path).expect("stat ELF fixture");
-    super::cache_key_of_metadata(&meta)
+    crate::discovery::unbound_exe::kernel_id_of_path_file(&file).expect("map ELF fixture")
 }

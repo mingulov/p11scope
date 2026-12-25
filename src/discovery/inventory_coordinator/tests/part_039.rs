@@ -185,8 +185,7 @@ fn exec_before_row_joins_exe_pair_to_the_image() {
     native.witness(vec![native.row(41, 1, 9, 210, 0)]);
     let exes = scene_unbound_exe(&native);
     assert_eq!(exes.len(), 1);
-    assert_eq!(exes[0].dev, 8);
-    assert_eq!(exes[0].ino, 99);
+    assert_eq!(exes[0].id.words(), (8, 99));
     assert_eq!(exes[0].resolution, ExeResolution::PathUnknown);
     assert_eq!(exes[0].path, None);
 }
@@ -202,7 +201,7 @@ fn row_before_exec_backfills_exe_pair_to_the_image() {
     native.execs(vec![exec_record(41, 9, 100, 8, 99)]);
     let exes = scene_unbound_exe(&native);
     assert_eq!(exes.len(), 1);
-    assert_eq!((exes[0].dev, exes[0].ino), (8, 99));
+    assert_eq!(exes[0].id.words(), (8, 99));
     assert_eq!(exes[0].resolution, ExeResolution::PathUnknown);
 }
 
@@ -224,7 +223,7 @@ fn an_exec_after_the_call_never_names_its_program() {
         }
         let exes = scene_unbound_exe(&native);
         assert_eq!(exes.len(), 1);
-        assert_eq!((exes[0].dev, exes[0].ino), (0, 0), "exec first: {exec_first}");
+        assert_eq!(exes[0].id.words(), (0, 0), "exec first: {exec_first}");
         assert_eq!(exes[0].resolution, ExeResolution::NoExecRecord);
     }
 }
@@ -295,8 +294,8 @@ fn exe_join_needs_the_same_domain_and_ticket() {
     assert_eq!(exes.len(), 2);
     for exe in &exes {
         assert_eq!(
-            (exe.dev, exe.ino, exe.path.clone(), exe.resolution),
-            (0, 0, None, ExeResolution::NoExecRecord),
+            (exe.id.words(), exe.path.clone(), exe.resolution),
+            ((0, 0), None, ExeResolution::NoExecRecord),
             "unjoined images stay provisionally unjoined: {exe:?}"
         );
     }
@@ -314,8 +313,8 @@ fn zero_exe_pair_reads_unavailable_not_missing() {
     let exes = scene_unbound_exe(&native);
     assert_eq!(exes.len(), 1);
     assert_eq!(
-        (exes[0].dev, exes[0].ino, exes[0].resolution),
-        (0, 0, ExeResolution::ExeUnavailable)
+        (exes[0].id.words(), exes[0].resolution),
+        ((0, 0), ExeResolution::ExeUnavailable)
     );
 }
 
@@ -331,7 +330,7 @@ fn reexec_keeps_latest_exe_pair() {
     native.witness(vec![native.row(41, 1, 9, 210, 0)]);
     let exes = scene_unbound_exe(&native);
     assert_eq!(exes.len(), 1);
-    assert_eq!((exes[0].dev, exes[0].ino), (8, 1000));
+    assert_eq!(exes[0].id.words(), (8, 1000));
 }
 
 /// Lifecycle loss flips the domain's still-unjoined images to
@@ -354,15 +353,14 @@ fn lifecycle_loss_flips_unjoined_images_to_exec_lost() {
     let by_pid: std::collections::HashMap<u32, _> =
         pids.iter().map(|pid| (pid.pid_host, pid)).collect();
     assert_eq!(
-        (by_pid[&9].exe.dev, by_pid[&9].exe.ino),
+        by_pid[&9].exe.id.words(),
         (8, 99),
         "the joined image keeps its pair"
     );
     assert_eq!(
         by_pid[&10].exe,
         UnboundExe {
-            dev: 0,
-            ino: 0,
+            id: scopekit_identity::KernelExeId::from_record(0, 0),
             path: None,
             resolution: ExeResolution::ExecRecordLost,
             identity_candidates: Vec::new(),

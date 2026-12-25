@@ -10,22 +10,21 @@
 //! earlier record has been read. A later exec does not change that answer.
 
 use super::*;
+use scopekit_identity::KernelExeId;
 
 /// The program that made a departed process's calls: the file its exec
 /// record names, and its path when exactly one is proven. Neither is
 /// guessed: unknown stays unknown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DepartedExe {
-    pub dev: u64,
-    pub ino: u64,
+    pub id: KernelExeId,
     pub path: Option<String>,
 }
 
 /// One exec of a pid, by the kernel's own numbering.
 #[derive(Debug, Clone, Copy)]
 struct Program {
-    dev: u64,
-    ino: u64,
+    id: KernelExeId,
     since_ns: u64,
     /// The leader's exit. Threads may live on, but the pid may also name
     /// another process from then on.
@@ -101,8 +100,7 @@ impl Programs {
                 DISCOVERY_KIND_EXEC => self.note_exec(
                     pid,
                     Program {
-                        dev: record.pointers[0],
-                        ino: record.pointers[1],
+                        id: KernelExeId::from_record(record.pointers[0], record.pointers[1]),
                         since_ns: at_ns,
                         until_ns: None,
                     },
@@ -194,9 +192,8 @@ impl Programs {
             .find(|program| program.since_ns <= at_ns)?;
         let ran =
             program.until_ns.is_none_or(|until| until > at_ns) && self.read_through_ns >= at_ns;
-        (ran && (program.dev, program.ino) != (0, 0)).then_some(StashedExec {
-            dev: program.dev,
-            ino: program.ino,
+        (ran && !program.id.is_absent()).then_some(StashedExec {
+            id: program.id,
             hook_ts_ns: program.since_ns,
             pid_host: pid,
             gone_since: None,
@@ -270,17 +267,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 let (learned, all_learned) = Self::scan_exe_candidates_cached(
                     &self.adapter,
                     &mut HashMap::new(),
-                    |exe| exe.ino == exec.ino && crate::clock::now() < deadline,
+                    |exe| exe.ino == exec.id.ino() && crate::clock::now() < deadline,
                     crate::discovery::unbound_exe::real_maps_identity,
                 );
                 self.resolve_unbound_exe(exec, &learned, &all_learned)
             })
             .filter(|exe| exe.identity_candidates.len() == 1)
             .and_then(|exe| exe.path);
-        Some(DepartedExe {
-            dev: exec.dev,
-            ino: exec.ino,
-            path,
-        })
+        Some(DepartedExe { id: exec.id, path })
     }
 }

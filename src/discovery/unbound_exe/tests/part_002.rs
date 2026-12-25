@@ -1,35 +1,3 @@
-
-/// Device-mapper twin: the maps `fd:01` pair decodes to the raw
-/// kernel `s_dev` word, not the userspace `makedev` layout.
-#[test]
-fn maps_parser_decodes_dm_device_like_the_kernel() {
-    let maps = "00400000-00401000 r--p 00000000 fd:01 99 /bin/x\n";
-    assert_eq!(
-        maps_identity_at(maps.as_bytes(), 0x0040_0000),
-        Some(((0xfdu64 << 20) | 1, 99))
-    );
-}
-
-/// Overlay twin: a big minor (`00:14d`) decodes to the raw kernel
-/// `s_dev` word, not the userspace `makedev` layout.
-#[test]
-fn maps_parser_decodes_big_overlay_minor_like_the_kernel() {
-    let maps = "00400000-00401000 r--p 00000000 00:14d 99 /bin/x\n";
-    assert_eq!(maps_identity_at(maps.as_bytes(), 0x0040_0000), Some((0x14d, 99)));
-}
-
-/// Another mapped file whose path is not UTF-8 does not stop the lookup
-/// of our own page.
-#[test]
-fn maps_parser_reads_past_a_path_that_is_not_utf8() {
-    let maps = b"00300000-00301000 r--p 00000000 08:01 7 /opt/\xff\n\
-                 00400000-00401000 r--p 00000000 fd:01 99 /bin/x\n";
-    assert_eq!(
-        maps_identity_at(maps, 0x0040_0000),
-        Some(((0xfdu64 << 20) | 1, 99))
-    );
-}
-
 /// The probe never follows a final-component symlink: a link to a
 /// regular file is refused, so a link swapped in under a
 /// user-writable dir can never redirect the probe at another file.
@@ -199,8 +167,7 @@ fn privileged_btrfs_subvolume_collision_resolves_ambiguous() {
     let proc = ScriptedProc::dead();
     let exe = resolver.resolve(
         7,
-        pair_a.0,
-        pair_a.1,
+        pair_a,
         2_000_000_000,
         &proc.reads(true, Some(3_000_000_000), Some(3_000_000_000)),
         &scan,
@@ -261,8 +228,8 @@ fn privileged_shortlived_tool_run_names_its_executable() {
         .copied()
         .find(|path| std::path::Path::new(path).is_file())
         .expect("a SoftHSM2 provider must be installed for the cell");
-    let (kdev, ino) = real_maps_identity(tool).expect("the tool maps");
-    let device = scopekit_identity::dev::KernelDev::from_word(kdev).decode();
+    let id = real_maps_identity(tool).expect("the tool maps");
+    let (device, ino) = (id.device(), id.ino());
     let dir = tempfile::tempdir().expect("cell dir");
     let tokens = dir.path().join("tokens");
     std::fs::create_dir_all(&tokens).expect("token dir");
@@ -563,7 +530,7 @@ fn privileged_index_holds_the_inode_that_runs_under_mounts_and_overlays() {
     use std::os::unix::fs::DirEntryExt as _;
 
     fn runs(path: &Path) -> (u64, u64) {
-        real_maps_identity(path.to_str().unwrap()).unwrap()
+        real_maps_identity(path.to_str().unwrap()).unwrap().words()
     }
     fn listed(dir: &Path, name: &str) -> u64 {
         std::fs::read_dir(dir)
@@ -633,7 +600,7 @@ fn privileged_index_holds_the_inode_that_runs_under_mounts_and_overlays() {
             let path = dir.join("tool");
             let (dev, ino) = runs(&path);
             assert_eq!(
-                resolver.system_index_hits(dev, ino),
+                resolver.system_index_hits(KernelExeId::from_record(dev, ino)),
                 [path.to_str().unwrap().to_owned()]
             );
         }
@@ -691,7 +658,7 @@ fn privileged_broken_overlay_hard_link_takes_no_other_name() {
                 .unwrap()
         };
         let stat_ino = |path: &Path| std::fs::metadata(path).unwrap().ino();
-        let named = |path: &Path| real_maps_identity(path.to_str().unwrap()).unwrap();
+        let named = |path: &Path| real_maps_identity(path.to_str().unwrap()).unwrap().words();
         // Before Linux 6.8 the maps name the layer's file.
         let mapped = |path: &Path| {
             use std::os::fd::AsRawFd as _;
@@ -709,7 +676,13 @@ fn privileged_broken_overlay_hard_link_takes_no_other_name() {
             };
             assert_ne!(addr, libc::MAP_FAILED);
             let maps = std::fs::read("/proc/self/maps").unwrap();
-            let pair = maps_identity_at(&maps, addr as u64).unwrap();
+            let row = scopekit_procfs::maps::parse_maps(&maps)
+                .unwrap()
+                .into_iter()
+                .find(|row| row.start == addr as u64)
+                .unwrap();
+            let device = scopekit_identity::dev::KernelDev::of_pair(row.device);
+            let pair = (device.word(), row.inode);
             // SAFETY: the exact pair of the mmap above.
             unsafe { libc::munmap(addr, 4096) };
             pair
@@ -747,61 +720,14 @@ fn privileged_broken_overlay_hard_link_takes_no_other_name() {
         let link = real_maps_identity_proc_exe_link(&format!("/proc/{}/exe", child.id()));
         child.kill().unwrap();
         child.wait().unwrap();
-        assert_eq!(link, Some((overlay, kernel_ino(&written))), "running");
+        assert_eq!(
+            link.map(KernelExeId::words),
+            Some((overlay, kernel_ino(&written))),
+            "running"
+        );
     })
     .join()
     .unwrap();
-}
-
-/// Before 6.8 the maps of an overlay file name the layer's file, while the
-/// kernel records the overlay's inode. The opened file proves that pair only
-/// where `fstat` gives the overlay's own device.
-#[test]
-fn an_overlay_file_is_named_by_the_pair_the_kernel_records_only_when_proven() {
-    let word = |major, minor| {
-        scopekit_identity::dev::KernelDev::of_pair(Device { major, minor })
-            .word()
-    };
-    let kernel = (word(0, 42), 149_700);
-    let mapped = (word(0, 22), 149_700);
-    let sole = |stat_dev, mount_dev| OverlayFile {
-        stat_dev,
-        mount_dev,
-        stat_ino: 149_700,
-        kernel_ino: Some(149_700),
-        links: 1,
-    };
-    let own = || sole((0, 42), (0, 42));
-    let pair = |file, by_path| exec_pair(mapped, Some(file), by_path);
-
-    assert_eq!(pair(own(), true), kernel);
-    assert_eq!(pair(own(), false), kernel);
-    // Another file of that number: on another overlay, on a plain file
-    // system, and on a second layer of an overlay that cannot tell them apart.
-    assert_ne!(pair(sole((0, 51), (0, 51)), true), kernel);
-    assert_eq!(exec_pair(mapped, None, true), mapped);
-    assert_eq!(pair(sole((0, 44), (0, 42)), false), mapped);
-    // No `ino:` line proves no number.
-    let unread = OverlayFile {
-        kernel_ino: None,
-        ..own()
-    };
-    assert_eq!(pair(unread, false), mapped);
-    // A path with a second name, or a changed hard link, may share its
-    // number with another file; the process's own file is the kernel's.
-    let linked = OverlayFile { links: 2, ..own() };
-    assert_eq!(pair(linked, true), mapped);
-    let broken = || OverlayFile {
-        stat_ino: 149_701,
-        ..own()
-    };
-    assert_eq!(pair(broken(), true), mapped);
-    assert_eq!(pair(broken(), false), kernel);
-    // From 6.8 the maps name the overlay's inode and stand, whatever `stat`
-    // says of the file.
-    for file in [broken(), sole((0, 44), (0, 42))] {
-        assert_eq!(exec_pair(kernel, Some(file), true), kernel);
-    }
 }
 
 /// The table of a traced process is as long as that process makes it, and one

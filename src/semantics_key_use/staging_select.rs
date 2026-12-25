@@ -20,6 +20,7 @@ impl JointStaging {
             history_disposed: 0,
             history_disposed_baseline: 0,
             unproved: 0,
+            handles_unproved: None,
             fallback_replayed: 0,
             unsealable_direct: 0,
             pre_attach_direct: 0,

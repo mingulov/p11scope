@@ -308,7 +308,10 @@ impl DeliverDiagnosis {
             self.entry_exhausted = self.entry_exhausted.saturating_add(1);
         }
         match outcome {
-            SealBatchProgress::Complete { replayed, disposed } => {
+            SealBatchProgress::Complete { replayed, disposed }
+            | SealBatchProgress::Ended {
+                replayed, disposed, ..
+            } => {
                 self.complete = self.complete.saturating_add(1);
                 self.replayed = self.replayed.saturating_add(*replayed as u64);
                 self.disposed = self.disposed.saturating_add(*disposed as u64);

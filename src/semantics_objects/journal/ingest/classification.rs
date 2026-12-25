@@ -138,6 +138,14 @@ pub(in crate::semantics_objects::journal) fn disposes_unclaimable_original(funct
     )
 }
 
+/// Whether a call without its original may be passed while the history of its
+/// keys goes on: neither the function nor what it returned can change what a
+/// handle or a session names afterwards.
+pub(crate) fn call_leaves_key_history_whole(function: u32, rv: u64) -> bool {
+    disposes_unclaimable_original(function)
+        && super::super::super::state::return_leaves_no_lifecycle_effect(function, rv)
+}
+
 // ---------------------------------------------------------------------------
 // Frozen endpoint classification: the closure's per-function table
 // ---------------------------------------------------------------------------

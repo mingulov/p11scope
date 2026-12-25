@@ -127,10 +127,11 @@ impl JointStaging {
     /// the degraded window in which direct reductions count under
     /// this ending's reason until the next clean point resumes. The
     /// ending failure's void fence (if any) joins the running maximum:
-    /// a below-fence receipt never resumes onto it.
+    /// a below-fence receipt never resumes onto it. Nor does any receipt of
+    /// this birth once a call may have changed what its handles name.
     pub(super) fn close_segment(&mut self, loss: bool, resumable: bool, fence: Option<u64>) {
         self.mode = FeedMode::S1Only;
-        self.segment_resumable = resumable;
+        self.segment_resumable = resumable && self.handles_unproved.take().is_none();
         self.reseeded_segment = false;
         self.reseeded_stuck_streak = 0;
         self.record_fence(fence);

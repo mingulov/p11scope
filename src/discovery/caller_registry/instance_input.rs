@@ -330,6 +330,7 @@ impl CallerRegistry {
             return SealBatchProgress::Held;
         }
         let was_joint = record.feed.mode() == FeedMode::Joint;
+        let caller = record.caller;
         // An instance whose calls were all counted without details has no
         // reducer and nothing staged, but its journal history still ends
         // here. Holding it would block the commit of every process.
@@ -366,8 +367,18 @@ impl CallerRegistry {
         self.note_feed_changed(id);
         // Project once for the original completed consumer, rather than
         // rebuilding the whole model projection for each budget-one effect.
-        if matches!(outcome, SealBatchProgress::Complete { .. }) {
+        if matches!(
+            outcome,
+            SealBatchProgress::Complete { .. } | SealBatchProgress::Ended { .. }
+        ) {
             self.after_joint_delivery(id, was_joint, model);
+        }
+        if matches!(outcome, SealBatchProgress::Ended { .. }) {
+            use crate::semantics_objects::journal::JournalGap;
+            self.record_gap(joint_ended_gap(
+                caller,
+                joint_seal_reason(JournalGap::ClaimUnmatched, "fallback"),
+            ));
         }
         outcome
     }

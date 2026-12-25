@@ -158,8 +158,21 @@ pub(crate) enum SealApplyOutcome {
 /// Counts describe this slice; the feed's frontier owns once-only consumption.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SealBatchProgress {
-    Complete { replayed: usize, disposed: usize },
-    Yielded { replayed: usize, disposed: usize },
+    Complete {
+        replayed: usize,
+        disposed: usize,
+    },
+    /// All delivered, and the segment ended: a call the seal does not know may
+    /// have changed what the handles name. Its key needs a successor.
+    Ended {
+        replayed: usize,
+        disposed: usize,
+        calls: u64,
+    },
+    Yielded {
+        replayed: usize,
+        disposed: usize,
+    },
     Held,
 }
 
@@ -315,6 +328,10 @@ pub(crate) struct JointStaging {
     /// Calls a decided seal had no proof for, passed without a key and not
     /// told to the registry yet.
     unproved: u64,
+    /// One of them may have changed what a handle names. The calls behind it
+    /// are passed the same way, and then the segment ends for good. The number
+    /// is that of all these calls.
+    handles_unproved: Option<u64>,
     /// Affecting calls the frozen endpoint table cannot seal
     /// (negative-only or unclassified), reduced S1-direct: counted
     /// as not attributed (`unmodelled_call_shape`).

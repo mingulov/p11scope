@@ -103,6 +103,14 @@ impl IngestedJointQuantum {
                     self.advance_consumer(ConsumerState::Delivered);
                     Ok(self.progress())
                 }
+                SealBatchProgress::Ended { calls, .. } => {
+                    // The old handles stay with the old key: what is seen
+                    // next belongs to its successor.
+                    fence_ended_key(registry, adapter, &target, self.frontier, calls);
+                    self.active = None;
+                    self.advance_consumer(ConsumerState::Delivered);
+                    Ok(self.progress())
+                }
                 SealBatchProgress::Yielded { .. } => Ok(QuantumSealProgress::DeliveryReady),
                 SealBatchProgress::Held => Ok(QuantumSealProgress::LocalPending),
             };
@@ -310,19 +318,9 @@ impl IngestedJointQuantum {
                 if ended_take.is_none()
                     && !batch.ended_without_loss()
                     && fallback_close_destroys_proof(&applied, stuck_gap)
-                    && let Some(decision) =
-                        adapter.fence_destroyed_proof(&target.bootstrap().proof(), self.frontier.0)
                 {
-                    let units = batch.delivered_units();
-                    registry.record_gap(crate::discovery::caller_registry::RegistryGap {
-                        caller: Some(target.caller()),
-                        module: None,
-                        pid: None,
-                        subject: FALLBACK_FENCED_SUBJECT.to_string(),
-                        reason: decision.gap_reason(units as u64),
-                        budget: None,
-                        units: None,
-                    });
+                    let calls = batch.delivered_units() as u64;
+                    fence_ended_key(registry, adapter, &target, self.frontier, calls);
                 }
                 // A take refused because the capture ended (stop at
                 // Finish, spent authority, failed coverage) is final:
@@ -502,5 +500,28 @@ impl IngestedJointQuantum {
                 Ok(QuantumSealProgress::DeliveryReady)
             }
         }
+    }
+}
+
+/// Fence the key of a segment that ended for good, and name the decision with
+/// the calls passed without their keys. Once per key.
+fn fence_ended_key(
+    registry: &mut crate::discovery::caller_registry::CallerRegistry,
+    adapter: &mut JournalAdapter,
+    target: &crate::discovery::caller_registry::instance_input::JointFeedTarget,
+    frontier: ConsumptionOrdinal,
+    calls: u64,
+) {
+    let proof = target.bootstrap().proof();
+    if let Some(decision) = adapter.fence_destroyed_proof(&proof, frontier.0) {
+        registry.record_gap(crate::discovery::caller_registry::RegistryGap {
+            caller: Some(target.caller()),
+            module: None,
+            pid: None,
+            subject: FALLBACK_FENCED_SUBJECT.to_string(),
+            reason: decision.gap_reason(calls),
+            budget: None,
+            units: None,
+        });
     }
 }

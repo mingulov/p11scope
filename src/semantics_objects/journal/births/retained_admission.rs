@@ -180,14 +180,9 @@ impl JournalAdapter {
         let Some(entry) = self.staged.open().get(&native) else {
             return false;
         };
-        if entry.function != fingerprint.function || !disposes_unclaimable_original(entry.function)
+        if entry.function != fingerprint.function
+            || !call_leaves_key_history_whole(entry.function, admitted.s1_facts().rv)
         {
-            return false;
-        }
-        if !super::super::state::return_leaves_no_lifecycle_effect(
-            entry.function,
-            admitted.s1_facts().rv,
-        ) {
             return false;
         }
         let (_, image, _, _) = admitted.journal_binding();

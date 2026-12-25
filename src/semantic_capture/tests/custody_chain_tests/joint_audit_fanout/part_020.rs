@@ -805,3 +805,96 @@ fn a_call_the_seal_does_not_know_does_not_hold_the_calls_behind_it() {
         [(1, "the proof of their key history failed")]
     );
 }
+
+/// A key use, then a call the seal does not know, then a use of the same
+/// handle. The unknown call may have given the handle to another key, so
+/// nothing behind it may be named after the key that held the handle before.
+fn assert_unknown_call_ends_the_key_history(name: &str, rv: u64) {
+    use crate::inventory_semantics::JointServiceProgress;
+    let mut fixture = MachineScene::with_initial_files_and_functions(
+        1,
+        &[0],
+        &["C_CreateObject", "C_SignInit", "C_DestroyObject"],
+        false,
+    );
+    fixture.prime(1);
+    let pid = std::process::id();
+    let named_uses = |fixture: &MachineScene| -> u64 {
+        let registry = fixture.scene.real.scene.coordinator.registry();
+        let rows = registry.keyuse_for_test().aggregates().values();
+        rows.map(|row| row.started).sum()
+    };
+    let reduced = watchdog_feed_states(&fixture, 0)[0].1.2;
+    fixture.scene.push(pid, 0, "C_SignInit", 2);
+    let (_, unknown) = fixture.scene.encoded_with_rv(pid, 0, name, 3, rv);
+    let source = fixture.scene.drain.source_mut();
+    source.push_record(unknown[24..392].to_vec());
+    fixture.scene.push(pid, 0, "C_SignInit", 4);
+    fixture.machine.begin_commit(true).unwrap();
+    let mut polls = 0;
+    while fixture.service(1024) != Ok(JointServiceProgress::Published) {
+        polls += 1;
+        assert!(
+            polls < 32,
+            "{name}: held in {:?}",
+            fixture.machine.diagnostic_snapshot_for_test()
+        );
+    }
+    assert_eq!(
+        named_uses(&fixture),
+        1,
+        "{name}: only the use before the unknown call has the key"
+    );
+    let feed = watchdog_feed_states(&fixture, 0)[0].1;
+    assert_eq!(
+        feed.0,
+        crate::semantics_key_use::FeedMode::S1Only,
+        "{name}: the history ends"
+    );
+    assert_eq!(
+        (feed.1, feed.2 - reduced),
+        (0, 3),
+        "{name}: every call is counted"
+    );
+    assert_eq!(
+        watchdog_named_losses(&fixture),
+        [(2, "the proof of their key history failed")],
+        "{name}"
+    );
+    let coordinator = &fixture.scene.real.scene.coordinator;
+    assert_eq!(
+        coordinator
+            .joint_capture()
+            .adapter()
+            .fallback_fence_count_for_test(),
+        1,
+        "{name}: the next history begins without the old handles"
+    );
+    // The old history does not come back with the next use, and a new one is
+    // asked for.
+    fixture.scene.push(pid, 0, "C_SignInit", 5);
+    fixture.published_labeled("after the end", None);
+    assert_eq!(named_uses(&fixture), 1, "{name}: the old key stays closed");
+    assert!(
+        !fixture
+            .scene
+            .real
+            .lane
+            .reseed_rearm_calls_for_test()
+            .is_empty(),
+        "{name}: key tracking starts again"
+    );
+}
+
+#[test]
+fn a_handle_used_again_after_an_unknown_destroy_has_no_old_key() {
+    assert_unknown_call_ends_the_key_history("C_DestroyObject", 0);
+}
+
+#[test]
+fn a_handle_used_again_after_an_unknown_invalid_handle_has_no_old_key() {
+    assert_unknown_call_ends_the_key_history(
+        "C_SignInit",
+        pkcs11_types::CkRv::KEY_HANDLE_INVALID.0,
+    );
+}

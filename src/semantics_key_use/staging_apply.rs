@@ -171,6 +171,15 @@ impl JointStaging {
         let (mut replayed, mut disposed, mut refused) = (0, 0, 0u64);
         loop {
             if self.staged.is_empty() && batch.effects_complete() {
+                if let Some(calls) = self.handles_unproved {
+                    self.close_segment(false, false, None);
+                    let ended = SealBatchProgress::Ended {
+                        replayed,
+                        disposed,
+                        calls,
+                    };
+                    return (ended, refused);
+                }
                 return (SealBatchProgress::Complete { replayed, disposed }, refused);
             }
             if *remaining == 0 {
@@ -179,6 +188,7 @@ impl JointStaging {
             let terminal = self
                 .staged
                 .front()
+                .filter(|_| self.handles_unproved.is_none())
                 .and_then(|head| batch.ready_terminal(head.position));
             if let Some(step) = terminal {
                 let seal = batch.seal();
@@ -280,15 +290,27 @@ impl JointStaging {
             // An unrelated loss subject cannot hide a later End needed by
             // the admission head. Work through the SAME original spans once.
             let Some(effect) = batch.advance_effect() else {
-                if !batch.effects_complete() {
+                let passed = self.handles_unproved.is_some() && batch.effects_complete();
+                let Some(head) = self
+                    .staged
+                    .pop_front_if(|head| passed || batch.never_names(head.position))
+                else {
                     return (SealBatchProgress::Held, refused);
-                }
-                // The seal is decided and names no end for this call: its
-                // beginning went with a lost stretch of the journal. No later
-                // look at the same seal can change that, and the calls behind
-                // it have their proof.
+                };
+                // The beginning of this call went with a lost stretch of the
+                // journal. The calls behind it keep their proof only if it
+                // left every handle as it was.
                 *remaining -= 1;
-                let head = self.staged.pop_front().expect("staging is not empty");
+                let harmless =
+                    crate::kinds::function_id(&head.facts.function).is_some_and(|function| {
+                        crate::semantics_objects::journal::call_leaves_key_history_whole(
+                            function,
+                            head.facts.rv,
+                        )
+                    });
+                if !harmless || self.handles_unproved.is_some() {
+                    *self.handles_unproved.get_or_insert(0) += 1;
+                }
                 self.frontier = head.position;
                 self.unproved = self.unproved.saturating_add(1);
                 let (outcome, count) = self.replay_without_proof(

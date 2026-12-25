@@ -75,6 +75,21 @@ impl SealedObjectPrefix {
         self.settled.get(step.call?.get() - 1)
     }
 
+    /// Whether the journal has the beginning of this call. The table holds
+    /// every such call of the domain, with or without its end.
+    fn has_call(&self, admission: u64) -> bool {
+        match &self.replay_index {
+            Some(index) => index
+                .locator
+                .binary_search_by_key(&admission, |entry| entry.key.admission())
+                .is_ok(),
+            None => self
+                .settled
+                .iter()
+                .any(|call| call.key.admission() == admission),
+        }
+    }
+
     /// One charged index over the original table. Readiness/consumption is
     /// separate: this lookup only returns an actual retained terminal step.
     fn indexed_terminal(&self, admission: u64) -> Option<(usize, &SealReplayStep)> {
@@ -127,6 +142,13 @@ impl<'frame> SealBatchDelivery<'frame> {
     pub(crate) fn ready_terminal(&self, admission: u64) -> Option<&'frame SealReplayStep> {
         let (index, step) = self.seal.prefix.indexed_terminal(admission)?;
         (index < self.cursor.step).then_some(step)
+    }
+
+    /// This seal is delivered to its end and has no beginning of this call: no
+    /// later look at it can prove the call. A call it has without an end waits
+    /// behind an older one that is still open.
+    pub(crate) fn never_names(&self, admission: u64) -> bool {
+        self.effects_complete() && !self.seal.prefix.has_call(admission)
     }
 
     pub(crate) fn effects_complete(&self) -> bool {

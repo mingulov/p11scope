@@ -12,16 +12,14 @@ import sys
 
 
 WORKFLOW = ".github/workflows/ci.yml"
-# Keep this in step with ci.yml. The registered orchestration suite checks
-# the ordinary jobs and both expanded matrices against this contract.
-REQUIRED_JOBS = {
-    "dedupe", "lint", "audit", "tests", "bpf-noninterference", "scripts", "archive-log",
-    *(f"contracts-{index}" for index in range(1, 9)),
-    "coverage (rest)", *(f"coverage (contracts:{index}/6)" for index in range(1, 7)),
-    "coverage-report",
-}
+# Each workflow has one verdict job per release condition. It succeeds when
+# every group ran green on this commit; when every group is covered by an
+# earlier green run it is skipped, and the plan job says so in a step named
+# after it.
+PLAN_JOB = "plan"
+CI_GATE = "gate"
 PRIV_WORKFLOW = ".github/workflows/privileged-tests.yml"
-PRIV_FULL_JOB = "pkcs11-check-full"
+PRIV_FULL_GATE = "gate-full"
 
 
 def require(condition, message):
@@ -129,7 +127,19 @@ def check_gate(job):
     require(ran, "required CI job did not run a gate step")
 
 
-def check_jobs(repository, run_id, attempt, sha):
+def check_verdict(jobs, gate):
+    require(PLAN_JOB in jobs and gate in jobs, f"required job {gate} or {PLAN_JOB} is missing")
+    check_gate(jobs[PLAN_JOB])
+    if jobs[gate].get("conclusion") != "skipped":
+        check_gate(jobs[gate])
+        return
+    require(jobs[gate].get("status") == "completed", f"job {gate} did not complete")
+    covered = [step for step in jobs[PLAN_JOB]["steps"] if step["name"] == f"covered: {gate}"]
+    require(len(covered) == 1 and covered[0]["conclusion"] == "success",
+            f"job {gate} did not run and the plan does not call it covered")
+
+
+def check_jobs(repository, run_id, attempt, sha, gate, label="CI"):
     endpoint = f"repos/{repository}/actions/runs/{run_id}/attempts/{attempt}/jobs"
     jobs = {}
     identifiers = set()
@@ -138,58 +148,26 @@ def check_jobs(repository, run_id, attempt, sha):
     while count is None or len(jobs) < count:
         response = api(f"{endpoint}?per_page=100&page={page}")
         total = response.get("total_count")
-        require(type(total) is int and total >= 0, "invalid CI job count")
-        require(count is None or total == count, "CI job count changed while paging")
+        require(type(total) is int and total >= 0, f"invalid {label} job count")
+        require(count is None or total == count, f"{label} job count changed while paging")
         count = total
         batch = response.get("jobs")
         require(isinstance(batch, list) and len(batch) == min(100, count - len(jobs)),
-                "incomplete CI jobs page")
+                f"incomplete {label} jobs page")
         for job in batch:
-            require(isinstance(job, dict), "invalid CI job")
+            require(isinstance(job, dict), f"invalid {label} job")
             name = job.get("name")
             identifier = job.get("id")
             require(isinstance(name, str) and name and name not in jobs
-                    and positive(identifier) and identifier not in identifiers, "duplicate or invalid CI job")
+                    and positive(identifier) and identifier not in identifiers,
+                    f"duplicate or invalid {label} job")
             require(type(job.get("run_id")) is int and job["run_id"] == run_id
                     and type(job.get("run_attempt")) is int and job["run_attempt"] == attempt
-                    and job.get("head_sha") == sha, "stale CI job identity")
+                    and job.get("head_sha") == sha, f"stale {label} job identity")
             jobs[name] = job
             identifiers.add(identifier)
         page += 1
-    require(REQUIRED_JOBS <= jobs.keys(), "required CI jobs are missing")
-    for name in sorted(REQUIRED_JOBS):
-        check_gate(jobs[name])
-
-
-def check_full_job(repository, run_id, attempt, sha):
-    endpoint = f"repos/{repository}/actions/runs/{run_id}/attempts/{attempt}/jobs"
-    jobs = {}
-    identifiers = set()
-    count = None
-    page = 1
-    while count is None or len(jobs) < count:
-        response = api(f"{endpoint}?per_page=100&page={page}")
-        total = response.get("total_count")
-        require(type(total) is int and total >= 0, "invalid FULL job count")
-        require(count is None or total == count, "FULL job count changed while paging")
-        count = total
-        batch = response.get("jobs")
-        require(isinstance(batch, list) and len(batch) == min(100, count - len(jobs)),
-                "incomplete FULL jobs page")
-        for job in batch:
-            require(isinstance(job, dict), "invalid FULL job")
-            name = job.get("name")
-            identifier = job.get("id")
-            require(isinstance(name, str) and name and name not in jobs
-                    and positive(identifier) and identifier not in identifiers, "duplicate or invalid FULL job")
-            require(type(job.get("run_id")) is int and job["run_id"] == run_id
-                    and type(job.get("run_attempt")) is int and job["run_attempt"] == attempt
-                    and job.get("head_sha") == sha, "stale FULL job identity")
-            jobs[name] = job
-            identifiers.add(identifier)
-        page += 1
-    require(PRIV_FULL_JOB in jobs, "FULL job is missing from the run")
-    check_gate(jobs[PRIV_FULL_JOB])
+    check_verdict(jobs, gate)
 
 
 def canonical(pattern, description):
@@ -223,7 +201,7 @@ def main():
         run_id = int(args.accepted_ci_run_id)
         run_endpoint = f"repos/{args.repository}/actions/runs/{run_id}"
         attempt = check_run(api(run_endpoint), args.repository, run_id, workflow_id, args.sha, tree)
-        check_jobs(args.repository, run_id, attempt, args.sha)
+        check_jobs(args.repository, run_id, attempt, args.sha, CI_GATE)
         # Refuse an attempt that was superseded by a rerun during pagination.
         require(check_run(api(run_endpoint), args.repository, run_id, workflow_id, args.sha, tree) == attempt,
                 "CI run attempt changed while validating")
@@ -239,7 +217,8 @@ def main():
             full_endpoint = f"repos/{args.repository}/actions/runs/{full_run_id}"
             full_attempt = check_priv_run(api(full_endpoint), args.repository, full_run_id,
                                           priv_id, args.sha, tree)
-            check_full_job(args.repository, full_run_id, full_attempt, args.sha)
+            check_jobs(args.repository, full_run_id, full_attempt, args.sha,
+                       PRIV_FULL_GATE, "FULL")
             require(check_priv_run(api(full_endpoint), args.repository, full_run_id,
                                    priv_id, args.sha, tree) == full_attempt,
                     "FULL run attempt changed while validating")

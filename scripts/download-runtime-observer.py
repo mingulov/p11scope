@@ -101,7 +101,7 @@ def producer_checker():
 
 def package_gate(job, required_steps):
     # Reuse the accepted producer's execution/timestamp/step-shape contract;
-    # its successful validate step binds ordinary and coverage CI to this SHA.
+    # its successful validate step binds a green ci gate to this SHA.
     checker = producer_checker()
     checker.check_gate(job)
     for name in required_steps:

@@ -114,41 +114,35 @@ full checks and qualification again.
 
 ## 3. Get a green hosted CI run on the exact commit
 
-Push the frozen commit to a release, `rc/**` or `test/**` branch and let
-`ci` run. Keep that branch free of PRs during qualification. Every ordinary
-check must pass on that exact SHA: `dedupe`; the check jobs `lint`, `audit`,
-`tests`, `bpf-noninterference`, the eight `contracts` shards, and `scripts`;
-the seven `coverage` partitions and `coverage-report`; and `archive-log`.
-`quarantine` runs only when a check job failed (`if: failure()`), so a green
-run skips it.
+Push the frozen commit to a `test/**` or `dev/**` branch. `ci`,
+`privileged-tests` and `upgrade-cells` start on it; each ends in one job named
+`gate`, and the commit qualifies only when the `ci` run is green. Keep that
+branch free of further pushes during qualification: a newer push to the same
+branch cancels the running one.
 
-`task/**` and `split/**` pushes run the light split proof. `dev/v*` working
-pushes run the fast ordinary tier; its summary says which checks it skipped.
-`integration/**` updates qualify via their open PR, not with a second full
-push run. PRs and merge queues test merge results, not the frozen release SHA.
-Full pushes, manual dispatches and scheduled runs are isolated; only new
-working pushes to the same `dev/v*` ref cancel superseded working pushes.
+A workflow does not repeat what is already green. Its `plan` job computes a
+key per job group from the git tree of the paths the group depends on
+(`scripts/ci/reuse-groups.json`); a group whose key an earlier run of this
+repository stored is covered and skipped, and the plan's summary names that
+run. A gate succeeds when every group ran green or is covered. When all of
+them are covered the gate job is skipped and `plan` has a `covered: gate`
+step, so a push of unchanged content to `main` is one short job per workflow.
+Stored keys last 30 days. A dispatch with `reuse` switched off, and the weekly
+scheduled run, ignore them.
 
-When a full push repeats an exact SHA, `dedupe` may reference an earlier
-completed push or check dispatch that passed `lint`, `coverage-report`,
-and `bpf-noninterference`; it never accepts a light or delivery-only green.
-It waits briefly between API checks for a known full earlier push, up to 75
-minutes, but not for a fast push or a manual run whose inputs are unknown.
-Record the run that executed the matrix, not a deduplicated one. The full
-check context is `coverage-report`, not the internal `coverage-report-gate`
-job ID or its skipped display name.
-For a dev-ref checkpoint, dispatch with `full=true`. When comparing
-separate workflows dispatched to a moving ref, verify their actual head
-SHAs; the dispatcher's preflight ref lookup is not a candidate receipt.
-Package delivery still
-requires the exact-source accepted runs below. Ordinary tag pushes do not
-repeat these checks; the release-specific workflows keep their own gates.
+`task/**` and `split/**` pushes run the light split proof only.
+`integration/**` updates qualify via their open PR. PRs and merge queues test
+merge results, not the frozen release SHA. Ordinary tag pushes do not repeat
+these checks; the release-specific workflows keep their own gates.
+Coverage runs weekly and on request (`coverage.yml`, with the floor in
+`.coverage-floor`); it is not a condition for a release.
 
 `bpf-noninterference` follows `tests`, including when tests fail. It first
 runs the repeat-baseline control on reviewed baseline
 `ad01d1b65bf980403aa652f140ce06088e9d591d` twice, then compares that
 baseline with the exact candidate commit in a fresh integration snapshot.
-Use the reviewed `BASELINE` in `.github/workflows/ci.yml`; earlier baseline
+Use the reviewed `BASELINE` in
+`.github/workflows/ci-bpf-noninterference.yml`; earlier baseline
 results retain their actual revisions.
 Advance the baseline only after reviewing intentional BPF changes, not to
 clear an arbitrary comparison failure. All bytes
@@ -196,28 +190,24 @@ private archive. The full hosted receipt remains on the runner only during
 verification. Actions logs contain a small status, source identity, tree and
 digest-checker summary; record their run URL and result.
 
-For package-only work after a successful ordinary and coverage run, dispatch
+For package-only work after a successful `ci` run, dispatch
 `package-preview` on the **same commit**, with `accepted_ci_run_id` set to that
 actual `ci.yml` run ID. `capture_mode` selects `full`, `p0` or `both` (default
 `both`); `jobs` selects a canonical integer from 1 through 16 (default `2`).
 The workflow requires the selected run to have completed successfully in this
-repository, on the checkout's exact SHA and tree, with every current ordinary
-job, all eight contracts shards, all seven coverage partitions and the merged
-coverage report successful in that run's current attempt. Missing, skipped,
-duplicate, stale or partial gates, API errors and deduped runs refuse; there
-is no automatic search for a different run. The complete `ci` workflow remains
-the ordinary and coverage entry point. Dispatch `package-preview` from the
-release tag or `main` so the file attestations name that ref, not a `tmp/ci` branch.
+repository, on the checkout's exact SHA and tree, with its `gate` job green (or
+covered, as above) in that run's current attempt. A missing, failed or
+unexecuted gate and API errors refuse; there is no automatic search for a
+different run. Dispatch `package-preview` from the release tag or `main` so the
+file attestations name that ref, not a `tmp/ci` branch.
 
 A FULL `pkcs11-check` green on the exact candidate SHA gates release
-tags: dispatch `privileged-tests` on the candidate with the
-`pkcs11_check_full` input and require `pkcs11-check-full` green before
-tagging. The scheduled FULL run covers `main` only, never a release
-branch, so a candidate staged off `main` always needs this dispatch.
-The dispatch runs in its own run-id concurrency group: a later push to
-the same branch cancels only the push/pull-request duplicate on its SHA,
-never the running FULL dispatch. `package-preview` validates the
-covering run (`accepted_pkcs11_full_run_id`).
+tags: dispatch `privileged-tests` on the candidate with `only` set to
+`pkcs11-check-full` and require `gate-full` green before tagging. That starts
+the release build and the full suites and nothing else. The weekly run covers
+`main` only, never a release branch, so a candidate staged off `main` always
+needs this dispatch. A later push does not cancel it. `package-preview`
+validates the covering run (`accepted_pkcs11_full_run_id`).
 
 Each selected package mode gets its own ordinary `ubuntu-26.04` runner,
 official `build-release.sh --capture-mode MODE --jobs N`, successful receipt,
@@ -242,15 +232,14 @@ PID/system × metrics/profile capture cells. The `privileged-e2e` job runs on
 ordinary GitHub-hosted `ubuntu-26.04`; no external or self-hosted runner is
 required. Missing capabilities or failed count/window checks fail the job.
 Record the run URLs and exact source SHA for the release notes. A job
-judged environmental (a flaky coverage run, for example) is an explicit,
-written decision, never an ignored red badge.
+judged environmental is an explicit, written decision, never an ignored red
+badge.
 
 The workflow needs no secrets: it uses only the default `GITHUB_TOKEN`
-(`contents: read`, plus `actions: read` for the `dedupe` and log-archive
-jobs). Its caches hold only the cargo-installed tool binaries and the debug
-build products of `lint`, `tests` and `contracts`; every job still
-reconstructs and fetches its dependency sources, and coverage builds from
-scratch.
+(`contents: read`, plus `actions: read` for the `plan` job's key lookup). Its
+caches hold only the cargo-installed tool binaries and the debug build
+products of `lint`, `tests` and `contracts`; every job still reconstructs and
+fetches its dependency sources.
 
 ## 4. Run the privileged qualification
 
@@ -546,8 +535,8 @@ On the commit to tag: the candidate from steps 3–6, or under REL-1 the
 1. Check that the tag commit's tree equals the `tree` fact in the receipt's
    `facts.log` and the source export's recorded tree, that the packaged
    `head` is an ancestor of the tag commit, that the green CI run from
-   step 3 passed on the packaged `head` SHA, and that `pkcs11-check-full`
-   is green on that SHA. Verify the package bundles
+   step 3 passed on the packaged `head` SHA, and that `gate-full` of
+   `privileged-tests` is green on that SHA. Verify the package bundles
    contain the binaries from that receipt and that `SHA256SUMS` matches
    the files to upload.
 2. Create an annotated (optionally signed) tag and push `main` and the tag:

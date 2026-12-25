@@ -13,17 +13,6 @@ fn kdev(major: u64, minor: u64) -> u64 {
     scopekit_identity::KernelDev::of_pair(scopekit_procfs::maps::Device { major, minor }).word()
 }
 
-/// [`opened_row_file`] with a budget of its own.
-fn opened_row(
-    file: std::fs::File,
-    row: &ExecRow,
-    through_map_files: bool,
-) -> Result<(std::fs::File, std::fs::Metadata), String> {
-    use crate::discovery::scan::{CaptureWorkBudget, ScanLimits};
-    let mut budget = CaptureWorkBudget::new(ScanLimits::default());
-    opened_row_file(file, row, through_map_files, &mut budget)
-}
-
 /// The device and inode that `maps` prints for the running test program.
 fn own_program_row() -> (u64, u64) {
     use std::os::unix::ffi::OsStrExt as _;
@@ -50,9 +39,9 @@ fn a_path_opened_file_of_another_device_is_refused() {
         stopping: false,
         path: b"/x".to_vec(),
     };
-    assert!(opened_row(open(), &row(dev), false).is_ok());
-    assert!(opened_row(open(), &row(dev + 1), false).is_err());
-    assert!(opened_row(open(), &row(dev + 1), true).is_ok());
+    assert!(opened_row_file(open(), &row(dev), false).is_ok());
+    assert!(opened_row_file(open(), &row(dev + 1), false).is_err());
+    assert!(opened_row_file(open(), &row(dev + 1), true).is_ok());
 }
 
 #[test]
@@ -336,12 +325,12 @@ fn a_path_opened_stopping_row_needs_the_stopped_inode() {
         stopping: true,
         path: b"/x".to_vec(),
     };
-    assert!(opened_row(open(), &row, false).is_err());
+    assert!(opened_row_file(open(), &row, false).is_err());
     let same = ExecRow {
         key: MemberFileKey { dev: 1, ino },
         ..row
     };
-    assert!(opened_row(open(), &same, false).is_ok());
+    assert!(opened_row_file(open(), &same, false).is_ok());
 }
 
 /// The stopping row is the kernel's exact mapping: another range at
@@ -406,12 +395,12 @@ fn a_stopping_row_opened_through_map_files_must_be_the_stopped_inode() {
         stopping: true,
         path: b"/x".to_vec(),
     };
-    assert!(opened_row(open(), &row, true).is_err());
+    assert!(opened_row_file(open(), &row, true).is_err());
     let exact = ExecRow {
         key: MemberFileKey { dev: 1, ino },
         ..row
     };
-    assert!(opened_row(open(), &exact, true).is_ok());
+    assert!(opened_row_file(open(), &exact, true).is_ok());
 }
 
 #[test]
@@ -501,13 +490,13 @@ fn an_opened_file_must_be_the_mapped_inode() {
         stopping: false,
         path: b"/x".to_vec(),
     };
-    assert!(opened_row(open(), &row(ino, ino), true).is_ok());
-    assert!(opened_row(open(), &row(ino, ino), false).is_ok());
-    assert!(opened_row(open(), &row(ino + 1, ino + 1), true).is_err());
-    assert!(opened_row(open(), &row(ino + 1, ino + 1), false).is_err());
+    assert!(opened_row_file(open(), &row(ino, ino), true).is_ok());
+    assert!(opened_row_file(open(), &row(ino, ino), false).is_ok());
+    assert!(opened_row_file(open(), &row(ino + 1, ino + 1), true).is_err());
+    assert!(opened_row_file(open(), &row(ino + 1, ino + 1), false).is_err());
     // The kernel key's inode is the backing file's: map_files only.
-    assert!(opened_row(open(), &row(ino + 1, ino), true).is_ok());
-    assert!(opened_row(open(), &row(ino + 1, ino), false).is_err());
+    assert!(opened_row_file(open(), &row(ino + 1, ino), true).is_ok());
+    assert!(opened_row_file(open(), &row(ino + 1, ino), false).is_err());
 }
 
 #[test]

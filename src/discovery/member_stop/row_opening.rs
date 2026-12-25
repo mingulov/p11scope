@@ -3,7 +3,6 @@
 //! split-from: src/discovery/member_stop.rs
 
 use super::*;
-use crate::discovery::scan::CaptureWorkBudget;
 use scopekit_identity::KernelDev;
 use scopekit_procfs::maps::{Device, ObjectKey};
 
@@ -213,7 +212,6 @@ pub(super) fn opened_row_file(
     file: std::fs::File,
     row: &ExecRow,
     through_map_files: bool,
-    budget: &mut CaptureWorkBudget,
 ) -> Result<(std::fs::File, std::fs::Metadata), String> {
     let meta = file
         .metadata()
@@ -226,7 +224,7 @@ pub(super) fn opened_row_file(
     } else {
         ino == row.maps_ino || (through_map_files && ino == row.key.ino)
     };
-    if accepted && (through_map_files || path_opened_is_the_rows(&file, row, budget)) {
+    if accepted && (through_map_files || path_opened_is_the_rows(&file, row)) {
         Ok((file, meta))
     } else {
         Err("the opened member file is no longer the mapped inode".into())
@@ -234,22 +232,21 @@ pub(super) fn opened_row_file(
 }
 
 /// Whether the maps row's device and inode mean this file, which was opened by
-/// its path (see [`scopekit_identity::file::rows::row_means`]).
-fn path_opened_is_the_rows(
-    file: &std::fs::File,
-    row: &ExecRow,
-    budget: &mut CaptureWorkBudget,
-) -> bool {
+/// its path (see [`scopekit_identity::file::rows::row_means`]). Where rows show
+/// other numbers than `fstat`, one page is mapped to see them. That has its own
+/// bounds and draws nothing on the capture's budget: a spent budget must not
+/// refuse the file that was stopped.
+fn path_opened_is_the_rows(file: &std::fs::File, row: &ExecRow) -> bool {
     let row = ObjectKey {
         device: KernelDev::from_word(row.maps_dev).decode(),
         inode: row.maps_ino,
     };
     scopekit_identity::file::rows::row_hint(file).is_ok_and(|hint| {
-        crate::discovery::identity::opened_file_matches_maps(
-            file,
-            hint,
+        scopekit_identity::file::rows::row_means(
             row,
-            budget,
+            hint,
+            file,
+            &mut scopekit_heldfile::UnboundedProbeBudget,
             &scopekit_identity::file::probe::KernelSelfMappingProbe,
         )
     })

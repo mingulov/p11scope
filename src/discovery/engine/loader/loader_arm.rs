@@ -16,6 +16,7 @@ mod owned_prearm;
 mod pin_proof;
 mod prearm_attach;
 mod prepared;
+mod returned_tables;
 mod scan;
 mod scan_authority;
 mod service_scans;

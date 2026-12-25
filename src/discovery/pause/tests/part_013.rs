@@ -85,12 +85,18 @@
 
     /// A provider: a getter and a table of 68 functions. `MODULES` makes it a
     /// proxy like p11-kit's: its getter loads that many other providers, calls
-    /// their getters, and only then hands out a table it builds in memory.
+    /// their getters, and only then hands out a table it builds in memory. Its
+    /// first function loads one more library, as C_Initialize often does.
     const PROXY_AND_MODULES: &str = r#"
 #include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
-#define F(n) static unsigned long f##n(void *a) { (void)a; return n * 0; }
+static void first_call(void) {
+#ifdef MODULES
+    dlopen("libm.so.6", RTLD_NOW);
+#endif
+}
+#define F(n) static unsigned long f##n(void *a) { (void)a; if (n == 10) first_call(); return 0; }
 #define T(n) (void *)f##n,
 #define TEN(X, d) X(d##0) X(d##1) X(d##2) X(d##3) X(d##4) X(d##5) X(d##6) X(d##7) X(d##8) X(d##9)
 #define ALL(X) TEN(X, 1) TEN(X, 2) TEN(X, 3) TEN(X, 4) TEN(X, 5) TEN(X, 6) \
@@ -173,7 +179,8 @@ int main(void) {
     /// modules, about 24 stops, and hands out a table that exists only in
     /// memory. The program is still held when the getter returns, so each of
     /// its calls is counted. It used to run on after 17 stops and end before
-    /// the table had a single hook.
+    /// the table had a single hook. The library loaded by the first call used
+    /// to cost the table its hooks again, because no scan can see it.
     #[test]
     #[ignore = "privileged: a short program calls a proxy whose getter loads eight providers, and each call is counted (root, BPF, cc)"]
     fn privileged_pause_short_proxy_calls_are_all_counted_lp64() {

@@ -1,7 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-"""Accept one explicit, complete ci.yml run on the clean package checkout."""
+"""Accept the clean package checkout for a release build.
+
+Four verdicts, each for this content: ci `gate` from one explicit, complete
+ci.yml run; privileged-tests `gate` and upgrade-cells `gate` from the runs that
+prove their groups; and, for a release tag, privileged-tests `gate-full` from
+one explicit FULL run.  A group counts when it ran green in the named run or
+reuse_plan.covering_run proves it.
+"""
 
 import argparse
 from datetime import datetime
@@ -22,6 +29,10 @@ PLAN_JOB = "plan"
 CI_GATE = "gate"
 PRIV_WORKFLOW = ".github/workflows/privileged-tests.yml"
 PRIV_FULL_GATE = "gate-full"
+# Proved from earlier runs alone: no run ID is named for these.
+PROVED_GATES = (("privileged-tests", "gate"), ("upgrade-cells", "gate"))
+# The lib cells a release needs are those of the default campaign.
+RELEASE_VARIANTS = {"campaign": "default"}
 
 
 def reuse_plan():
@@ -184,7 +195,7 @@ def check_jobs(repository, run_id, attempt, sha, gate, label="CI"):
 
 
 def check_groups(jobs, repository, repository_id, workflow, gate):
-    """Every group of the gate ran green here or is proved by another run.
+    """Every group of the gate ran green in `jobs` or is proved by another run.
 
     A green gate is not enough: a covered group is looked up and verified
     again, for the content of this checkout.
@@ -203,10 +214,10 @@ def check_groups(jobs, repository, repository_id, workflow, gate):
                 check_gate(jobs[job])
             continue
         require(group.get("reuse", True), f"group {name} did not run and is never reused")
-        key = reuse.group_key(table, workflow, name, entries, {})
+        key = reuse.group_key(table, workflow, name, entries, RELEASE_VARIANTS)
         require(reuse.covering_run(api, repository, repository_id, table, workflow,
-                                   name, key, {}) is not None,
-                f"group {name} is neither green in the run nor proved by another run")
+                                   name, key, RELEASE_VARIANTS) is not None,
+                f"{workflow} group {name} has no green run of this content")
 
 
 def repository_id(run):
@@ -272,6 +283,8 @@ def main():
             require(check_priv_run(api(full_endpoint), args.repository, full_run_id,
                                    priv_id, args.sha, tree) == full_attempt,
                     "FULL run attempt changed while validating")
+        for workflow_name, gate in PROVED_GATES:
+            check_groups({}, args.repository, repository_id(run), workflow_name, gate)
         modes = ("full", "p0") if args.capture_mode == "both" else (args.capture_mode,)
         matrix = {"include": [
             {"mode": mode, "artifact": "release-preview-public-assets" + ("-p0" if mode == "p0" else ""),

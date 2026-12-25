@@ -116,7 +116,8 @@ full checks and qualification again.
 
 Push the frozen commit to a `test/**` or `dev/**` branch. `ci`,
 `privileged-tests` and `upgrade-cells` start on it; each ends in one job named
-`gate`, and the commit qualifies only when the `ci` run is green. Keep that
+`gate`. A release needs all three green for its content, and for a tag also
+`gate-full` of `privileged-tests` (below). Keep that
 branch free of further pushes during qualification: a newer push to the same
 branch cancels the running one.
 
@@ -204,12 +205,17 @@ actual `ci.yml` run ID. `capture_mode` selects `full`, `p0` or `both` (default
 `both`); `jobs` selects a canonical integer from 1 through 16 (default `2`).
 The workflow requires the selected run to have completed successfully in this
 repository, on the checkout's exact SHA and tree, with its `gate` job green (or
-covered, as above) in that run's current attempt. It does not take the gate's
+covered, as above) in that run's current attempt. It does not take a gate's
 word for a covered group: it proves each one again from the covering run, as
 above, and it runs `scripts/ci/advisories.sh` itself before anything is built.
-A missing, failed or unexecuted gate, an unproved group and API errors refuse; there is no automatic search for a
-different run. Dispatch `package-preview` from the release tag or `main` so the
-file attestations name that ref, not a `tmp/ci` branch.
+It also requires `gate` of `privileged-tests` (the root tests: lib, kernel and
+installed cells, default campaign) and of `upgrade-cells` for the same content.
+No run ID is named for these two: each group is proved from the runs that
+stored its key, so a commit whose root tests never ran or are still running is
+refused. Keys last 30 days. A missing, failed or unexecuted gate, an unproved
+group and API errors refuse; there is no automatic search for a different `ci`
+run. Dispatch `package-preview` from the release tag or `main` so the file
+attestations name that ref, not a `tmp/ci` branch.
 
 A FULL `pkcs11-check` green on the exact candidate SHA gates release
 tags: dispatch `privileged-tests` on the candidate with `only` set to

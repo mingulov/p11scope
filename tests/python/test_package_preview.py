@@ -29,8 +29,9 @@ FULL_RUN_ID = 43
 PRIV_WORKFLOW_ID = 72
 FULL_GATE = "gate-full"
 TABLE = ROOT / "scripts/ci/reuse-groups.json"
-PROOF_RUN_ID = 99
-PROOF_SHA = "c" * 40
+# The groups a release proves from earlier runs.
+PROVED = (("privileged-tests", "lib"), ("privileged-tests", "kernels"),
+          ("privileged-tests", "installed"), ("upgrade-cells", "upgrade"))
 
 
 def group_jobs(workflow, gate):
@@ -97,20 +98,24 @@ class PackagePreviewTests(unittest.TestCase):
         }
         self.full_jobs = [self.job(500 + index, name, run_id=FULL_RUN_ID) for index, name in enumerate(
             (FULL_GATE, "plan", *group_jobs("privileged-tests", FULL_GATE)))]
+        self.marked = 0
+        self.proved = list(PROVED)
         (self.bin / "gh").write_text('''#!/usr/bin/env python3
-import json, os, pathlib, sys
+import json, os, pathlib, re, sys
 api = pathlib.Path(os.environ["FAKE_API"])
 with open(os.environ["FAKE_REQUESTS"], "a") as out:
     out.write(json.dumps(sys.argv[1:]) + "\\n")
 path = sys.argv[-1]
+marked = re.search(r"/actions/runs/(9[0-9]{2})(/jobs|$)", path)
 if "/actions/artifacts?" in path:
-    name = "artifacts"
+    name = "artifacts-" + re.search(r"[?&]name=([^&]+)", path).group(1)
+    if not (api / name).exists():
+        print(json.dumps({"total_count": 0, "artifacts": []}))
+        sys.exit(0)
 elif "/git/trees/" in path:
-    name = "proof-tree"
-elif "/runs/PROOF_RUN_ID/" in path:
-    name = "proof-jobs"
-elif path.endswith("/runs/PROOF_RUN_ID"):
-    name = "proof-run"
+    name = "tree-" + path.split("/git/trees/")[1].split("?")[0]
+elif marked:
+    name = ("proof-jobs-" if marked.group(2) else "proof-run-") + marked.group(1)
 elif "/attempts/" in path:
     page = path.rsplit("page=", 1)[1]
     name = ("full-jobs-" if f"/runs/{FULL_RUN_ID}/" in path else "jobs-") + page
@@ -128,33 +133,46 @@ else:
 if (api / (name + ".fail")).exists():
     sys.exit(29)
 sys.stdout.write((api / name).read_text())
-'''.replace("PROOF_RUN_ID", str(PROOF_RUN_ID)).replace("FULL_RUN_ID", str(FULL_RUN_ID)))
+'''.replace("FULL_RUN_ID", str(FULL_RUN_ID)))
         (self.bin / "gh").chmod(0o700)
 
     def git(self, *args):
         return subprocess.check_output(["git", "-c", "core.hooksPath=/dev/null", *args],
                                        cwd=self.repo, env=self.env, text=True)
 
-    def mark(self, group, entries=None, **run):
-        """An earlier run that stored the key of one ci group for this checkout."""
+    def reuse(self):
         spec = importlib.util.spec_from_file_location("reuse_plan", ROOT / "scripts/ci/reuse_plan.py")
         reuse = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(reuse)
-        table = json.loads(TABLE.read_text())
+        return reuse
+
+    def mark(self, group, workflow="ci", entries=None, campaign="default", **run):
+        """An earlier run that stored the key of one group for this checkout."""
+        reuse, table = self.reuse(), json.loads(TABLE.read_text())
         here = reuse.tree_entries(self.repo)
-        name = reuse.artifact_name("ci", group, reuse.group_key(table, "ci", group, here, {}))
-        (self.api / "artifacts").write_text(json.dumps({"artifacts": [{
-            "name": name, "expired": False, "workflow_run": {
-                "id": PROOF_RUN_ID, "repository_id": 5, "head_repository_id": 5}}]}))
-        (self.api / "proof-run").write_text(json.dumps({
-            "id": PROOF_RUN_ID, "path": ".github/workflows/ci.yml", "event": "push",
-            "head_sha": PROOF_SHA, "repository": {"id": 5}, "head_repository": {"id": 5}, **run}))
-        names = table["workflows"]["ci"]["groups"][group]["job_names"]
-        (self.api / "proof-jobs").write_text(json.dumps({"total_count": len(names), "jobs": [
+        key = reuse.group_key(table, workflow, group, here, {"campaign": campaign})
+        name = reuse.artifact_name(workflow, group, key)
+        self.marked += 1
+        number = 900 + self.marked
+        sha = f"{number:040x}"
+        (self.api / f"artifacts-{name}").write_text(json.dumps({"total_count": 1, "artifacts": [{
+            "name": name, "expired": False, "created_at": "2026-10-28T00:00:00Z", "workflow_run": {
+                "id": number, "repository_id": 5, "head_repository_id": 5}}]}))
+        (self.api / f"proof-run-{number}").write_text(json.dumps({
+            "id": number, "path": f".github/workflows/{workflow}.yml", "event": "push",
+            "head_sha": sha, "repository": {"id": 5}, "head_repository": {"id": 5}, **run}))
+        names = table["workflows"][workflow]["groups"][group]["job_names"]
+        (self.api / f"proof-jobs-{number}").write_text(json.dumps({"total_count": len(names), "jobs": [
             {"name": job, "conclusion": "success"} for job in names]}))
-        (self.api / "proof-tree").write_text(json.dumps({"truncated": False, "tree": [
+        (self.api / f"tree-{sha}").write_text(json.dumps({"truncated": False, "tree": [
             {"path": path, "mode": value.split()[0], "sha": value.split()[1], "type": "blob"}
             for path, value in (entries or here).items()]}))
+        return number
+
+    def prove(self):
+        """The runs that passed the root and upgrade tests of this checkout."""
+        for workflow, group in self.proved:
+            self.mark(group, workflow)
 
     def job(self, index, name, run_id=RUN_ID):
         return {
@@ -182,6 +200,7 @@ sys.stdout.write((api / name).read_text())
     def validate(self, *extra):
         self.assertTrue(HELPER.is_file(), "the package CI validation helper is missing")
         self.write_api()
+        self.prove()
         return subprocess.run([
             sys.executable, "-I", str(HELPER), "--repository", REPOSITORY,
             "--sha", self.sha, "--accepted-ci-run-id", str(RUN_ID), *extra,
@@ -205,7 +224,8 @@ sys.stdout.write((api / name).read_text())
             {"mode": "p0", "artifact": "release-preview-public-assets-p0", "public": "public-p0"},
         ]})
         calls = [json.loads(line) for line in self.requests.read_text().splitlines()]
-        self.assertEqual([call[-1] for call in calls], [
+        # The named run first; the proofs of the other gates follow.
+        self.assertEqual([call[-1] for call in calls][:4], [
             f"repos/{REPOSITORY}/actions/workflows/ci.yml",
             f"repos/{REPOSITORY}/actions/runs/42",
             f"repos/{REPOSITORY}/actions/runs/42/attempts/2/jobs?per_page=100&page=1",
@@ -223,7 +243,8 @@ sys.stdout.write((api / name).read_text())
         output = self.outputs(self.validate("--accepted-pkcs11-full-run-id", str(FULL_RUN_ID)))
         self.assertEqual(output["sha"], self.sha)
         calls = [json.loads(line) for line in self.requests.read_text().splitlines()]
-        self.assertEqual([call[-1] for call in calls], [
+        # The two named runs first; the proofs of the other gates follow.
+        self.assertEqual([call[-1] for call in calls][:8], [
             f"repos/{REPOSITORY}/actions/workflows/ci.yml",
             f"repos/{REPOSITORY}/actions/runs/42",
             f"repos/{REPOSITORY}/actions/runs/42/attempts/2/jobs?per_page=100&page=1",
@@ -346,11 +367,33 @@ sys.stdout.write((api / name).read_text())
             with self.subTest(label=label):
                 self.mark("lint", **change)
                 self.assert_refused(self.validate())
-        self.mark("lint")
+        number = self.mark("lint")
         self.assertEqual(self.outputs(self.validate())["sha"], self.sha)
-        (self.api / "proof-jobs").write_text(json.dumps(
+        (self.api / f"proof-jobs-{number}").write_text(json.dumps(
             {"total_count": 1, "jobs": [{"name": "lint", "conclusion": "failure"}]}))
         self.assert_refused(self.validate())
+
+    def test_a_commit_whose_root_tests_never_ran_is_refused(self):
+        """A green ci run and a green FULL run are not enough for a release."""
+        full = ("--require-pkcs11-full", "--accepted-pkcs11-full-run-id", str(FULL_RUN_ID))
+        for missing in PROVED:
+            with self.subTest(missing=missing):
+                self.setUp()
+                self.proved.remove(missing)
+                for extra in ((), full):
+                    result = self.validate(*extra)
+                    self.assert_refused(result)
+                    self.assertIn(f"{missing[0]} group {missing[1]}", result.stderr)
+
+    def test_root_tests_of_another_campaign_or_tree_do_not_count(self):
+        other = {"tracked": "100644 " + "d" * 40}
+        for label, change in (("long campaign", {"campaign": "long"}), ("another tree", {"entries": other}),
+                              ("another workflow", {"path": ".github/workflows/ci.yml"})):
+            with self.subTest(label=label):
+                self.setUp()
+                self.proved.remove(("privileged-tests", "lib"))
+                self.mark("lib", "privileged-tests", **change)
+                self.assert_refused(self.validate())
 
     def test_a_group_that_is_never_reused_must_have_run_in_the_accepted_run(self):
         self.uncovered("advisories")
@@ -404,6 +447,7 @@ sys.stdout.write((api / name).read_text())
     def test_api_errors_malformed_incomplete_pages_and_attempt_race_refuse(self):
         self.assertTrue(HELPER.is_file(), "the package CI validation helper is missing")
         self.write_api()
+        self.prove()
         command = [sys.executable, "-I", str(HELPER), "--repository", REPOSITORY,
                    "--sha", self.sha, "--accepted-ci-run-id", "42"]
         for name, contents in (("run.fail", ""), ("run", "not json"),
@@ -443,6 +487,7 @@ sys.stdout.write((api / name).read_text())
         for job in self.jobs:
             job["head_sha"] = self.sha
         self.write_api()
+        self.prove()
         output = self.base / "github-output"
         env = {**self.env, "EXPECTED_REPOSITORY": REPOSITORY, "EXPECTED_SHA": self.sha,
                "ACCEPTED_CI_RUN_ID": "42", "ACCEPTED_PKCS11_FULL_RUN_ID": "",
@@ -479,6 +524,7 @@ sys.stdout.write((api / name).read_text())
         for job in self.jobs + self.full_jobs:
             job["head_sha"] = self.sha
         self.write_api()
+        self.prove()
         output = self.base / "github-output-tag"
         command = ["bash", "--noprofile", "--norc", "-c", step("Validate accepted ordinary CI", "validate")["run"]]
         # Untagged without a FULL ID: CI alone validates.

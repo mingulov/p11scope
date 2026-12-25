@@ -247,6 +247,9 @@ fn carried_fix2_reconcile_arm_deducts_held_ids() {
         let mut engine = Engine::empty();
         engine.inputs.scope = Scope::System;
         engine.turnover.max_scan_pids = 2;
+        // The reconcile slice stops at a wall-time quantum; a slow host
+        // must not cut it before it reaches the newcomers.
+        engine.scheduler.set_quantum_ns_for_test(u64::MAX);
         engine.view_table.ids.set_next(100);
         engine.publish.plan = plan::build_from_reconciled_modules(&bound);
         engine.publish.pinned = pins;

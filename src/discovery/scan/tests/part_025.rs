@@ -890,4 +890,5 @@ fn a_deleted_library_keeps_the_functions_of_its_own_table() {
         entry.object.inode == 7 && entry.object_path == "/lib/provider.so (deleted)"
     }));
     assert!(decode("08:01 8 /lib/other.so (deleted)").is_none());
+    assert!(decode("08:01 7 /lib/other.so (deleted)").is_none());
 }

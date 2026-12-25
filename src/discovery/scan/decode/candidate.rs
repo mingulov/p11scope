@@ -53,13 +53,19 @@ pub(in crate::discovery::scan) fn decode_candidate(
     let Some(address) = base_address.checked_add(offset as u64) else {
         return Ok(None);
     };
+    let mut deleted_owner = None;
     let table_owner = match maps.resolve(address) {
         Resolved::File {
             device,
             inode,
             file_offset,
+            raw_path,
             ..
-        } => Some((device, inode, file_offset)),
+        } => {
+            deleted_owner = (inode != 0 && raw_path.ends_with(b" (deleted)"))
+                .then_some((device, inode, raw_path));
+            Some((device, inode, file_offset))
+        }
         _ => None,
     };
     let file_offset = table_owner.map(|(_, _, file_offset)| file_offset);
@@ -160,11 +166,12 @@ pub(in crate::discovery::scan) fn decode_candidate(
         // A library that was replaced on disk is scanned through its own
         // mapping. Its functions are named as the library is, and the pin
         // decides whether this deleted file is held.
-        let own_file = table_owner
-            .is_some_and(|(owner, number, _)| number != 0 && (owner, number) == (device, inode));
+        let own_file = deleted_owner.as_ref().is_some_and(|(owner, number, name)| {
+            (*owner, *number) == (device, inode) && *name == raw_path
+        });
         let path = match path {
             MappedPath::Usable(path) => Some(path.display().to_string()),
-            MappedPath::Unusable { .. } if own_file && raw_path.ends_with(b" (deleted)") => {
+            MappedPath::Unusable { .. } if own_file => {
                 Some(String::from_utf8_lossy(&raw_path).into_owned())
             }
             MappedPath::Unusable { .. } => None,

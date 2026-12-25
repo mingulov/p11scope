@@ -149,7 +149,11 @@ fn privileged_forced_file_change_keeps_the_program_named() {
         let all: u64 = named.iter().sum();
         let right = if program.change == Some(Change::Rewrite) {
             // Hooks in the old bytes end and hooks in the new ones begin.
-            named.len() == 2 && !named.contains(&0) && all <= program.made
+            // What lies between is said to be missing from this program.
+            named.len() == 2
+                && !named.contains(&0)
+                && all <= program.made
+                && (all == program.made || pkcs11::named_in_gaps_of(&report, program.process))
         } else if program.later {
             all > 0 && all <= program.made
         } else {

@@ -388,6 +388,17 @@ pub(super) fn gaps(report: &serde_json::Value) -> Vec<(&str, &str)> {
         .collect()
 }
 
+/// Whether a gap says of this very program that calls are in no row.
+pub(super) fn named_in_gaps_of(report: &serde_json::Value, process: u32) -> bool {
+    use crate::discovery::caller_registry::REFUSED_COUNT_SUBJECTS;
+    list(report, "gaps").iter().any(|gap| {
+        gap["pid"] == process
+            && REFUSED_COUNT_SUBJECTS
+                .iter()
+                .any(|name| gap["subject"] == *name)
+    })
+}
+
 /// Calls the report refuses to put in a row and names in a gap. The number
 /// stands in the gap's text, as "N unattributed calls".
 pub(super) fn named_in_gaps(report: &serde_json::Value, processes: &[u32]) -> u64 {

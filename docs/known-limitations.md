@@ -46,26 +46,53 @@ is already listed as a caller: one made between a process's scan and the
 moment that scan pass is applied goes unseen.
 
 <a id="ki-56"></a>
-### KI-56: Calls of two containers of one image can count twice
+### KI-56: Calls of two containers of one image can count twice (fixed in 0.8.3)
 
 Two containers of one image have their own path to the provider library, but
-it is one file for the kernel. When p11scope hooks both paths, the kernel
-reports every call to both hooks. The first call of each thread then counts
-twice, and later calls can appear as calls the provider made to itself.
-Measured: 4 calls reported for 2 made, and 160 for 80 when each call came
-from its own thread. `inventory` with both files named by `--manifest` lists
-each program's calls at both files.
+it is one file for the kernel. When p11scope hooked both paths, the kernel
+reported every call to both hooks. The first call of each thread then
+counted twice, and later calls could appear as calls the provider made to
+itself. Measured: 4 calls reported for 2 made, and 160 for 80 when each call
+came from its own thread. `inventory` with both files named by `--manifest`
+listed each program's calls at both files, and
+`inventory --key-operations` lost most key details of these programs.
 
-`inventory --key-operations` then loses most key details of these programs:
-with two containers that signed for three minutes, fewer than 2 of 100
-operations were tied to a key. The report says that key tracking lost calls.
+This happened when the containers loaded the library after p11scope had
+started, or when the files were named in advance (`--prearm-module`,
+`--manifest`).
 
-This can happen when the containers load the library after p11scope has
-started, or when the files are named in advance (`--prearm-module`,
-`--manifest`). When both containers run before a `--system` capture starts,
-the counts are right, and all calls are shown under one of the two paths.
+p11scope now asks the kernel whether files with the same bytes are one file,
+and hooks one file once. All calls are then shown under one of the paths, the
+one that was seen first. A container that changes its copy of the library has
+its own file from then on.
 
-Since: v0.8.1 behaves the same. Planned fix: a later release.
+The kernel cannot always answer, for example when the library lies on a file
+system mounted `noexec`. The files are then hooked one by one as before, so no
+call is lost, but a call can still count twice. The report is partial then and
+says that provider files with the same bytes could not be compared. On kernels
+before 6.8 the two paths can also carry one file number; without an answer from
+the kernel such files are then left out, and the report names them as a gap.
+
+Since: v0.8.1 behaves the same. Fixed in: 0.8.3.
+
+<a id="ki-58"></a>
+### KI-58: `inventory` can leave out the first calls of a program that is looked at while it loads its provider
+
+`inventory` counts a call for a program when it has proof that the program uses
+the provider. When it judges a new program before it has noted that the provider
+is mapped there, it takes back the calls counted so far and starts again later.
+Only calls after that are added.
+
+You see fewer calls for that program than it made, and a gap that says "the
+current physical owner is not proven for absolute count range" with the number
+of calls that are missing. No call is given to a wrong program.
+
+Seen in small virtual machines with kernels 6.6 and 7.4: 10 of 13 calls of one
+program missing in 5 of 18 runs, and 90 of 91 in 1 of 18 runs. Not seen in five
+runs on a Fedora machine with kernel 7.2. `profile` is not affected.
+
+What to do: use `profile` when you need the counts of such a program.
+Since: before v0.8.3. No fix is planned for 0.8.3.
 
 <a id="ki-57"></a>
 ### KI-57: `profile --system` can show only the getter calls of very short tools (fixed in 0.8.3)
@@ -244,7 +271,7 @@ Since: v0.7.1 behaves the same. Fix: planned with the rework of discovery.
 ## Known limitations in 0.7.2
 
 <!-- p11scope-known-issues-v1
-{"schema":"p11scope/known-issues/v1","issues":[{"id":"KI-01","test":true},{"id":"KI-02","test":true},{"id":"KI-03","test":true},{"id":"KI-04","test":true},{"id":"KI-05","test":false},{"id":"KI-06","test":true},{"id":"KI-07","test":false},{"id":"KI-08","test":true},{"id":"KI-09","test":false},{"id":"KI-11","test":false},{"id":"KI-12","test":false},{"id":"KI-13","test":false},{"id":"KI-14","test":false},{"id":"KI-15","test":false},{"id":"KI-16","test":false},{"id":"KI-17","test":false},{"id":"KI-18","test":false},{"id":"KI-19","test":false},{"id":"KI-20","test":false},{"id":"KI-21","test":false},{"id":"KI-22","test":false},{"id":"KI-23","test":false},{"id":"KI-24","test":false},{"id":"KI-25","test":true},{"id":"KI-26","test":false},{"id":"KI-27","test":false},{"id":"KI-28","test":true},{"id":"KI-30","test":false},{"id":"KI-31","test":false},{"id":"KI-32","test":false},{"id":"KI-33","test":false},{"id":"KI-34","test":false},{"id":"KI-35","test":false},{"id":"KI-36","test":false},{"id":"KI-37","test":false},{"id":"KI-38","test":false},{"id":"KI-39","test":false},{"id":"KI-40","test":false},{"id":"KI-41","test":false},{"id":"KI-42","test":false},{"id":"KI-43","test":false},{"id":"KI-44","test":false},{"id":"KI-45","test":false},{"id":"KI-46","test":true},{"id":"KI-47","test":true},{"id":"KI-48","test":false},{"id":"KI-49","test":false},{"id":"KI-50","test":false},{"id":"KI-51","test":false},{"id":"KI-52","test":false},{"id":"KI-53","test":false},{"id":"KI-54","test":false},{"id":"KI-56","test":false},{"id":"KI-57","test":false}]}
+{"schema":"p11scope/known-issues/v1","issues":[{"id":"KI-01","test":true},{"id":"KI-02","test":true},{"id":"KI-03","test":true},{"id":"KI-04","test":true},{"id":"KI-05","test":false},{"id":"KI-06","test":true},{"id":"KI-07","test":false},{"id":"KI-08","test":true},{"id":"KI-09","test":false},{"id":"KI-11","test":false},{"id":"KI-12","test":false},{"id":"KI-13","test":false},{"id":"KI-14","test":false},{"id":"KI-15","test":false},{"id":"KI-16","test":false},{"id":"KI-17","test":false},{"id":"KI-18","test":false},{"id":"KI-19","test":false},{"id":"KI-20","test":false},{"id":"KI-21","test":false},{"id":"KI-22","test":false},{"id":"KI-23","test":false},{"id":"KI-24","test":false},{"id":"KI-25","test":true},{"id":"KI-26","test":false},{"id":"KI-27","test":false},{"id":"KI-28","test":true},{"id":"KI-30","test":false},{"id":"KI-31","test":false},{"id":"KI-32","test":false},{"id":"KI-33","test":false},{"id":"KI-34","test":false},{"id":"KI-35","test":false},{"id":"KI-36","test":false},{"id":"KI-37","test":false},{"id":"KI-38","test":false},{"id":"KI-39","test":false},{"id":"KI-40","test":false},{"id":"KI-41","test":false},{"id":"KI-42","test":false},{"id":"KI-43","test":false},{"id":"KI-44","test":false},{"id":"KI-45","test":false},{"id":"KI-46","test":true},{"id":"KI-47","test":true},{"id":"KI-48","test":false},{"id":"KI-49","test":false},{"id":"KI-50","test":false},{"id":"KI-51","test":false},{"id":"KI-52","test":false},{"id":"KI-53","test":false},{"id":"KI-54","test":false},{"id":"KI-56","test":false},{"id":"KI-57","test":false},{"id":"KI-58","test":false}]}
 -->
 
 The following limits are current for v0.7.2. Each entry says what you
@@ -1916,9 +1943,10 @@ names the source SHA behind each check the release rounds re-measured.
   pod, a Knative pod scaled from zero, and a node-wide late provider (a
   reported boundary) were the exercised shapes in the v0.5.0 campaign;
   the 0.6.0 re-proof is a candidate gate. A process that loaded a
-  provider before a copy-up reads `unknown` with the
-  `original_file_unproven` gap and its later calls are missed; restart
-  such processes.
+  provider before a copy-up keeps its counts when p11scope already
+  watched the file. When p11scope starts after the copy-up, it may read
+  `unknown` with the `original_file_unproven` gap and its later calls
+  are missed; restart such processes.
 - The overlay-identity witness proves up to 8 refused callers per
   deep scan and per kernel-route sweep pass, and up to 1024
   refused callers per no-route sweep pass (single-shot
@@ -3855,17 +3883,14 @@ The old bounds are measurements, not a product startup SLA.
 - What the user sees: provider files reached through an overlay merge
   can attribute differently depending on the kernel and on whether a
   file was copied up (the first write through the merge copies the
-  lower file to the upper layer). Before 6.8 (lane A) a copy-up splits
-  identity: the pre-copy-up anchor names the lower file while new
-  mappers name the upper file, so neither side joins (no edge on
-  either backend, disclosed). Two mounts over one lower file join on
-  the kernel side only before 6.8 (D-C7-2: the kernel correctly
-  reports the same underlying file while the userspace side reports a
-  named mismatch), and never join on 6.8+ (lane B). A copy-up on
-  6.8+ keeps the overlay file number (D-C7-3). A process that loaded
-  the provider before the copy-up keeps running the original lower
-  file; since v0.6.0 inventory no longer attributes it to the
-  copied-up file. A provider file reached through overlayfs (or an
+  lower file to the upper layer). Before 6.8 the two files get different
+  numbers, from 6.8 on the merge shows the same number for both
+  (D-C7-3). A process that loaded the provider before the copy-up keeps
+  running the original lower file; its calls are never attributed to the
+  copied-up file. Two mounts over one lower file (two containers of one
+  image, D-C7-2) are one module when the kernel answers that they are
+  one file; with `--identity userspace` there is no such answer, and
+  neither side joins. A provider file reached through overlayfs (or an
   unproven filesystem) at the same key requires the kernel
   original-file witness before its row joins, one query per file:
   the kernel proves the association or the row is unknown with the

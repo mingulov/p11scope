@@ -93,6 +93,27 @@ versioned separately and are opaque, exact dispatch keys.
   (`joint audit made no progress`) when they came right after all key histories
   had ended. Other causes of such a stop remain, for example a call of an
   unknown process that does not end (docs/known-limitations.md).
+- Two containers of one image share one provider library, each under its own
+  path. When both paths were hooked, calls counted twice (4 reported for 2
+  made), `inventory` listed each call at both files, and
+  `inventory --key-operations` lost most key details. p11scope now asks the
+  kernel whether files with the same bytes are one file, and hooks one file
+  once. Its calls are shown under the path that was seen first. Where the
+  kernel cannot say, the files are hooked one by one, the report is partial and
+  says that a call may be counted at more than one of them.
+- With a provider in a container, the first calls of each new program were
+  counted but not tied to that program ("made before a scan identified the
+  program"). They now belong to the program that made them.
+- A file that changes at the moment it is hooked is no longer hooked by
+  mistake: the hook is taken back and the report says that the file changed.
+- `inventory` could leave out calls of a program that was already running when it
+  loaded its provider: on a small machine with `--prearm-module` 1 of 91 calls
+  was shown, the others only as a gap. It is now rare; see
+  [KI-58](docs/known-limitations.md#ki-58).
+- When the program that used a provider first ended while others still used it,
+  their calls in the next moments could be lost (93 of 273 in a test with
+  `profile --system`), with one ordinary library file too. The hooks now stay
+  until no running program is found that uses the file.
 
 ## [0.8.2] - 2026-12-25
 

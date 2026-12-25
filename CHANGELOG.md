@@ -49,6 +49,11 @@ versioned separately and are opaque, exact dispatch keys.
   calls made before stay with the old file, the new content is counted as a
   new file, and the calls that belong to neither for certain are in one gap
   that names the program and says that the library file was changed.
+- `inventory diff` listed programs as changed that had not changed, because
+  another program of the same library had ended or could not be named. Only
+  the program whose own record differs is listed now; the totals of a library
+  stay in the JSON report but are no longer compared. See
+  [KI-37](docs/known-limitations.md#ki-37).
 - `inventory --event-log` with a bare file name such as `events.jsonl`, in a
   directory where an earlier run had left rotated files, lost the event log
   at the first rotation: the run numbered its rotations from 1 again, found

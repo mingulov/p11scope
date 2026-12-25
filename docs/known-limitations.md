@@ -663,15 +663,14 @@ Since: the inventory half behaves the same in v0.7.1; key-ops stop-loss
 counting is new in 0.7.2. Fix for the inventory half: planned.
 
 <a id="ki-37"></a>
-### KI-37: `inventory diff` marks every user of a module changed when one caller folds
+### KI-37: `inventory diff` marks every user of a module changed when one caller folds (fixed in 0.8.3)
 
-When one application sharing a provider folds into that module's
-`departed_use` aggregate, the module-level aggregate changes, so
-`inventory diff` marks every application sharing the module as
-changed — not only the folded one. Read the module's `departed_use`
-rows to see which callers actually folded.
+Fixed in 0.8.3: an ended program marks only its own application. The totals
+of a library (`unbound_use`, `departed_use`) are shown on both sides and no
+longer compared. Before, when one application sharing a provider ended, every
+application sharing that provider read as changed.
 
-Since: new with the departed-caller fold in v0.7.2. Fix: planned.
+Since: new with the departed-caller fold in v0.7.2. Fixed in: 0.8.3.
 
 <a id="ki-38"></a>
 ### KI-38: A cgroup capture reads PARTIAL when a process in the cgroup forks

@@ -570,15 +570,40 @@ fn changing_only_times_and_local_incarnations_is_not_an_application_change() {
     }]);
     before.modules[0].unbound_use = Some(input::UnboundUse {
         first_ns: 111,
-        rows: 1,
-        reasons: [("no_live_caller".into(), 1)].into_iter().collect(),
+        rows: 2,
+        reasons: [("no_live_caller".into(), 2)].into_iter().collect(),
         entries: 0,
-        images: 0,
+        images: 2,
         images_saturated: false,
-        pids: Vec::new(),
+        pids: [(70, 111), (71, 112)]
+            .map(|(pid_host, first_call_ns)| input::UnboundPid {
+                pid_host,
+                first_call_ns,
+            })
+            .into(),
         pids_dropped: 0,
-        executables: Vec::new(),
+        executables: [(70, 111), (71, 112)]
+            .map(|(pid_host, first_call_ns)| input::UnboundExe {
+                exe: Some("/bin/short".into()),
+                dev: 1,
+                ino: 5,
+                resolution: "exec_record".into(),
+                pid_host,
+                first_call_ns,
+                calls_at_least: 1,
+            })
+            .into(),
     });
+    let mut folded = document();
+    folded["modules"][0]["departed_use"] = departed_use_json(
+        2,
+        2,
+        vec![
+            departed_identity_json("c8", Some("/bin/one"), "exited"),
+            departed_identity_json("c9", Some("/bin/two"), "exited"),
+        ],
+    );
+    before.modules[0].departed_use = snapshot(&folded).modules[0].departed_use.clone();
     let mut after = before.clone();
     after.observation.started_ns = 10000;
     after.observation.ended_ns = 20000;
@@ -588,7 +613,21 @@ fn changing_only_times_and_local_incarnations_is_not_an_application_change() {
     after.callers[0].image.task_cookie = Some(42);
     after.callers[0].image.exec_id = Some(8);
     after.modules[0].admission.history.as_mut().unwrap()[0].at_ns = 11000;
-    after.modules[0].unbound_use.as_mut().unwrap().first_ns = 11000;
+    let unbound = after.modules[0].unbound_use.as_mut().unwrap();
+    unbound.first_ns = 11000;
+    for pid in &mut unbound.pids {
+        pid.first_call_ns += 1;
+    }
+    for exe in &mut unbound.executables {
+        exe.first_call_ns += 1;
+    }
+    unbound.pids.reverse();
+    unbound.executables.reverse();
+    let departed = after.modules[0].departed_use.as_mut().unwrap();
+    for identity in &mut departed.identities {
+        identity.caller.insert(0, 'x');
+    }
+    departed.identities.reverse();
     after.edges[0].mapping.first_seen_ns = 10100;
     after.edges[0].mapping.last_seen_ns = 19000;
     after.edges[0].entries.first_seen_ns = Some(11000);
@@ -606,21 +645,6 @@ fn changing_only_times_and_local_incarnations_is_not_an_application_change() {
         11000
     );
     assert_eq!(report.after.observation.started_ns, 10000);
-}
-
-#[test]
-fn folded_entry_growth_between_captures_is_a_module_change() {
-    let mut b = document();
-    b["modules"][0]["unbound_use"] = json!({
-        "first_ns": 111, "rows": 1,
-        "reasons": {"before_admission": 1}, "entries": 10
-    });
-    let mut a = b.clone();
-    a["modules"][0]["unbound_use"]["entries"] = json!(25);
-    let report = compare(&snapshot(&b), &snapshot(&a));
-    assert_eq!(report.module_contents.len(), 1);
-    assert_eq!(report.module_contents[0].presence, Presence::Both);
-    assert_eq!(report.module_contents[0].changes, vec!["lifecycle"]);
 }
 
 #[test]

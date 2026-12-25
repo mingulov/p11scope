@@ -149,7 +149,6 @@ pub(super) fn project<'a>(s: &'a Snapshot, paths: &BTreeMap<&str, usize>) -> Pro
         else {
             continue;
         };
-        let mut matched: BTreeSet<usize> = BTreeSet::new();
         for identity in &departed.identities {
             let Some(path) = identity.exe_path.as_deref().filter(|path| !path.is_empty()) else {
                 continue;
@@ -160,17 +159,10 @@ pub(super) fn project<'a>(s: &'a Snapshot, paths: &BTreeMap<&str, usize>) -> Pro
             let g = p.applications.entry((*index, digest)).or_default();
             g.modules.insert(mi);
             g.departed_identities.push(departed_identity_fact(identity));
-            matched.insert(*index);
-        }
-        for index in matched {
-            let g = p.applications.entry((index, digest)).or_default();
-            g.modules.insert(mi);
-            g.departed_modules.push(departed_module_fact(departed));
         }
     }
     for group in p.applications.values_mut() {
         group.departed_identities.sort();
-        group.departed_modules.sort();
     }
     p
 }

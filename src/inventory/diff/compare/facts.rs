@@ -97,51 +97,27 @@ pub(super) fn caller_keys(c: &input::Caller) -> Vec<Vec<u8>> {
         encoded(&full),
     ]
 }
-/// Of the entry totals only `count` is compared. Older captures split it
-/// into two further fields; that is the writer's age, not an observation.
-pub(super) fn counted_alone(entries: &mut input::DepartedEntries) {
-    entries.logical = entries.count;
-    entries.forwarding = 0;
-}
-
-pub(super) fn module_keys(m: &input::Module, ignore_departed_use: bool) -> Vec<Vec<u8>> {
+/// `unbound_use` and `departed_use` are totals of the whole library over all
+/// its programs: they change with any one of them, so they are not compared.
+/// An ended program is compared by its own identity instead.
+pub(super) fn module_keys(m: &input::Module) -> Vec<Vec<u8>> {
     let mut full = module_evidence(m);
     if let Some(h) = &mut full.admission.history {
         for a in h {
             a.at_ns = 0;
         }
     }
-    if let Some(u) = &mut full.unbound_use {
-        u.first_ns = 0;
-    }
-    if let Some(d) = &mut full.departed_use {
-        counted_alone(&mut d.entries);
-    }
-    if ignore_departed_use {
-        // Mixed-version comparison only: the pre-fold side cannot
-        // carry this aggregate, so its presence is format, not
-        // observation. Rendered evidence keeps the parsed value;
-        // only the compared ranks drop it.
-        full.departed_use = None;
-    }
     vec![
         encoded(&full.identity),
         encoded(&full.paths),
         encoded(&full.admission),
-        encoded(&(
-            &full.lifecycle,
-            full.unloaded_observed,
-            &full.unbound_use,
-            &full.departed_use,
-        )),
+        encoded(&(&full.lifecycle, full.unloaded_observed)),
         encoded(&(
             &full.identity,
             &full.paths,
             &full.admission,
             &full.lifecycle,
             full.unloaded_observed,
-            &full.unbound_use,
-            &full.departed_use,
         )),
     ]
 }
@@ -167,22 +143,14 @@ pub(super) fn edge_keys(e: &input::Edge) -> Vec<Vec<u8>> {
         encoded(&e.semantics),
     ]
 }
-pub(super) fn ranks(
-    before: &Snapshot,
-    after: &Snapshot,
-    ignore_departed_use: bool,
-) -> (Ranks, Ranks) {
+pub(super) fn ranks(before: &Snapshot, after: &Snapshot) -> (Ranks, Ranks) {
     let keys: Vec<_> = [before, after]
         .into_iter()
         .map(|s| {
             s.callers
                 .iter()
                 .map(caller_keys)
-                .chain(
-                    s.modules
-                        .iter()
-                        .map(|m| module_keys(m, ignore_departed_use)),
-                )
+                .chain(s.modules.iter().map(module_keys))
                 .chain(s.edges.iter().map(edge_keys))
                 .collect::<Vec<_>>()
         })

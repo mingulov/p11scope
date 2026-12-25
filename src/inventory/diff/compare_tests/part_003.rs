@@ -251,7 +251,7 @@ fn instance_s1_additive_details_do_not_change_physical_diff() {
 }
 
 #[test]
-fn departed_use_differences_change_the_module_diff() {
+fn departed_totals_are_shown_but_do_not_mark_the_library() {
     let old = document();
     let before = old.clone();
     let mut after = old.clone();
@@ -285,12 +285,12 @@ fn departed_use_differences_change_the_module_diff() {
         },
         "identities": [], "identities_saturated": false, "identities_dropped": 0,
     });
-    let same = serde_json::to_value(compare(&snapshot(&before), &snapshot(&before))).unwrap();
-    let changed = serde_json::to_value(compare(&snapshot(&before), &snapshot(&after))).unwrap();
-    assert_ne!(same, changed, "a folded module reads changed");
-    let changed_back =
-        serde_json::to_value(compare(&snapshot(&after), &snapshot(&before))).unwrap();
-    assert_ne!(same, changed_back, "symmetric");
+    let report = compare(&snapshot(&before), &snapshot(&after));
+    let row = &report.module_contents[0];
+    assert!(row.changes.is_empty(), "{:?}", row.changes);
+    assert!(report.application_changes.is_empty());
+    let shown = &module_fact(&report.after, row.after[0]).departed_use;
+    assert_eq!(shown.as_ref().unwrap().entries.count, 9);
 }
 
 fn departed_identity_json(caller: &str, path: Option<&str>, lifecycle: &str) -> Value {
@@ -363,8 +363,7 @@ fn folded_live_edge_keeps_its_application_group() {
         vec![
             "caller_population",
             "content_presence",
-            "departed_use",
-            "lifecycle"
+            "departed_use"
         ]
     );
 }
@@ -416,8 +415,8 @@ fn identical_folded_snapshots_report_no_application_change() {
     );
 }
 
-/// Changed folded identities and counts report `departed_use` on
-/// their application group.
+/// Changed folded identities report `departed_use` on their application
+/// group. Totals of the library alone do not: they name no program.
 #[test]
 fn changed_folded_use_reports_departed_use() {
     let mut before = document();
@@ -443,7 +442,7 @@ fn changed_folded_use_reports_departed_use() {
     assert_eq!(report.application_changes.len(), 1);
     let change = &report.application_changes[0];
     assert_eq!(change.presence, Presence::Both);
-    assert_eq!(change.changes, vec!["departed_use", "lifecycle"]);
+    assert_eq!(change.changes, vec!["departed_use"]);
     // Same identities, bumped aggregate counts.
     let mut bumped = before.clone();
     bumped["modules"][0]["departed_use"] = departed_use_json(
@@ -452,10 +451,34 @@ fn changed_folded_use_reports_departed_use() {
         vec![departed_identity_json("c0", Some("/bin/driver"), "exited")],
     );
     let report = compare(&snapshot(&before), &snapshot(&bumped));
-    assert_eq!(report.application_changes.len(), 1);
-    let change = &report.application_changes[0];
-    assert_eq!(change.presence, Presence::Both);
-    assert_eq!(change.changes, vec!["departed_use", "lifecycle"]);
+    assert!(
+        report.application_changes.is_empty(),
+        "{:?}",
+        report.application_changes
+    );
+}
+
+/// One more run of one ended program leaves the other ended program and
+/// the running one of the same library unmarked.
+#[test]
+fn an_ended_program_does_not_mark_the_other_programs_of_its_library() {
+    let one = departed_identity_json("c7", Some("/bin/one"), "exited");
+    let two = departed_identity_json("c8", Some("/bin/two"), "exited");
+    let mut again = departed_identity_json("c9", Some("/bin/one"), "exited");
+    again["pid"] = json!(4343);
+    let mut before = document();
+    before["modules"][0]["departed_use"] =
+        departed_use_json(2, 2, vec![one.clone(), two.clone()]);
+    let mut after = document();
+    after["modules"][0]["departed_use"] = departed_use_json(3, 3, vec![one, two, again]);
+    let report = compare(&snapshot(&before), &snapshot(&after));
+    assert_eq!(report.summary.application_groups_compared, 3);
+    let changed: Vec<_> = report
+        .application_changes
+        .iter()
+        .map(|change| (app_path(&report, change), change.changes.clone()))
+        .collect();
+    assert_eq!(changed, vec![("/bin/one", vec!["departed_use"])]);
 }
 
 #[test]

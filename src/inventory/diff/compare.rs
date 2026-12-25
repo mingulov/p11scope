@@ -68,15 +68,12 @@ struct Group {
     callers: BTreeSet<usize>,
     modules: BTreeSet<usize>,
     departed_identities: Vec<Vec<u8>>,
-    departed_modules: Vec<Vec<u8>>,
 }
 
 /// True when a group holds neither live rows nor folded rows on its
 /// side: only then is the group absent there.
 fn group_empty(group: &Group) -> bool {
-    group.edges.is_empty()
-        && group.departed_identities.is_empty()
-        && group.departed_modules.is_empty()
+    group.edges.is_empty() && group.departed_identities.is_empty()
 }
 
 /// Normalized folded-identity facts: the caller-visible fields
@@ -98,31 +95,6 @@ fn departed_identity_fact(identity: &input::DepartedIdentity) -> Vec<u8> {
     ))
 }
 
-/// Normalized per-module folded summary: every aggregate count,
-/// distribution and breakdown row, plus the identity bounds — but
-/// not the identities themselves (they compare per path above).
-/// Aggregate counts are module-level facts, so a count change flags
-/// every group holding the module, like the module-level facet.
-fn departed_module_fact(departed: &input::DepartedUse) -> Vec<u8> {
-    let mut entries = departed.entries.clone();
-    facts::counted_alone(&mut entries);
-    encoded(&(
-        departed.callers,
-        departed.edges,
-        &entries,
-        &departed.mapping,
-        &departed.semantic_labels,
-        &departed.mechanisms,
-        departed.mechs_overflow,
-        departed.mechs_overflow_calls,
-        departed.mechs_overflow_errors,
-        &departed.operations,
-        &departed.instances,
-        departed.identities.len(),
-        departed.identities_saturated,
-        departed.identities_dropped,
-    ))
-}
 struct Projection<'a> {
     contents: BTreeMap<&'a str, Vec<usize>>,
     paths: BTreeMap<&'a str, BTreeSet<Option<&'a str>>>,
@@ -177,18 +149,15 @@ pub(super) fn compare(before: &Snapshot, after: &Snapshot) -> DiffReport {
         .collect();
     // Mixed-version comparison: one side predates the departed-caller
     // fold, so its exited callers are live rows where the other side
-    // holds folded aggregates. The module facet then ignores
-    // `departed_use` (a format difference, not an observation one) and
-    // the report carries the sided `pre_fold_before`/`pre_fold_after`
-    // limitation; the folded group itself still reports its
-    // `departed_use` row change below.
-    let mixed_fold = before.pre_fold_input != after.pre_fold_input;
+    // holds folded aggregates. The report names the older side; the
+    // folded group itself still reports its `departed_use` row change
+    // below.
     let fold_limitation = match (before.pre_fold_input, after.pre_fold_input) {
         (true, false) => Some("pre_fold_before"),
         (false, true) => Some("pre_fold_after"),
         _ => None,
     };
-    let (br, ar) = ranks(before, after, mixed_fold);
+    let (br, ar) = ranks(before, after);
     let b = prepare(before, &br);
     let a = prepare(after, &ar);
     let bp = project(before, &path_indexes);

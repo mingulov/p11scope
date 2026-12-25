@@ -206,8 +206,10 @@ Comparison uses multisets of associated facts without guessing pairings or
 summing counts across callers or physical modules. `caller_population`
 includes recorded PID/start and executable metadata; it does not prove churn.
 `departed_use` names folded-use differences on the application group:
-its departed identities (capture-local caller labels excluded) or its
-per-module folded aggregate counts. A group held only as folded rows on
+its departed identities (capture-local caller labels excluded). The totals
+of a whole library, `unbound_use` and `departed_use`, mark neither the
+library nor its applications as changed, since they do not say which program
+changed; both stay in the side evidence. A group held only as folded rows on
 one side keeps presence `both` with `departed_use` beside the presence
 and population codes, never a false single-side presence.
 
@@ -242,8 +244,7 @@ Every report includes `absence_is_not_removal`,
 `unknown_clock_unit`, and `unknown_start_time_unit`. A mixed-era comparison —
 one side predating the departed-caller fold (no `departed_use` key on any
 module and no `budgets.callers.retired_with_calls` counter) against a current
-side — adds `pre_fold_before` or `pre_fold_after`, naming the older side, and
-leaves `departed_use` out of the module facet for that comparison, while the
+side — adds `pre_fold_before` or `pre_fold_after`, naming the older side; the
 folded group itself keeps its `departed_use` row change.
 
 Recognized snapshot time is `CLOCK_MONOTONIC` in `ns`; caller start time

@@ -108,9 +108,7 @@ pub(super) fn application_changes_for(
         return vec!["content_presence"];
     }
     let mut changes = BTreeSet::new();
-    if bg.departed_identities != ag.departed_identities
-        || bg.departed_modules != ag.departed_modules
-    {
+    if bg.departed_identities != ag.departed_identities {
         changes.insert("departed_use");
     }
     if bg.edges.is_empty() || ag.edges.is_empty() {

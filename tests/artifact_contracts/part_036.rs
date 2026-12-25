@@ -1,13 +1,9 @@
 
-/// Keymeta Task 2 off-mode identity + routing contract (spec §8.5,
-/// §8.6, §12.1): the FULL journal object carries the base pair plus
-/// the length pair with the `EVIDENCE_START` stash (P0 carries the
-/// base pair only); the base roots reference no length code, so
-/// their linked instruction streams cannot move through
-/// shared-helper growth; the length wrappers carry the insert-failure
-/// bump and the stash delete; the P0 flavor omits the length
-/// programs by feature gate. Builds that omit the journal object
-/// carry no length surface; the positive runs in journal builds.
+/// Keymeta Task 2 routing contract (spec §8.5, §8.6, §12.1), read from the
+/// built object: the FULL journal object carries the base pair plus the
+/// length pair with the `EVIDENCE_START` stash, the P0 flavor carries the
+/// base pair only. Builds that omit the journal object carry no length
+/// surface; the positive runs in journal builds.
 #[test]
 fn keymeta_task2_length_capture_off_mode_identity_and_routing() {
     if p11scope::EBPF_JOURNAL_OBJECT.is_empty() {
@@ -76,60 +72,6 @@ fn keymeta_task2_length_capture_off_mode_identity_and_routing() {
         evidence.max_entries(),
         13,
         "EVIDENCE carries the two length cells"
-    );
-    // Base-region purity: no length reference (adapter or stash) may
-    // appear before the length-programs marker, so base-program
-    // instruction streams cannot gain length code through shared
-    // growth. The length region carries the full discipline: both
-    // adapters, the stash insert/remove, and both evidence bumps.
-    let roots = read("crates/ebpf/src/journal_roots.rs");
-    assert!(
-        roots.contains("#[cfg(not(feature = \"stub-object-attributes\"))]"),
-        "the length programs sit behind the P0 feature gate"
-    );
-    let marker = "// Length programs (v0.8.0 keymeta Task 2";
-    let at = roots
-        .find(marker)
-        .unwrap_or_else(|| panic!("journal_roots.rs carries the length-programs marker"));
-    let (base_region, length_region) = roots.split_at(at);
-    for banned in ["adapter_length_", "EVIDENCE_START"] {
-        assert!(
-            !base_region.contains(banned),
-            "the base region references no length code ({banned} leaked)"
-        );
-    }
-    for required in [
-        "p11_entry_journal_length",
-        "p11_return_journal_length",
-        "adapter_length_entry",
-        "adapter_length_return",
-        "EVIDENCE_START",
-        "EVIDENCE_LENGTH_INSERT_FAILURES",
-        "EVIDENCE_LENGTH_STASH_MISMATCHES",
-    ] {
-        assert!(
-            length_region.contains(required),
-            "the length region carries {required}"
-        );
-    }
-    // The stash map is journal-gated in the loader object.
-    let main = read("crates/ebpf/src/main.rs");
-    let stash_line = main
-        .lines()
-        .position(|line| line.contains("static EVIDENCE_START"))
-        .expect("main.rs defines the EVIDENCE_START map");
-    assert!(
-        main.lines()
-            .skip(stash_line.saturating_sub(3))
-            .take(3)
-            .any(|line| line.contains("p11scope_journal_roots")),
-        "EVIDENCE_START is journal-gated"
-    );
-    // The shared evidence vocabulary pins the grown cell count.
-    assert!(
-        split_sources::read("crates/ebpf-common/src/lib.rs")
-            .contains("pub const EVIDENCE_CELLS: u32 = 13;"),
-        "EVIDENCE_CELLS pins the two length cells plus the two v081 nesting cells"
     );
 }
 

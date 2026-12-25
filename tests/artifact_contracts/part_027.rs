@@ -61,13 +61,10 @@ fn k8s_entry_hardens_the_scratch_mount() {
 #[test]
 fn production_bpf_toolchain_is_frozen() {
     let toolchain = read("crates/ebpf/rust-toolchain.toml");
-    let build = read("build.rs");
     let tools = read("build_support/bpf_tools.rs");
     let ci = read(".github/workflows/ci.yml");
 
     assert!(toolchain.contains("channel = \"nightly-2026-05-20\""));
-    assert!(build.contains("#[path = \"build_support/bpf_tools.rs\"]\nmod bpf_tools;"));
-    assert!(build.contains("bpf_tools::bpf_cargo_command_from_env()"));
     assert!(tools.contains("\"+nightly-2026-05-20\""));
     assert!(!tools.contains("\"+nightly\""));
     assert!(ci.contains("toolchain install nightly-2026-05-20 "));

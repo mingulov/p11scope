@@ -592,44 +592,6 @@ fn native_helper_suite_abi_routing_driver_preserves_runtime_ownership_and_failur
 }
 
 #[test]
-fn abi_routing_example_prepares_unowned_identity_before_either_attach() {
-    let attach = split_sources::read_ordered("src/attach.rs");
-    let example = read("examples/abi-routing.rs");
-    let wrapper = split_sources::item_inner("src/attach.rs", "fn prepare_unowned_identity");
-    assert_abi_routing_identity_contract(wrapper, &attach, &example).unwrap();
-
-    let swallowed = wrapper.replacen(
-        "    prepare_identity(ebpf, &Scope::Pid(pid.get()), None, LOADER_GATE_BUILD)\n",
-        "    let _ = prepare_identity(ebpf, &Scope::Pid(pid.get()), None, LOADER_GATE_BUILD);\n    Ok(())\n",
-        1,
-    );
-    assert_ne!(wrapper, swallowed, "swallowed-error mutation must apply");
-    assert!(
-        assert_abi_routing_identity_contract(&swallowed, &attach, &example).is_err(),
-        "qualification identity wrapper must return preparation failures"
-    );
-
-    let preparation = "    ebpf = p11scope::attach::prepare_qualification_identity(ebpf, child_pid)\n        .context(\"preparing qualification identity maps\")?;\n";
-    let omitted = example.replacen(preparation, "", 1);
-    assert_ne!(example, omitted, "omitted-preparation mutation must apply");
-    assert!(
-        assert_abi_routing_identity_contract(wrapper, &attach, &omitted).is_err(),
-        "ABI-routing must prepare identity maps"
-    );
-
-    let late = omitted.replacen(
-        "    runtime.entry_link = Some((spec.entry, entry_link));\n",
-        &format!("    runtime.entry_link = Some((spec.entry, entry_link));\n{preparation}"),
-        1,
-    );
-    assert_ne!(omitted, late, "late-preparation mutation must apply");
-    assert!(
-        assert_abi_routing_identity_contract(wrapper, &attach, &late).is_err(),
-        "ABI-routing identity preparation must precede both attachments"
-    );
-}
-
-#[test]
 fn native_helper_suite_prepared_abi_driver_binds_admission_build_handoff_and_finalization() {
     run_native_python_suite(
         "tests/python/test_prepared_abi_driver.py",

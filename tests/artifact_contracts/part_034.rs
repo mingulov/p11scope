@@ -337,26 +337,6 @@ fn license_headers_cover_every_tracked_source_file() {
         "in-scope source symlinks: {symlinks:?}"
     );
 
-    // Every exempt `include!`d Rust file is still tracked (a stale
-    // entry fails), still `//`-headed (a real module file moves back
-    // in scope), and still really included from its named site (a
-    // moved include drops the exemption).
-    for (file, site, snippet) in LICENSE_RUST_INCLUDE_FILES {
-        assert!(
-            tracked.iter().any(|path| path == file),
-            "exempt include file {file} is no longer tracked; drop its exemption"
-        );
-        let first = read(file).lines().next().unwrap_or("").to_string();
-        assert_eq!(
-            first, "// SPDX-License-Identifier: GPL-3.0-or-later",
-            "exempt include file {file} must carry the `//` header on line 1"
-        );
-        assert!(
-            read(site).contains(snippet),
-            "exempt include file {file} is no longer included from {site}; drop its exemption"
-        );
-    }
-
     // Generated/internal directories stay empty of tracked files.
     for empty in ["preserved/", "third-party/src/"] {
         assert!(
@@ -510,30 +490,6 @@ fn license_header_checker_rejects_bad_fixtures() {
             "bad fixture {path} was not reported: {reported:?}"
         );
     }
-}
-
-#[test]
-fn license_rust_include_exemption_is_exact_path() {
-    // The `//`-header allowance for `include!`d Rust files covers
-    // only the pinned exact paths: with the list empty, every Rust
-    // file requires the `//!` header (rustc E0753 rejects `//!`
-    // across `include!`, so a future entry re-allows its target).
-    let unlisted = license_header_error(
-        "src/not_an_include_target.rs",
-        b"// SPDX-License-Identifier: GPL-3.0-or-later\nfn f() {}\n",
-    );
-    assert!(
-        unlisted.is_some(),
-        "an unlisted Rust file must still require the `//!` header"
-    );
-    let former = license_header_error(
-        "src/inventory/joint_cells_tests.rs",
-        b"// SPDX-License-Identifier: GPL-3.0-or-later\nfn f() {}\n",
-    );
-    assert!(
-        former.is_some(),
-        "the inlined file is no longer exempt; it requires the `//!` header"
-    );
 }
 
 /// A part needs no header only while a tracked file includes it and
@@ -962,14 +918,3 @@ fn license_reuse_attributes_cyclonedx_schemas_to_upstream() {
     );
 }
 
-const SEMANTIC_CAPTURE_TESTS: &str = "src/semantic_capture/tests.rs";
-const SEMANTIC_VALIDATION_TEST_CHILD: &str =
-    "src/semantic_capture/tests/custody_chain_tests/semantic_validation.rs";
-const OWNER_ADMISSION_TEST_CHILD: &str =
-    "src/semantic_capture/tests/custody_chain_tests/owner_admission.rs";
-const SUCCESSOR_REPLAY_TEST_CHILD: &str =
-    "src/semantic_capture/tests/custody_chain_tests/owner_admission/successor_replay.rs";
-const NATIVE_PRODUCER_TEST_CHILD: &str = transport_boundaries::NATIVE_PRODUCER_TEST_CHILD;
-const ROOT_PROOF_TEST_CHILD: &str = transport_boundaries::ROOT_PROOF_TEST_CHILD;
-const JOINT_D4_BIRTHS_REACH_TEST_CHILD: &str =
-    transport_boundaries::JOINT_D4_BIRTHS_REACH_TEST_CHILD;

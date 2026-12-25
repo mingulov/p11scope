@@ -131,7 +131,10 @@ fn identity_loader_strict_gate_requires_btf_and_both_programs() {
     let btf_bytes = std::fs::read("/sys/kernel/btf/vmlinux").expect("read host BTF for identity");
     let mut release = [0 as libc::c_char; 65];
     let mut uts: libc::utsname = unsafe { std::mem::zeroed() };
-    assert_eq!(unsafe { libc::uname(&mut uts) }, 0, "uname");
+    // The receipt records which kernel it was taken on; nothing branches on it.
+    #[allow(clippy::disallowed_methods)]
+    let named = unsafe { libc::uname(&mut uts) };
+    assert_eq!(named, 0, "uname");
     for (slot, byte) in release.iter_mut().zip(uts.release.iter()) {
         *slot = *byte;
     }

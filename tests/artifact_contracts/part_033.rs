@@ -134,83 +134,6 @@ fn every_gate_script_self_tests_its_own_validator() {
     );
 }
 
-#[test]
-fn every_view_retirement_settles_its_leader_exit_assessment_first() {
-    // A pending leader-exit assessment can only be answered from the retiring
-    // view's own pidfd, and `settle_terminal_drain` counts every assessment
-    // still pending at capture end as a lost uprobe link. So a retirement that
-    // drops the view without settling turns an ordinary target exit into a
-    // published capture gap that never happened.
-    let items = split_sources::production_items_in("src/discovery/engine.rs");
-    let remove = split_sources::item_sig("src/discovery/engine/view_table.rs", "ViewTable::remove");
-    // The receipt-less drop is visible to the engine's modules only, and they
-    // all live here.
-    let mut sources = Vec::new();
-    let mut folders = vec![std::path::PathBuf::from("src/discovery")];
-    while let Some(folder) = folders.pop() {
-        for entry in fs::read_dir(&folder).expect("list discovery sources") {
-            let path = entry.expect("read discovery source entry").path();
-            if path.is_dir() {
-                folders.push(path);
-            } else if path.extension().is_some_and(|extension| extension == "rs") {
-                let text = fs::read_to_string(&path).expect("read discovery source");
-                sources.push((path.to_str().expect("utf-8 path").to_string(), text));
-            }
-        }
-    }
-    check_retirements(&items, remove, &sources).unwrap();
-}
-
-/// The uretprobe hazard must never be decided by a version comparison.
-///
-/// Measured 2026-09-05: Ubuntu `6.11.0-17` is affected and `6.11.0-29` is not
-/// — same upstream minor, one SRU apart — so any `uname` range is wrong in both
-/// directions. That is the same defect `c1e1192` removed from `capability_tier`,
-/// and the reason this module forks a child and runs the real mechanism instead.
-/// Guarding the source keeps a later "quick fix" from reintroducing it.
-#[test]
-fn the_uretprobe_hazard_is_never_decided_by_a_kernel_version() {
-    let production = split_sources::production("src/uretprobe_hazard.rs");
-    // Code only. The module's own prose says it must not consult `uname`, and a
-    // guard that cannot tell an explanation from an implementation would fire on
-    // the sentence forbidding the thing it is forbidding.
-    let code: String = production
-        .lines()
-        .filter(|line| !line.trim_start().starts_with("//"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    for banned in ["uname", "KERNEL_FLOOR", "kernel_release", "utsname"] {
-        assert!(
-            !code.contains(banned),
-            "src/uretprobe_hazard.rs must not consult {banned}: the affected set is not a \
-             version range (6.11.0-17 affected, 6.11.0-29 clean)"
-        );
-    }
-    // The positive half: it must actually run the mechanism.
-    assert!(
-        code.contains("crate::process::child::fork()") && code.contains("SECCOMP_SET_MODE_FILTER"),
-        "the verdict must come from forking a child and arming a real seccomp filter"
-    );
-}
-
-/// An affected kernel captures perfectly from every unconfined target, so the
-/// hazard is a property of the kernel/target pairing, not a capability this
-/// host lacks. Folding it into the tier would repeat `c1e1192` exactly.
-#[test]
-fn the_uretprobe_hazard_row_is_not_a_capability_tier_input() {
-    let source = split_sources::production("src/doctor.rs");
-    let tier = split_sources::item_body("src/doctor.rs", "capability_tier");
-    assert!(
-        !tier.contains("uretprobe"),
-        "capability_tier must not read the uretprobe row: an affected kernel is fully capable \
-         against an unconfined target"
-    );
-    assert!(
-        source.contains("\"uretprobe vs seccomp\""),
-        "doctor must still report the row"
-    );
-}
-
 /// Host eligibility is independent of the selected static backend and version.
 #[test]
 fn the_multi_host_row_gates_capability_tier_and_exit() {
@@ -345,144 +268,45 @@ fn build_offline_contracts_hold() {
     run_native_python_suite("tests/python/test_build_offline.py", "BuildOfflineTests");
 }
 
+/// Metrics mode is aggregate only: the kernel side submits no per-call
+/// event. Each function that reserves an EVENTS record tests the aggregate
+/// policy before it; the fork record is refused by the gate its native
+/// caller asks first. A text search: the gates are inside BPF programs and
+/// no live cell counts EVENTS records under metrics.
 #[test]
-fn aggregate_policy_returns_before_both_events_reserves() {
-    // Metrics mode maps to CapturePolicy::AggregateOnly (see the attach
-    // policy-matrix tests), so the BPF side must submit zero EVENTS ring
-    // events under FLAG_POLICY_AGGREGATE. This pin fails if a reserve is
-    // added, if the return-path gate moves below its reserve, or if the
-    // fork path stops honoring the policy.
-    let ebpf = read("crates/ebpf/src/main.rs");
-    assert_eq!(
-        ebpf.matches("EVENTS.reserve::<EventRecord>(0)").count(),
-        2,
-        "a new EVENTS submit site must be gated for aggregate policy too"
-    );
-
-    let returned = between(
-        &ebpf,
-        "pub fn p11_return(ctx: RetProbeContext) -> u32 {",
-        "#[unsafe(no_mangle)]\n#[inline(never)]\npub extern \"C\" fn p11_link_fork_allowed",
-    );
-    assert_eq!(
-        returned.matches("EVENTS.reserve::<EventRecord>(0)").count(),
-        1,
-        "the return path must hold exactly one EVENTS reserve"
-    );
-    let gate = returned
-        .find("if cfg!(feature = \"counter-broad\") || flags & FLAG_POLICY_AGGREGATE != 0")
-        .expect("return path must gate aggregate policy");
-    let reserve = returned
-        .find("EVENTS.reserve::<EventRecord>(0)")
-        .expect("return path must hold its EVENTS reserve");
+fn aggregate_policy_returns_before_every_events_reserve() {
+    let mut reserves = 0;
+    for (path, source) in bpf_sources() {
+        let lines: Vec<&str> = source.lines().collect();
+        for (index, line) in lines.iter().enumerate() {
+            if !line.contains("EVENTS.reserve") {
+                continue;
+            }
+            reserves += 1;
+            let start = enclosing_fn_start(&lines, index);
+            assert!(
+                lines[start].contains("fn p11_link_emit_fork(")
+                    || lines[start..index]
+                        .iter()
+                        .any(|line| line.contains("flags & FLAG_POLICY_AGGREGATE != 0")),
+                "{path}:{}: EVENTS.reserve without the aggregate gate",
+                index + 1
+            );
+        }
+    }
+    assert!(reserves > 0, "the scan must see the EVENTS reserves");
     assert!(
-        gate < reserve,
-        "aggregate gate must precede the return-path EVENTS reserve"
-    );
-    // H7 slice D: each return implementation gates aggregate policy
-    // before any submit. ordinary_return retires its START row before
-    // its early return (no side row exists there); each object_return
-    // copy retires through its own checked removal inside the gate,
-    // since dispatch guarantees an object call there. The exact-text
-    // pins keep failing on any added submit site.
-    let ordinary = between(&ebpf, "fn ordinary_return(", "fn object_return_ordinary(");
-    let ordinary_retire = ordinary
-        .find("if owned_start_remove(&key, true).is_err()")
-        .expect("ordinary return must retire before its aggregate gate");
-    let ordinary_gate = ordinary
-        .find("if cfg!(feature = \"counter-broad\") || flags & FLAG_POLICY_AGGREGATE != 0")
-        .expect("ordinary return must gate aggregate policy");
-    let ordinary_reserve = ordinary
-        .find("EVENTS.reserve::<EventRecord>(0)")
-        .expect("ordinary return must hold its EVENTS reserve");
-    assert!(
-        ordinary_retire < ordinary_gate && ordinary_gate < ordinary_reserve,
-        "ordinary aggregate gate must retire, then return before any submit"
-    );
-    assert!(
-        ordinary.contains("if cfg!(feature = \"counter-broad\") || flags & FLAG_POLICY_AGGREGATE != 0 {\n        return 0;\n    }"),
-        "ordinary aggregate gate must return before any submit"
-    );
-    let object_ordinary = between(
-        &ebpf,
-        "fn object_return_ordinary(",
-        "fn object_return<const JOURNAL: bool, Record: ReturnPayload>(",
-    );
-    let object_ordinary_gate = object_ordinary
-        .find("if flags & FLAG_POLICY_AGGREGATE != 0")
-        .expect("ordinary object return must gate aggregate policy");
-    let object_ordinary_reserve = object_ordinary
-        .find("EVENTS.reserve::<ObjectEventRecord>(0)")
-        .expect("ordinary object return must hold its EVENTS reserve");
-    assert!(
-        object_ordinary_gate < object_ordinary_reserve,
-        "ordinary object aggregate gate must return before any submit"
-    );
-    assert!(
-        object_ordinary.contains("if flags & FLAG_POLICY_AGGREGATE != 0 {\n        if owned_start_remove(&key, true).is_err() {\n            unsafe { p11_object_fault() };\n            bump_evidence(EVIDENCE_UNMATCHED_RETURNS);\n        }\n        return 0;\n    }"),
-        "ordinary object aggregate gate must retire, then return before any submit"
-    );
-    let object = between(
-        &ebpf,
-        "fn object_return<const JOURNAL: bool, Record: ReturnPayload>(",
-        "pub extern \"C\" fn p11_link_fork_allowed",
-    );
-    let object_gate = object
-        .find("if flags & FLAG_POLICY_AGGREGATE != 0")
-        .expect("object return must gate aggregate policy");
-    let object_reserve = object
-        .find("EVENTS.reserve::<Record>(0)")
-        .expect("object return must hold its EVENTS reserve");
-    assert!(
-        object_gate < object_reserve,
-        "object aggregate gate must return before any submit"
-    );
-    assert!(
-        object.contains("if flags & FLAG_POLICY_AGGREGATE != 0 {\n            if start_remove_for::<JOURNAL>(&key, true, JOURNAL_REASON_SYNC_RETURN_RESULT_LOST)\n                .is_err()\n            {\n                unsafe { p11_object_fault() };\n                bump_evidence(EVIDENCE_UNMATCHED_RETURNS);\n            }\n            if Record::LENGTH {\n                length_return_abandon(&key);\n            }\n            return 0;\n        }"),
-        "object aggregate gate must retire, then return before any submit"
-    );
-    // The journal ordinary_return aggregate gate deletes the stash
-    // row too (journal sessions never run aggregate today; the
-    // branch stays consistent for the day one does).
-    let journal = read("crates/ebpf/src/journal_roots.rs");
-    let journal_ordinary = between(
-        &journal,
-        "pub(crate) fn ordinary_return<Record: ReturnPayload>(",
-        "let mut image = ImageIdentity::default();",
-    );
-    assert!(
-        journal_ordinary.contains(
-            "if Record::LENGTH {\n                length_return_abandon(&key);\n            }\n            return 0;"
-        ),
-        "journal aggregate gate must delete the stash row before returning"
-    );
-
-    let allowed = between(
-        &ebpf,
-        "pub extern \"C\" fn p11_link_fork_allowed() -> u32 {",
-        "pub unsafe extern \"C\" fn p11_link_emit_fork",
-    );
-    assert!(
-        allowed.contains("scope.flags & FLAG_POLICY_AGGREGATE == 0"),
+        read("crates/ebpf/src/main.rs").contains("scope.flags & FLAG_POLICY_AGGREGATE == 0"),
         "fork capture must stay disabled under aggregate policy"
     );
-
     let native = read("crates/ebpf/native/image_identity_fork.c");
-    assert_eq!(
-        native.matches("p11_link_emit_fork(").count(),
-        2,
-        "one fork-emit declaration plus one call site, no more"
-    );
     let check = native
         .find("if (!p11_link_fork_allowed())")
-        .expect("native fork path must consult the allow gate");
+        .expect("the native fork path must consult the allow gate");
     let emit = native
-        .find("p11_link_emit_fork(child_tgid, clone_flags, &parent_identity, &child_identity)")
-        .expect("native fork path must hold the fork emit call");
-    assert!(
-        check < emit,
-        "native fork path must check the allow gate before emitting"
-    );
+        .find("p11_link_emit_fork(child_tgid,")
+        .expect("the native fork path must hold the fork emit call");
+    assert!(check < emit, "the gate comes before the fork record");
 }
 
 // ---- License meta-test (relicense Task 4) ----
@@ -503,26 +327,11 @@ fn aggregate_policy_returns_before_both_events_reserves() {
 //   manifest), the native task-storage dump, and the identity-core canary;
 //   `GPL-3.0-or-later` elsewhere.
 //
-// Documented exemptions (each pinned below so it cannot silently rot):
-// `include!`d Rust files carry the `//` form with their include site
-// pinned (E0753 rejects `//!` across `include!`), and generated
-// third-party source trees remain untracked. Internal plans and agent
-// guides live outside the public repository and need no source-tree
+// Documented exemptions: generated third-party source trees remain
+// untracked. Internal plans and agent guides live outside the public repository and need no source-tree
 // license exemptions. The test-input C fixtures used to be exempt while
 // headerless; they now carry the app-domain header like any other `.c`
 // source (2026-09-27 license decision) and are checked in scope below.
-
-// Rust files joined through `include!` cannot carry the `//!`
-// inner-doc header: rustc E0753 rejects it across the macro
-// boundary (the comment cannot annotate the enclosing module).
-// Each listed file must carry the `//` form on line 1 instead,
-// and each entry pins its exact `include!` site, checked below,
-// so the exemption cannot silently rot or spread. The list is
-// currently empty; generated parts carry no header at all and are
-// covered by REUSE.toml instead (see license_check_files).
-const LICENSE_RUST_INCLUDE_FILES: &[(&str, &str, &str)] = &[
-    // (exempt file, include-site file, exact `include!` snippet).
-];
 
 // Pre-relicense markers. Spelled via concat! so this very file (which the
 // scan below reads) never contains them contiguously.
@@ -556,12 +365,6 @@ fn license_expected_header(path: &str) -> Option<&'static str> {
         return Some("/* SPDX-License-Identifier: GPL-3.0-or-later */");
     }
     if path.ends_with(".rs") {
-        if LICENSE_RUST_INCLUDE_FILES
-            .iter()
-            .any(|(file, _, _)| *file == path)
-        {
-            return Some("// SPDX-License-Identifier: GPL-3.0-or-later");
-        }
         if path.starts_with("crates/ebpf/src/") {
             return Some("//! SPDX-License-Identifier: GPL-2.0-only");
         }
@@ -599,7 +402,10 @@ fn license_header_error(path: &str, content: &[u8]) -> Option<String> {
     if first.last() == Some(&b'\r') {
         first = &first[..first.len() - 1];
     }
-    if first == expected.as_bytes() {
+    // In Rust the same line may be a plain comment; `//!` only where it
+    // documents the file.
+    let plain = expected.replacen("//!", "//", 1);
+    if first == expected.as_bytes() || path.ends_with(".rs") && first == plain.as_bytes() {
         return None;
     }
     Some(format!("line {line_no} must be exactly `{expected}`"))

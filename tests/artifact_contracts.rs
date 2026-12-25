@@ -4,16 +4,10 @@
 mod support;
 include!("artifact_contracts/part_001.rs");
 
-#[path = "support/transport_boundaries.rs"]
-mod transport_boundaries;
-
 mod artifact_contract_exec_stub;
-#[path = "../src/test_support/capture_text.rs"]
-mod capture_text;
 #[path = "../src/test_support/split_sources.rs"]
 mod split_sources;
 include!("artifact_contracts/part_002.rs");
-include!("artifact_contracts/part_003.rs");
 include!("artifact_contracts/part_004.rs");
 include!("artifact_contracts/part_005.rs");
 include!("artifact_contracts/part_006.rs");

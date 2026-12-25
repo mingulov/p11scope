@@ -17,7 +17,8 @@ const BURST_MS: u32 = 2_500;
 struct Recording {
     status: ExitStatus,
     /// The observer said why it gave up its last publication.
-    gave_up: bool,
+    /// All it said: a failed cell is judged from its log.
+    said: String,
     report: serde_json::Value,
     inode: u64,
     signer: u32,
@@ -26,9 +27,6 @@ struct Recording {
     gate_ns: u64,
     skipped_by: u64,
 }
-
-/// What the observer says when it gives up the last publication at its end.
-const GAVE_UP: &str = "joint finish settle bound reached";
 
 /// A program signs while bursts of program starts make the kernel skip the
 /// hook on a program change; the capture is stopped after the program ends.
@@ -101,7 +99,7 @@ fn record_skips() -> Recording {
     };
     Recording {
         status,
-        gave_up: observer.saw(GAVE_UP),
+        said: observer.said(),
         report: pkcs11::report(&out),
         inode,
         signer: signer.pid(),
@@ -120,7 +118,7 @@ fn record_skips() -> Recording {
 fn privileged_forced_skipped_program_change_hook_does_not_end_the_recording() {
     let Recording {
         status,
-        gave_up,
+        said,
         report,
         inode,
         signer,
@@ -128,7 +126,10 @@ fn privileged_forced_skipped_program_change_hook_does_not_end_the_recording() {
         gate_ns,
         skipped_by,
     } = record_skips();
-    assert!(status.success() || gave_up, "the capture failed: {status}");
+    assert!(
+        status.success(),
+        "the capture failed: {status}; it said:\n{said}"
+    );
     let told = pkcs11::mechanism_use(&report, inode);
     let last_told = told.iter().map(|(_, last)| *last).max().unwrap_or(0);
     let last_made = *made.last().expect("the signer called");
@@ -200,17 +201,16 @@ fn privileged_forced_skipped_program_change_hook_does_not_end_the_recording() {
     );
 }
 
-/// Open: a stop within seconds of many skipped hooks can give up the last
-/// publication after 13 s without progress and end with status 1. Not every
-/// time, so it is not run with the others.
+/// A stop within seconds of many skipped hooks still ends with a report and
+/// status 0; what could not be settled by then is named in the report.
 #[test]
-#[ignore = "privileged: red at times until a capture stops cleanly after many skipped hooks (root, BPF, trace probes)"]
+#[ignore = "privileged: a stop after many skipped hooks ends with a report and status 0 (root, BPF, trace probes)"]
 fn privileged_forced_skipped_program_change_hook_leaves_a_clean_stop() {
     let recording = record_skips();
     assert!(
         recording.status.success(),
-        "the capture did not stop cleanly after skipped hooks: {}, gave up its last publication: {}",
+        "the capture did not stop cleanly after skipped hooks: {}; it said:\n{}",
         recording.status,
-        recording.gave_up
+        recording.said
     );
 }

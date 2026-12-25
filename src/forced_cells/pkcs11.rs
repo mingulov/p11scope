@@ -102,6 +102,11 @@ impl Lines {
         self.seen.iter().any(|line| line.contains(text))
     }
 
+    /// Everything it said so far.
+    pub(super) fn said(&self) -> String {
+        self.seen.join("\n")
+    }
+
     fn tail(&self) -> String {
         let from = self.seen.len().saturating_sub(12);
         self.seen[from..].join("\n")

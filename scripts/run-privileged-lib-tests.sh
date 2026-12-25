@@ -834,6 +834,7 @@ forced_cells::moving_mapping::privileged_forced_moving_mapping_is_hooked_soon_af
 forced_cells::skipped_hook::privileged_forced_skipped_program_change_hook_does_not_end_the_recording
 forced_cells::file_change::privileged_forced_file_change_keeps_the_program_named
 forced_cells::file_change::privileged_forced_stop_after_a_file_change_counts_every_call
+forced_cells::skipped_hook::privileged_forced_skipped_program_change_hook_leaves_a_clean_stop
 forced_cells::burst_at_end::privileged_forced_burst_at_the_end_is_counted_in_the_programs_row
 # Typed counter readers: real anonymous native maps, with no program load,
 # attach, external workload or opt-in object build required.
@@ -1158,7 +1159,6 @@ CELL_LIMIT_UNMEASURED=3600
 
 # Static skips: external prerequisites or explicitly deferred build cells.
 SKIP_TESTS=(
-forced_cells::skipped_hook::privileged_forced_skipped_program_change_hook_leaves_a_clean_stop
 attach::instance_tests::privileged_instance_small_state_lru_eviction_never_joins
 attach::inventory::activation::privileged_tests::privileged_inventory_retirement_controlled_churn
 discovery::engine::tests::lifecycle_manifest_helper_entrypoint
@@ -1182,7 +1182,6 @@ metrics::counter_reader::tests::counter_bank_session_verifier_complexity_refuses
 discovery::engine::tests::collected_graph_peak_fits_pool_at_system_scale
 )
 SKIP_REASONS=(
-"open product fault: a stop within seconds of many skipped hooks can give up the last publication (joint finish settle bound reached) and exit 1; not every time, so it cannot be an expected failure; run by hand with --exact <path> --ignored"
 "needs a P11SCOPE_SMALL_STATE_MAPS=1 libtest build (the default binary fails its build gate by design); run by hand as root from that build with the variable set"
 "needs an external barrier controller: P11SCOPE_I3A_RETIREMENT_MODE=worker|synchronous plus a root-owned 0700 CONTROL_DIR, a NONCE, and an external party to write the release file; no in-repo controller exists, so run once per mode by hand (synchronous mode needs lifecycle churn during the hold so the negative control sees isolated ring loss)"
 "private helper re-executed by DiscoveryLifecycleFixture with P11SCOPE_TEST_DISCOVERY_PROVIDER/MANIFEST; its own docs say it is not a separate passing test"

@@ -382,15 +382,21 @@ impl JournalAdapter {
         // raw, or refused S1-only subjects), each with its gap and
         // ledger accounting. A birth failure wins even past an early
         // barrier.
-        match self.scan_seal_inputs(
-            barrier,
-            frontier,
-            pools.scan(),
-            key,
-            bootstrap.birth_cut(),
-            audit,
-            SealScanMode::Seal,
-        ) {
+        let look = loop {
+            let look = self.scan_seal_inputs(
+                barrier,
+                frontier,
+                pools.scan(),
+                key,
+                bootstrap.birth_cut(),
+                audit,
+                SealScanMode::Seal,
+            );
+            if !matches!(look, BarrierCheck::Yielded) || !pools.next_slice() {
+                break look;
+            }
+        };
+        match look {
             BarrierCheck::Barrier => {
                 let facts = &barrier.scan.as_ref().expect("a decided seal scan").facts;
                 self.sealing.record_unbound_in_flight(
@@ -433,8 +439,10 @@ impl JournalAdapter {
         // live set, conversion and pruning) is paid row by row first,
         // resuming across polls under the same stamp.
         let owed = self.seal_decision_cost(&decision, image);
-        if !self.prepay_seal_decision(scan, owed, pools.scan()) {
-            return SealAttempt::Yielded;
+        while !self.prepay_seal_decision(scan, owed, pools.scan()) {
+            if !pools.next_slice() {
+                return SealAttempt::Yielded;
+            }
         }
         // The scan spent from its own slice; re-bound the inline
         // allowance to what remains of the step pool so a later doom

@@ -16,17 +16,16 @@ impl IngestedJointQuantum {
         self.seal_next_inner(ports, births, fault, &mut pools)
     }
 
-    /// Machine seal call: the barrier scan draws from `scan`, the caller's
-    /// fresh [`super::super::SEAL_CREDIT_UNITS`] slice, while every step
-    /// draws from the shared action pool, so a small seal still decides in
-    /// one service. An unfinished scan leaves the slice used up and resumes
-    /// on the next call's slice.
+    /// Machine seal call: the barrier scan draws from `scan`, the slices of
+    /// the caller's poll, while every step draws from the shared action pool,
+    /// so a small seal still decides in one service. A scan the poll has no
+    /// time to finish leaves the slice spent and resumes on the next poll's.
     pub(crate) fn seal_next_credited(
         &mut self,
         ports: &mut JointPublicationPorts<'_>,
         births: &mut impl JointBirthEvidenceSource,
         fault: &impl FaultEpoch,
-        scan: &mut usize,
+        scan: &mut super::super::ScanSlices,
         steps: &mut usize,
     ) -> Result<QuantumSealProgress, RawQuantumRefusal> {
         let mut pools = super::super::SealPools::split(scan, steps);

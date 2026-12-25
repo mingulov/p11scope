@@ -19,13 +19,12 @@ impl IngestedJointQuantum {
     }
 
     /// Machine delivery call: the disposed-frame terminal scan draws from
-    /// `scan`, the caller's fresh [`super::super::SEAL_CREDIT_UNITS`] slice,
-    /// while every effect draws from the shared action pool; an unfinished
-    /// scan resumes on the next call's slice.
+    /// `scan`, the slices of the caller's poll, while every effect draws from
+    /// the shared action pool; an unfinished scan resumes on the next poll's.
     pub(crate) fn deliver_next_credited(
         &mut self,
         ports: &mut JointPublicationPorts<'_>,
-        scan: &mut usize,
+        scan: &mut super::super::ScanSlices,
         steps: &mut usize,
         diagnosis: &mut DeliverDiagnosis,
     ) -> Result<QuantumSealProgress, RawQuantumRefusal> {
@@ -135,15 +134,20 @@ impl IngestedJointQuantum {
                 // staged row and identity from the scan slice, resuming
                 // under an identical stamp); the advance below takes its
                 // own step after it.
-                let Some(awaits) = owner.adapter().awaits_future_terminal_bounded(
-                    &mut self.seal_barrier,
-                    target.bootstrap(),
-                    self.frontier,
-                    &self.audit,
-                    pools.scan(),
-                ) else {
-                    diagnosis.note_other();
-                    return Ok(QuantumSealProgress::DeliveryReady);
+                let awaits = loop {
+                    if let Some(awaits) = owner.adapter().awaits_future_terminal_bounded(
+                        &mut self.seal_barrier,
+                        target.bootstrap(),
+                        self.frontier,
+                        &self.audit,
+                        pools.scan(),
+                    ) {
+                        break awaits;
+                    }
+                    if !pools.next_slice() {
+                        diagnosis.note_other();
+                        return Ok(QuantumSealProgress::DeliveryReady);
+                    }
                 };
                 if *pools.steps() == 0 {
                     // The finished scan stays cached: the next service

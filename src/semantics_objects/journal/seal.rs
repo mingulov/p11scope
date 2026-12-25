@@ -382,8 +382,59 @@ pub(crate) enum SealAttempt {
 /// Row-scale units per seal credit (INV-2): one machine seal or
 /// delivery call funds its barrier scan from a fresh slice of this
 /// many units while its steps draw from the shared action pool. Never
-/// raise this: an unfinished scan resumes on the next call's slice.
+/// raise this: an unfinished scan takes its next slice while the poll has
+/// time, else it resumes on the next poll's.
 pub(crate) const SEAL_CREDIT_UNITS: usize = 64;
+
+/// The scan work of one poll: a slice of [`SEAL_CREDIT_UNITS`], and further
+/// ones while the poll has time. The seal takes them itself: to come back
+/// for each slice would read its process again for every 64 rows.
+pub(crate) struct ScanSlices {
+    units: usize,
+    more: usize,
+    until: Option<std::time::Instant>,
+}
+
+impl ScanSlices {
+    /// One slice and no more.
+    #[cfg(test)]
+    pub(crate) fn one() -> Self {
+        Self {
+            units: SEAL_CREDIT_UNITS,
+            more: 0,
+            until: None,
+        }
+    }
+
+    /// At most `more` slices after the first, and none past `until`.
+    pub(crate) fn within(more: usize, until: std::time::Instant) -> Self {
+        Self {
+            units: SEAL_CREDIT_UNITS,
+            more,
+            until: Some(until),
+        }
+    }
+
+    /// A fresh slice for the next call of the same poll.
+    pub(crate) fn begin_call(&mut self) {
+        self.units = SEAL_CREDIT_UNITS;
+    }
+
+    /// Whether the slice at hand is spent: the look it paid is unfinished.
+    pub(crate) fn spent(&self) -> bool {
+        self.units == 0
+    }
+
+    /// Take one more slice; false when the poll is over.
+    pub(crate) fn take_next(&mut self) -> bool {
+        if self.more == 0 || self.until.is_none_or(|until| crate::clock::now() >= until) {
+            return false;
+        }
+        self.more -= 1;
+        self.units = SEAL_CREDIT_UNITS;
+        true
+    }
+}
 
 /// Split seal budgets: row-scale barrier-scan work vs step-scale
 /// advance/delivery work. Machine calls split the two (each call
@@ -391,40 +442,43 @@ pub(crate) const SEAL_CREDIT_UNITS: usize = 64;
 /// steps draw from the shared action pool, so a small seal still
 /// decides in one service); direct unit calls share one pool for
 /// both (the lane's per-row charge model).
-pub(crate) struct SealPools<'a> {
-    pub(super) scan: &'a mut usize,
-    pub(super) steps: SealSteps<'a>,
-}
-
-/// Step pool: shared with the scan pool, or a pool of its own.
-pub(crate) enum SealSteps<'a> {
-    Shared,
-    Split(&'a mut usize),
+pub(crate) enum SealPools<'a> {
+    /// One pool for both.
+    Shared(&'a mut usize),
+    Split {
+        scan: &'a mut ScanSlices,
+        steps: &'a mut usize,
+    },
 }
 
 impl<'a> SealPools<'a> {
     pub(crate) fn shared(pool: &'a mut usize) -> Self {
-        Self {
-            scan: pool,
-            steps: SealSteps::Shared,
-        }
+        Self::Shared(pool)
     }
 
-    pub(crate) fn split(scan: &'a mut usize, steps: &'a mut usize) -> Self {
-        Self {
-            scan,
-            steps: SealSteps::Split(steps),
-        }
+    pub(crate) fn split(scan: &'a mut ScanSlices, steps: &'a mut usize) -> Self {
+        Self::Split { scan, steps }
     }
 
     pub(crate) fn scan(&mut self) -> &mut usize {
-        self.scan
+        match self {
+            Self::Shared(pool) => pool,
+            Self::Split { scan, .. } => &mut scan.units,
+        }
     }
 
     pub(crate) fn steps(&mut self) -> &mut usize {
-        match &mut self.steps {
-            SealSteps::Shared => &mut *self.scan,
-            SealSteps::Split(steps) => steps,
+        match self {
+            Self::Shared(pool) => pool,
+            Self::Split { steps, .. } => steps,
+        }
+    }
+
+    /// Whether an unfinished look may go on at once with a fresh slice.
+    pub(crate) fn next_slice(&mut self) -> bool {
+        match self {
+            Self::Shared(_) => false,
+            Self::Split { scan, .. } => scan.take_next(),
         }
     }
 }

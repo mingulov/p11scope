@@ -473,7 +473,7 @@ fn joint_seal_credited_scan_takes_fresh_64_unit_slice_per_call() {
         let before_visits = ports.read().1.adapter().barrier_row_visits_for_test();
         let before_units = ports.read().1.adapter().seal_scan_units_for_test();
         let before_steps = steps;
-        let mut scan = crate::semantics_objects::journal::SEAL_CREDIT_UNITS;
+        let mut scan = crate::semantics_objects::journal::ScanSlices::one();
         let progress = frame.seal_next_credited(
             &mut ports,
             &mut births,

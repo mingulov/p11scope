@@ -722,36 +722,45 @@ fn joint_machine_seal_scan_yields_past_one_credit_and_resumes() {
     assert_eq!(progress, Ok(JointServiceProgress::Pending));
 }
 
-/// A poll with actions and time left finishes the scan itself. A slice of
-/// the scan costs no action, so one slice per poll made a seal over many
-/// staged rows take as many paced polls as it has slices, and a stop ran
-/// out of its time with the work still going on.
+/// A poll with actions and time left finishes the scan itself, and reads the
+/// process of the seal as often as for a scan of one slice. A slice costs no
+/// action, so one slice per poll made a seal over many staged rows take as
+/// many paced polls, and as many reads of the process, as it has slices, and
+/// a stop ran out of its time with the work still going on.
 #[test]
 fn joint_machine_seal_scan_finishes_within_one_poll_that_has_time() {
     use crate::inventory_semantics::JointServiceProgress;
-    let mut fixture = MachineScene::new(2);
-    fixture.prime(2);
-    let pid = std::process::id();
-    let (begin_a, _end_a) = fixture.scene.encoded(pid, 0, "C_SignInit", 3);
-    let (begin_b, end_b) = fixture.scene.encoded(pid, 1, "C_SignInit", 4);
-    for bytes in [begin_a.to_vec(), begin_b.to_vec(), end_b.to_vec()] {
-        fixture.scene.drain.source_mut().push_record(bytes);
-    }
-    fixture.reach_phase("Audited");
-    // Sixteen slices of rows.
-    fixture
-        .scene
-        .real
-        .scene
-        .coordinator
-        .joint_capture_mut()
-        .adapter_mut()
-        .populate_foreign_open_rows_for_test(
-            16 * crate::semantics_objects::journal::SEAL_CREDIT_UNITS,
-        );
-    assert_eq!(
-        fixture.service(1024),
-        Ok(JointServiceProgress::Published),
-        "one poll looks through every slice and publishes"
-    );
+    let reads: Vec<_> = [0, 16]
+        .into_iter()
+        .map(|slices| {
+            let mut fixture = MachineScene::new(2);
+            fixture.prime(2);
+            let pid = std::process::id();
+            let (begin_a, _end_a) = fixture.scene.encoded(pid, 0, "C_SignInit", 3);
+            let (begin_b, end_b) = fixture.scene.encoded(pid, 1, "C_SignInit", 4);
+            for bytes in [begin_a.to_vec(), begin_b.to_vec(), end_b.to_vec()] {
+                fixture.scene.drain.source_mut().push_record(bytes);
+            }
+            fixture.reach_phase("Audited");
+            fixture
+                .scene
+                .real
+                .scene
+                .coordinator
+                .joint_capture_mut()
+                .adapter_mut()
+                .populate_foreign_open_rows_for_test(
+                    slices * crate::semantics_objects::journal::SEAL_CREDIT_UNITS,
+                );
+            let before = fixture.native.reads.get().0;
+            assert_eq!(
+                fixture.service(1024),
+                Ok(JointServiceProgress::Published),
+                "one poll looks through {slices} slices and publishes"
+            );
+            fixture.native.reads.get().0 - before
+        })
+        .collect();
+    assert!(reads[0] > 0, "the seal reads its process");
+    assert_eq!(reads[0], reads[1], "reads without and with many slices");
 }

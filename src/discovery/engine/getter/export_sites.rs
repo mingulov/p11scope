@@ -77,13 +77,8 @@ impl Engine {
             );
         }
         let pid = (record.pid_tgid >> 32) as u32;
-        self.note_getter_return(pid);
-        let Some(position) = self
-            .view_table
-            .views()
-            .iter()
-            .position(|view| view.pid() == pid)
-        else {
+        self.note_getter_return(pid, record.hook_ts_ns);
+        let Some(position) = self.view_table.position_for(pid, record.hook_ts_ns) else {
             self.request_refresh_consumed_for_record(
                 pid,
                 crate::attach::monotonic_ns(),

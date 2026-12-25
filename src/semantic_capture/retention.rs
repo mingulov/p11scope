@@ -3,13 +3,15 @@
 //! Which pin-less images are held for their imminent binding, and for how long.
 
 use super::*;
+use crate::process::{At, There, there_at};
 
 owned_state! {
     pub(super) struct Retention {
-        /// Post-attach retention cutover (clock ticks since boot, rounded up
-        /// at construction). `None` disables retention: every pin-less drain
-        /// sheds immediately, exactly as before.
-        attach_ticks: Option<u64>,
+        /// Lane-attach cutover on the boot clock, read at H0 construction
+        /// (production constructs H0 right after the session attaches). `None`
+        /// (unreadable clock) disables retention: every pin-less drain sheds
+        /// immediately.
+        attach_boot_ns: Option<u64>,
         /// Pin-less images held for the imminent binding: first-drain
         /// monotonic ns per image, for registration backdating, plus the
         /// capture-clock retention instant for the horizon. Membership only;
@@ -23,16 +25,15 @@ owned_state! {
 }
 
 impl Retention {
-    pub(super) fn new(attach_ticks: Option<u64>) -> Self {
+    pub(super) fn new(attach_boot_ns: Option<u64>) -> Self {
         Self {
-            attach_ticks,
+            attach_boot_ns,
             retained: BTreeMap::new(),
         }
     }
 
     /// Hold one drained pin-less image iff its task provably started
-    /// after the lane attached: the fresh `/proc` start time (clock
-    /// ticks, the same basis as the cutover) is strictly later. A pid
+    /// after the lane attached ([`There::BornLater`] than the cutover). A pid
     /// reused between the BPF record and this read observes another
     /// task's start, but the later join still requires the full image
     /// (cookie plus exec) to match the bound scan proof, and cookies are
@@ -40,13 +41,13 @@ impl Retention {
     /// the pending budget until stop. Unreadable or older tasks return
     /// false and shed exactly as before.
     pub(super) fn hold(&mut self, now: Instant, pid: u32, image: ImageIdentity) -> bool {
-        let Some(attach) = self.attach_ticks else {
+        let Some(attach) = self.attach_boot_ns else {
             return false;
         };
         let Ok(start) = process_start_time(pid) else {
             return false;
         };
-        if start <= attach {
+        if there_at(start, At::Own(attach)) != There::BornLater {
             return false;
         }
         self.retained

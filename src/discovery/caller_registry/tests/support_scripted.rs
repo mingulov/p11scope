@@ -284,24 +284,19 @@ impl ProcessSource for ScriptedSource {
     }
 
     fn still_the_same(&self, pin: &Self::Pin) -> bool {
-        self.state
-            .borrow()
-            .processes
-            .get(&pin.0)
-            .is_some_and(|process| process.alive && process.start_time == pin.1)
+        self.runs(pin) == Some(true)
     }
 
     fn runs(&self, pin: &Self::Pin) -> Option<bool> {
+        let weak = self.pin_is_weak(pin);
+        let state = self.state.borrow();
+        let process = state.processes.get(&pin.0);
         // As the real pin: without a pidfd an unreadable record proves
         // nothing about a process that holds the number.
-        let unread = self.pin_is_weak(pin)
-            && self
-                .state
-                .borrow()
-                .processes
-                .get(&pin.0)
-                .is_some_and(|process| process.alive && !process.readable);
-        (!unread).then(|| self.still_the_same(pin))
+        if weak && process.is_some_and(|process| process.alive && !process.readable) {
+            return None;
+        }
+        Some(process.is_some_and(|process| process.alive && process.start_time == pin.1))
     }
 
     fn start_time(&self, pid: u32) -> Option<u64> {

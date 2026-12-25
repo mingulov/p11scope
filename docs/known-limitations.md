@@ -480,11 +480,17 @@ Getter-only manifests stay PARTIAL. On a small host an extra
 Since: v0.7.1 behaves the same. Fix: planned.
 
 <a id="ki-20"></a>
-### KI-20: A late record can be credited to the wrong process after pid reuse
+### KI-20: A late record can be credited to the wrong process after pid reuse (fixed in 0.8.3)
 
-Found in code review, not reproduced live. Export records match their
-process by pid only, so after pid reuse a late record can be credited
-to the wrong generation. Refusal marks no longer carry over: since
+Fixed in 0.8.3: a record from the kernel is read only in a process that
+had already started when the record was made. Two cases cannot be told
+apart and are read as before: a pid given out again within the same clock
+tick (10 ms), and, on a machine that has slept since the record was made,
+within as long as it slept.
+
+Found in code review, not reproduced live. Up to 0.8.2 export records
+match their process by pid only, so after pid reuse a late record can be
+credited to the wrong generation. Refusal marks no longer carry over: since
 0.7.2 a retiring view prunes its refusal marks, so a reused numeric id
 cannot contradict its successor's filings. Also since 0.7.2, gap
 counting (a newcomer's gap closes at its exit, prune or finish sweep)
@@ -492,8 +498,8 @@ never reuses an id whose generation still has a committed carried
 row. Separately, when a gone member's pid is reused, a queue-full consumed refresh used to be filed as unfinished instead of the dropped-work row; fixed in 0.8.0, it now files the dropped-work row. The run still reads PARTIAL with a named row.
 
 Since: the pid-only match behaves the same in v0.7.1; refusal-mark
-pruning and carried-row id holding are new in 0.7.2. Fix for the
-attribution half: planned.
+pruning and carried-row id holding are new in 0.7.2. The attribution half
+is fixed in: 0.8.3.
 
 <a id="ki-21"></a>
 ### KI-21: Calls completed just before stop can be missing on a very busy host (fixed in 0.8.1)

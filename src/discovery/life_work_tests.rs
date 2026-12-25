@@ -82,7 +82,7 @@ const QUESTIONS: [Question; 8] = [
         "the end of a late record",
         [(1, 1), (0, 1), (0, 1), (2, 0), (1, 0), (1, 0)],
         |engine, pid| {
-            engine.record_generation_ended(pid);
+            engine.record_generation_ended(pid, crate::attach::monotonic_ns().unwrap());
         },
     ),
     (

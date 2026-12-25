@@ -87,10 +87,8 @@ impl Engine {
         let held = self.frame.held_records().contains(&held_record_key(record));
         let views: Vec<_> = self
             .view_table
-            .views()
-            .iter()
-            .filter(|view| view.pid() == pid)
-            .map(ProcessView::id)
+            .views_for(pid, record.hook_ts_ns)
+            .map(|(_, view)| view.id())
             .collect();
         for view in views {
             if !held {
@@ -123,10 +121,8 @@ impl Engine {
         let pid = (record.pid_tgid >> 32) as u32;
         let views: Vec<_> = self
             .view_table
-            .views()
-            .iter()
-            .filter(|view| view.pid() == pid)
-            .map(ProcessView::id)
+            .views_for(pid, record.hook_ts_ns)
+            .map(|(_, view)| view.id())
             .collect();
         self.loader.note_unpaused(views);
     }

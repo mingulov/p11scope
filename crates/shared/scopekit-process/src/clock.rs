@@ -14,6 +14,10 @@ pub(crate) fn monotonic_ns() -> Option<u64> {
     read_ns(libc::CLOCK_MONOTONIC)
 }
 
+pub(crate) fn boot_ns() -> Option<u64> {
+    read_ns(libc::CLOCK_BOOTTIME)
+}
+
 fn read_ns(clock: libc::clockid_t) -> Option<u64> {
     let mut timestamp = std::mem::MaybeUninit::<libc::timespec>::uninit();
     // SAFETY: `clock_gettime` initializes `timestamp` on success.

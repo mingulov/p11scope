@@ -15,6 +15,7 @@
 //! stat alone. No argv, environ, key, PIN, or payload is ever read.
 
 use crate::discovery::caller_registry::{ExeIdentity, ExeResolution, UnboundExe};
+use crate::process::{RecordClocks, There, Unsure, record_there_at};
 use scopekit_identity::KernelExeId;
 use scopekit_procfs::mountinfo;
 use std::collections::HashMap;
@@ -68,9 +69,7 @@ pub(crate) struct ProcReads<'a> {
     /// False under pidns numbering mismatch, incomparable clocks,
     /// or boottime skew: (a) is skipped, never guessed.
     pub trusted: bool,
-    pub mono_now: Option<u64>,
-    pub boot_now: Option<u64>,
-    pub tick_ns: u64,
+    pub clocks: Option<RecordClocks>,
 }
 
 /// A maps-domain `(dev, ino)` probe for learned paths: the
@@ -322,25 +321,14 @@ impl ExeResolver {
         if !proc.trusted {
             return None;
         }
-        let (mono_now, boot_now) = match (proc.mono_now, proc.boot_now) {
-            (Some(mono), Some(boot)) => (mono, boot),
-            _ => return None,
-        };
-        // The kernel floors the start tick, so `start * tick` is a
-        // lower bound on the birth; the EXEC instant is estimated in
-        // the boottime domain with the currently observed suspend
-        // slack. The slack only grows after the EXEC, so the
-        // estimate only grows with it: a start provably after the
-        // EXEC is a different generation and refuses exactly, while
-        // admission widens over a suspended capture. Residual: a
-        // reuse within one tick plus later suspend, with the same
-        // binary, still alive — the `(dev, ino)` equality below is
-        // the second factor.
+        // Born after the EXEC is another generation. Within a tick of it, or
+        // within a later sleep, the `(dev, ino)` equality below is the second
+        // factor: what stays is a reuse that close by the same binary.
+        proc.clocks?;
         let start = (proc.start_time)(pid)?;
-        let slack = boot_now.saturating_sub(mono_now);
-        let est = hook_ts_ns.saturating_add(slack);
-        if start.saturating_mul(proc.tick_ns) > est {
-            return None;
+        match record_there_at(start, hook_ts_ns, proc.clocks) {
+            There::Yes | There::CannotTell(Unsure::Close) => {}
+            There::BornLater | There::CannotTell(Unsure::Incomparable) => return None,
         }
         let live = (proc.exe_identity)(pid)?;
         if KernelExeId::from_record(live.dev, live.ino) != id {

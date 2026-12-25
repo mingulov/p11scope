@@ -441,12 +441,20 @@ impl Engine {
     /// process, not a discovery loss. Same authority `queue_retirement` uses,
     /// asked about a record instead of a retirement; loss stays loss whenever
     /// exit cannot be proven.
-    pub(in crate::discovery::engine) fn record_generation_ended(&self, pid: u32) -> bool {
-        self.view_table
-            .views()
-            .iter()
-            .filter(|view| view.pid() == pid)
-            .any(|view| view.original_exited() == Ok(true))
+    pub(in crate::discovery::engine) fn record_generation_ended(
+        &self,
+        pid: u32,
+        hook_ts_ns: u64,
+    ) -> bool {
+        // A process that began after the record holds its number now, so the
+        // one the record came from has ended.
+        self.view_table.views().iter().any(|view| {
+            view.pid() == pid
+                && view.there_at(process::At::Record(hook_ts_ns)) == process::There::BornLater
+        }) || self
+            .view_table
+            .views_for(pid, hook_ts_ns)
+            .any(|(_, view)| view.original_exited() == Ok(true))
             || process::runs_no_more(pid)
     }
 
@@ -480,11 +488,16 @@ impl Engine {
                 }
             }
             DISCOVERY_KIND_FUNCTION_LIST_RETURN | DISCOVERY_KIND_INTERFACE_LIST_ELEMENT_RETURN => {
-                !self.view_table.views().iter().any(|view| view.pid() == pid)
+                self.view_table
+                    .position_for(pid, record.hook_ts_ns)
+                    .is_none()
             }
             DISCOVERY_KIND_LOADER => {
                 self.loader.records_accepted() < self.publish.counters().loader_hits
-                    && !self.view_table.views().iter().any(|view| view.pid() == pid)
+                    && self
+                        .view_table
+                        .position_for(pid, record.hook_ts_ns)
+                        .is_none()
             }
             DISCOVERY_KIND_INTERFACE_RETURN => {
                 queued.terminal_owner.is_none()

@@ -10,6 +10,13 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- A record that arrives after its process has ended is no longer read in a
+  new process that got the same pid: the call it reports is named as lost
+  instead. See [KI-20](docs/known-limitations.md#ki-20) for the two cases
+  that cannot be told apart.
+- On a machine that had been suspended since it started, a pause at the
+  wrong moment could make `inventory` take a program for a younger one and
+  report its first call as a gap instead of under its name.
 - `--track-short-lived` on btrfs (the default of Fedora) showed
   every program that ended early as `unknown`; it now says what the program
   links to there as on other file systems. Kernels of openSUSE show other

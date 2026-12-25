@@ -2,7 +2,7 @@
 fn held_requeue_ignores_never_bound_keys() {
     let mut io = ScriptIo::new(NativeDomainId::mint());
     let mut capture = capture(&io);
-    capture.retention.attach_ticks = Some(0);
+    capture.retention.attach_boot_ns = Some(0);
     // A never-bound task's burst holds pin-less.
     io.targets_absent = true;
     io.call(1, 0);
@@ -27,7 +27,7 @@ fn held_requeue_ignores_never_bound_keys() {
 fn held_requeue_advances_past_unbound_dud_to_bound_tail() {
     let mut io = ScriptIo::new(NativeDomainId::mint());
     let mut capture = capture(&io);
-    capture.retention.attach_ticks = Some(0);
+    capture.retention.attach_boot_ns = Some(0);
     capture.limits.scans = 1;
     prime(&mut capture, &mut io);
     // A never-bound dud (lower token) plus a bound tail (higher token)
@@ -68,7 +68,7 @@ fn held_requeue_advances_past_unbound_dud_to_bound_tail() {
 fn held_requeue_serves_victim_behind_four_duds_at_default_bound() {
     let mut io = ScriptIo::new(NativeDomainId::mint());
     let mut capture = capture(&io);
-    capture.retention.attach_ticks = Some(0);
+    capture.retention.attach_boot_ns = Some(0);
     assert_eq!(capture.limits.scans, 4);
     prime(&mut capture, &mut io);
     // Four never-bound duds (lower tokens) plus a bound victim hold
@@ -104,7 +104,7 @@ fn held_requeue_serves_victim_behind_four_duds_at_default_bound() {
 fn held_requeue_skips_retired_rebound_exec_and_admits_live() {
     let mut io = ScriptIo::new(NativeDomainId::mint());
     let mut capture = capture(&io);
-    capture.retention.attach_ticks = Some(0);
+    capture.retention.attach_boot_ns = Some(0);
     // Bind two tasks under distinct pins.
     let pin_a = io.pin.clone();
     let pin_c = Arc::new(PidPin::open(std::process::id()).unwrap());
@@ -182,7 +182,7 @@ fn held_requeue_skips_retired_rebound_exec_and_admits_live() {
 fn held_requeue_counts_key_with_queued_job() {
     let mut io = ScriptIo::new(NativeDomainId::mint());
     let mut capture = capture(&io);
-    capture.retention.attach_ticks = Some(0);
+    capture.retention.attach_boot_ns = Some(0);
     prime(&mut capture, &mut io);
     // A new key queues its job while the scan bound is zero, so the
     // job waits unscanned.
@@ -212,7 +212,7 @@ fn held_requeue_counts_key_with_queued_job() {
 fn held_requeue_skips_endpointless_key_and_serves_next() {
     let mut io = ScriptIo::new(NativeDomainId::mint());
     let mut capture = capture(&io);
-    capture.retention.attach_ticks = Some(0);
+    capture.retention.attach_boot_ns = Some(0);
     capture.limits.scans = 1;
     prime(&mut capture, &mut io);
     // A bound tail holds pin-less.

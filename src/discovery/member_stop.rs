@@ -13,6 +13,8 @@
 //! opens files read-only like the owned watch scan; no payload is read.
 
 use super::{Engine, EngineSession};
+use crate::discovery::scan::CaptureWorkBudget;
+use crate::process::{At, There, Unsure, there_at};
 use p11scope_ebpf_common::{MemberFileKey, MemberStop};
 use scopekit_identity::Stamp;
 use scopekit_procfs::maps::ObjectKey;
@@ -319,7 +321,7 @@ pub(crate) fn process_gone(tgid: u32) -> bool {
 /// resumed; any other process its number names is left as it is.
 pub(crate) fn stopped_member_moved_out(pin: &crate::process::PidPin, stop_ns: u64) -> bool {
     pin.start_time()
-        .is_some_and(|start| born_before_stop(start, stop_ns) != Some(false))
+        .is_some_and(|start| there_at(start, At::Record(stop_ns)) != There::BornLater)
         && crate::attach::member_stop::process_stopped(pin.pid())
         && pin.still_the_same()
 }
@@ -335,6 +337,7 @@ fn open_exec_row(
     pid: u32,
     row: &ExecRow,
     deadline: std::time::Instant,
+    budget: &mut CaptureWorkBudget,
 ) -> Result<(std::fs::File, std::fs::Metadata), String> {
     use std::os::unix::ffi::OsStrExt as _;
     #[cfg(test)]
@@ -342,14 +345,14 @@ fn open_exec_row(
         return injected;
     }
     if let Ok(file) = proc.open_mapped_file(row.start, row.end, deadline) {
-        return opened_row_file(file, row, true);
+        return opened_row_file(file, row, true, budget);
     }
     let path = scopekit_procfs::maps::deleted_name(&row.path).unwrap_or(&row.path);
     let mut rooted = std::ffi::OsString::from(format!("/proc/{pid}/root"));
     rooted.push(std::ffi::OsStr::from_bytes(path));
     let file =
         std::fs::File::open(&rooted).map_err(|error| format!("opening member file: {error}"))?;
-    opened_row_file(file, row, false)
+    opened_row_file(file, row, false, budget)
 }
 
 impl Engine {
@@ -806,7 +809,8 @@ impl Engine {
                 break;
             }
             seen.insert(row.key);
-            let Ok((file, meta)) = open_exec_row(proc, pin.pid(), &row, deadline) else {
+            let Ok((file, meta)) = open_exec_row(proc, pin.pid(), &row, deadline, &mut self.budget)
+            else {
                 continue;
             };
             let naming = || match pin.pidfd() {

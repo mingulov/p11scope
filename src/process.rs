@@ -32,11 +32,14 @@ pub(crate) use self::mount_table::*;
 pub use self::process_view::*;
 pub use self::tracker::*;
 pub(crate) use scopekit_process::{
-    ClosingProof, Life, Look, ProcPin, StatRefusal, TaskStat, WeakProcessCustody, leader_exit,
+    At, ClosingProof, Life, Look, ProcPin, StatRefusal, TaskStat, WeakProcessCustody, leader_exit,
     life_by_start, life_by_start_metered, look, number_is_free, process_is_kthread,
     process_start_time, process_stat_pair, relative_proc_open, runs_no_more,
 };
 pub use scopekit_process::{MissingNamedProcess, PidPin};
+pub(crate) use scopekit_process::{
+    RecordClocks, There, Unsure, clock_tick_ns, record_there_at, there_at,
+};
 pub(crate) use view_filesystem::{
     MappedOpenError, ViewFilesystem, cold_filesystem_deadline, observer_mount_namespace,
     snapshot_leader_is_zombie, with_cold_snapshot_filesystem,

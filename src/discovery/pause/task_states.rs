@@ -142,10 +142,10 @@ pub(crate) fn read_task_samples(pid: u32) -> Result<BTreeMap<u32, TaskSample>, S
 /// is not covered, and neither is a missing instant (none recorded or one in
 /// flight) or a saturated one.
 pub(super) fn birth_covered(start_ticks: u64, last_attach_boot_ns: Option<u64>) -> bool {
-    let Some(attach) = last_attach_boot_ns else {
-        return false;
-    };
-    start_ticks.saturating_mul(clock_tick_ns()) > attach
+    last_attach_boot_ns.is_some_and(|attach| {
+        crate::process::there_at(start_ticks, crate::process::At::Own(attach))
+            == crate::process::There::BornLater
+    })
 }
 
 /// Holds a confirmed stop's resume until the boot clock has crossed into the
@@ -206,16 +206,4 @@ pub(super) fn hold_until_the_attach_tick_passes(
     Ok(())
 }
 
-/// The kernel clock tick in nanoseconds (`sysconf(_SC_CLK_TCK)`, USER_HZ),
-/// cached: start-time ticks floor births to this granularity. Falls back to
-/// USER_HZ 100 when the sysconf read fails.
-pub(crate) fn clock_tick_ns() -> u64 {
-    static TICK_NS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *TICK_NS.get_or_init(|| {
-        // SAFETY: `sysconf` takes only the name constant and returns the
-        // configured value or -1; it writes through no pointer.
-        let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
-        let hz = if hz > 0 { hz as u64 } else { 100 };
-        1_000_000_000 / hz
-    })
-}
+pub(crate) use crate::process::clock_tick_ns;

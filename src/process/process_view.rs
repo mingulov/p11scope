@@ -314,6 +314,15 @@ impl ProcessView {
         self.pin.start_time()
     }
 
+    /// Whether the view's process had begun by `at`; without a start time
+    /// nothing is told.
+    pub(crate) fn there_at(&self, at: At) -> There {
+        self.start_time()
+            .map_or(There::CannotTell(Unsure::Incomparable), |start| {
+                there_at(start, at)
+            })
+    }
+
     pub(crate) fn matches_lifecycle_event(&self, pid: u32, hook_ts_ns: u64) -> bool {
         self.pid() == pid && hook_ts_ns >= self.admitted_ns
     }

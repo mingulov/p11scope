@@ -45,7 +45,7 @@ impl SemanticCapture {
             discovery: DiscoveryStatus::new(),
             work: WaitingCalls::new(),
             joined: JoinedRotation::new(),
-            retention: Retention::new(current_uptime_ticks()),
+            retention: Retention::new(crate::clock::boot_ns()),
             tasks: TaskTable::new(),
             reads: read_budget::ReadBudget::new(limits.scan_slice),
             refresh: RefreshAdmission::new(),

@@ -580,7 +580,7 @@ fn a_gated_dynamic_getter_view_attaches_under_its_armed_loader() {
             .any(|skip| skip.reason == GETTER_NO_RETURN)
     };
     let mut returned = engine.getter.getter_unreturned.clone();
-    engine.note_getter_return(pid);
+    engine.note_getter_return(pid, crate::attach::monotonic_ns().unwrap());
     assert!(engine.getter.getter_unreturned.is_empty(), "a return clears it");
     engine.settle_frame_deferrals_at_capture_end();
     assert!(!named(&engine));

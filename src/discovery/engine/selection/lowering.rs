@@ -388,7 +388,10 @@ impl Engine {
             &mut PendingViewRetirements,
         )>,
     ) -> std::result::Result<DiscoveryRecordOutcome, LoaderStepError> {
-        self.note_getter_return((queued.record.pid_tgid >> 32) as u32);
+        self.note_getter_return(
+            (queued.record.pid_tgid >> 32) as u32,
+            queued.record.hook_ts_ns,
+        );
         let transactional = transaction.is_some();
         let can_attach = transaction
             .as_ref()

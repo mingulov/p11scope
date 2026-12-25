@@ -470,30 +470,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.programs.exec_after(entry.pid, entry.first_call_ns)
     }
 
-    /// Whether the staged call provably predates the pinned
-    /// incarnation: the floored birth (boot domain) shifted into the
-    /// monotonic domain by the measured suspend offset still floors
-    /// the birth, so a floor strictly after the call proves it (the
-    /// `birth_covered` argument in `discovery::pause`). Overlap —
-    /// a call within tick granularity of the birth, the
-    /// short-lived-driver norm — binds. Missing clocks cannot prove.
+    /// Whether the staged call provably predates the pinned incarnation. A
+    /// call within a tick of the birth, the short-lived-driver norm, binds.
+    /// Missing clocks cannot prove.
     pub(super) fn incarnation_moved_after_call(
         start_time: Option<u64>,
         first_call_ns: u64,
     ) -> bool {
-        let Some(ticks) = start_time else {
-            return false;
-        };
-        let (Some(boot_now), Some(mono_now)) = (
-            crate::discovery::pause::boot_ns(),
-            crate::attach::monotonic_ns(),
-        ) else {
-            return false;
-        };
-        let suspend = boot_now.saturating_sub(mono_now);
-        let floor_mono = ticks
-            .saturating_mul(crate::discovery::pause::clock_tick_ns())
-            .saturating_sub(suspend);
-        floor_mono > first_call_ns
+        use crate::process::{At, There, there_at};
+        start_time
+            .is_some_and(|start| there_at(start, At::Record(first_call_ns)) == There::BornLater)
     }
 }

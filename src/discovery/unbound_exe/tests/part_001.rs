@@ -1,5 +1,4 @@
 
-const TICK_NS: u64 = 10_000_000;
 
 /// The kernel word for `fstat` metadata: major/minor through the
 /// shared encode, so staged EXEC pairs live in the mapped domain
@@ -52,9 +51,7 @@ impl ScriptedProc {
                 self.exe.clone()
             }),
             trusted,
-            mono_now,
-            boot_now,
-            tick_ns: TICK_NS,
+            clocks: crate::process::RecordClocks::from_readings(|| mono_now, || boot_now),
         }
     }
 }

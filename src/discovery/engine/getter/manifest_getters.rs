@@ -618,16 +618,11 @@ impl Engine {
 
     /// A getter (or export) return for `pid`: its startup views fetched a
     /// table the observer reads from now on.
-    pub(in crate::discovery::engine) fn note_getter_return(&mut self, pid: u32) {
+    pub(in crate::discovery::engine) fn note_getter_return(&mut self, pid: u32, hook_ts_ns: u64) {
         if self.getter.getter_unreturned.is_empty() {
             return;
         }
-        for view in self
-            .view_table
-            .views()
-            .iter()
-            .filter(|view| view.pid() == pid)
-        {
+        for (_, view) in self.view_table.views_for(pid, hook_ts_ns) {
             self.getter.getter_unreturned.remove(&view.id());
         }
     }

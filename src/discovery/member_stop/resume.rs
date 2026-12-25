@@ -136,14 +136,15 @@ impl Engine {
             Some(start) => Ok(start),
             None => crate::process::process_start_time(tgid),
         };
-        // A start time that proves nothing (no stop instant, no clock)
-        // takes the same doubt branch as an unreadable one.
-        let original = match start
-            .ok()
-            .and_then(|start| born_before_stop(start, stop_ns))
-        {
-            Some(original) => original,
-            None => io.tgid_in_run_tree(tgid) != Ok(false),
+        // Born within a tick of the stop is the stopped member. Where there
+        // is nothing to compare (no start time, no stop instant, no clock),
+        // whether it is in the run tree decides.
+        let original = match start.ok().map(|start| there_at(start, At::Record(stop_ns))) {
+            Some(There::Yes | There::CannotTell(Unsure::Close)) => true,
+            Some(There::BornLater) => false,
+            Some(There::CannotTell(Unsure::Incomparable)) | None => {
+                io.tgid_in_run_tree(tgid) != Ok(false)
+            }
         };
         if !original {
             let _ = io.withdraw(tgid);

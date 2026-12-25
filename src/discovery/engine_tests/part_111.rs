@@ -444,6 +444,44 @@ fn empty_anonymous_publication_with_ambiguous_owner_is_handled_as_an_observation
     }));
 }
 
+/// The kernel gives the number of an ended process to a new one. A record the
+/// old one left is not read in the memory of the new one (KI-20).
+#[test]
+fn a_record_from_before_the_process_began_is_not_its_own() {
+    let own = std::process::id();
+    let table = {
+        let mut words = vec![0u64; 512];
+        words[0] = 0x2802;
+        words
+    };
+    let record_at = |hook_ts_ns: u64| {
+        let mut engine = Engine::empty();
+        let view = ProcessView::open(ProcessViewId::for_test(4304), own).unwrap();
+        engine.view_table.views.push(view);
+        let mut record = compatibility_publication_record(table.as_ptr() as u64, 0x2802, 68);
+        record.hook_ts_ns = hook_ts_ns;
+        engine
+            .process_export_record(
+                &record,
+                &mut ScriptedSession::default(),
+                &mut true,
+                &mut PendingViewRetirements::new(),
+            )
+            .unwrap()
+    };
+    let now = crate::clock::monotonic_ns().unwrap();
+    let born = crate::process::process_start_time(own).unwrap()
+        * crate::discovery::pause::clock_tick_ns();
+    let age = crate::clock::boot_ns().unwrap() - born;
+    let not_retained = DiscoveryRecordOutcome::Rejected(RecordRejection::ExportNoRetainedView);
+    assert_ne!(record_at(now), not_retained, "its own record");
+    assert_eq!(
+        record_at(now - age - 1_000_000_000),
+        not_retained,
+        "a record from one second before it began"
+    );
+}
+
 #[test]
 fn acquired_header_and_pointer_failure_keeps_completed_legacy_words() {
     const TEST: &str = "discovery::engine::tests::acquired_header_and_pointer_failure_keeps_completed_legacy_words";

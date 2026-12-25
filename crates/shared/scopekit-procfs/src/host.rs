@@ -1,8 +1,7 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Parsers of the small `/proc` files that describe the host or this
-//! process as a whole: `uptime`, `meminfo`, `smaps_rollup` and
-//! `timens_offsets`, which the caller reads, and the reader of this
+//! process as a whole: `meminfo`, `smaps_rollup` and `timens_offsets`, which the caller reads, and the reader of this
 //! process's LSM attribute.
 
 /// This process's LSM attribute text: the AppArmor file first, the generic
@@ -11,11 +10,6 @@ pub fn read_own_lsm_attr() -> Option<String> {
     std::fs::read_to_string("/proc/self/attr/apparmor/current")
         .or_else(|_| std::fs::read_to_string("/proc/self/attr/current"))
         .ok()
-}
-
-/// Seconds since boot: the first field of `/proc/uptime`.
-pub fn parse_uptime_secs(uptime: &str) -> Option<f64> {
-    uptime.split_ascii_whitespace().next()?.parse().ok()
 }
 
 /// Parse MemTotal (kB) from `/proc/meminfo` text into bytes. Only the
@@ -90,9 +84,14 @@ pub fn timens_monotonic_offset_ns(offsets: &str) -> Option<i128> {
 /// Whether the `boottime` line of a `timens_offsets` body names any
 /// nonzero offset; `None` when the line is missing or malformed.
 pub fn timens_boottime_skewed(offsets: &str) -> Option<bool> {
+    timens_skewed(offsets, "boottime")
+}
+
+/// [`timens_boottime_skewed`] for the line of the clock named `clock`.
+pub fn timens_skewed(offsets: &str, clock: &str) -> Option<bool> {
     let line = offsets
         .lines()
-        .find(|line| line.split_whitespace().next() == Some("boottime"))?;
+        .find(|line| line.split_whitespace().next() == Some(clock))?;
     let fields: Vec<&str> = line.split_whitespace().skip(1).collect();
     if fields.is_empty() {
         return None;
@@ -107,13 +106,6 @@ pub fn timens_boottime_skewed(offsets: &str) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn uptime_is_the_first_field() {
-        assert_eq!(parse_uptime_secs("12.50 30.00\n"), Some(12.5));
-        assert_eq!(parse_uptime_secs(""), None);
-        assert_eq!(parse_uptime_secs("soon 1\n"), None);
-    }
 
     #[test]
     fn meminfo_parser_reads_memtotal_kilobytes_only() {

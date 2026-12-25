@@ -445,6 +445,7 @@ impl Engine {
             // the handler runs. A retry retains exactly the untouched suffix.
             let queued = batch.records.remove(0);
             let origin = (queued.record.pid_tgid >> 32) as u32;
+            let hooked_ns = queued.record.hook_ts_ns;
             self.note_terminal_record_unheld(&queued.record);
             match self.dispatch_discovery_record(
                 queued,
@@ -475,7 +476,7 @@ impl Engine {
                 }
                 Err(_) => {
                     closure.fail();
-                    if self.record_generation_ended(origin) {
+                    if self.record_generation_ended(origin, hooked_ns) {
                         self.invalidate_causal_timing();
                     } else {
                         self.mark_live_loss(

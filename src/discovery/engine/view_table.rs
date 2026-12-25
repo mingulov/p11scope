@@ -3,6 +3,7 @@
 //! split-from: src/discovery/engine.rs
 
 use super::*;
+use crate::process::{At, There};
 use p11scope_model::ViewIdAllocator;
 
 owned_state! {
@@ -39,6 +40,31 @@ impl ViewTable {
     /// The retained processes.
     pub(in crate::discovery::engine) fn views(&self) -> &[ProcessView] {
         &self.views
+    }
+
+    /// The retained processes that a kernel record can be from, with their
+    /// positions: those with its number that had not begun after its hook ran.
+    /// A number is given out again once its process has ended.
+    pub(in crate::discovery::engine) fn views_for(
+        &self,
+        pid: u32,
+        hook_ts_ns: u64,
+    ) -> impl Iterator<Item = (usize, &ProcessView)> {
+        self.views.iter().enumerate().filter(move |(_, view)| {
+            view.pid() == pid && view.there_at(At::Record(hook_ts_ns)) != There::BornLater
+        })
+    }
+
+    /// The one of [`Self::views_for`] that began last: two processes cannot
+    /// hold a number at once, so the earlier ones have ended.
+    pub(in crate::discovery::engine) fn position_for(
+        &self,
+        pid: u32,
+        hook_ts_ns: u64,
+    ) -> Option<usize> {
+        self.views_for(pid, hook_ts_ns)
+            .min_by_key(|(_, view)| std::cmp::Reverse(view.start_time()))
+            .map(|(position, _)| position)
     }
 
     /// What the first scan of each retained process found.

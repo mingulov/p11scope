@@ -3,8 +3,9 @@
 //! split-from: src/discovery/member_stop.rs
 
 use super::*;
+use crate::discovery::scan::CaptureWorkBudget;
 use scopekit_identity::KernelDev;
-use scopekit_procfs::maps::Device;
+use scopekit_procfs::maps::{Device, ObjectKey};
 
 /// One executable file row of a member's maps.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,25 +71,6 @@ pub(super) fn signal_by_number(tgid: u32) -> std::io::Result<()> {
         return Err(std::io::Error::last_os_error());
     }
     Ok(())
-}
-
-/// Whether a process that started at `start_ticks` (`/proc` starttime,
-/// on the boot clock) already existed at the kernel stop stamped
-/// `stop_ns` (on the monotonic clock): its age on the boot clock is at
-/// least the stop's age on the monotonic clock. Ages need no conversion
-/// between the two clocks; a suspend only makes the process look older.
-/// The start is floored to a clock tick, so a number reused within one
-/// tick of the stop is not told apart. A zero stamp or an unreadable
-/// clock proves nothing: `None`, which callers treat as doubt (and
-/// doubt resumes).
-pub(super) fn born_before_stop(start_ticks: u64, stop_ns: u64) -> Option<bool> {
-    if stop_ns == 0 {
-        return None;
-    }
-    let monotonic = crate::attach::monotonic_ns()?;
-    let boot = crate::discovery::pause::boot_ns()?;
-    let started = start_ticks.saturating_mul(crate::discovery::pause::clock_tick_ns());
-    Some(boot.saturating_sub(started) >= monotonic.saturating_sub(stop_ns))
 }
 
 /// When a row's bound starts: the kernel's stamp (never later than this
@@ -224,12 +206,14 @@ pub(super) fn with_stopping_row(
 /// the hook keyed. The stopping row must open the kernel row's inode
 /// itself (the VMA's own file is the stopped one); by path, also the
 /// inode maps printed.
-/// Inode numbers only: the device encodings differ between `stat` and
-/// the kernel's superblock (btrfs subvolumes).
+/// Through `map_files` the VMA's own file was opened, so inode numbers
+/// are enough. A path can lead to a file of another file system with the
+/// same number: there the row must mean the opened file, device and all.
 pub(super) fn opened_row_file(
     file: std::fs::File,
     row: &ExecRow,
     through_map_files: bool,
+    budget: &mut CaptureWorkBudget,
 ) -> Result<(std::fs::File, std::fs::Metadata), String> {
     let meta = file
         .metadata()
@@ -242,9 +226,31 @@ pub(super) fn opened_row_file(
     } else {
         ino == row.maps_ino || (through_map_files && ino == row.key.ino)
     };
-    if accepted {
+    if accepted && (through_map_files || path_opened_is_the_rows(&file, row, budget)) {
         Ok((file, meta))
     } else {
         Err("the opened member file is no longer the mapped inode".into())
     }
+}
+
+/// Whether the maps row's device and inode mean this file, which was opened by
+/// its path (see [`scopekit_identity::file::rows::row_means`]).
+fn path_opened_is_the_rows(
+    file: &std::fs::File,
+    row: &ExecRow,
+    budget: &mut CaptureWorkBudget,
+) -> bool {
+    let row = ObjectKey {
+        device: KernelDev::from_word(row.maps_dev).decode(),
+        inode: row.maps_ino,
+    };
+    scopekit_identity::file::rows::row_hint(file).is_ok_and(|hint| {
+        crate::discovery::identity::opened_file_matches_maps(
+            file,
+            hint,
+            row,
+            budget,
+            &scopekit_identity::file::probe::KernelSelfMappingProbe,
+        )
+    })
 }

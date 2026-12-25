@@ -743,7 +743,7 @@ fn bound_held_key_scans_once_its_pin_arrives() {
     let mut capture = capture(&io);
     // Every process counts as post-attach: pin-less calls hold for the
     // imminent binding instead of shedding.
-    capture.retention.attach_ticks = Some(0);
+    capture.retention.attach_boot_ns = Some(0);
     prime(&mut capture, &mut io);
     // A second key of the bound task holds pin-less: no job queued.
     io.targets_absent = true;
@@ -766,7 +766,7 @@ fn bound_held_key_scans_once_its_pin_arrives() {
 fn bound_held_requeue_is_bounded_per_pass_and_resumes() {
     let mut io = ScriptIo::new(NativeDomainId::mint());
     let mut capture = capture(&io);
-    capture.retention.attach_ticks = Some(0);
+    capture.retention.attach_boot_ns = Some(0);
     capture.limits.scans = 1;
     // Bind two tasks under distinct pins (one pin per task, as the
     // coordinator's custody Arcs arrive).
@@ -830,7 +830,7 @@ fn bound_held_requeue_is_bounded_per_pass_and_resumes() {
 fn held_requeue_skips_retired_keys_and_admits_live_ones() {
     let mut io = ScriptIo::new(NativeDomainId::mint());
     let mut capture = capture(&io);
-    capture.retention.attach_ticks = Some(0);
+    capture.retention.attach_boot_ns = Some(0);
     // Bind two tasks under distinct pins (one pin per task, as the
     // coordinator's custody Arcs arrive).
     let pin_b = Arc::new(PidPin::open(std::process::id()).unwrap());
@@ -891,7 +891,7 @@ fn held_requeue_skips_retired_keys_and_admits_live_ones() {
 fn held_requeue_admits_bound_key_when_bindings_full() {
     let mut io = ScriptIo::new(NativeDomainId::mint());
     let mut capture = capture(&io);
-    capture.retention.attach_ticks = Some(0);
+    capture.retention.attach_boot_ns = Some(0);
     prime(&mut capture, &mut io);
     // A second key of the bound task holds pin-less.
     io.targets_absent = true;

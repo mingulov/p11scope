@@ -376,7 +376,7 @@ impl Engine {
                             "p11scope: discovery record failed exact live resolution: {error:#}"
                         );
                     }
-                    if self.record_generation_ended(origin) {
+                    if self.record_generation_ended(origin, record.hook_ts_ns) {
                         if record_could_publish_callable_code(&record) {
                             self.invalidate_causal_timing();
                         }

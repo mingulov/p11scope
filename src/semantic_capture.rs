@@ -278,28 +278,6 @@ pub(crate) type RouterCoverageForTest = (
 );
 static NEXT_SEMANTIC_CAPTURE: AtomicU64 = AtomicU64::new(0);
 
-/// Lane-attach cutover in clock ticks since boot: `/proc/uptime` read at
-/// H0 construction (production constructs H0 right after the session
-/// attaches), rounded up to whole ticks. A task whose `/proc` start time
-/// is strictly later provably started after attach; both readings share
-/// the boot-time basis. `None` (unreadable clock) disables retention,
-/// failing closed to immediate shed.
-pub(crate) fn current_uptime_ticks() -> Option<u64> {
-    let text = std::fs::read_to_string("/proc/uptime").ok()?;
-    let secs = scopekit_procfs::host::parse_uptime_secs(&text)?;
-    // SAFETY: sysconf with _SC_CLK_TCK only reads a constant.
-    let per_sec: u64 = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }
-        .try_into()
-        .ok()
-        .filter(|tps| *tps > 0)?;
-    let ticks = (secs * per_sec as f64).ceil();
-    if ticks.is_finite() && ticks >= 0.0 {
-        Some(ticks as u64)
-    } else {
-        None
-    }
-}
-
 #[cfg(test)]
 pub(crate) fn assert_actual_absence_birth_fixture() {
     tests::actual_absence_birth_fixture();

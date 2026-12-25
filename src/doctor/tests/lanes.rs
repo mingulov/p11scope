@@ -123,6 +123,11 @@ fn cgroup_version_fails_loudly_without_unified_hierarchy() {
 /// `probe` loads and attaches BPF; nothing of it may outlive the call.
 #[test]
 fn no_bpf_program_link_or_map_survives_a_doctor_probe() {
+    const TEST: &str = "doctor::tests::lanes::no_bpf_program_link_or_map_survives_a_doctor_probe";
+    // A process of its own: the descriptors of tests beside it count too.
+    if !crate::test_support::isolation::enter(TEST, "doctor-probe") {
+        return;
+    }
     let bpf_descriptors = || {
         std::fs::read_dir("/proc/self/fd")
             .unwrap()

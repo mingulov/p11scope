@@ -851,6 +851,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         joint: Option<semantics::JointCommitInput<'_>>,
         acquisition: Option<&mut dyn ImageAcquisition>,
     ) -> Result<JointCommitProgress> {
+        self.prearm_watch.look_at_named_paths();
         if let Some(joint) = joint {
             return self.commit_joint_publication_inner(joint);
         }

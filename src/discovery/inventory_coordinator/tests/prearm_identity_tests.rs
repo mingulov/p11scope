@@ -16,17 +16,31 @@ fn armed_prearm_coordinator(
     dir: &std::path::Path,
     names: &[&str],
 ) -> InventoryCoordinator<OsProcessSource> {
-    use crate::attach::capture::AttachedEndpoint;
     let providers: Vec<PathBuf> = names
         .iter()
         .map(|name| prearm_provider_with_proved_exports(dir, name))
         .collect();
-    let pinning = pin_prearm_proved_for_test(&providers);
+    armed_over(&providers, false)
+}
+
+/// The same over files that are there. With `one_file` the kernel says that they
+/// are one file on an overlay.
+fn armed_over(providers: &[PathBuf], one_file: bool) -> InventoryCoordinator<OsProcessSource> {
+    use crate::attach::capture::AttachedEndpoint;
+    use crate::discovery::identity;
+    let objects = if one_file { 1 } else { providers.len() };
+    let pinning = pin_prearm_proved_for_test(providers);
     let mut coordinator = coordinator();
     coordinator.set_prearm_pinning(pinning);
+    if one_file {
+        identity::let_kernel_say_for_test(identity::ScriptedAnswer::OneFile);
+        let pins = &mut coordinator.prearm_watch.prearm.as_mut().unwrap().pins;
+        identity::let_files_be_on_an_overlay_for_test(pins);
+        assert_eq!(identity::fold_newly_opened(pins).0, providers.len() - 1);
+    }
     coordinator.absorb_prearm_plan(1_000);
     let delta = coordinator.take_target_delta();
-    assert_eq!(delta.endpoints.len(), 2 * names.len());
+    assert_eq!(delta.endpoints.len(), 2 * objects);
     coordinator.begin_capture_coverage(CaptureScopeCoverage::System);
     coordinator.note_extend_receipt(
         &ExtendReceipt {
@@ -45,7 +59,7 @@ fn armed_prearm_coordinator(
     );
     assert_eq!(
         coordinator.prearm_watch.prearm_state.watches().len(),
-        names.len()
+        objects
     );
     for watch in coordinator.prearm_watch.prearm_state.watches().values() {
         assert_eq!(watch.render().state, crate::render::PrearmWatchState::Armed);
@@ -180,5 +194,41 @@ fn prearm_unproven_identity_never_rides_a_health_bound() {
             want,
             "faults {faults}"
         );
+    }
+}
+
+/// Two paths named in advance can be one file. Another file at one of them ends
+/// the watch of that path alone; the file itself stays watched.
+#[test]
+fn another_file_at_one_named_path_ends_the_watch_of_that_path() {
+    use crate::render::PrearmWatchEnd::{ObjectChanged, ScopeEnd};
+    for replaced in [None, Some(0), Some(1)] {
+        let dir = tempfile::tempdir().unwrap();
+        let first = prearm_provider_with_proved_exports(dir.path(), "first");
+        let second = dir.path().join("second.so");
+        std::fs::copy(&first, &second).unwrap();
+        let paths = [first, second];
+        let mut coordinator = armed_over(&paths, true);
+        if let Some(at) = replaced {
+            let new = dir.path().join("new.so");
+            std::fs::write(&new, "a new version of the library").unwrap();
+            std::fs::rename(&new, &paths[at]).unwrap();
+        }
+        coordinator.finish_prearm_watches(ScopeEnd, Some(9_000));
+        let ends: Vec<_> = coordinator
+            .prearm_rows()
+            .iter()
+            .map(|row| row.watch.as_ref().unwrap().ended_by.unwrap())
+            .collect();
+        let want = [0, 1].map(|at| match replaced == Some(at) {
+            true => ObjectChanged,
+            false => ScopeEnd,
+        });
+        assert_eq!(ends, want, "replaced {replaced:?}");
+        coordinator.registry_mut().publish();
+        let gaps = coordinator.registry().gaps().iter();
+        let told = gaps
+            .filter(|gap| gap.subject == crate::discovery::inventory_attach_set::CHANGED_SUBJECT);
+        assert_eq!(told.count(), usize::from(replaced.is_some()));
     }
 }

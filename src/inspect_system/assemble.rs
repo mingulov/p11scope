@@ -326,7 +326,7 @@ pub(super) fn bind_collection(collection: &mut Collection) -> Bound {
         }
     }
     let overlay_lost = if collection.budget.explicit_userspace() {
-        Vec::new()
+        rows_about_files_not_compared(&aggregate)
     } else {
         fold_newly_opened(&mut aggregate).1
     };

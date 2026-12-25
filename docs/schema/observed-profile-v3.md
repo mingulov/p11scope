@@ -1349,6 +1349,11 @@ of:
   after a prefix was already pulled. The prefix is applied, the failure is
   counted here, and the capture continues to the next tick.
 
+Reports made before 0.8.3 have `shared-overlay physical identity is uncertain; a
+distinct byte-identical instance may be unobserved` where newer ones say that
+provider files with the same bytes could not be compared. The schema accepts
+both; the older text is not written any more.
+
 Deep-scan selection gaps file under the discovery subject with one
 finite reason (in addition to the v2 list and the three above).
 The record is `{name: "discovery subject", reason}` with `reason`

@@ -150,6 +150,7 @@ impl Engine {
         // Generic attach/window assembly is independent of the optional
         // pre-arm watch transitions below: a capture without pre-arm
         // watches still gets its late-discovery windows assembled.
+        let mut lost_paths = Vec::new();
         if !self.prearm_watch.prearm.is_empty() {
             // F2: terminal health is computed before any link verification,
             // so a final link-only snapshot cannot advance the proven-clean
@@ -157,7 +158,8 @@ impl Engine {
             // rechecked first for the same reason: a watched object whose
             // held-fd recheck fails has unproven identity, which gates its
             // bound, its idle claim and its end cause.
-            let identity = self.recheck_prearm_identity();
+            let (identity, lost) = self.recheck_prearm_identity();
+            lost_paths = lost;
             let link_gap = self.intake.physical_gap().open
                 || self.intake.physical_gap().unknown
                 || self.intake.physical_gap().episodes > 0
@@ -275,6 +277,7 @@ impl Engine {
             &proofs,
         );
         module_only::file_unproven_module_only_gaps(self);
+        self.file_lost_named_paths(&lost_paths);
         self.publish_terminal_learned_records();
         if !self.prearm_watch.prearm.is_empty() {
             // Retire after assembly: deactivation unresolves declared keys,

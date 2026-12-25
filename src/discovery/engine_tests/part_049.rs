@@ -53,6 +53,8 @@ fn split_prearm_join_fixture() -> (
         pins: prearm_pins.clone(),
         inputs: vec![PrearmPinnedInput {
             path: PROVIDER_PATH.to_string(),
+            opened_at: Some(PROVIDER_PATH.into()),
+            led_elsewhere: crate::discovery::identity::LedElsewhere::No,
             key: fd_key,
             proved: vec![("C_Initialize".to_string(), 0x1000)],
             non_executable: Vec::new(),
@@ -205,6 +207,8 @@ fn scan_and_prearm_for_distinct_same_content_files_keep_two_providers() {
         pins: prearm_pins.clone(),
         inputs: vec![PrearmPinnedInput {
             path: PROVIDER_PATH.to_string(),
+            opened_at: Some(PROVIDER_PATH.into()),
+            led_elsewhere: crate::discovery::identity::LedElsewhere::No,
             key: other_fd_key,
             proved: vec![("C_Initialize".to_string(), 0x1000)],
             non_executable: Vec::new(),

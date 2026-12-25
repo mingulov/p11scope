@@ -45,6 +45,9 @@ versioned separately and are opaque, exact dispatch keys.
 - After a package update during `inventory`, a running program that goes on
   with the old library file lost its name at the next scan. It now keeps it,
   and programs started afterwards are counted with the new file.
+- A provider file inside a container could be reported as changed at the end of
+  a capture although nothing had changed, because its path was looked up on the
+  host. The same happened with `--prearm-module` under `--pid`.
 - When the content of a provider library does change during `inventory`, the
   calls made before stay with the old file, the new content is counted as a
   new file, and the calls that belong to neither for certain are in one gap
@@ -100,7 +103,9 @@ versioned separately and are opaque, exact dispatch keys.
   kernel whether files with the same bytes are one file, and hooks one file
   once. Its calls are shown under the path that was seen first. Where the
   kernel cannot say, the files are hooked one by one, the report is partial and
-  says that a call may be counted at more than one of them.
+  says that a call may be counted at more than one of them. When both paths are
+  named in advance and one of them later leads to another file, the report names
+  that path; the calls through the other one go on being counted.
 - With a provider in a container, the first calls of each new program were
   counted but not tied to that program ("made before a scan identified the
   program"). They now belong to the program that made them.
@@ -113,7 +118,8 @@ versioned separately and are opaque, exact dispatch keys.
 - When the program that used a provider first ended while others still used it,
   their calls in the next moments could be lost (93 of 273 in a test with
   `profile --system`), with one ordinary library file too. The hooks now stay
-  until no running program is found that uses the file.
+  while a program that p11scope has already seen uses the file. A new program
+  that was not looked at yet can still lose its first calls then.
 
 ## [0.8.2] - 2026-12-25
 

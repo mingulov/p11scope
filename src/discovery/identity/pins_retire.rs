@@ -249,12 +249,22 @@ impl PinnedObjects {
         id: PinnedObjectId,
     ) -> Option<(Arc<std::fs::File>, MappedFile)> {
         let entry = self.by_id.get(&id).filter(|entry| entry.overlay)?;
-        let (file, proof, device) = entry.standing();
+        let name = entry.standing();
         let held = MappedFile {
-            identity: StatFileId::from_word(device, proof.accepted().parts().0),
+            identity: StatFileId::from_word(name.fd_dev, name.proof.accepted().parts().0),
             fs_magic: Some(scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC),
         };
-        Some((file.arc().clone(), held))
+        Some((name.file.arc().clone(), held))
+    }
+
+    /// The keys under which maps show the file, by any of its names.
+    pub(crate) fn maps_keys(&self, id: PinnedObjectId) -> Vec<ObjectKey> {
+        let Some(entry) = self.by_id.get(&id) else {
+            return Vec::new();
+        };
+        let mut keys = entry.names.maps_keys();
+        keys.push(entry.raw.key);
+        keys
     }
 
     /// Every pinned object, for `discovery[]`.

@@ -6,6 +6,7 @@
 // The moved state struct uses the engine's imports.
 #[allow(unused_imports)]
 use super::*;
+use crate::discovery::identity::{NamedInputs, look_at_named_paths};
 
 owned_state! {
     pub(in crate::discovery::engine) struct CaptureInputs {
@@ -39,6 +40,9 @@ owned_state! {
         /// learning, verdict carve): set once in `discover_plan`, never
         /// mutated after.
         module_only: Vec<PathBuf>,
+        /// Whether the kernel may be asked which files are one.
+        may_ask_kernel: bool,
+        named_paths_seen: Option<std::time::Instant>,
         /// Proc root the kernel-thread classifier reads (`/proc` in
         /// production; tests point it at a fixture dir).
         proc_root: PathBuf,
@@ -88,6 +92,37 @@ impl CaptureInputs {
     /// The files watched before a process maps them, with their pins.
     pub(in crate::discovery::engine) fn prearm_input(&self) -> Option<&PrearmInput> {
         self.prearm_input.as_ref()
+    }
+
+    /// The files that were named in advance or learned, as far as their paths
+    /// are to be looked at.
+    pub(in crate::discovery::engine) fn named_inputs(&self) -> NamedInputs<'_> {
+        NamedInputs {
+            inputs: self.prearm_input.as_ref().map_or(&[], |it| &it.inputs[..]),
+            may_ask_kernel: self.may_ask_kernel,
+        }
+    }
+
+    /// Remembers which of the paths that the operator named lead to another file
+    /// now, at most once a second.
+    pub(in crate::discovery::engine) fn look_at_named_paths(&mut self) {
+        const EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+        let now = crate::clock::now();
+        if self.named_paths_seen.is_some_and(|seen| now < seen + EVERY) {
+            return;
+        }
+        self.named_paths_seen = Some(now);
+        if let Some(PrearmInput { pins, inputs }) = &mut self.prearm_input {
+            look_at_named_paths(pins, inputs);
+        }
+    }
+
+    pub(in crate::discovery::engine) fn may_ask_kernel(&self) -> bool {
+        self.may_ask_kernel
+    }
+
+    pub(in crate::discovery::engine) fn do_not_ask_kernel(&mut self) {
+        self.may_ask_kernel = false;
     }
 
     /// The flag the operator stops the capture with.
@@ -248,7 +283,15 @@ impl CaptureInputs {
         if let Some(staged) = self.prearm_input.as_mut() {
             let mut known = staged.inputs.iter_mut();
             match known.find(|entry| entry.key == input.key && entry.path == input.path) {
-                Some(entry) => *entry = input,
+                Some(entry) => {
+                    let opened_at = entry.opened_at.take();
+                    let led_elsewhere = entry.led_elsewhere;
+                    *entry = PrearmPinnedInput {
+                        opened_at,
+                        led_elsewhere,
+                        ..input
+                    };
+                }
                 None => staged.inputs.push(input),
             }
         }
@@ -323,6 +366,8 @@ impl CaptureInputs {
             hooks: HookRegistry::builtin(),
             module_hints: Vec::new(),
             module_only: Vec::new(),
+            may_ask_kernel: true,
+            named_paths_seen: None,
             proc_root: PathBuf::from("/proc"),
         }
     }

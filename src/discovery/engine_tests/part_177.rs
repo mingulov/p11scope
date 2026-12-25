@@ -158,3 +158,34 @@ fn the_first_container_ends_and_the_file_stays_hooked_for_the_other() {
         assert_eq!(Some(provider(&engine)), known, "{by_exit}");
     }
 }
+
+/// The kernel gives no answer for two files. That is told once, and a tick that
+/// brings nothing new still builds no plan.
+#[test]
+fn files_without_an_answer_do_not_make_a_quiet_tick_build_a_plan() {
+    let_kernel_say_for_test(ScriptedAnswer::Unavailable(OVERLAY_SHA));
+    let (mut engine, _, _, _) = engine_with_overlay(104);
+    engine.inputs.scope = Scope::System;
+    overlay_pin_as_opened(&mut engine.publish.pinned);
+    let mut second = overlay_module(overlay_key(102));
+    second.view = ProcessViewId::for_test(102);
+    let mut pins = overlay_pins(&[(second.key, OVERLAY_SHA, 1)]);
+    own_all_raws(&mut pins);
+    overlay_pin_as_opened(&mut pins);
+    pins.prove_scanned_entries_for_test(std::slice::from_ref(&second));
+    let view = || ProcessView::open(second.view, std::process::id()).unwrap();
+    let none = BTreeSet::new();
+    let new = [(view(), vec![second.clone()], pins)];
+    let candidate = engine.inventory_candidate(&none, &[], &new, Vec::new(), &none).unwrap();
+    engine.publish.plan = candidate.plan;
+    engine.publish.pinned = candidate.pinned;
+    engine.publish.modules = candidate.modules;
+    engine.view_table.views.push(view());
+    engine.publish.plan_rebuild_stable = true;
+    let told = engine.publish.scan_counters().object_skips.len();
+    assert_eq!(told, 1, "{:?}", engine.publish.scan_counters().object_skips);
+
+    let quiet = engine.inventory_candidate(&none, &[], &[], Vec::new(), &none).unwrap();
+    assert!(quiet.modules_unchanged, "the plan was built anew");
+    assert_eq!(engine.publish.scan_counters().object_skips.len(), told);
+}

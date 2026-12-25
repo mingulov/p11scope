@@ -35,6 +35,7 @@ impl Engine {
         // A new pass restores the refresh relief sweep.
         self.refresh_queue.begin_pass();
         self.renew_pass_allowance();
+        self.inputs.look_at_named_paths();
         self.budget.set_deadline(deadline);
         let result = self.apply_discovery_batch_inner(
             session,

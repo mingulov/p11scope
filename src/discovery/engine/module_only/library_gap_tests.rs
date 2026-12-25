@@ -3,6 +3,8 @@
 //! The report names a library whose calls may be missing.
 
 use super::*;
+use crate::discovery::engine::session_fixture::ScriptedSession;
+use std::collections::BTreeSet;
 use std::process::Command;
 
 /// A shared library exporting exactly `names`.
@@ -149,4 +151,54 @@ fn a_found_library_without_a_table_or_a_probe_is_named() {
             .map(|row| row.reason.as_str()),
         Some("calls may be missing: 1 function of it could not be hooked")
     );
+}
+
+/// Two listed paths are one file, as in two containers of one image. A new
+/// library at one of them is not watched, and the report says so at its end.
+#[test]
+fn a_listed_path_that_leads_to_another_file_is_named() {
+    for replaced in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, first, second) = ended_capture_of_one_file(dir.path(), replaced);
+        let told = |path: &std::path::Path| {
+            let rows = rows_about(&engine, path).into_iter();
+            rows.filter(|row| row.starts_with("calls may be missing: this path was named"))
+                .count()
+        };
+        assert_eq!((told(&first), told(&second)), (0, usize::from(replaced)));
+    }
+}
+
+/// A capture of one file under two paths that ran to its end. Before that
+/// another file may come to the second path.
+fn ended_capture_of_one_file(dir: &std::path::Path, replaced: bool) -> (Engine, PathBuf, PathBuf) {
+    use crate::discovery::identity;
+    let names: Vec<&str> = pkcs11_module::FUNCTION_LIST_FIELDS
+        .iter()
+        .map(|field| field.name)
+        .collect();
+    let first = library(dir, "first.so", &names);
+    let second = dir.join("second.so");
+    std::fs::copy(&first, &second).unwrap();
+    let mut engine = module_only_capture(&[first.clone(), second.clone()]);
+    identity::let_kernel_say_for_test(identity::ScriptedAnswer::OneFile);
+    identity::let_files_be_on_an_overlay_for_test(&mut engine.publish.pinned);
+    assert_eq!(identity::fold_newly_opened(&mut engine.publish.pinned).0, 1);
+    if replaced {
+        std::fs::write(dir.join("new.so"), "a new version").unwrap();
+        std::fs::rename(dir.join("new.so"), &second).unwrap();
+    }
+    engine.finish_prearm_capture(
+        &ScriptedSession::default(),
+        crate::render::PrearmWatchEnd::ScopeEnd,
+        Some(&BTreeSet::new()),
+        &[],
+        Some(5000),
+        &crate::metrics::KernelEvidence::default(),
+        0,
+        None,
+        false,
+        None,
+    );
+    (engine, first, second)
 }

@@ -17,12 +17,12 @@ pub(crate) struct HookFile {
 
 impl HookFile {
     pub(super) fn of(entry: &Entry) -> Self {
-        let (file, proof, _) = entry.standing();
+        let name = entry.standing();
         Self {
-            file,
-            proof,
+            readable_again: name.readable_again(),
+            file: name.file,
+            proof: name.proof,
             digest: entry.sha256.clone(),
-            readable_again: entry.readable_again(),
         }
     }
 

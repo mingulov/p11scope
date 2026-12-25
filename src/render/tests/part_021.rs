@@ -586,6 +586,11 @@ fn every_internal_skip_publishes_a_documented_reason() {
         unnamed.is_empty(),
         "published, not in the schema: {unnamed:?}"
     );
+    // Reports that were made before 0.8.3 have it, and the schema is theirs too.
+    let before = "shared-overlay physical identity is uncertain; a distinct byte-identical \
+                  instance may be unobserved";
+    assert!(allowed.contains(before) && !published.contains(before));
+    published.insert(before.to_owned());
     let unproduced: Vec<_> = allowed.difference(&published).collect();
     assert!(
         unproduced.is_empty(),

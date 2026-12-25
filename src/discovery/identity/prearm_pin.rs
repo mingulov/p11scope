@@ -95,6 +95,10 @@ pub(crate) struct PrearmPinnedInput {
     /// Normalized operator spelling: messages, raws and plan pieces. Never
     /// attach identity (attach uses the retained fd only).
     pub(crate) path: String,
+    /// Where the file that the operator named was opened: with `--pid` below
+    /// the root of that process. None for a file that a program loaded.
+    pub(crate) opened_at: Option<PathBuf>,
+    pub(crate) led_elsewhere: LedElsewhere,
     pub(crate) key: ObjectKey,
     /// Standard-name `.dynsym` definitions proved executable in held bytes.
     pub(crate) proved: Vec<(String, u64)>,
@@ -159,6 +163,7 @@ pub(crate) struct PrearmPinRequest {
     /// files carry `None` too (observer table, unchanged — the loader
     /// fallback is drain-only by scope).
     pub(super) loader_pid: Option<LoaderPid>,
+    pub(super) named_by_operator: bool,
 }
 
 impl PrearmPinRequest {
@@ -168,6 +173,7 @@ impl PrearmPinRequest {
             display: path.to_string_lossy().into_owned(),
             open: path,
             loader_pid: None,
+            named_by_operator: true,
         }
     }
 
@@ -184,6 +190,7 @@ impl PrearmPinRequest {
             open,
             display,
             loader_pid,
+            named_by_operator: false,
         }
     }
 }
@@ -308,6 +315,10 @@ pub(super) fn prove_prearm_requests_in_views(
                 continue;
             }
         };
+        let opened_at = match &root {
+            PrearmRoot::NamedView { open, .. } | PrearmRoot::Observer { open } => open.clone(),
+        };
+        let opened_at = request.named_by_operator.then_some(opened_at);
         let (located, mountinfo) = match root {
             PrearmRoot::NamedView { view, open } => {
                 match view
@@ -373,13 +384,13 @@ pub(super) fn prove_prearm_requests_in_views(
                 continue;
             }
         };
-        opened.push((display, file, pin, mountinfo, loader_pid));
+        opened.push((display, opened_at, file, pin, mountinfo, loader_pid));
     }
 
     // Phase 2: identify, hash, bracket and prove every opened object.
     let mut proved_objects = Vec::new();
     let mut batch_spent = prior_bytes;
-    for (spelling, file, pin, mountinfo, loader_pid) in opened {
+    for (spelling, opened_at, file, pin, mountinfo, loader_pid) in opened {
         let inspected = match inspect_file_with_reader_exporting(
             &file,
             |file, bytes, offset| {
@@ -527,6 +538,8 @@ pub(super) fn prove_prearm_requests_in_views(
             proved,
             input: PrearmPinnedInput {
                 path: input_path,
+                opened_at,
+                led_elsewhere: LedElsewhere::No,
                 key,
                 proved: proved_exports,
                 non_executable,

@@ -12,7 +12,7 @@ impl Engine {
     /// advances no bound: the terminal close rechecks every watched object
     /// and treats a failed recheck as unproven identity.
     pub fn refresh_prearm_object_changes(&mut self) -> Vec<PinnedObjectId> {
-        let checks = self.recheck_prearm_identity();
+        let (checks, _) = self.recheck_prearm_identity();
         self.apply_prearm_object_changes(&checks, false)
     }
 
@@ -49,7 +49,7 @@ impl Engine {
         }
         // Identity first: a link snapshot advances the verified bound
         // only at an instant whose held-fd recheck proved the object.
-        let checks = self.recheck_prearm_identity();
+        let (checks, _) = self.recheck_prearm_identity();
         let ids: Vec<PinnedObjectId> = self.prearm_watch.prearm.watches().keys().copied().collect();
         for id in ids {
             let links = self.declared_links(id, session);

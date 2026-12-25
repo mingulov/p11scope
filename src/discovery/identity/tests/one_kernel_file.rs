@@ -190,3 +190,328 @@
         fold_newly_opened(&mut pass);
         assert_eq!(pass.pinned().map(|it| it.key).collect::<Vec<_>>(), [key]);
     }
+
+    /// One file that was named in advance by two paths, as for two containers.
+    /// The paths are links, so that another file there leaves the old one alone.
+    fn named_by_two_paths(dir: &tempfile::TempDir) -> (PinnedObjects, PinnedObjectId, [String; 2]) {
+        let_kernel_say_for_test(ScriptedAnswer::OneFile);
+        let keys = [overlay(102), overlay(104)];
+        let mut pinned = two_real_files(dir, keys);
+        let paths = keys.map(|key| {
+            let file = dir.path().join(format!("{}.so", key.device.minor));
+            let path = dir.path().join(format!("named-{}.so", key.device.minor));
+            std::os::unix::fs::symlink(file, &path).unwrap();
+            path.to_str().unwrap().to_string()
+        });
+        pinned.raw_ownership.clear();
+        for (id, entry) in &mut pinned.by_id {
+            pinned.raw_to_id.remove(&entry.raw);
+            let at = keys.iter().position(|key| *key == entry.raw.key).unwrap();
+            entry.raw = RawObjectInstance::prearm(keys[at], paths[at].clone()).unwrap();
+            entry.path = paths[at].clone();
+            pinned.raw_to_id.insert(entry.raw.clone(), *id);
+        }
+        assert_eq!(fold_same_kernel_files(&mut pinned).0, 1);
+        let id = pinned.pinned().next().unwrap().id;
+        (pinned, id, paths)
+    }
+
+    /// The operator's inputs for the named paths of `pinned`.
+    fn named_inputs(pinned: &PinnedObjects) -> Vec<PrearmPinnedInput> {
+        let named = pinned.raw_to_id.keys().filter(|raw| raw.prearm);
+        named
+            .map(|raw| PrearmPinnedInput {
+                path: raw.path.clone(),
+                opened_at: Some(raw.path.clone().into()),
+                led_elsewhere: LedElsewhere::No,
+                key: raw.key,
+                proved: Vec::new(),
+                non_executable: Vec::new(),
+            })
+            .collect()
+    }
+
+    fn look_at_named(pinned: &PinnedObjects, id: PinnedObjectId) -> NamedAnswer {
+        let inputs = &named_inputs(pinned);
+        pinned.named_provider_answer(id, NamedInputs { inputs, may_ask_kernel: true })
+    }
+
+    fn lost_paths(answer: &NamedAnswer) -> Vec<(&str, Option<&str>)> {
+        let lost = answer.lost.iter();
+        lost.map(|it| (it.path.as_str(), it.unknown.as_deref())).collect()
+    }
+
+    fn put_another_file_at(dir: &tempfile::TempDir, path: &str, bytes: &str) {
+        let new = dir.path().join("new.so");
+        std::fs::write(&new, bytes).unwrap();
+        std::fs::rename(new, path).unwrap();
+    }
+
+    #[test]
+    fn another_file_at_one_of_two_named_paths_is_told() {
+        for at in 0..2 {
+            let dir = tempfile::tempdir().unwrap();
+            let (pinned, id, paths) = named_by_two_paths(&dir);
+            let before = look_at_named(&pinned, id);
+            assert_eq!((&before.file, before.lost.len()), (&Ok(FileAnswer::Proven), 0));
+            assert!(!pinned.provider_changed(), "nothing was replaced");
+
+            put_another_file_at(&dir, &paths[at], "a new version of the library");
+            // The object, its hooks and the other container's calls go on.
+            let after = look_at_named(&pinned, id);
+            assert_eq!(after.file, Ok(FileAnswer::Proven));
+            assert_eq!(pinned.change_bracket(id), None);
+            assert_eq!(lost_paths(&after), [(paths[at].as_str(), None)]);
+            assert!(pinned.provider_changed(), "path {at} leads to another file");
+        }
+    }
+
+    /// A container that ended loses no calls, so its path is no loss.
+    #[test]
+    fn a_named_path_that_is_gone_is_not_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let (pinned, id, paths) = named_by_two_paths(&dir);
+        for path in paths {
+            std::fs::remove_file(path).unwrap();
+            let answer = look_at_named(&pinned, id);
+            assert_eq!(answer.file, Ok(FileAnswer::Proven));
+            assert_eq!(lost_paths(&answer), []);
+            assert!(!pinned.provider_changed());
+        }
+    }
+
+    /// The library in one container was replaced, and the container was stopped
+    /// before the capture ended. Programs there may have used the new file.
+    #[test]
+    fn a_path_that_led_to_another_file_and_is_gone_is_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let (pinned, id, paths) = named_by_two_paths(&dir);
+        change(&dir, overlay(104));
+        std::fs::remove_file(&paths[1]).unwrap();
+        let answer = look_at_named(&pinned, id);
+        assert_eq!(answer.file, Ok(FileAnswer::Proven));
+        assert_eq!(lost_paths(&answer), [(paths[1].as_str(), None)]);
+    }
+
+    /// The file is as it was, but the path no longer has it: something else may
+    /// have been there before the path was gone.
+    #[test]
+    fn a_file_that_was_taken_from_its_path_is_not_known_to_be_unused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (pinned, id, paths) = named_by_two_paths(&dir);
+        for name in pinned.by_id[&id].names.list().iter_mut() {
+            name.overlay = false;
+        }
+        std::fs::remove_file(dir.path().join("104.so")).unwrap();
+        let answer = look_at_named(&pinned, id);
+        assert_eq!(answer.file, Ok(FileAnswer::Proven));
+        let lost = lost_paths(&answer);
+        assert_eq!(lost.iter().map(|it| it.0).collect::<Vec<_>>(), [&paths[1]]);
+        assert!(lost[0].1.unwrap().contains("removed or replaced"), "{lost:?}");
+        assert!(!pinned.provider_changed());
+    }
+
+    /// The path is a link that is pointed at a new version. The old file stays as
+    /// it was, so only a look at the path can tell.
+    #[test]
+    fn a_link_that_led_to_another_file_is_told_after_it_is_gone() {
+        for (bytes, seen) in [
+            (Some("a new version of the library"), "for some time"),
+            (None, "may have led to another file"),
+        ] {
+            for comes_back in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let (pinned, id, paths) = named_by_two_paths(&dir);
+                let mut inputs = named_inputs(&pinned);
+                look_at_named_paths(&pinned, &mut inputs);
+                assert!(inputs.iter().all(|it| it.led_elsewhere == LedElsewhere::No));
+
+                let old = std::fs::read_link(&paths[1]).unwrap();
+                let same_bytes = std::fs::read_to_string(&paths[0]).unwrap();
+                put_another_file_at(&dir, &paths[1], bytes.unwrap_or(&same_bytes));
+                look_at_named_paths(&pinned, &mut inputs);
+                std::fs::remove_file(&paths[1]).unwrap();
+                if comes_back {
+                    std::os::unix::fs::symlink(old, &paths[1]).unwrap();
+                }
+                look_at_named_paths(&pinned, &mut inputs);
+
+                let named = NamedInputs { inputs: &inputs, may_ask_kernel: true };
+                let answer = pinned.named_provider_answer(id, named);
+                assert_eq!(answer.file, Ok(FileAnswer::Proven));
+                let lost = lost_paths(&answer);
+                if comes_back && bytes.is_none() {
+                    assert_eq!(lost, [], "as after a restart of the container");
+                    continue;
+                }
+                assert_eq!(lost.iter().map(|it| it.0).collect::<Vec<_>>(), [&paths[1]]);
+                assert!(lost[0].1.unwrap().contains(seen), "{lost:?}");
+            }
+        }
+    }
+
+    /// The path of a file that a program loaded is one in its container. On the
+    /// host another file can be there, or none.
+    #[test]
+    fn only_paths_that_the_operator_named_are_looked_at() {
+        for by_operator in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let (pinned, id, paths) = named_by_two_paths(&dir);
+            for path in &paths {
+                put_another_file_at(&dir, path, "what the host has there");
+            }
+            let mut inputs = named_inputs(&pinned);
+            for input in inputs.iter_mut().filter(|_| !by_operator) {
+                input.opened_at = None;
+            }
+            let named = NamedInputs { inputs: &inputs, may_ask_kernel: true };
+            let answer = pinned.named_provider_answer(id, named);
+            let want = if by_operator { FileAnswer::Changed } else { FileAnswer::Proven };
+            assert_eq!(answer.file, Ok(want));
+            assert_eq!(lost_paths(&answer), []);
+        }
+    }
+
+    /// With `--pid` the path is below the root of that process. The process ends
+    /// and takes the path along, but nobody replaced the file.
+    #[test]
+    fn a_path_in_a_process_that_ended_is_no_changed_file() {
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        let key = ObjectKey { device: Device { major: 8, minor: 1 }, inode: INODE };
+        let dir = tempfile::tempdir().unwrap();
+        let (mut pinned, path, _file) = staged_real_pin(&dir, "provider.so", key);
+        for entry in pinned.by_id.values_mut() {
+            entry.overlay = false;
+        }
+        let id = pinned.pinned().next().unwrap().id;
+        let (mut raw, _) = pinned.raw_to_id.map.pop_first().unwrap();
+        raw.path = path.to_str().unwrap().into();
+        pinned.raw_to_id.insert(raw, id);
+        let mut inputs = named_inputs(&pinned);
+        for (opened_at, want) in [
+            (format!("/proc/{pid}/root{}", path.display()), FileAnswer::Proven),
+            (format!("/proc/self/root{}.other", path.display()), FileAnswer::Changed),
+        ] {
+            inputs[0].opened_at = Some(opened_at.into());
+            let named = NamedInputs { inputs: &inputs, may_ask_kernel: true };
+            assert_eq!(pinned.named_provider_answer(id, named).file, Ok(want));
+        }
+    }
+
+    /// A container that was started again shows the file under other numbers.
+    /// Whether it is the file only the kernel can tell.
+    #[test]
+    fn other_numbers_at_a_named_path_are_a_question_for_the_kernel() {
+        for (answer, told) in [
+            (ScriptedAnswer::OneFile, None),
+            (ScriptedAnswer::Apart, Some(None)),
+            (ScriptedAnswer::Unavailable(SHA), Some(Some("scripted"))),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let (pinned, id, paths) = named_by_two_paths(&dir);
+            let bytes = std::fs::read_to_string(&paths[0]).unwrap();
+            put_another_file_at(&dir, &paths[1], &bytes);
+            let_kernel_say_for_test(answer);
+            let one = look_at_named(&pinned, id);
+            assert_eq!(one.file, Ok(FileAnswer::Proven));
+            let lost = lost_paths(&one).into_iter().map(|it| it.1).next();
+            assert_eq!(lost, told, "{answer:?}");
+            assert_eq!(pinned.provider_changed(), told == Some(None), "{answer:?}");
+
+            // The same at every path decides about the file itself.
+            put_another_file_at(&dir, &paths[0], &bytes);
+            let for_all = look_at_named(&pinned, id).file;
+            match told {
+                None => assert_eq!(for_all, Ok(FileAnswer::Proven)),
+                Some(None) => assert_eq!(for_all, Ok(FileAnswer::Changed)),
+                Some(Some(_)) => assert!(for_all.is_err(), "{for_all:?}"),
+            }
+        }
+    }
+
+    /// The operator chose a backend that loads no BPF: the kernel would say here
+    /// that nothing changed, but it is not asked.
+    #[test]
+    fn the_kernel_is_not_asked_when_the_operator_does_not_want_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (pinned, id, paths) = named_by_two_paths(&dir);
+        let bytes = std::fs::read_to_string(&paths[0]).unwrap();
+        put_another_file_at(&dir, &paths[1], &bytes);
+        let inputs = &named_inputs(&pinned);
+        let answer = pinned.named_provider_answer(id, NamedInputs { inputs, may_ask_kernel: false });
+        assert_eq!(answer.file, Ok(FileAnswer::Proven));
+        assert_eq!(lost_paths(&answer), [(paths[1].as_str(), Some(KERNEL_NOT_ASKED))]);
+
+        let mut two = two_real_files(&dir, [overlay(102), overlay(104)]);
+        assert_eq!(fold_named(&mut two, false).len(), 1);
+        assert_eq!(two.pinned().count(), 2);
+        assert_eq!(fold_named(&mut two, true).len(), 0);
+        assert_eq!(two.pinned().count(), 1);
+    }
+
+    /// The copy that a container changed has the numbers of the old file.
+    #[test]
+    fn a_changed_copy_at_a_named_path_is_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let (pinned, id, paths) = named_by_two_paths(&dir);
+        change(&dir, overlay(104));
+        let answer = look_at_named(&pinned, id);
+        assert_eq!(answer.file, Ok(FileAnswer::Proven));
+        assert_eq!(lost_paths(&answer), [(paths[1].as_str(), None)]);
+    }
+
+    /// The file goes by a container's path, and that container changes its copy.
+    /// At this moment the path on the host is read again after a `chmod`.
+    #[test]
+    fn a_name_that_is_read_again_keeps_the_file_going() {
+        for host_changed in [false, true] {
+            let_kernel_say_for_test(ScriptedAnswer::OneFile);
+            let dir = tempfile::tempdir().unwrap();
+            let (container, host) = (overlay(102), overlay(104));
+            let mut pinned = two_real_files(&dir, [container, host]);
+            for entry in pinned.by_id.values_mut() {
+                let mut digest = scopekit_heldfile::hash::RunningDigest::default();
+                digest.update(&std::fs::read(dir.path().join("104.so")).unwrap());
+                entry.sha256 = digest.finish();
+                entry.overlay = entry.raw.key == container;
+            }
+            assert_eq!(fold_same_kernel_files(&mut pinned).0, 1);
+            let entry = pinned.by_id.values().next().unwrap();
+            assert_eq!(entry.raw.key, container);
+            change(&dir, container);
+            if host_changed {
+                change(&dir, host);
+            } else {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::Permissions::from_mode(0o700);
+                std::fs::set_permissions(dir.path().join("104.so"), mode).unwrap();
+            }
+
+            let first = entry.ask_for(std::time::Duration::ZERO).unwrap();
+            let end = crate::clock::now() + std::time::Duration::from_secs(30);
+            let last = entry.ask_until(end).unwrap();
+            let shown = entry.standing().raw.key;
+            if host_changed {
+                assert_eq!((first, last), (FileAnswer::Changed, FileAnswer::Changed));
+            } else {
+                assert_eq!((first, last), (FileAnswer::Reading, FileAnswer::Proven));
+                assert_eq!(shown, host);
+            }
+        }
+    }
+
+    #[test]
+    fn files_the_kernel_must_not_be_asked_about_are_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let two = two_real_files(&dir, [overlay(102), overlay(104)]);
+        let rows = rows_about_files_not_compared(&two);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(
+            crate::render::capture_skipped_out(&rows[0]).reason,
+            crate::render::SHARED_OVERLAY_UNCERTAINTY
+        );
+        let one = pins(&[(overlay(102), SHA, 1)]);
+        assert!(rows_about_files_not_compared(&one).is_empty());
+    }

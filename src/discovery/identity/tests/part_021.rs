@@ -841,6 +841,7 @@
         assert!(pinning.skipped.is_empty(), "{:?}", pinning.skipped);
         assert_eq!(pinning.inputs.len(), 1);
         assert_eq!(pinning.inputs[0].path, display);
+        assert_eq!(pinning.inputs[0].opened_at, None, "the operator did not name it");
         let object = pinning
             .pins
             .id_for_prearm(pinning.inputs[0].key, &pinning.inputs[0].path)

@@ -155,14 +155,20 @@ impl super::Entry {
         let own = self
             .proof
             .ask_for(&self.file, &self.sha256, self.readable_again(), time)?;
-        Ok(self.by_any_name(own))
+        Ok(self.by_any_name(own, time))
     }
 
     pub(super) fn ask_until(&self, deadline: Instant) -> Result<FileAnswer, String> {
         let own =
             self.proof
                 .ask_until(&self.file, &self.sha256, self.readable_again(), deadline)?;
-        Ok(self.by_any_name(own))
+        let mut answer = self.by_any_name(own, STEP_TIME);
+        // Another name of the file is being read again.
+        while answer == FileAnswer::Reading && crate::clock::now() < deadline {
+            crate::clock::sleep(Duration::from_millis(2));
+            answer = self.ask()?;
+        }
+        Ok(answer)
     }
 
     /// As if the bytes had been read under this metadata.
@@ -217,6 +223,11 @@ impl FileProof {
         self.standing().accepted
     }
 
+    /// Whether the file is known to be changed, or not readable, for good.
+    pub(super) fn is_lost(&self) -> bool {
+        self.standing().lost.is_some()
+    }
+
     /// Whether two openings stand on the same metadata.
     pub(super) fn same_reading(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0) || self.accepted() == other.accepted()
@@ -241,7 +252,7 @@ impl FileProof {
         self.ask_for(file, digest, readable_again, STEP_TIME)
     }
 
-    fn ask_for(
+    pub(super) fn ask_for(
         &self,
         file: &std::fs::File,
         digest: &str,

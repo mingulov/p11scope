@@ -234,7 +234,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             phase_one,
             entry.object,
             summary.path,
-            summary.key,
+            &pins.maps_keys(entry.object),
             &WatchedChecks(pins),
             probe,
             budget,

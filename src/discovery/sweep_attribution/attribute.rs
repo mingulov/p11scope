@@ -273,8 +273,8 @@ pub(crate) enum PinnedMemberOutcome {
 /// One member's attribution against one required object named by its
 /// retained manifest pin (demand path): selects candidate keys from
 /// the pid's own phase-1 snapshot — executable caller ranges whose
-/// usable path equals the pin's path or whose maps key equals the
-/// pin's retained key — builds the single-object [`KnownKeyIndex`]
+/// usable path equals the pin's path or whose maps key is one of the
+/// file's (it has one for each container that shares it) — builds the single-object [`KnownKeyIndex`]
 /// over them, and runs [`attribute_one`] with empty
 /// selected/unavailable sets and `prove` exactly those keys.
 ///
@@ -299,7 +299,7 @@ pub(crate) fn attribute_pinned_member(
     phase_one: &[MapEntry],
     object: PinnedObjectId,
     pin_path: &str,
-    pin_key: ObjectKey,
+    pin_keys: &[ObjectKey],
     checks: &dyn ObjectChecks,
     probe: &mut dyn MemberProbe,
     budget: &mut CaptureWorkBudget,
@@ -315,7 +315,7 @@ pub(crate) fn attribute_pinned_member(
                     .is_some_and(|path| target_paths_equal(path, pin_path)),
                 MappedPath::Unusable { .. } => false,
             });
-        if path_hit || ObjectKey::of(entry) == pin_key {
+        if path_hit || pin_keys.contains(&ObjectKey::of(entry)) {
             candidates.insert(ObjectKey::of(entry));
         }
     }

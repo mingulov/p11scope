@@ -69,56 +69,12 @@ impl PinnedObjects {
         Ok(answer)
     }
 
-    fn note_changed(&self, entry: &Entry) {
+    pub(super) fn note_changed(&self, entry: &Entry) {
         if !entry.changed.get() {
             entry.changed.set(true);
             entry.detected_ns.set(crate::attach::monotonic_ns());
         }
         self.changed.set(true);
-    }
-
-    /// The answer for a provider that was named by its path and is watched
-    /// before its first use. Programs load what the path names: once that is
-    /// another file, the watch has ended, whatever the old file still is.
-    pub(crate) fn named_provider_answer(&self, id: PinnedObjectId) -> Result<FileAnswer, String> {
-        let answer = self.object_answer(id)?;
-        let Some(entry) = self
-            .by_id
-            .get(&id)
-            .filter(|_| answer != FileAnswer::Changed)
-        else {
-            return Ok(answer);
-        };
-        let mut named = self
-            .raw_to_id
-            .iter()
-            .filter(|(raw, named)| raw.prearm && **named == id);
-        let mut held = Ok(());
-        let mut leads_to_it = |raw: &RawObjectInstance| {
-            let file = match entry.file_named(raw).metadata() {
-                Ok(file) => file,
-                Err(error) => {
-                    held = Err(format!("{}: {error}", entry.path));
-                    return false;
-                }
-            };
-            std::fs::metadata(&raw.path).is_ok_and(|now| {
-                StatFileId::from_metadata(&now) == StatFileId::from_metadata(&file)
-            })
-        };
-        // The file of several containers is watched while one path leads to it.
-        let names_it = if entry.has_names() {
-            named.next().is_none_or(|(raw, _)| leads_to_it(raw))
-                || named.any(|(raw, _)| leads_to_it(raw))
-        } else {
-            named.all(|(raw, _)| leads_to_it(raw))
-        };
-        held?;
-        if names_it {
-            return Ok(answer);
-        }
-        self.note_changed(entry);
-        Ok(FileAnswer::Changed)
     }
 
     /// [`Self::check_unchanged`] for the end of a capture. It waits for files

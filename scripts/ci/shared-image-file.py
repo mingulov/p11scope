@@ -143,6 +143,25 @@ class Case:
         options = f"lowerdir={lower},upperdir={top}/upper,workdir={top}/work"
         return self.mount("-t", "overlay", "-o", options, "overlay", top / "merged")
 
+    def detach(self, target):
+        """As when a container is stopped while somebody has a file of it open."""
+        run("umount", "-l", target)
+        self.mounts.remove(target)
+
+    def held_links(self):
+        """What the capture's open files of the provider are called now."""
+        links = []
+        for link in pathlib.Path(f"/proc/{self.capture.pid}/fd").iterdir():
+            try:
+                links.append(os.readlink(link))
+            except FileNotFoundError:
+                continue
+        return sorted({link for link in links if "provider.so" in link})
+
+    def cpu_seconds(self):
+        stat = pathlib.Path(f"/proc/{self.capture.pid}/stat").read_text().rpartition(")")[2]
+        return sum(map(int, stat.split()[11:13])) / os.sysconf("SC_CLK_TCK")
+
     def program(self, name, merged):
         self.programs.append(Program(self, name, merged))
         return self.programs[-1]
@@ -263,6 +282,82 @@ def named(case):
     return expect(case.stop(), one, two)
 
 
+def replace_provider(merged):
+    new = merged / "new.so"
+    new.write_bytes((merged / "provider.so").read_bytes() + b"a new version")
+    new.chmod(0o755)
+    new.rename(merged / "provider.so")
+
+
+def lost_paths(report):
+    rows = report["evidence"]["modules_skipped"]
+    return {row["name"]: row["reason"] for row in rows if "named in advance" in row["reason"]}
+
+
+def one_of_two_named(case, replaced, stopped):
+    """Both files are named in advance. One container may get a new version of
+    the library, and may be stopped before the capture ends. The report names
+    its path only when calls may be missing; the other container's calls go on."""
+    one, two, first, second = pair(case)
+    case.start(
+        "profile",
+        "--module-only", first / "provider.so",
+        "--module-only", second / "provider.so",
+    )  # fmt: skip
+    two.load()
+    if replaced:
+        replace_provider(first)
+    one.load()
+    case.wait()
+    one.call(1, 7)
+    work(two)
+    detail = ""
+    if stopped:
+        one.quit()
+        case.detach(first)
+        detail = f", open files {case.held_links()}"
+    report = case.stop()
+    lost = lost_paths(report)
+    if list(lost) != ([str(first / "provider.so")] if replaced else []):
+        raise Failure(f"named paths that are told: {lost}{detail}")
+    seen = (two,) if replaced else (one, two)
+    return expect(report, *seen) + f", told: {list(lost.values())}{detail}"
+
+
+def one_replaced(case):
+    return one_of_two_named(case, replaced=True, stopped=False)
+
+
+def one_replaced_then_stopped(case):
+    return one_of_two_named(case, replaced=True, stopped=True)
+
+
+def one_stopped(case):
+    return one_of_two_named(case, replaced=False, stopped=True)
+
+
+def link_moved_then_gone(case):
+    """The named path is a link. It is pointed at a new version, and is gone
+    before the capture ends; the old file stays as it was."""
+    one, two, first, second = pair(case)
+    link = case.dir / "current.so"
+    link.symlink_to(first / "provider.so")
+    case.start("profile", "--module-only", link, "--module-only", second / "provider.so")
+    two.load()
+    new = case.dir / "new.so"
+    new.write_bytes((first / "provider.so").read_bytes() + b"a new version")
+    link.unlink()
+    link.symlink_to(new)
+    case.wait()
+    link.unlink()
+    work(two)
+    report = case.stop()
+    lost = lost_paths(report)
+    if list(lost) != [str(link)]:
+        raise Failure(f"named paths that are told: {lost}")
+    return expect(report, two) + f", told: {list(lost.values())}"
+
+
 def goes_on_alone(case, one, two):
     """The program whose file was hooked first ends. The other one loaded the
     file after that and calls it all the time: the hooks are never off."""
@@ -310,6 +405,41 @@ def copied_up(case):
     work(late)
     report = case.stop()
     return expect(report, one, two, late) + f", {before} before the change"
+
+
+def copied_up_and_old_ends(case):
+    """The last program with the old file ends while a new one goes on with the
+    changed copy, which has the same inode number. The old hooks go and the look
+    for other users ends. The copy is not hooked (docs/known-limitations.md, "A
+    provider file rewritten during a capture has a gap"), and the report says so."""
+    first = case.overlay("one", case.layer("lower"))
+    one = case.program("one", first)
+    one.load()
+    case.start("profile")
+    work(one)
+    os.utime(first / "provider.so")
+    late = case.program("late", first)
+    late.load()
+    case.wait()
+    work(late)
+    one.quit()
+    case.wait()
+    before = case.cpu_seconds()
+    end = time.monotonic() + 3 * case.settle
+    while time.monotonic() < end:
+        late.call(1, 3)
+        time.sleep(0.05)
+    used = case.cpu_seconds() - before
+    files = case.held_links()
+    report = case.stop()
+    evidence = report["evidence"]
+    if evidence["active_slots"] != 0:
+        raise Failure(f"{evidence['active_slots']} hooks are left, open files {files}")
+    if not any("identity is ambiguous" in row["reason"] for row in evidence["skipped"]):
+        raise Failure(f"{late.made} calls through the copy are missing and not named")
+    return expect(report, one) + (
+        f", no hook is left, {used:.1f} s of CPU in {3 * case.settle:.0f} s"
+    )
 
 
 def look_alikes(case):
@@ -442,9 +572,14 @@ CASES = {
         both_after,
         one_of_each,
         named,
+        one_replaced,
+        one_replaced_then_stopped,
+        one_stopped,
+        link_moved_then_gone,
         one_ends,
         one_ends_no_container,
         copied_up,
+        copied_up_and_old_ends,
         look_alikes,
         inventory_named,
         inventory_prearmed,

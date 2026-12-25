@@ -834,14 +834,14 @@
         let (mut raw, _) = staged.raw_to_id.map.pop_first().unwrap();
         raw.path = path.to_str().unwrap().into();
         staged.raw_to_id.insert(raw, id);
-        assert_eq!(staged.named_provider_answer(id), Ok(FileAnswer::Proven));
+        assert_eq!(look_at_named(&staged, id).file, Ok(FileAnswer::Proven));
         let second = dir.path().join("second.so");
         std::fs::hard_link(&path, &second).unwrap();
         std::fs::remove_file(&second).unwrap();
-        assert_eq!(staged.named_provider_answer(id), Ok(FileAnswer::Reading));
+        assert_eq!(look_at_named(&staged, id).file, Ok(FileAnswer::Reading));
         std::fs::write(&second, b"another file").unwrap();
         std::fs::rename(&second, &path).unwrap();
-        assert_eq!(staged.named_provider_answer(id), Ok(FileAnswer::Changed));
+        assert_eq!(look_at_named(&staged, id).file, Ok(FileAnswer::Changed));
         assert!(staged.change_bracket(id).is_some());
     }
 

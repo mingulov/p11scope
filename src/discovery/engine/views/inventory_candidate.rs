@@ -80,6 +80,13 @@ impl Engine {
         self.file_handles_wait_gap();
     }
 
+    /// Whether the report has these rows already. The kernel is asked again and
+    /// again about files it gives no answer for; that alone is no new plan.
+    fn all_are_told(&self, rows: &[Skipped]) -> bool {
+        let told = &self.publish.scan_counters().object_skips;
+        rows.iter().all(|row| told.contains(row))
+    }
+
     /// Builds the candidate for a tick that changed nothing: no removals,
     /// rescans, admissions or declined views. The caller holds only while
     /// committed state is rebuild-stable — the last commit installed a built
@@ -260,7 +267,7 @@ impl Engine {
         {
             let mut candidate_pins = self.publish.pinned().clone();
             let (folds, lost) = fold_same_kernel_files(&mut candidate_pins);
-            if folds == 0 && lost.is_empty() {
+            if folds == 0 && self.all_are_told(&lost) {
                 return self.inventory_candidate_unchanged(candidate_pins, skipped);
             }
             // A fold would change the pins: fall through to the full path,
@@ -357,7 +364,7 @@ impl Engine {
                 pin_skipped.extend(candidate_pins.absorb(pins.clone()));
             }
             let (folds, lost) = fold_same_kernel_files(&mut candidate_pins);
-            if folds == 0 && lost.is_empty() {
+            if folds == 0 && self.all_are_told(&lost) {
                 skipped.extend(pin_skipped);
                 // The fast path skips the rebuild, so a candidate that
                 // moved pins or dropped claims must not re-establish

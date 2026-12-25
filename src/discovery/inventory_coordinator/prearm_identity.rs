@@ -6,7 +6,7 @@
 //! prove.
 
 use super::*;
-use crate::discovery::identity::PinnedObjectId;
+use crate::discovery::identity::{LostPath, NamedInputs, PinnedObjectId};
 use crate::prearm_module::IdentityRecheck;
 
 #[cfg(test)]
@@ -21,6 +21,9 @@ type LinksWithIdentity = (
     bool,
 );
 
+/// The named paths that lead to another file, each with its object.
+type LostPaths = Vec<(PinnedObjectId, LostPath)>;
+
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Re-runs per-object held-fd checks on pre-arm watched objects and
     /// publishes fresh `pinned_object_changed` brackets (R2-D1-8). Returns
@@ -33,29 +36,35 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// `finish_prearm_watches`, which threads the unknown-stop flag.
     #[cfg(test)]
     pub(crate) fn refresh_prearm_object_changes(&mut self) -> Vec<PinnedObjectId> {
-        let checks = self.recheck_prearm_identity();
+        let (checks, _) = self.recheck_prearm_identity();
         self.apply_prearm_object_changes(&checks, false)
     }
 
     /// One held-fd `(ino, size, ctime)` recheck per watched object. A
     /// change latches sticky per object in the pin table; a failed `fstat`
     /// (or an object no longer pinned) is `Unproven`, never success. No
-    /// retained pre-arm pinning leaves every watched object unproven.
+    /// retained pre-arm pinning leaves every watched object unproven. Beside
+    /// that the named paths that lead to another file, or may do so, while
+    /// their object goes on.
     pub(in crate::discovery::engine::inventory_coordinator) fn recheck_prearm_identity(
         &self,
-    ) -> BTreeMap<PinnedObjectId, IdentityRecheck> {
+    ) -> (BTreeMap<PinnedObjectId, IdentityRecheck>, LostPaths) {
         let prearm = self.prearm_watch.pinning();
-        self.prearm_watch
-            .state()
-            .watches()
-            .keys()
-            .map(|id| {
-                let check = prearm.map_or(IdentityRecheck::Unproven, |prearm| {
-                    IdentityRecheck::of(prearm.pins.named_provider_answer(*id))
-                });
-                (*id, check)
-            })
-            .collect()
+        let mut lost = Vec::new();
+        let mut checks = BTreeMap::new();
+        for id in self.prearm_watch.state().watches().keys() {
+            let check = prearm.map_or(IdentityRecheck::Unproven, |prearm| {
+                let named = NamedInputs {
+                    inputs: &prearm.inputs,
+                    may_ask_kernel: self.engine.inputs.may_ask_kernel(),
+                };
+                let answer = prearm.pins.named_provider_answer(*id, named);
+                lost.extend(answer.lost.into_iter().map(|path| (*id, path)));
+                IdentityRecheck::of(answer.file)
+            });
+            checks.insert(*id, check);
+        }
+        (checks, lost)
     }
 
     /// The terminal declared links per watched object, each with whether
@@ -66,9 +75,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         &self,
     ) -> (
         BTreeMap<PinnedObjectId, IdentityRecheck>,
+        LostPaths,
         Vec<LinksWithIdentity>,
     ) {
-        let identity = self.recheck_prearm_identity();
+        let (identity, lost) = self.recheck_prearm_identity();
         let links = self
             .prearm_links_by_object()
             .into_iter()
@@ -77,7 +87,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 (object, links, proven)
             })
             .collect();
-        (identity, links)
+        (identity, lost, links)
     }
 
     /// Terminal identity close: publishes the changes the recheck detected,
@@ -89,9 +99,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     pub(in crate::discovery::engine::inventory_coordinator) fn close_prearm_identity(
         &mut self,
         checks: &BTreeMap<PinnedObjectId, IdentityRecheck>,
+        lost: &[(PinnedObjectId, LostPath)],
         unknown_stop: bool,
         stop: Option<u64>,
     ) {
+        self.end_lost_inputs(lost);
         let _ = self.apply_prearm_object_changes(checks, unknown_stop);
         for (id, check) in checks {
             if IdentityRecheck::proven(Some(check)) {
@@ -102,6 +114,19 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             {
                 watch.end(crate::render::PrearmWatchEnd::ScopeUncertain, stop);
             }
+        }
+    }
+
+    /// Ends the watch of each input whose path leads to another file by now, or
+    /// may do so, and says so. Its object goes on for the other inputs.
+    fn end_lost_inputs(&mut self, lost: &[(PinnedObjectId, LostPath)]) {
+        for (object, path) in lost {
+            self.prearm_watch.end_input(*object, path);
+            let row = path.row();
+            self.note_scope_gap(
+                crate::discovery::inventory_attach_set::CHANGED_SUBJECT.to_string(),
+                format!("{}: {}", row.subject, row.reason),
+            );
         }
     }
 

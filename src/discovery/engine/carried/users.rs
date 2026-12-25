@@ -23,6 +23,11 @@ impl UsersLooked {
         self.views.get(&view.id()) == Some(&(view.pid(), view.admitted_ns()))
     }
 
+    fn forget_views(&mut self) {
+        self.views.clear();
+        self.found.clear();
+    }
+
     fn add(&mut self, view: &ProcessView) {
         self.found.remove(&view.id());
         self.views
@@ -87,8 +92,19 @@ impl Engine {
                     view == Self::CARRIED_VIEW_ID || ended.contains(&view)
                 })
         });
-        let objects = &left | &self.carried_objects();
-        self.look_for_users(objects, ended);
+        // What a process mapped before this end says nothing about a file that
+        // had a known user until now. For one that nobody was known to use since
+        // it was asked about, the answers stay good.
+        let carried = self.carried_objects();
+        let loses_user = modules
+            .iter()
+            .any(|row| left.contains(&row.object) && ended.contains(&row.scanned.view));
+        if loses_user {
+            self.carried.users.forget_views();
+        }
+        self.look_for_users(&left | &carried, ended);
+        // A program that waits for its first scan is not asked: on a busy system
+        // one always waits, and the hooks would never go.
         if self.all_were_looked_at(ended) {
             left.clear();
         }
@@ -103,8 +119,7 @@ impl Engine {
         ended: &BTreeSet<ProcessViewId>,
     ) {
         if !objects.is_subset(&self.carried.users.objects) {
-            self.carried.users.views.clear();
-            self.carried.users.found.clear();
+            self.carried.users.forget_views();
         }
         self.carried.users.objects = objects;
         if self.carried.users.objects.is_empty() {

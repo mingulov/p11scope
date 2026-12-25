@@ -71,7 +71,20 @@ system mounted `noexec`. The files are then hooked one by one as before, so no
 call is lost, but a call can still count twice. The report is partial then and
 says that provider files with the same bytes could not be compared. On kernels
 before 6.8 the two paths can also carry one file number; without an answer from
-the kernel such files are then left out, and the report names them as a gap.
+the kernel such files are then left out until the capture ends, also when the
+kernel could answer later, and the report names them as a gap. With
+`inventory --system --identity-backend userspace` the kernel is not asked, and
+the report says the same as when it cannot answer.
+
+When you name both paths in advance and another file is put at one of them, the
+file that was there before stays watched for the other container. The report says
+that the path leads to another file and that calls into it may be missing. It
+says so too when that container is stopped before the capture ends; a path that
+is changed and removed again within about a second can be missed. When a
+container is deleted whose library was in its own writable layer, its path
+probably reads as leading to another file although nothing replaced it. With
+`--pid`, when the process ends and its number is used again, the file can read as
+changed.
 
 Since: v0.8.1 behaves the same. Fixed in: 0.8.3.
 
@@ -3889,7 +3902,7 @@ The old bounds are measurements, not a product startup SLA.
   running the original lower file; its calls are never attributed to the
   copied-up file. Two mounts over one lower file (two containers of one
   image, D-C7-2) are one module when the kernel answers that they are
-  one file; with `--identity userspace` there is no such answer, and
+  one file; with `--identity-backend userspace` there is no such answer, and
   neither side joins. A provider file reached through overlayfs (or an
   unproven filesystem) at the same key requires the kernel
   original-file witness before its row joins, one query per file:

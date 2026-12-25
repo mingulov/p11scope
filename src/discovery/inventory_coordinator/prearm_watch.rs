@@ -21,6 +21,10 @@ owned_state! {
         /// declared proved set, armed from the lane's own attach receipts.
         /// Reuses `PrearmState`, never a forked machine.
         prearm_state: crate::prearm_module::PrearmState,
+        /// The watches of inputs whose path leads to another file by now, or may
+        /// do so. They ended there; the file itself stays watched for the other
+        /// inputs that name it.
+        ended_inputs: BTreeMap<(ObjectKey, String), crate::prearm_module::PrearmWatch>,
         /// The capture's scope start for pre-arm window bounds: the run start,
         /// never absorb time (which would understate the unobserved outer
         /// bound). Set by [`Self::absorb_prearm_plan`].
@@ -45,6 +49,7 @@ impl PrearmWatch {
             prearm: None,
             prearm_prior: (0, 0),
             prearm_state: crate::prearm_module::PrearmState::empty(),
+            ended_inputs: BTreeMap::new(),
             prearm_scope_start_ns: None,
             prearm_endpoints: BTreeMap::new(),
             prearm_stop: None,
@@ -65,6 +70,13 @@ impl PrearmWatch {
         self.prearm.as_ref()
     }
 
+    /// Remembers which of the named paths lead to another file now.
+    pub(crate) fn look_at_named_paths(&mut self) {
+        if let Some(prearm) = &mut self.prearm {
+            crate::discovery::identity::look_at_named_paths(&prearm.pins, &mut prearm.inputs);
+        }
+    }
+
     pub(crate) fn state(&self) -> &crate::prearm_module::PrearmState {
         &self.prearm_state
     }
@@ -74,6 +86,29 @@ impl PrearmWatch {
         object: PinnedObjectId,
     ) -> Option<&mut crate::prearm_module::PrearmWatch> {
         self.prearm_state.get_mut(object)
+    }
+
+    /// Ends the watch of one input, as far as it was proven. A first end stays.
+    pub(crate) fn end_input(
+        &mut self,
+        object: PinnedObjectId,
+        lost: &crate::discovery::identity::LostPath,
+    ) {
+        let input = (lost.key, lost.path.clone());
+        let Some(watch) = self.prearm_state.get(object) else {
+            return;
+        };
+        self.ended_inputs.entry(input).or_insert_with(|| {
+            let mut watch = watch.clone();
+            // The path was looked at only now. When it began to lead elsewhere
+            // is not known, so nothing is claimed after the start.
+            watch.cap_verified_to(watch.render().since_ns);
+            match lost.unknown {
+                None => watch.end(crate::render::PrearmWatchEnd::ObjectChanged, None),
+                Some(_) => watch.end(crate::render::PrearmWatchEnd::ScopeUncertain, None),
+            }
+            watch
+        });
     }
 
     /// The pins beside the watches over them.
@@ -155,7 +190,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let share = self.engine.reserve_trusted_rows(proved.proved.len());
         let mut pinning =
             crate::discovery::identity::file_prearm_proved(proved, self.engine.row_filer());
-        let (_, lost) = crate::discovery::identity::fold_newly_opened(&mut pinning.pins);
+        let lost = crate::discovery::identity::fold_named(
+            &mut pinning.pins,
+            self.engine.inputs.may_ask_kernel(),
+        );
         for skip in lost {
             self.note_scope_gap(skip.subject, skip.reason);
         }
@@ -179,6 +217,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             );
         }
         self.prearm_watch.prearm = Some(pinning);
+    }
+
+    /// The operator chose an identity backend that loads no BPF.
+    pub(crate) fn do_not_ask_kernel_about_files(&mut self) {
+        self.engine.inputs.do_not_ask_kernel();
     }
 
     /// Lowers the retained `--prearm-module` pinning into the run's attach
@@ -354,8 +397,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let mut rows = Vec::with_capacity(prearm.inputs.len());
         for input in &prearm.inputs {
             let object = prearm.pins.id_for_prearm(input.key, &input.path);
-            let watch = object
-                .and_then(|id| self.prearm_watch.prearm_state.get(id))
+            let ended = &self.prearm_watch.ended_inputs;
+            let watch = ended
+                .get(&(input.key, input.path.clone()))
+                .or_else(|| object.and_then(|id| self.prearm_watch.prearm_state.get(id)))
                 .map(|watch| watch.render());
             let attached_at = object.and_then(|id| self.prearm_attached_at(id));
             let mapped = object.is_some_and(|id| self.prearm_object_mapped(&prearm.pins, id));
@@ -669,14 +714,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // Final link evaluation: unarmed watches arm from the landed
         // stamps; armed watches verify their links stay up. A dirty
         // terminal or unproven identity verifies presence without advancing the bound.
-        let (identity, links_by_object) = self.prearm_links_with_identity();
+        let (identity, lost_paths, links_by_object) = self.prearm_links_with_identity();
         for (object, links, proven) in links_by_object {
             if let Some(watch) = self.prearm_watch.prearm_state.get_mut(object) {
                 watch.evaluate_arm(&links);
                 watch.verify_links(&links, if health_dirty || !proven { None } else { stop });
             }
         }
-        self.close_prearm_identity(&identity, unknown_stop, stop);
+        self.close_prearm_identity(&identity, &lost_paths, unknown_stop, stop);
         // A health-dirty armed watch truncates at the last proven-clean
         // bound instead of riding to the natural end. When a mid-run loss
         // latched the sticky first loss, the bound is the earlier of that

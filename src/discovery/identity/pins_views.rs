@@ -74,7 +74,7 @@ impl PinnedObjects {
     pub(crate) fn pin_for(&self, id: PinnedObjectId) -> Option<Pin> {
         self.by_id
             .get(&id)
-            .map(|entry| entry.standing().1.accepted())
+            .map(|entry| entry.standing().proof.accepted())
     }
 
     /// Every maps-visible key this capture-local object is retained under

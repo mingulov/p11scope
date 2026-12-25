@@ -271,6 +271,13 @@ pub(super) fn run_with_terminal_budget(
     if let Some(source) = operator_stop_source.as_ref() {
         coordinator.set_stop_source(std::sync::Arc::clone(source));
     }
+    let loads_no_bpf = match identity {
+        Some(chosen) => chosen == crate::cli::IdentityBackendSelection::Userspace,
+        None => capture == CaptureMode::Scan,
+    };
+    if loads_no_bpf {
+        coordinator.do_not_ask_kernel_about_files();
+    }
     // Packet 6.13 round-2 (F5): the startup pinning above is retained
     // for the run, its proved offsets lower into the run's attach set
     // before passes, and one interval row per input renders in `prearm[]`.

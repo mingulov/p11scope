@@ -347,3 +347,54 @@ fn a_file_keeps_its_hooks_until_nobody_is_found_who_maps_it() {
     assert!(!engine.carried_rows_would_drop());
     assert!(engine.refresh_queue.contains_key(&user.pid()));
 }
+
+/// A file with hooks and one known user, and a program that runs beside it.
+fn file_with_one_user() -> (Engine, BTreeSet<ProcessViewId>, PinnedObjectId, SystemScopeChildGuard) {
+    let (mut engine, module, object, _) = engine_with_overlay(931);
+    engine.inputs.scope = Scope::System;
+    let sleep = std::process::Command::new("sleep").arg("infinity").spawn().unwrap();
+    let other = SystemScopeChildGuard::new(sleep);
+    wait_sleep_child_settled(other.pid());
+    let view = ProcessView::open(ProcessViewId::for_test(7001), other.pid()).unwrap();
+    assert_ne!(view.id(), module.view);
+    engine.view_table.views.push(view);
+    (engine, BTreeSet::from([module.view]), object, other)
+}
+
+/// That a program did not map the file when it was looked at says nothing about
+/// a later moment: at the end of the last known user it is looked at again.
+#[test]
+fn a_program_is_looked_at_again_when_a_file_loses_its_last_user() {
+    let (mut engine, ended, object, other) = file_with_one_user();
+    assert!(engine.may_have_other_users(&ended).is_empty(), "nobody else maps it");
+
+    // Meanwhile the program maps the file.
+    let exe = std::fs::metadata(format!("/proc/{}/exe", other.pid())).unwrap();
+    engine.publish.modules[0].scanned.key.inode = std::os::unix::fs::MetadataExt::ino(&exe);
+    assert_eq!(engine.may_have_other_users(&ended), BTreeSet::from([object]));
+}
+
+/// A new file can have the inode number of the old one, as after a rewrite in a
+/// running container. Its user is scanned once, and the plan is asked for before
+/// that request is off the list. The old hooks go all the same.
+#[test]
+fn a_scan_that_finds_no_user_lets_the_hooks_go() {
+    let (mut engine, _) = fix3_seed_carrier(932);
+    let sleep = std::process::Command::new("sleep").arg("infinity").spawn().unwrap();
+    let other = SystemScopeChildGuard::new(sleep);
+    wait_sleep_child_settled(other.pid());
+    let exe = std::fs::metadata(format!("/proc/{}/exe", other.pid())).unwrap();
+    for module in &mut engine.publish.modules {
+        module.scanned.key.inode = std::os::unix::fs::MetadataExt::ino(&exe);
+    }
+    let view = ProcessView::open(engine.allocate_view_id().unwrap(), other.pid()).unwrap();
+    engine.view_table.views.push(view);
+    assert!(!engine.carried_rows_would_drop(), "it may use the file");
+
+    let asked = engine.refresh_request_snapshot();
+    engine.carried.note_scanned(engine.view_table.views.last().unwrap());
+    assert!(!engine.carried_rows_would_drop(), "the request is still there");
+    engine.complete_refresh_requests(&asked, &BTreeSet::new());
+    assert!(engine.carried_rows_would_drop());
+    assert!(engine.refresh_queue.is_empty(), "nobody is asked again");
+}

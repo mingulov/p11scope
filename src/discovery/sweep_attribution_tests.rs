@@ -41,7 +41,7 @@ fn attribute_pinned_member_matches_direct_attribute_one() {
         &phase_one,
         OBJECT,
         "/usr/lib/softhsm/libsofthsm2.so",
-        key(PROVIDER),
+        &[key(PROVIDER)],
         &checks,
         &mut probe_entry,
         &mut CaptureWorkBudget::default(),
@@ -84,7 +84,7 @@ fn attribute_pinned_member_reports_path_absent() {
         &phase_one,
         OBJECT,
         "/usr/lib/softhsm/libsofthsm2.so",
-        key(PROVIDER),
+        &[key(PROVIDER)],
         &checks,
         &mut probe,
         &mut CaptureWorkBudget::default(),
@@ -128,7 +128,7 @@ fn attribute_pinned_member_files_ineligible_losses() {
             &phase_one,
             OBJECT,
             "/usr/lib/softhsm/libsofthsm2.so",
-            key(PROVIDER),
+            &[key(PROVIDER)],
             &checks,
             &mut probe,
             &mut CaptureWorkBudget::default(),
@@ -160,7 +160,7 @@ fn attribute_pinned_member_matches_by_key_when_path_differs() {
         &phase_one,
         OBJECT,
         "/usr/lib/softhsm/libsofthsm2.so",
-        key(PROVIDER),
+        &[key(PROVIDER)],
         &checks,
         &mut probe,
         &mut CaptureWorkBudget::default(),
@@ -185,3 +185,30 @@ mod d4_overlay_cells;
 mod d4_population_cells;
 #[path = "d4_zombie_cells.rs"]
 mod d4_zombie_cells;
+
+/// A program of another container shows the file under a key and a path of its
+/// own, and it is found by them all the same.
+#[test]
+fn a_program_is_found_under_any_key_of_the_file() {
+    let phase_one = provider_caller();
+    let checks = Checks::default();
+    let sweep = [(42u32, phase_one.clone())];
+    for (keys, found) in [
+        (vec![key(7_999), key(PROVIDER)], true),
+        (vec![key(7_999)], false),
+    ] {
+        let outcome = attribute_pinned_member(
+            &mut SweepAttribution::default(),
+            42,
+            &phase_one,
+            OBJECT,
+            "/another/container/libsofthsm2.so",
+            &keys,
+            &checks,
+            &mut Probe::over(&sweep),
+            &mut CaptureWorkBudget::default(),
+        );
+        assert_eq!(outcome == PinnedMemberOutcome::Attributed, found);
+        assert_eq!(outcome == PinnedMemberOutcome::PathAbsent, !found);
+    }
+}

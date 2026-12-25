@@ -8,28 +8,36 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::discovery::engine::Engine;
-use crate::discovery::identity::PinnedObjectId;
+use crate::discovery::identity::{LostPath, PinnedObjectId};
 use crate::plan;
 use crate::prearm_module::{IdentityRecheck, PrearmHealth};
 
 impl Engine {
     /// One recheck per watched object. A change latches sticky per object in
     /// the pin table; a file that is still being read again, a failed look at
-    /// it or an object no longer pinned is `Unproven`, never success.
+    /// it or an object no longer pinned is `Unproven`, never success. Beside
+    /// that the named paths that lead to another file, or may do so, while
+    /// their object goes on.
     pub(in crate::discovery::engine) fn recheck_prearm_identity(
         &self,
-    ) -> BTreeMap<PinnedObjectId, IdentityRecheck> {
-        self.prearm_watch
-            .prearm
-            .watches()
-            .keys()
-            .map(|id| {
-                (
-                    *id,
-                    IdentityRecheck::of(self.publish.pinned().named_provider_answer(*id)),
-                )
-            })
-            .collect()
+    ) -> (BTreeMap<PinnedObjectId, IdentityRecheck>, Vec<LostPath>) {
+        let named = self.inputs.named_inputs();
+        let mut lost = Vec::new();
+        let mut checks = BTreeMap::new();
+        for id in self.prearm_watch.prearm.watches().keys() {
+            let answer = self.publish.pinned().named_provider_answer(*id, named);
+            lost.extend(answer.lost);
+            checks.insert(*id, IdentityRecheck::of(answer.file));
+        }
+        (checks, lost)
+    }
+
+    /// One row for each path named in advance that leads to another file by now,
+    /// or may do so, while the file that was there stays watched.
+    pub(in crate::discovery::engine) fn file_lost_named_paths(&mut self, lost: &[LostPath]) {
+        for path in lost {
+            self.publish.file_unproven_module(path.row(), false);
+        }
     }
 
     /// Publishes the changes a recheck detected. Under an unknown terminal

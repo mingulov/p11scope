@@ -35,17 +35,17 @@ pub(crate) const NO_ANSWER: &str =
 /// One path to the file of an object, with the file opened through it.
 #[derive(Debug, Clone)]
 pub(crate) struct Name {
-    raw: RawObjectInstance,
+    pub(super) raw: RawObjectInstance,
     mapping: MappingFileKey,
     pub(super) fd_dev: u64,
-    file: TableHandle,
+    pub(super) file: TableHandle,
     /// As it was pinned: tells names apart. Whether it still is that file is for
     /// `proof` to say.
     pub(super) pin: Pin,
-    proof: FileProof,
+    pub(super) proof: FileProof,
     mapped: Option<MappedFile>,
     path: String,
-    overlay: bool,
+    pub(super) overlay: bool,
     probed_maps_unproven: bool,
     probed_maps_key: Option<ObjectKey>,
 }
@@ -71,6 +71,15 @@ impl Name {
     /// layer always has a new change time.
     fn stands(&self) -> bool {
         self.proof.stands(&self.file)
+    }
+
+    fn ask_for(&self, digest: &str, time: Duration) -> Result<FileAnswer, String> {
+        let again = self.readable_again();
+        self.proof.ask_for(&self.file, digest, again, time)
+    }
+
+    pub(super) fn readable_again(&self) -> bool {
+        !self.overlay && !self.raw.pre_copy_up
     }
 
     fn same_as(&self, other: &Self) -> bool {
@@ -165,7 +174,7 @@ impl Names {
     }
 
     /// Elsewhere one file has one device and inode, and is one object anyway.
-    fn on_an_overlay(&self) -> bool {
+    pub(super) fn on_an_overlay(&self) -> bool {
         self.list().iter().any(|name| name.overlay)
     }
 
@@ -177,16 +186,39 @@ impl Names {
             list.push(name);
         }
     }
+
+    /// Never holds both lists: two threads can join the same two either way.
+    fn add_all(&self, other: &Self) {
+        let theirs = other.list().clone();
+        for name in theirs {
+            self.add(name);
+        }
+    }
 }
 
 impl Entry {
-    /// The answer for the object, of `own` for the file it goes by: while another
-    /// name still shows the file, the object is proven.
-    pub(super) fn by_any_name(&self, own: FileAnswer) -> FileAnswer {
-        if own != FileAnswer::Proven && self.other_standing().is_some() {
+    /// The best answer of all names, of which `own` is the one for the file that
+    /// the object goes by: proven, else being read again, else `own`. A name that
+    /// is read again gets a step of at most `time`.
+    pub(super) fn by_any_name(&self, own: FileAnswer, time: Duration) -> FileAnswer {
+        if own == FileAnswer::Proven || !self.has_names() {
+            return own;
+        }
+        if self.other_standing().is_some() {
             return FileAnswer::Proven;
         }
-        own
+        let me = Name::of(self);
+        let names = self.names.list().clone();
+        let mut best = own;
+        for name in names.iter().filter(|name| !name.same_as(&me)) {
+            match name.ask_for(&self.sha256, time) {
+                Ok(FileAnswer::Proven) => return FileAnswer::Proven,
+                Ok(FileAnswer::Reading) => best = FileAnswer::Reading,
+                // It says nothing about the other names.
+                Ok(FileAnswer::Changed | FileAnswer::Unreadable) | Err(_) => {}
+            }
+        }
+        best
     }
 
     /// Whether the file that the object goes by is as it was.
@@ -215,17 +247,26 @@ impl Entry {
     /// The opened file that still is the pinned one, for whoever reads or hooks
     /// it: the same that makes [`Self::ask`] say proven. The own one if none is.
     pub(super) fn standing_file(&self) -> TableHandle {
-        self.standing().0
+        self.standing().file
     }
 
-    /// The file of [`Self::standing_file`] with its proof and its device.
-    pub(super) fn standing(&self) -> (TableHandle, FileProof, u64) {
-        let own = || (self.file.clone(), self.proof.clone(), self.fd_dev);
+    /// The name whose file is [`Self::standing_file`]. When none stands, one that
+    /// is read again is better than an own one that is another file for good.
+    pub(super) fn standing(&self) -> Name {
+        let own = Name::of(self);
         if !self.has_names() || self.own_stands() {
-            return own();
+            return own;
         }
-        self.other_standing()
-            .map_or_else(own, |name| (name.file, name.proof, name.fd_dev))
+        if let Some(name) = self.other_standing() {
+            return name;
+        }
+        if !own.proof.is_lost() {
+            return own;
+        }
+        let names = self.names.list();
+        let mut names = names.iter();
+        let read_again = names.find(|name| name.readable_again() && !name.proof.is_lost());
+        read_again.cloned().unwrap_or(own)
     }
 
     /// Whether the object has a name under `key` that still leads to its file.
@@ -236,11 +277,32 @@ impl Entry {
             .any(|name| name.raw.key == key && name.stands())
     }
 
-    /// The file opened under the name `raw`, or the one the object goes by.
-    pub(super) fn file_named(&self, raw: &RawObjectInstance) -> TableHandle {
+    /// The name `raw`, or the one the object goes by when it has no such name
+    /// any more.
+    pub(super) fn named(&self, raw: &RawObjectInstance) -> Name {
         let names = self.names.list();
         let name = names.iter().find(|name| name.raw == *raw);
-        name.map_or_else(|| self.file.clone(), |name| name.file.clone())
+        name.cloned().unwrap_or_else(|| Name::of(self))
+    }
+
+    /// Asks the kernel whether `other` is the file of this object.
+    pub(super) fn is_file_for_kernel(&self, other: &std::fs::File) -> Result<bool, String> {
+        #[cfg(test)]
+        if let Some(answer) = with_seen(|seen| seen.script) {
+            return match answer {
+                ScriptedAnswer::OneFile => Ok(true),
+                ScriptedAnswer::Apart => Ok(false),
+                ScriptedAnswer::Unavailable(sha256) if sha256 == self.sha256 => {
+                    Err("scripted".into())
+                }
+                ScriptedAnswer::Unavailable(_) => Ok(true),
+            };
+        }
+        let file = self.standing_file();
+        let first = first_same_file(&[file.arc().as_ref(), other], 0);
+        first
+            .map(|first| first[1] == 0)
+            .map_err(|error| error.to_string())
     }
 
     /// Whether every one of `keys` belongs to a name of the object. Also a name
@@ -288,10 +350,7 @@ impl Entry {
         }
         self.names.add(Name::of(self));
         self.names.add(Name::of(other));
-        let theirs = other.names.list().clone();
-        for name in theirs {
-            self.names.add(name);
-        }
+        self.names.add_all(&other.names);
     }
 
     /// Goes on under another name that `may_stand` for the object. The hooks
@@ -450,6 +509,16 @@ pub(crate) fn let_kernel_say_for_test(answer: ScriptedAnswer) {
     });
 }
 
+#[cfg(test)]
+pub(crate) fn let_files_be_on_an_overlay_for_test(pinned: &mut PinnedObjects) {
+    for entry in pinned.by_id.values_mut() {
+        entry.overlay = true;
+        for name in entry.names.list().iter_mut() {
+            name.overlay = true;
+        }
+    }
+}
+
 /// A file to ask about: one that is known, or a new object.
 struct Candidate {
     file: Arc<std::fs::File>,
@@ -598,6 +667,27 @@ fn answer_of_kernel(question: &Question) -> Result<Vec<usize>, String> {
     first_same_file(&files, question.settled).map_err(|error| error.to_string())
 }
 
+pub(super) const KERNEL_NOT_ASKED: &str = "--identity-backend userspace does not ask it";
+
+fn no_answer_row(path: String, why: &str) -> Skipped {
+    Skipped {
+        subject: path,
+        reason: format!(
+            "{NO_ANSWER} ({why}); each is watched on its own, and a call may be counted at more \
+             than one of them"
+        ),
+    }
+}
+
+/// One row for each group of files that may be one, where the kernel must not
+/// be asked. They stay apart.
+pub(crate) fn rows_about_files_not_compared(pinned: &PinnedObjects) -> Vec<Skipped> {
+    let questions = may_be_one_file(pinned).into_iter();
+    questions
+        .map(|question| no_answer_row(question.path, KERNEL_NOT_ASKED))
+        .collect()
+}
+
 /// Gives every object the names of its file: those that are known by the
 /// opened file, and those that the kernel says are the same.
 fn name_objects(pinned: &mut PinnedObjects) -> Vec<Skipped> {
@@ -617,9 +707,7 @@ fn name_objects(pinned: &mut PinnedObjects) -> Vec<Skipped> {
         };
         if let Some(names) = known.into_iter().find(same) {
             names.add(Name::of(entry));
-            for name in entry.names.list().clone() {
-                names.add(name);
-            }
+            names.add_all(&entry.names);
             entry.names = names;
         }
     }
@@ -628,13 +716,7 @@ fn name_objects(pinned: &mut PinnedObjects) -> Vec<Skipped> {
         let first = match ask_kernel(&question) {
             Ok(first) => first,
             Err(why) => {
-                rows.push(Skipped {
-                    subject: question.path,
-                    reason: format!(
-                        "{NO_ANSWER} ({why}); each is watched on its own, and a call may be \
-                         counted at more than one of them"
-                    ),
-                });
+                rows.push(no_answer_row(question.path, &why));
                 continue;
             }
         };
@@ -658,9 +740,7 @@ fn name_objects(pinned: &mut PinnedObjects) -> Vec<Skipped> {
                 continue;
             }
             let kept = &files[first[at]].names;
-            for name in file.names.list().clone() {
-                kept.add(name);
-            }
+            kept.add_all(&file.names);
             with_seen(|seen| seen.forget(&file.names));
             for entry in pinned.by_id.values_mut() {
                 if entry.names.is(&file.names) {
@@ -723,6 +803,16 @@ pub(crate) fn fold_newly_opened(pinned: &mut PinnedObjects) -> (usize, Vec<Skipp
     let folded = fold_by_names(pinned);
     pinned.go_on_as_before();
     (folded, rows)
+}
+
+/// The same where the kernel perhaps must not be asked: then the files stay
+/// apart. Returns the rows about files that were not compared.
+pub(crate) fn fold_named(pinned: &mut PinnedObjects, may_ask_kernel: bool) -> Vec<Skipped> {
+    if may_ask_kernel {
+        fold_newly_opened(pinned).1
+    } else {
+        rows_about_files_not_compared(pinned)
+    }
 }
 
 fn fold_by_names(pinned: &mut PinnedObjects) -> usize {

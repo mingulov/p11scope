@@ -1159,6 +1159,7 @@ attach::instance_tests::privileged_instance_small_state_lru_eviction_never_joins
 attach::inventory::activation::privileged_tests::privileged_inventory_retirement_controlled_churn
 discovery::engine::tests::lifecycle_manifest_helper_entrypoint
 discovery::identity::tests::count_manifest_actual_full_copy_and_tail_fit_the_cached_read_allowance
+discovery::identity::file_proof::tests::time_from_a_change_to_the_answer
 discovery::identity::tests::map_files_name_timing_per_thousand
 discovery::scan::tests::maps_reuse_timing_per_thousand_reads
 discovery::scan::tests::privileged_cross_device_same_inode_alias_is_refused_on_scan_path
@@ -1182,6 +1183,7 @@ SKIP_REASONS=(
 "needs an external barrier controller: P11SCOPE_I3A_RETIREMENT_MODE=worker|synchronous plus a root-owned 0700 CONTROL_DIR, a NONCE, and an external party to write the release file; no in-repo controller exists, so run once per mode by hand (synchronous mode needs lifecycle churn during the hold so the negative control sees isolated ring loss)"
 "private helper re-executed by DiscoveryLifecycleFixture with P11SCOPE_TEST_DISCOVERY_PROVIDER/MANIFEST; its own docs say it is not a separate passing test"
 "private count-manifest cache helper invoked only by count_manifest_full_and_tail_share_the_scan_inspection_cache with P11SCOPE_COUNT_MANIFEST_FULL/P11SCOPE_COUNT_MANIFEST_TAIL; the ordinary parent builds and validates its inputs, not an independent live cell"
+"unprivileged measurement of a 2 MB and a 200 MB file (prints the time, no limit); run by hand with --exact <path> --ignored --nocapture"
 "unprivileged C7 A2 timing loop (indicative wall time, no pass/fail bar); not a campaign cell: run by hand with --exact <path> --ignored --test-threads=1 --nocapture, ideally from a --release build"
 "unprivileged C7 A2 timing loop (indicative wall time, no pass/fail bar); not a campaign cell: run by hand with --exact <path> --ignored --test-threads=1 --nocapture, ideally from a --release build"
 "needs a live root-owned target with two private cross-device mounts (same inode, distinct dev; an overlay lower/merged pair works) plus P11SCOPE_ALIAS_COLLISION_PID/HINT/TARGET/HARDLINK"

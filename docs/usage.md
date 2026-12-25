@@ -738,6 +738,7 @@ input that matched no mapped file is named in the report (text and JSON) as
 an unmatched `--module` input; the capture still exits 0, like `inspect`'s
 named skip — a path the observer cannot open may still match inside a
 container target, so a missing path is disclosure, not a usage error.
+See [When a named file is not the one in use](#when-a-named-file-is-not-the-one-in-use).
 `p11scope-discover --module` must be an absolute path — a relative path is
 refused rather than resolved against a surprising directory. Its `-o` file is
 published the way a profile report is: a private (0600) temporary file beside
@@ -804,6 +805,35 @@ profile, trace, run, inspect, and inventory.
 `doctor` has no module-specific probe lane. `doctor --module` is rejected as
 unsupported instead of accepting and ignoring operator input; use
 `p11scope inspect --pid <pid> --module <provider.so>` to list mapped providers.
+
+### When a named file is not the one in use
+
+An old or wrong path is easy to give: a snap or a package update leaves the
+program on a new copy of the library. `inventory`, `profile` and `trace` say
+so after their first look at the processes, and go on waiting:
+
+```text
+p11scope: --module /snap/firefox/9057/usr/lib/firefox/libsoftokn3.so: no process uses this file yet; waiting; in use is /snap/firefox/9322/usr/lib/firefox/libsoftokn3.so (firefox)
+```
+
+The part after `in use is` appears when a process has a file of the same
+file name mapped. The line is printed once. A file that is loaded later is
+captured as usual. An `inventory` without `--duration` looks once, and
+`run` has not started its command at that point, so both say it only at the
+end.
+
+If no process used the file until the end, the text summary begins with the
+same words (`--module ...: no process used this file; in use is ...`), in
+every command. With `--key-operations`, when none of the named files was
+used, the reason given names the file to use instead of asking for a longer
+run.
+
+A path through a symbolic link, such as `/snap/firefox/current/...`, means
+the file the link leads to. In a container that shares the host's process
+namespace (`--pid=host`), a path that exists only on the host is followed
+through `/proc/1/root`; p11scope opens nothing else there than the file
+named. If that is not possible the line says
+`p11scope cannot follow this path from here`.
 
 ### Pre-arming providers with `--prearm-module`
 

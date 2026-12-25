@@ -17,6 +17,12 @@ versioned separately and are opaque, exact dispatch keys.
 - On a machine that had been suspended since it started, a pause at the
   wrong moment could make `inventory` take a program for a younger one and
   report its first call as a gap instead of under its name.
+- `--module` with a file that no process uses, such as the old path of a
+  snap or an updated package, waited the whole capture and said so only at
+  the end, among the gaps. `inventory`, `profile` and `trace` now say it
+  after the first look, name a file of the same name that is in use, and
+  begin the summary with it. A path through a symbolic link that exists only
+  on the host, given in a container, now finds its file.
 - `--track-short-lived` on btrfs (the default of Fedora) showed
   every program that ended early as `unknown`; it now says what the program
   links to there as on other file systems. Kernels of openSUSE show other

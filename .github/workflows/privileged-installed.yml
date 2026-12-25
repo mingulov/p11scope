@@ -175,6 +175,9 @@ jobs:
             /var/tmp/p11scope-ws-tmp/p11kit-pid-startup/*.log
           if-no-files-found: warn
           retention-days: 7
+      # The private folder is for the families above only.
+      - if: ${{ !cancelled() }}
+        run: echo "TMPDIR=/tmp" >>"$GITHUB_ENV"
       - if: ${{ !cancelled() }}
         run: scripts/ci/apt-disable-ms-source.sh && sudo -n apt-get update && sudo -n apt-get install -y binutils gcc jq procps python3 softhsm2 util-linux
       - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}

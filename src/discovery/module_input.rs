@@ -172,30 +172,26 @@ impl Sightings {
 
     /// The inputs no process was seen to have mapped, in the order given.
     pub(crate) fn unused(&self, inputs: &[PathBuf]) -> Vec<Unused> {
-        let unused: Vec<(PathBuf, Vec<(PathBuf, String)>, bool)> = {
+        let mut unused: Vec<Unused> = {
             let seen = self.seen();
-            inputs
-                .iter()
-                .filter(|input| !seen.used.contains(*input))
+            let unused = inputs.iter().filter(|input| !seen.used.contains(*input));
+            unused
                 .map(|input| {
                     let in_use = seen.same_name.get(input).into_iter().flatten();
-                    let in_use = in_use.map(|(path, name)| (path.clone(), name.clone()));
-                    (input.clone(), in_use.collect(), seen.partial)
+                    Unused {
+                        input: input.clone(),
+                        lead: Lead::Missing,
+                        in_use: in_use.map(|(p, n)| (p.clone(), n.clone())).collect(),
+                        partial: seen.partial,
+                    }
                 })
                 .collect()
         };
+        // Followed after the record is free: scans on other threads wait for it.
+        for one in &mut unused {
+            one.lead = follow(&one.input);
+        }
         unused
-            .into_iter()
-            .map(|(input, in_use, partial)| {
-                let lead = follow(&input);
-                Unused {
-                    input,
-                    lead,
-                    in_use,
-                    partial,
-                }
-            })
-            .collect()
     }
 }
 
@@ -298,15 +294,12 @@ pub(crate) fn not_named(unmatched: &[String], notes: &[(String, String)]) -> Vec
 
 /// What to do about key tracking when none of the inputs was used.
 pub(crate) fn next_step(unused: &[Unused]) -> String {
-    match unused.iter().find_map(|one| one.in_use.first()) {
-        Some((path, _)) => format!(
-            "no process used the --module file, next: run again with --module {}",
-            shown(path)
-        ),
-        None => "no process used the --module file, next: check the path \
-                 (`p11scope inspect --system` lists the files in use)"
-            .into(),
-    }
+    let who = unused.first().map_or("no process", Unused::who);
+    let next = match unused.iter().find_map(|one| one.in_use.first()) {
+        Some((path, _)) => format!("run again with --module {}", shown(path)),
+        None => "check the path (`p11scope inspect --system` lists the files in use)".into(),
+    };
+    format!("{who} used the --module file, next: {next}")
 }
 
 #[cfg(test)]

@@ -298,3 +298,45 @@ fn semantic_seal_latch_absent_when_attach_subset_refused() {
         "an unsealed run latches nothing"
     );
 }
+
+/// With the `--module` file in use by nobody, a longer run finds nothing:
+/// the reason says to check the file, not to wait.
+#[test]
+fn unseated_scan_seal_of_an_unused_module_names_the_module() {
+    use super::promotion_driver_tests::{driver_with_display, headless_display};
+    take_sealed_for_test();
+    let pid = std::process::id();
+    let mut coordinator = InventoryCoordinator::new(
+        Scope::Pid(pid),
+        crate::discovery::hooks::HookRegistry::builtin(),
+        vec!["/nonexistent/p11scope-unused.so".into()],
+        vec![],
+        OsProcessSource,
+        crate::discovery::caller_registry::RegistryLimits::default_limits(),
+    )
+    .expect("test coordinator builds");
+    coordinator
+        .scan_pass(
+            &InventoryScope::Pid(pid),
+            None,
+            &mut UnavailableImageGuard,
+            &mut crate::discovery::native_binding::ScanOnlyIdentity,
+            u64::MAX,
+            crate::discovery::caller_registry::now_ns(),
+        )
+        .expect("one pass");
+    coordinator.commit_batch(false).expect("commit");
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    driver.scan_seal_mut().set_pending(true);
+    assert!(driver.disclose_unseated_scan_seal());
+    let gaps = gaps_for_subject(driver.coordinator_mut(), "key operations unavailable");
+    assert_eq!(gaps.len(), 1, "exactly one terminal gap: {gaps:?}");
+    assert!(
+        gaps[0]
+            .1
+            .ends_with("used the --module file, next: check the path (`p11scope inspect --system` lists the files in use)"),
+        "{}",
+        gaps[0].1
+    );
+}

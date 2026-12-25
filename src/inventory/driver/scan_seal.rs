@@ -334,7 +334,10 @@ impl ClassicDriver<'_> {
         // whole run (too few passes, or a set that never held still).
         // Every scope attempts the seal now, so `--cgroup` reads this
         // arm (or the empty-discovery one) like the rest.
-        let reason = if self.scan_seal.settle.peeked() {
+        // With none of the named files in use, a longer run finds nothing.
+        let reason = if let Some(step) = self.coordinator.module_next_step() {
+            step
+        } else if self.scan_seal.settle.peeked() {
             unseated_scan_seal_reason(passes, self.scan_seal.settle.longest())
         // No peek ever succeeded: every mint was silent, so no table
         // was discovered to seat (or no pass ran at all).

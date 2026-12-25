@@ -103,6 +103,16 @@ impl Engine {
         self.budget.module_sightings()
     }
 
+    /// What to do about key tracking when no `--module` file was used.
+    pub(crate) fn module_next_step(&self) -> Option<String> {
+        let hints = self.inputs.module_hints();
+        if hints.is_empty() || !self.inputs.module_only().is_empty() {
+            return None;
+        }
+        let unused = self.module_sightings().unused(hints);
+        (unused.len() == hints.len()).then(|| crate::discovery::module_input::next_step(&unused))
+    }
+
     /// The summary's first lines: see [`module_input::summary_notes`].
     ///
     /// [`module_input::summary_notes`]: crate::discovery::module_input::summary_notes

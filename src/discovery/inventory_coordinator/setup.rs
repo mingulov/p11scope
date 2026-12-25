@@ -180,6 +180,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.engine.module_inputs()
     }
 
+    /// What to do about key tracking when no `--module` file was used;
+    /// nothing before the first pass.
+    pub(crate) fn module_next_step(&self) -> Option<String> {
+        if self.passes() == 0 {
+            return None;
+        }
+        self.engine.module_next_step()
+    }
+
     /// The summary's lines for inputs no process used; nothing before the
     /// first pass, which proves nothing about them.
     pub(crate) fn module_summary_notes(&self, unmatched: &[String]) -> Vec<(String, String)> {

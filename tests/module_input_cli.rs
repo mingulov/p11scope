@@ -137,7 +137,7 @@ fn a_file_nobody_uses_is_named_early_and_first_in_the_summary() {
     let waiting = lines_naming(&stderr, &folders.old);
     assert_eq!(waiting.len(), 1, "said once: {stderr}");
     let expected = format!(
-        "p11scope: --module {}: no process uses this file yet; waiting; in use is {} (app)",
+        "p11scope: --module {}: no process that p11scope read uses this file yet; waiting; in use is {} (app)",
         folders.old.display(),
         folders.new.display()
     );
@@ -145,7 +145,7 @@ fn a_file_nobody_uses_is_named_early_and_first_in_the_summary() {
 
     let first = stdout.lines().next().unwrap_or_default();
     let expected = format!(
-        "--module {}: no process used this file; in use is {} (app)",
+        "--module {}: no process that p11scope read used this file; in use is {} (app)",
         folders.old.display(),
         folders.new.display()
     );

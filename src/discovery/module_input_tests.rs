@@ -64,7 +64,7 @@ fn a_file_nowhere_and_a_host_that_cannot_be_read_differ() {
     assert!(matches!(follow_from(absent, &no_root), Lead::Unfollowed));
 }
 
-fn unused(input: &str, lead: Lead, in_use: &[(&str, &str)], partial: bool) -> Unused {
+fn unused(input: &str, lead: Lead, in_use: &[(&str, &str)]) -> Unused {
     Unused {
         input: input.into(),
         lead,
@@ -72,7 +72,6 @@ fn unused(input: &str, lead: Lead, in_use: &[(&str, &str)], partial: bool) -> Un
             .iter()
             .map(|(path, name)| (PathBuf::from(path), (*name).to_string()))
             .collect(),
-        partial,
     }
 }
 
@@ -80,43 +79,38 @@ fn unused(input: &str, lead: Lead, in_use: &[(&str, &str)], partial: bool) -> Un
 fn the_lines_name_the_input_and_the_file_in_use() {
     let old = "/snap/firefox/9057/libsoftokn3.so";
     let new = "/snap/firefox/9322/libsoftokn3.so";
-    let one = unused(old, Lead::Missing, &[(new, "firefox")], false);
+    let one = unused(old, Lead::Missing, &[(new, "firefox")]);
     assert_eq!(
         one.waiting_line(),
         format!(
-            "p11scope: --module {old}: no process uses this file yet (there is no such file); \
+            "p11scope: --module {old}: no process that p11scope read uses this file yet (there is no such file); \
              waiting; in use is {new} (firefox)"
         )
     );
     assert_eq!(
         one.summary_line(),
         format!(
-            "--module {old}: no process used this file (there is no such file); \
+            "--module {old}: no process that p11scope read used this file (there is no such file); \
              in use is {new} (firefox)"
         )
     );
     assert_eq!(
         next_step(&[one]),
-        format!("no process used the --module file, next: run again with --module {new}")
+        format!(
+            "no process that p11scope read used the --module file, next: run again with --module {new}"
+        )
     );
 }
 
 #[test]
-fn the_lines_say_when_a_path_is_not_followed_or_not_all_was_read() {
-    let one = unused("/a/lib.so", Lead::Unfollowed, &[], false);
+fn the_lines_say_when_a_path_is_not_followed() {
+    let one = unused("/a/lib.so", Lead::Unfollowed, &[]);
     assert_eq!(
         one.waiting_line(),
-        "p11scope: --module /a/lib.so: no process uses this file yet \
+        "p11scope: --module /a/lib.so: no process that p11scope read uses this file yet \
          (p11scope cannot follow this path from here); waiting"
     );
     assert!(next_step(&[one]).contains("check the path"));
-    let one = unused("/a/lib.so", Lead::Missing, &[], true);
-    assert!(
-        one.summary_line()
-            .starts_with("--module /a/lib.so: no process that p11scope read used this file"),
-        "{}",
-        one.summary_line()
-    );
 }
 
 #[test]
@@ -126,7 +120,7 @@ fn a_line_names_two_files_and_counts_the_rest_and_hides_controls() {
         ("/2/lib.so", "c"),
         ("/3/lib.so", "d"),
     ];
-    let line = unused("/a/lib.so", Lead::Missing, &files, false).summary_line();
+    let line = unused("/a/lib.so", Lead::Missing, &files).summary_line();
     assert!(line.contains("/1/lib.so (a"), "{line}");
     assert!(!line.contains('\u{1b}'), "{line}");
     assert!(line.ends_with("and /2/lib.so (c) and 1 more"), "{line}");

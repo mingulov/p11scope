@@ -814,7 +814,7 @@ program on a new copy of the library. `inventory`, `profile` and `trace` say
 so after their first look at the processes, and go on waiting:
 
 ```text
-p11scope: --module /snap/firefox/9057/usr/lib/firefox/libsoftokn3.so: no process uses this file yet; waiting; in use is /snap/firefox/9322/usr/lib/firefox/libsoftokn3.so (firefox)
+p11scope: --module /snap/firefox/9057/usr/lib/firefox/libsoftokn3.so: no process that p11scope read uses this file yet; waiting; in use is /snap/firefox/9322/usr/lib/firefox/libsoftokn3.so (firefox)
 ```
 
 The part after `in use is` appears when a process has a file of the same
@@ -824,7 +824,7 @@ captured as usual. An `inventory` without `--duration` looks once, and
 end.
 
 If no process used the file until the end, the text summary begins with the
-same words (`--module ...: no process used this file; in use is ...`), in
+same words (`--module ...: no process that p11scope read used this file; in use is ...`), in
 every command. With `--key-operations`, when none of the named files was
 used, the reason given names the file to use instead of asking for a longer
 run.

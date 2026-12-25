@@ -132,8 +132,6 @@ struct Seen {
     /// Per input: mapped files of the same name, each with the name of
     /// one process that had it.
     same_name: BTreeMap<PathBuf, BTreeMap<PathBuf, String>>,
-    /// Some process was not looked at.
-    partial: bool,
 }
 
 /// What the scans of one capture saw of its `--module` inputs. Clones
@@ -149,11 +147,6 @@ impl Sightings {
     /// Some process has the input mapped.
     pub(crate) fn used(&self, input: &Path) {
         self.seen().used.insert(input.to_path_buf());
-    }
-
-    /// Some process was not looked at, so "no process" is not proven.
-    pub(crate) fn partial(&self) {
-        self.seen().partial = true;
     }
 
     /// `pid` has `mapped`, a file of the input's name that is not it.
@@ -182,7 +175,6 @@ impl Sightings {
                         input: input.clone(),
                         lead: Lead::Missing,
                         in_use: in_use.map(|(p, n)| (p.clone(), n.clone())).collect(),
-                        partial: seen.partial,
                     }
                 })
                 .collect()
@@ -200,22 +192,16 @@ pub(crate) struct Unused {
     pub(crate) input: PathBuf,
     lead: Lead,
     in_use: Vec<(PathBuf, String)>,
-    partial: bool,
 }
+
+/// Some processes may not have been read, and others are outside the scope.
+const NOBODY: &str = "no process that p11scope read";
 
 fn shown(path: &Path) -> String {
     escape_controls(&path.display().to_string()).into_owned()
 }
 
 impl Unused {
-    fn who(&self) -> &'static str {
-        if self.partial {
-            "no process that p11scope read"
-        } else {
-            "no process"
-        }
-    }
-
     fn about_path(&self) -> String {
         match &self.lead {
             Lead::File { path, .. } if *path != self.input => {
@@ -247,9 +233,8 @@ impl Unused {
     /// The stderr line while the capture goes on.
     pub(crate) fn waiting_line(&self) -> String {
         format!(
-            "p11scope: --module {}: {} uses this file yet{}; waiting{}",
+            "p11scope: --module {}: {NOBODY} uses this file yet{}; waiting{}",
             shown(&self.input),
-            self.who(),
             self.about_path(),
             self.in_use_text()
         )
@@ -258,9 +243,8 @@ impl Unused {
     /// The summary's line at the end.
     pub(crate) fn summary_line(&self) -> String {
         format!(
-            "--module {}: {} used this file{}{}",
+            "--module {}: {NOBODY} used this file{}{}",
             shown(&self.input),
-            self.who(),
             self.about_path(),
             self.in_use_text()
         )
@@ -294,12 +278,11 @@ pub(crate) fn not_named(unmatched: &[String], notes: &[(String, String)]) -> Vec
 
 /// What to do about key tracking when none of the inputs was used.
 pub(crate) fn next_step(unused: &[Unused]) -> String {
-    let who = unused.first().map_or("no process", Unused::who);
     let next = match unused.iter().find_map(|one| one.in_use.first()) {
         Some((path, _)) => format!("run again with --module {}", shown(path)),
         None => "check the path (`p11scope inspect --system` lists the files in use)".into(),
     };
-    format!("{who} used the --module file, next: {next}")
+    format!("{NOBODY} used the --module file, next: {next}")
 }
 
 #[cfg(test)]

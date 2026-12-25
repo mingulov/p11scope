@@ -51,9 +51,7 @@ pub(super) fn scan_view_examined_mode(
     }
     let started = crate::clock::now();
     let pid = request.pid;
-    let sightings = budget.module_sightings().clone();
     let refused_initial = |reason: String| {
-        sightings.partial();
         let mut skipped = vec![scan_skip(
             "capture discovery",
             format!("{INITIAL_MAPS_UNAVAILABLE_REASON}: {reason}"),
@@ -899,9 +897,6 @@ pub(super) fn scan_view_examined_mode(
 
     skipped.extend(foreign_root_skips(foreign_failures));
 
-    if budget.scan_stopped() {
-        budget.module_sightings().partial();
-    }
     for (hint, matched) in request.hints.iter().zip(hint_matched) {
         if matched {
             budget.module_sightings().used(hint);

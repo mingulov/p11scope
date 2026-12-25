@@ -330,8 +330,9 @@ JSON, `layer_totals.logical` is every call at every provider (the sum of
 false. `inventory` writes all entries as `logical_entries`, with
 `forwarding_entries` 0 and `made_by_recorded` false.
 
-A wrapper such as `pkcs11-spy` often builds its function table at run time, so
-without a manifest or pre-arm it can be attached late or never; its calls then
+A wrapper such as `pkcs11-spy` often builds its function table at run time.
+`run` counts its calls; in the other modes, without a manifest or pre-arm, it
+can be attached late or never, and its calls then
 appear only at the provider behind it ([KI-02](known-limitations.md#ki-02)).
 
 `--forwarding-module <path-or-name>` is still accepted, has no effect and

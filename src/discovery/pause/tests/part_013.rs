@@ -177,8 +177,8 @@ int main(void) {
 
     /// p11-kit's shape, used by a short program: the getter loads eight
     /// modules, about 24 stops, and hands out a table that exists only in
-    /// memory. The program is still held when the getter returns, so each of
-    /// its calls is counted. It used to run on after 17 stops and end before
+    /// memory. The program is still held when the getter returns, so the
+    /// getter and each of the 21 calls are counted. It used to run on after 17 stops and end before
     /// the table had a single hook. The library loaded by the first call used
     /// to cost the table its hooks again, because no scan can see it.
     #[test]
@@ -200,17 +200,12 @@ int main(void) {
             .expect("functions")
             .iter()
             .filter(|function| &function["module"]["sha256"] == digest)
-            .filter(|function| {
-                !function["names"]
-                    .as_array()
-                    .is_some_and(|names| names.iter().any(|name| name == "C_GetFunctionList"))
-            })
             .map(|function| function["calls"].as_u64().unwrap())
             .sum();
         let evidence = &outcome.evidence;
         assert_eq!(
             (counted, evidence.pause_partial),
-            (21, 0),
+            (1 + 21, 0),
             "{} stops, {:?}",
             evidence.pause_confirmed,
             evidence.skipped

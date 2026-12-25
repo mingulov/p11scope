@@ -36,6 +36,11 @@ versioned separately and are opaque, exact dispatch keys.
   the text view when the counting ended at least a second before the report),
   since the report's end time can be seconds after the last reading of the
   counters.
+- `run` counts the calls that a short program makes into `p11-kit-proxy.so`
+  itself, and into a wrapper such as `pkcs11-spy.so`; before, these calls were
+  mostly missing and only the provider behind them was counted. See
+  [KI-01](docs/known-limitations.md#ki-01) and
+  [KI-02](docs/known-limitations.md#ki-02).
 
 ## [0.8.2] - 2026-12-25
 

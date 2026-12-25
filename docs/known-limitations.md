@@ -253,29 +253,41 @@ marked as code-review findings were not reproduced live. Older sections
 below retain their historical context.
 
 <a id="ki-01"></a>
-### KI-01: Calls into the p11-kit proxy itself can be missed under `run`
+### KI-01: Calls into the p11-kit proxy itself can be missed under `run` (fixed in 0.8.3, except on a very busy machine)
 
-When a tool loads `p11-kit-proxy.so`, `p11scope run` counts the calls
-that reach the real providers exactly. The calls the tool makes into the
-proxy itself can be missed for a whole run on some hosts, and are then
-not part of the total. The report
-then lists the proxy as skipped and reads PARTIAL. To count every call,
-point the tool at the real provider instead of the proxy, for example
-`pkcs11-tool --module /usr/lib64/pkcs11/libsofthsm2.so`.
+Fixed in 0.8.3: `p11scope run` holds the started program until the function
+table that the proxy has just built is watched, so the calls of a short tool
+into `p11-kit-proxy.so` are counted, as are those into the providers behind it.
 
-Since: v0.7.1 in some runs. Fix: planned with the rework of discovery.
+One case is left. Each hold ends after half a second at the latest. When the
+machine is so busy that p11scope needs longer, the program goes on, and calls
+into the proxy can be missing from then on. The report then says
+`pause: partial`. To avoid it, point the tool at the real provider,
+for example `pkcs11-tool --module /usr/lib64/pkcs11/libsofthsm2.so`.
+
+The holds take time: about 30 ms for each new provider table. p11-kit makes a
+new table each time a program asks for one, so a program that asks many
+times is held at up to about 80 of them, some three seconds in all.
+
+Since: v0.7.1 in some runs. Fixed in: 0.8.3.
 
 <a id="ki-02"></a>
-### KI-02: A wrapper module loaded at run time can show zero calls
+### KI-02: A wrapper module loaded at run time can show zero calls (fixed in 0.8.3 for `run`)
 
-A wrapper such as `pkcs11-spy.so` can be attached after a short tool has
-already made its calls. The wrapper then shows zero calls with a
-late-discovery note and no gap row. Calls on the provider behind it are
-exact. The total is then short by the wrapper's own calls; when the wrapper
-is attached, the total counts a passed-on call at the wrapper and again at
-the provider behind it. Name the wrapper with `--prearm-module` when its first use matters.
+Fixed in 0.8.3: a wrapper such as `pkcs11-spy.so` builds its function table
+in memory. p11scope stopped watching that table when the program loaded one
+more library, often within `C_Initialize`. It now goes on watching it for as
+long as the wrapper is loaded, and `run` counts the wrapper's calls from the
+first one.
 
-Since: v0.7.1 behaves the same. Fix: planned with the rework of discovery.
+In the other modes a wrapper can still be attached after a short tool has
+made its calls. The wrapper then shows zero calls with a late-discovery note,
+and calls on the provider behind it are exact. Name the wrapper with
+`--prearm-module` when its first use matters. When the wrapper is attached,
+the total counts a passed-on call at the wrapper and again at the provider
+behind it.
+
+Since: v0.7.1 behaves the same. Fixed in: 0.8.3 for `run`.
 
 <a id="ki-03"></a>
 ### KI-03: A call can show as still running after a mid-call detach
@@ -545,13 +557,13 @@ only; ia32 is covered by host twins only. Treat that as a qualification
 limit, not as evidence of an ia32 live-canary pass.
 
 <a id="ki-28"></a>
-### KI-28: With the p11-kit proxy, some `run` captures can show zero calls
+### KI-28: With the p11-kit proxy, some `run` captures can show zero calls (fixed in 0.8.3)
 
-With the p11-kit proxy, some `run` captures can show zero calls, both at
-the proxy and in the total.
-v0.7.1 behaves the same. A fix is planned with the rework of discovery.
+Fixed in 0.8.3 together with [KI-01](#ki-01), which names the case that is
+left. Before, some `run` captures with the p11-kit proxy showed zero calls,
+both at the proxy and in the total.
 
-Since: v0.7.1 behaves the same. Fix: planned with the rework of discovery.
+Since: v0.7.1 behaves the same. Fixed in: 0.8.3.
 
 <a id="ki-30"></a>
 ### KI-30: A client exit can turn `profile`/`trace` PARTIAL with exact counts

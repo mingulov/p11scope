@@ -607,3 +607,83 @@ fn shed_taint_lifts_when_image_binds_within_grace() {
         "the bound image's own shed barriers as its loss: {second:?}"
     );
 }
+
+/// A process that was refused once has a key history by now. A call it loses
+/// leaves a hole in that history, whatever became of the old refusal.
+#[test]
+fn a_lost_call_of_a_followed_process_barriers_also_after_an_old_refusal() {
+    use crate::semantics_objects::journal::H3DispositionEvidence;
+    for fence_passed in [true, false] {
+        let (mut coordinator, mut lane, domain) = drop_test_lanes();
+        let signer = ImageIdentity {
+            task_cookie: 41,
+            exec_id: 1,
+        };
+        let server = ImageIdentity {
+            task_cookie: 77,
+            exec_id: 3,
+        };
+        bind_image(&mut coordinator, domain, 9, signer);
+        bind_image(&mut coordinator, domain, 10, server);
+        commit_outcomes(
+            &mut coordinator,
+            &mut lane,
+            domain,
+            vec![unrouted_call(domain, 77, 2)],
+        );
+        let journal = coordinator.joint_capture.adapter_mut();
+        assert!(journal.image_refused((77, 3)));
+        if fence_passed {
+            journal.void_all_read_for_test();
+            assert!(journal.taint_lifts_at_fence_for_test((77, 3)));
+        }
+        journal.begin_history_for_test((77, 3));
+        // The waiting list no longer holds it, so the mark stays.
+        coordinator.admission.grace.clear();
+        let evidence = commit_outcomes(
+            &mut coordinator,
+            &mut lane,
+            domain,
+            vec![unrouted_call(domain, 77, 3)],
+        );
+        assert!(
+            matches!(evidence, H3DispositionEvidence::StagedLoss { barrier: 3 }),
+            "{fence_passed}: {evidence:?}"
+        );
+    }
+}
+
+/// The fence passed the first refusal of a process, which loses a call again
+/// and is bound right after: that is a late binding like any other.
+#[test]
+fn a_process_refused_again_behind_the_fence_may_still_bind_in_time() {
+    let (mut coordinator, mut lane, domain) = drop_test_lanes();
+    let signer = ImageIdentity {
+        task_cookie: 41,
+        exec_id: 1,
+    };
+    let server = ImageIdentity {
+        task_cookie: 77,
+        exec_id: 3,
+    };
+    bind_image(&mut coordinator, domain, 9, signer);
+    for position in [2, 3] {
+        commit_outcomes(
+            &mut coordinator,
+            &mut lane,
+            domain,
+            vec![unrouted_call(domain, 77, position)],
+        );
+        if position == 2 {
+            let journal = coordinator.joint_capture.adapter_mut();
+            journal.void_all_read_for_test();
+            apply_own_passes(&mut coordinator, 4);
+        }
+    }
+    let refused = |coordinator: &InventoryCoordinator<OsProcessSource>| {
+        coordinator.joint_capture.adapter().image_refused((77, 3))
+    };
+    assert!(refused(&coordinator));
+    bind_image(&mut coordinator, domain, 10, server);
+    assert!(!refused(&coordinator));
+}

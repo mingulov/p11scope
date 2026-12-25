@@ -919,3 +919,32 @@ fn a_refusal_right_after_a_void_covers_the_records_still_to_be_read() {
         .void_ingest_break_inner(&mut scene.model, JournalGap::IngestBreakLoss);
     assert!(scene.adapter.taint_lifts_at_fence_for_test(tool));
 }
+
+#[test]
+fn a_second_refusal_drops_the_records_admitted_since_the_fence_passed_the_first() {
+    // The fence passed the first refusal, so a slow call was admitted. The
+    // process loses another call before the slow one ends: nobody will ever
+    // own that record, and every signer would wait behind it.
+    for contradiction in [false, true] {
+        let mut scene = Scene::new(image_default());
+        let tool = (COOKIE + 11, EXEC);
+        let create = function_id("C_CreateObject");
+        assert!(scene.adapter.refuse_other_caller_image(tool));
+        scene.ingest(&begin_bytes(1, 1, create, 0));
+        let _ = scene
+            .adapter
+            .void_ingest_break_inner(&mut scene.model, JournalGap::IngestBreakLoss);
+        scene.adapter.stream.invalidated = false;
+        let begin = begin_bytes_image(2, 1, create, 0, tool);
+        assert_eq!(scene.ingest(&begin), JournalDisposition::BeginAdmitted);
+        if contradiction {
+            scene.adapter.taint_image_for_test(tool);
+        } else {
+            assert!(scene.adapter.refuse_other_caller_image(tool));
+        }
+        let end = end_bytes(&begin, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50);
+        scene.ingest(&end);
+        let unowned = scene.adapter.unbound_staging_images_for_test();
+        assert!(unowned.is_empty(), "{contradiction}: {unowned:?}");
+    }
+}

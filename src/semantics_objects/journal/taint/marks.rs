@@ -70,10 +70,13 @@ impl JournalAdapter {
         cause: TaintCause,
         evidence: Option<u64>,
     ) {
-        if !self.taint_image_mark(image, cause, evidence) {
-            return;
+        // A mark that the fence has passed let records in again: they go
+        // with the new mark just as with a first one.
+        let blocked = self.image_taint_blocks(image, self.stream.voided_through());
+        self.taint_image_mark(image, cause, evidence);
+        if !blocked {
+            self.taint_image_drain(image);
         }
-        self.taint_image_drain(image);
     }
 
     /// Evidence for a contradiction on one native invocation: the
@@ -239,6 +242,18 @@ impl JournalAdapter {
             .range((task_cookie, 0)..=(task_cookie, u64::MAX))
             .next()
             .is_some()
+    }
+
+    /// Whether records of this image are refused now: the image is marked and
+    /// no fence has passed the mark.
+    pub(crate) fn refusal_stands(&self, image: (u64, u64)) -> bool {
+        self.image_taint_blocks(image, self.stream.voided_through())
+    }
+
+    /// Whether the refusal is about records that are still to be read.
+    pub(crate) fn refused_records_unread(&self, image: (u64, u64)) -> bool {
+        let evidence = self.taint.taint_evidence.get(&image).copied().flatten();
+        evidence.is_some_and(|at| at > self.stream.consumed_through())
     }
 
     /// Whether the journal refuses future proof for this image (tainted,

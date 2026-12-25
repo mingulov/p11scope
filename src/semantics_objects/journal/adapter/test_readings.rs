@@ -182,6 +182,20 @@ impl JournalAdapter {
         self.domains.keys.len()
     }
 
+    /// Test-only: `count` records were read.
+    #[cfg(test)]
+    pub(crate) fn read_records_for_test(&mut self, count: usize) {
+        for _ in 0..count {
+            self.stream.advance();
+        }
+    }
+
+    /// Test-only: every history up to the last record read is void.
+    #[cfg(test)]
+    pub(crate) fn void_all_read_for_test(&mut self) {
+        self.stream.void_through(self.stream.consumed_through());
+    }
+
     /// Test-only: begin a key history of one process, as its attested birth
     /// does.
     #[cfg(test)]

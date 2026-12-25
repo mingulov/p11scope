@@ -99,6 +99,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         image: ImageIdentity,
     ) {
         let key = (image.task_cookie, image.exec_id);
+        // Bound between the refusal and the reading of the lost calls: they
+        // must still be refused, so the next batch accepts the process.
+        if self.joint_capture.adapter().refused_records_unread(key) {
+            return;
+        }
         if self
             .admission
             .bound_in_grace(domain, key, self.scan_pass.number())

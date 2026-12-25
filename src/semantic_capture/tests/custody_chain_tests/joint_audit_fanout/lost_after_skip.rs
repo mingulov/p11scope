@@ -23,8 +23,17 @@ impl SigningScene {
     }
 
     fn bind(&mut self, tool: &OwnedStoppedChild) {
+        let caller = self.tool_is_found(tool);
+        self.bind_found(tool, caller);
+    }
+
+    fn tool_is_found(&mut self, tool: &OwnedStoppedChild) -> CallerId {
         let real = &mut self.machine.scene.real;
-        let caller = super::super::super::sem1_feed::admit_mapped(real, tool.id());
+        super::super::super::sem1_feed::admit_mapped(real, tool.id())
+    }
+
+    fn bind_found(&mut self, tool: &OwnedStoppedChild, caller: CallerId) {
+        let real = &mut self.machine.scene.real;
         super::super::super::sem1_feed::production_bind(real, caller, tool.id(), TOOL);
     }
 
@@ -74,4 +83,22 @@ fn a_known_tool_right_after_a_skip_does_not_hold_the_signers() {
 #[test]
 fn an_unbound_tool_right_after_a_skip_does_not_hold_the_signers() {
     signers_go_on_beside_a_tool_right_after_a_skip(false);
+}
+
+/// The work budget of a step ends after a tool was refused and before the
+/// records of its lost calls are read, and a scan binds the tool just then.
+#[test]
+fn a_binding_before_the_lost_calls_are_read_does_not_hold_the_signers() {
+    let mut scene = SigningScene::settled(1);
+    let tool = scene.tool_starts(false);
+    let caller = scene.tool_is_found(&tool);
+    scene.tool_call_is_lost(&tool);
+    scene.sign(5);
+    scene.machine.reach_phase("Ingesting");
+    scene.bind_found(&tool, caller);
+    let before = scene.fate();
+    scene.publish();
+    scene.drain();
+    assert_eq!(scene.fate().signed - before.signed, scene.all_of(5).signed);
+    scene.assert_recovered();
 }

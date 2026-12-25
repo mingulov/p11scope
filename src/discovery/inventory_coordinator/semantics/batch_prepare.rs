@@ -277,7 +277,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     // refused-image proof covers the other caller that
                     // bound for S1 after its refusal: refused in the
                     // journal it can never hold Joint history, so its
-                    // later sheds are still not a Joint caller's loss.
+                    // later sheds are still not a Joint caller's loss. With
+                    // a history of its own they are, also when an old
+                    // refusal of it is still marked.
                     let other_caller = (shed_reason.is_some() && call.domain() == domain && {
                         let adapter = self.joint_capture.adapter();
                         let refused = |image: ImageIdentity| {
@@ -285,11 +287,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         };
                         self.semantic_bindings
                             .proves_unbound_caller(domain, call.image())
-                            || self.semantic_bindings.proves_refused_other_caller(
-                                domain,
-                                call.image(),
-                                refused,
-                            )
+                            || (!adapter.has_history_of(call.image().task_cookie)
+                                && self.semantic_bindings.proves_refused_other_caller(
+                                    domain,
+                                    call.image(),
+                                    refused,
+                                ))
                     })
                     .then(|| (call.record().event.pid_tgid >> 32) as u32);
                     let call_image = call.image();
@@ -544,7 +547,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             {
                 let adapter = self.joint_capture.adapter();
                 for image in &refuse_images {
-                    if !adapter.image_refused(*image) {
+                    if !adapter.refusal_stands(*image) {
                         fresh.push(*image);
                     }
                 }

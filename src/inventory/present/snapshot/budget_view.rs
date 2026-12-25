@@ -243,6 +243,9 @@ pub(crate) struct Presentation {
     /// that matched nothing
     /// must never print as a silent empty capture.
     pub unmatched_modules: Vec<String>,
+    /// `(input, line)` for the inputs no process was seen to use: the text
+    /// summary begins with the lines.
+    pub unused_module_notes: Vec<(String, String)>,
     pub budgets: BudgetView,
     /// The sanitized Detailed-lane summary (`observation.
     /// semantic_capture`): counts only, set by the run loop from the

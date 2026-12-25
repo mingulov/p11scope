@@ -163,9 +163,11 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
     ) -> Result<PassReport> {
         let collected = match collected {
             CollectedPass::Cgroup(Ok(collection)) => {
-                return self
+                let report = self
                     .coordinator
-                    .apply_cgroup_collection(*collection, now_ns);
+                    .apply_cgroup_collection(*collection, now_ns)?;
+                self.say_unused_modules();
+                return Ok(report);
             }
             CollectedPass::Cgroup(Err(failure)) => {
                 self.coordinator
@@ -190,8 +192,9 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
             identity,
             now_ns,
         )?;
-        if let Some(warning) = warning {
-            self.warn(&warning);
+        match warning {
+            Some(warning) => self.warn(&warning),
+            None => self.say_unused_modules(),
         }
         self.attempt_deferred_scan_seal(Scope::from(scope));
         if let Some(lane) = self.seat.lane_mut() {

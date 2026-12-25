@@ -12,6 +12,19 @@ impl ClassicDriver<'_> {
         Self::warn_recorded(&mut self.display, warning);
     }
 
+    /// Once, after the first pass of a capture that goes on: the
+    /// `--module` files that no process uses. A run of one pass says it
+    /// in the summary alone.
+    pub(in crate::inventory) fn say_unused_modules(&mut self) {
+        if self.unused_modules_said || self.deadline.is_none() {
+            return;
+        }
+        self.unused_modules_said = true;
+        for line in self.coordinator.module_waiting_lines() {
+            self.warn(&line);
+        }
+    }
+
     /// Scan-lane terminal newcomer disclosure, shared by both run tails
     /// (the native lane discloses in `on_lane_stopped`, which scan mode
     /// skips): diff the stop-time enumeration against the completed

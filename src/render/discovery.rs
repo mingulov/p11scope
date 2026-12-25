@@ -499,6 +499,10 @@ pub struct DiscoveryEvidence {
     /// nothing must never print as a silent empty capture.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unmatched_modules: Vec<String>,
+    /// `(input, line)` for the `--module` inputs no process was seen to
+    /// use: the text summaries begin with the lines.
+    #[serde(skip)]
+    pub unused_module_notes: Vec<(String, String)>,
     /// 6.14 Option A exit-time mapping split, `None` unless extensive
     /// mode armed. Serde-skipped carrier: the profile lane and the
     /// terminal trace `EVIDENCE` hoist it to the top-level
@@ -580,6 +584,7 @@ impl Default for DiscoveryEvidence {
             excluded_modules: Vec::new(),
             unmatched_excludes: Vec::new(),
             unmatched_modules: Vec::new(),
+            unused_module_notes: Vec::new(),
             gap_exit_mappings: None,
             slot_sizing: None,
             deep_scan_selection: None,

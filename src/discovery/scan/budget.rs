@@ -159,6 +159,7 @@ impl CaptureWorkBudget {
             exit_rescans: Default::default(),
             excludes: Vec::new(),
             excluded: Vec::new(),
+            module_sightings: Default::default(),
             getter_objects: Vec::new(),
             explicit_userspace: false,
             #[cfg(test)]
@@ -271,6 +272,19 @@ impl CaptureWorkBudget {
 
     pub(crate) fn excluded(&self) -> &[ExcludedRecord] {
         &self.excluded
+    }
+
+    pub(crate) fn module_sightings(&self) -> &crate::discovery::module_input::Sightings {
+        &self.module_sightings
+    }
+
+    /// Adds this budget's sightings to another's record.
+    pub(crate) fn with_module_sightings(
+        mut self,
+        sightings: &crate::discovery::module_input::Sightings,
+    ) -> Self {
+        self.module_sightings = sightings.clone();
+        self
     }
 
     pub(crate) fn set_collection_work(&mut self, work: CollectionWork) {

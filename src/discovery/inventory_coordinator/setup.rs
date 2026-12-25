@@ -180,6 +180,20 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.engine.module_inputs()
     }
 
+    /// The summary's lines for inputs no process used; nothing before the
+    /// first pass, which proves nothing about them.
+    pub(crate) fn module_summary_notes(&self, unmatched: &[String]) -> Vec<(String, String)> {
+        if self.passes() == 0 {
+            return Vec::new();
+        }
+        self.engine.module_summary_notes(unmatched)
+    }
+
+    /// One stderr line for each input no process was seen to use.
+    pub(crate) fn module_waiting_lines(&self) -> Vec<String> {
+        self.engine.module_waiting_lines()
+    }
+
     /// Observe the actual engine tail attempts without adding counters or
     /// changing the publication path.
     #[cfg(test)]

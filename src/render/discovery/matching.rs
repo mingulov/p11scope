@@ -66,10 +66,7 @@ pub(crate) fn match_module_inputs<Id>(
     let mut unmatched: Vec<String> = Vec::new();
     for input in hints {
         let input_string = input.display().to_string();
-        let inode = std::fs::metadata(input).ok().map(|meta| {
-            use std::os::unix::fs::MetadataExt as _;
-            meta.ino()
-        });
+        let inode = crate::discovery::module_input::identity(input).map(|(_, ino, _)| ino);
         let hit = modules.iter().any(|(_, path, _, ino)| {
             let stripped = scopekit_procfs::maps::deleted_name_str(path).unwrap_or(path);
             crate::discovery::identity::target_paths_equal(&input_string, path)

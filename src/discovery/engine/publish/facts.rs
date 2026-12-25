@@ -12,6 +12,7 @@ pub(in crate::discovery::engine) struct ProjectionInputs<'a> {
     pub(in crate::discovery::engine) excludes: &'a [PathBuf],
     pub(in crate::discovery::engine) module_hints: &'a [PathBuf],
     pub(in crate::discovery::engine) module_only: bool,
+    pub(in crate::discovery::engine) sightings: &'a crate::discovery::module_input::Sightings,
 }
 
 impl PublishState {
@@ -76,6 +77,16 @@ impl PublishState {
                 .map(|module| (module.id, module.path.clone(), module.dev, module.ino))
                 .collect();
             render::match_module_inputs(inputs.module_hints, &module_keys)
+        };
+        // Nothing is scanned under `--module-only`, so nothing is known there.
+        self.discovery.unused_module_notes = if inputs.module_only {
+            Vec::new()
+        } else {
+            crate::discovery::module_input::summary_notes(
+                inputs.sightings,
+                inputs.module_hints,
+                &self.discovery.unmatched_modules,
+            )
         };
         self.discovery.discovery_mode = inputs.module_only.then(|| "module-only".to_string());
     }

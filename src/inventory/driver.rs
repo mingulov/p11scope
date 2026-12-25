@@ -76,6 +76,8 @@ pub(super) struct ClassicDriver<'a> {
     /// The end of the run: the stop requests and the suspension.
     stop: DriverStop<'a>,
     joint_first_error: FirstJointError,
+    /// The `--module` files no process uses were named already.
+    unused_modules_said: bool,
     #[cfg(test)]
     spies: DriverSpies,
 }
@@ -116,6 +118,7 @@ impl<'a> ClassicDriver<'a> {
             selected: SelectedLanes::new(),
             stop: DriverStop::new(setup.stop_probe, setup.second_signal),
             joint_first_error: FirstJointError::default(),
+            unused_modules_said: false,
             #[cfg(test)]
             spies: DriverSpies::default(),
         }

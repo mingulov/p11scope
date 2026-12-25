@@ -99,6 +99,34 @@ impl Engine {
         self.inputs.module_hints()
     }
 
+    pub(crate) fn module_sightings(&self) -> &crate::discovery::module_input::Sightings {
+        self.budget.module_sightings()
+    }
+
+    /// The summary's first lines: see [`module_input::summary_notes`].
+    ///
+    /// [`module_input::summary_notes`]: crate::discovery::module_input::summary_notes
+    pub(crate) fn module_summary_notes(&self, unmatched: &[String]) -> Vec<(String, String)> {
+        if !self.inputs.module_only().is_empty() {
+            return Vec::new();
+        }
+        crate::discovery::module_input::summary_notes(
+            self.module_sightings(),
+            self.inputs.module_hints(),
+            unmatched,
+        )
+    }
+
+    /// One stderr line for each `--module` input that no process has been
+    /// seen to use.
+    pub(crate) fn module_waiting_lines(&self) -> Vec<String> {
+        if !self.inputs.module_only().is_empty() {
+            return Vec::new();
+        }
+        let unused = self.module_sightings().unused(self.inputs.module_hints());
+        unused.iter().map(|one| one.waiting_line()).collect()
+    }
+
     pub(crate) fn retain_return_probe_admission(
         &mut self,
         admission: crate::uretprobe_hazard::ReturnProbeAdmission,

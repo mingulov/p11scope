@@ -669,6 +669,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         budget: crate::discovery::scan::CaptureWorkBudget,
         semantic_capture_live: bool,
     ) -> crate::discovery::scan::CaptureWorkBudget {
+        let budget = budget.with_module_sightings(self.engine.budget.module_sightings());
         let objects: BTreeSet<_> = self
             .attach_set
             .endpoints()

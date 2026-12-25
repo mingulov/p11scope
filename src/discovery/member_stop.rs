@@ -869,9 +869,7 @@ impl Engine {
         let identity = file.metadata().ok().map(|meta| (meta.dev(), meta.ino()));
         let same_file = |input: &std::path::Path| {
             identity.is_some()
-                && std::fs::metadata(input)
-                    .ok()
-                    .map(|meta| (meta.dev(), meta.ino()))
+                && crate::discovery::module_input::identity(input).map(|(dev, ino, _)| (dev, ino))
                     == identity
         };
         if !self.inputs.module_hints().is_empty()

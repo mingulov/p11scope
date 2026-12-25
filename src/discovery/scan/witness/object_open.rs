@@ -299,12 +299,13 @@ pub(in crate::discovery::scan) fn open_object_with_map_files_fallback(
     }
 }
 
-/// `(inode, size)` for a `--module` hint, read through the *observer's* filesystem view.
-/// `None` whenever the hint names a path that does not exist here — which is the normal
-/// case for a containerized target, whose module lives only under `/proc/<pid>/root`.
+/// `(inode, size)` for a `--module` hint, read through the observer's filesystem view,
+/// or else the host's. `None` whenever the hint names a path that neither has — which is
+/// the normal case for a containerized target, whose module lives only under
+/// `/proc/<pid>/root`.
 pub(in crate::discovery::scan) fn hint_identity(hint: &Path) -> Option<(u64, u64)> {
-    let metadata = open_object(hint).ok()?.metadata().ok()?;
-    Some((metadata.ino(), metadata.len()))
+    let (_, inode, size) = crate::discovery::module_input::identity(hint)?;
+    Some((inode, size))
 }
 
 /// How a `--module` hint matched a mapped object.
@@ -368,7 +369,7 @@ pub(in crate::discovery::scan) fn hint_gate(
     if kind == HintMatch::Path {
         return Ok(());
     }
-    let hint_file = open_object(hint).map_err(|error| {
+    let hint_file = crate::discovery::module_input::open(hint).map_err(|error| {
         format!(
             "cannot open --module hint {} to corroborate an inode alias: {error}",
             hint.display()

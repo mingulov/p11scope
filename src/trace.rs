@@ -586,7 +586,9 @@ pub(crate) fn terminal_summary(
     verbosity: crate::cli::TextVerbosity,
     callers: &CallerReasons,
 ) -> Vec<String> {
-    let mut lines = vec![render::totals_line(sum.calls, sum.errors, sum.in_flight)];
+    let notes = ev.discovery.unused_module_notes.iter();
+    let mut lines: Vec<String> = notes.map(|(_, line)| line.clone()).collect();
+    lines.push(render::totals_line(sum.calls, sum.errors, sum.in_flight));
     lines.extend(sum.calls_sentence().map(str::to_string));
     lines.push(render::coverage_line(
         ev,

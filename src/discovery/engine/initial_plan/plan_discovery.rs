@@ -131,6 +131,7 @@ pub(in crate::discovery::engine) fn discover_plan(
         .tiers_for_selection(|pid| crate::process::process_start_time(pid).ok());
     let (selected, over_cap_sweep): (Vec<u32>, Option<(SweepSnapshots, BTreeSet<u32>)>) =
         if pids.len() > max_scan_pids {
+            discovered.budget.module_sightings().partial();
             let sweep_start = crate::attach::monotonic_ns();
             let (sweep, sweep_unavailable, unavailable) =
                 sweep_process_maps(&pids, &mut discovered.budget).into_selection_with_unavailable();

@@ -198,6 +198,12 @@ pub(super) fn capture_with_host(
     for line in capture_start_hint_lines(empty_hint, named_pid_gone, &engine.plan().skipped) {
         emit_capture_diagnostic(&line);
     }
+    // The first pass is done; a file loaded later is picked up as usual.
+    if !named_pid_gone {
+        for line in engine.module_waiting_lines() {
+            emit_capture_diagnostic(&line);
+        }
+    }
     let mut session = engine
         .start_session(policy, a.ring_bytes, a.attach_backend)
         .map_err(attach_session_context)?;

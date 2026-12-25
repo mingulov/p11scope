@@ -632,6 +632,10 @@ pub fn scope_summary_with_verbosity_and_internal(
     let verbose = verbosity == TextVerbosity::Verbose;
     let sum = crate::provider_sum::ProviderSum::of_rows(reports, &ev.discovery.modules);
     let mut text = String::new();
+    for (_, line) in &ev.discovery.unused_module_notes {
+        text.push_str(line);
+        text.push('\n');
+    }
     if verbosity != TextVerbosity::Quiet {
         if scope != "pid" {
             text.push_str("Aggregate across the selected scope; counts are not per application.\n");

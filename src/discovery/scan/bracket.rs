@@ -23,6 +23,7 @@ use self::module_decode::decode_module_tables;
 use self::saved_cursor::{SavedCursor, take_saved_cursor};
 pub(crate) use self::stop_reasons::*;
 pub(crate) use self::view_entry::*;
+use crate::discovery::module_input;
 
 pub(super) fn scan_view_examined_mode(
     request: &ScanRequest<'_>,
@@ -50,7 +51,9 @@ pub(super) fn scan_view_examined_mode(
     }
     let started = crate::clock::now();
     let pid = request.pid;
+    let sightings = budget.module_sightings().clone();
     let refused_initial = |reason: String| {
+        sightings.partial();
         let mut skipped = vec![scan_skip(
             "capture discovery",
             format!("{INITIAL_MAPS_UNAVAILABLE_REASON}: {reason}"),
@@ -185,6 +188,11 @@ pub(super) fn scan_view_examined_mode(
     let hint_ids: Vec<Option<(u64, u64)>> =
         request.hints.iter().map(|h| hint_identity(h)).collect();
     let mut hint_matched = vec![false; request.hints.len()];
+    let hint_names: Vec<_> = request
+        .hints
+        .iter()
+        .map(|h| module_input::names(h))
+        .collect();
     // `--exclude-module`: full paths resolve once to observer (device, inode)
     // (follow symlinks, like `--module`); bare names match by basename or ELF
     // soname below. Unresolvable paths match nothing (reported as unmatched
@@ -294,6 +302,18 @@ pub(super) fn scan_view_examined_mode(
             })
             .collect();
         let hinted = !matched.is_empty();
+        // Another file of a hint's name: said if the hint stays unused.
+        if let Some(mapped) = &usable {
+            for (hint, names) in request.hints.iter().zip(&hint_names) {
+                if mapped != hint
+                    && mapped
+                        .file_name()
+                        .is_some_and(|n| names.iter().any(|x| x == n))
+                {
+                    budget.module_sightings().same_name(hint, mapped, pid);
+                }
+            }
+        }
         // A file replaced on disk still renders its old mappings as
         // "<path> (deleted)". A `--module` hint naming that path matches
         // the group, so the scan names the replaced-file gap below
@@ -879,8 +899,13 @@ pub(super) fn scan_view_examined_mode(
 
     skipped.extend(foreign_root_skips(foreign_failures));
 
+    if budget.scan_stopped() {
+        budget.module_sightings().partial();
+    }
     for (hint, matched) in request.hints.iter().zip(hint_matched) {
-        if !matched {
+        if matched {
+            budget.module_sightings().used(hint);
+        } else {
             skipped.push(Skipped {
                 subject: hint.display().to_string(),
                 reason: HINT_NOT_MAPPED_REASON.into(),

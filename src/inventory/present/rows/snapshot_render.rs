@@ -13,6 +13,9 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
     let verbose = verbosity == crate::cli::TextVerbosity::Verbose;
     let mut out = String::new();
     let budgets = &presentation.budgets;
+    for (_, line) in &presentation.unused_module_notes {
+        let _ = writeln!(out, "{line}");
+    }
     let _ = writeln!(
         out,
         "inventory {} ({} pass{}, {} caller{}, {} provider file{}, {} edge{})",
@@ -326,7 +329,10 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
         &mut out,
         &presentation.excluded_modules,
         &presentation.unmatched_excludes,
-        &presentation.unmatched_modules,
+        &crate::discovery::module_input::not_named(
+            &presentation.unmatched_modules,
+            &presentation.unused_module_notes,
+        ),
     );
     if summary_only {
         return out;

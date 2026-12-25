@@ -378,6 +378,7 @@ impl Engine {
             excludes: self.budget.excludes(),
             module_hints: self.inputs.module_hints(),
             module_only: !self.inputs.module_only().is_empty(),
+            sightings: self.budget.module_sightings(),
         });
         self.stage_timings.span(
             crate::timing::StageKind::Projection,

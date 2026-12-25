@@ -19,6 +19,7 @@ pub(crate) mod instances;
 pub(crate) mod inventory_attach_set;
 pub mod inventory_workload;
 pub(crate) mod metered_map;
+pub(crate) mod module_input;
 // D3b custody substrate; production backend selection follows in D3c/D3d.
 #[allow(dead_code)]
 pub(crate) mod kernel_identity;

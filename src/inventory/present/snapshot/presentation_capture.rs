@@ -372,6 +372,7 @@ impl Presentation {
             .collect();
         let unmatched_modules =
             crate::render::match_module_inputs(coordinator.module_inputs(), &module_keys);
+        let unused_module_notes = coordinator.module_summary_notes(&unmatched_modules);
         Ok(Self {
             scope_label: scope_label.to_string(),
             started_ns,
@@ -407,6 +408,7 @@ impl Presentation {
             excluded_modules,
             unmatched_excludes,
             unmatched_modules,
+            unused_module_notes,
             semantic_capture: crate::inventory_semantics::SemanticCaptureSummary::default(),
             // No Joint evidence reaches the live registry today
             // (live-loop carry): the projection is honestly

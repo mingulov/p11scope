@@ -88,6 +88,7 @@ pub(crate) fn scripted_promotion_view_for_test() -> std::sync::Arc<super::super:
         excluded_modules: Vec::new(),
         unmatched_excludes: Vec::new(),
         unmatched_modules: Vec::new(),
+        unused_module_notes: Vec::new(),
         budgets: BudgetView {
             callers_limit: 0,
             callers_occupied: 0,

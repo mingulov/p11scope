@@ -182,6 +182,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let mut timings = std::mem::take(&mut catalog.stage_timings);
         self.note_scan_began(catalog.collection_start_ns);
         self.absorb_catalog_excluded(std::mem::take(&mut catalog.excluded));
+        if catalog.unexamined > 0 || catalog.snapshots_unavailable > 0 {
+            self.engine.budget.module_sightings().partial();
+        }
         // Absorb at once: the aggregate pins and their fds drop here, never
         // living across reconcile or the native owner scans below.
         let absorb_start = crate::attach::monotonic_ns();

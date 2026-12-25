@@ -11,6 +11,7 @@ commit takes and what a job is allowed to do.
 """
 
 import importlib.util
+import itertools
 import json
 import os
 import re
@@ -85,14 +86,14 @@ class Plan(unittest.TestCase):
             "gates": {"gate": ["code", "all"], "gate-full": ["full"]},
             "groups": {
                 "code": {"jobs": ["build"], "include": ["src/**"], "exclude": ["@test_only"],
-                         "variant": ["campaign"]},
+                         "variant": ["campaign"], "job_names": ["build", "check-1"]},
                 "all": {"jobs": ["test"], "include": ["**"]},
                 "full": {"jobs": ["full"], "include": ["src/**"], "on_request": True},
             }}},
     }
     ENTRIES = {"src/a.rs": "100644 aa", "src/x/tests/t.rs": "100644 bb", "docs/d.md": "100644 cc"}
 
-    def plan(self, entries=None, lookup=lambda name: None, **options):
+    def plan(self, entries=None, lookup=lambda group, key: None, **options):
         return PLAN.plan(self.TABLE, "w", entries or self.ENTRIES, lookup, **options)
 
     def keys_after(self, path, content="100644 ff"):
@@ -106,13 +107,13 @@ class Plan(unittest.TestCase):
         self.assertEqual(result["gates"], {"gate": "run", "gate-full": "off"})
 
     def test_a_stored_key_covers_the_group_and_names_the_run(self):
-        result = self.plan(lookup=lambda name: 7)
+        result = self.plan(lookup=lambda group, key: 7)
         self.assertEqual(result["state"], {"code": "covered", "all": "covered", "full": "off"})
         self.assertEqual(result["covered_by"], {"code": 7, "all": 7})
         self.assertEqual(result["gates"]["gate"], "covered")
 
     def test_reuse_off_runs_although_a_key_is_stored(self):
-        result = self.plan(lookup=lambda name: 7, reuse=False)
+        result = self.plan(lookup=lambda group, key: 7, reuse=False)
         self.assertEqual(result["state"]["code"], "run")
 
     def test_only_enable_and_idle(self):
@@ -139,38 +140,107 @@ class Plan(unittest.TestCase):
         self.assertNotEqual(default["code"], long["code"])
         self.assertEqual(default["all"], long["all"])
 
-    def artifact(self, **changes):
-        run = {"id": 11, "repository_id": 5, "head_repository_id": 5}
-        run.update(changes.pop("run", {}))
-        return {"name": "n", "expired": False, "workflow_run": run, **changes}
-
-    def lookup(self, *artifacts):
-        return PLAN.covering_run(lambda path: {"artifacts": list(artifacts)}, "o/r", "5", "n")
-
-    def test_an_artifact_of_this_repository_covers(self):
-        self.assertEqual(self.lookup(self.artifact()), 11)
-
-    def test_a_key_uploaded_by_a_fork_pull_request_does_not_cover(self):
-        self.assertIsNone(self.lookup(self.artifact(run={"head_repository_id": 6})))
-        self.assertIsNone(self.lookup(self.artifact(run={"repository_id": 6, "head_repository_id": 6})))
-
-    def test_expired_renamed_or_malformed_artifacts_do_not_cover(self):
-        self.assertIsNone(self.lookup(self.artifact(expired=True)))
-        self.assertIsNone(self.lookup(self.artifact(name="other")))
-        self.assertIsNone(self.lookup({"name": "n", "expired": False}))
-        self.assertIsNone(self.lookup())
-
-    def test_an_api_error_means_run(self):
-        def broken(path):
-            raise subprocess.CalledProcessError(1, "gh")
-        self.assertIsNone(PLAN.covering_run(broken, "o/r", "5", "n"))
-        self.assertIsNone(PLAN.covering_run(lambda path: {}, "o/r", "5", "n"))
-        self.assertIsNone(PLAN.covering_run(lambda path: {"artifacts": []}, "o/r", "", "n"))
-
     def test_a_product_input_that_the_table_calls_test_only_is_found(self):
         depinfo = (f"{ROOT}/target/p11scope: {ROOT}/src/main.rs {ROOT}/src/x/tests/t.rs /usr/lib/a\n"
                    f"{ROOT}/src/main.rs:\n")
         self.assertEqual(PLAN.test_only_inputs(TABLE, depinfo, ROOT), ["src/x/tests/t.rs"])
+
+
+class Proof(unittest.TestCase):
+    """A stored key only points at a run; the run has to prove it."""
+
+    TABLE = Plan.TABLE
+    ENTRIES = Plan.ENTRIES
+    OTHER = {**Plan.ENTRIES, "src/a.rs": "100644 ee"}
+    KEY = PLAN.group_key(Plan.TABLE, "w", "code", Plan.ENTRIES, {})
+    NAME = PLAN.artifact_name("w", "code", KEY)
+
+    def run_record(self, run_id=11, entries=None, **changes):
+        record = {"id": run_id, "path": ".github/workflows/w.yml", "event": "push",
+                  "repository": {"id": 5}, "head_repository": {"id": 5},
+                  "head_sha": f"{run_id:040x}",
+                  "jobs": [{"name": "build", "conclusion": "success"},
+                           {"name": "check-1", "conclusion": "success"},
+                           {"name": "gate", "conclusion": "failure"}],
+                  "entries": entries or self.ENTRIES}
+        record.update(changes)
+        return record
+
+    def artifact(self, run_id=11, **changes):
+        run = {"id": run_id, "repository_id": 5, "head_repository_id": 5}
+        run.update(changes.pop("run", {}))
+        return {"name": self.NAME, "expired": False, "workflow_run": run, **changes}
+
+    def api(self, runs, artifacts=None, broken=None, truncated=False, page=100):
+        records = {record["id"]: record for record in runs}
+        if artifacts is None:
+            artifacts = [self.artifact(run_id) for run_id in records]
+
+        def answer(path):
+            if broken and broken in path:
+                raise subprocess.CalledProcessError(1, "gh")
+            if "/actions/artifacts?" in path:
+                return {"artifacts": artifacts}
+            if "/git/trees/" in path:
+                record = records[int(path.split("/git/trees/")[1].split("?")[0], 16)]
+                tree = [{"path": name, "mode": value.split()[0], "sha": value.split()[1],
+                         "type": "blob"} for name, value in record["entries"].items()]
+                return {"truncated": truncated,
+                        "tree": tree + [{"path": "src", "mode": "040000", "sha": "f", "type": "tree"}]}
+            record = records[int(path.split("/actions/runs/")[1].split("/")[0])]
+            if "/jobs?" in path:
+                number = int(path.rsplit("page=", 1)[1])
+                return {"total_count": len(record["jobs"]),
+                        "jobs": record["jobs"][(number - 1) * page:number * page]}
+            return {key: value for key, value in record.items() if key not in ("jobs", "entries")}
+        return answer
+
+    def lookup(self, api, repository_id="5"):
+        return PLAN.covering_run(api, "o/r", repository_id, self.TABLE, "w", "code", self.KEY, {})
+
+    def test_a_green_group_of_the_same_content_covers(self):
+        # Another job of that run failed; this group did not.
+        self.assertEqual(self.lookup(self.api([self.run_record()])), 11)
+        self.assertEqual(self.lookup(self.api([self.run_record(event="schedule")], page=1)), 11)
+
+    def test_a_marker_from_another_workflow_does_not_cover(self):
+        for path in (".github/workflows/other.yml", ".github/workflows/w.yml.bak"):
+            self.assertIsNone(self.lookup(self.api([self.run_record(path=path)])), path)
+
+    def test_a_marker_from_a_red_or_unfinished_group_does_not_cover(self):
+        for conclusion in ("failure", "cancelled", "skipped", None):
+            jobs = [{"name": "build", "conclusion": "success"},
+                    {"name": "check-1", "conclusion": conclusion}]
+            with self.subTest(conclusion=conclusion):
+                self.assertIsNone(self.lookup(self.api([self.run_record(jobs=jobs)])))
+        self.assertIsNone(self.lookup(self.api([self.run_record(jobs=[
+            {"name": "build", "conclusion": "success"}])])))
+
+    def test_a_marker_whose_key_does_not_belong_to_its_commit_does_not_cover(self):
+        self.assertIsNone(self.lookup(self.api([self.run_record(entries=self.OTHER)])))
+        self.assertIsNone(self.lookup(self.api([self.run_record()], truncated=True)))
+
+    def test_a_pull_request_run_or_another_repository_does_not_cover(self):
+        for changes in ({"event": "pull_request"}, {"event": "merge_group"},
+                        {"head_repository": {"id": 6}}, {"repository": {"id": 6}}):
+            with self.subTest(changes=changes):
+                self.assertIsNone(self.lookup(self.api([self.run_record(**changes)])))
+
+    def test_an_artifact_of_a_fork_or_expired_or_renamed_is_not_followed(self):
+        for artifact in (self.artifact(run={"head_repository_id": 6}), self.artifact(expired=True),
+                         self.artifact(name="other"), {"name": self.NAME, "expired": False}):
+            self.assertIsNone(self.lookup(self.api([self.run_record()], artifacts=[artifact])))
+
+    def test_an_older_proof_counts_when_the_newest_marker_fails(self):
+        runs = [self.run_record(11), self.run_record(12, path=".github/workflows/other.yml")]
+        self.assertEqual(self.lookup(self.api(runs)), 11)
+
+    def test_an_api_error_means_run(self):
+        for broken in ("/artifacts?", "/actions/runs/11", "/jobs?", "/git/trees/"):
+            with self.subTest(broken=broken):
+                self.assertIsNone(self.lookup(self.api([self.run_record()], broken=broken)))
+        self.assertIsNone(self.lookup(self.api([self.run_record()]), repository_id=""))
+        self.assertIsNone(self.lookup(lambda path: {}))
 
 
 class Gate(unittest.TestCase):
@@ -294,7 +364,57 @@ class Table(unittest.TestCase):
                     self.assertEqual([f for f in files if not wanted(f".github/workflows/{f}")], [])
 
 
+def job_names(workflow, job_id):
+    """The names GitHub reports for one job of a workflow."""
+    def rows(job):
+        matrix = job.get("strategy", {}).get("matrix")
+        if matrix is None:
+            return [{}]
+        axes = {key: value for key, value in matrix.items() if key != "include"}
+        found = [dict(zip(axes, values)) for values in itertools.product(*axes.values())] if axes else []
+        return found + matrix.get("include", [])
+
+    def named(key, job):
+        template = job.get("name", key)
+        for row in rows(job):
+            name = template
+            for axis, value in row.items():
+                name = name.replace("${{ matrix.%s }}" % axis, str(value))
+            yield name
+
+    job = ALL[f"{workflow}.yml"]["jobs"][job_id]
+    if called(job) is None:
+        return list(named(job_id, job))
+    prefix = job.get("name", job_id)
+    return [f"{prefix} / {name}" for key, inner in ALL[called(job)]["jobs"].items()
+            for name in named(key, inner)]
+
+
 class Workflows(unittest.TestCase):
+    def test_a_proof_asks_for_the_names_the_jobs_of_the_group_really_have(self):
+        for workflow, spec in TABLE["workflows"].items():
+            for name, group in spec["groups"].items():
+                wanted = [one for job in group["jobs"] for one in job_names(workflow, job)]
+                with self.subTest(workflow=workflow, group=name):
+                    self.assertEqual(group["job_names"], wanted)
+                    self.assertEqual(len(set(wanted)), len(wanted))
+                    self.assertNotIn("${{", " ".join(wanted))
+
+    def test_checks_that_change_without_a_change_of_the_code_are_never_reused(self):
+        """Advisory databases move on their own."""
+        advisory = re.compile(r"^[^#\n]*(cargo[^\n]* audit\b|check[^\n]* advisories\b|advisories\.sh)", re.M)
+        where = {(name, job) for name, document in ALL.items()
+                 for job, spec in document["jobs"].items() for step in spec.get("steps", [])
+                 if advisory.search(step.get("run", ""))}
+        self.assertEqual(where, {("ci.yml", "advisories"), ("package-preview.yml", "validate")})
+        groups = TABLE["workflows"]["ci"]["groups"]
+        self.assertIs(groups["advisories"]["reuse"], False)
+        self.assertIn("advisories", TABLE["workflows"]["ci"]["gates"]["gate"])
+        script = (ROOT / "scripts/ci/advisories.sh").read_text()
+        self.assertEqual(len(re.findall(r"^cargo [^\n]*\baudit$", script, re.M)), 1)
+        self.assertEqual(len(re.findall(r"^cargo [^\n]*check advisories$", script, re.M)), 2)
+
+
     def test_every_job_is_the_plan_a_gate_in_a_group_a_build_or_named_as_exempt(self):
         for workflow, spec in TABLE["workflows"].items():
             grouped = [job for group in spec["groups"].values() for job in group["jobs"]]

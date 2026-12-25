@@ -21,6 +21,7 @@ env:
   SHARDS: "5"
 jobs:
   privileged-shard:
+    name: privileged-shard-${{ matrix.shard }}
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     strategy:

@@ -5,7 +5,9 @@
 
 import argparse
 from datetime import datetime
+import importlib.util
 import json
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -20,6 +22,16 @@ PLAN_JOB = "plan"
 CI_GATE = "gate"
 PRIV_WORKFLOW = ".github/workflows/privileged-tests.yml"
 PRIV_FULL_GATE = "gate-full"
+
+
+def reuse_plan():
+    """scripts/ci/reuse_plan.py: the one place that knows what proves a group."""
+    sys.dont_write_bytecode = True  # the checkout has to stay clean
+    path = Path(__file__).resolve().parent / "ci" / "reuse_plan.py"
+    spec = importlib.util.spec_from_file_location("reuse_plan", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def require(condition, message):
@@ -168,6 +180,39 @@ def check_jobs(repository, run_id, attempt, sha, gate, label="CI"):
             identifiers.add(identifier)
         page += 1
     check_verdict(jobs, gate)
+    return jobs
+
+
+def check_groups(jobs, repository, repository_id, workflow, gate):
+    """Every group of the gate ran green here or is proved by another run.
+
+    A green gate is not enough: a covered group is looked up and verified
+    again, for the content of this checkout.
+    """
+    reuse = reuse_plan()
+    table = json.loads(reuse.TABLE.read_text(encoding="utf-8"))
+    spec = table["workflows"][workflow]
+    entries = reuse.tree_entries(Path(git("rev-parse", "--show-toplevel")))
+    for name in spec["gates"][gate]:
+        group = spec["groups"][name]
+        if group.get("optional"):
+            continue
+        names = group["job_names"]
+        if all(jobs.get(job, {}).get("conclusion") == "success" for job in names):
+            for job in names:
+                check_gate(jobs[job])
+            continue
+        require(group.get("reuse", True), f"group {name} did not run and is never reused")
+        key = reuse.group_key(table, workflow, name, entries, {})
+        require(reuse.covering_run(api, repository, repository_id, table, workflow,
+                                   name, key, {}) is not None,
+                f"group {name} is neither green in the run nor proved by another run")
+
+
+def repository_id(run):
+    value = run["repository"].get("id")
+    require(positive(value), "invalid repository identity")
+    return value
 
 
 def canonical(pattern, description):
@@ -200,8 +245,10 @@ def main():
         require(positive(workflow_id) and workflow.get("path") == WORKFLOW, "invalid CI workflow identity")
         run_id = int(args.accepted_ci_run_id)
         run_endpoint = f"repos/{args.repository}/actions/runs/{run_id}"
-        attempt = check_run(api(run_endpoint), args.repository, run_id, workflow_id, args.sha, tree)
-        check_jobs(args.repository, run_id, attempt, args.sha, CI_GATE)
+        run = api(run_endpoint)
+        attempt = check_run(run, args.repository, run_id, workflow_id, args.sha, tree)
+        jobs = check_jobs(args.repository, run_id, attempt, args.sha, CI_GATE)
+        check_groups(jobs, args.repository, repository_id(run), "ci", CI_GATE)
         # Refuse an attempt that was superseded by a rerun during pagination.
         require(check_run(api(run_endpoint), args.repository, run_id, workflow_id, args.sha, tree) == attempt,
                 "CI run attempt changed while validating")
@@ -215,10 +262,13 @@ def main():
                     "invalid FULL workflow identity")
             full_run_id = int(full_id)
             full_endpoint = f"repos/{args.repository}/actions/runs/{full_run_id}"
-            full_attempt = check_priv_run(api(full_endpoint), args.repository, full_run_id,
+            full_run = api(full_endpoint)
+            full_attempt = check_priv_run(full_run, args.repository, full_run_id,
                                           priv_id, args.sha, tree)
-            check_jobs(args.repository, full_run_id, full_attempt, args.sha,
-                       PRIV_FULL_GATE, "FULL")
+            full_jobs = check_jobs(args.repository, full_run_id, full_attempt, args.sha,
+                                   PRIV_FULL_GATE, "FULL")
+            check_groups(full_jobs, args.repository, repository_id(full_run),
+                         "privileged-tests", PRIV_FULL_GATE)
             require(check_priv_run(api(full_endpoint), args.repository, full_run_id,
                                    priv_id, args.sha, tree) == full_attempt,
                     "FULL run attempt changed while validating")

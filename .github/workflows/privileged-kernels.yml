@@ -20,6 +20,7 @@ jobs:
   # (guests only). Each family is its own step with its own result rows. The
   # host leg runs them on the runner kernel, the others in virtme-ng guests.
   kernel:
+    name: kernel-${{ matrix.kernel }}
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     strategy:

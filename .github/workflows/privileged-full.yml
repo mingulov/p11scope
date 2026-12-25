@@ -87,6 +87,7 @@ jobs:
   # dispatch (pkcs11_check_full input); never on push. Gated exactly like
   # pkcs11-check-full but not release-gating.
   pkcs11-check-providers-full:
+    name: providers-full-${{ matrix.provider }}
     needs: pkcs11-check-full
     if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04

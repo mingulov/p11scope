@@ -4,10 +4,13 @@
 """Decide which job groups of a workflow have to run for this commit.
 
 scripts/ci/reuse-groups.json names the paths each group depends on.  The key of
-a group is a digest of the git tree entries of these paths.  A group whose key
-was stored by an earlier run of this repository (reuse_gate.py decides when to
-store one) is "covered" and does not run again.  Whatever cannot be decided
-runs: an API error, a path that no group names, an unknown artifact owner.
+a group is a digest of the git tree entries of these paths.  A run that passed a
+group stores its key (reuse_gate.py decides when).  The stored key only points
+at a run.  The group is "covered", and does not run again, when that run proves
+it: the expected workflow file, this repository, a push, dispatch or scheduled
+event, every job of the group successful, and the same key recomputed from the
+tree of that run's commit.  Whatever cannot be decided runs.
+scripts/check-package-preview-ci.py asks for the same proof before a release.
 
   reuse_plan.py plan --workflow ci [--only G] [--enable G] [--no-reuse]
                      [--variant name=value] [--idle]
@@ -17,6 +20,7 @@ runs: an API error, a path that no group names, an unknown artifact owner.
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -28,6 +32,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 TABLE = ROOT / "scripts" / "ci" / "reuse-groups.json"
 EVERYTHING = "**"
+# A pull request run tests a merge result, not its head commit.
+EVENTS = ("push", "workflow_dispatch", "schedule")
+CANDIDATES = 5
 
 
 def pattern(glob: str) -> re.Pattern[str]:
@@ -115,26 +122,88 @@ def gh_api(path: str) -> object:
     return json.loads(done.stdout)
 
 
-def covering_run(api, repository: str, repository_id: str, name: str) -> int | None:
-    """The run of this repository that stored `name`, or None.
+def run_jobs(api, repository: str, run_id: int) -> dict[str, str]:
+    """name -> conclusion of every job of the newest attempt of a run."""
+    jobs: dict[str, str] = {}
+    page, total = 1, None
+    while total is None or len(jobs) < total:
+        answer = api(f"repos/{repository}/actions/runs/{run_id}/jobs"
+                     f"?filter=latest&per_page=100&page={page}")
+        total = answer["total_count"]
+        if not answer["jobs"] and len(jobs) < total:
+            raise ValueError("incomplete job list")
+        for job in answer["jobs"]:
+            if job["name"] in jobs:
+                raise ValueError(f"two jobs named {job['name']!r}")
+            jobs[job["name"]] = job["conclusion"]
+        page += 1
+    return jobs
 
-    A pull request from a fork runs with its own repository as head, so an
-    artifact it uploads never counts.  Any error answers None: the group runs.
+
+def commit_entries(api, repository: str, commit: str) -> dict[str, str]:
+    """What tree_entries() says about a checkout of `commit`, asked of GitHub."""
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError("not a commit")
+    answer = api(f"repos/{repository}/git/trees/{commit}?recursive=1")
+    if answer["truncated"] is not False:
+        raise ValueError("truncated tree")
+    return {item["path"]: f"{item['mode']} {item['sha']}"
+            for item in answer["tree"] if item["type"] != "tree"}
+
+
+def check_proof(api, repository: str, repository_id: int, table: dict, workflow: str,
+                group: str, key: str, run_id: int, variants: dict[str, str]) -> None:
+    """Raise unless run `run_id` really passed this group for this content."""
+    def require(condition: bool, why: str) -> None:
+        if not condition:
+            raise ValueError(f"run {run_id}: {why}")
+
+    run = api(f"repos/{repository}/actions/runs/{run_id}")
+    require(run["id"] == run_id, "another run was returned")
+    require(run["path"] == f".github/workflows/{workflow}.yml", "another workflow")
+    require(run["event"] in EVENTS, f"a {run['event']} run")
+    require(run["repository"]["id"] == repository_id
+            and run["head_repository"]["id"] == repository_id, "another repository")
+    jobs = run_jobs(api, repository, run_id)
+    names = table["workflows"][workflow]["groups"][group]["job_names"]
+    red = [name for name in names if jobs.get(name) != "success"]
+    require(bool(names) and not red, f"not green: {', '.join(red)}")
+    entries = commit_entries(api, repository, run["head_sha"])
+    require(group_key(table, workflow, group, entries, variants) == key,
+            "the key does not belong to its commit")
+
+
+def covering_run(api, repository: str, repository_id: str, table: dict, workflow: str,
+                 group: str, key: str, variants: dict[str, str]) -> int | None:
+    """The newest run that proves this group for this key, or None.
+
+    Any mismatch and any error answers None: the group runs.
     """
+    name = artifact_name(workflow, group, key)
     try:
-        answer = api(f"repos/{repository}/actions/artifacts?name={name}&per_page=100")
         wanted = int(repository_id)
+        answer = api(f"repos/{repository}/actions/artifacts?name={name}&per_page=100")
+        candidates = set()
         for artifact in answer["artifacts"]:
             run = artifact.get("workflow_run") or {}
+            # A pull request from a fork has its own repository as head.
             if (artifact.get("name") == name
                     and artifact.get("expired") is False
                     and run.get("repository_id") == wanted
                     and run.get("head_repository_id") == wanted
                     and type(run.get("id")) is int):
-                return run["id"]
+                candidates.add(run["id"])
     except Exception as error:  # noqa: BLE001 - every failure means "run"
         print(f"reuse: lookup of {name} failed ({type(error).__name__}); the group runs",
               file=sys.stderr)
+        return None
+    for run_id in sorted(candidates, reverse=True)[:CANDIDATES]:
+        try:
+            check_proof(api, repository, wanted, table, workflow, group, key, run_id, variants)
+            return run_id
+        except Exception as error:  # noqa: BLE001 - an unproved marker is ignored
+            print(f"reuse: {name} is not proved ({type(error).__name__}: {error})",
+                  file=sys.stderr)
     return None
 
 
@@ -167,7 +236,7 @@ def plan(table: dict, workflow: str, entries: dict[str, str], lookup, *,
             continue
         run = None
         if reuse and group.get("reuse", True):
-            run = lookup(artifact_name(workflow, name, keys[name]))
+            run = lookup(name, keys[name])
         state[name] = "run" if run is None else "covered"
         if run is not None:
             runs[name] = run
@@ -249,12 +318,14 @@ def main(argv: list[str]) -> int:
 
     repository = os.environ.get("GITHUB_REPOSITORY", "")
     repository_id = os.environ.get("GITHUB_REPOSITORY_ID", "")
+    variants = dict(item.split("=", 1) for item in arguments.variant)
+    api = functools.lru_cache(maxsize=None)(gh_api)
     result = plan(
         table, arguments.workflow, tree_entries(ROOT),
-        lambda name: covering_run(gh_api, repository, repository_id, name),
+        lambda group, key: covering_run(api, repository, repository_id, table,
+                                        arguments.workflow, group, key, variants),
         only=arguments.only, enable=arguments.enable, reuse=not arguments.no_reuse,
-        variants=dict(item.split("=", 1) for item in arguments.variant),
-        idle=arguments.idle,
+        variants=variants, idle=arguments.idle,
     )
     emit("GITHUB_OUTPUT", "".join(f"{key}={value}\n" for key, value in outputs(result).items()))
     emit("GITHUB_STEP_SUMMARY", summary(result))

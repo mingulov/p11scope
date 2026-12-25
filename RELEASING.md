@@ -122,13 +122,21 @@ branch cancels the running one.
 
 A workflow does not repeat what is already green. Its `plan` job computes a
 key per job group from the git tree of the paths the group depends on
-(`scripts/ci/reuse-groups.json`); a group whose key an earlier run of this
-repository stored is covered and skipped, and the plan's summary names that
+(`scripts/ci/reuse-groups.json`). A run that passed the group stored that key.
+The stored key only points at the run: the group is covered and skipped when the
+run behind it is of the same workflow file and repository, was started by a
+push, a dispatch or the schedule (not a pull request), passed every job of the
+group, and the key recomputed from the tree of its commit is the same. Any
+mismatch or API error runs the group. The plan's summary names the covering
 run. A gate succeeds when every group ran green or is covered. When all of
 them are covered the gate job is skipped and `plan` has a `covered: gate`
 step, so a push of unchanged content to `main` is one short job per workflow.
 Stored keys last 30 days. A dispatch with `reuse` switched off, and the weekly
 scheduled run, ignore them.
+
+`cargo audit` and the advisory check of `cargo deny` change their answer without
+a change of the code. They are the `advisories` job
+(`scripts/ci/advisories.sh`), which is never covered and runs for every commit.
 
 `task/**` and `split/**` pushes run the light split proof only.
 `integration/**` updates qualify via their open PR. PRs and merge queues test
@@ -196,8 +204,10 @@ actual `ci.yml` run ID. `capture_mode` selects `full`, `p0` or `both` (default
 `both`); `jobs` selects a canonical integer from 1 through 16 (default `2`).
 The workflow requires the selected run to have completed successfully in this
 repository, on the checkout's exact SHA and tree, with its `gate` job green (or
-covered, as above) in that run's current attempt. A missing, failed or
-unexecuted gate and API errors refuse; there is no automatic search for a
+covered, as above) in that run's current attempt. It does not take the gate's
+word for a covered group: it proves each one again from the covering run, as
+above, and it runs `scripts/ci/advisories.sh` itself before anything is built.
+A missing, failed or unexecuted gate, an unproved group and API errors refuse; there is no automatic search for a
 different run. Dispatch `package-preview` from the release tag or `main` so the
 file attestations name that ref, not a `tmp/ci` branch.
 

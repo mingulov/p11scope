@@ -4,6 +4,7 @@
 """Package-only orchestration at the real helper and extracted shell seams."""
 
 import copy
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -27,8 +28,21 @@ ATTEMPT = 2
 FULL_RUN_ID = 43
 PRIV_WORKFLOW_ID = 72
 FULL_GATE = "gate-full"
-# What the acceptance helper asks of a run: the plan job and its one gate.
-REQUIRED = ("plan", "gate")
+TABLE = ROOT / "scripts/ci/reuse-groups.json"
+PROOF_RUN_ID = 99
+PROOF_SHA = "c" * 40
+
+
+def group_jobs(workflow, gate):
+    """The job names of every group a release asks of one gate."""
+    spec = json.loads(TABLE.read_text())["workflows"][workflow]
+    return tuple(name for group in spec["gates"][gate] if not spec["groups"][group].get("optional")
+                 for name in spec["groups"][group]["job_names"])
+
+
+# What the acceptance helper asks of a run: the plan job, its one gate and,
+# unless another run proves them, the jobs of the gate's groups.
+REQUIRED = ("plan", "gate", *group_jobs("ci", "gate"))
 
 
 def workflow():
@@ -68,8 +82,8 @@ class PackagePreviewTests(unittest.TestCase):
         self.run = {
             "id": RUN_ID, "workflow_id": WORKFLOW_ID, "path": ".github/workflows/ci.yml",
             "status": "completed", "conclusion": "success", "head_sha": self.sha,
-            "run_attempt": ATTEMPT, "repository": {"full_name": REPOSITORY},
-            "head_repository": {"full_name": REPOSITORY},
+            "run_attempt": ATTEMPT, "repository": {"full_name": REPOSITORY, "id": 5},
+            "head_repository": {"full_name": REPOSITORY, "id": 5},
             "head_commit": {"id": self.sha, "tree_id": self.tree},
         }
         self.jobs = [self.job(index, name) for index, name in enumerate(REQUIRED, 1)]
@@ -77,19 +91,27 @@ class PackagePreviewTests(unittest.TestCase):
             "id": FULL_RUN_ID, "workflow_id": PRIV_WORKFLOW_ID,
             "path": ".github/workflows/privileged-tests.yml",
             "status": "completed", "conclusion": "success", "head_sha": self.sha,
-            "run_attempt": ATTEMPT, "repository": {"full_name": REPOSITORY},
-            "head_repository": {"full_name": REPOSITORY},
+            "run_attempt": ATTEMPT, "repository": {"full_name": REPOSITORY, "id": 5},
+            "head_repository": {"full_name": REPOSITORY, "id": 5},
             "head_commit": {"id": self.sha, "tree_id": self.tree},
         }
-        self.full_jobs = [self.job(500, FULL_GATE, run_id=FULL_RUN_ID),
-                          self.job(501, "plan", run_id=FULL_RUN_ID)]
+        self.full_jobs = [self.job(500 + index, name, run_id=FULL_RUN_ID) for index, name in enumerate(
+            (FULL_GATE, "plan", *group_jobs("privileged-tests", FULL_GATE)))]
         (self.bin / "gh").write_text('''#!/usr/bin/env python3
 import json, os, pathlib, sys
 api = pathlib.Path(os.environ["FAKE_API"])
 with open(os.environ["FAKE_REQUESTS"], "a") as out:
     out.write(json.dumps(sys.argv[1:]) + "\\n")
 path = sys.argv[-1]
-if "/attempts/" in path:
+if "/actions/artifacts?" in path:
+    name = "artifacts"
+elif "/git/trees/" in path:
+    name = "proof-tree"
+elif "/runs/PROOF_RUN_ID/" in path:
+    name = "proof-jobs"
+elif path.endswith("/runs/PROOF_RUN_ID"):
+    name = "proof-run"
+elif "/attempts/" in path:
     page = path.rsplit("page=", 1)[1]
     name = ("full-jobs-" if f"/runs/{FULL_RUN_ID}/" in path else "jobs-") + page
 elif path.endswith("/workflows/privileged-tests.yml"):
@@ -106,12 +128,33 @@ else:
 if (api / (name + ".fail")).exists():
     sys.exit(29)
 sys.stdout.write((api / name).read_text())
-'''.replace("FULL_RUN_ID", str(FULL_RUN_ID)))
+'''.replace("PROOF_RUN_ID", str(PROOF_RUN_ID)).replace("FULL_RUN_ID", str(FULL_RUN_ID)))
         (self.bin / "gh").chmod(0o700)
 
     def git(self, *args):
         return subprocess.check_output(["git", "-c", "core.hooksPath=/dev/null", *args],
                                        cwd=self.repo, env=self.env, text=True)
+
+    def mark(self, group, entries=None, **run):
+        """An earlier run that stored the key of one ci group for this checkout."""
+        spec = importlib.util.spec_from_file_location("reuse_plan", ROOT / "scripts/ci/reuse_plan.py")
+        reuse = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(reuse)
+        table = json.loads(TABLE.read_text())
+        here = reuse.tree_entries(self.repo)
+        name = reuse.artifact_name("ci", group, reuse.group_key(table, "ci", group, here, {}))
+        (self.api / "artifacts").write_text(json.dumps({"artifacts": [{
+            "name": name, "expired": False, "workflow_run": {
+                "id": PROOF_RUN_ID, "repository_id": 5, "head_repository_id": 5}}]}))
+        (self.api / "proof-run").write_text(json.dumps({
+            "id": PROOF_RUN_ID, "path": ".github/workflows/ci.yml", "event": "push",
+            "head_sha": PROOF_SHA, "repository": {"id": 5}, "head_repository": {"id": 5}, **run}))
+        names = table["workflows"]["ci"]["groups"][group]["job_names"]
+        (self.api / "proof-jobs").write_text(json.dumps({"total_count": len(names), "jobs": [
+            {"name": job, "conclusion": "success"} for job in names]}))
+        (self.api / "proof-tree").write_text(json.dumps({"truncated": False, "tree": [
+            {"path": path, "mode": value.split()[0], "sha": value.split()[1], "type": "blob"}
+            for path, value in (entries or here).items()]}))
 
     def job(self, index, name, run_id=RUN_ID):
         return {
@@ -283,8 +326,39 @@ sys.stdout.write((api / name).read_text())
                         job["conclusion"] = change
                     self.assert_refused(self.validate())
 
+    def uncovered(self, group):
+        """Drop one group's jobs from the accepted run: it was covered there."""
+        names = json.loads(TABLE.read_text())["workflows"]["ci"]["groups"][group]["job_names"]
+        self.jobs = [job for job in self.jobs if job["name"] not in names]
+
+    def test_a_covered_group_is_proved_again_before_a_release(self):
+        self.uncovered("tests")
+        self.assert_refused(self.validate())
+        self.mark("tests")
+        self.assertEqual(self.outputs(self.validate())["sha"], self.sha)
+
+    def test_a_marker_from_another_workflow_a_red_group_or_another_tree_is_refused(self):
+        self.uncovered("lint")
+        for label, change in (
+                ("another workflow", {"path": ".github/workflows/bpf-kernels.yml"}),
+                ("a pull request", {"event": "pull_request"}),
+                ("another tree", {"entries": {"tracked": "100644 " + "d" * 40}})):
+            with self.subTest(label=label):
+                self.mark("lint", **change)
+                self.assert_refused(self.validate())
+        self.mark("lint")
+        self.assertEqual(self.outputs(self.validate())["sha"], self.sha)
+        (self.api / "proof-jobs").write_text(json.dumps(
+            {"total_count": 1, "jobs": [{"name": "lint", "conclusion": "failure"}]}))
+        self.assert_refused(self.validate())
+
+    def test_a_group_that_is_never_reused_must_have_run_in_the_accepted_run(self):
+        self.uncovered("advisories")
+        self.mark("advisories")
+        self.assert_refused(self.validate())
+
     def test_a_covered_gate_qualifies_only_when_the_plan_says_so(self):
-        plan, gate = self.jobs
+        plan, gate = self.jobs[:2]
         gate["conclusion"] = "skipped"
         gate["steps"] = []
         self.assert_refused(self.validate())
@@ -357,6 +431,9 @@ sys.stdout.write((api / name).read_text())
         scripts = self.repo / "scripts"
         scripts.mkdir()
         shutil.copyfile(HELPER, scripts / HELPER.name)
+        (scripts / "ci").mkdir(exist_ok=True)
+        for name in ("reuse_plan.py", "reuse-groups.json"):
+            shutil.copyfile(ROOT / "scripts/ci" / name, scripts / "ci" / name)
         self.git("add", "scripts")
         self.git("-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid",
                  "-c", "commit.gpgsign=false", "commit", "-qm", "fixture: validation helper")
@@ -389,6 +466,9 @@ sys.stdout.write((api / name).read_text())
         scripts = self.repo / "scripts"
         scripts.mkdir()
         shutil.copyfile(HELPER, scripts / HELPER.name)
+        (scripts / "ci").mkdir(exist_ok=True)
+        for name in ("reuse_plan.py", "reuse-groups.json"):
+            shutil.copyfile(ROOT / "scripts/ci" / name, scripts / "ci" / name)
         self.git("add", "scripts")
         self.git("-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid",
                  "-c", "commit.gpgsign=false", "commit", "-qm", "fixture: validation helper")
@@ -1067,7 +1147,7 @@ else:
         self.assertEqual(set(document["jobs"]), {"validate", "package", "attest", "install-test",
                                                 "container-image"})
         standard = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
-        self.assertLessEqual(set(REQUIRED), set(standard["jobs"]))
+        self.assertLessEqual({"plan", "gate"}, set(standard["jobs"]))
         pins = {item["uses"]
                 for path in (ROOT / ".github/workflows").glob("*.yml") if path != WORKFLOW
                 for job in yaml.safe_load(path.read_text())["jobs"].values()

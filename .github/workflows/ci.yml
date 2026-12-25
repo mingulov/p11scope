@@ -167,11 +167,47 @@ jobs:
       candidate_sha: ${{ github.sha }}
       artifact_run_id: ${{ inputs.artifact_run_id }}
       run_k2: ${{ inputs.run_k2 }}
+  # New advisories appear without a change of the code, so this group is never
+  # covered: it runs for every commit, green or not.
+  advisories:
+    needs: plan
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' &&
+      fromJSON(needs.plan.outputs.state).advisories == 'run' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal
+      - name: Cache keys
+        id: keys
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
+      - id: cargo-audit
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-${{ env.CI_TOOL_AUDIT }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
+      - if: steps.cargo-audit.outputs.cache-hit != 'true'
+        run: cargo +"$(cat .release-rust-version)" install cargo-audit --version "$CI_TOOL_AUDIT" --locked
+      - id: cargo-deny
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-deny
+          key: cargo-deny-${{ env.CI_TOOL_DENY }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
+      - if: steps.cargo-deny.outputs.cache-hit != 'true'
+        run: cargo +"$(cat .release-rust-version)" install cargo-deny --version "$CI_TOOL_DENY" --locked
+      - name: Reconstruct pinned dependency sources
+        run: python3 -I scripts/prepare-dependencies.py
+      - run: scripts/ci/advisories.sh
   # Formatting, clippy (gnu, the wide profile and the shipped musl), the P0
   # compile checks, the diagnostic-object inventory test, feature
   # host-admission regressions, script lints, advisories and licences.
   lint:
-    needs: plan
+    # After advisories only so that the two do not hold two runners at once.
+    needs: [plan, advisories]
     if: >-
       ${{ !cancelled() && needs.plan.result == 'success' &&
       fromJSON(needs.plan.outputs.state).lint == 'run' }}
@@ -348,15 +384,7 @@ jobs:
             shellcheck -S error "$dir"/*.sh
           done
       - run: ruff check scripts/ tests/python/
-      # Advisory and licence gates.
-      - if: ${{ !cancelled() }}
-        id: cargo-audit
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cargo/bin/cargo-audit
-          key: cargo-audit-${{ env.CI_TOOL_AUDIT }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
-      - if: ${{ !cancelled() && (steps.cargo-audit.outputs.cache-hit != 'true') }}
-        run: cargo +"$(cat .release-rust-version)" install cargo-audit --version "$CI_TOOL_AUDIT" --locked
+      # Licence, ban and source gates. Advisories are the advisories job.
       - if: ${{ !cancelled() }}
         id: cargo-deny
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -365,14 +393,12 @@ jobs:
           key: cargo-deny-${{ env.CI_TOOL_DENY }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
       - if: ${{ !cancelled() && (steps.cargo-deny.outputs.cache-hit != 'true') }}
         run: cargo +"$(cat .release-rust-version)" install cargo-deny --version "$CI_TOOL_DENY" --locked
-      - if: ${{ !cancelled() }}
-        run: cargo +"$(cat .release-rust-version)" audit
       # The host and BPF crates have separate Cargo roots and license policies.
       # The BPF-only GPL-2.0-only allowance must not leak into the host graph.
       - if: ${{ !cancelled() }}
-        run: cargo +"$(cat .release-rust-version)" deny --locked check
+        run: cargo +"$(cat .release-rust-version)" deny --locked check bans licenses sources
       - if: ${{ !cancelled() }}
-        run: cargo +"$(cat .release-rust-version)" deny --locked --manifest-path crates/ebpf/Cargo.toml --config deny-ebpf.toml check
+        run: cargo +"$(cat .release-rust-version)" deny --locked --manifest-path crates/ebpf/Cargo.toml --config deny-ebpf.toml check bans licenses sources
   # The workspace test gate minus artifact_contracts (the contracts shards
   # run that target), plus the standalone vendored-dependency unit tests.
   tests:
@@ -464,6 +490,7 @@ jobs:
       fromJSON(needs.plan.outputs.state).bpf_noninterference == 'run' }}
     uses: ./.github/workflows/ci-bpf-noninterference.yml
   contracts:
+    name: contracts-${{ matrix.shard }}
     needs: [plan, lint]
     if: >-
       ${{ !cancelled() && needs.plan.result == 'success' &&
@@ -826,7 +853,7 @@ jobs:
   # The one verdict of this workflow: every group ran green or is covered.
   # It stores the key of each group that ran green.
   gate:
-    needs: [plan, lint, tests, bpf-noninterference, contracts, scripts, privileged-e2e, release-preview]
+    needs: [plan, advisories, lint, tests, bpf-noninterference, contracts, scripts, privileged-e2e, release-preview]
     if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.gate == 'run') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10

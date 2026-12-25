@@ -50,10 +50,13 @@ concurrency:
   cancel-in-progress: false
 env:
   CI_TOOL_BPF_LINKER: 0.10.4
+  CI_TOOL_AUDIT: 0.22.2
+  CI_TOOL_DENY: 0.20.2
   UBUNTU_APT_SNAPSHOT: 20260810T000000Z
 jobs:
   validate:
     runs-on: ubuntu-26.04
+    timeout-minutes: 45
     outputs:
       sha: ${{ steps.accept.outputs.sha }}
       tree: ${{ steps.accept.outputs.tree }}
@@ -94,6 +97,14 @@ jobs:
             "${full_args[@]}" \
             --capture-mode "$CAPTURE_MODE" --jobs "$BUILD_JOBS")
           printf '%s\n' "$accepted" >>"$GITHUB_OUTPUT"
+      # Advisories appear without a change of the code, so the accepted run's
+      # verdict is not reused: nothing is built over a new one.
+      - run: timeout --signal=TERM --kill-after=60s 300 rustup toolchain install "$(cat .release-rust-version)" --profile minimal
+      - run: timeout --signal=TERM --kill-after=60s 600 cargo +"$(cat .release-rust-version)" install cargo-audit --version "$CI_TOOL_AUDIT" --locked
+      - run: timeout --signal=TERM --kill-after=60s 600 cargo +"$(cat .release-rust-version)" install cargo-deny --version "$CI_TOOL_DENY" --locked
+      - name: Reconstruct pinned dependency sources
+        run: timeout --signal=TERM --kill-after=60s 300 python3 -I scripts/prepare-dependencies.py
+      - run: timeout --signal=TERM --kill-after=60s 600 scripts/ci/advisories.sh
   package:
     name: package-${{ matrix.mode }}
     needs: validate

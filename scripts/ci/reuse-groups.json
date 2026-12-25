@@ -149,6 +149,7 @@
   "ci": {
    "gates": {
     "gate": [
+     "advisories",
      "lint",
      "tests",
      "bpf_noninterference",
@@ -158,12 +159,27 @@
     ]
    },
    "groups": {
+    "advisories": {
+     "jobs": [
+      "advisories"
+     ],
+     "include": [
+      "**"
+     ],
+     "reuse": false,
+     "job_names": [
+      "advisories"
+     ]
+    },
     "lint": {
      "jobs": [
       "lint"
      ],
      "include": [
       "**"
+     ],
+     "job_names": [
+      "lint"
      ]
     },
     "tests": {
@@ -173,6 +189,13 @@
      ],
      "include": [
       "**"
+     ],
+     "job_names": [
+      "tests",
+      "contracts-1",
+      "contracts-2",
+      "contracts-3",
+      "contracts-4"
      ]
     },
     "bpf_noninterference": {
@@ -193,6 +216,9 @@
      ],
      "exclude": [
       "@test_only"
+     ],
+     "job_names": [
+      "bpf-noninterference / bpf-noninterference"
      ]
     },
     "scripts": {
@@ -201,6 +227,9 @@
      ],
      "include": [
       "**"
+     ],
+     "job_names": [
+      "scripts / scripts"
      ]
     },
     "privileged_e2e": {
@@ -212,7 +241,10 @@
      ],
      "optional": true,
      "on_request": true,
-     "reuse": false
+     "reuse": false,
+     "job_names": [
+      "privileged-e2e"
+     ]
     },
     "release_preview": {
      "jobs": [
@@ -223,7 +255,10 @@
      ],
      "optional": true,
      "on_request": true,
-     "reuse": false
+     "reuse": false,
+     "job_names": [
+      "release-preview"
+     ]
     }
    },
    "support": {},
@@ -261,6 +296,15 @@
      ],
      "exclude": [
       "@tooling"
+     ],
+     "job_names": [
+      "lib / privileged-shard-0",
+      "lib / privileged-shard-1",
+      "lib / privileged-shard-2",
+      "lib / privileged-shard-3",
+      "lib / privileged-shard-4",
+      "lib / journal-cells",
+      "lib / privileged-summary"
      ]
     },
     "kernels": {
@@ -283,6 +327,16 @@
      "exclude": [
       "@tooling",
       "@test_only"
+     ],
+     "job_names": [
+      "kernels / kernel-host",
+      "kernels / kernel-v6.6.157",
+      "kernels / kernel-v6.12.111",
+      "kernels / kernel-v6.18.58",
+      "kernels / kernel-v7.3.1",
+      "kernels / kernel-v7.4",
+      "kernels / kernel-rocky-9.9-5.14.0-741.29.1.el9_9.x86_64",
+      "kernels / load-checks"
      ]
     },
     "installed": {
@@ -309,6 +363,13 @@
      "exclude": [
       "@tooling_but_suite_runner",
       "@test_only"
+     ],
+     "job_names": [
+      "installed / installed-cells",
+      "installed / browser-cells",
+      "installed / root-integration",
+      "installed / privacy-canaries",
+      "installed / container-image"
      ]
     },
     "full": {
@@ -325,6 +386,11 @@
      "exclude": [
       "@tooling",
       "@test_only"
+     ],
+     "job_names": [
+      "full / pkcs11-check-full",
+      "full / providers-full-kryoptic",
+      "full / providers-full-haskoki"
      ]
     }
    },
@@ -376,6 +442,10 @@
      "exclude": [
       "@tooling",
       "@test_only"
+     ],
+     "job_names": [
+      "package-v072",
+      "upgrade-checks"
      ]
     }
    },

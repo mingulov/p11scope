@@ -884,6 +884,18 @@ when a process asks for it again. A package upgrade puts a
 new file in place of the old one and does not change the bytes of the one in
 use.
 
+`inventory` reads a file again when its times, its mode or its number of links
+changed. Until the reading ends, calls through that file are held back, and
+then reported under their program. If the content is different, the calls since
+the last moment at which the file was known to be the old one are in a gap that
+names the program. A file whose metadata changes all the time is never read to
+its end; its calls then stay held back until the end of the capture, which
+waits two seconds for such a file and then puts them in a gap. If the content
+is changed and changed back between two looks at the file, p11scope does not
+notice it. On an overlay file system the second reading would prove nothing,
+because the kernel shows two files under one number there: any change of the
+metadata counts as a change of the file.
+
 ### Copy-up in-place truncation
 
 A spanning capture now attributes both sides of a container copy-up,

@@ -17,6 +17,17 @@ versioned separately and are opaque, exact dispatch keys.
 - A library on FUSE, NFS, 9p or bcachefs that p11scope refused because it did
   not know the file system is now accepted when the kernel shows exactly this
   file in the memory map.
+- `inventory --system` stopped naming a program once anything about its
+  provider library changed except the content: `touch`, `chmod`, `chown`, a
+  hard link added or removed, a copy renamed over it. Its later calls stood in
+  gaps without a program, and the gaps said that the process had ended. The
+  file is now read again in small steps. With the same content everything goes
+  on, and no gap is reported. Calls made while it is read are reported a
+  moment later, under the program that made them.
+- When the content of a provider library does change during `inventory`, the
+  calls made before stay with the old file, the new content is counted as a
+  new file, and the calls that belong to neither for certain are in one gap
+  that names the program and says that the library file was changed.
 - `inventory --event-log` with a bare file name such as `events.jsonl`, in a
   directory where an earlier run had left rotated files, lost the event log
   at the first rotation: the run numbered its rotations from 1 again, found

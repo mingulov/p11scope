@@ -828,7 +828,7 @@ inventory_present::reload_disclosure_privileged_tests::privileged_inventory_relo
 # (src/forced_cells.rs). Under a minute each.
 forced_cells::moving_mapping::privileged_forced_moving_mapping_is_hooked_soon_after_it_stops
 forced_cells::skipped_hook::privileged_forced_skipped_program_change_hook_does_not_end_the_recording
-forced_cells::file_change::privileged_forced_file_change_keeps_every_call_accounted
+forced_cells::file_change::privileged_forced_file_change_keeps_the_program_named
 forced_cells::burst_at_end::privileged_forced_burst_at_the_end_is_counted_in_the_programs_row
 # Typed counter readers: real anonymous native maps, with no program load,
 # attach, external workload or opt-in object build required.
@@ -1275,25 +1275,21 @@ EXPECTED_FAILURE_TESTS=(
 discovery::engine::tests::exit_loader_balanced_benign_transaction_needs_no_terminal_truncation
 inventory::privileged_tests::privileged_identity_kernel_sweep_cell_lp64
 inventory::privileged_tests::privileged_identity_kernel_multipass_reuse_lp64
-forced_cells::file_change::privileged_forced_file_change_keeps_the_program_named
 )
 XFAIL_REASONS=(
 "expected failure: R57 future positive, RED until a provider-free settlement receipt lands (unprivileged, no BPF or root); an unexpected pass un-ignores the cell"
 "expected failure: D3d forced-kernel positive gate fails at exactly-one-module for gate-k1.so on loop and physical btrfs alike (stale-vs-product verdict belongs to src/inventory/privileged_tests.rs); an unexpected pass promotes the cell to the btrfs group"
 "expected failure: D3d forced-kernel positive gate fails at exactly-one-module for gate-k2.so on loop and physical btrfs alike (stale-vs-product verdict belongs to src/inventory/privileged_tests.rs); an unexpected pass promotes the cell to the btrfs group"
-"expected failure: decision 99, open: calls made after a provider file's metadata changes stand in gaps and lose their program; an unexpected pass moves the cell to the default list"
 )
 XFAIL_SIGNATURES=(
 "R57: balanced benign exit-time work needs a strong settlement receipt"
 "exactly one module for gate-k1.so"
 "exactly one module for gate-k2.so"
-"decision 99: calls after a file metadata change lose their program"
 )
 XFAIL_OWNERS=(
 "src/discovery/engine_tests.rs"
 "src/inventory/privileged_tests.rs"
 "src/inventory/privileged_tests.rs"
-"src/forced_cells/file_change.rs"
 )
 
 # Typed known-failing rows (tests/known-failing.json). They are not part of

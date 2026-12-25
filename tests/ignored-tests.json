@@ -967,6 +967,12 @@
       }
     },
     {
+      "file": "src/discovery/identity/file_proof/tests.rs",
+      "path": "discovery::identity::file_proof::tests::time_from_a_change_to_the_answer",
+      "reason": "measurement: reads a 200 MB file",
+      "cell": "performance"
+    },
+    {
       "file": "src/discovery/engine_tests.rs",
       "path": "discovery::engine::tests::collected_graph_peak_fits_pool_at_system_scale",
       "reason": "scale: system-population graph sizing, time measured not gated (R-40); run by exact selector at V2 and L",
@@ -2606,14 +2612,8 @@
     },
     {
       "file": "src/forced_cells/file_change.rs",
-      "path": "forced_cells::file_change::privileged_forced_file_change_keeps_every_call_accounted",
-      "reason": "privileged: changes a library file's metadata during a capture (root, BPF, SoftHSM)",
-      "cell": "privileged"
-    },
-    {
-      "file": "src/forced_cells/file_change.rs",
       "path": "forced_cells::file_change::privileged_forced_file_change_keeps_the_program_named",
-      "reason": "privileged: expected failure until a metadata change keeps the program named (root, BPF, SoftHSM)",
+      "reason": "privileged: changes library files under running programs during a capture (root, BPF, SoftHSM)",
       "cell": "privileged"
     },
     {

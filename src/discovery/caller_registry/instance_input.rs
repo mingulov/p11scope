@@ -354,8 +354,12 @@ impl CallerRegistry {
             Some(&mut self.joint_reduce.assoc_fallback),
             remaining,
         );
+        let unproved = record.feed.take_unproved();
         self.instance_state.semantic_refused =
             self.instance_state.semantic_refused.saturating_add(refused);
+        if unproved != 0 {
+            self.count_lost_staged_calls(id, unproved, CallLoss::ProofFailed);
+        }
         // Seals consume heads and failures close segments — even a
         // Held batch may have made partial progress — so refresh
         // both Births queues however the delivery lands.

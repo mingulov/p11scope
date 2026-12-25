@@ -280,7 +280,33 @@ impl JointStaging {
             // An unrelated loss subject cannot hide a later End needed by
             // the admission head. Work through the SAME original spans once.
             let Some(effect) = batch.advance_effect() else {
-                return (SealBatchProgress::Held, refused);
+                if !batch.effects_complete() {
+                    return (SealBatchProgress::Held, refused);
+                }
+                // The seal is decided and names no end for this call: its
+                // beginning went with a lost stretch of the journal. No later
+                // look at the same seal can change that, and the calls behind
+                // it have their proof.
+                *remaining -= 1;
+                let head = self.staged.pop_front().expect("staging is not empty");
+                self.frontier = head.position;
+                self.unproved = self.unproved.saturating_add(1);
+                let (outcome, count) = self.replay_without_proof(
+                    head,
+                    reducer,
+                    keyuse,
+                    instance,
+                    sink,
+                    ledger,
+                    assoc_fallback.as_deref_mut(),
+                );
+                refused = refused.saturating_add(count);
+                if outcome {
+                    replayed += 1;
+                } else {
+                    disposed += 1;
+                }
+                continue;
             };
             *remaining -= 1;
             if let Some(effect) = effect {
@@ -426,47 +452,21 @@ impl JointStaging {
             batch.note_head_disposed();
             head.release(ledger);
         } else {
-            let early_release = head.resource_origin.is_none() && !ledger.has_reserver();
-            if early_release {
-                ledger.release(head.position, head.charged_bytes());
-            }
-            {
-                let mut tee = KeyUseTee {
-                    outer: sink,
-                    keyuse,
-                    instance,
-                    shared: Some(&mut *ledger),
-                    fallback: assoc_fallback,
-                    source: head.resource_origin.as_ref(),
-                };
-                match reducer.observe_joint_with_resources(
-                    &head.facts,
-                    &head.origin,
-                    &[],
-                    &crate::keymeta::CompletionEvidence::NONE,
-                    // Seal-less fallback replay: no gap evidence,
-                    // so internal stays unproven (conservative).
-                    false,
-                    &mut tee,
-                ) {
-                    Ok(count) => {
-                        refused = count;
-                        self.reduced = self.reduced.saturating_add(1);
-                        self.fallback_replayed = self.fallback_replayed.saturating_add(1);
-                        batch.note_head_replayed();
-                    }
-                    Err(_) => {
-                        reducer.invalidate_with_effects(&mut tee);
-                        self.history_disposed = self.history_disposed.saturating_add(1);
-                        batch.note_head_disposed();
-                        batch.note_resource_failure();
-                    }
-                }
-            }
-            if early_release {
-                drop(head);
+            let (replayed, count) = self.replay_without_proof(
+                head,
+                reducer,
+                keyuse,
+                instance,
+                sink,
+                ledger,
+                assoc_fallback,
+            );
+            refused = count;
+            if replayed {
+                batch.note_head_replayed();
             } else {
-                head.release(ledger);
+                batch.note_head_disposed();
+                batch.note_resource_failure();
             }
         }
         if self.staged.is_empty() {

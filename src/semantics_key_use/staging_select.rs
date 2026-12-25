@@ -19,6 +19,7 @@ impl JointStaging {
             reduced: 0,
             history_disposed: 0,
             history_disposed_baseline: 0,
+            unproved: 0,
             fallback_replayed: 0,
             unsealable_direct: 0,
             pre_attach_direct: 0,
@@ -91,6 +92,11 @@ impl JointStaging {
 
     pub(crate) fn mode(&self) -> FeedMode {
         self.mode
+    }
+
+    /// Calls passed without a key since the last look, for their named gap.
+    pub(crate) fn take_unproved(&mut self) -> u64 {
+        std::mem::take(&mut self.unproved)
     }
 
     /// Consumed-H0-position frontier for replay tests.

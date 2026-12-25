@@ -764,3 +764,44 @@ fn joint_machine_seal_scan_finishes_within_one_poll_that_has_time() {
     assert!(reads[0] > 0, "the seal reads its process");
     assert_eq!(reads[0], reads[1], "reads without and with many slices");
 }
+
+/// The journal lost the beginning of a call, and complete calls follow it. The
+/// seal knows nothing of that call and never will: it is counted without its
+/// key, and the calls behind it keep theirs. Waiting for it held the batch
+/// until the watchdog gave all of them up.
+#[test]
+fn a_call_the_seal_does_not_know_does_not_hold_the_calls_behind_it() {
+    use crate::inventory_semantics::JointServiceProgress;
+    let mut fixture = MachineScene::new(1);
+    fixture.prime(1);
+    let pid = std::process::id();
+    let (_, unknown) = fixture.scene.encoded(pid, 0, "C_SignInit", 2);
+    let (begin, end) = fixture.scene.encoded(pid, 0, "C_SignInit", 3);
+    let reduced = watchdog_feed_states(&fixture, 0)[0].1.2;
+    let source = fixture.scene.drain.source_mut();
+    source.push_record(unknown[24..392].to_vec());
+    source.push_record(begin.to_vec());
+    source.push_record(end.to_vec());
+    fixture.machine.begin_commit(true).unwrap();
+    let mut polls = 0;
+    while fixture.service(1024) != Ok(JointServiceProgress::Published) {
+        polls += 1;
+        assert!(
+            polls < 32,
+            "held in {:?}: {:?}",
+            fixture.machine.diagnostic_snapshot_for_test(),
+            watchdog_feed_states(&fixture, 0)
+        );
+    }
+    let feed = watchdog_feed_states(&fixture, 0)[0].1;
+    assert_eq!(
+        feed.0,
+        crate::semantics_key_use::FeedMode::Joint,
+        "key tracking goes on"
+    );
+    assert_eq!((feed.1, feed.2 - reduced), (0, 2), "both calls are counted");
+    assert_eq!(
+        watchdog_named_losses(&fixture),
+        [(1, "the proof of their key history failed")]
+    );
+}

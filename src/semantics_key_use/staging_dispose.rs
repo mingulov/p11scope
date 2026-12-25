@@ -174,6 +174,62 @@ impl JointStaging {
         (replayed, refused)
     }
 
+    /// Replay one head through ordinary S1 without a receipt: the call keeps
+    /// what S1 saw of it, its key stays unknown. False when it had to be
+    /// disposed for want of resources.
+    #[allow(clippy::too_many_arguments)] // The same pipeline borrows as every replay.
+    pub(super) fn replay_without_proof<S: OperationSink>(
+        &mut self,
+        head: StagedCall,
+        reducer: &mut EdgeSemantics,
+        keyuse: &mut KeyUseReducer,
+        instance: RegistryInstanceId,
+        sink: &mut S,
+        ledger: &mut crate::semantics_objects::journal::StagingLedger,
+        assoc_fallback: Option<&mut crate::semantics_objects::journal::StagingLedger>,
+    ) -> (bool, u64) {
+        // A charge without resource custody goes first, so that the replayed
+        // open can mint its association at a byte limit.
+        let early_release = head.resource_origin.is_none() && !ledger.has_reserver();
+        if early_release {
+            ledger.release(head.position, head.charged_bytes());
+        }
+        let mut tee = KeyUseTee {
+            outer: sink,
+            keyuse,
+            instance,
+            shared: Some(&mut *ledger),
+            fallback: assoc_fallback,
+            source: head.resource_origin.as_ref(),
+        };
+        let outcome = match reducer.observe_joint_with_resources(
+            &head.facts,
+            &head.origin,
+            &[],
+            &crate::keymeta::CompletionEvidence::NONE,
+            // No gap evidence, so internal stays unproven (conservative).
+            false,
+            &mut tee,
+        ) {
+            Ok(refused) => {
+                self.reduced = self.reduced.saturating_add(1);
+                self.fallback_replayed = self.fallback_replayed.saturating_add(1);
+                (true, refused)
+            }
+            Err(_) => {
+                reducer.invalidate_with_effects(&mut tee);
+                self.history_disposed = self.history_disposed.saturating_add(1);
+                (false, 0)
+            }
+        };
+        if early_release {
+            drop(head);
+        } else {
+            head.release(ledger);
+        }
+        outcome
+    }
+
     /// Invalidate live operation authority (terminals first), before
     /// any disposal accounting. Terminals feed the key-use reducer
     /// too, so open rows close as Unknown instead of leaking.

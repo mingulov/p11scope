@@ -312,6 +312,9 @@ pub(crate) struct JointStaging {
     /// be proved for them, so the projection counts them as not
     /// attributed (`proof_refused_fallback`).
     fallback_replayed: u64,
+    /// Calls a decided seal had no proof for, passed without a key and not
+    /// told to the registry yet.
+    unproved: u64,
     /// Affecting calls the frozen endpoint table cannot seal
     /// (negative-only or unclassified), reduced S1-direct: counted
     /// as not attributed (`unmodelled_call_shape`).

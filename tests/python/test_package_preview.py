@@ -401,7 +401,7 @@ sys.stdout.write((api / name).read_text())
                 else:
                     self.assert_refused(result)
 
-    def test_a_failure_of_a_wider_campaign_withdraws_the_default_pass(self):
+    def test_a_failure_under_another_campaign_withdraws_the_default_pass(self):
         reuse, table = self.reuse(), json.loads(TABLE.read_text())
         for campaign in ("long", "all"):
             with self.subTest(campaign=campaign):
@@ -413,6 +413,27 @@ sys.stdout.write((api / name).read_text())
                     "name": name, "expired": False, "created_at": "2026-10-30T00:00:00Z",
                     "workflow_run": {"id": 950, "repository_id": 5, "head_repository_id": 5}}]}))
                 self.assert_refused(self.validate())
+
+    def red(self, workflow, group, run_id, when):
+        """A stored failure of this content in run `run_id`."""
+        reuse, table = self.reuse(), json.loads(TABLE.read_text())
+        key = reuse.group_key(table, workflow, group, reuse.tree_entries(self.repo), {"campaign": "default"})
+        name = reuse.red_name(workflow, group, key)
+        (self.api / f"artifacts-{name}").write_text(json.dumps({"artifacts": [{
+            "name": name, "expired": False, "created_at": when, "workflow_run": {
+                "id": run_id, "repository_id": 5, "head_repository_id": 5}}]}))
+
+    def test_one_repeated_job_does_not_outweigh_a_failure_of_another_run(self):
+        # The accepted run's jobs finished on the 29th; one of them again on the 31st.
+        names = json.loads(TABLE.read_text())["workflows"]["ci"]["groups"]["tests"]["job_names"]
+        [job] = [job for job in self.jobs if job["name"] == names[0]]
+        job["completed_at"] = "2026-10-31T00:00:00Z"
+        self.red("ci", "tests", 950, "2026-10-30T00:00:00Z")
+        self.assert_refused(self.validate())
+
+    def test_the_accepted_run_answers_for_its_own_earlier_failure(self):
+        self.red("ci", "tests", RUN_ID, "2026-10-30T00:00:00Z")
+        self.assertEqual(self.outputs(self.validate())["sha"], self.sha)
 
     def test_a_commit_whose_root_tests_never_ran_is_refused(self):
         """A green ci run and a green FULL run are not enough for a release."""

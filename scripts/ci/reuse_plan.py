@@ -159,7 +159,7 @@ def check_proof(api, repository: str, repository_id: int, table: dict, workflow:
                 group: str, key: str, run_id: int, variants: dict[str, str]) -> str:
     """Raise unless run `run_id` really passed this group for this content.
 
-    Answers when the last job of the group finished.
+    Answers when the first of the group's jobs finished.
     """
     def require(condition: bool, why: str) -> None:
         if not condition:
@@ -180,7 +180,7 @@ def check_proof(api, repository: str, repository_id: int, table: dict, workflow:
             "the key does not belong to its commit")
     finished = [jobs[name].get("completed_at") for name in names]
     require(all(isinstance(when, str) and when for when in finished), "a job without an end time")
-    return max(finished)
+    return min(finished)
 
 
 def red_name(workflow: str, group: str, key: str) -> str:
@@ -205,60 +205,74 @@ def markers(api, repository: str, wanted: int, name: str, undated: str) -> dict[
     return found
 
 
-def red_keys(table: dict, workflow: str, group: str, entries: dict[str, str],
-             variants: dict[str, str]) -> list[str]:
-    """The keys of this content under every variant whose run includes the asked one.
-
-    The table lists the values of a variant so that each runs what the ones
-    before it run: a failure of a later one is a failure of the asked one.
-    """
-    wider = [variants]
+def variant_keys(table: dict, workflow: str, group: str, entries: dict[str, str],
+                 variants: dict[str, str]) -> list[str]:
+    """The keys of this content under every value of the group's variants."""
+    wanted = [variants]
     for item in table["workflows"][workflow]["groups"][group].get("variant", []):
-        order = table.get("variants", {}).get(item, [])
-        if variants.get(item) in order:
-            values = order[order.index(variants[item]):]
-            wider = [{**one, item: value} for one in wider for value in values]
-    return [group_key(table, workflow, group, entries, one) for one in wider]
+        values = sorted({*table.get("variants", {}).get(item, []), variants.get(item, "")})
+        wanted = [{**one, item: value} for one in wanted for value in values]
+    return [group_key(table, workflow, group, entries, one) for one in wanted]
 
 
-def newest_red(api, repository: str, wanted: int, workflow: str, group: str,
-               keys: list[str]) -> str:
-    """When this content last failed, "" if never. A red without a date is the newest."""
-    return max((when for key in keys for when in
-                markers(api, repository, wanted, red_name(workflow, group, key), "~").values()),
-               default="")
+def failures(api, repository: str, wanted: int, table: dict, workflow: str, group: str,
+             entries: dict[str, str], variants: dict[str, str]) -> dict[int, str]:
+    """run id -> when that run stored a failure of this content, under any variant.
+
+    A failure without a date is the newest.
+    """
+    found: dict[int, str] = {}
+    for key in variant_keys(table, workflow, group, entries, variants):
+        name = red_name(workflow, group, key)
+        for run_id, when in markers(api, repository, wanted, name, "~").items():
+            found[run_id] = max(when, found.get(run_id, ""))
+    return found
+
+
+def withdrawn_by(failed: dict[int, str], run_id: int, finished: str) -> str:
+    """The failure that takes back the pass of run `run_id`, "" if none.
+
+    `finished` is when the first of the group's jobs ended: every one of them
+    has to be newer than the newest failure of another run.  The run's own
+    failure is of an earlier attempt, and the job results of its newest attempt
+    are the proof.
+    """
+    newest = max((when for other, when in failed.items() if other != run_id), default="")
+    return newest if finished <= newest else ""
 
 
 def covering_run(api, repository: str, repository_id: str, table: dict, workflow: str,
                  group: str, entries: dict[str, str], variants: dict[str, str]) -> int | None:
     """The newest run that proves this group for this content, or None.
 
-    A green that is not newer than the last failure of the same content is
-    withdrawn. Any mismatch and any error answers None: the group runs.
+    A later failure of the same content withdraws a pass (withdrawn_by). Any
+    mismatch and any error answers None: the group runs.
     """
     key = group_key(table, workflow, group, entries, variants)
     name = artifact_name(workflow, group, key)
     try:
         wanted = int(repository_id)
         green = markers(api, repository, wanted, name, "")
-        red = newest_red(api, repository, wanted, workflow, group, red_keys(
-            table, workflow, group, entries, variants)) if green else ""
+        failed = failures(api, repository, wanted, table, workflow, group, entries,
+                          variants) if green else {}
     except Exception as error:  # noqa: BLE001 - every failure means "run"
         print(f"reuse: lookup of {name} failed ({type(error).__name__}); the group runs",
               file=sys.stderr)
         return None
     # A marker is stored after its jobs, so an older marker needs no look. A
     # newer one proves nothing: a partly repeated run stores it again.
-    candidates = [run_id for run_id, when in green.items() if not red or when > red]
+    candidates = [run_id for run_id, when in green.items()
+                  if not withdrawn_by(failed, run_id, when)]
     if len(candidates) < len(green):
-        print(f"reuse: {name} failed on {red}; a run not newer than that does not count",
+        print(f"reuse: {name} failed later; a run not newer than that does not count",
               file=sys.stderr)
     for run_id in sorted(candidates, reverse=True)[:CANDIDATES]:
         try:
             finished = check_proof(
                 api, repository, wanted, table, workflow, group, key, run_id, variants)
-            if red and finished <= red:
-                raise ValueError(f"run {run_id}: its jobs finished before the failure of {red}")
+            red = withdrawn_by(failed, run_id, finished)
+            if red:
+                raise ValueError(f"run {run_id}: not every job is newer than the failure of {red}")
             return run_id
         except Exception as error:  # noqa: BLE001 - an unproved marker is ignored
             print(f"reuse: {name} is not proved ({type(error).__name__}: {error})",

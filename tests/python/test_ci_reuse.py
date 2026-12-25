@@ -231,11 +231,11 @@ class Proof(unittest.TestCase):
             {"name": "build", "conclusion": "success"}])])))
 
     def test_a_newer_failure_of_the_same_content_withdraws_the_green(self):
-        green = self.artifact(11)
+        green = self.artifact(11)  # its jobs finished at second 11
         for label, red, covered in (
                 ("older failure", self.red(9), 11),
                 ("newer failure", self.red(12), None),
-                ("same moment", self.red(11), None),
+                ("same moment", self.red(9, created_at="2026-10-01T00:00:11Z"), None),
                 ("undated failure", self.red(9, created_at=None), None),
                 ("a fork's failure", self.red(12, run={"head_repository_id": 6}), 11)):
             with self.subTest(label=label):
@@ -243,30 +243,39 @@ class Proof(unittest.TestCase):
         api = self.api([self.run_record()], [green], broken="name=red-")
         self.assertIsNone(self.lookup(api))
 
-    def test_a_marker_stored_again_does_not_make_old_jobs_newer_than_a_failure(self):
-        """A partly repeated run stores its markers anew for jobs that did not run again."""
+    def test_every_job_has_to_be_newer_than_a_failure_of_another_run(self):
+        """One repeated job does not make its group new, although the marker is stored anew."""
         green = self.artifact(11, created_at="2026-10-01T00:00:30Z")
         red = self.red(9, created_at="2026-10-01T00:00:20Z")
         record = self.run_record()
         self.assertIsNone(self.lookup(self.api([record], [green, red])))
-        record["jobs"][1]["completed_at"] = "2026-10-01T00:00:25Z"
+        record["jobs"][0]["completed_at"] = "2026-10-01T00:00:25Z"
+        self.assertIsNone(self.lookup(self.api([record], [green, red])))
+        record["jobs"][1]["completed_at"] = "2026-10-01T00:00:26Z"
         self.assertEqual(self.lookup(self.api([record], [green, red])), 11)
         record["jobs"][1]["completed_at"] = None
         self.assertIsNone(self.lookup(self.api([record], [green, red])))
 
-    def test_a_failure_of_a_run_with_more_cells_withdraws_the_green(self):
+    def test_the_repeated_failed_jobs_of_a_run_count_against_its_own_failure(self):
+        """The newest attempt's job results are the proof; a carried-over job keeps its time."""
+        green = self.artifact(11, created_at="2026-10-01T00:00:30Z")
+        own = self.red(11, created_at="2026-10-01T00:00:20Z")
+        record = self.run_record()
+        record["jobs"][1]["completed_at"] = "2026-10-01T00:00:25Z"
+        self.assertEqual(self.lookup(self.api([record], [green, own])), 11)
+
+    def test_a_failure_under_any_campaign_withdraws_every_campaign(self):
+        values = ("default", "long", "all")
         keys = {value: PLAN.group_key(self.TABLE, "w", "code", self.ENTRIES, {"campaign": value})
-                for value in ("default", "long", "all")}
-        for asked, failed, covered in (
-                ("default", "default", None), ("default", "long", None), ("default", "all", None),
-                ("long", "default", 11), ("long", "all", None), ("all", "long", 11)):
-            with self.subTest(asked=asked, failed=failed):
-                green = self.artifact(11, name=PLAN.artifact_name("w", "code", keys[asked]))
-                red = self.red(12, name=PLAN.red_name("w", "code", keys[failed]))
-                record = self.run_record()
-                api = self.api([record], [green, red])
-                # The proof recomputes the key of the asked campaign.
-                self.assertEqual(self.lookup(api, variants={"campaign": asked}), covered)
+                for value in values}
+        for asked, failed in itertools.product(values, values):
+            green = self.artifact(11, name=PLAN.artifact_name("w", "code", keys[asked]))
+            for red_run, covered in ((12, None), (9, 11)):
+                with self.subTest(asked=asked, failed=failed, red=red_run):
+                    red = self.red(red_run, name=PLAN.red_name("w", "code", keys[failed]))
+                    api = self.api([self.run_record()], [green, red])
+                    # The proof recomputes the key of the asked campaign.
+                    self.assertEqual(self.lookup(api, variants={"campaign": asked}), covered)
 
     def test_a_marker_whose_key_does_not_belong_to_its_commit_does_not_cover(self):
         self.assertIsNone(self.lookup(self.api([self.run_record(entries=self.OTHER)])))

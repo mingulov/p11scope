@@ -214,9 +214,10 @@ def check_groups(jobs, repository, repository_id, workflow, gate):
             for job in names:
                 check_gate(jobs[job])
             if reusable:
-                red = reuse.newest_red(api, repository, repository_id, workflow, name, reuse.red_keys(
-                    table, workflow, name, entries, RELEASE_VARIANTS))
-                require(not red or red < max(jobs[job]["completed_at"] for job in names),
+                failed = reuse.failures(api, repository, repository_id, table, workflow,
+                                        name, entries, RELEASE_VARIANTS)
+                require(not reuse.withdrawn_by(failed, jobs[names[0]]["run_id"],
+                                               min(jobs[job]["completed_at"] for job in names)),
                         f"group {name} failed on this content after the accepted run passed it")
             continue
         require(reusable, f"group {name} did not run and is never reused")

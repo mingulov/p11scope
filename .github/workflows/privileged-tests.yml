@@ -728,6 +728,14 @@ jobs:
           if-no-files-found: error
           retention-days: 30
           overwrite: true
+      - if: ${{ !cancelled() && steps.judge.outputs.red_lib == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: red-reuse-privileged-tests-lib-${{ fromJSON(needs.plan.outputs.keys).lib }}
+          path: ${{ runner.temp }}/reuse/lib.txt
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
       - if: ${{ !cancelled() && steps.judge.outputs.green_kernels == 'true' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -736,10 +744,26 @@ jobs:
           if-no-files-found: error
           retention-days: 30
           overwrite: true
+      - if: ${{ !cancelled() && steps.judge.outputs.red_kernels == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: red-reuse-privileged-tests-kernels-${{ fromJSON(needs.plan.outputs.keys).kernels }}
+          path: ${{ runner.temp }}/reuse/kernels.txt
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
       - if: ${{ !cancelled() && steps.judge.outputs.green_installed == 'true' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: reuse-privileged-tests-installed-${{ fromJSON(needs.plan.outputs.keys).installed }}
+          path: ${{ runner.temp }}/reuse/installed.txt
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+      - if: ${{ !cancelled() && steps.judge.outputs.red_installed == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: red-reuse-privileged-tests-installed-${{ fromJSON(needs.plan.outputs.keys).installed }}
           path: ${{ runner.temp }}/reuse/installed.txt
           if-no-files-found: error
           retention-days: 30
@@ -762,6 +786,14 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: reuse-privileged-tests-full-${{ fromJSON(needs.plan.outputs.keys).full }}
+          path: ${{ runner.temp }}/reuse/full.txt
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+      - if: ${{ !cancelled() && steps.judge.outputs.red_full == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: red-reuse-privileged-tests-full-${{ fromJSON(needs.plan.outputs.keys).full }}
           path: ${{ runner.temp }}/reuse/full.txt
           if-no-files-found: error
           retention-days: 30

@@ -174,30 +174,54 @@ def check_proof(api, repository: str, repository_id: int, table: dict, workflow:
             "the key does not belong to its commit")
 
 
+def red_name(workflow: str, group: str, key: str) -> str:
+    """The marker a gate stores when the jobs of a group failed."""
+    return "red-" + artifact_name(workflow, group, key)
+
+
+def markers(api, repository: str, wanted: int, name: str, undated: str) -> dict[int, str]:
+    """run id -> when this repository's own run stored the marker `name`."""
+    answer = api(f"repos/{repository}/actions/artifacts?name={name}&per_page=100")
+    found: dict[int, str] = {}
+    for artifact in answer["artifacts"]:
+        run = artifact.get("workflow_run") or {}
+        # A pull request from a fork has its own repository as head.
+        if (artifact.get("name") == name
+                and artifact.get("expired") is False
+                and run.get("repository_id") == wanted
+                and run.get("head_repository_id") == wanted
+                and type(run.get("id")) is int):
+            when = artifact.get("created_at") or undated
+            found[run["id"]] = max(when, found.get(run["id"], ""))
+    return found
+
+
+def newest_red(api, repository: str, wanted: int, workflow: str, group: str, key: str) -> str:
+    """When this content last failed, "" if never. A red without a date is the newest."""
+    name = red_name(workflow, group, key)
+    return max(markers(api, repository, wanted, name, "~").values(), default="")
+
+
 def covering_run(api, repository: str, repository_id: str, table: dict, workflow: str,
                  group: str, key: str, variants: dict[str, str]) -> int | None:
     """The newest run that proves this group for this key, or None.
 
-    Any mismatch and any error answers None: the group runs.
+    A green that is not newer than the last failure of the same content is
+    withdrawn. Any mismatch and any error answers None: the group runs.
     """
     name = artifact_name(workflow, group, key)
     try:
         wanted = int(repository_id)
-        answer = api(f"repos/{repository}/actions/artifacts?name={name}&per_page=100")
-        candidates = set()
-        for artifact in answer["artifacts"]:
-            run = artifact.get("workflow_run") or {}
-            # A pull request from a fork has its own repository as head.
-            if (artifact.get("name") == name
-                    and artifact.get("expired") is False
-                    and run.get("repository_id") == wanted
-                    and run.get("head_repository_id") == wanted
-                    and type(run.get("id")) is int):
-                candidates.add(run["id"])
+        green = markers(api, repository, wanted, name, "")
+        red = newest_red(api, repository, wanted, workflow, group, key) if green else ""
     except Exception as error:  # noqa: BLE001 - every failure means "run"
         print(f"reuse: lookup of {name} failed ({type(error).__name__}); the group runs",
               file=sys.stderr)
         return None
+    candidates = [run_id for run_id, when in green.items() if not red or when > red]
+    if len(candidates) < len(green):
+        print(f"reuse: {name} failed on {red}; a run not newer than that does not count",
+              file=sys.stderr)
     for run_id in sorted(candidates, reverse=True)[:CANDIDATES]:
         try:
             check_proof(api, repository, wanted, table, workflow, group, key, run_id, variants)

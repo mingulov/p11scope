@@ -209,12 +209,17 @@ def check_groups(jobs, repository, repository_id, workflow, gate):
         if group.get("optional"):
             continue
         names = group["job_names"]
+        reusable = group.get("reuse", True)
+        key = reuse.group_key(table, workflow, name, entries, RELEASE_VARIANTS)
         if all(jobs.get(job, {}).get("conclusion") == "success" for job in names):
             for job in names:
                 check_gate(jobs[job])
+            if reusable:
+                red = reuse.newest_red(api, repository, repository_id, workflow, name, key)
+                require(not red or red < max(jobs[job]["completed_at"] for job in names),
+                        f"group {name} failed on this content after the accepted run passed it")
             continue
-        require(group.get("reuse", True), f"group {name} did not run and is never reused")
-        key = reuse.group_key(table, workflow, name, entries, RELEASE_VARIANTS)
+        require(reusable, f"group {name} did not run and is never reused")
         require(reuse.covering_run(api, repository, repository_id, table, workflow,
                                    name, key, RELEASE_VARIANTS) is not None,
                 f"{workflow} group {name} has no green run of this content")

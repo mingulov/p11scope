@@ -210,6 +210,11 @@ sys.stdout.write((api / name).read_text())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return dict(line.split("=", 1) for line in result.stdout.splitlines())
 
+    def run_requests(self):
+        """The API paths asked for, without the lookups of stored markers."""
+        calls = [json.loads(line)[-1] for line in self.requests.read_text().splitlines()]
+        return [path for path in calls if "/actions/artifacts?" not in path]
+
     def assert_refused(self, result):
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stdout, "", "a refusal must not publish job outputs")
@@ -223,9 +228,8 @@ sys.stdout.write((api / name).read_text())
             {"mode": "full", "artifact": "release-preview-public-assets", "public": "public"},
             {"mode": "p0", "artifact": "release-preview-public-assets-p0", "public": "public-p0"},
         ]})
-        calls = [json.loads(line) for line in self.requests.read_text().splitlines()]
-        # The named run first; the proofs of the other gates follow.
-        self.assertEqual([call[-1] for call in calls][:4], [
+        # The named run first; marker lookups and the proofs come on top.
+        self.assertEqual(self.run_requests()[:4], [
             f"repos/{REPOSITORY}/actions/workflows/ci.yml",
             f"repos/{REPOSITORY}/actions/runs/42",
             f"repos/{REPOSITORY}/actions/runs/42/attempts/2/jobs?per_page=100&page=1",
@@ -242,9 +246,8 @@ sys.stdout.write((api / name).read_text())
     def test_full_run_validates_on_the_exact_sha(self):
         output = self.outputs(self.validate("--accepted-pkcs11-full-run-id", str(FULL_RUN_ID)))
         self.assertEqual(output["sha"], self.sha)
-        calls = [json.loads(line) for line in self.requests.read_text().splitlines()]
-        # The two named runs first; the proofs of the other gates follow.
-        self.assertEqual([call[-1] for call in calls][:8], [
+        # The two named runs first; marker lookups and the proofs come on top.
+        self.assertEqual(self.run_requests()[:8], [
             f"repos/{REPOSITORY}/actions/workflows/ci.yml",
             f"repos/{REPOSITORY}/actions/runs/42",
             f"repos/{REPOSITORY}/actions/runs/42/attempts/2/jobs?per_page=100&page=1",
@@ -258,11 +261,11 @@ sys.stdout.write((api / name).read_text())
     def test_full_required_but_missing_refuses_after_ci(self):
         result = self.validate("--require-pkcs11-full")
         self.assert_refused(result)
-        calls = [json.loads(line) for line in self.requests.read_text().splitlines()]
         # CI validated first (four calls), then the missing FULL ID refused
         # before any FULL API call.
+        calls = self.run_requests()
         self.assertEqual(len(calls), 4)
-        self.assertTrue(all("privileged-tests" not in call[-1] for call in calls))
+        self.assertTrue(all("privileged-tests" not in call for call in calls))
 
     def test_full_wrong_run_job_or_sha_refuses(self):
         baseline_run = copy.deepcopy(self.full_run)
@@ -372,6 +375,28 @@ sys.stdout.write((api / name).read_text())
         (self.api / f"proof-jobs-{number}").write_text(json.dumps(
             {"total_count": 1, "jobs": [{"name": "lint", "conclusion": "failure"}]}))
         self.assert_refused(self.validate())
+
+    def test_a_later_failure_of_the_same_content_refuses(self):
+        reuse, table = self.reuse(), json.loads(TABLE.read_text())
+        for workflow, group, when, accepted in (
+                ("privileged-tests", "lib", "2026-10-30T00:00:00Z", False),
+                ("privileged-tests", "lib", "2026-10-27T00:00:00Z", True),
+                ("ci", "lint", "2026-10-30T00:00:00Z", False),
+                ("ci", "lint", "2026-10-28T00:00:00Z", True)):
+            with self.subTest(group=group, failed=when):
+                self.setUp()
+                here = reuse.tree_entries(self.repo)
+                variants = {"campaign": "default"}
+                name = reuse.red_name(workflow, group,
+                                      reuse.group_key(table, workflow, group, here, variants))
+                (self.api / f"artifacts-{name}").write_text(json.dumps({"artifacts": [{
+                    "name": name, "expired": False, "created_at": when, "workflow_run": {
+                        "id": 950, "repository_id": 5, "head_repository_id": 5}}]}))
+                result = self.validate()
+                if accepted:
+                    self.assertEqual(self.outputs(result)["sha"], self.sha)
+                else:
+                    self.assert_refused(result)
 
     def test_a_commit_whose_root_tests_never_ran_is_refused(self):
         """A green ci run and a green FULL run are not enough for a release."""

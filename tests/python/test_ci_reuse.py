@@ -175,7 +175,11 @@ class Proof(unittest.TestCase):
     def artifact(self, run_id=11, **changes):
         run = {"id": run_id, "repository_id": 5, "head_repository_id": 5}
         run.update(changes.pop("run", {}))
-        return {"name": self.NAME, "expired": False, "workflow_run": run, **changes}
+        return {"name": self.NAME, "expired": False, "workflow_run": run,
+                "created_at": f"2026-10-01T00:00:{run_id:02d}Z", **changes}
+
+    def red(self, run_id, **changes):
+        return self.artifact(run_id, name="red-" + self.NAME, **changes)
 
     def api(self, runs, artifacts=None, broken=None, truncated=False, page=100):
         records = {record["id"]: record for record in runs}
@@ -186,7 +190,8 @@ class Proof(unittest.TestCase):
             if broken and broken in path:
                 raise subprocess.CalledProcessError(1, "gh")
             if "/actions/artifacts?" in path:
-                return {"artifacts": artifacts}
+                name = path.split("name=")[1].split("&")[0]
+                return {"artifacts": [one for one in artifacts if one["name"] == name]}
             if "/git/trees/" in path:
                 record = records[int(path.split("/git/trees/")[1].split("?")[0], 16)]
                 tree = [{"path": name, "mode": value.split()[0], "sha": value.split()[1],
@@ -221,6 +226,19 @@ class Proof(unittest.TestCase):
                 self.assertIsNone(self.lookup(self.api([self.run_record(jobs=jobs)])))
         self.assertIsNone(self.lookup(self.api([self.run_record(jobs=[
             {"name": "build", "conclusion": "success"}])])))
+
+    def test_a_newer_failure_of_the_same_content_withdraws_the_green(self):
+        green = self.artifact(11)
+        for label, red, covered in (
+                ("older failure", self.red(9), 11),
+                ("newer failure", self.red(12), None),
+                ("same moment", self.red(11), None),
+                ("undated failure", self.red(9, created_at=None), None),
+                ("a fork's failure", self.red(12, run={"head_repository_id": 6}), 11)):
+            with self.subTest(label=label):
+                self.assertEqual(self.lookup(self.api([self.run_record()], [green, red])), covered)
+        api = self.api([self.run_record()], [green], broken="name=red-")
+        self.assertIsNone(self.lookup(api))
 
     def test_a_marker_whose_key_does_not_belong_to_its_commit_does_not_cover(self):
         self.assertIsNone(self.lookup(self.api([self.run_record(entries=self.OTHER)])))
@@ -295,6 +313,16 @@ class Gate(unittest.TestCase):
         green, problems = self.judge(build="failure")
         self.assertEqual(green, [])
         self.assertTrue(problems)
+
+    def test_only_a_failure_marks_a_group_red(self):
+        def red(state=None, **results):
+            needed = {name: {"result": value} for name, value in results.items()}
+            return GATE.failed(self.TABLE, "w", "gate", state or self.RUN, needed)
+
+        self.assertEqual(red(a1="failure", b="success"), ["a"])
+        self.assertEqual(red(build="failure", a1="skipped", b="skipped"), ["a", "b"])
+        self.assertEqual(red(a1="cancelled", b="skipped"), [])
+        self.assertEqual(red({**self.RUN, "a": "covered"}, a1="failure"), [])
 
     def test_a_job_the_table_does_not_know_is_red(self):
         self.assertTrue(self.judge(newjob="success")[1])
@@ -515,24 +543,26 @@ class Workflows(unittest.TestCase):
             self.assertEqual(in_gates(spec), sorted(spec["groups"]), workflow)
 
     def test_each_gate_stores_the_key_of_every_group_it_can_reuse(self):
+        """And the red marker that withdraws it when the same content fails."""
         for workflow, spec in TABLE["workflows"].items():
             for gate, members in spec["gates"].items():
-                stored = {}
+                stored = {"green": {}, "red": {}}
                 for step in REUSING[workflow]["jobs"][gate]["steps"]:
                     if step.get("uses", "").startswith("actions/upload-artifact@"):
                         name = step["with"]["name"]
-                        group = name.split("-" + "${{")[0].removeprefix(f"reuse-{workflow}-")
-                        stored[group] = step
+                        colour = "red" if name.startswith("red-") else "green"
+                        group = name.split("-" + "${{")[0].split(f"reuse-{workflow}-")[1]
+                        stored[colour][group] = step
                 reusable = [name for name in members if spec["groups"][name].get("reuse", True)]
-                with self.subTest(workflow=workflow, gate=gate):
-                    self.assertEqual(sorted(stored), sorted(reusable))
-                    for name, step in stored.items():
-                        self.assertEqual(
-                            step["with"]["name"],
-                            PLAN.artifact_name(workflow, name, f"${{{{ fromJSON(needs.plan.outputs.keys).{name} }}}}"))
-                        self.assertEqual(step["with"]["retention-days"], 30)
-                        self.assertIn(f"steps.judge.outputs.green_{name} == 'true'", step["if"])
-                        self.assertIn("!cancelled()", step["if"])
+                for colour, marker in (("green", PLAN.artifact_name), ("red", PLAN.red_name)):
+                    with self.subTest(workflow=workflow, gate=gate, colour=colour):
+                        self.assertEqual(sorted(stored[colour]), sorted(reusable))
+                        for name, step in stored[colour].items():
+                            self.assertEqual(step["with"]["name"], marker(
+                                workflow, name, f"${{{{ fromJSON(needs.plan.outputs.keys).{name} }}}}"))
+                            self.assertEqual(step["with"]["retention-days"], 30)
+                            self.assertIn(f"steps.judge.outputs.{colour}_{name} == 'true'", step["if"])
+                            self.assertIn("!cancelled()", step["if"])
 
     def test_a_job_is_skipped_only_when_the_plan_says_so(self):
         for workflow, spec in TABLE["workflows"].items():

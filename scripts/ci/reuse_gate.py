@@ -5,8 +5,10 @@
 
 Reads PLAN_STATE (the plan's state output), NEEDS (toJSON(needs)) and
 scripts/ci/reuse-groups.json.  Writes one output `green_<group>=true` for each
-group that ran and was green, so that its key is stored, and exits nonzero
-when any asked job did not succeed.  A cancelled or skipped job is never green.
+group that ran and was green, so that its key is stored, `red_<group>=true` for
+each that failed, so that an older green of the same content is withdrawn, and
+exits nonzero when any asked job did not succeed.  A cancelled or skipped job
+is neither.
 """
 
 from __future__ import annotations
@@ -65,6 +67,19 @@ def judge(table: dict, workflow: str, gate: str, state: dict, needs: dict) -> tu
     return green, problems
 
 
+def failed(table: dict, workflow: str, gate: str, state: dict, needs: dict) -> list[str]:
+    """Groups that had to run and have a failed job, their own or a build for them."""
+    spec = table["workflows"][workflow]
+    red = []
+    for name in spec["gates"][gate]:
+        jobs = list(spec["groups"][name]["jobs"])
+        jobs += [job for job, users in spec.get("support", {}).items() if name in users]
+        if state.get(name) == "run" and any(
+                needs.get(job, {}).get("result") == "failure" for job in jobs):
+            red.append(name)
+    return red
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--workflow", required=True)
@@ -72,14 +87,14 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--markers", type=Path, help="write one file per green group here")
     arguments = parser.parse_args(argv)
     table = json.loads(TABLE.read_text(encoding="utf-8"))
-    green, problems = judge(
-        table, arguments.workflow, arguments.gate,
-        json.loads(os.environ.get("PLAN_STATE") or "{}"),
-        json.loads(os.environ["NEEDS"]),
-    )
+    inputs = (table, arguments.workflow, arguments.gate,
+              json.loads(os.environ.get("PLAN_STATE") or "{}"),
+              json.loads(os.environ["NEEDS"]))
+    green, problems = judge(*inputs)
+    red = failed(*inputs)
     if arguments.markers:
         arguments.markers.mkdir(parents=True, exist_ok=True)
-        for name in green:
+        for name in (*green, *red):
             (arguments.markers / f"{name}.txt").write_text(
                 f"run {os.environ.get('GITHUB_RUN_ID', '')} commit {os.environ.get('GITHUB_SHA', '')}\n",
                 encoding="utf-8")
@@ -87,6 +102,7 @@ def main(argv: list[str]) -> int:
     if target:
         with open(target, "a", encoding="utf-8") as handle:
             handle.writelines(f"green_{name}=true\n" for name in green)
+            handle.writelines(f"red_{name}=true\n" for name in red)
     for problem in problems:
         print(f"gate: {problem}")
     print(f"gate {arguments.gate}: {'RED' if problems else 'green'}; "

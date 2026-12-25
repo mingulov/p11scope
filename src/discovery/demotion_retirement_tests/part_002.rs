@@ -622,7 +622,7 @@ fn demotion_retirement_current_owners_require_latest_complete_pass() {
         .key
         .clone();
     let mut ownership = CountOwnership::new(coordinator.registry.limits());
-    ownership.register_pair(scene.caller, object);
+    ownership.register_pair(scene.caller, object, 0);
     ownership.invalidate_memberships(coordinator.attach_set.count_revision());
     ownership.begin_catalog_pass();
     ownership.queue_observation(
@@ -756,7 +756,7 @@ fn demotion_retirement_observation_capacity_plateaus_and_healthy_input_recovers(
     let mut limits = coordinator.registry.limits();
     limits.max_edges = 8;
     let mut ownership = CountOwnership::new(limits);
-    ownership.register_pair(scene.caller, object);
+    ownership.register_pair(scene.caller, object, 0);
     ownership.invalidate_memberships(coordinator.attach_set.count_revision());
     for at in 300..360 {
         ownership.begin_catalog_pass();

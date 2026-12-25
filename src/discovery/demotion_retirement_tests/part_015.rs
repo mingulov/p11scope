@@ -419,7 +419,9 @@ fn the_last_calls_are_counted_also_when_no_look_confirmed_the_row() {
             for known in [false, true] {
                 let case = format!("{after:?}, confirmed {confirmed}, known {known}");
                 let mut scene = LiveOrder::new();
-                // The library loads between the first two looks.
+                // The library is loaded and called while the first look,
+                // which does not show it, still goes on.
+                scene.called_in_first_look = !confirmed;
                 scene.loaded = confirmed;
                 scene.pass(false, None);
                 scene.loaded = true;

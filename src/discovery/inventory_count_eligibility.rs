@@ -208,17 +208,29 @@ struct CallerObservation {
     epoch: Option<u64>,
     last_authority_failure: u64,
     newest_accepted_post: u64,
-    /// Authoritative active observations since replaced by a different
-    /// accepted observation. A summary registered afterwards never
-    /// classified the replaced scans, so it cannot trust that the
-    /// currently active scan speaks for the whole growth window.
-    accepted_replacements: u64,
+    /// The [`Observation::silent_after`] of the last authoritative observation
+    /// that a different accepted one replaced, or 0. A summary registered
+    /// afterwards never classified the replaced scans, so the currently active
+    /// scan speaks for a pair's growth only when its first call came later.
+    replaced_until: u64,
     /// Existing summaries that consumed the active observation before it can
     /// be replaced. This cursor advances only through completed results.
     classified_after: Option<u32>,
     active: Option<Observation>,
     processing: Option<Observation>,
     waiting: Option<Observation>,
+}
+impl Observation {
+    /// Calls that began later are no matter of this scan. One that shows no
+    /// provider at all has none they could belong to instead, so for it that is
+    /// its start: the provider was loaded while it went on.
+    fn silent_after(&self) -> u64 {
+        if self.modules.is_empty() {
+            self.scan.started_ns()
+        } else {
+            self.scan.finished_ns()
+        }
+    }
 }
 impl CallerObservation {
     fn revoke(&mut self) {
@@ -295,10 +307,15 @@ struct CandidateSummary {
     /// across later non-revoking finishes) and of the latest finish.
     revocation_cause: RevocationCause,
     last_cause: RevocationCause,
+    /// When the pair was first called, or 0 when that is unknown. An earlier
+    /// scan says nothing about it: a program was looked at, and then it loaded
+    /// its provider.
+    first_call: u64,
 }
 impl CandidateSummary {
-    fn new() -> Self {
+    fn new(first_call: u64) -> Self {
         Self {
+            first_call,
             caller_epoch: None,
             revision: None,
             index_after: None,
@@ -323,6 +340,11 @@ impl CandidateSummary {
         self.candidate = None;
         self.shared = false;
         self.finished = false;
+    }
+
+    /// Whether the pair was not called yet when `observation` was made.
+    fn begins_after(&self, observation: &Observation) -> bool {
+        self.result_caller_epoch.is_none() && observation.silent_after() < self.first_call
     }
 
     fn unconsumed_failure(&self, caller_failure: u64, index_failure: u64) -> bool {
@@ -474,9 +496,10 @@ impl OrdinaryView<'_> {
         // revokes through the sequence: the accepted-scan POST guard
         // below exists for finished summaries, whose old reads must not
         // borrow the current sequence retroactively. `initial_fresh` is
-        // set only when no authoritative scan was ever replaced for this
-        // caller, so the scan this summary will classify first is the
-        // only accepted scan its growth window can contain.
+        // set only when no authoritative scan was replaced for this caller
+        // that may show something about the calls, so the scan this summary will
+        // classify first is the only accepted scan its growth window can
+        // contain.
         if self.startup
             || self.initial_fresh
             || self.origin_after.is_some_and(|post| original_pre > post)
@@ -592,7 +615,7 @@ impl CountOwnership {
             epoch: Some(0),
             last_authority_failure: 0,
             newest_accepted_post: 0,
-            accepted_replacements: 0,
+            replaced_until: 0,
             classified_after: None,
             active: None,
             processing: None,
@@ -827,15 +850,17 @@ impl CountOwnership {
         }
         self.index = Some(MembershipIndex::new(revision, failure));
     }
-    pub(super) fn register_pair(&mut self, caller: CallerId, object: u32) -> bool {
-        if self.summaries.contains_key(&(caller, object)) {
+    /// `first_call` is when the pair was first called, or 0 when unknown.
+    pub(super) fn register_pair(&mut self, caller: CallerId, object: u32, first_call: u64) -> bool {
+        if let Some(summary) = self.summaries.get_mut(&(caller, object)) {
+            summary.first_call = summary.first_call.min(first_call);
             return true;
         }
         if self.summaries.len() >= self.limits.max_edges {
             return false;
         }
         self.summaries
-            .insert((caller, object), CandidateSummary::new());
+            .insert((caller, object), CandidateSummary::new(first_call));
         if let Some(slot) = self.callers.get_mut(&caller)
             && slot.classified_after.is_some_and(|after| object <= after)
         {

@@ -32,6 +32,8 @@ impl LiveOrder {
             generation,
             caller: None,
             loaded: true,
+            first_look: None,
+            called_in_first_look: false,
             providers: None,
             hooks_change: None,
             observed: Vec::new(),
@@ -110,6 +112,7 @@ impl LiveOrder {
     fn pass(&mut self, row: bool, count: Option<u64>) {
         let now = self.native.stamps.tick();
         let started = self.native.stamps.tick();
+        self.first_look.get_or_insert(started);
         let finished = self.native.stamps.tick();
         let held = self.native.stamps.drain(self.native.domain);
         QUERY_CLOCK.with(|clock| clock.set(self.native.stamps.tick()));
@@ -126,7 +129,10 @@ impl LiveOrder {
         self.native.stage(held);
         self.drain();
         let rows = if row {
-            let t0 = self.native.stamps.tick();
+            let mut t0 = self.native.stamps.tick();
+            if self.called_in_first_look {
+                t0 = self.first_look.expect("a pass was made");
+            }
             let mut row = self.native.row(41, 1, 7, t0, 0);
             row.entry_count = 2_000;
             vec![row]
@@ -290,7 +296,7 @@ fn demotion_retirement_projected_observation_waits_only_for_its_own_publication(
     let fresh = |scene: &Scene| {
         let coordinator = &scene.native.scene.coordinator;
         let mut ownership = CountOwnership::new(coordinator.registry.limits());
-        assert!(ownership.register_pair(caller, object));
+        assert!(ownership.register_pair(caller, object, 0));
         ownership.invalidate_memberships(coordinator.attach_set.count_revision());
         ownership.begin_catalog_pass();
         ownership
@@ -419,7 +425,7 @@ fn demotion_retirement_projected_observation_waits_for_admission_upgrade() {
     let fresh = |scene: &Scene| {
         let coordinator = &scene.native.scene.coordinator;
         let mut ownership = CountOwnership::new(coordinator.registry.limits());
-        assert!(ownership.register_pair(caller, object));
+        assert!(ownership.register_pair(caller, object, 0));
         ownership.invalidate_memberships(coordinator.attach_set.count_revision());
         ownership.begin_catalog_pass();
         ownership
@@ -489,7 +495,7 @@ fn demotion_retirement_round4_forgotten_caller_releases_count_ownership() {
     ownership.begin_catalog_pass();
     assert!(ownership.queue_projected_observation(CallerId(1), Vec::new(), None, 0));
     assert!(ownership.queue_projected_observation(CallerId(2), Vec::new(), None, 0));
-    assert!(ownership.register_pair(CallerId(2), 7));
+    assert!(ownership.register_pair(CallerId(2), 7, 0));
     assert_eq!(
         (ownership.caller_headers(), ownership.summary_rows()),
         (2, 1)

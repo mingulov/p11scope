@@ -30,10 +30,11 @@ fn calls_in_rows(scene: &LiveOrder) -> u64 {
 }
 
 /// A living process whose row was proven a second time, and the count that is
-/// told by then. Its library was loaded between the first two looks, so its
-/// first count has no proven origin.
+/// told by then. Its library was loaded and called while the first look, which
+/// does not show it, still went on, so its first count has no proven origin.
 fn proven_again() -> (LiveOrder, u64) {
     let mut scene = LiveOrder::new();
+    scene.called_in_first_look = true;
     scene.loaded = false;
     scene.pass(false, None);
     scene.loaded = true;

@@ -909,6 +909,11 @@ struct LiveOrder {
     caller: Option<CallerId>,
     /// The process has loaded the provider.
     loaded: bool,
+    /// When the first look at it started, and whether it made its first call
+    /// then. Its first count has no proven origin when that look showed no
+    /// provider.
+    first_look: Option<u64>,
+    called_in_first_look: bool,
     /// Providers seen instead of `a`, all with their functions in its file.
     providers: Option<Vec<std::path::PathBuf>>,
     /// The list of hooks changes all the time, as on a busy machine, so no

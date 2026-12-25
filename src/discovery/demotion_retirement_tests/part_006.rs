@@ -4,7 +4,7 @@ fn demotion_retirement_fresh_first_finish_skew_revokes_initial_checkpoint() {
     let mut scene = round4_placed_with_known_b();
     let object = scene.native.scene.delta.endpoints[0].object.index();
     let mut ownership = CountOwnership::new(scene.native.scene.coordinator.registry.limits());
-    assert!(ownership.register_pair(scene.caller, object));
+    assert!(ownership.register_pair(scene.caller, object, 0));
     let original = ownership
         .ordinary_view(scene.caller, object)
         .checkpoint(1_000);
@@ -59,7 +59,7 @@ fn demotion_retirement_fresh_summary_staging_after_accepted_scan_keeps_checkpoin
     round4_queue_ownership(&mut ownership, &scene, vec![round4_a_key(&scene)], 200);
     round4_settle_ownership(&mut ownership, &scene);
     assert_eq!(ownership.newest_accepted_post(scene.caller), 201);
-    assert!(ownership.register_pair(scene.caller, object));
+    assert!(ownership.register_pair(scene.caller, object, 0));
     let checkpoint = ownership
         .ordinary_view(scene.caller, object)
         .checkpoint(150);
@@ -90,7 +90,7 @@ fn demotion_retirement_fresh_summary_after_replaced_scan_takes_no_checkpoint() {
     // replaced pre-registration scan below therefore stages a real
     // transient-Shared window, not a Sole-to-Sole swap.
     let mut probe = CountOwnership::new(scene.native.scene.coordinator.registry.limits());
-    assert!(probe.register_pair(scene.caller, object));
+    assert!(probe.register_pair(scene.caller, object, 0));
     round4_queue_ownership(
         &mut probe,
         &scene,
@@ -122,7 +122,7 @@ fn demotion_retirement_fresh_summary_after_replaced_scan_takes_no_checkpoint() {
     round4_queue_ownership(&mut ownership, &scene, vec![round4_a_key(&scene)], 200);
     round4_settle_ownership(&mut ownership, &scene);
     assert_eq!(ownership.newest_accepted_post(scene.caller), 201);
-    assert!(ownership.register_pair(scene.caller, object));
+    assert!(ownership.register_pair(scene.caller, object, 0));
     let view = ownership.ordinary_view(scene.caller, object);
     assert_eq!(
         view.checkpoint(50),
@@ -135,6 +135,41 @@ fn demotion_retirement_fresh_summary_after_replaced_scan_takes_no_checkpoint() {
         "a read after the newest accepted POST still keeps the sequence"
     );
     assert_ne!(view.sequence, 0);
+}
+
+/// A program is looked at, and then it loads its provider and calls it. The
+/// look says nothing about the pair, whether it was replaced before the pair
+/// was known or is judged afterwards.
+#[test]
+fn a_look_from_before_the_first_call_takes_nothing_from_the_pair() {
+    let scene = round4_placed_with_known_b();
+    let object = scene.native.scene.delta.endpoints[0].object.index();
+    let limits = scene.native.scene.coordinator.registry.limits();
+    for known_before_second_look in [false, true] {
+        // The first look went on from 100 to 101.
+        for (first_call, own) in [(150, true), (101, true), (100, false), (0, false)] {
+            let mut ownership = CountOwnership::new(limits);
+            let register = |ownership: &mut CountOwnership| {
+                assert!(ownership.register_pair(scene.caller, object, first_call));
+                ownership.ordinary_view(scene.caller, object).checkpoint(160)
+            };
+            round4_queue_ownership(&mut ownership, &scene, Vec::new(), 100);
+            round4_settle_ownership(&mut ownership, &scene);
+            let known = known_before_second_look.then(|| {
+                let first = register(&mut ownership);
+                round4_settle_ownership(&mut ownership, &scene);
+                first
+            });
+            round4_queue_ownership(&mut ownership, &scene, vec![round4_a_key(&scene)], 200);
+            round4_settle_ownership(&mut ownership, &scene);
+            let first = known.unwrap_or_else(|| register(&mut ownership));
+            round4_settle_ownership(&mut ownership, &scene);
+            assert!(ownership.sole(scene.caller, object).is_some());
+            let later = ownership.ordinary_view(scene.caller, object).sequence;
+            let goes_on = first != 0 && later == first;
+            assert_eq!(goes_on, own, "{first_call} {known_before_second_look}");
+        }
+    }
 }
 
 #[test]
@@ -178,7 +213,7 @@ fn demotion_retirement_equal_replacement_before_registration_keeps_fresh_bypass(
         Some(201),
         "the equal branch swaps the active receipt to the new scan"
     );
-    assert!(ownership.register_pair(scene.caller, object));
+    assert!(ownership.register_pair(scene.caller, object, 0));
     let view = ownership.ordinary_view(scene.caller, object);
     assert_eq!(
         view.checkpoint(50),
@@ -193,7 +228,7 @@ fn demotion_retirement_finished_summary_old_read_cannot_borrow_current_sequence(
     let scene = round4_placed_with_known_b();
     let object = scene.native.scene.delta.endpoints[0].object.index();
     let mut ownership = CountOwnership::new(scene.native.scene.coordinator.registry.limits());
-    assert!(ownership.register_pair(scene.caller, object));
+    assert!(ownership.register_pair(scene.caller, object, 0));
     round4_queue_ownership(&mut ownership, &scene, vec![round4_a_key(&scene)], 200);
     round4_settle_ownership(&mut ownership, &scene);
     assert!(ownership.sole(scene.caller, object).is_some());
@@ -219,7 +254,7 @@ fn demotion_retirement_round4_failed_caller_source_survives_lagging_summary() {
     let scene = round4_placed_with_known_b();
     let object = scene.native.scene.delta.endpoints[0].object.index();
     let mut ownership = CountOwnership::new(scene.native.scene.coordinator.registry.limits());
-    assert!(ownership.register_pair(scene.caller, object));
+    assert!(ownership.register_pair(scene.caller, object, 0));
     round4_queue_ownership(&mut ownership, &scene, vec![round4_a_key(&scene)], 200);
     round4_settle_ownership(&mut ownership, &scene);
     let original = ownership
@@ -251,7 +286,7 @@ fn demotion_retirement_round4_index_refusal_survives_rebuild_before_summary_serv
     let mut limits = scene.native.scene.coordinator.registry.limits();
     limits.max_edges = 12;
     let mut ownership = CountOwnership::new(limits);
-    assert!(ownership.register_pair(scene.caller, object));
+    assert!(ownership.register_pair(scene.caller, object, 0));
     round4_queue_ownership(&mut ownership, &scene, vec![round4_a_key(&scene)], 200);
     round4_settle_ownership(&mut ownership, &scene);
     let original = ownership

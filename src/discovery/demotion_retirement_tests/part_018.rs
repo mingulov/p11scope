@@ -3,8 +3,9 @@
 enum Start {
     /// The first look saw the library.
     Seen,
-    /// It was loaded between two looks, and no look is worked off to the end
-    /// since then, as on a busy machine.
+    /// It was loaded and called while the first look, which does not show it,
+    /// went on, and no look is worked off to the end since then, as on a busy
+    /// machine.
     Late,
     /// The same, and the rows were proven a second time.
     ProvenAgain,
@@ -30,6 +31,7 @@ impl Orders {
         let coordinator = &mut scene.native.scene.coordinator;
         coordinator.begin_capture_coverage(CaptureScopeCoverage::System);
         scene.loaded = start == Start::Seen;
+        let early: Vec<u64> = pids.iter().map(|_| scene.native.stamps.tick()).collect();
         look(&mut scene, &pids, Vec::new(), Vec::new());
         scene.native.scene.attach_all(70, ScopeCustody::System);
         scene.loaded = true;
@@ -39,8 +41,11 @@ impl Orders {
             scene.hooks_change = Some(InventoryAttachSet::new(budget).count_revision());
         }
         let mut rows = Vec::new();
-        for pid in pids.iter().copied() {
-            let at = scene.native.stamps.tick();
+        for (pid, early) in pids.iter().copied().zip(early) {
+            let at = match start {
+                Start::Seen => scene.native.stamps.tick(),
+                Start::Late | Start::ProvenAgain => early,
+            };
             let mut row = scene.native.row(u64::from(pid) + 34, 1, pid, at, 0);
             row.entry_count = 2_000;
             rows.push(row);

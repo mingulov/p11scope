@@ -327,7 +327,7 @@ fn count_ownership_memory_row_counts_charged_cleanup_once() {
         .key
         .clone();
     let mut ownership = CountOwnership::new(coordinator.registry.limits());
-    ownership.register_pair(scene.caller, object);
+    ownership.register_pair(scene.caller, object, 0);
     ownership.invalidate_memberships(coordinator.attach_set.count_revision());
     ownership.begin_catalog_pass();
     let scan = |at| {
@@ -376,7 +376,7 @@ fn count_ownership_memory_row_counts_index_and_stale_cells() {
         .key
         .clone();
     let mut ownership = CountOwnership::new(coordinator.registry.limits());
-    ownership.register_pair(scene.caller, object);
+    ownership.register_pair(scene.caller, object, 0);
     ownership.invalidate_memberships(coordinator.attach_set.count_revision());
     ownership.begin_catalog_pass();
     let scan = |at| {

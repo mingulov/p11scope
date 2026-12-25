@@ -92,7 +92,9 @@ impl CountOwnership {
         if initial_fresh
             && self.pass.is_some()
             && slot.is_some_and(|slot| {
-                slot.live && slot.last_authority_failure == 0 && slot.accepted_replacements == 0
+                slot.live
+                    && slot.last_authority_failure == 0
+                    && (slot.replaced_until == 0 || slot.replaced_until < summary.first_call)
             })
             && index.is_none_or(|index| {
                 !index.refused && !index.unknown && index.last_authority_failure == 0
@@ -383,7 +385,9 @@ impl CountOwnership {
                     .range((after, Included((caller, u32::MAX))))
                     .next()
                 {
-                    if summary.classified(slot.epoch, active.scan.revision) {
+                    if summary.classified(slot.epoch, active.scan.revision)
+                        || summary.begins_after(active)
+                    {
                         slot.classified_after = Some(object);
                     }
                     continue;
@@ -422,14 +426,11 @@ impl CountOwnership {
                 );
                 observation.cursor = 0;
                 let replaced = slot.active.replace(observation);
-                if replaced
-                    .as_ref()
-                    .is_some_and(|replaced| replaced.authoritative)
-                {
+                if let Some(replaced) = replaced.as_ref().filter(|it| it.authoritative) {
                     // The equal branch above keeps the same modules and
                     // generation, so it replaces no ownership evidence
                     // and does not count here.
-                    slot.accepted_replacements = slot.accepted_replacements.saturating_add(1);
+                    slot.replaced_until = slot.replaced_until.max(replaced.silent_after());
                 }
                 replaced
             };
@@ -517,6 +518,10 @@ impl CountOwnership {
                 continue;
             };
             let summary = self.summaries.get_mut(&key).expect("retained pair summary");
+            let active = slot.active.as_ref();
+            if active.is_some_and(|active| summary.begins_after(active)) {
+                continue;
+            }
             if summary.caller_epoch != slot.epoch || summary.revision != Some(index.revision) {
                 summary.restart(slot.epoch, index.revision);
             }

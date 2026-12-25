@@ -396,7 +396,7 @@ fn demotion_retirement_unread_passes_keep_current_ownership() {
         .clone();
     for unread in [true, false] {
         let mut ownership = CountOwnership::new(coordinator.registry.limits());
-        ownership.register_pair(scene.caller, object);
+        ownership.register_pair(scene.caller, object, 0);
         ownership.invalidate_memberships(coordinator.attach_set.count_revision());
         let sole = |ownership: &mut CountOwnership, scanned: Option<u64>| {
             if let Some(at) = scanned {

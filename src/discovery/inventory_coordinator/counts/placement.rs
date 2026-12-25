@@ -273,7 +273,18 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // Registration moves before the original immutable handle. Its
             // cell/tombstone remains charged even if placement later rejects.
             work.spend(7); // bounded registration/caller barrier and three origin lookups
-            if self.pairs.count_ownership.register_pair(caller, key.object) {
+            // A count that came without its first record has its reading here.
+            let first_call = observation.first_ns;
+            let first_call = if first_call < observation.anchor_ns {
+                first_call
+            } else {
+                0
+            };
+            if self
+                .pairs
+                .count_ownership
+                .register_pair(caller, key.object, first_call)
+            {
                 let ownership = self.pairs.count_ownership.ordinary_view(caller, key.object);
                 if ownership.initial_metadata_refused {
                     // Optional index storage failed before any accepted source

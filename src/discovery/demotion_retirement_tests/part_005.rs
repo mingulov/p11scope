@@ -287,7 +287,7 @@ fn demotion_retirement_round4_first_shared_or_unknown_cannot_keep_initial_checkp
         let coordinator = &scene.native.scene.coordinator;
         let object = scene.native.scene.delta.endpoints[0].object.index();
         let mut ownership = CountOwnership::new(coordinator.registry.limits());
-        assert!(ownership.register_pair(scene.caller, object));
+        assert!(ownership.register_pair(scene.caller, object, 0));
         let original = ownership
             .ordinary_view(scene.caller, object)
             .checkpoint(1_000);
@@ -348,7 +348,7 @@ fn demotion_retirement_revision_skew_unknown_keeps_ordinary_checkpoint() {
     let mut scene = round4_placed_with_known_b();
     let object = scene.native.scene.delta.endpoints[0].object.index();
     let mut ownership = CountOwnership::new(scene.native.scene.coordinator.registry.limits());
-    assert!(ownership.register_pair(scene.caller, object));
+    assert!(ownership.register_pair(scene.caller, object, 0));
     round4_queue_ownership(&mut ownership, &scene, vec![round4_a_key(&scene)], 200);
     round4_settle_ownership(&mut ownership, &scene);
     assert!(ownership.sole(scene.caller, object).is_some());
@@ -423,7 +423,7 @@ fn demotion_retirement_module_change_across_skew_revokes_checkpoint() {
     // genuinely share the counted object, or this twin pins a
     // module-set change rather than the sharing window it claims.
     let mut probe = CountOwnership::new(scene.native.scene.coordinator.registry.limits());
-    assert!(probe.register_pair(scene.caller, object));
+    assert!(probe.register_pair(scene.caller, object, 0));
     round4_queue_ownership(
         &mut probe,
         &scene,
@@ -577,7 +577,7 @@ fn demotion_retirement_proven_absence_revokes_ordinary_checkpoint() {
     let scene = round4_placed_with_known_b();
     let object = scene.native.scene.delta.endpoints[0].object.index();
     let mut ownership = CountOwnership::new(scene.native.scene.coordinator.registry.limits());
-    assert!(ownership.register_pair(scene.caller, object));
+    assert!(ownership.register_pair(scene.caller, object, 0));
     round4_queue_ownership(&mut ownership, &scene, vec![round4_a_key(&scene)], 200);
     round4_settle_ownership(&mut ownership, &scene);
     assert!(ownership.sole(scene.caller, object).is_some());
@@ -630,7 +630,7 @@ fn round4_queue_ownership_same_pass(
 
 fn round4_ownership_with_sole(scene: &Scene, object: u32) -> CountOwnership {
     let mut ownership = CountOwnership::new(scene.native.scene.coordinator.registry.limits());
-    assert!(ownership.register_pair(scene.caller, object));
+    assert!(ownership.register_pair(scene.caller, object, 0));
     round4_queue_ownership(&mut ownership, scene, vec![round4_a_key(scene)], 200);
     round4_settle_ownership(&mut ownership, scene);
     assert!(ownership.sole(scene.caller, object).is_some());

@@ -150,11 +150,15 @@ fn privileged_forced_file_change_keeps_the_program_named() {
         let right = if program.change == Some(Change::Rewrite) {
             // Hooks in the old bytes end and hooks in the new ones begin.
             // What lies between is said to be missing from this program, and
-            // at least as many calls as really are.
+            // at least as many calls as really are. The old hooks hear the
+            // calls of the new file, too, but only for a moment: most of those
+            // are not in the gap.
+            let told = all + pkcs11::named_in_gaps_of(&report, program.process);
             named.len() == 2
                 && !named.contains(&0)
                 && all <= program.made
-                && all + pkcs11::named_in_gaps_of(&report, program.process) >= program.made
+                && told >= program.made
+                && told - program.made < named.iter().min().unwrap() / 2
         } else if program.later {
             all > 0 && all <= program.made
         } else {

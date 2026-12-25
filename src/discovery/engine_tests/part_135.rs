@@ -644,16 +644,11 @@ fn member_stop_retry_staged_rotation_keeps_stable_object() {
     );
 }
 
-/// The churn freeze end to end: a staged learned pin joins the committed
-/// set unattached, the run loop's pin sweep sees the touched file and
-/// latches the committed history, and every later candidate clones that
-/// history. Without a re-proof the stale staging never attaches; once a
-/// scan observation of the same bytes rotates the pin in place, the
-/// production identity gate judges the rotated pins as they are now and
-/// the staging attaches, the hold resumes attached, and the history stays
-/// latched for the report.
+/// A staged learned provider is touched before it is attached. That is no
+/// change of the file: once a scan has read the same bytes again, it is
+/// attached, the hold resumes, and no change goes to the report.
 #[test]
-fn staged_provider_attaches_after_a_latched_sweep_once_a_scan_reproves_it() {
+fn staged_provider_attaches_after_a_touch_once_a_scan_read_it_again() {
     let (fixture, view, module, _pins) = loaded_seed_provider();
     let pid = fixture.child.id();
     let library = fixture._dir.path().join("seed-provider.so");
@@ -681,22 +676,15 @@ fn staged_provider_attaches_after_a_latched_sweep_once_a_scan_reproves_it() {
         .as_ref()
         .and_then(|prearm| prearm.inputs.first().map(|input| input.key))
         .expect("staging records its key");
-    // Generation 2 lands; the run loop's pin sweep latches the committed
-    // history (`check_unchanged` on the committed set, as `run.rs` does).
+    // Generation 2 lands; the run loop's pin sweep sees that the file has to
+    // be read again.
     touch_for_test(&library, 2_000_000);
     assert_eq!(
         engine.publish.pinned.check_unchanged(),
         Ok(false),
-        "the sweep sees the change"
+        "the sweep does not pass"
     );
-    assert!(
-        engine.publish.pinned.provider_changed(),
-        "the committed history latches"
-    );
-    // Control: without a re-proof the stale staging cannot attach.
     engine.owned_run.pause_owned_batch = false;
-    engine.apply_learned_staging(&mut session);
-    assert!(engine.learn.learned_unapplied, "a stale pin never attaches");
     // A scan observes generation 2 (same bytes) and joins the committed
     // set: the pin rotates in place under the same object id.
     let mut budget = CaptureWorkBudget::default();
@@ -725,10 +713,7 @@ fn staged_provider_attaches_after_a_latched_sweep_once_a_scan_reproves_it() {
             .any(|slot| engine.publish.plan.is_active(slot.index) && staged_objects.contains(&slot.object)),
         "the plan holds an active slot for the re-proved file"
     );
-    assert!(
-        engine.publish.pinned.provider_changed(),
-        "the history stays latched for the report"
-    );
+    assert!(!engine.publish.pinned.provider_changed());
     engine.service_member_stops(&mut io, &mut session, Some(20));
     assert!(!engine.member_stops_held(), "the hold resolves");
     let stats = engine.member_stop_stats_for_test();

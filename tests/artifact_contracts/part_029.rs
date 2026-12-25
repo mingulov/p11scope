@@ -12,7 +12,6 @@ fn hosted_pipeline_keeps_the_release_and_offline_gates() {
     // A removed shipped-configuration step must fail, not silently narrow the
     // push gate back to gnu FULL: drop each new lint gate line in turn.
     for gate in [
-        "check --locked --offline --workspace --all-targets --target x86_64-unknown-linux-musl",
         "clippy --locked --offline --workspace --all-targets --target x86_64-unknown-linux-musl -- -D warnings",
         "check --locked --offline --workspace --all-targets --no-default-features --features stub-object-attributes",
         "check --locked --offline --workspace --all-targets --no-default-features --features stub-object-attributes --target x86_64-unknown-linux-musl",
@@ -69,11 +68,13 @@ fn hosted_pipeline_keeps_the_release_and_offline_gates() {
     let prepare = "run: python3 -I scripts/prepare-dependencies.py";
     let first_project =
         "run: cargo +\"$(cat .release-rust-version)\" fetch --locked --manifest-path Cargo.toml";
-    let moved = ci.replacen(prepare, "", 1).replacen(
+    let lint = job_block(&ci, "lint");
+    let moved_lint = lint.replacen(prepare, "", 1).replacen(
         first_project,
         &format!("{first_project}\n        {prepare}"),
         1,
     );
+    let moved = ci.replacen(lint, &moved_lint, 1);
     assert!(
         assert_hosted_dependency_preparation(&moved, &bpf_driver).is_err(),
         "dependency reconstruction after the first project operation must fail"

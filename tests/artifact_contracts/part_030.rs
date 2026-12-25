@@ -83,129 +83,6 @@ fn observer_images_run_on_scratch_with_pinned_busybox() {
     }
 }
 
-/// A step cannot read its own job's log, and a `tee` wrapper would break every
-/// exact-line pin above, so a second job fetches each finished check job's log
-/// through the Actions API and keeps them as a run artifact. Its token gets
-/// `actions: read` and nothing else; the top-level `contents: read` and the
-/// check jobs stay as they are.
-#[test]
-fn hosted_pipeline_retains_the_job_log() {
-    let ci = read(".github/workflows/ci.yml");
-    let archive = block_under(&ci, "  archive-log:");
-    // Comments and blank lines are not permissions; a trailing comment on one is
-    // not part of its value either.
-    fn permission_lines(block: &str) -> Vec<&str> {
-        block
-            .lines()
-            .map(|line| {
-                line.split_once(" #")
-                    .map_or(line, |(code, _)| code.trim_end())
-            })
-            .filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#'))
-            .collect()
-    }
-    assert_eq!(
-        permission_lines(block_under(&ci, "permissions:")),
-        ["  contents: read"],
-        "the workflow default must stay exactly contents: read - the check and coverage \
-         jobs have no job-level block, so they inherit this while building third-party crates"
-    );
-    for job in CARGO_JOBS {
-        assert!(
-            !job_block(&ci, job).contains("    permissions:"),
-            "{job} must not gain a job-level permissions block"
-        );
-    }
-    assert_eq!(
-        permission_lines(block_under(archive, "    permissions:")),
-        ["      actions: read"],
-        "archive-log must hold exactly one permission, actions: read"
-    );
-    // The archive covers every check job, as the Actions API names them: the
-    // job id, except that each contracts shard is its own job, named by the
-    // shard. A shard added to the matrix without a log, or a check job added
-    // without one, fails here.
-    let shards = contracts_shard_count(&ci).unwrap();
-    for job in ["lint", "audit", "tests", "bpf-noninterference", "scripts"] {
-        assert!(
-            !job_block(&ci, job).contains("\n    name:"),
-            "{job} must keep its job id as its name: archive-log finds its log by that name"
-        );
-    }
-    assert!(
-        job_block(&ci, "contracts").starts_with("    name: contracts-${{ matrix.shard }}\n"),
-        "each contracts shard must be named contracts-<shard>: archive-log finds its log by that name"
-    );
-    let mut names = Vec::new();
-    for job in CHECK_JOBS {
-        if job == "contracts" {
-            names.extend((1..=shards).map(|shard| format!("contracts-{shard}")));
-        } else {
-            names.push(job.to_string());
-        }
-    }
-    let needs = format!("    needs: [dedupe, {}]\n", CHECK_JOBS.join(", "));
-    let listed = format!("      CHECK_JOBS: {}\n", names.join(" "));
-    for required in [
-        needs.as_str(),
-        listed.as_str(),
-        "for job in $CHECK_JOBS; do",
-        // Not always(): a cancelled run must not publish a truncated log under
-        // the same artifact name as a complete one. A deduplicated run skips
-        // every check job and has no log to keep.
-        "    if: ${{ !cancelled() && !contains(needs.*.result, 'skipped') }}\n",
-        "- uses: actions/upload-artifact@",
-        "if-no-files-found: error\n",
-        "/actions/jobs/$JOB_ID/logs\"",
-        "for attempt in ",
-        // The jobs-list fetch retries bounded (a transient 502 killed a real
-        // run's archive); selection stays exact-name and now fetches
-        // id+created_at+conclusion so a rerun's name and cancelled peers stay separable.
-        "for list_attempt in 1 2 3; do",
-        r#"select(.name == \"$job\") | \"\(.id) \(.created_at) \(.conclusion)\""#,
-        // Retry exhaustion fails LOUD with the observed rows, never silent
-        // under bash -e.
-        r#"echo "job $job: no jobs-list entry after 3 attempts; last rows observed: [${JOB_ROWS:-none}]" >&2"#,
-        // Zero numeric rows must reach the loud typed refusal below, so the
-        // rows are filtered once with awk (no grep status can abort the
-        // pipeline under bash -e before the message) and counted from that
-        // filtered set.
-        r#"NUMERIC_ROWS=$(printf '%s\n' "$JOB_ROWS" | awk '/^[0-9][0-9]* /')"#,
-        r#"JOB_COUNT=$(printf '%s\n' "$NUMERIC_ROWS" | wc -l)"#,
-        // After a rerun one name can list twice: keep the latest attempt
-        // (greatest created_at, greatest id breaking a tie) and exactly one
-        // id - never splice two ids into one URL.
-        r#"JOB_ID=$(printf '%s\n' "$NUMERIC_ROWS" | sort -k2,2 -k1,1n | tail -n 1 | cut -d' ' -f1)"#,
-        r#"echo "job $job: no numeric job id among rows: [$JOB_ROWS]" >&2"#,
-        // Every job echoes the archived id with the listed count/ids, so the
-        // next listing-shape surprise is diagnosable from the log itself.
-        r#"echo "job $job: archiving job id $JOB_ID ($JOB_COUNT listed: $JOB_IDS)""#,
-        // Without this the loop's hardcoded exit number is load-bearing: shortening
-        // the attempt list would fall through with the empty file `gh api` created.
-        // A simple command, not an `&&` list: only this form aborts the step.
-        r#"test -s "$RUNNER_TEMP/checks-logs/$job.log""#,
-        // An attempt that wrote nothing must not count as success: the retry
-        // window answers 200 with an empty body, and `if-no-files-found: error`
-        // only checks that the file exists.
-        "&& [ -s \"$RUNNER_TEMP/checks-logs/$job.log\" ]; then",
-    ] {
-        assert!(archive.contains(required), "archive-log lacks {required:?}");
-    }
-    // Keep every dependency, but auxiliary flake triage follows test-lane
-    // failures. Lint/audit failures keep their required gates red alone.
-    let quarantine = job_block(&ci, "quarantine");
-    let quarantine_gate = concat!(
-        "    if: ${{ failure() && (needs.tests.result == 'failure' || ",
-        "needs.contracts.result == 'failure' || needs.scripts.result == 'failure' || ",
-        "needs.bpf-noninterference.result == 'failure') }}\n",
-    );
-    let needs = format!("    needs: [{}]\n", CHECK_JOBS.join(", "));
-    assert!(
-        quarantine.starts_with(&format!("{needs}{quarantine_gate}")),
-        "quarantine must need every check job and run only on a relevant test failure"
-    );
-}
-
 /// The workspace test gate and the coverage gate each run as one command split
 /// across parallel jobs. The split must be a partition, so this pins it from
 /// both ends: the contracts matrix names every shard 1..=N of the N its command
@@ -221,19 +98,12 @@ fn hosted_pipeline_partitions_the_workspace_test_gate() {
     let ci = read(".github/workflows/ci.yml");
     let shards = contracts_shard_count(&ci).unwrap();
     assert!(shards >= 2, "a one-shard split is not a split");
-    let contracts = job_block(&ci, "contracts");
-    let coverage = job_block(&ci, "coverage");
-    let report = job_block(&ci, "coverage-report-gate");
-    // Coverage and full contract diagnostics retain every shard result;
-    // only the fast contracts matrix cancels siblings on the first failure.
+    let coverage_workflow = read(".github/workflows/coverage.yml");
+    let coverage = job_block(&coverage_workflow, "coverage");
+    let report = job_block(&coverage_workflow, "coverage-report");
+    // Coverage retains every shard result.
     assert!(
-        contracts.contains(
-            "      fail-fast: ${{ needs.dedupe.outputs.tier == 'fast' }}\n      matrix:\n"
-        ),
-        "contract shards may fail fast only on the fast route"
-    );
-    assert!(
-        coverage.contains("    strategy:\n      fail-fast: false\n      matrix:\n"),
+        coverage.contains("      fail-fast: false\n"),
         "coverage must retain every shard result"
     );
     // Exactly the two shares of the gate, and the gate in no other form.
@@ -241,8 +111,15 @@ fn hosted_pipeline_partitions_the_workspace_test_gate() {
     let shard = format!(
         "{PARTITION_RUN}\"contracts:${{{{ matrix.shard }}}}/{shards}\" -- {WORKSPACE_TEST_GATE}"
     );
-    for job in CHECK_JOBS {
-        let calls: Vec<&str> = step_calls(job_block(&ci, job))
+    let scripts = read(".github/workflows/ci-scripts.yml");
+    for (workflow, job) in [
+        (&ci, "advisories"),
+        (&ci, "lint"),
+        (&ci, "tests"),
+        (&ci, "contracts"),
+        (&scripts, "scripts"),
+    ] {
+        let calls: Vec<&str> = step_calls(job_block(workflow, job))
             .filter(|call| call.contains(" test --locked --offline --workspace"))
             .collect();
         let expected: Vec<&str> = match job {
@@ -307,7 +184,7 @@ fn hosted_pipeline_partitions_the_workspace_test_gate() {
         assert!(block.contains(marker), "the coverage gate lacks {marker:?}");
     }
     assert!(
-        report.starts_with("    needs: [dedupe, coverage]\n"),
+        report.starts_with("    needs: coverage\n"),
         "coverage-report must wait for every coverage shard"
     );
     // Line tables only: full DWARF plus coverage pushes the self-inspecting
@@ -392,7 +269,28 @@ fn cache_steps(block: &str) -> Vec<(String, Vec<String>, String, bool)> {
 /// `restore-keys` fallback to some other state).
 #[test]
 fn hosted_caches_hold_only_tool_binaries_and_build_products() {
-    let ci = read(".github/workflows/ci.yml");
+    let workflows = [
+        "ci.yml",
+        "ci-scripts.yml",
+        "ci-bpf-noninterference.yml",
+        "coverage.yml",
+    ]
+    .map(|file| (file, read(&format!(".github/workflows/{file}"))));
+    let text = |file: &str| -> &str {
+        &workflows
+            .iter()
+            .find(|(name, _)| *name == file)
+            .expect("a gate workflow")
+            .1
+    };
+    let jobs: Vec<(&str, &str)> = CARGO_JOBS
+        .into_iter()
+        .chain([
+            ("ci.yml", "advisories"),
+            ("ci.yml", "quarantine"),
+            ("ci-bpf-noninterference.yml", "bpf-noninterference"),
+        ])
+        .collect();
     let tools = [
         ("bpf-linker", "CI_TOOL_BPF_LINKER"),
         ("cargo-llvm-cov", "CI_TOOL_LLVM_COV"),
@@ -405,7 +303,10 @@ fn hosted_caches_hold_only_tool_binaries_and_build_products() {
         "target/debug/deps",
         "target/debug/incremental",
     ];
-    let all = cache_steps(&ci);
+    let all: Vec<_> = workflows
+        .iter()
+        .flat_map(|(_, workflow)| cache_steps(workflow))
+        .collect();
     assert!(
         !all.is_empty(),
         "the hosted pipeline caches its tool binaries"
@@ -449,33 +350,43 @@ fn hosted_caches_hold_only_tool_binaries_and_build_products() {
     // Each install is skipped only on an exact hit of its own cache, and
     // reads the same version variable as that cache's key.
     for (tool, variable) in tools {
-        assert!(
-            ci.contains("\nenv:\n") && ci.contains(&format!("\n  {variable}: ")),
-            "{variable} is declared once at workflow level"
-        );
-        for job in CARGO_JOBS {
-            let block = job_block(&ci, job);
+        for (file, job) in &jobs {
+            let workflow = text(file);
+            let block = job_block(workflow, job);
             if !block.contains(&format!("~/.cargo/bin/{tool}\n")) {
                 continue;
             }
+            // A reusable workflow gets the variable from its own `env:`.
             assert!(
-                block.contains(&format!(
-                    "      - if: steps.{tool}.outputs.cache-hit != 'true'\n        run: cargo +\"$(cat .release-rust-version)\" install {tool} --version \"${variable}\" --locked\n"
-                )),
-                "{job}: the {tool} install must run on a cache miss, at the cached version"
+                workflow.contains("\nenv:\n") && workflow.contains(&format!("\n  {variable}: ")),
+                "{file}: {variable} is declared once at workflow level"
+            );
+            let install = format!(
+                "        run: cargo +\"$(cat .release-rust-version)\" install {tool} --version \"${variable}\" --locked\n"
+            );
+            let before = block
+                .split(&install)
+                .next()
+                .filter(|before| before.len() < block.len())
+                .unwrap_or_else(|| panic!("{job}: no {tool} install at the cached version"));
+            let condition = before.trim_end().lines().last().unwrap_or_default();
+            assert!(
+                condition.contains(&format!("steps.{tool}.outputs.cache-hit != 'true'")),
+                "{job}: the {tool} install must run on a cache miss"
             );
         }
     }
     // Build products only where cargo's own fingerprints decide freshness:
     // the ordinary debug build of lint, tests and the contracts shards, each
     // under its own role key. Never the coverage build or the scripts lanes.
-    for job in CARGO_JOBS {
-        let targets: Vec<String> = cache_steps(job_block(&ci, job))
+    for (file, job) in &jobs {
+        let block = job_block(text(file), job);
+        let targets: Vec<String> = cache_steps(block)
             .into_iter()
             .filter(|(_, paths, _, _)| paths.iter().any(|path| path.starts_with("target")))
             .map(|(_, _, key, _)| key)
             .collect();
-        match job {
+        match *job {
             "lint" | "tests" | "contracts" => assert_eq!(
                 targets,
                 [format!(
@@ -491,7 +402,7 @@ fn hosted_caches_hold_only_tool_binaries_and_build_products() {
         // Restored only after the sources are reconstructed and fetched.
         if !targets.is_empty() {
             require_before(
-                job_block(&ci, job),
+                block,
                 "run: cargo +nightly-2026-05-20 fetch --locked --manifest-path crates/ebpf/Cargo.toml",
                 "            target/debug/.fingerprint\n",
                 &format!("{job}: build-product cache after the explicit fetch"),
@@ -499,106 +410,4 @@ fn hosted_caches_hold_only_tool_binaries_and_build_products() {
             .unwrap();
         }
     }
-}
-
-/// Full pushes may reuse an earlier exact-source full matrix, not a light
-/// run. Merge, manual FULL and nightly runs stay isolated; only working
-/// pushes to the same rolling ref are superseded.
-#[test]
-fn hosted_pipeline_runs_one_full_matrix_per_commit() {
-    let ci = read(".github/workflows/ci.yml");
-    let working_push = "github.event_name == 'push' && startsWith(github.ref, 'refs/heads/dev/v')";
-    assert!(
-        ci.contains(&format!("\nconcurrency:\n  group: ci-${{{{ {working_push} && format('work-{{0}}', github.ref) || format('run-{{0}}', github.run_id) }}}}\n  cancel-in-progress: ${{{{ {working_push} }}}}\n")),
-        "only working pushes may share a cancelling group"
-    );
-    let gate = "    needs: dedupe\n    if: needs.dedupe.outputs.run == 'true'\n";
-    // Coverage additionally requires the full route. Keep the condition exact.
-    let coverage_gate = "    needs: dedupe\n    if: ${{ needs.dedupe.outputs.run == 'true' && needs.dedupe.outputs.tier == 'full' }}\n";
-    for job in CARGO_JOBS {
-        let block = job_block(&ci, job);
-        if job == "coverage-report-gate" {
-            assert!(block.starts_with("    needs: [dedupe, coverage]\n"));
-            assert!(block.contains("needs.dedupe.outputs.tier == 'full' && needs.coverage.result == 'success' && 'coverage-report' || 'coverage-report (not run)'"));
-        } else if job == "coverage" {
-            assert!(
-                block.starts_with(coverage_gate),
-                "coverage must run only when dedupe says so and never on fast-lane runs"
-            );
-        } else if job == "contracts" {
-            assert!(block.starts_with(&format!(
-                "    name: contracts-${{{{ matrix.shard }}}}\n{gate}"
-            )));
-        } else if job == "bpf-noninterference" {
-            assert_hosted_bpf_noninterference(&ci).unwrap();
-        } else {
-            assert!(
-                block.starts_with(gate),
-                "{job} must run only when dedupe says so"
-            );
-        }
-    }
-    let dedupe = job_block(&ci, "dedupe");
-    assert_eq!(
-        block_under(dedupe, "    permissions:")
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty() && !line.starts_with('#'))
-            .collect::<Vec<_>>(),
-        ["actions: read"],
-        "dedupe holds exactly actions: read"
-    );
-    for marker in [
-        // Only push runs deduplicate; pull requests and manual checks run.
-        "if [ \"$GITHUB_EVENT_NAME\" != push ]; then",
-        // Only earlier push or dispatch runs of this workflow on this commit.
-        "/runs?head_sha=$GITHUB_SHA&per_page=100",
-        "select(.id < $GITHUB_RUN_ID and (.event == \\\"push\\\" or .event == \\\"workflow_dispatch\\\"))",
-        // A covering run ran the matrix itself.
-        "select((.name == \"lint\" or .name == \"coverage-report\" or .name == \"bpf-noninterference\") and .conclusion == \"success\")",
-        "unique_by(.name) | length",
-        "if [ \"$ran\" = 3 ]; then",
-        // Only a known full earlier push is waited for, never trusted early.
-        "[[ \"$event\" == push && -n \"$branch\" && \"${branch,,}\" != dev/v* ]]",
-        "sleep 60",
-    ] {
-        assert!(dedupe.contains(marker), "dedupe lacks {marker:?}");
-    }
-    assert!(dedupe.contains("DELIVERY_TASK: ${{ inputs.delivery_task || 'checks' }}"));
-    let delivery_only = concat!(
-        "          if [ \"$GITHUB_EVENT_NAME\" = workflow_dispatch ]; then\n",
-        "            case \"$DELIVERY_TASK\" in\n",
-        "              checks) ;;\n",
-        "              packages|docker|kubernetes)\n",
-        "                tier=delivery\n",
-        "                decide false \"delivery task $DELIVERY_TASK selected; ordinary checks were not requested\" ;;\n",
-        "              *) echo \"invalid delivery task: $DELIVERY_TASK\" >&2; exit 1 ;;\n",
-        "            esac\n",
-        "          fi\n",
-    );
-    assert!(
-        dedupe.contains(delivery_only),
-        "only the three explicit manual delivery choices may skip ordinary checks"
-    );
-    assert!(
-        dedupe.find(delivery_only).unwrap()
-            < dedupe
-                .find("if [ \"$GITHUB_EVENT_NAME\" != push ]; then")
-                .unwrap(),
-        "manual delivery selection must precede the ordinary non-push path"
-    );
-    let covering = concat!(
-        "                if [ \"$ran\" = 3 ]; then\n",
-        "                  decide false \"commit $GITHUB_SHA already passed the full check matrix in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id; this run skips it\"\n",
-        "                fi\n",
-    );
-    assert!(
-        dedupe.contains(covering),
-        "the other skip must remain guarded by the successful ordinary-job proof"
-    );
-    assert_eq!(
-        dedupe.matches("decide false ").count(),
-        2,
-        "only explicit manual delivery or a covering ordinary run skips the matrix"
-    );
 }

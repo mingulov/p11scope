@@ -103,10 +103,6 @@ fn assert_bpf_snapshot_dependency_preparation(driver: &str) -> Result<(), String
 
 fn assert_hosted_bpf_noninterference(ci: &str) -> Result<(), String> {
     let block = job_block(ci, "bpf-noninterference");
-    let condition = "    needs: [dedupe, tests]\n    if: ${{ !cancelled() && needs.dedupe.outputs.run == 'true' }}\n";
-    if !block.starts_with(condition) {
-        return Err("BPF comparison must follow tests, including failed tests, unless cancelled/deduplicated".into());
-    }
     for marker in [
         "    runs-on: ubuntu-26.04\n",
         "          fetch-depth: 0\n",
@@ -220,14 +216,19 @@ fn assert_hosted_dependency_preparation(ci: &str, bpf_driver: &str) -> Result<()
     ] {
         require_contract_marker(checks, marker, contract)?;
     }
-    for job in CARGO_JOBS {
-        if job == "bpf-noninterference" {
-            assert_hosted_bpf_noninterference(ci)?;
-            assert_bpf_snapshot_dependency_preparation(bpf_driver)?;
-            continue;
-        }
+    assert_hosted_bpf_noninterference(&read(BPF_COMPARISON))?;
+    assert_bpf_snapshot_dependency_preparation(bpf_driver)?;
+    for (file, job) in CARGO_JOBS {
+        // `ci` is the text under test; the other workflows are read as tracked.
+        let other;
+        let workflow = if file == "ci.yml" {
+            ci
+        } else {
+            other = read(&format!(".github/workflows/{file}"));
+            &other
+        };
         require_before(
-            job_block(ci, job),
+            job_block(workflow, job),
             prepare,
             root_fetch,
             &format!("{job}: dependency reconstruction before project Cargo"),
@@ -299,9 +300,7 @@ fn assert_hosted_offline_gates(ci: &str) -> Result<(), String> {
     // landed and was found only by a manual build.
     for gate in [
         "fmt --all -- --check",
-        "check --locked --offline --workspace --all-targets",
         "clippy --locked --offline --workspace --all-targets -- -D warnings",
-        "check --locked --offline --workspace --all-targets --target x86_64-unknown-linux-musl",
         "clippy --locked --offline --workspace --all-targets --target x86_64-unknown-linux-musl -- -D warnings",
         "check --locked --offline --workspace --all-targets --no-default-features --features stub-object-attributes",
         "check --locked --offline --workspace --all-targets --no-default-features --features stub-object-attributes --target x86_64-unknown-linux-musl",

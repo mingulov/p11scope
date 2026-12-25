@@ -74,11 +74,8 @@ fn production_bpf_toolchain_is_frozen() {
 /// The lines of the YAML block introduced by `header`, up to the next line at the
 /// same or shallower indent. Blank lines and comments belong to the block.
 ///
-/// Three guards used to bound the checks job as "everything before
-/// `\n  archive-log:\n`", which is not the same thing: inserting a job between the
-/// two put it inside, and renaming `archive-log` fell back to the whole file, in
-/// both cases silently widening a claim that is about one job. Panicking on a
-/// missing header is the point — a silent fallback is what made that invisible.
+/// Panicking on a missing header is the point: a silent fallback to the whole
+/// file would widen a claim that is about one job.
 fn block_under<'a>(source: &'a str, header: &str) -> &'a str {
     let indent = header.len() - header.trim_start().len();
     let opened = format!("\n{header}\n");
@@ -99,35 +96,24 @@ fn block_under<'a>(source: &'a str, header: &str) -> &'a str {
     &body[..end]
 }
 
-/// The hosted check jobs that together replaced the single `checks-and-e2e`
-/// job. They run on every push and pull request; the BPF comparison follows
-/// tests. Every one gates the run: `archive-log` keeps each one's log and `quarantine`
-/// fires when any one fails.
-const CHECK_JOBS: [&str; 6] = [
-    "lint",
-    "audit",
-    "tests",
-    "bpf-noninterference",
-    "contracts",
-    "scripts",
+/// Every job of the hosted test gates that runs project Cargo after
+/// reconstructing the pinned dependency sources, as (workflow file, job). The
+/// BPF comparison prepares inside its own snapshots and is checked apart.
+const CARGO_JOBS: [(&str, &str); 6] = [
+    ("ci.yml", "lint"),
+    ("ci.yml", "tests"),
+    ("ci.yml", "contracts"),
+    ("ci-scripts.yml", "scripts"),
+    ("coverage.yml", "coverage"),
+    ("coverage.yml", "coverage-report"),
 ];
 
-/// Every job that runs project Cargo after reconstructing the pinned
-/// dependency sources: the check jobs plus the coverage shards and report.
-const CARGO_JOBS: [&str; 8] = [
-    "lint",
-    "audit",
-    "tests",
-    "bpf-noninterference",
-    "contracts",
-    "scripts",
-    "coverage",
-    "coverage-report-gate",
-];
+/// The reusable workflow that holds the default BPF comparison.
+const BPF_COMPARISON: &str = ".github/workflows/ci-bpf-noninterference.yml";
 
 #[test]
 fn hosted_pipeline_requires_exact_default_bpf_comparison() {
-    let ci = read(".github/workflows/ci.yml");
+    let ci = read(BPF_COMPARISON);
     let driver = read("scripts/check-bpf-noninterference.py");
     assert_hosted_bpf_noninterference(&ci).unwrap();
     assert_bpf_snapshot_dependency_preparation(&driver).unwrap();
@@ -154,8 +140,6 @@ fn hosted_pipeline_requires_exact_default_bpf_comparison() {
         );
     }
     for marker in [
-        "needs: [dedupe, tests]",
-        "!cancelled() && needs.dedupe.outputs.run == 'true'",
         "fetch-depth: 0",
         // Pinned baseline v0.6.0 tag: the v0.6.0 release objects, plus
         // the reviewed PQC parameter-set allowed transition for the

@@ -1,7 +1,7 @@
 #[test]
 fn every_gate_script_self_tests_its_own_validator() {
     let gates = read("scripts/gates.sh");
-    let ci = read(".github/workflows/ci.yml");
+    let ci = read(".github/workflows/ci-scripts.yml");
     let self_test_loop = between(
         &gates,
         "echo \"=== gate validator self-tests ===\"\nfor gate in ",

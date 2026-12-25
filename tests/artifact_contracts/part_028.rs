@@ -213,7 +213,7 @@ fn is_self_test_capable(path: &str) -> bool {
 
 #[test]
 fn hosted_pipeline_runs_every_unprivileged_self_test() {
-    let ci = read(".github/workflows/ci.yml");
+    let ci = read(".github/workflows/ci-scripts.yml");
     // The claim is about this job, so only its steps count.
     let ci_lines: Vec<&str> = checks_job(&ci).lines().map(str::trim).collect();
     let mut expected: BTreeSet<String> = BTreeSet::new();

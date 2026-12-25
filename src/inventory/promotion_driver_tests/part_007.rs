@@ -880,6 +880,39 @@ fn hold_joint_lane_for_exit_types_overload_on_each_trip_arm() {
     }
 }
 
+/// The time of a finish ends in the same poll in which something inside it was
+/// refused. That is a fault of ours and not a busy machine, so the run fails
+/// although its report has calls. Without the refusal it does not.
+#[test]
+fn a_finish_refused_as_its_time_ends_fails_the_run() {
+    use crate::inventory_semantics::{AttestedSemanticLane, SemanticRefusal};
+    for refused in [true, false] {
+        let mut coordinator = coordinator();
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        let mut lane = joint_lane(WindDownIo::completing(), false);
+        lane.set_scripted_stop_counts_for_test(Some(scripted_nonzero_stop_counts()));
+        if refused {
+            lane.note_joint_finish_failure(SemanticRefusal::Unavailable);
+            AttestedSemanticLane::pose_joint_disposition_reason_for_test(Some(
+                SemanticRefusal::Unavailable,
+            ));
+        }
+        driver.stop_mut().request();
+        driver.seat_mut().install(lane);
+        driver.seat_mut().set_finish(JointFinishDriver::Polling);
+        driver.escalate_joint_finish(SETTLE_BOUND_REACHED);
+        AttestedSemanticLane::pose_joint_disposition_reason_for_test(None);
+        let failed = driver.fold_retained_joint_error(None);
+        assert_eq!(
+            failed.map(|error| error.to_string()).as_deref(),
+            refused.then_some(SemanticRefusal::Unavailable.code()),
+            "refused: {refused}"
+        );
+    }
+    let _ = take_warned_for_test();
+}
+
 /// The last commits of a hold can still shed calls. The closing line then has
 /// all its numbers from after them, and never a smaller one than before.
 #[test]

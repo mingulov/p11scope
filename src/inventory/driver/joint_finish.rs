@@ -62,9 +62,7 @@ impl ClassicDriver<'_> {
         // terminal fold may degrade: a staging or admission refusal, a
         // re-arm-admittable audit-step latch, or either no-progress
         // watchdog trip. Read it before anything consumes the lane.
-        // A finish that ran out of its time is overload as well: what it left
-        // is named.
-        let overload = lane.joint_overload_cause().is_some() || cause == SETTLE_BOUND_REACHED;
+        let typed_overload = lane.joint_overload_cause().is_some();
         let (_, joined, _, _) = lane.semantic_stop_call_counts();
         let saw_calls = joined != 0;
         // Snapshot the retained-decoder total before anything
@@ -90,13 +88,16 @@ impl ClassicDriver<'_> {
         // Next the machine's latched disposition refusal, so the
         // abandon gap and the run error name the trigger; only with
         // no refusal code anywhere does the generic fallback stand.
-        let reason = coordinator
-            .collected_graph_refused()
-            .or(lane
-                .joint_disposition_reason()
-                .map(crate::inventory_semantics::SemanticRefusal::code))
-            .unwrap_or("joint finish disposition required");
+        let refusal = coordinator.collected_graph_refused().or(lane
+            .joint_disposition_reason()
+            .map(crate::inventory_semantics::SemanticRefusal::code));
+        let reason = refusal.unwrap_or("joint finish disposition required");
         let latched = lane.joint_finish_disposition_required();
+        // A finish that only ran out of its time is overload as well: what it
+        // left is named. One that was refused before that is not, whichever
+        // of the two is noticed first.
+        let ran_out = cause == SETTLE_BOUND_REACHED && !latched && refusal.is_none();
+        let overload = typed_overload || ran_out;
         // Name a tripped no-progress wedge on stderr: the wedged
         // publication stands in front of the commit, so the staged gap
         // cannot commit while the wedge stands, and this warning is the

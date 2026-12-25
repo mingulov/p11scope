@@ -225,7 +225,7 @@ pub(crate) fn take_terminal_records_for_test() -> Vec<TerminalPublicationRecord>
 /// only when the held lane's terminal latch carries a typed overload
 /// cause (a staging or admission refusal, a re-arm-admittable audit-step
 /// latch, or either no-progress watchdog trip) or the hold ends a finish
-/// that ran out of its time: the Joint stops the terminal fold may degrade.
+/// that ran out of its time without any refusal: the Joint stops the terminal fold may degrade.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::inventory) struct HeldJointError {
     pub(in crate::inventory) error: String,

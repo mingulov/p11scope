@@ -49,21 +49,32 @@ impl PinnedObjects {
     pub fn attach_path_for(&self, id: PinnedObjectId) -> Result<PathBuf, String> {
         self.by_id
             .get(&id)
-            .map(|entry| PathBuf::from(format!("/proc/self/fd/{}", entry.file.as_raw_fd())))
+            .map(|entry| HookFile::of(entry).path())
             .ok_or_else(|| format!("object {id:?} was not pinned"))
     }
 
-    /// Borrows the already-opened object behind a canonical capture-local ID.
+    /// The file to set a hook on this object through, and to check afterwards.
+    pub(crate) fn hook_file(&self, id: PinnedObjectId) -> Result<HookFile, String> {
+        let entry = self.by_id.get(&id);
+        entry
+            .map(HookFile::of)
+            .ok_or_else(|| format!("object {id:?} was not pinned"))
+    }
+
+    /// The already-opened object behind a canonical capture-local ID.
     /// Live discovery uses this for ELF facts without reopening a pathname or
     /// recomputing the pin's identity digest.
-    pub(crate) fn file_for(&self, id: PinnedObjectId) -> Option<&std::fs::File> {
-        self.by_id.get(&id).map(|entry| entry.file.as_ref())
+    pub(crate) fn file_for(&self, id: PinnedObjectId) -> Option<Arc<std::fs::File>> {
+        let entry = self.by_id.get(&id)?;
+        Some(entry.standing_file().arc().clone())
     }
 
     /// The pin's held `(ino, size, ctime)` baseline: the condition-4
     /// join domain for the pre-arm witness's open-time pin.
     pub(crate) fn pin_for(&self, id: PinnedObjectId) -> Option<Pin> {
-        self.by_id.get(&id).map(|entry| entry.proof.accepted())
+        self.by_id
+            .get(&id)
+            .map(|entry| entry.standing().1.accepted())
     }
 
     /// Every maps-visible key this capture-local object is retained under
@@ -149,7 +160,7 @@ impl PinnedObjects {
     /// started (see [`scopekit_elf::is_program_file`]).
     pub(crate) fn is_program(&self, id: PinnedObjectId) -> bool {
         self.file_for(id)
-            .is_some_and(|file| scopekit_elf::is_program_file(file).unwrap_or(false))
+            .is_some_and(|file| scopekit_elf::is_program_file(&file).unwrap_or(false))
     }
 
     /// The witness-completeness bits for the pinned object's exports:
@@ -180,10 +191,7 @@ impl PinnedObjects {
             .get(&id)
             .ok_or_else(|| format!("Inventory object {id:?} was not pinned"))?
             .clone();
-        let retained = RetainedInventoryTarget {
-            entry,
-            changed: std::cell::Cell::new(false),
-        };
+        let retained = RetainedInventoryTarget::of(entry);
         match retained.file_answer_soon()? {
             FileAnswer::Proven => Ok(retained),
             FileAnswer::Reading => Err(format!("Inventory object {id:?} is being read again")),

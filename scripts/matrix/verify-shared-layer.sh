@@ -483,7 +483,6 @@ run_capture() {
     label=$1
     cgroup=$2
     multiplier=$3
-    expected_collapses=$4
     echo "--- capture: $label (scope=$cgroup) ---"
     rm -f "$WORK/shared-a/go" "$WORK/shared-b/go"
     # Both workloads map the provider first and only then block on the go-file:
@@ -547,34 +546,22 @@ run_capture() {
         exit "$status"
     fi
     reclaim_root_output "$WORK/$label.json"
-    # This runs before the count oracle on purpose: failing to collapse this measured
-    # shared-layer shape doubles counts, while pretending the heuristic proves identity
-    # hides possible under-counting on distinct byte-identical overlay instances.
-    python3 - "$WORK/$label.json" "$expected_collapses" <<'SHARED'
+    # This runs before the count oracle: two attached copies of the one library
+    # would double every count.
+    python3 - "$WORK/$label.json" <<'SHARED'
 import json, sys
 from collections import Counter
 
 doc = json.load(open(sys.argv[1]))
-expected_collapses = int(sys.argv[2])
 ev = doc["evidence"]
 modules = doc["capture"]["modules"]
 assert len(modules) == 1, modules
 assert [m["sources"] for m in ev["discovery"]] == [["scan"]] * len(modules), ev["discovery"]
 assert ev["attached_probes"] == 2 * ev["slots"], (ev["attached_probes"], ev["slots"])
 
-# The common shared-layer lane must collapse matching overlay mappings, but the
-# predicate is heuristic. Require exactly one published uncertainty per collapsed
-# object in broad scope and none in either leaf scope. Broad scope collapses two
-# objects from the one image layer: the provider, and the dynamic loader that
-# live loader discovery pins in each container (skip-attribution run,
-# 2026-09-26: ld-linux-x86-64.so.2 and libsofthsm2.so, each 0:328 onto 0:325).
-# Capture output bounds its subject so a bystander mapping path or process
-# identity cannot escape into evidence.
-reason = ("shared-overlay physical identity is uncertain; a distinct "
-          "byte-identical instance may be unobserved")
-uncertainty = [item for item in ev["skipped"] if item["reason"] == reason]
-assert len(uncertainty) == expected_collapses, (expected_collapses, uncertainty)
-assert all(item["name"] == "discovery subject" for item in uncertainty), uncertainty
+# The kernel says that both paths of the image layer are one file, so there is
+# nothing left to be unsure about.
+assert ev["skipped"] == [], ev["skipped"]
 
 # Two module entries with one digest would mean the matching provider bytes were
 # attached twice. Because a uprobe is registered per kernel (inode, offset), that
@@ -584,23 +571,18 @@ repeated = {digest: n for digest, n in digests.items() if n > 1}
 assert not repeated, (
     f"the same provider was attached {max(repeated.values())} times "
     f"({[ (m['dev'], m['ino']) for m in modules ]}): the shared-layer count "
-    "oracle requires one attach for these matching overlay mappings"
+    "oracle requires one attach for the one file of the image layer"
 )
-print("one shared-layer module; collapse uncertainties:", len(uncertainty), modules[0]["ino"])
+print("one shared-layer module:", modules[0]["ino"])
 SHARED
-    if [ "$expected_collapses" -eq 0 ]; then
-        python3 scripts/check-capture-evidence.py clean-metrics \
-            "$WORK/$label.json" spike/expected.txt "$multiplier"
-    else
-        python3 scripts/check-capture-evidence.py shared-layer-metrics \
-            "$WORK/$label.json" spike/expected.txt "$multiplier" "$expected_collapses"
-    fi
+    python3 scripts/check-capture-evidence.py clean-metrics \
+        "$WORK/$label.json" spike/expected.txt "$multiplier"
     python3 -I scripts/matrix/check-count-multiset.py \
         "$WORK/$label.json" spike/expected.txt "$multiplier"
 }
 
-run_capture broad "$BROAD_PATH" 2 2
-run_capture a-only "$LEAF_A_PATH" 1 0
-run_capture b-only "$LEAF_B_PATH" 1 0
+run_capture broad "$BROAD_PATH" 2
+run_capture a-only "$LEAF_A_PATH" 1
+run_capture b-only "$LEAF_B_PATH" 1
 
 echo "=== shared-layer: ALL OK ==="

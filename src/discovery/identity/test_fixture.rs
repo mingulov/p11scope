@@ -121,7 +121,7 @@ pub(crate) fn real_scan_pin(
         witness_fault: false,
         overlay: false,
         pre_copy_up: false,
-        collapsed: false,
+        names: Default::default(),
         probed_maps_unproven: false,
         probed_maps_key: None,
         last_ok_ns: std::cell::Cell::new(None),
@@ -289,7 +289,7 @@ pub(crate) fn view_pin(
         witness_fault: false,
         overlay,
         pre_copy_up: module.pre_copy_up.is_some(),
-        collapsed: false,
+        names: Default::default(),
         probed_maps_unproven: false,
         probed_maps_key: None,
         last_ok_ns: std::cell::Cell::new(None),
@@ -320,6 +320,13 @@ pub(crate) fn reback(pins: &mut PinnedObjects, file: &Arc<std::fs::File>) {
     for entry in pins.by_id.values_mut() {
         entry.file = TableHandle::for_test(Arc::clone(file));
         entry.fd_dev = fd_dev;
+    }
+}
+
+/// Pins every entry as its opened file is now, so that it counts as unchanged.
+pub(crate) fn pin_as_opened(pins: &mut PinnedObjects) {
+    for entry in pins.by_id.values_mut() {
+        entry.repin();
     }
 }
 
@@ -566,7 +573,7 @@ pub(crate) fn split_scan_pin(
         witness_fault: false,
         overlay: true,
         pre_copy_up: false,
-        collapsed: false,
+        names: Default::default(),
         probed_maps_unproven: false,
         probed_maps_key: None,
         last_ok_ns: std::cell::Cell::new(None),
@@ -607,7 +614,7 @@ pub(crate) fn manifest_pin(fd_key: ObjectKey, sha256: &str, ctime: i64) -> Pinne
         witness_fault: false,
         overlay: true,
         pre_copy_up: false,
-        collapsed: false,
+        names: Default::default(),
         probed_maps_unproven: false,
         probed_maps_key: None,
         last_ok_ns: std::cell::Cell::new(None),
@@ -660,7 +667,7 @@ pub(crate) fn prearm_pin(fd_key: ObjectKey, sha256: &str, ctime: i64) -> PinnedO
         witness_fault: false,
         overlay: true,
         pre_copy_up: false,
-        collapsed: false,
+        names: Default::default(),
         probed_maps_unproven: false,
         probed_maps_key: None,
         last_ok_ns: std::cell::Cell::new(None),

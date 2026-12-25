@@ -4,7 +4,7 @@
     /// under the same full mapping, on both the rotating and the stale
     /// branch.
     #[test]
-    fn absorbing_rotation_carries_collapse_and_maps_rendering() {
+    fn absorbing_rotation_carries_the_maps_rendering() {
         let key = ObjectKey {
             device: Device { major: 8, minor: 1 },
             inode: INODE,
@@ -29,13 +29,11 @@
                 scan.by_id.values_mut().next().unwrap().set_pin(older);
             }
             for entry in scan.by_id.values_mut() {
-                entry.collapsed = true;
                 entry.probed_maps_key = Some(rendered);
             }
             assert!(acc.absorb(scan).is_empty());
             assert_eq!(acc.supersedes(key), !stale, "stale={stale}");
             let kept_entry = acc.by_id.get(&kept).unwrap();
-            assert!(kept_entry.collapsed, "stale={stale}: the collapse carries");
             assert_eq!(
                 kept_entry.probed_maps_key,
                 Some(rendered),
@@ -404,10 +402,7 @@
         if first.exactly_matches(first_id, &second, second_id) {
             merged.push("exactly_matches");
         }
-        let retained = RetainedInventoryTarget {
-            entry: first.by_id.get(&first_id).unwrap().clone(),
-            changed: std::cell::Cell::new(false),
-        };
+        let retained = RetainedInventoryTarget::of(first.by_id.get(&first_id).unwrap().clone());
         if retained.same_object_as(&second, second_id) {
             merged.push("same_object_as");
         }
@@ -452,10 +447,7 @@
         let first_id = first.pinned().next().unwrap().id;
         let second_id = second.pinned().next().unwrap().id;
         assert!(first.exactly_matches(first_id, &second, second_id));
-        let retained = RetainedInventoryTarget {
-            entry: first.by_id.get(&first_id).unwrap().clone(),
-            changed: std::cell::Cell::new(false),
-        };
+        let retained = RetainedInventoryTarget::of(first.by_id.get(&first_id).unwrap().clone());
         assert!(retained.same_object_as(&second, second_id));
         assert_eq!(
             first.owned_timing_key(first_id),
@@ -643,7 +635,8 @@
     }
 
     #[test]
-    fn fresh_view_aggregation_drops_retired_overlay_uncertainty_and_keeps_one_slot() {
+    fn one_kernel_file_in_two_views_has_one_slot_and_no_gap() {
+        let_kernel_say_for_test(ScriptedAnswer::OneFile);
         let stable_module = module(overlay(102));
         let stale_module = module(overlay(104));
         let stable = view_pin(&stable_module, 103, SHA, 1, true);
@@ -661,12 +654,7 @@
                 .len(),
             1
         );
-        assert!(
-            initial_lost
-                .iter()
-                .any(|skip| skip.reason.contains("cannot prove physical identity")),
-            "{initial_lost:?}"
-        );
+        assert!(initial_lost.is_empty(), "{initial_lost:?}");
 
         let (mut rebuilt, mut after_retirement) = PinnedObjects::aggregate_views([&stable]);
         own_all_raws(&mut rebuilt);
@@ -679,12 +667,7 @@
                 .len(),
             1
         );
-        assert!(
-            after_retirement
-                .iter()
-                .all(|skip| !skip.reason.contains("cannot prove physical identity")),
-            "retired overlay uncertainty leaked into the retry: {after_retirement:?}"
-        );
+        assert!(after_retirement.is_empty(), "{after_retirement:?}");
     }
 
     #[test]

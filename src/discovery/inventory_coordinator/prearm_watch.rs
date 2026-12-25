@@ -153,8 +153,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // filing (no scan interleaves, so the window is uniform rather
         // than load-bearing).
         let share = self.engine.reserve_trusted_rows(proved.proved.len());
-        let pinning =
+        let mut pinning =
             crate::discovery::identity::file_prearm_proved(proved, self.engine.row_filer());
+        let (_, lost) = crate::discovery::identity::fold_newly_opened(&mut pinning.pins);
+        for skip in lost {
+            self.note_scope_gap(skip.subject, skip.reason);
+        }
         self.engine.release_trusted_rows(share);
         let usage = (
             pinning.pins.pinned().count(),

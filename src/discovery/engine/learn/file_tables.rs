@@ -59,7 +59,11 @@ impl LearnState {
 
 impl Engine {
     /// The staged file, by the pin that stands behind it.
-    fn staged_file(&self, key: ObjectKey, path: &str) -> Option<(PinnedObjectId, &std::fs::File)> {
+    fn staged_file(
+        &self,
+        key: ObjectKey,
+        path: &str,
+    ) -> Option<(PinnedObjectId, std::sync::Arc<std::fs::File>)> {
         let pins = &self.inputs.prearm_input()?.pins;
         let id = pins.id_for_prearm(key, path)?;
         Some((id, pins.file_for(id)?))
@@ -123,7 +127,7 @@ impl Engine {
             Some(search) => search,
             None => {
                 let (hooks, view) = (self.inputs.hooks(), Self::RUN_LEARNED_VIEW_ID);
-                match FileTableSearch::start(file, key, path, hooks, view) {
+                match FileTableSearch::start(&file, key, path, hooks, view) {
                     Ok(search) => search,
                     Err(end) => {
                         self.name_early_end(end);
@@ -132,7 +136,7 @@ impl Engine {
                 }
             }
         };
-        if !search.pass(file, crate::clock::now() + time) {
+        if !search.pass(&file, crate::clock::now() + time) {
             waiting.search = Some(search);
             return false;
         }

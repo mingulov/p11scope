@@ -49,6 +49,9 @@ use std::os::fd::{FromRawFd as _, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
 
+mod same_file;
+pub use same_file::first_same_file;
+
 pub const BPF_LINK_CREATE: u32 = 28;
 pub const BPF_PROG_LOAD: u32 = 5;
 pub const BPF_PROG_TYPE_KPROBE: u32 = 2;

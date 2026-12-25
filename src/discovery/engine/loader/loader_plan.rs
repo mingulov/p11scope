@@ -79,7 +79,7 @@ impl Engine {
         // path re-canonicalizes idempotently, and the lost skips join the
         // derivation inputs so the same skips record in the same order.
         let stationary = if skipped.is_empty() && had_exact_loader {
-            let (folds, lost) = canonicalize_scanned_overlays(&mut candidate_pins);
+            let (folds, lost) = fold_same_kernel_files(&mut candidate_pins);
             let clean = folds == 0 && lost.is_empty();
             skipped.extend(lost);
             candidate_pins
@@ -313,14 +313,13 @@ impl Engine {
     }
 
     /// Whether candidate pins reproduce committed pins for the stability
-    /// comparison: same inventory, identities, sources, overlay flag and
-    /// rejection sets. The rebuild filters and walks by exactly these.
+    /// comparison: same inventory, identities, sources and rejection
+    /// sets. The rebuild filters and walks by exactly these.
     pub(in crate::discovery::engine) fn pins_match_for_stability(
         candidate: &PinnedObjects,
         committed: &PinnedObjects,
     ) -> bool {
         candidate.pinned().count() == committed.pinned().count()
-            && candidate.has_overlay_uncertainty() == committed.has_overlay_uncertainty()
             && candidate.newly_rejected_keys(committed).is_empty()
             && committed.newly_rejected_keys(candidate).is_empty()
             && candidate.pinned().all(|pin| {
@@ -336,14 +335,13 @@ impl Engine {
     /// merge-invisible — the merge folds only plan-referenced pins,
     /// every one of which the last merge read from the committed
     /// store, and the plan itself is compared identical separately.
-    /// Store-level flags stay whole-store: an extra that flips
-    /// overlay uncertainty or rejects a key still publishes.
+    /// Store-level flags stay whole-store: an extra that
+    /// rejects a key still publishes.
     pub(in crate::discovery::engine) fn pins_match_for_deferral(
         candidate: &PinnedObjects,
         committed: &PinnedObjects,
     ) -> bool {
-        candidate.has_overlay_uncertainty() == committed.has_overlay_uncertainty()
-            && candidate.newly_rejected_keys(committed).is_empty()
+        candidate.newly_rejected_keys(committed).is_empty()
             && committed.newly_rejected_keys(candidate).is_empty()
             && committed.pinned().all(|pin| {
                 candidate.exactly_matches(pin.id, committed, pin.id)

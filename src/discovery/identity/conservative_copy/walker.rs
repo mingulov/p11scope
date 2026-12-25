@@ -123,7 +123,7 @@ impl EntryCopy {
                 witness_fault: old.witness_fault,
                 overlay: old.overlay,
                 pre_copy_up: old.pre_copy_up,
-                collapsed: old.collapsed,
+                names: old.names.clone(),
                 probed_maps_unproven: old.probed_maps_unproven,
                 probed_maps_key: old.probed_maps_key,
                 last_ok_ns: std::cell::Cell::new(old.last_ok_ns.get()),

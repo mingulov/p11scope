@@ -2,15 +2,8 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 """Container-cells oracle (D1 copy-up, D1-changed, N4 late-reported): healthy twins pass, every check refuses its mutation.
 
-D1 follows the live D1-extended shape (binding): pre collapses B-pre onto
-A's module on the kernel leg while the userspace leg honestly gaps both
-(no witness, no edges); the span splits honestly — A stays on its key,
-B-pre's collapsed edge ends and its stale ranges rejoin the proven lower
-on B's own key module (mapped, deep_scan, gap-free), B2 and the round-2
-twin are admitted under the same key but unprobed (count 0, not_attached)
-— and the span profile keeps one honestly lossy stale row; fresh commits
-the split. The run-4 JSON fixtures still carry the old misattribution and
-must now FAIL. N4 follows the live run-1 ruling: L passes via a named gap
+D1: two containers of one image are on one module, and after a copy in one of
+them on two; every call is counted once, at the right one. N4 follows the live run-1 ruling: L passes via a named gap
 or a stated unwatched prefix (since_ns > first_seen_ns).
 """
 
@@ -40,16 +33,6 @@ ITERS_O, ITERS_L = 400, 250
 # Overlay-shaped synthetic keys: same inode, different minor (like run 4).
 KEY_A = (0, 138, 100)
 KEY_B = (0, 140, 100)
-NOTE_NEW = ("run log: copy-up-stale-caller disclosed for B-pre "
-            "(proven lower on its key, upper admitted-unprobed, "
-            "spanning profile honestly lossy)")
-NOTE_OLD = ("D-C7-3 applies: post-copy-up userspace edge to the upper mapping is "
-            "backend-divergent per docs/known-limitations.md; the kernel refusal "
-            "with identity_mismatch is the correct leg.")
-
-
-def key_of_module(module_id):
-    return {"m7": KEY_A, "m8": KEY_B}.get(module_id, (0, 35, 7))
 
 
 def edge(pid, module, evidence="deep_scan", state="mapped", count=0,
@@ -61,19 +44,6 @@ def edge(pid, module, evidence="deep_scan", state="mapped", count=0,
             "cov_reason": cov_reason}
 
 
-def collapse_gap(mapping_key=KEY_B, target_key=KEY_A, path=PROVIDER):
-    (jmaj, jmnr, jino), (tmaj, tmnr, tino) = mapping_key, target_key
-    subject = (f"{path} (ObjectKey {{ device: Device {{ major: {jmaj}, "
-               f"minor: {jmnr} }}, inode: {jino} }})")
-    reason = (f"mapping ObjectKey {{ device: Device {{ major: {jmaj}, minor: {jmnr} }}, "
-              f"inode: {jino} }} was collapsed onto ObjectKey {{ device: Device {{ "
-              f"major: {tmaj}, minor: {tmnr} }}, inode: {tino} }} by the overlayfs + "
-              f"inode metadata + SHA-256 heuristic, which cannot prove physical "
-              f"identity across overlay instances; calls through a distinct "
-              f"byte-identical instance would not be probed")
-    return (subject, reason, None)
-
-
 USERSPACE_GAP = ("original_file_unproven: kernel witness unavailable: "
                  "explicit userspace disables the kernel witness")
 
@@ -81,12 +51,6 @@ USERSPACE_GAP = ("original_file_unproven: kernel witness unavailable: "
 def unproven_gap(pid):
     """The honest overlay gap of a userspace leg (no witness, no edges)."""
     return (PROVIDER, USERSPACE_GAP, pid)
-
-
-def span_gaps():
-    """The flip records both directions; A keeps the committed survivor."""
-    return [collapse_gap(),
-            collapse_gap(mapping_key=KEY_A, target_key=KEY_B)]
 
 
 def inventory(edges, gaps=(), observer="initial", backend="kernel",
@@ -205,18 +169,10 @@ def pre_edges():
 
 
 def span_edges():
-    # The honest split. A stays on its key's module; B-pre's collapsed
-    # edge ended and its stale ranges rejoin the proven lower on B's own
-    # key module (mapped, deep_scan, gap-free: the stale join); B2 and
-    # the round-2 twin are admitted under the same key but unprobed
-    # (uncertain, count 0, not_attached — never a gap).
-    return [edge(PID_A, "m7"),
-            edge(PID_B_PRE, "m7", state="ended"),
-            edge(PID_B_PRE, "m8"),
-            edge(PID_B_SPAN, "m8", state="uncertain",
-                 cov_reason="not_attached"),
-            edge(PID_B3, "m8", state="uncertain",
-                 cov_reason="not_attached")]
+    """After the copy: the old file on its module, the new one on another."""
+    return [edge(PID_A, "m7"), edge(PID_B_PRE, "m7"),
+            edge(PID_B3, "m7", count=6 * ITERS_B, cov="counted"),
+            edge(PID_B_SPAN, "m8", count=6, cov="counted")]
 
 
 def gap_only(*pids):
@@ -226,14 +182,14 @@ def gap_only(*pids):
 
 
 def good_copy_up_inputs(lane="B"):
-    """Healthy D1 legs: pre collapse, the honest span split, fresh exactness."""
+    """Healthy D1 legs: one module, two after the copy, every call once."""
     return {
         "pre_kernel": inventory(
-            pre_edges(), [collapse_gap()], backend="kernel",
+            pre_edges(), backend="kernel",
             fallback="anchor_not_installed", modules=dict(D1_MODULES_PRE)),
         "pre_userspace": gap_only(PID_A, PID_B_PRE),
         "span_kernel": inventory(
-            span_edges(), span_gaps(), backend="kernel",
+            span_edges(), backend="kernel",
             fallback="anchor_not_installed", modules=dict(D1_MODULES_SPAN)),
         "span_userspace": gap_only(PID_A, PID_B_PRE, PID_B_SPAN, PID_B3),
         "fresh_kernel": inventory(
@@ -250,8 +206,8 @@ def good_copy_up_inputs(lane="B"):
         "pid_b_post": PID_B_POST,
         "iters_a": ITERS_A,
         "iters_b": ITERS_B,
+        "iters_b2": 1,
         "lane": lane,
-        "dc73_note": NOTE_NEW,
         "facts_text": facts_text(),
         "b_pre_round2_pid": PID_B3,
     }
@@ -474,566 +430,152 @@ def load_fixture(name):
 
 
 class CopyUpTest(unittest.TestCase):
-    def test_lane_b_healthy_passes(self):
-        result = check_copy_up()
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["lane"], "B")
-        self.assertNotIn("known_issue", result)
-        self.assertEqual(result["b_pre_round2"]["pid"], PID_B3)
-        self.assertEqual(result["b_pre_round2"]["new_module"], "m8")
-        self.assertEqual(result["b_pre_round2"]["twin"], "uncertain")
-        self.assertEqual(result["b_pre_round2"]["B2"], "uncertain")
-        self.assertEqual(result["span_new_module"], "m8")
-        self.assertEqual(result["lower_stack_b"], 3)
-        self.assertIn("no proof attempted",
-                      result["kernel_proof"]["finding"])
-        self.assertIn("copy-up-stale-caller resolved",
-                      result["stale_caller"])
+    def refuses(self, text, **overrides):
+        with self.assertRaisesRegex(AssertionError, text):
+            check_copy_up(**overrides)
 
-    def test_lane_a_healthy_passes(self):
-        result = check_copy_up(lane="A")
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["lane"], "A")
+    def kernel(self, edges, gaps=(), modules=D1_MODULES_SPAN):
+        return inventory(edges, gaps, modules=dict(modules))
+
+    def test_healthy_passes_in_both_lanes(self):
+        for lane in ("A", "B"):
+            result = check_copy_up(lane=lane)
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["lane"], lane)
+            self.assertEqual(result["span_modules"], {"old": "m7", "new": "m8"})
+            self.assertEqual(result["fresh_modules"], {"a": "m7", "b": "m8"})
+            self.assertEqual(result["lower_stack_b"], 3)
 
     def test_ambient_provider_edge_ignored(self):
-        """Sequential legs: an ambient host edge is outside the cell."""
         inputs = good_copy_up_inputs()
         with_ambient(inputs["span_kernel"], count=3)
         self.assertTrue(ORACLE["copy_up"](**inputs)["ok"])
 
-    def test_pre_must_edge_one_shared_module(self):
-        pre = inventory([edge(PID_A, "m7"), edge(PID_B_PRE, "m8")],
-                        [collapse_gap()], backend="kernel",
-                        modules=dict(D1_MODULES_SPAN))
-        with self.assertRaises(AssertionError):
-            check_copy_up(pre_kernel=pre)
+    def test_one_file_is_one_module_before_the_copy(self):
+        self.refuses("wrong module", pre_kernel=self.kernel(
+            [edge(PID_A, "m7"), edge(PID_B_PRE, "m8")]))
+        self.refuses("second module", pre_kernel=self.kernel(pre_edges()))
 
-    def test_pre_b_edge_must_be_deep_scan(self):
-        pre = inventory([edge(PID_A, "m7"),
-                         edge(PID_B_PRE, "m7", evidence="maps_match")],
-                        [collapse_gap()], backend="kernel",
-                        modules=dict(D1_MODULES_PRE))
-        with self.assertRaises(AssertionError):
-            check_copy_up(pre_kernel=pre)
+    def test_every_call_is_counted_once_at_the_right_module(self):
+        rest = [item for item in span_edges() if item["pid"] != PID_B3]
+        ledger = 6 * ITERS_B
+        for text, edges in (
+                ("wrong count", [edge(PID_B3, "m7", count=2 * ledger)]),
+                ("wrong count", [edge(PID_B3, "m7", count=ledger - 1)]),
+                ("one module", [edge(PID_B3, "m7", count=ledger),
+                                edge(PID_B3, "m8", count=ledger)]),
+                ("one module", []),
+                ("wrong module", [edge(PID_B3, "m8", count=ledger)])):
+            with self.subTest(edges=edges):
+                self.refuses(text, span_kernel=self.kernel(rest + edges))
 
-    def test_pre_ended_edge_is_not_an_edge(self):
-        pre = inventory([edge(PID_A, "m7"),
-                         edge(PID_B_PRE, "m7", state="ended")],
-                        [collapse_gap()], backend="kernel",
-                        modules=dict(D1_MODULES_PRE))
-        with self.assertRaises(AssertionError):
-            check_copy_up(pre_kernel=pre)
+    def test_the_new_file_has_its_own_module(self):
+        rest = [item for item in span_edges() if item["pid"] != PID_B_SPAN]
+        for text, edges in (
+                ("wrong module", [edge(PID_B_SPAN, "m7", count=6)]),
+                ("wrong count", [edge(PID_B_SPAN, "m8")]),
+                ("one module", [])):
+            with self.subTest(edges=edges):
+                self.refuses(text, span_kernel=self.kernel(rest + edges))
+        self.refuses("wrong module", fresh_kernel=self.kernel(
+            [edge(PID_A, "m7"), edge(PID_B_POST, "m7")]))
+        self.refuses("one module", fresh_kernel=self.kernel([edge(PID_A, "m7")]))
 
-    def test_pre_collapse_gap_missing_fails(self):
-        pre = inventory(pre_edges(), backend="kernel",
-                        modules=dict(D1_MODULES_PRE))
-        with self.assertRaises(AssertionError):
-            check_copy_up(pre_kernel=pre)
+    def test_an_edge_is_live_and_scanned(self):
+        rest = [item for item in span_edges() if item["pid"] != PID_B_PRE]
+        for text, item in (
+                ("no live edge", edge(PID_B_PRE, "m7", state="ended")),
+                ("no live edge", edge(PID_B_PRE, "m7", state="uncertain")),
+                ("maps_match", edge(PID_B_PRE, "m7", evidence="maps_match"))):
+            with self.subTest(item=item):
+                self.refuses(text, span_kernel=self.kernel(rest + [item]))
 
-    def test_pre_collapse_gap_duplicated_fails(self):
-        pre = inventory(pre_edges(), [collapse_gap(), collapse_gap()],
-                        backend="kernel", modules=dict(D1_MODULES_PRE))
-        with self.assertRaises(AssertionError):
-            check_copy_up(pre_kernel=pre)
+    def test_gaps_that_contradict_fail(self):
+        self.refuses("still carries the gap", span_kernel=self.kernel(
+            span_edges(), [unproven_gap(PID_B_PRE)]))
+        for pid in (PID_B_SPAN, None):
+            self.refuses("identity loss", span_kernel=self.kernel(
+                span_edges(), [("x", "2 identity_mismatch", pid)]))
 
-    def test_pre_collapse_gap_wrong_keys_fails(self):
-        pre = inventory(pre_edges(),
-                        [collapse_gap(mapping_key=(0, 141, 100))],
-                        backend="kernel", modules=dict(D1_MODULES_PRE))
-        with self.assertRaises(AssertionError):
-            check_copy_up(pre_kernel=pre)
+    def test_processes_must_be_scanned(self):
+        span = self.kernel(span_edges())
+        gone = {c["id"] for c in span["callers"] if c["pid"] == PID_B3}
+        span["callers"] = [c for c in span["callers"] if c["id"] not in gone]
+        span["edges"] = [e for e in span["edges"] if e["caller"] not in gone]
+        self.refuses("unscanned", span_kernel=span)
+        self.refuses("twin pid is required", b_pre_round2_pid=None)
 
-    def test_pre_kernel_with_identity_gap_fails(self):
-        pre = inventory(pre_edges(),
-                        [collapse_gap(), ("x", "identity_mismatch: stale", PID_B_PRE)],
-                        backend="kernel", modules=dict(D1_MODULES_PRE))
-        with self.assertRaises(AssertionError):
-            check_copy_up(pre_kernel=pre)
-
-    def test_pre_kernel_identity_none_or_known_fallback(self):
-        """Forced kernel with null fallback (no proof attempted) passes."""
+    def test_kernel_answer_is_named(self):
         inputs = good_copy_up_inputs()
         for key in ("pre_kernel", "span_kernel", "fresh_kernel"):
             inputs[key]["observation"]["identity"]["fallback"] = None
-        result = ORACLE["copy_up"](**inputs)
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["kernel_proof"]["runs"]["pre-kernel"],
-                         {"backend": "kernel", "fallback": None})
-
-    def test_pre_kernel_identity_unknown_fallback_fails(self):
-        pre = inventory(pre_edges(), [collapse_gap()], backend="kernel",
-                        fallback="frobnicate", modules=dict(D1_MODULES_PRE))
-        with self.assertRaises(AssertionError):
-            check_copy_up(pre_kernel=pre)
-
-    def test_pre_kernel_identity_wrong_backend_fails(self):
-        pre = inventory(pre_edges(), [collapse_gap()], backend="userspace",
-                        fallback=None, modules=dict(D1_MODULES_PRE))
-        with self.assertRaises(AssertionError):
-            check_copy_up(pre_kernel=pre)
-
-    def test_pre_userspace_edge_fails(self):
-        """Explicit userspace never edges the overlay provider: no witness."""
-        userspace = inventory(pre_edges(), [unproven_gap(PID_A),
-                                            unproven_gap(PID_B_PRE)],
-                              backend="userspace", fallback=None,
-                              modules=dict(D1_MODULES_PRE))
-        with self.assertRaisesRegex(AssertionError, "edged the provider"):
-            check_copy_up(pre_userspace=userspace)
-
-    def test_pre_userspace_gap_missing_fails(self):
-        """A cell pid without the honest gap is silence, not a pass."""
-        userspace = inventory([], [unproven_gap(PID_A)],
-                              backend="userspace", fallback=None, modules={})
-        with self.assertRaisesRegex(AssertionError, "without the honest gap"):
-            check_copy_up(pre_userspace=userspace)
-
-    def test_pre_userspace_collapse_fails(self):
-        """No userspace collapse names a cell key (nothing was proven)."""
-        userspace = inventory([], [unproven_gap(PID_A), unproven_gap(PID_B_PRE),
-                                   collapse_gap()],
-                              backend="userspace", fallback=None,
-                              modules=dict(D1_MODULES_PRE))
-        with self.assertRaisesRegex(AssertionError, "names a cell key"):
-            check_copy_up(pre_userspace=userspace)
-
-    def test_span_userspace_edge_fails(self):
-        userspace = inventory(
-            [edge(PID_A, "m7"), edge(PID_B_PRE, "m8")],
-            [unproven_gap(pid) for pid in
-             (PID_A, PID_B_PRE, PID_B_SPAN, PID_B3)],
-            backend="userspace", fallback=None,
-            modules=dict(D1_MODULES_SPAN))
-        with self.assertRaisesRegex(AssertionError, "edged the provider"):
-            check_copy_up(span_userspace=userspace)
-
-    def test_fresh_userspace_gap_missing_fails(self):
-        userspace = inventory([], [unproven_gap(PID_A)],
-                              backend="userspace", fallback=None, modules={})
-        with self.assertRaisesRegex(AssertionError, "without the honest gap"):
-            check_copy_up(fresh_userspace=userspace)
-
-    def test_pre_profile_b_wrong_count_fails(self):
-        with self.assertRaises(AssertionError):
-            check_copy_up(pre_profile_b=profile(ITERS_B + 1))
-
-    def test_pre_profile_a_event_loss_fails(self):
-        with self.assertRaises(AssertionError):
-            check_copy_up(pre_profile_a=profile(ITERS_A, event_loss=3))
-
-    def test_pre_inventory_pid_namespace_gap_fails(self):
-        pre = inventory(pre_edges(), [collapse_gap(), ("pid namespace", "nested", None)],
-                        observer="nested", backend="kernel",
-                        modules=dict(D1_MODULES_PRE))
-        with self.assertRaises(AssertionError):
-            check_copy_up(pre_kernel=pre)
-
-    def test_span_without_new_module_fails(self):
-        span = inventory([edge(PID_A, "m7"), edge(PID_B_PRE, "m7")],
-                         [collapse_gap()], backend="kernel",
-                         modules=dict(D1_MODULES_PRE))
-        with self.assertRaises(AssertionError):
-            check_copy_up(span_kernel=span)
-
-    def test_span_new_module_key_already_in_pre_fails(self):
-        pre = inventory(pre_edges(), [collapse_gap()], backend="kernel",
-                        modules=dict(D1_MODULES_SPAN))
-        with self.assertRaises(AssertionError):
-            check_copy_up(pre_kernel=pre)
-
-    def test_span_collapse_missing_fails(self):
-        """A span with no collapse is neither observed shape."""
-        span = inventory(span_edges(), backend="kernel",
-                         modules=dict(D1_MODULES_SPAN))
-        with self.assertRaisesRegex(AssertionError, "not an observed shape"):
-            check_copy_up(span_kernel=span)
-
-    def test_span_collapse_single_stable_passes(self):
-        """The stable shape — exactly B's key onto A's — passes."""
-        span = inventory(span_edges(), [collapse_gap()],
-                         backend="kernel", modules=dict(D1_MODULES_SPAN))
-        result = check_copy_up(span_kernel=span)
-        self.assertTrue(result["ok"])
-
-    def test_span_collapse_reversed_flip_fails(self):
-        """RED: the flip pins its observed order; reversed refuses."""
-        span = inventory(
-            span_edges(),
-            [collapse_gap(mapping_key=KEY_A, target_key=KEY_B),
-             collapse_gap()],
-            backend="kernel", modules=dict(D1_MODULES_SPAN))
-        with self.assertRaises(AssertionError):
-            check_copy_up(span_kernel=span)
-
-    def test_span_collapse_single_inverted_fails(self):
-        """RED: a lone inverted collapse (A's onto B's) refuses."""
-        span = inventory(
-            span_edges(),
-            [collapse_gap(mapping_key=KEY_A, target_key=KEY_B)],
-            backend="kernel", modules=dict(D1_MODULES_SPAN))
-        with self.assertRaises(AssertionError):
-            check_copy_up(span_kernel=span)
-
-    def test_span_b_pre_old_edge_live_fails(self):
-        """The collapsed old edge ended; a live one is the old shape."""
-        edges = [item if (item["pid"], item["module"]) != (PID_B_PRE, "m7")
-                 else edge(PID_B_PRE, "m7")
-                 for item in span_edges()]
-        span = inventory(edges, span_gaps(), backend="kernel",
-                         modules=dict(D1_MODULES_SPAN))
-        with self.assertRaisesRegex(AssertionError, "stale edge"):
-            check_copy_up(span_kernel=span)
-
-    def test_span_b_pre_old_edge_missing_fails(self):
-        """Without the ended old edge the flip is unproven."""
-        edges = [item for item in span_edges()
-                 if (item["pid"], item["module"]) != (PID_B_PRE, "m7")]
-        span = inventory(edges, span_gaps(), backend="kernel",
-                         modules=dict(D1_MODULES_SPAN))
-        with self.assertRaisesRegex(AssertionError, "never ended"):
-            check_copy_up(span_kernel=span)
-
-    def test_span_b_pre_new_edge_missing_fails(self):
-        """B-pre's stale ranges must rejoin the proven lower on the new key."""
-        edges = [item for item in span_edges()
-                 if (item["pid"], item["module"]) != (PID_B_PRE, "m8")]
-        span = inventory(edges, span_gaps(), backend="kernel",
-                         modules=dict(D1_MODULES_SPAN))
-        with self.assertRaises(AssertionError):
-            check_copy_up(span_kernel=span)
-
-    def test_span_b_pre_new_edge_uncertain_fails(self):
-        """The stale join is mapped deep_scan, never merely uncertain."""
-        edges = [item if (item["pid"], item["module"]) != (PID_B_PRE, "m8")
-                 else edge(PID_B_PRE, "m8", state="uncertain")
-                 for item in span_edges()]
-        span = inventory(edges, span_gaps(), backend="kernel",
-                         modules=dict(D1_MODULES_SPAN))
-        with self.assertRaises(AssertionError):
-            check_copy_up(span_kernel=span)
-
-    def test_span_b_pre_new_edge_maps_match_fails(self):
-        edges = [item if (item["pid"], item["module"]) != (PID_B_PRE, "m8")
-                 else edge(PID_B_PRE, "m8", evidence="maps_match")
-                 for item in span_edges()]
-        span = inventory(edges, span_gaps(), backend="kernel",
-                         modules=dict(D1_MODULES_SPAN))
-        with self.assertRaises(AssertionError):
-            check_copy_up(span_kernel=span)
-
-    def test_span_b_pre_with_gap_fails(self):
-        """Joined yet still carrying the gap is a contradiction."""
-        span = inventory(span_edges(),
-                         span_gaps() + [unproven_gap(PID_B_PRE)],
-                         backend="kernel", modules=dict(D1_MODULES_SPAN))
-        with self.assertRaisesRegex(AssertionError, "still carries the gap"):
-            check_copy_up(span_kernel=span)
-
-    def test_span_b2_with_identity_loss_fails(self):
-        span = inventory(span_edges(),
-                         span_gaps() + [("x", "identity_mismatch: stale",
-                                         PID_B_SPAN)],
-                         backend="kernel", modules=dict(D1_MODULES_SPAN))
-        with self.assertRaises(AssertionError):
-            check_copy_up(span_kernel=span)
-
-    def test_span_pidless_mismatch_aggregate_fails(self):
-        """The span loss gate is global zero: pid-less aggregates refuse.
-
-        The 0-vs-2 flip race is a named known flake (see
-        docs/known-limitations.md); the gate stays exact and any
-        identity_mismatch gap in the span — pid-less or not — fails.
-        """
-        span = inventory(
-            span_edges(),
-            span_gaps() + [(
-                "maps attribution",
-                "processes mapping pinned provider objects were not "
-                "attributed to them: 2 identity_mismatch (per-process "
-                "reasons in the process table)",
-                None)],
-            backend="kernel", modules=dict(D1_MODULES_SPAN))
-        with self.assertRaises(AssertionError):
-            check_copy_up(span_kernel=span)
-
-    def test_span_b2_counted_fails(self):
-        """Admitted-unprobed means zero counted entries, never a ledger."""
-        edges = [item if (item["pid"], item["module"]) != (PID_B_SPAN, "m8")
-                 else edge(PID_B_SPAN, "m8", state="uncertain", count=6,
-                           cov="counted", since=3000, first_seen=2000,
-                           lossy=False)
-                 for item in span_edges()]
-        span = inventory(edges, span_gaps(), backend="kernel",
-                         modules=dict(D1_MODULES_SPAN))
-        with self.assertRaises(AssertionError):
-            check_copy_up(span_kernel=span)
-
-    def test_span_b2_maps_match_fails(self):
-        """The admitted edge carries deep_scan evidence, never maps_match."""
-        edges = [item if (item["pid"], item["module"]) != (PID_B_SPAN, "m8")
-                 else edge(PID_B_SPAN, "m8", state="uncertain",
-                           evidence="maps_match")
-                 for item in span_edges()]
-        span = inventory(edges, span_gaps(), backend="kernel",
-                         modules=dict(D1_MODULES_SPAN))
-        with self.assertRaises(AssertionError):
-            check_copy_up(span_kernel=span)
-
-    def test_span_b2_without_disclosure_fails(self):
-        """Admitted without not_attached is silence about the unprobed round."""
-        edges = [item if (item["pid"], item["module"]) != (PID_B_SPAN, "m8")
-                 else edge(PID_B_SPAN, "m8", state="uncertain",
-                           cov_reason=None)
-                 for item in span_edges()]
-        span = inventory(edges, span_gaps(), backend="kernel",
-                         modules=dict(D1_MODULES_SPAN))
-        with self.assertRaises(AssertionError):
-            check_copy_up(span_kernel=span)
-
-    def test_span_b2_mapped_on_old_module_fails(self):
-        """Neither B2 nor the twin may map the old module."""
-        span = inventory(span_edges() + [edge(PID_B_SPAN, "m7")],
-                         span_gaps(), backend="kernel",
-                         modules=dict(D1_MODULES_SPAN))
-        with self.assertRaisesRegex(AssertionError, "old module"):
-            check_copy_up(span_kernel=span)
-
-    def test_span_round2_pid_required(self):
-        with self.assertRaisesRegex(AssertionError, "round-2 twin pid"):
-            check_copy_up(b_pre_round2_pid=None)
-
-    def test_facts_lower_stack_missing_fails(self):
-        facts = facts_text().replace(" lower-stack-b=3", "")
-        with self.assertRaises(AssertionError):
-            check_copy_up(facts_text=facts)
-
-    def test_facts_lower_stack_single_fails(self):
-        with self.assertRaises(AssertionError):
-            check_copy_up(facts_text=facts_text(lower_stack=1))
-
-    def test_facts_same_inode_fails(self):
-        facts = facts_text(upper_dev=140, upper_ino=100)
-        with self.assertRaises(AssertionError):
-            check_copy_up(facts_text=facts)
-
-    def test_facts_sha_drift_fails(self):
-        with self.assertRaises(AssertionError):
-            check_copy_up(facts_text=facts_text(upper_sha="0" * 64))
-
-    def test_facts_missing_key_fails(self):
-        with self.assertRaises(AssertionError):
-            check_copy_up(facts_text="stat-a-pre=138:100 1 sha-a-pre=x\n")
-
-    def test_old_dc73_note_fails(self):
-        """The disproven kernel-refusal disclosure must FAIL."""
-        with self.assertRaises(AssertionError):
-            check_copy_up(dc73_note=NOTE_OLD)
-
-    def test_empty_dc73_note_fails(self):
-        with self.assertRaises(AssertionError):
-            check_copy_up(dc73_note="")
-
-    def test_dc73_note_with_disproven_sentence_fails(self):
-        """The disclosure next to the disproven sentence still FAILs."""
-        with self.assertRaisesRegex(AssertionError, "disproven"):
-            check_copy_up(dc73_note=NOTE_NEW + " " + NOTE_OLD)
-
-    def test_dc73_note_without_proof_facts_fails(self):
-        """The disclosure alone is not the proof: lower/upper/unprobed/lossy."""
-        with self.assertRaisesRegex(AssertionError, "proof facts"):
-            check_copy_up(dc73_note="run log: copy-up-stale-caller disclosed")
-
-    def test_round2_twin_admitted_uncertain_passes(self):
-        """B2 and the twin: admitted under the new key, unprobed."""
-        record = check_copy_up()["b_pre_round2"]
-        self.assertEqual(record["pid"], PID_B3)
-        self.assertEqual(record["new_module"], "m8")
-        self.assertEqual(record["twin"], "uncertain")
-        self.assertEqual(record["B2"], "uncertain")
-
-    def test_round2_twin_mapped_passes(self):
-        """Mapped where the last pass confirmed the member: still unprobed."""
-        edges = [item if (item["pid"], item["module"]) != (PID_B3, "m8")
-                 else edge(PID_B3, "m8", cov_reason="not_attached")
-                 for item in span_edges()]
-        kernel = inventory(edges, span_gaps(), backend="kernel",
-                           modules=dict(D1_MODULES_SPAN))
-        record = check_copy_up(span_kernel=kernel)["b_pre_round2"]
-        self.assertEqual(record["twin"], "mapped")
-
-    def test_round2_twin_gap_only_passes(self):
-        """No edge at all is honestly uncounted — with the gap."""
-        edges = [item for item in span_edges()
-                 if (item["pid"], item["module"]) != (PID_B3, "m8")]
-        kernel = inventory(edges, span_gaps() + [unproven_gap(PID_B3)],
-                           backend="kernel", modules=dict(D1_MODULES_SPAN))
-        record = check_copy_up(span_kernel=kernel)["b_pre_round2"]
-        self.assertEqual(record["twin"], "gap-only")
-
-    def test_round2_twin_without_gap_fails_named(self):
-        """A stale twin without its refusal row is silence, not a pass."""
-        edges = [item for item in span_edges()
-                 if (item["pid"], item["module"]) != (PID_B3, "m8")]
-        twin = inventory(edges, span_gaps(), backend="kernel",
-                         modules=dict(D1_MODULES_SPAN))
-        with self.assertRaisesRegex(AssertionError, "no edge yet no gap"):
-            check_copy_up(span_kernel=twin)
-
-    def test_round2_twin_counted_fails_named(self):
-        """The admitted twin never counts through the collapse."""
-        edges = [item if (item["pid"], item["module"]) != (PID_B3, "m8")
-                 else edge(PID_B3, "m8", state="uncertain", count=9)
-                 for item in span_edges()]
-        twin = inventory(edges, span_gaps(), backend="kernel",
-                         modules=dict(D1_MODULES_SPAN))
-        with self.assertRaises(AssertionError):
-            check_copy_up(span_kernel=twin)
-
-    def test_round2_twin_admitted_with_gap_fails_named(self):
-        """Admitted yet still carrying the gap is a contradiction."""
-        twin = inventory(span_edges(), span_gaps() + [unproven_gap(PID_B3)],
-                         backend="kernel", modules=dict(D1_MODULES_SPAN))
-        with self.assertRaisesRegex(AssertionError,
-                                    "admitted yet still carries the gap"):
-            check_copy_up(span_kernel=twin)
-
-    def test_round2_twin_old_mapped_fails_named(self):
-        """The twin never maps the old module."""
-        twin = inventory(span_edges() + [edge(PID_B3, "m7")], span_gaps(),
-                         backend="kernel", modules=dict(D1_MODULES_SPAN))
-        with self.assertRaisesRegex(AssertionError, "old module"):
-            check_copy_up(span_kernel=twin)
-
-    def test_round2_twin_unscanned_fails_named(self):
-        """The twin pid must be scanned in the span."""
-        twin = inventory(span_edges(), span_gaps(), backend="kernel",
-                         modules=dict(D1_MODULES_SPAN))
-        twin["callers"] = [c for c in twin["callers"] if c["pid"] != PID_B3]
-        twin["edges"] = [e for e in twin["edges"]
-                         if twin["callers"] and e["caller"] in
-                         {c["id"] for c in twin["callers"]}]
-        with self.assertRaisesRegex(AssertionError, "unscanned"):
-            check_copy_up(span_kernel=twin)
-
-    def test_span_profile_missing_fails(self):
-        with self.assertRaises(AssertionError):
-            check_copy_up(span_profile=None)
-
-    def test_span_profile_twin_row_fails(self):
-        """No second object: a twin row is the unshipped shape."""
-        document = span_profile()
-        document["capture"]["modules"].append({"path": PROVIDER})
-        document["evidence"]["discovery"].append(
-            dict(document["evidence"]["discovery"][0]))
-        with self.assertRaisesRegex(AssertionError, "one stale row"):
-            check_copy_up(span_profile=document)
-
-    def test_span_profile_marker_present_fails(self):
-        """The single row carries no layer marker (nothing proved it)."""
-        document = span_profile()
-        document["evidence"]["discovery"][0]["layer"] = "pre_copy_up"
-        with self.assertRaisesRegex(AssertionError, "no layer marker"):
-            check_copy_up(span_profile=document)
-
-    def test_span_profile_total_short_fails(self):
-        document = span_profile()
-        document["functions"][0]["calls"] = ITERS_B - 1
-        with self.assertRaises(AssertionError):
-            check_copy_up(span_profile=document)
-
-    def test_span_profile_fresh_leak_fails(self):
-        """Any fresh-side leak inflates a total and fails."""
-        document = span_profile()
-        document["functions"][0]["calls"] = ITERS_B + 1
-        with self.assertRaises(AssertionError):
-            check_copy_up(span_profile=document)
-
-    def test_span_profile_function_row_missing_fails(self):
-        document = span_profile()
-        document["functions"] = [
-            row for row in document["functions"]
-            if row["names"] != ["C_Digest"]]
-        with self.assertRaises(AssertionError):
-            check_copy_up(span_profile=document)
-
-    def test_span_profile_exact_verdict_fails(self):
-        """The spanning verdict is honestly lossy, never exact."""
-        document = span_profile()
-        document["evidence"]["verdict_detail"] = "attribution_only"
-        with self.assertRaises(AssertionError):
-            check_copy_up(span_profile=document)
-
-    def test_span_profile_undisclosed_skipped_fails(self):
-        """B2's in-span round is uncounted but never silent."""
-        document = span_profile()
-        document["evidence"]["skipped"] = []
-        with self.assertRaises(AssertionError):
-            check_copy_up(span_profile=document)
-
-    def test_post_profile_b_wrong_count_fails(self):
-        with self.assertRaises(AssertionError):
-            check_copy_up(post_profile_b=profile(ITERS_B - 1))
-
-    def test_post_profile_b_event_loss_fails(self):
-        with self.assertRaises(AssertionError):
-            check_copy_up(post_profile_b=profile(ITERS_B, event_loss=1))
-
-    def test_post_profile_b_descendant_gaps_fail(self):
-        with self.assertRaises(AssertionError):
-            check_copy_up(post_profile_b=profile(ITERS_B, causes=("pid_descendant_gaps",)))
-
-    def test_span_kernel_missing_a_edge_fails(self):
-        span = inventory([item for item in span_edges() if item["pid"] != PID_A],
-                         span_gaps(), backend="kernel",
-                         modules=dict(D1_MODULES_SPAN))
-        with self.assertRaises(AssertionError):
-            check_copy_up(span_kernel=span)
-
-    def test_fresh_restarted_b_without_edge_fails(self):
-        fresh = inventory([edge(PID_A, "m7")], backend="kernel",
-                          modules=dict(D1_MODULES_SPAN))
-        with self.assertRaisesRegex(AssertionError, "lost its edge"):
-            check_copy_up(fresh_kernel=fresh)
-
-    def test_fresh_restarted_b_unscanned_fails(self):
-        fresh = inventory([edge(PID_A, "m7")], backend="kernel",
-                          modules=dict(D1_MODULES_SPAN))
-        fresh["callers"] = [c for c in fresh["callers"] if c["pid"] != PID_B_POST]
-        with self.assertRaisesRegex(AssertionError, "unscanned"):
-            check_copy_up(fresh_kernel=fresh)
-
-    def test_fresh_restarted_b_wrong_key_fails(self):
-        """B-post edges B's key module after the restart, never A's."""
-        fresh = inventory([edge(PID_A, "m7"), edge(PID_B_POST, "m7")],
-                          backend="kernel", modules=dict(D1_MODULES_SPAN))
-        with self.assertRaisesRegex(AssertionError, "B-post key"):
-            check_copy_up(fresh_kernel=fresh)
-
-    def test_fresh_collapse_survives_fails(self):
-        fresh = inventory([edge(PID_A, "m7"), edge(PID_B_POST, "m8")],
-                          [collapse_gap()], backend="kernel",
-                          modules=dict(D1_MODULES_SPAN))
-        with self.assertRaisesRegex(AssertionError, "survives the restart"):
-            check_copy_up(fresh_kernel=fresh)
-
-    def test_fresh_restarted_b_with_gap_fails(self):
-        fresh = inventory([edge(PID_A, "m7"), edge(PID_B_POST, "m8")],
-                          [unproven_gap(PID_B_POST)], backend="kernel",
-                          modules=dict(D1_MODULES_SPAN))
-        with self.assertRaisesRegex(AssertionError, "still carries the gap"):
-            check_copy_up(fresh_kernel=fresh)
-
-    def test_fresh_identity_loss_fails(self):
-        fresh = inventory([edge(PID_A, "m7"), edge(PID_B_POST, "m8")],
-                          [("x", "identity_mismatch: stale", PID_B_POST)],
-                          backend="kernel", modules=dict(D1_MODULES_SPAN))
-        with self.assertRaises(AssertionError):
-            check_copy_up(fresh_kernel=fresh)
-
-    def test_fresh_edges_committed_split(self):
-        result = check_copy_up()
-        self.assertIn(PID_A, result["fresh_kernel_edges"])
-        self.assertIn(PID_B_POST, result["fresh_kernel_edges"])
+        self.assertTrue(ORACLE["copy_up"](**inputs)["ok"])
+        for backend, fallback in (("kernel", "frobnicate"), ("userspace", None)):
+            self.refuses("pre-kernel", pre_kernel=inventory(
+                pre_edges(), backend=backend, fallback=fallback,
+                modules=dict(D1_MODULES_PRE)))
+
+    def test_without_the_kernel_nothing_is_assigned(self):
+        gaps = [unproven_gap(PID_A), unproven_gap(PID_B_PRE)]
+        self.refuses("edged the provider", pre_userspace=inventory(
+            pre_edges(), gaps, backend="userspace", fallback=None,
+            modules=dict(D1_MODULES_PRE)))
+        for leg in ("pre", "span", "fresh"):
+            self.refuses("without the honest gap",
+                         **{f"{leg}_userspace": gap_only(PID_A)})
+
+    def test_nested_observer_fails(self):
+        self.refuses("pre-kernel", pre_kernel=inventory(
+            pre_edges(), [("pid namespace", "nested", None)], observer="nested",
+            modules=dict(D1_MODULES_PRE)))
+
+    def test_profiles_are_exact(self):
+        for key, document in (
+                ("pre_profile_a", profile(ITERS_A, event_loss=3)),
+                ("pre_profile_b", profile(ITERS_B + 1)),
+                ("post_profile_b", profile(ITERS_B - 1)),
+                ("post_profile_b", profile(ITERS_B, event_loss=1)),
+                ("post_profile_b", profile(ITERS_B, causes=("pid_descendant_gaps",)))):
+            with self.subTest(key), self.assertRaises(AssertionError):
+                check_copy_up(**{key: document})
+
+    def test_span_profile_shape(self):
+        def second_row(document):
+            document["capture"]["modules"].append({"path": PROVIDER})
+
+        def marked(document):
+            document["evidence"]["discovery"][0]["layer"] = "pre_copy_up"
+
+        def short(document):
+            document["functions"][0]["calls"] -= 1
+
+        def leaked(document):
+            document["functions"][0]["calls"] += 1
+
+        def row_missing(document):
+            del document["functions"][0]
+
+        def exact(document):
+            document["evidence"]["verdict_detail"] = "attribution_only"
+
+        def silent(document):
+            document["evidence"]["skipped"] = []
+
+        for change in (second_row, marked, short, leaked, row_missing, exact, silent):
+            document = span_profile()
+            change(document)
+            with self.subTest(change.__name__), self.assertRaises(AssertionError):
+                check_copy_up(span_profile=document)
+        self.refuses("span profile", span_profile=None)
+
+    def test_facts_prove_the_copy(self):
+        for facts in (facts_text(lower_stack=1),
+                      facts_text().replace(" lower-stack-b=3", ""),
+                      facts_text(upper_dev=140, upper_ino=100),
+                      facts_text(upper_sha="0" * 64),
+                      "stat-a-pre=138:100 1 sha-a-pre=x\n"):
+            with self.subTest(facts), self.assertRaises(AssertionError):
+                check_copy_up(facts_text=facts)
 
     def test_unknown_lane_fails(self):
         with self.assertRaises(AssertionError):
@@ -1102,15 +644,6 @@ class CopyUpChangedTest(unittest.TestCase):
                   cov_reason="not_attached")],
             backend="kernel", fallback="anchor_not_installed",
             modules=dict(CHANGED_MODULES), shas=dict(CHANGED_SHAS))
-        with self.assertRaises(AssertionError):
-            check_changed(kernel=kernel)
-
-    def test_changed_collapse_fails(self):
-        """No collapse may hide the lower/upper split."""
-        kernel = inventory(
-            changed_kernel_edges(), [collapse_gap()], backend="kernel",
-            fallback="anchor_not_installed", modules=dict(CHANGED_MODULES),
-            shas=dict(CHANGED_SHAS))
         with self.assertRaises(AssertionError):
             check_changed(kernel=kernel)
 
@@ -1501,68 +1034,7 @@ class LateReportedTest(unittest.TestCase):
 
 
 class FixtureTest(unittest.TestCase):
-    """The real run-4 / run-1 JSONs, trimmed to what the oracle reads.
-
-    Run 4 predates the witness: its span still maps the stale caller to
-    the new module, so the old shape must now FAIL (the flip pin).
-    """
-
-    def test_d1_run4_old_shape_refused(self):
-        facts = (FIXTURES / "d1-facts.txt").read_text() + "lower-stack-b=3\n"
-        note = (FIXTURES / "d1-note.txt").read_text()
-        with self.assertRaises(AssertionError):
-            ORACLE["copy_up"](
-                load_fixture("d1-pre-kernel.json"),
-                load_fixture("d1-pre-userspace.json"),
-                load_fixture("d1-span-kernel.json"),
-                load_fixture("d1-span-userspace.json"),
-                load_fixture("d1-fresh-kernel.json"),
-                load_fixture("d1-fresh-userspace.json"),
-                load_fixture("d1-pre-a.json"),
-                load_fixture("d1-pre-b.json"),
-                load_fixture("d1-post-b.json"),
-                1452406, 1452576, 1454781, 1456333, 400, 250, "B", note,
-                facts, 1454781, span_profile=span_profile())
-
-    def test_d1_negative_fixtures_fail(self):
-        facts = (FIXTURES / "d1-facts.txt").read_text() + "lower-stack-b=3\n"
-        note = (FIXTURES / "d1-note.txt").read_text()
-        base = dict(
-            pre_kernel=load_fixture("d1-pre-kernel.json"),
-            pre_userspace=load_fixture("d1-pre-userspace.json"),
-            span_kernel=load_fixture("d1-span-kernel.json"),
-            span_userspace=load_fixture("d1-span-userspace.json"),
-            fresh_kernel=load_fixture("d1-fresh-kernel.json"),
-            fresh_userspace=load_fixture("d1-fresh-userspace.json"),
-            pre_profile_a=load_fixture("d1-pre-a.json"),
-            pre_profile_b=load_fixture("d1-pre-b.json"),
-            post_profile_b=load_fixture("d1-post-b.json"),
-            span_profile=span_profile(),
-            pid_a=1452406, pid_b_pre=1452576, pid_b_span=1454781,
-            pid_b_post=1456333, iters_a=400, iters_b=250, lane="B",
-            dc73_note=note, facts_text=facts, b_pre_round2_pid=1454781)
-        negatives = {
-            "duplicated collapse gap":
-                {"span_kernel": load_fixture("d1-span-kernel-dup-collapse.json")},
-            "span B2 entries uncounted":
-                {"span_kernel": load_fixture("d1-span-kernel-bpre-mapped.json")},
-            "collapse gap missing":
-                {"pre_kernel": load_fixture("d1-pre-kernel-no-collapse.json")},
-            "kernel proof missing":
-                {"pre_kernel": load_fixture("d1-pre-kernel-userspace-identity.json")},
-            "copy-up unproven (same inode)":
-                {"facts_text": (FIXTURES / "d1-facts-same-inode.txt").read_text()
-                 + "lower-stack-b=3\n"},
-            "copy-up bytes drifted":
-                {"facts_text": (FIXTURES / "d1-facts-sha-drift.txt").read_text()
-                 + "lower-stack-b=3\n"},
-        }
-        for label, override in negatives.items():
-            with self.subTest(label):
-                inputs = dict(base)
-                inputs.update(override)
-                with self.assertRaises(AssertionError):
-                    ORACLE["copy_up"](**inputs)
+    """Real documents, trimmed to what the oracle reads."""
 
     def test_n4_run1_fixture_passes(self):
         result = ORACLE["late_reported"](
@@ -1586,8 +1058,6 @@ class OracleCliTest(unittest.TestCase):
                  "--pre-profile-a", "--pre-profile-b", "--post-profile-b")
 
     def copy_up_args(self, work, inputs):
-        note = Path(work) / "dc73.txt"
-        note.write_text(inputs.pop("dc73_note"))
         facts = Path(work) / "facts.txt"
         facts.write_text(inputs.pop("facts_text"))
         args = ["copy-up", "--lane", inputs.pop("lane"),
@@ -1597,7 +1067,8 @@ class OracleCliTest(unittest.TestCase):
                 "--pid-b-post", str(inputs.pop("pid_b_post")),
                 "--iters-a", str(inputs.pop("iters_a")),
                 "--iters-b", str(inputs.pop("iters_b")),
-                "--dc73-note", str(note), "--facts-log", str(facts)]
+                "--iters-b2", str(inputs.pop("iters_b2")),
+                "--facts-log", str(facts)]
         if "b_pre_round2_pid" in inputs:
             args += ["--b-pre-round2-pid", str(inputs.pop("b_pre_round2_pid"))]
         for key, document in inputs.items():
@@ -1611,18 +1082,6 @@ class OracleCliTest(unittest.TestCase):
             self.assertEqual(completed.returncode, 0, completed.stderr)
             result = json.loads(completed.stdout)
             self.assertTrue(result["ok"])
-            self.assertEqual(result["b_pre_round2"]["pid"], PID_B3)
-            self.assertEqual(result["b_pre_round2"]["twin"], "uncertain")
-            self.assertIn(
-                "D1 cell=D1 copy-up-stale-caller resolved: pid=102 "
-                "edge=new-module mapped (stale ranges rejoined the proven lower "
-                "on the cell's own key; the collapsed old edge ended; no gap)",
-                completed.stderr)
-            self.assertIn(
-                "D1 cell=D1 copy-up-round2-caller resolved: pid=105 "
-                "ledgered=1500 (admitted: uncertain new edge, "
-                "uncounted: not_attached)",
-                completed.stderr)
 
     def test_copy_up_cli_requires_round2_pid(self):
         inputs = good_copy_up_inputs()
@@ -1635,7 +1094,7 @@ class OracleCliTest(unittest.TestCase):
         inputs = good_copy_up_inputs()
         inputs["span_kernel"] = inventory(
             [item for item in span_edges() if item["pid"] != PID_B_SPAN],
-            [collapse_gap()], backend="kernel", modules=dict(D1_MODULES_SPAN))
+            backend="kernel", modules=dict(D1_MODULES_SPAN))
         with tempfile.TemporaryDirectory() as work:
             completed = run_oracle(*self.copy_up_args(work, inputs))
             self.assertNotEqual(completed.returncode, 0)

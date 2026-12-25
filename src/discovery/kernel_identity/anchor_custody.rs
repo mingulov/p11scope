@@ -392,7 +392,12 @@ impl ExaminedCustody {
 }
 
 pub(super) enum AnchorFile<'p> {
-    Pinned { id: PinnedObjectId, file: &'p File },
+    Pinned {
+        id: PinnedObjectId,
+        file: Arc<File>,
+        /// The pins the ids belong to stay as they are for the whole pass.
+        pins: std::marker::PhantomData<&'p PinnedObjects>,
+    },
     Examined(HeldExaminedObject),
 }
 

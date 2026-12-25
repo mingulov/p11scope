@@ -81,11 +81,11 @@ impl ScanSource for AbsenceScript {
     }
 }
 impl AbsenceScanSource for AbsenceScript {
-    fn watched_keys(&self) -> &[scopekit_procfs::maps::ObjectKey] {
-        &self.keys
+    fn watched_keys(&self) -> Vec<scopekit_procfs::maps::ObjectKey> {
+        self.keys.clone()
     }
-    fn watched_identity(&self) -> crate::discovery::instances::MappedFileIdentity {
-        self.identity
+    fn watched_identities(&self) -> Vec<crate::discovery::instances::MappedFileIdentity> {
+        vec![self.identity]
     }
     fn entries(&mut self) -> Result<Vec<scopekit_procfs::maps::MapEntry>, ImageQueryRefusal> {
         Ok(self.entries.clone())
@@ -384,11 +384,11 @@ impl ScanSource for ConfirmRace {
     }
 }
 impl AbsenceScanSource for ConfirmRace {
-    fn watched_keys(&self) -> &[scopekit_procfs::maps::ObjectKey] {
-        &self.keys
+    fn watched_keys(&self) -> Vec<scopekit_procfs::maps::ObjectKey> {
+        self.keys.clone()
     }
-    fn watched_identity(&self) -> crate::discovery::instances::MappedFileIdentity {
-        self.identity
+    fn watched_identities(&self) -> Vec<crate::discovery::instances::MappedFileIdentity> {
+        vec![self.identity]
     }
     fn entries(&mut self) -> Result<Vec<scopekit_procfs::maps::MapEntry>, ImageQueryRefusal> {
         Ok(if self.raced {
@@ -552,11 +552,11 @@ impl ScanSource for LiveConfirmRace {
     }
 }
 impl AbsenceScanSource for LiveConfirmRace {
-    fn watched_keys(&self) -> &[scopekit_procfs::maps::ObjectKey] {
-        &self.keys
+    fn watched_keys(&self) -> Vec<scopekit_procfs::maps::ObjectKey> {
+        self.keys.clone()
     }
-    fn watched_identity(&self) -> crate::discovery::instances::MappedFileIdentity {
-        self.identity
+    fn watched_identities(&self) -> Vec<crate::discovery::instances::MappedFileIdentity> {
+        vec![self.identity]
     }
     fn entries(&mut self) -> Result<Vec<scopekit_procfs::maps::MapEntry>, ImageQueryRefusal> {
         Ok(live_race_maps())

@@ -105,14 +105,14 @@ impl Engine {
             return self.loader_arm_gap(view_id, "the exact loader mapping could not be pinned");
         };
         let (loader_facts, fresh_loader_facts) = loader_elf_facts(
-            loader_pins
+            &loader_pins
                 .file_for(local_loader_id)
                 .expect("the just-pinned loader has its retained file"),
             &mut self.budget,
         )
         .map_err(anyhow::Error::msg)?;
         let pinned_loader_file = FileSnapshot::read(
-            loader_pins
+            &loader_pins
                 .file_for(local_loader_id)
                 .expect("the just-pinned loader has its retained file"),
         )

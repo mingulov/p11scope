@@ -85,3 +85,76 @@ fn a_new_program_is_hooked_in_one_tick_whose_work_does_not_grow_with_the_known_o
     // At least one, or the count no longer sees the plans being built.
     assert!((1..=2).contains(&first_ticks[0].plan_builds), "{first_ticks:?}");
 }
+
+/// Two containers use one file. The first one ends, and that is told by its
+/// exit or by the next walk: the object stays, with every hook.
+#[test]
+fn the_first_container_ends_and_the_file_stays_hooked_for_the_other() {
+    for by_exit in [true, false] {
+        let_kernel_say_for_test(ScriptedAnswer::OneFile);
+        let (mut engine, mut first, object, _) = engine_with_overlay(104);
+        engine.inputs.scope = Scope::System;
+        overlay_pin_as_opened(&mut engine.publish.pinned);
+        let mut second = overlay_module(overlay_key(102));
+        first.view = ProcessViewId::for_test(104);
+        second.view = ProcessViewId::for_test(102);
+        let scan = |module: &ScannedModule| {
+            let mut pins = overlay_pins(&[(module.key, OVERLAY_SHA, 1)]);
+            own_all_raws(&mut pins);
+            overlay_pin_as_opened(&mut pins);
+            pins.prove_scanned_entries_for_test(std::slice::from_ref(module));
+            (module.view, vec![module.clone()], pins)
+        };
+        let opened = |module: &ScannedModule| {
+            let view = ProcessView::open(module.view, std::process::id()).unwrap();
+            let (_, modules, pins) = scan(module);
+            (view, modules, pins)
+        };
+        let commit = |engine: &mut Engine, candidate: LiveCandidate, step: &str| {
+            let hooked = candidate.plan.slots.iter().filter(|slot| candidate.plan.is_active(slot.index));
+            let hooked: BTreeSet<_> = hooked.map(|slot| slot.object).collect();
+            let delta = &candidate.delta;
+            let work = (delta.new.len(), delta.replace.len(), delta.retire.len());
+            let rows: Vec<_> = candidate.modules.iter().map(|it| (it.scanned.view, it.object)).collect();
+            assert_eq!((hooked, work), (BTreeSet::from([object]), (0, 0, 0)), "{step} {by_exit}: {rows:?}");
+            assert!(rows.iter().all(|(_, it)| *it == object), "{step} {by_exit}: {rows:?}");
+            engine.publish.plan = candidate.plan;
+            engine.publish.pinned = candidate.pinned;
+            engine.publish.modules = candidate.modules;
+            engine.refresh_held_view_ids();
+        };
+        // The provider goes by the same number, so its hooks are not set anew.
+        let provider = |engine: &Engine| {
+            let slots = engine.publish.plan.slots.iter();
+            let ids: BTreeSet<_> = slots.flat_map(|slot| slot.module_ids.clone()).collect();
+            (ids, engine.publish.pinned.owned_timing_key(object).unwrap())
+        };
+        let mut known = None;
+        let none = BTreeSet::new();
+        for module in [&first, &second] {
+            let candidate = engine
+                .inventory_candidate(&none, &[], &[opened(module)], Vec::new(), &none)
+                .unwrap();
+            commit(&mut engine, candidate, "a program is found");
+            known.get_or_insert_with(|| provider(&engine));
+            engine.view_table.views.push(opened(module).0);
+        }
+
+        let ended = BTreeSet::from([first.view]);
+        let candidate = match by_exit {
+            true => engine.conservative_candidate(&ended, &BTreeSet::new()),
+            false => engine.inventory_candidate(&ended, &[], &[], Vec::new(), &none),
+        };
+        commit(&mut engine, candidate.unwrap(), "the first ended");
+        engine.view_table.views.retain(|view| view.id() != first.view);
+        for _ in 0..3 {
+            let candidate = engine.inventory_candidate(&none, &[], &[], Vec::new(), &none).unwrap();
+            commit(&mut engine, candidate, "nothing happens");
+            let candidate = engine
+                .inventory_candidate(&none, &[scan(&second)], &[], Vec::new(), &none)
+                .unwrap();
+            commit(&mut engine, candidate, "the second is scanned again");
+        }
+        assert_eq!(Some(provider(&engine)), known, "{by_exit}");
+    }
+}

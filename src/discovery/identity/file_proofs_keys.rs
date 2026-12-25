@@ -56,12 +56,11 @@ pub(crate) fn note_map_files_lacking() {
 
 impl Entry {
     /// What the kernel shows for a mapping of this file, where that names no
-    /// other file: never on overlayfs, on a filesystem whose inode numbers
-    /// can repeat, or for an entry that stands for several files.
+    /// other file: never on overlayfs, or on a filesystem whose inode numbers
+    /// can repeat.
     pub(super) fn mapped_as_one_file(&self) -> Option<MappedFile> {
         self.mapped.filter(|mapped| {
             self.readable_again()
-                && !self.collapsed
                 && retainable_for(mapped, &self.file)
                 && file_inodes_are_unique(&self.file)
         })
@@ -69,10 +68,7 @@ impl Entry {
 
     pub(super) fn reusable_mapped_file(&self) -> Option<MappedFile> {
         self.mapped.filter(|mapped| {
-            !self.overlay
-                && !self.collapsed
-                && retainable_for(mapped, &self.file)
-                && self.proof.stands(&self.file)
+            !self.overlay && retainable_for(mapped, &self.file) && self.proof.stands(&self.file)
         })
     }
 
@@ -101,7 +97,7 @@ impl Entry {
             witness_fault: meta.witness_fault,
             overlay: meta.overlay,
             pre_copy_up: meta.pre_copy_up,
-            collapsed: meta.collapsed,
+            names: Names::default(),
             probed_maps_unproven: meta.probed_maps_unproven,
             probed_maps_key: meta.probed_maps_key,
         }

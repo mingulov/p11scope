@@ -621,7 +621,7 @@
                 witness_fault: false,
                 overlay: false,
                 pre_copy_up: false,
-                collapsed: false,
+                names: Default::default(),
                 probed_maps_unproven: false,
                 probed_maps_key: None,
                 last_ok_ns: std::cell::Cell::new(None),
@@ -745,24 +745,17 @@
 
     /// Models the measured common case: two containers from one image layer expose
     /// matching overlay metadata under different anonymous devices. Two slots caused
-    /// doubled counts in the live lane; one slot restores its exact count oracle, but
-    /// the unit predicate cannot prove physical identity and must publish uncertainty.
+    /// doubled counts in the live lane; one slot restores its exact count oracle.
     #[test]
-    fn common_shared_overlay_layer_is_one_module_and_one_slot_with_uncertainty() {
+    fn common_shared_overlay_layer_is_one_module_and_one_slot() {
+        let_kernel_say_for_test(ScriptedAnswer::OneFile);
         let modules = vec![module(overlay(104)), module(overlay(102))];
         let mut pinned = pins(&[(overlay(104), SHA, 1), (overlay(102), SHA, 1)]);
         own_all_raws(&mut pinned);
 
         let (modules, collapsed, uncertainty) = reconcile_scanned_modules(&modules, &mut pinned);
         assert_eq!(collapsed, 1);
-        assert_eq!(uncertainty.len(), 1, "{uncertainty:?}");
-        assert!(uncertainty[0].subject.starts_with(PATH), "{uncertainty:?}");
-        assert!(
-            uncertainty[0]
-                .reason
-                .contains("cannot prove physical identity"),
-            "{uncertainty:?}"
-        );
+        assert!(uncertainty.is_empty(), "{uncertainty:?}");
         let plan = crate::plan::build_from_reconciled_modules(&modules);
         assert_eq!(plan.slots.len(), 1, "{:?}", plan.slots);
         assert_eq!(plan.modules.len(), 1, "{:?}", plan.modules);
@@ -922,9 +915,6 @@
             target.entry.mapped = shown(magic);
             assert!(!answers(&target), "{magic:?}");
         }
-        let mut target = held.share();
-        target.entry.collapsed = true;
-        assert!(!answers(&target));
         assert!(answers(&held));
         held.changed.set(true);
         assert!(!answers(&held));

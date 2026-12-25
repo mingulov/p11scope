@@ -174,7 +174,7 @@ pub(super) fn witness_overlay_refused(
         if ranges.is_empty() {
             continue;
         }
-        if witness.prove(pid, file, &held, key, &ranges, budget) == WitnessVerdict::SameFile {
+        if witness.prove(pid, &file, &held, key, &ranges, budget) == WitnessVerdict::SameFile {
             for range in ranges {
                 mapped.insert(range, RangeProof::Witnessed);
             }

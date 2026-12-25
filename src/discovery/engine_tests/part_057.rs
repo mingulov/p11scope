@@ -669,7 +669,7 @@ fn manifest_pins_are_not_rehashed_by_event() {
         .file_for(id)
         .expect("the manifest pin retains its opened file");
     let before = file.metadata().unwrap().ino();
-    let mut borrowed = file;
+    let mut borrowed = &*file;
     borrowed.seek(SeekFrom::Start(0)).unwrap();
     let mut magic = [0; 4];
     borrowed.read_exact(&mut magic).unwrap();

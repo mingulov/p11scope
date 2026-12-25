@@ -183,7 +183,7 @@ fn exhausted_selection_authority_keeps_a_readable_opaque_table_count_only() {
     let binding = *engine.selection.selection_bindings.values().next().unwrap();
     let provider = engine.publish.pinned.summary(binding.object).unwrap();
     let file = engine.publish.pinned.file_for(binding.object).unwrap();
-    let offset = ElfSnapshot::read(file)
+    let offset = ElfSnapshot::read(&file)
         .unwrap()
         .defined_symbol("seed_selection_table")
         .unwrap()

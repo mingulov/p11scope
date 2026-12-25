@@ -1,7 +1,7 @@
 use crate::discovery::identity::test_fixture::{
     PATH as OVERLAY_PATH, SHA as OVERLAY_SHA, backing_file as overlay_backing_file,
     module as overlay_module, overlay as overlay_key, own_all_raws, own_all_raws_under,
-    pins as overlay_pins, real_scan_pin as overlay_real_scan_pin, reback as overlay_reback,
+    pins as overlay_pins, real_scan_pin as overlay_real_scan_pin, pin_as_opened as overlay_pin_as_opened, reback as overlay_reback,
     record_scan_ownership, view_pin as overlay_view_pin,
 };
 use crate::discovery::identity::{

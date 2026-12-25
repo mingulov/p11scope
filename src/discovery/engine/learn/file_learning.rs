@@ -428,6 +428,7 @@ impl Engine {
             };
             match msg {
                 crate::fanotify::LearnMsg::Load { stamp, pid } => {
+                    self.carried.look_again(pid);
                     if self.learned_is_settled(stamp) {
                         self.learn.note_opener(stamp.numbers(), pid);
                         continue;

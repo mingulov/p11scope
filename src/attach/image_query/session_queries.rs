@@ -156,7 +156,7 @@ impl super::super::Session {
             self.proofs
                 .instance()
                 .watched(object)
-                .map(|watched| watched.maps_keys.len()),
+                .map(|watched| watched.all_maps_keys().len()),
             self.book.links().iter().map(|link| link.slots().len()),
             target_copy,
         )
@@ -551,8 +551,8 @@ impl<F: Fn() -> u64> ScanSource for LiveImageScan<'_, F> {
     fn ranges(&mut self) -> Result<Vec<MapRange>, ImageQueryRefusal> {
         read_confirmed_ranges_with(
             &self.proc,
-            &self.watched.maps_keys,
-            self.watched.identity,
+            &self.watched.all_maps_keys(),
+            &self.watched.mapped_as(false),
             self.window.deadline(),
             8 * 1024 * 1024,
             || {},
@@ -568,11 +568,12 @@ impl<F: Fn() -> u64> ScanSource for LiveImageScan<'_, F> {
 }
 
 impl<F: Fn() -> u64> AbsenceScanSource for LiveImageScan<'_, F> {
-    fn watched_keys(&self) -> &[scopekit_procfs::maps::ObjectKey] {
-        &self.watched.maps_keys
+    fn watched_keys(&self) -> Vec<scopekit_procfs::maps::ObjectKey> {
+        self.watched.all_maps_keys()
     }
-    fn watched_identity(&self) -> crate::discovery::instances::MappedFileIdentity {
-        self.watched.identity
+    fn watched_identities(&self) -> Vec<crate::discovery::instances::MappedFileIdentity> {
+        // One that may be the file counts as the file: nothing is called absent.
+        self.watched.mapped_as(true)
     }
     fn entries(&mut self) -> Result<Vec<scopekit_procfs::maps::MapEntry>, ImageQueryRefusal> {
         let maps = read_settled_maps(|| {

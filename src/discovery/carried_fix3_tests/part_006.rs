@@ -306,3 +306,44 @@ fn carried_fix5_stat_failure_refuses_deferred_file() {
         "the prepared tables still commit (independent outcome)"
     );
 }
+
+/// A program can load a file that has hooks already without being noticed. When
+/// the last known user of the file ends, the hooks wait until everybody was
+/// looked at, and a program that maps the file is scanned.
+#[test]
+fn a_file_keeps_its_hooks_until_nobody_is_found_who_maps_it() {
+    let (mut engine, _) = fix3_seed_carrier(930);
+    let sleep = std::process::Command::new("sleep").arg("infinity").spawn().unwrap();
+    let user = SystemScopeChildGuard::new(sleep);
+    let started = std::time::Instant::now();
+    let inode = loop {
+        assert!(started.elapsed().as_secs() < 60, "the program did not start");
+        let exe = std::fs::metadata(format!("/proc/{}/exe", user.pid())).unwrap();
+        let name = std::fs::read_link(format!("/proc/{}/exe", user.pid())).unwrap();
+        if name != std::env::current_exe().unwrap() {
+            break std::os::unix::fs::MetadataExt::ino(&exe);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    let carrier = engine.publish.modules.iter_mut();
+    for module in carrier.filter(|it| it.scanned.view == Engine::CARRIED_VIEW_ID) {
+        module.scanned.key.inode = inode;
+    }
+    let view = ProcessView::open(engine.allocate_view_id().unwrap(), user.pid()).unwrap();
+    engine.view_table.views.push(view);
+
+    assert!(!engine.carried_rows_would_drop(), "a program maps the file");
+    assert!(engine.refresh_queue.contains_key(&user.pid()), "and is to be scanned");
+
+    // The scan ran and did not find that the program uses the provider.
+    let asked = engine.refresh_request_snapshot();
+    engine.complete_refresh_requests(&asked, &BTreeSet::new());
+    assert!(!engine.carried_rows_would_drop(), "a scan that was cut short says nothing");
+    engine.carried.note_scanned(engine.view_table.views.last().unwrap());
+    assert!(engine.carried_rows_would_drop(), "everybody was looked at");
+
+    // It opens a provider file again: what was seen before is not enough.
+    engine.carried.look_again(user.pid());
+    assert!(!engine.carried_rows_would_drop());
+    assert!(engine.refresh_queue.contains_key(&user.pid()));
+}

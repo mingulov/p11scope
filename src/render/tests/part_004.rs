@@ -21,7 +21,7 @@ fn capture_skip_records_exclude_private_subjects_and_reasons_from_profile_and_me
         },
         Skipped {
             subject: "/private/OVERLAY_SUBJECT_SENTINEL.so".into(),
-            reason: "mapping OVERLAY_KEY_SENTINEL was collapsed by the overlayfs + inode metadata + SHA-256 heuristic, which cannot prove physical identity across overlay instances; /private/OVERLAY_REASON_SENTINEL.so would not be probed".into(),
+            reason: format!("{} (/private/OVERLAY_REASON_SENTINEL.so OVERLAY_KEY_SENTINEL); each is watched on its own", crate::discovery::identity::NO_ANSWER),
         },
         Skipped {
             subject: "discovery subject".into(),
@@ -46,7 +46,7 @@ fn capture_skip_records_exclude_private_subjects_and_reasons_from_profile_and_me
         ("C_Sign", "function entry unavailable"),
         (
             "discovery subject",
-            "shared-overlay physical identity is uncertain; a distinct byte-identical instance may be unobserved",
+            "provider files with the same bytes could not be compared by the kernel; a call may be counted at more than one of them",
         ),
         (
             "discovery subject",

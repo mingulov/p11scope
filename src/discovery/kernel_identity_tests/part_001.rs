@@ -516,7 +516,7 @@ fn d3b_pinned_files_precede_examined_and_are_borrowed_without_reopening() {
         &KernelAnchorExclusions::default(),
     );
     assert_eq!(pass.candidates.len(), 2);
-    assert!(std::ptr::eq(pass.candidates[0].file.file(), admitted_file));
+    assert!(std::ptr::eq(pass.candidates[0].file.file(), &*admitted_file));
     assert_eq!(pass.candidates[0].slot, Slot(0));
     let loser = *examined_keys.iter().max().unwrap();
     assert_eq!(pass.fallback[&loser], AnchorDeny::AnchorCap);

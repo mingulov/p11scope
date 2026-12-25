@@ -228,7 +228,7 @@ pub(super) fn ordinary_identity_equal(left: &Entry, right: &Entry) -> bool {
     {
         return true;
     }
-    same_open_file(left, right)
+    same_open_file(left, right) || left.shares_a_name(right)
 }
 
 /// Same-open-file escape (cgroup-256 D): the same provider file observed
@@ -262,26 +262,6 @@ pub(super) fn same_kernel_file(left: &std::fs::File, right: &std::fs::File) -> b
                 && file_inodes_are_unique(right)
         }
         _ => false,
-    }
-}
-
-pub(super) fn overlay_identity_equal(left: &Entry, right: &Entry) -> bool {
-    left.overlay
-        && right.overlay
-        && left.proof.same_reading(&right.proof)
-        && !left.sha256.is_empty()
-        && left.sha256 == right.sha256
-}
-
-pub(super) fn overlay_uncertainty(entry: &Entry, kept: &Entry) -> Skipped {
-    Skipped {
-        subject: format!("{} ({:?})", entry.path, entry.raw.key),
-        reason: format!(
-            "mapping {:?} was collapsed onto {:?} by the overlayfs + inode metadata + \
-             SHA-256 heuristic, which cannot prove physical identity across overlay \
-             instances; calls through a distinct byte-identical instance would not be probed",
-            entry.raw.key, kept.raw.key,
-        ),
     }
 }
 

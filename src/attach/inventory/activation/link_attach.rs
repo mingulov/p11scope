@@ -43,6 +43,26 @@ pub(in crate::attach::inventory) struct InventoryGroupAttach<L> {
     pub(in crate::attach::inventory) refused: Vec<(usize, std::io::Error)>,
 }
 
+impl<L> InventoryGroupAttach<L> {
+    /// Itself, unless the file changed while it was hooked: then the links are
+    /// detached and every one of the `sites` is refused. A link that cannot be
+    /// detached stays in custody.
+    pub(in crate::attach::inventory) fn unless_changed(
+        mut self,
+        io: &mut impl InventoryLinkIo<Link = L>,
+        hook: &crate::discovery::identity::HookFile,
+        sites: usize,
+    ) -> Self {
+        if let Err(changed) = hook.check() {
+            self.links.retain_mut(|link| io.detach(link).is_err());
+            self.refused = (0..sites)
+                .map(|site| (site, std::io::Error::other(changed.to_string())))
+                .collect();
+        }
+        self
+    }
+}
+
 pub(in crate::attach::inventory) trait InventoryLinkIo {
     type Link;
     fn publish_endpoint(&mut self, endpoint: u32, object: PinnedObjectId) -> Result<()>;
@@ -259,10 +279,11 @@ pub(in crate::attach::inventory) fn attach_published_entry_with<I: InventoryLink
         (ElfAbi::Lp64, None) => "p11_usage_entry_lp64",
         (ElfAbi::Ilp32, None) => "p11_usage_entry_ia32",
     };
-    let path = pin.attach_path();
+    let hook = pin.renewed().hook_file().clone();
+    let path = hook.path();
     let cookie =
         (u64::from(p11scope_ebpf_common::INVENTORY_COOKIE_TAG) << 32) | u64::from(entry.id);
-    let handle = io
+    let mut handle = io
         .attach(InventoryAttachRequest::Entry {
             program,
             path: &path,
@@ -270,7 +291,16 @@ pub(in crate::attach::inventory) fn attach_published_entry_with<I: InventoryLink
             cookie,
         })
         .with_context(|| format!("attaching Inventory entry {}", entry.id))?;
-    // Register immediately, before any post-attach check can fail.
+    if let Err(changed) = hook.check()
+        && io.detach(&mut handle).is_ok()
+    {
+        // The target remembers the change as well.
+        return Err(match targets.check_pin(entry.object) {
+            Err(error) => error.context(changed),
+            Ok(()) => changed.into(),
+        });
+    }
+    // Register immediately, before any other post-attach check can fail.
     links.push(InventoryLinked {
         target: InventoryLinkIdentity::Entry(entry.id),
         handle,
@@ -302,10 +332,11 @@ pub(in crate::attach::inventory) fn attach_published_return_with<I: InventoryLin
     targets
         .check_pin(entry.object)
         .with_context(|| format!("before Inventory return {}", entry.id))?;
-    let path = pin.attach_path();
+    let hook = pin.renewed().hook_file().clone();
+    let path = hook.path();
     let cookie =
         (u64::from(p11scope_ebpf_common::INVENTORY_COOKIE_TAG) << 32) | u64::from(entry.id);
-    let handle = io
+    let mut handle = io
         .attach(InventoryAttachRequest::Return {
             program: "p11_info_return",
             path: &path,
@@ -313,7 +344,16 @@ pub(in crate::attach::inventory) fn attach_published_return_with<I: InventoryLin
             cookie,
         })
         .with_context(|| format!("attaching Inventory return {}", entry.id))?;
-    // Register immediately, before any post-attach check can fail.
+    if let Err(changed) = hook.check()
+        && io.detach(&mut handle).is_ok()
+    {
+        // The target remembers the change as well.
+        return Err(match targets.check_pin(entry.object) {
+            Err(error) => error.context(changed),
+            Ok(()) => changed.into(),
+        });
+    }
+    // Register immediately, before any other post-attach check can fail.
     links.push(InventoryLinked {
         target: InventoryLinkIdentity::Return(entry.id),
         handle,

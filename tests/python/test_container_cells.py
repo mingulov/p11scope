@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-"""Container cells entry point (S8): harness errors, exit mapping, disclosure.
+"""Container cells entry point (S8): harness errors and exit mapping.
 
 Runs scripts/ci/container-cells.sh against stub tools and stub cell scripts
 in a fake repo root: no docker, sudo, SoftHSM, BTF or privileged run needed.
 Proves the entry point maps cell exits to results.jsonl rows and terminal
-codes, passes P11SCOPE through, and asserts the R-41 copy-up disclosure
-(KNOWN_ISSUE) rather than its absence.
+codes and passes P11SCOPE through.
 """
 
 import json
@@ -74,7 +73,7 @@ class ContainerCellsTests(unittest.TestCase):
         self.calls = self.base / "calls.jsonl"
 
     def stub_cells(self, docker_rc=0, shared_rc=0, pidns_rc=0, pidns_fail=(),
-                   fork_rc=0, d1_rc=0, d1_disclosure=True):
+                   fork_rc=0, d1_rc=0):
         """Stub cell scripts; pidns_fail names failing subcells."""
         calls = str(self.calls)
         for name, rc in (("verify-docker.sh", docker_rc),
@@ -99,9 +98,6 @@ class ContainerCellsTests(unittest.TestCase):
             ' "detail": {}}) + "\\n")\n'
             "PY\n"
             f"exit {pidns_rc}\n")
-        disclosure = ("KNOWN_ISSUE cell=D1 copy-up-stale-caller pid=102 "
-                      "old_module=m7 new_module=m8\n" if d1_disclosure else
-                      "no disclosure here\n")
         write_executable(
             self.fake / "scripts/docker-shared-layer-e2e.sh",
             "#!/bin/sh\n"
@@ -109,7 +105,6 @@ class ContainerCellsTests(unittest.TestCase):
             'work=""; while [ "$#" -gt 0 ]; do '
             'case $1 in --work) work=$2; shift 2;; *) shift;; esac; done\n'
             'mkdir -p "$work"\n'
-            f'printf %s \'{disclosure}\' >"$work/facts.log"\n'
             'printf %s \'{"ok": true}\' >"$work/oracle.json"\n'
             f'if [ "{d1_rc}" -eq 3 ]; then '
             'echo \'SUMMARY cell=D1 host=dev verdict=UNRUN reason="stubbed"\'; fi\n'
@@ -153,7 +148,6 @@ class ContainerCellsTests(unittest.TestCase):
             self.assertTrue(row["pass"], row)
             self.assertEqual(row["qualification"], "qualified", row)
             self.assertTrue(row["detail"], row)
-        self.assertIn("KNOWN_ISSUE", rows[-1]["detail"])
         calls = (self.calls.read_text().splitlines() if self.calls.exists()
                  else [])
         self.assertTrue(any(f"P11SCOPE_BIN={self.observer}" in call for call in calls),
@@ -195,16 +189,13 @@ class ContainerCellsTests(unittest.TestCase):
         self.assertEqual(rows["d1"]["qualification"], "nonqualifying")
         self.assertIn("UNRUN", rows["d1"]["detail"])
 
-    def test_d1_without_disclosure_fails(self):
-        # R-41 stays disclosed: a passing D1 run without KNOWN_ISSUE fails.
-        self.stub_cells(d1_disclosure=False)
+    def test_d1_failure_fails(self):
+        self.stub_cells(d1_rc=1)
         result = self.run_entry(str(self.observer), str(self.outdir))
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         rows = {json.loads(line)["cell"]: json.loads(line) for line in
                 (self.outdir / "results.jsonl").read_text().splitlines()}
-        self.assertFalse(rows["d1"]["pass"])
         self.assertEqual(rows["d1"]["qualification"], "failed")
-        self.assertIn("disclosure", rows["d1"]["detail"])
 
     def test_pidns_subcell_failure_fails(self):
         self.stub_cells(pidns_rc=1, pidns_fail=("nested-pid",))

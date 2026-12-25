@@ -448,7 +448,7 @@ fn static_seed_preflight_refusal_keeps_accepted_plan_and_links_unchanged() {
     let seed = CountOnlySeedWork {
         object,
         object_path: module.path.clone(),
-        file_offset: ElfSnapshot::read(candidate.pinned.file_for(object).unwrap())
+        file_offset: ElfSnapshot::read(&candidate.pinned.file_for(object).unwrap())
             .unwrap()
             .defined_symbol("C_GetFunctionList")
             .unwrap()

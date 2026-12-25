@@ -138,12 +138,14 @@ impl InventoryTargets {
         self.pins.contains_key(&object)
     }
 
-    /// The retained pin's attach path (`/proc/self/fd/<n>` of the held
-    /// file): never a reopened pathname.
-    pub(super) fn attach_path(&self, object: PinnedObjectId) -> Option<std::path::PathBuf> {
-        self.pins
-            .get(&object)
-            .map(RetainedInventoryTarget::attach_path)
+    /// The held file to hook the object through now: never a reopened
+    /// pathname.
+    pub(super) fn hook_file(
+        &self,
+        object: PinnedObjectId,
+    ) -> Option<crate::discovery::identity::HookFile> {
+        let pin = self.pins.get(&object)?;
+        Some(pin.renewed().hook_file().clone())
     }
 
     pub(super) fn object_abi(&self, object: PinnedObjectId) -> Option<ElfAbi> {

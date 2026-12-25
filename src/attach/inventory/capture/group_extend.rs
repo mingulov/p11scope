@@ -87,7 +87,7 @@ pub(super) fn attach_info_return_group<I: InventoryLinkIo>(
         fail_all(book, receipt, &info, &format!("{error:#}"));
         return failures_out(members);
     }
-    let Some(path) = targets.attach_path(local) else {
+    let Some(hook) = targets.hook_file(local) else {
         fail_all(book, receipt, &info, "missing Inventory target pin");
         return failures_out(members);
     };
@@ -98,9 +98,10 @@ pub(super) fn attach_info_return_group<I: InventoryLinkIo>(
     let started = crate::clock::now();
     let attached = io.attach_return_group(InventoryGroupRequest {
         program: "p11_info_return",
-        path: &path,
+        path: &hook.path(),
         sites: &sites,
     });
+    let attached = attached.map(|attached| attached.unless_changed(io, &hook, sites.len()));
     let spent = u64::try_from(crate::clock::elapsed(&started).as_nanos()).unwrap_or(u64::MAX);
     receipt.attach_ns_total = receipt.attach_ns_total.saturating_add(spent);
     receipt.attach_ns_max = receipt.attach_ns_max.max(spent);
@@ -318,7 +319,7 @@ pub(super) fn extend_groups_with<I: InventoryLinkIo>(
             fail_all(book, receipt, &members, &format!("{error:#}"), false);
             continue;
         }
-        let Some(path) = targets.attach_path(local) else {
+        let Some(hook) = targets.hook_file(local) else {
             fail_all(
                 book,
                 receipt,
@@ -341,9 +342,10 @@ pub(super) fn extend_groups_with<I: InventoryLinkIo>(
         let started = crate::clock::now();
         let attached = io.attach_entry_group(InventoryGroupRequest {
             program,
-            path: &path,
+            path: &hook.path(),
             sites: &sites,
         });
+        let attached = attached.map(|attached| attached.unless_changed(io, &hook, sites.len()));
         let spent = u64::try_from(crate::clock::elapsed(&started).as_nanos()).unwrap_or(u64::MAX);
         receipt.attach_ns_total = receipt.attach_ns_total.saturating_add(spent);
         receipt.attach_ns_max = receipt.attach_ns_max.max(spent);

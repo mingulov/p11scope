@@ -158,7 +158,6 @@ impl PinnedConservativeCursor {
                     return Err(GraphRefusal::Identity);
                 }
                 output.next_id = source.next_id;
-                output.overlay_uncertain = source.overlay_uncertain;
                 output.changed.set(source.changed.get());
                 output.revision = source.revision;
                 output.copy_version = source.copy_version;

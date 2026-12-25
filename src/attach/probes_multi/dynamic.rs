@@ -199,9 +199,10 @@ impl Session {
             .map_err(DynamicLoaderAttachFailure::Registry)?;
         self.admit_dynamic(context.get(), object, file_offset, cookie)
             .map_err(DynamicLoaderAttachFailure::Registry)?;
-        let path = objects
-            .attach_path_for(object)
+        let hook_file = objects
+            .hook_file(object)
             .map_err(|error| DynamicLoaderAttachFailure::Registry(anyhow!(error)))?;
+        let path = hook_file.path();
         let program = "dl_debug_state";
         // Presence and type are checked once for both mechanisms, with the
         // same errors as before: only a kernel refusal degrades the
@@ -264,6 +265,19 @@ impl Session {
             })?;
             IndividualLinkId::Perf(id)
         };
+        if let Err(changed) = hook_file.check() {
+            self.unhook(
+                program,
+                id,
+                DetachQuarantine::Dynamic {
+                    context: context.get(),
+                    object,
+                    file_offset,
+                    cookie,
+                },
+            );
+            return Err(DynamicLoaderAttachFailure::Provenance(changed.into()));
+        }
         self.book.adopt([RegisteredLink::DynamicUProbe {
             program,
             context,
@@ -274,6 +288,25 @@ impl Session {
             id,
         }]);
         Ok(true)
+    }
+
+    /// Takes back a hook that is not registered yet.
+    fn unhook(&mut self, program: &'static str, id: IndividualLinkId, key: DetachQuarantine) {
+        let IndividualLinkId::Perf(id) = id else {
+            // A multi link detaches by drop.
+            return;
+        };
+        let detached = self
+            .ebpf
+            .program_mut(program)
+            .with_context(|| format!("program {program} missing during detach"))
+            .and_then(|program| {
+                let probe: &mut UProbe = program.try_into()?;
+                probe.detach(id).map_err(Into::into)
+            });
+        if let Err(error) = detached {
+            self.record_detach_failure(vec![key], format!("detaching {program}: {error:#}"));
+        }
     }
 
     pub(crate) fn attach_dynamic_export(
@@ -305,9 +338,8 @@ impl Session {
         let _attach_window = crate::discovery::pause::hook_attach_window();
         stopped_attachment_admission(self.mutation_stopped(), "dynamic")?;
         self.admit_dynamic(context.get(), object, file_offset, cookie)?;
-        let path = objects
-            .attach_path_for(object)
-            .map_err(anyhow::Error::msg)?;
+        let hook_file = objects.hook_file(object).map_err(anyhow::Error::msg)?;
+        let path = hook_file.path();
         if pid == 0 {
             bail!("dynamic export PID must be non-zero");
         }
@@ -397,6 +429,21 @@ impl Session {
             );
         }
         let (entry_id, return_id) = outcome?;
+        if let Err(changed) = hook_file.check() {
+            for (program, id) in [(entry_program, entry_id), (return_program, return_id)] {
+                self.unhook(
+                    program,
+                    id,
+                    DetachQuarantine::Dynamic {
+                        context: context.get(),
+                        object,
+                        file_offset,
+                        cookie,
+                    },
+                );
+            }
+            return Err(changed.into());
+        }
         // Register entry first so selective and terminal drains stop new state
         // before removing the matching return consumer.
         self.book.adopt(

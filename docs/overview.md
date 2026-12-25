@@ -567,11 +567,11 @@ end-to-end test
 (`scripts/kind-e2e.sh`); see [deploy/k8s/README.md](../deploy/k8s/README.md) for
 the privileges it needs and why.
 
-Manifest-free discovery collapses matching overlay mappings in that common
-shared-layer case so the kernel point is attached once. Overlayfs classification,
-inode metadata, and identical bytes do not prove physical identity across separate
-overlay instances, so every such collapse is published as uncertainty and forces
-`PARTIAL`; a distinct byte-identical instance could otherwise be under-counted.
+Containers of one image each have their own path to a library in the shared layer,
+but the kernel has one file for all of them, and a hook on it reports the calls of
+every container. p11scope asks the kernel which paths lead to one file and hooks that
+file once. If the kernel cannot answer, every path is hooked, the result is `PARTIAL`
+and says that a call may be counted at more than one of them.
 
 Initial discovery and `p11scope inspect` scan provider tables already mapped in
 the target and make zero PKCS #11 calls. The explicit unprivileged

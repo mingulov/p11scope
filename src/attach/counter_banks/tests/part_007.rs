@@ -433,7 +433,7 @@ fn format2_partial_bank_retains_each_provider() {
         assert_eq!(retained.check_unchanged(), Ok(true));
         assert!(retained.same_object_as(&pins, target.object));
         let (file, sha256) = retained.borrowed_file_and_digest();
-        assert!(std::ptr::eq(file, pins.file_for(target.object).unwrap()));
+        assert!(Arc::ptr_eq(&file, &pins.file_for(target.object).unwrap()));
         assert_eq!(sha256, digest);
     }
     let mut foreign = first;

@@ -325,7 +325,11 @@ pub(super) fn bind_collection(collection: &mut Collection) -> Bound {
             member.gaps.push(PidGap::member(member.pid, skip));
         }
     }
-    let (_collapsed, overlay_lost) = canonicalize_scanned_overlays(&mut aggregate);
+    let overlay_lost = if collection.budget.explicit_userspace() {
+        Vec::new()
+    } else {
+        fold_newly_opened(&mut aggregate).1
+    };
     if aggregate_lost || !overlay_lost.is_empty() {
         for member in &mut collection.members {
             member.complete_scan = None;

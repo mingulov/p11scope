@@ -50,11 +50,8 @@ impl Engine {
         self.retire
             .note_superseded(pinned.newly_superseded_keys(self.publish.pinned()));
         self.note_rewritten_files(&pinned, &raw_modules);
-        let (_, overlay_skips) = canonicalize_scanned_overlays(&mut pinned);
+        let (_, overlay_skips) = fold_same_kernel_files(&mut pinned);
         skipped.extend(overlay_skips);
-        if self.publish.pinned().has_overlay_uncertainty() || pinned.has_overlay_uncertainty() {
-            self.invalidate_causal_timing();
-        }
         self.note_object_skips(skipped);
         // Run-persistent learned tables (E1) join every live
         // candidate ahead of the rejection filter, so they bind
@@ -545,18 +542,11 @@ impl Engine {
         keys: &BTreeSet<ObjectKey>,
     ) -> Result<LiveCandidate> {
         let assemble_start = crate::attach::monotonic_ns();
-        // Generational carry, same shape as the inventory assembly but
-        // owned-run only: conservative retirements are authoritative
-        // departures, so retired views' modules and pins for still-attached
-        // objects survive the replay only when the capture owns its run
-        // tree. An owned run's member turnover is expected by design
-        // (short-lived descendants dlopen between frame passes), and
-        // newcomer marks race the spawn they would gate on; every other
-        // scope retires natively as before (async handoff, midfinal
-        // release, U-07 publication intact). Between waves the old
-        // generation exits before the successor is admitted, so dropping
-        // on retirement alone rebuilds a provider-less plan with no
-        // removal decision and no gap.
+        // Generational carry, same shape as the inventory assembly: retired
+        // views' modules and pins for still-attached objects survive the
+        // replay. In an owned run that is so for every object: its successor
+        // may not be admitted yet. Elsewhere it is so when another process may
+        // use the file. One that loaded it later may not have been seen yet.
         let carry_objects: BTreeSet<PinnedObjectId> = if self.owned_run.child_pid().is_some() {
             self.publish
                 .plan()
@@ -565,6 +555,8 @@ impl Engine {
                 .filter(|slot| self.publish.plan().is_active(slot.index))
                 .map(|slot| slot.object)
                 .collect()
+        } else if self.admits_generations() && !retirements.is_empty() {
+            self.may_have_other_users(retirements)
         } else {
             BTreeSet::new()
         };
@@ -595,7 +587,7 @@ impl Engine {
             .map(ProcessView::id)
             .filter(|id| !retirements.contains(id))
             .collect();
-        let absence_proven = self.carried_absence_proven();
+        let absence_proven = self.prove_carried_absence();
         let pre_carriers: BTreeSet<PinnedObjectId> = raw_modules
             .iter()
             .filter(|module| module.view == Self::CARRIED_VIEW_ID)

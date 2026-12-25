@@ -178,6 +178,7 @@ fn exact_loader_pin_is_view_owned_but_not_a_provider_module() {
 
 #[test]
 fn exact_loader_pin_survives_cross_overlay_canonicalization() {
+    let_kernel_say_for_test(ScriptedAnswer::Apart);
     let (mut engine, _, provider, _) = engine_with_overlay(104);
     let loader_module = overlay_module(overlay_key(102));
     let mut loader_pins = overlay_view_pin(&loader_module, 999, OVERLAY_SHA, 1, true);
@@ -214,7 +215,6 @@ fn exact_loader_pin_survives_cross_overlay_canonicalization() {
             .view_claims(loader_module.view)
             .is_some_and(|claims| claims.pins.contains(&loader))
     );
-    assert!(candidate.pinned.has_overlay_uncertainty());
     assert!(candidate_identity_is_complete(
         &candidate.plan,
         &candidate.modules,

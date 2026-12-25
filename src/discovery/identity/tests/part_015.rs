@@ -245,27 +245,27 @@
     }
 
     /// C1b: only a key naming exactly one proven opened object may match a
-    /// sweep. Collapsed overlay instances, same-key heuristic aliases, and
-    /// rejected keys never do; one file seen through two mounts does.
+    /// sweep. Rejected keys never do; one file seen through two mounts does,
+    /// and every name of a file the kernel says is one.
     #[test]
     fn sweep_match_keys_name_exactly_one_proven_object() {
         let plain = pin_set(&[(overlay(1), SHA, 1)], false);
         let keys: Vec<ObjectKey> = plain.sweep_match_keys().into_keys().collect();
         assert_eq!(keys, vec![overlay(1)]);
 
-        // Two overlay instances collapsed by the heuristic: neither key.
+        let_kernel_say_for_test(ScriptedAnswer::OneFile);
         let mut collapsed = pins(&[
             (overlay(1), SHA, 1),
             (overlay(2), SHA, 1),
             (overlay(3), "cc", 9),
         ]);
-        let (count, _) = canonicalize_scanned_overlays(&mut collapsed);
+        let (count, _) = fold_same_kernel_files(&mut collapsed);
         assert_eq!(count, 1);
         let keys: Vec<ObjectKey> = collapsed.sweep_match_keys().into_keys().collect();
         assert_eq!(
             keys,
-            vec![overlay(3)],
-            "only the uncollapsed instance matches"
+            vec![overlay(1), overlay(2), overlay(3)],
+            "both names of the one file match"
         );
 
         let key = overlay(1);
@@ -287,13 +287,14 @@
         assert!(skipped.is_empty(), "{skipped:?}");
         assert_eq!(merged.sweep_match_keys().len(), 1);
 
-        // Two kernel files under one key on overlay: the heuristic alias.
+        // Two kernel files under one key on overlay: rejected.
+        let_kernel_say_for_test(ScriptedAnswer::Apart);
         let mut left = view(3, 13, true);
         reback(&mut left, &backing_file(&dir, "left.so"));
         let mut right = view(4, 14, true);
         reback(&mut right, &backing_file(&dir, "right.so"));
         let (aliased, _) = PinnedObjects::aggregate_views([&left, &right]);
-        assert_eq!(aliased.pinned().count(), 1, "the heuristic merged them");
+        assert_eq!(aliased.pinned().count(), 0);
         assert!(aliased.sweep_match_keys().is_empty());
 
         // Two kernel files under one key off overlay: rejected.
@@ -456,16 +457,15 @@
         let mut pins = test_fixture::real_scan_pin(&path, None, 1, "digest");
         let id = pins.by_id.keys().next().copied().unwrap();
         let file = std::fs::File::open(&path).unwrap();
-        for (magic, overlay, collapsed, expected) in [
-            (Some(0xef53), false, false, true),
-            (Some(0x9123_683e), false, false, true),
-            (Some(0xef53), true, false, false),
-            (Some(0xef53), false, true, false),
-            (Some(0x794c_7630), false, false, false),
-            (Some(0x0102_1994), false, false, false),
-            (Some(0x6573_5546), false, false, false),
-            (Some(0x1234_5678), false, false, false),
-            (None, false, false, false),
+        for (magic, overlay, expected) in [
+            (Some(0xef53), false, true),
+            (Some(0x9123_683e), false, true),
+            (Some(0xef53), true, false),
+            (Some(0x794c_7630), false, false),
+            (Some(0x0102_1994), false, false),
+            (Some(0x6573_5546), false, false),
+            (Some(0x1234_5678), false, false),
+            (None, false, false),
         ] {
             let entry = pins.by_id.get_mut(&id).unwrap();
             entry.mapped = Some(MappedFile {
@@ -473,13 +473,12 @@
                 fs_magic: magic,
             });
             entry.overlay = overlay;
-            entry.collapsed = collapsed;
             let target = pins.retain_inventory_target(id).unwrap();
             let snapshot = RetainedMappedIdentities::from_targets([&target]);
             assert_eq!(
                 snapshot.identity_for(&file).is_some(),
                 expected,
-                "{magic:?}, overlay={overlay}, collapsed={collapsed}"
+                "{magic:?}, overlay={overlay}"
             );
         }
         pins.by_id.get_mut(&id).unwrap().mapped = None;

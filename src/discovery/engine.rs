@@ -27,7 +27,7 @@ use crate::discovery::identity::{
     NoteRepresentation, PinnedConservativeCursor, PinnedObjectId, PinnedObjects, PinnedTimingKey,
     PrearmPinnedInput, ReconciledModule, RetainedScannedInputs, RetiredFileHandoff,
     ScannedInputMeasure, ScannedRebindCursor, StaleManifestObject, WaitCause, bind_scanned_modules,
-    bind_scanned_modules_strict, bind_scanned_modules_strict_gated, canonicalize_scanned_overlays,
+    bind_scanned_modules_strict, bind_scanned_modules_strict_gated, fold_same_kernel_files,
     open_view_executable_cached, open_view_rooted_object_cached, opened_file_matches_maps,
     pin_manifest_objects_deferred_in_views_with_budget_and_filing,
     pin_manifest_objects_deferred_in_views_with_prior_and_filing,

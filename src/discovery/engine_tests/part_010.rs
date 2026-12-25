@@ -714,6 +714,7 @@ fn causal_timing_does_not_follow_a_reused_candidate_module_id() {
 
 #[test]
 fn live_overlay_peer_keeps_one_stable_slot_without_new_attach_work() {
+    let_kernel_say_for_test(ScriptedAnswer::OneFile);
     let (mut engine, first, original, _) = engine_with_overlay(104);
     let second = overlay_module(overlay_key(102));
     let mut candidate_pins = engine.publish.pinned.clone();
@@ -740,39 +741,7 @@ fn live_overlay_peer_keeps_one_stable_slot_without_new_attach_work() {
     assert_eq!(candidate.plan.modules.len(), 1);
     assert_eq!(candidate.plan.slots.len(), 1);
     assert!(candidate.delta.new.is_empty());
-    assert_eq!(engine.publish.counters.object_skips.len(), 1);
-}
-
-#[test]
-fn same_key_overlay_uncertainty_keeps_causal_timing_null() {
-    let (mut engine, module, _, kept_timing) = engine_with_overlay(102);
-    engine.timings.observe(&kept_timing, 10);
-    engine.timings.complete(&kept_timing, 20);
-    assert_eq!(engine.timings.gap_ns(&kept_timing), Some(10));
-    // The peer from another mount table is another overlay instance (another
-    // file); the same file would take the same-open-file path with no skip.
-    let dir = tempfile::tempdir().unwrap();
-    let mut incoming = overlay_view_pin(&module, 999, OVERLAY_SHA, 1, true);
-    overlay_reback(&mut incoming, &overlay_backing_file(&dir, "peer.so"));
-    own_all_raws(&mut incoming);
-    let incoming_object = incoming
-        .id_for_scanned(&module, module.key, &module.path)
-        .unwrap();
-    let incoming_timing = incoming.owned_timing_key(incoming_object).unwrap();
-    assert_ne!(kept_timing, incoming_timing);
-    let mut candidate_pins = engine.publish.pinned.clone();
-    let skipped = candidate_pins.absorb(incoming);
-    assert_eq!(skipped.len(), 1, "the accepted heuristic stays explicit");
-    let candidate = engine
-        .live_candidate(candidate_pins, vec![module.clone()], skipped)
-        .unwrap();
-    let observed = candidate_timing_keys(&candidate, std::slice::from_ref(&module));
-    engine.observe_causal_timing(&observed, 30);
-    engine.complete_causal_timing(&observed, Some(40));
-    engine.timings.observe(&incoming_timing, 35);
-    engine.timings.complete(&incoming_timing, 45);
-    assert_eq!(engine.timings.gap_ns(&kept_timing), None);
-    assert_eq!(engine.timings.gap_ns(&incoming_timing), None);
+    assert!(engine.publish.counters.object_skips.is_empty());
 }
 
 #[test]

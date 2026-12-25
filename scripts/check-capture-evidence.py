@@ -1525,8 +1525,8 @@ DISCOVERY_UNAVAILABLE = "discovery unavailable"
 ENTRY_UNAVAILABLE = "function entry unavailable"
 TABLE_UNAVAILABLE = "function table unavailable in file-backed data"
 SHARED_OVERLAY_UNCERTAINTY = (
-    "shared-overlay physical identity is uncertain; a distinct byte-identical "
-    "instance may be unobserved"
+    "provider files with the same bytes could not be compared by the kernel; a "
+    "call may be counted at more than one of them"
 )
 # Audit F-13: render.rs `capture_skipped_out` emits this sixth reason when
 # equal mapping keys carry unequal or unavailable full opened-file
@@ -7537,31 +7537,11 @@ def validate_lane02_owned_run_metrics(document, expected, pause):
         require(exact_equal(unavailable, 0), unavailable)
 
 
-def validate_shared_layer_metrics(document, expected, multiplier=1, uncertainties=1):
-    """Clean metrics plus exactly `uncertainties` bounded shared-overlay records.
-
-    One record per collapsed overlay object: the provider, and, where loader
-    discovery pins the dynamic loader from the same image layer, the loader.
-    The lane states the exact number; nothing else may be skipped.
-    """
-    require_typed_entry(document)
-    require(uncertainties >= 1, f"invalid shared-overlay uncertainty count: {uncertainties}")
-    validate_clean_metrics(
-        document,
-        expected,
-        multiplier,
-        discovery_skipped=uncertainties,
-    )
-    require(
-        document["evidence"]["skipped"]
-        == [{"name": DISCOVERY_SUBJECT, "reason": SHARED_OVERLAY_UNCERTAINTY}] * uncertainties,
-        f"unexpected shared-overlay uncertainty: {document['evidence']['skipped']}",
-    )
 def validate_lane13_knative_metrics(document, expected):
     """Lane 13: manifest-only clean metrics with nothing collapsed to disclose.
 
-    The manifest names one exact file, so the scan-only overlay heuristic
-    publishes no uncertainty for it; any skip at all is a concrete gap.
+    The manifest names one exact file, so there is no
+    second path to compare it with; any skip at all is a concrete gap.
     """
     require_typed_entry(document)
     require(
@@ -9397,42 +9377,6 @@ def self_test():
     bad_metrics = copy.deepcopy(clean)
     bad_metrics["evidence"]["secret_selection_payload"] = "CANARY"
     rejected(lambda: validate_clean_metrics(bad_metrics, {"C_Initialize": 1}))
-    shared = copy.deepcopy(clean)
-    shared["evidence"]["skipped"] = [
-        {
-            "name": DISCOVERY_SUBJECT,
-            "reason": SHARED_OVERLAY_UNCERTAINTY,
-        }
-    ]
-    settle_fixture_verdict(shared)
-    validate_shared_layer_metrics(shared, {"C_Initialize": 1})
-    shared_nested_overlay = copy.deepcopy(shared)
-    shared_nested_overlay["evidence"]["discovery"][0]["skipped"] = [
-        copy.deepcopy(shared_nested_overlay["evidence"]["skipped"][0])
-    ]
-    validate_shared_layer_metrics(shared_nested_overlay, {"C_Initialize": 1})
-    for mutate in (
-        lambda d: d["evidence"].update(skipped=[]),
-        lambda d: d["evidence"]["skipped"].append(
-            copy.deepcopy(d["evidence"]["skipped"][0])
-        ),
-        lambda d: d["evidence"]["skipped"][0].update(reason="discovery unavailable"),
-        lambda d: d["evidence"].update(event_loss=1),
-    ):
-        bad = copy.deepcopy(shared)
-        mutate(bad)
-        settle_fixture_verdict(bad)
-        rejected(lambda bad=bad: validate_shared_layer_metrics(bad, {"C_Initialize": 1}))
-    shared_loader = copy.deepcopy(shared)
-    shared_loader["evidence"]["skipped"].append(copy.deepcopy(shared["evidence"]["skipped"][0]))
-    validate_shared_layer_metrics(shared_loader, {"C_Initialize": 1}, 1, 2)
-    rejected(lambda: validate_shared_layer_metrics(shared, {"C_Initialize": 1}, 1, 2))
-    rejected(lambda: validate_shared_layer_metrics(shared_loader, {"C_Initialize": 1}, 1, 3))
-    rejected(lambda: validate_shared_layer_metrics(shared, {"C_Initialize": 1}, 1, 0))
-    shared_loader_mixed = copy.deepcopy(shared_loader)
-    shared_loader_mixed["evidence"]["skipped"][1].update(reason="discovery unavailable")
-    rejected(lambda: validate_shared_layer_metrics(shared_loader_mixed, {"C_Initialize": 1}, 1, 2))
-    print("shared-layer metrics permits exactly the stated bounded overlay uncertainties: OK")
     bad = copy.deepcopy(clean)
     bad["functions"] += function_items([(["unknown"], 1)])
     rejected(lambda: validate_clean_metrics(bad, {"C_Initialize": 1}))
@@ -13536,15 +13480,6 @@ def main(argv=None):
             expected_counts(argv[2]),
             argv[3],
         )
-    elif argv[0] == "shared-layer-metrics" and len(argv) in (3, 4, 5):
-        multiplier = int(argv[3]) if len(argv) >= 4 else 1
-        uncertainties = int(argv[4]) if len(argv) == 5 else 1
-        validate_shared_layer_metrics(
-            load_json(argv[1]),
-            expected_counts(argv[2]),
-            multiplier,
-            uncertainties,
-        )
     elif argv[0].startswith("clean-metrics") and len(argv) in (3, 4):
         discovery = argv[0][len("clean-metrics") :].lstrip("-") or "scan"
         multiplier = int(argv[3]) if len(argv) == 4 else 1
@@ -13564,7 +13499,6 @@ def main(argv=None):
         raise AssertionError(
             "usage: check-capture-evidence.py "
             "clean-metrics[-corroborated|-manifest-only] OUTPUT EXPECTED [MULTIPLIER] | "
-            "shared-layer-metrics OUTPUT EXPECTED [MULTIPLIER [UNCERTAINTIES]] | "
             "lane13-knative-metrics OUTPUT EXPECTED | "
             "lane02-owned-run-metrics OUTPUT EXPECTED POLICY | "
             "canary LANE OUTPUT [32|64] | induced G[1-5] OUTPUT | --self-test"

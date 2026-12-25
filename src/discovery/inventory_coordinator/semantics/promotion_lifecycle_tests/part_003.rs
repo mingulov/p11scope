@@ -105,7 +105,7 @@ fn a_collection_knows_the_files_the_manifests_pin() {
         coordinator
             .collector_budget(crate::discovery::scan::CaptureWorkBudget::default(), true)
             .kernel_anchor_exclusions()
-            .excludes(&BTreeSet::from([key]), file)
+            .excludes(&BTreeSet::from([key]), &file)
     };
     assert!(!known(&coordinator), "nothing is loaded yet");
     let _ = coordinator.prepare_semantic_subset();

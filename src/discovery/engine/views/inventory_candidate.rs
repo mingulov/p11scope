@@ -100,11 +100,6 @@ impl Engine {
         self.retire
             .note_rejected(candidate_pins.newly_rejected_keys(self.publish.pinned()));
         self.note_rewritten_files(&candidate_pins, &[]);
-        if self.publish.pinned().has_overlay_uncertainty()
-            || candidate_pins.has_overlay_uncertainty()
-        {
-            self.invalidate_causal_timing();
-        }
         self.publish.forget_loader_plan();
         self.note_object_skips(skipped);
         let prearm_pieces = resolve_prearm_pieces(self.inputs.prearm_input(), &candidate_pins);
@@ -264,7 +259,7 @@ impl Engine {
             && !self.carried_rows_would_drop()
         {
             let mut candidate_pins = self.publish.pinned().clone();
-            let (folds, lost) = canonicalize_scanned_overlays(&mut candidate_pins);
+            let (folds, lost) = fold_same_kernel_files(&mut candidate_pins);
             if folds == 0 && lost.is_empty() {
                 return self.inventory_candidate_unchanged(candidate_pins, skipped);
             }
@@ -361,7 +356,7 @@ impl Engine {
             for (_, _, pins) in new_views {
                 pin_skipped.extend(candidate_pins.absorb(pins.clone()));
             }
-            let (folds, lost) = canonicalize_scanned_overlays(&mut candidate_pins);
+            let (folds, lost) = fold_same_kernel_files(&mut candidate_pins);
             if folds == 0 && lost.is_empty() {
                 skipped.extend(pin_skipped);
                 // The fast path skips the rebuild, so a candidate that
@@ -440,7 +435,7 @@ impl Engine {
             .filter(|id| !removed.contains(id))
             .chain(new_views.iter().map(|(view, _, _)| view.id()))
             .collect();
-        let absence_proven = self.carried_absence_proven();
+        let absence_proven = self.prove_carried_absence();
         let pre_carriers: BTreeSet<PinnedObjectId> = raw_modules
             .iter()
             .filter(|module| module.view == Self::CARRIED_VIEW_ID)

@@ -89,19 +89,31 @@ impl PinnedObjects {
         else {
             return Ok(answer);
         };
-        let held = entry
-            .file
-            .metadata()
-            .map_err(|error| format!("{}: {error}", entry.path))?;
-        let names_it = self
+        let mut named = self
             .raw_to_id
             .iter()
-            .filter(|(raw, named)| raw.prearm && **named == id)
-            .all(|(raw, _)| {
-                std::fs::metadata(&raw.path).is_ok_and(|now| {
-                    StatFileId::from_metadata(&now) == StatFileId::from_metadata(&held)
-                })
-            });
+            .filter(|(raw, named)| raw.prearm && **named == id);
+        let mut held = Ok(());
+        let mut leads_to_it = |raw: &RawObjectInstance| {
+            let file = match entry.file_named(raw).metadata() {
+                Ok(file) => file,
+                Err(error) => {
+                    held = Err(format!("{}: {error}", entry.path));
+                    return false;
+                }
+            };
+            std::fs::metadata(&raw.path).is_ok_and(|now| {
+                StatFileId::from_metadata(&now) == StatFileId::from_metadata(&file)
+            })
+        };
+        // The file of several containers is watched while one path leads to it.
+        let names_it = if entry.has_names() {
+            named.next().is_none_or(|(raw, _)| leads_to_it(raw))
+                || named.any(|(raw, _)| leads_to_it(raw))
+        } else {
+            named.all(|(raw, _)| leads_to_it(raw))
+        };
+        held?;
         if names_it {
             return Ok(answer);
         }
@@ -217,7 +229,7 @@ impl PinnedObjects {
 
     pub(super) fn insert_entry_with_aliases(
         &mut self,
-        entry: Entry,
+        mut entry: Entry,
         incoming_scan_only: bool,
         skipped: &mut Vec<Skipped>,
     ) -> Option<PinnedObjectId> {
@@ -232,28 +244,37 @@ impl PinnedObjects {
                 return None;
             }
         }
-        let same_key: Vec<PinnedObjectId> = self
-            .by_id
-            .iter()
-            .filter_map(|(id, known)| (known.raw.key == key).then_some(*id))
-            .collect();
+        let same_key = |pins: &Self| -> Vec<PinnedObjectId> {
+            let known = pins.by_id.iter();
+            known
+                .filter(|(_, known)| known.raw.key == key || known.has_standing_name(key))
+                .map(|(id, _)| *id)
+                .collect()
+        };
+        let same_key = {
+            let known = same_key(self);
+            let mut is_known = |id| {
+                let known = self.by_id.get_mut(id).expect("listed above");
+                ordinary_identity_equal(known, &entry) || are_one_file(known, &mut entry)
+            };
+            if !known.is_empty() && !known.iter().any(&mut is_known) {
+                self.yield_changed_name(key);
+                same_key(self)
+            } else {
+                known
+            }
+        };
         if let Some(id) = same_key
             .iter()
             .copied()
             .find(|id| ordinary_identity_equal(&self.by_id[id], &entry))
         {
-            if entry.collapsed
-                && let Some(kept) = self.by_id.get_mut(&id)
-            {
-                kept.collapsed = true;
-            }
             // The dropped entry's pin-time maps rendering survives on the
             // kept entry when both describe one mount: the kernel renders
             // one file in one mount one way, so the proof stays true for
             // the kept fd, and the split re-filing reads it there. Gated
             // on the full mapping — never across the same-open-file arm's
-            // mount-namespace escape, and never into the overlay heuristic
-            // below, which proves no physical identity.
+            // mount-namespace escape.
             if let Some(kept) = self.by_id.get_mut(&id)
                 && kept.mapping == entry.mapping
                 && kept.probed_maps_key.is_none()
@@ -262,9 +283,13 @@ impl PinnedObjects {
             }
             if entry.pre_copy_up
                 && let Some(kept) = self.by_id.get_mut(&id)
+                && kept.raw.key == key
             {
                 // Same file, proven pre: the proof survives the merge.
                 kept.pre_copy_up = true;
+            }
+            if entry.has_names() {
+                self.by_id[&id].take_names(&entry);
             }
             self.raw_to_id.insert(entry.raw, id);
             return Some(id);
@@ -295,11 +320,6 @@ impl PinnedObjects {
                     .get(&entry.raw)
                     .is_some_and(|owner| *owner != id)
             {
-                if entry.collapsed
-                    && let Some(kept) = self.by_id.get_mut(&id)
-                {
-                    kept.collapsed = true;
-                }
                 if entry.pre_copy_up
                     && let Some(kept) = self.by_id.get_mut(&id)
                 {
@@ -409,19 +429,6 @@ impl PinnedObjects {
                 return None;
             }
         }
-        if incoming_scan_only
-            && let Some(id) = same_key.iter().copied().find(|id| {
-                self.aliases_are_scan_only(*id) && overlay_identity_equal(&self.by_id[id], &entry)
-            })
-        {
-            skipped.push(overlay_uncertainty(&entry, &self.by_id[&id]));
-            self.overlay_uncertain = true;
-            if let Some(kept) = self.by_id.get_mut(&id) {
-                kept.collapsed = true;
-            }
-            self.raw_to_id.insert(entry.raw, id);
-            return Some(id);
-        }
         if !same_key.is_empty() {
             let rewritten =
                 matches!(same_key[..], [kept] if self.by_id[&kept].was_rewritten_as(&entry));
@@ -450,17 +457,6 @@ impl PinnedObjects {
         Some(id)
     }
 
-    pub(super) fn aliases_are_scan_only(&self, id: PinnedObjectId) -> bool {
-        let mut aliases = self
-            .raw_to_id
-            .iter()
-            .filter_map(|(raw, observed)| (*observed == id).then_some(raw));
-        aliases
-            .next()
-            .is_some_and(|raw| raw.mount_namespace.is_some())
-            && aliases.all(|raw| raw.mount_namespace.is_some())
-    }
-
     /// Whether a witness-proven pre-copy-up observation is kept under
     /// `key`: a proven side is never nuked by a sibling's pin failure.
     pub(super) fn has_pre_copy_up_for_key(&self, key: ObjectKey) -> bool {
@@ -486,6 +482,7 @@ impl PinnedObjects {
     /// ownership and claims go with them exactly as before, while the
     /// kept pre's raws stay routable.
     pub(super) fn evict_key_entries(&mut self, key: ObjectKey) -> bool {
+        self.take_name_away(key);
         let ids: BTreeSet<PinnedObjectId> = self
             .by_id
             .iter()
@@ -594,13 +591,12 @@ impl PinnedObjects {
             .get(&kept_id)
             .is_some_and(|kept| kept.pin.parts().2 < entry.pin.parts().2);
         // Both branches carry the incoming proof flags the ordinary
-        // merge carries: a collapse stays sticky, and the pin-time maps
-        // rendering survives under the same full mapping (checked above).
-        if let Some(kept) = self.by_id.get_mut(&kept_id) {
-            kept.collapsed |= entry.collapsed;
-            if kept.probed_maps_key.is_none() {
-                kept.probed_maps_key = entry.probed_maps_key;
-            }
+        // merge carries: the pin-time maps rendering survives under the same
+        // full mapping (checked above).
+        if let Some(kept) = self.by_id.get_mut(&kept_id)
+            && kept.probed_maps_key.is_none()
+        {
+            kept.probed_maps_key = entry.probed_maps_key;
         }
         if !newer {
             self.raw_to_id.insert(entry.raw, kept_id);

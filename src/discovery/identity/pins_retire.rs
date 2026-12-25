@@ -81,10 +81,8 @@ impl PinnedObjects {
     /// The raw maps keys that name exactly one opened object, for C1b sweep
     /// matching: a key qualifies only when it is not rejected, every scan
     /// alias filed under it resolves to one capture-local ID, that ID carries
-    /// a digest, files no alias under any other key, and was never folded
-    /// onto by the overlayfs heuristic. Overlay-collapsed and cross-key alias
-    /// keys therefore never qualify: they stand for more than one proven
-    /// kernel file. Manifest aliases are ignored (they never come from maps).
+    /// a digest and files no alias under a key that is not a proven name of
+    /// its file. Manifest aliases are ignored (they never come from maps).
     pub(crate) fn sweep_match_keys(&self) -> BTreeMap<ObjectKey, PinnedObjectId> {
         let mut ids_by_key: BTreeMap<ObjectKey, BTreeSet<PinnedObjectId>> = BTreeMap::new();
         let mut keys_by_id: BTreeMap<PinnedObjectId, BTreeSet<ObjectKey>> = BTreeMap::new();
@@ -104,11 +102,10 @@ impl PinnedObjects {
                     return None;
                 }
                 let entry = self.by_id.get(&id)?;
-                let single_key = keys_by_id
+                let named = keys_by_id
                     .get(&id)
-                    .is_some_and(|keys| keys.len() == 1 && keys.contains(&key));
-                (single_key && !entry.collapsed && !entry.sha256.is_empty() && entry.raw.key == key)
-                    .then_some((key, id))
+                    .is_some_and(|keys| entry.is_named_by(keys));
+                (named && !entry.sha256.is_empty()).then_some((key, id))
             })
             .collect()
     }
@@ -141,7 +138,7 @@ impl PinnedObjects {
             .by_id
             .get(&id)
             .ok_or_else(|| format!("object {id:?} was not pinned"))?;
-        filesystem_without_unique_inodes(entry.file.as_raw_fd())
+        filesystem_without_unique_inodes(entry.standing_file().as_raw_fd())
     }
 
     /// Scrubs one unproven raw observation and every entry left without a
@@ -232,7 +229,7 @@ impl PinnedObjects {
             .ok_or_else(|| format!("object {id:?} was not pinned"))?;
         match entry.reusable_mapped_file() {
             Some(mapped) => Ok(mapped),
-            None => self_mapped_file(&entry.file),
+            None => self_mapped_file(&entry.standing_file()),
         }
     }
 
@@ -241,6 +238,23 @@ impl PinnedObjects {
     /// capture watches.
     pub(crate) fn pinned_mapped_identity(&self, id: PinnedObjectId) -> Option<MappedFile> {
         self.by_id.get(&id)?.reusable_mapped_file()
+    }
+
+    /// The file of an object on an overlay, and its identity as a program shows
+    /// it. That identity proves nothing on an overlay: a program that kept the
+    /// old file after a change shows it too. Only the kernel's proof about the
+    /// file counts.
+    pub(crate) fn overlay_file(
+        &self,
+        id: PinnedObjectId,
+    ) -> Option<(Arc<std::fs::File>, MappedFile)> {
+        let entry = self.by_id.get(&id).filter(|entry| entry.overlay)?;
+        let (file, proof, device) = entry.standing();
+        let held = MappedFile {
+            identity: StatFileId::from_word(device, proof.accepted().parts().0),
+            fs_magic: Some(scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC),
+        };
+        Some((file.arc().clone(), held))
     }
 
     /// Every pinned object, for `discovery[]`.

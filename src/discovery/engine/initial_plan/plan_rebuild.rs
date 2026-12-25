@@ -88,14 +88,7 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
     );
     attribution::note_all(&aggregation_skips);
     counters.object_skips.extend(aggregation_skips);
-    let (collapsed, overlay_skips) = canonicalize_scanned_overlays(&mut pinned);
-    if collapsed > 0 {
-        eprintln!(
-            "p11scope: discovery: {collapsed} matching overlay mapping(s) were collapsed \
-             onto one attach target; physical identity is not provable, so published \
-             uncertainty makes this capture PARTIAL"
-        );
-    }
+    let (_, overlay_skips) = fold_same_kernel_files(&mut pinned);
     attribution::note_all(&overlay_skips);
     counters.object_skips.extend(overlay_skips);
     let mut accepted = Vec::new();
@@ -391,6 +384,10 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
             );
         }
     }
+    // Files that were only named, or named and mapped, may be one as well.
+    let (_, overlay_skips) = fold_same_kernel_files(&mut pinned);
+    attribution::note_all(&overlay_skips);
+    counters.object_skips.extend(overlay_skips);
 
     discovered.stage_timings.span(
         crate::timing::StageKind::Merge,
@@ -568,9 +565,6 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
             fallback.manifest,
             fallback.object
         );
-    }
-    if pinned.has_overlay_uncertainty() {
-        discovered.invalidate_causal_timing();
     }
     // Freeze each pre-arm watch's declared endpoint set from the
     // operator-declared keys, and record the build's module set: assembly

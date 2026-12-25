@@ -140,7 +140,7 @@ impl Engine {
             match resolve_probe_split(
                 pin_key,
                 self_mapped_fallback_detailed(
-                    loader_file,
+                    &loader_file,
                     locator.authority.loader_key,
                     &mut self.budget,
                     &KernelSelfMappingProbe,
@@ -166,10 +166,10 @@ impl Engine {
         let snapshot = if std::mem::take(&mut self.loader.fail_authority_snapshot_for_test) {
             Err("injected snapshot read failure on held file".to_string())
         } else {
-            FileSnapshot::read(loader_file)
+            FileSnapshot::read(&loader_file)
         };
         #[cfg(not(test))]
-        let snapshot = FileSnapshot::read(loader_file);
+        let snapshot = FileSnapshot::read(&loader_file);
         match snapshot {
             Ok(snapshot) if snapshot == locator.authority.interpreter_file => {}
             Ok(_) => {

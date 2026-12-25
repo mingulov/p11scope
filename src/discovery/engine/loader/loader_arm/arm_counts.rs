@@ -61,7 +61,7 @@ impl Engine {
                 .summary(spec.loader)
                 .map(|loader| loader.key);
             let loader_file = self.publish.pinned().file_for(spec.loader);
-            let keys_agree = match (pin_key, loader_file) {
+            let keys_agree = match (pin_key, &loader_file) {
                 (Some(pin_key), Some(file)) => loader_pin_matches_locator(
                     pin_key,
                     locator.authority.loader_key,
@@ -73,7 +73,7 @@ impl Engine {
             };
             let valid = keys_agree
                 && loader_file.is_some_and(|file| {
-                    FileSnapshot::read(file).ok().as_ref()
+                    FileSnapshot::read(&file).ok().as_ref()
                         == Some(&locator.authority.interpreter_file)
                 })
                 && unique_mapping_for_offset(&locator.authority.loader_maps, spec.hook.file_offset)

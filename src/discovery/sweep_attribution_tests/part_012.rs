@@ -374,3 +374,62 @@ fn k1_witness_adapter_keeps_the_kernel_run_pidfd() {
         "the adapter delegates the retained pidfd"
     );
 }
+
+struct SayingWitness(crate::discovery::overlay_witness::WitnessVerdict);
+
+impl crate::discovery::overlay_witness::SweepWitness for SayingWitness {
+    fn prove(
+        &mut self,
+        _: u32,
+        _: &std::fs::File,
+        _: &MappedFile,
+        _: ObjectKey,
+        _: &[(u64, u64)],
+        _: &mut CaptureWorkBudget,
+    ) -> crate::discovery::overlay_witness::WitnessVerdict {
+        self.0
+    }
+}
+
+/// A new program that uses a provider on an overlay is known as soon as the
+/// kernel says that it maps the watched file, and only then.
+#[test]
+fn a_new_program_on_an_overlay_is_attributed_when_the_kernel_says_so() {
+    use crate::discovery::overlay_witness::{WitnessFailure, WitnessVerdict};
+    let snapshot = provider_caller();
+    let ranges = proof_ranges(&snapshot, &BTreeSet::from([key(PROVIDER)]));
+    assert!(!ranges.is_empty());
+    let file = std::fs::File::open("/dev/null").unwrap();
+    for (verdict, proof) in [
+        (WitnessVerdict::SameFile, RangeProof::Witnessed),
+        (WitnessVerdict::OtherFile, RangeProof::OverlayRefused),
+        (
+            WitnessVerdict::Failed(WitnessFailure::Unavailable),
+            RangeProof::OverlayRefused,
+        ),
+    ] {
+        let mut inner = Probe::over(&[(42, snapshot.clone())]);
+        let mut witness = SayingWitness(verdict);
+        let mut probe = WitnessedProbe {
+            inner: &mut inner,
+            witness: &mut witness,
+            file: &file,
+            held: MappedFile {
+                identity: vm_file(PROVIDER),
+                fs_magic: Some(0x794c_7630),
+            },
+        };
+        let read = probe.confirm(
+            42,
+            &BTreeSet::from([key(PROVIDER)]),
+            &mut CaptureWorkBudget::default(),
+        );
+        let Confirmation::Confirmed(read) = read else {
+            panic!("{read:?}");
+        };
+        for range in &ranges {
+            assert_eq!(read.mapped.get(range), Some(&proof), "{verdict:?}");
+        }
+        assert_eq!(inner.calls, [42, 42], "asked again after the answer");
+    }
+}

@@ -174,11 +174,10 @@ $REPO/scripts/ci/run-cell-script.sh minimal-setcap $BIN /tmp/qual/minimal-cells 
 echo "minimal_exit=\$?" >> $OUT/minimal.log
 cp -r /tmp/qual/minimal-cells $OUT/minimal-cells
 # Key tracking needs the running kernel's own build config, and the shared
-# /boot has only the host's. The provider lies on a tmpfs, because /tmp is an
-# overlay here: a program's first calls into a provider on an overlay are
-# counted but not tied to the program, and this cell is about nested calls.
+# /boot has only the host's. /tmp is an overlay here, so this cell also shows
+# that a new program's first calls into a provider on an overlay are tied to it.
 { mount -t tmpfs -o mode=755 tmpfs /boot && cp $OUT/kernel-config "/boot/config-\$(uname -r)" &&
-mkdir /tmp/nest && mount -t tmpfs -o mode=755 tmpfs /tmp/nest &&
+mkdir -m 755 /tmp/nest &&
 TMPDIR=/tmp/nest LOCK=/tmp/nest.lock NESTVK_UNSEEN_DRIVERS=named flock /tmp/nest.lock $REPO/scripts/ci/run-cell-script.sh nest-verify-keysize $BIN /tmp/qual/nest-cells --require nest-keysize-shaped --require nest-keysize-relayed
 } > $OUT/nest.log 2>&1
 echo "nest_exit=\$?" >> $OUT/nest.log

@@ -343,7 +343,14 @@ impl AttachedSemanticSet {
                 if Some(actual.abi) != pins.abi_for(slot.object) {
                     return Err(SemanticRefusal::Attachment(Site::SealAbi));
                 }
-                if Some(&actual.path) != pins.attach_path_for(slot.object).as_ref().ok() {
+                // The file that was hooked, not the one that would be now.
+                let same_file = match &actual.held {
+                    Some(held) => {
+                        held.attach_path() == actual.path && held.same_object_as(pins, slot.object)
+                    }
+                    None => pins.attach_path_for(slot.object).as_ref() == Ok(&actual.path),
+                };
+                if !same_file {
                     return Err(SemanticRefusal::Attachment(Site::SealPath));
                 }
                 // One watched dependency image cannot establish the provider's

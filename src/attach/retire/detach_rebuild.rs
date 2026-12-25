@@ -171,6 +171,14 @@ impl Session {
         // as an attach for pause thread-birth dating.
         let _attach_window =
             (!regrouped.is_empty()).then(crate::discovery::pause::hook_attach_window);
+        let mut hook_files = HookFiles::default();
+        for target in &mut survivors {
+            if let Some(held) = &target.held {
+                let held = held.renewed();
+                target.path = hook_files.add(held.hook_file().clone());
+                target.held = Some(held);
+            }
+        }
         let targets: BTreeMap<u32, (PathBuf, ElfAbi)> = survivors
             .iter()
             .map(|target| (target.slot.index, (target.path.clone(), target.abi)))
@@ -240,7 +248,9 @@ impl Session {
                     .expect("every rebuilt side pre-resolved its program fd");
                 let (offsets, cookies): (Vec<u64>, Vec<u64>) = slice.iter().copied().unzip();
                 pid_continuity::NativeAttempt::run(pid_continuity::comparable_monotonic_ns, || {
-                    attach_group(prog_fd, pid, path, &offsets, &cookies, is_return)
+                    hook_files.hook(path, || {
+                        attach_group(prog_fd, pid, path, &offsets, &cookies, is_return)
+                    })
                 })
             },
             // Closing the owned fds detaches the rolled-back links.

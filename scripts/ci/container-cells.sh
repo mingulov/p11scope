@@ -19,10 +19,6 @@
 # only and is NOT run here; its command is:
 #   P11SCOPE_BIN=/abs/p11scope scripts/matrix/verify-kind-pod.sh
 #
-# The copy-up misattribution (R-41, OD24) ships as a disclosed known issue:
-# this entry point asserts the disclosure (KNOWN_ISSUE copy-up-stale-caller in
-# the D1 facts log), not its absence. A D1 run without the disclosure fails.
-#
 # Exit codes: 0 every qualified cell passed; 1 a cell failed; 2 harness error;
 # 77 a prerequisite is missing. Rows are JSON lines:
 # {"cell": str, "pass": bool, "qualification": "qualified"|"nonqualifying"|"failed", "detail": str}
@@ -206,12 +202,7 @@ fi
 echo "=== cell: d1 ==="
 rm -rf "$OUTDIR/d1"
 if sh scripts/docker-shared-layer-e2e.sh --host dev --observer "$P11SCOPE" --work "$OUTDIR/d1" --iters-a 400 --iters-b 250 --duration 30 --span 60 >"$OUTDIR/d1.log" 2>&1; then
-    if grep -q "KNOWN_ISSUE cell=D1 copy-up-stale-caller" "$OUTDIR/d1/facts.log" 2>/dev/null; then
-        record d1 1 qualified "copy-up disclosed (KNOWN_ISSUE copy-up-stale-caller, R-41)"
-    else
-        record d1 0 failed "disclosure missing: R-41 KNOWN_ISSUE not in d1/facts.log"
-        FAILED=1
-    fi
+    record d1 1 qualified "one file is one module, and two after the copy; every call counted once"
 else
     rc=$?
     if [ "$rc" -eq 3 ]; then

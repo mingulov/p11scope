@@ -112,7 +112,7 @@ fn privileged_d4_btrfs_live_thread_private_files_backend_parity() {
     let digest = scopekit_heldfile::hex(&Sha256::digest(&bytes));
     let pins: PinnedObjects = real_scan_pin(&a_path, Some(key), 0, &digest);
     let object = pins.pinned().next().expect("actual held A pin").id;
-    assert_eq!(identity(pins.file_for(object).unwrap()), a);
+    assert_eq!(identity(&pins.file_for(object).unwrap()), a);
     let (index, refused) = KnownKeyIndex::build(
         [(key, Some(object))],
         &BTreeMap::from([(key, object)]),

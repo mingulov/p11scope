@@ -232,8 +232,8 @@ pub(super) trait ScanSource {
 /// colliding file's ranges drop, an unreadable identity refuses the
 /// whole seal).
 pub(super) trait AbsenceScanSource: ScanSource {
-    fn watched_keys(&self) -> &[scopekit_procfs::maps::ObjectKey];
-    fn watched_identity(&self) -> crate::discovery::instances::MappedFileIdentity;
+    fn watched_keys(&self) -> Vec<scopekit_procfs::maps::ObjectKey>;
+    fn watched_identities(&self) -> Vec<crate::discovery::instances::MappedFileIdentity>;
     fn entries(&mut self) -> Result<Vec<scopekit_procfs::maps::MapEntry>, ImageQueryRefusal>;
     fn attach_generation(&mut self) -> Result<u64, ImageQueryRefusal>;
     fn confirm(
@@ -395,7 +395,7 @@ pub(super) fn prove_absence_with(
         }
         let confirmed = crate::discovery::instances::confirm_identity(
             candidates,
-            source.watched_identity(),
+            &source.watched_identities(),
             |start, end| {
                 source
                     .confirm(start, end)
@@ -564,11 +564,11 @@ pub(crate) fn acquire_test_absence(
             -> Result<crate::discovery::instances::MappedFileIdentity, ImageQueryRefusal>,
     > AbsenceScanSource for Reads<F>
     {
-        fn watched_keys(&self) -> &[scopekit_procfs::maps::ObjectKey] {
-            &self.keys
+        fn watched_keys(&self) -> Vec<scopekit_procfs::maps::ObjectKey> {
+            self.keys.clone()
         }
-        fn watched_identity(&self) -> crate::discovery::instances::MappedFileIdentity {
-            self.identity
+        fn watched_identities(&self) -> Vec<crate::discovery::instances::MappedFileIdentity> {
+            vec![self.identity]
         }
         fn entries(&mut self) -> Result<Vec<scopekit_procfs::maps::MapEntry>, ImageQueryRefusal> {
             Ok(self.entries.clone())

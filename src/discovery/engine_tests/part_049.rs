@@ -671,9 +671,9 @@ fn assert_loader_planning_evidence_equal(left: &Engine, right: &Engine) {
     for pin in left.publish.pinned.pinned() {
         assert!(left.publish.pinned.exactly_matches(pin.id, &right.publish.pinned, pin.id));
         assert_eq!(left.publish.pinned.sources(pin.id), right.publish.pinned.sources(pin.id));
-        assert!(std::ptr::eq(
-            left.publish.pinned.file_for(pin.id).unwrap(),
-            right.publish.pinned.file_for(pin.id).unwrap()
+        assert!(std::sync::Arc::ptr_eq(
+            &left.publish.pinned.file_for(pin.id).unwrap(),
+            &right.publish.pinned.file_for(pin.id).unwrap()
         ));
     }
 }

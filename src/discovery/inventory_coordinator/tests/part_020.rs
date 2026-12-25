@@ -161,7 +161,7 @@ fn fold_summary_heavy_last_caller_defers_and_cleans_exact() {
                 .scene
                 .coordinator
                 .pairs.count_ownership
-                .register_pair(heavy, object),
+                .register_pair(heavy, object, 0),
             "the summary fits"
         );
     }
@@ -325,7 +325,7 @@ fn stage_cutoff_caller(
                 .scene
                 .coordinator
                 .pairs.count_ownership
-                .register_pair(heavy, object),
+                .register_pair(heavy, object, 0),
             "the summary fits"
         );
     }

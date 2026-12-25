@@ -56,20 +56,16 @@ pub(super) struct Entry {
     /// Sticky: the exports walk skipped a symbol, so `exports` may be
     /// incomplete. Refuses the legacy-prefix proof.
     pub(super) witness_fault: bool,
-    /// Whether this object was opened through overlayfs. This narrows the collapse
-    /// heuristic but does not prove that another overlay instance resolves to the
-    /// same underlying kernel inode.
+    /// Whether this object was opened through overlayfs: another path may lead
+    /// to the same file of a shared layer.
     pub(super) overlay: bool,
     /// A witness-proven pre-copy-up observation (copied from the raw it
     /// filed under): the kernel witness proved the scan's trigger range
     /// is this lower file. Pairs with the plain observation for the same
     /// key; never participates in identity compares.
     pub(super) pre_copy_up: bool,
-    /// Sticky: another mapping was folded onto this entry by the overlayfs
-    /// heuristic (same-key alias or cross-key canonicalization). Such an
-    /// entry stands for more than one proven kernel file, so its raw key is
-    /// never a sweep-matching key (`sweep_match_keys`).
-    pub(super) collapsed: bool,
+    /// Every name of a file that has several for one kernel file.
+    pub(super) names: Names,
     /// Sticky: the pin-time self-mapping probe could not decide how the
     /// kernel renders this overlay fd in maps (budget spent, mmap or maps
     /// read failed). The fd key stays primary and the summary carries
@@ -104,7 +100,6 @@ pub(crate) struct EntryMeta {
     pub(crate) witness_fault: bool,
     pub(crate) overlay: bool,
     pub(crate) pre_copy_up: bool,
-    pub(crate) collapsed: bool,
     pub(crate) probed_maps_unproven: bool,
     pub(crate) probed_maps_key: Option<ObjectKey>,
     pub(crate) verified_ns: Option<u64>,
@@ -149,7 +144,6 @@ impl ProvedEntry {
             meta: EntryMeta {
                 overlay,
                 pre_copy_up: raw.pre_copy_up,
-                collapsed: false,
                 probed_maps_unproven: false,
                 probed_maps_key: None,
                 raw,
@@ -235,7 +229,6 @@ impl ProvedEntry {
                 witness_fault: false,
                 overlay: false,
                 pre_copy_up: false,
-                collapsed: false,
                 probed_maps_unproven: false,
                 probed_maps_key: None,
                 verified_ns: None,
@@ -260,6 +253,8 @@ impl ProvedEntry {
 pub(crate) struct RetainedInventoryTarget {
     pub(super) entry: Entry,
     pub(super) changed: std::cell::Cell<bool>,
+    /// Where hooks were set for this owner, as long as it lives.
+    hook: HookFile,
 }
 
 /// A collection's finite snapshot of already-retained attach targets. Every
@@ -344,6 +339,14 @@ impl RetainedMappedIdentities {
 }
 
 impl RetainedInventoryTarget {
+    pub(super) fn of(entry: Entry) -> Self {
+        Self {
+            hook: HookFile::of(&entry),
+            entry,
+            changed: std::cell::Cell::new(false),
+        }
+    }
+
     /// Extra owned allocations made by `share`, without performing the copy
     /// or exposing identity words. Entry's raw path and display path are two
     /// independently cloned strings. File/export Arc clones share their
@@ -360,13 +363,14 @@ impl RetainedInventoryTarget {
         Self {
             entry: self.entry.clone(),
             changed: std::cell::Cell::new(self.changed.get()),
+            hook: self.hook.clone(),
         }
     }
 
     pub(crate) fn retirement_lease(&self) -> Arc<std::fs::File> {
         // The retirement worker needs only custody of the already-open file.
         // Identity and sticky mutation checks stay with the main target owner.
-        self.entry.file.arc().clone()
+        self.hook.file().clone()
     }
 
     pub(crate) fn abi(&self) -> ElfAbi {
@@ -374,7 +378,25 @@ impl RetainedInventoryTarget {
     }
 
     pub(crate) fn attach_path(&self) -> PathBuf {
-        PathBuf::from(format!("/proc/self/fd/{}", self.entry.file.as_raw_fd()))
+        self.hook.path()
+    }
+
+    pub(crate) fn hook_file(&self) -> &HookFile {
+        &self.hook
+    }
+
+    /// An owner whose hooks are set through the file as it can be used now: a
+    /// container may have changed its copy since this one was made.
+    pub(crate) fn renewed(&self) -> Self {
+        Self {
+            hook: HookFile::of(&self.entry),
+            ..self.share()
+        }
+    }
+
+    /// The names of the file, to tell whether another target is on the same one.
+    pub(crate) fn names(&self) -> &Names {
+        &self.entry.names
     }
 
     /// The shared answer of `FileProof`, with independent sticky evidence of
@@ -421,10 +443,10 @@ impl RetainedInventoryTarget {
         Ok(self.file_answer()? == FileAnswer::Proven)
     }
 
-    /// Borrow the original opened file and canonical digest without copying
-    /// identity or opening another descriptor. Callers retain ABI/pin checks.
-    pub(crate) fn borrowed_file_and_digest(&self) -> (&std::fs::File, &str) {
-        (self.entry.file.as_ref(), &self.entry.sha256)
+    /// The opened file that [`Self::check_unchanged`] speaks about, and the
+    /// canonical digest. Callers retain ABI/pin checks.
+    pub(crate) fn borrowed_file_and_digest(&self) -> (Arc<std::fs::File>, &str) {
+        (self.entry.standing_file().arc().clone(), &self.entry.sha256)
     }
 
     /// The raw mapping key this object was first retained under.
@@ -438,10 +460,13 @@ impl RetainedInventoryTarget {
     /// under the first can be filed under the second after it was retained.
     /// The same question as [`PinnedObjects::object_matches_key`].
     pub(crate) fn matches_key(&self, dev: (u64, u64), ino: u64) -> bool {
-        [Some(self.entry.raw.key), self.entry.probed_maps_key]
-            .into_iter()
-            .flatten()
-            .any(|key| (key.device.major, key.device.minor) == dev && key.inode == ino)
+        self.entry.is_named_by(&BTreeSet::from([ObjectKey {
+            device: Device {
+                major: dev.0,
+                minor: dev.1,
+            },
+            inode: ino,
+        }]))
     }
 
     /// Whether this retained object is the witness-proven pre-copy-up
@@ -469,6 +494,9 @@ impl RetainedInventoryTarget {
         pins.by_id.get(&id).is_some_and(|current| {
             if self.entry.sha256.is_empty() || self.entry.sha256 != current.sha256 {
                 return false;
+            }
+            if self.entry.shares_a_name(current) {
+                return true;
             }
             if self.entry.proof.same_reading(&current.proof) {
                 return (self.entry.mapping == current.mapping

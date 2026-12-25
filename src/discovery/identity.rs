@@ -49,8 +49,10 @@ mod file_proofs_identity;
 mod file_proofs_keys;
 mod file_proofs_mounts;
 mod file_proofs_open;
+mod hook_file;
 mod manifest_pin;
 mod manifest_pin_read;
+mod one_kernel_file;
 mod pins_aliases;
 mod pins_basics;
 mod pins_mutations;
@@ -69,8 +71,10 @@ pub(crate) use self::file_proofs_identity::*;
 pub(crate) use self::file_proofs_keys::*;
 use self::file_proofs_mounts::*;
 pub use self::file_proofs_open::*;
+pub(crate) use self::hook_file::*;
 pub use self::manifest_pin::*;
 pub use self::manifest_pin_read::*;
+pub use self::one_kernel_file::*;
 pub use self::pins_table::*;
 pub(crate) use self::prearm_pin::*;
 pub(crate) use self::repeated_scans::*;
@@ -347,7 +351,6 @@ impl EntryMeta {
             witness_fault: entry.witness_fault,
             overlay: entry.overlay,
             pre_copy_up: entry.pre_copy_up,
-            collapsed: entry.collapsed,
             probed_maps_unproven: entry.probed_maps_unproven,
             probed_maps_key: entry.probed_maps_key,
             verified_ns: entry.last_ok_ns.get(),
@@ -572,7 +575,6 @@ impl PinnedObjects {
                 witness_fault: entry.witness_fault,
                 overlay: entry.overlay,
                 pre_copy_up: entry.pre_copy_up,
-                collapsed: entry.collapsed,
                 probed_maps_unproven: entry.probed_maps_unproven,
                 probed_maps_key: entry.probed_maps_key,
                 verified_ns: entry.last_ok_ns.get(),

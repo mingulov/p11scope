@@ -54,9 +54,9 @@ impl PreparedProviderFacts {
         let Some(target) = self.inputs.get(&input) else {
             return false;
         };
-        let held = target.retirement_lease();
+        let (held, _) = target.borrowed_file_and_digest();
         pins.file_for(input)
-            .is_some_and(|file| std::ptr::eq(file, held.as_ref()))
+            .is_some_and(|file| std::sync::Arc::ptr_eq(&file, &held))
             && pins
                 .summary(input)
                 .is_some_and(|summary| summary.key == target.object_key())

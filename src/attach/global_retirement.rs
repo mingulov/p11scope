@@ -6,7 +6,7 @@ use super::pid_continuity::{AttachRound, PhysicalGapSummary, RegistrationId, cur
 use super::{RegisteredLink, RetainedStaticTarget, StaticEndpoint, current_static_sides_from};
 #[cfg(test)]
 use crate::discovery::identity::provider_metadata_read_test;
-use crate::discovery::identity::{PinnedContentKey, PinnedObjects, file_inodes_are_unique};
+use crate::discovery::identity::{Names, PinnedContentKey, PinnedObjects, file_inodes_are_unique};
 use crate::plan::Slot;
 use aya::programs::uprobe::UProbeScope;
 use std::collections::{BTreeMap, BTreeSet};
@@ -78,6 +78,7 @@ struct PointEvidence {
     abi: scopekit_elf::ElfAbi,
     valid: bool,
     lease: Option<Arc<std::fs::File>>,
+    names: Option<Names>,
     content: Option<PinnedContentKey>,
     file: Option<OpenFileEvidence>,
 }
@@ -94,18 +95,18 @@ fn point_evidence(
     unique_by_device: &mut BTreeMap<u64, bool>,
 ) -> PointEvidence {
     let valid = held_target_valid(target);
-    let (lease, content, file) = match target.held.as_ref() {
+    let (lease, names, content, file) = match target.held.as_ref() {
         Some(held) => {
-            let (file, _) = held.borrowed_file_and_digest();
+            let (opened, _) = held.borrowed_file_and_digest();
             #[cfg(test)]
             provider_metadata_read_test::metadata_read();
             // Uniqueness is a filesystem property: one verdict per device
             // per pass, shared by every description on that device.
-            let file = file.metadata().ok().map(|meta| {
+            let file = opened.metadata().ok().map(|meta| {
                 let dev = meta.dev();
                 let unique = *unique_by_device
                     .entry(dev)
-                    .or_insert_with(|| held_inodes_unique(file));
+                    .or_insert_with(|| held_inodes_unique(&opened));
                 OpenFileEvidence {
                     dev,
                     ino: meta.ino(),
@@ -114,17 +115,19 @@ fn point_evidence(
             });
             (
                 Some(held.retirement_lease()),
+                Some(held.names().clone()),
                 Some(held.content_key()),
                 file,
             )
         }
-        None => (None, None, None),
+        None => (None, None, None, None),
     };
     PointEvidence {
         file_offset: target.slot.file_offset,
         abi: target.abi,
         valid,
         lease,
+        names,
         content,
         file,
     }
@@ -151,6 +154,12 @@ fn physical_identity(left: &PointEvidence, right: &PointEvidence) -> PhysicalIde
     // uniqueness is only needed to relate two descriptions.
     if let (Some(left_lease), Some(right_lease)) = (left.lease.as_ref(), right.lease.as_ref())
         && Arc::ptr_eq(left_lease, right_lease)
+    {
+        return PhysicalIdentity::Same;
+    }
+    // Two paths to a file that the kernel says is one.
+    if let (Some(left), Some(right)) = (&left.names, &right.names)
+        && left.are_of_one_file(right)
     {
         return PhysicalIdentity::Same;
     }

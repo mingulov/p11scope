@@ -92,13 +92,21 @@ pub(in crate::discovery::engine) fn pin_maps(
     key: ObjectKey,
     deadline: std::time::Instant,
 ) -> Option<bool> {
-    let proc = pin.open_proc_dir().ok()?;
-    let maps = proc.read_maps(deadline, MAPS_LIMIT).ok()?;
-    let maps = scopekit_procfs::maps::parse_maps(&maps).ok()?;
+    let maps = read_maps_of(pin, deadline)?;
     Some(
         maps.iter()
             .any(|map| map.device == key.device && map.inode == key.inode),
     )
+}
+
+/// The maps of a process; `None` when they cannot be read before the deadline.
+pub(in crate::discovery::engine) fn read_maps_of(
+    pin: &PidPin,
+    deadline: std::time::Instant,
+) -> Option<Vec<MapEntry>> {
+    let proc = pin.open_proc_dir().ok()?;
+    let maps = proc.read_maps(deadline, MAPS_LIMIT).ok()?;
+    scopekit_procfs::maps::parse_maps(&maps).ok()
 }
 
 /// The hooks that are left in the old bytes of a file.

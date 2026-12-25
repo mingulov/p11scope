@@ -397,7 +397,7 @@ impl Engine {
         // Fresh proofs regenerate next apply, so a duplicate/stat
         // failure here is a silent retry, never loss.
         let _ = self.stage_learned_file(
-            file,
+            &file,
             &proof.path,
             loader_exe,
             loader_unknown_reason,
@@ -446,7 +446,7 @@ impl Engine {
         // commit below (file and tables are independent outcomes, as
         // on the refused-generation path).
         match self.stage_learned_file(
-            file,
+            &file,
             &entry.proof.path,
             loader_exe,
             loader_unknown_reason,

@@ -243,7 +243,7 @@ fn nss_trampoline_twin_pending_until_paired_returns_dispatched() {
     );
     let provider = engine.publish.pinned.summary(engine.publish.modules[0].object).unwrap();
     let file = engine.publish.pinned.file_for(engine.publish.modules[0].object).unwrap();
-    let snapshot = ElfSnapshot::read(file).unwrap();
+    let snapshot = ElfSnapshot::read(&file).unwrap();
     let table_offset = snapshot
         .defined_symbol("twin_table")
         .unwrap()

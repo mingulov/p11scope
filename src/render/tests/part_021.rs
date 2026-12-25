@@ -428,7 +428,7 @@ fn every_internal_skip_publishes_a_documented_reason() {
     );
     for (reason, public) in [
         (
-            "cannot prove physical identity across overlay instances for key 7",
+            crate::discovery::identity::NO_ANSWER,
             SHARED_OVERLAY_UNCERTAINTY,
         ),
         (

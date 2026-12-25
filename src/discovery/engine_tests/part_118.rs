@@ -96,7 +96,7 @@ fn complete_initial_arming_names_the_post_ready_window_as_a_gap() {
     }
     let provider = engine.publish.pinned.summary(binding.object).unwrap();
     let file = engine.publish.pinned.file_for(binding.object).unwrap();
-    let offset = ElfSnapshot::read(file)
+    let offset = ElfSnapshot::read(&file)
         .unwrap()
         .defined_symbol("seed_selection_table")
         .unwrap()
@@ -431,7 +431,7 @@ fn complete_initial_arming_measures_the_window_on_the_real_clock() {
     }
     let provider = engine.publish.pinned.summary(binding.object).unwrap();
     let file = engine.publish.pinned.file_for(binding.object).unwrap();
-    let offset = ElfSnapshot::read(file)
+    let offset = ElfSnapshot::read(&file)
         .unwrap()
         .defined_symbol("seed_selection_table")
         .unwrap()
@@ -622,7 +622,7 @@ fn complete_initial_arming_closed_universe_admits_no_foreign_slot() {
     }
     let provider = engine.publish.pinned.summary(binding.object).unwrap();
     let file = engine.publish.pinned.file_for(binding.object).unwrap();
-    let offset = ElfSnapshot::read(file)
+    let offset = ElfSnapshot::read(&file)
         .unwrap()
         .defined_symbol("seed_selection_table")
         .unwrap()

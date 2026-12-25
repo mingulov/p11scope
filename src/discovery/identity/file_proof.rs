@@ -152,13 +152,17 @@ impl super::Entry {
 
     /// The same with a step of at most `time`; none when that is zero.
     pub(super) fn ask_for(&self, time: Duration) -> Result<FileAnswer, String> {
-        self.proof
-            .ask_for(&self.file, &self.sha256, self.readable_again(), time)
+        let own = self
+            .proof
+            .ask_for(&self.file, &self.sha256, self.readable_again(), time)?;
+        Ok(self.by_any_name(own))
     }
 
     pub(super) fn ask_until(&self, deadline: Instant) -> Result<FileAnswer, String> {
-        self.proof
-            .ask_until(&self.file, &self.sha256, self.readable_again(), deadline)
+        let own =
+            self.proof
+                .ask_until(&self.file, &self.sha256, self.readable_again(), deadline)?;
+        Ok(self.by_any_name(own))
     }
 
     /// As if the bytes had been read under this metadata.

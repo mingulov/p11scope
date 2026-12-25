@@ -709,17 +709,10 @@
         );
     }
 
+    /// Bytes that agree do not make one file of two under one key.
     #[test]
-    fn same_raw_key_overlay_candidates_keep_the_explicit_partial_exception() {
-        let key = ObjectKey {
-            device: Device {
-                major: 0,
-                minor: 102,
-            },
-            inode: INODE,
-        };
-        // Two overlay instances are two files; one file would take the
-        // same-open-file path instead of the overlay exception below.
+    fn two_overlay_files_under_one_key_are_ambiguous() {
+        let key = overlay(102);
         let dir = tempfile::tempdir().unwrap();
         let mut first = pins(&[(key, SHA, 1)]);
         reback(&mut first, &backing_file(&dir, "first.so"));
@@ -729,58 +722,34 @@
 
         let skipped = first.absorb(second);
 
-        assert_eq!(first.pinned().count(), 1, "the overlay exception regressed");
-        assert_eq!(skipped.len(), 1, "{skipped:?}");
-        assert!(
-            skipped[0]
-                .reason
-                .contains("cannot prove physical identity across overlay instances"),
-            "{skipped:?}"
-        );
+        assert_eq!(first.pinned().count(), 0);
+        assert_eq!(ambiguity_count(&skipped), 1, "{skipped:?}");
     }
 
+    /// A manifest speaks for the file it names, by any of its names, and for no
+    /// other file.
     #[test]
-    fn manifest_attestation_cannot_cross_a_scan_only_overlay_collapse() {
+    fn a_manifest_counts_for_every_name_of_its_file_and_for_no_other_file() {
         let a = module(overlay(102));
         let b = module(overlay(104));
-        let mut pinned = pins(&[(a.key, SHA, 1), (b.key, SHA, 1)]);
-        own_all_raws(&mut pinned);
-
-        let (_, collapsed, initial_uncertainty) =
-            reconcile_scanned_modules(&[a.clone(), b.clone()], &mut pinned);
-        assert_eq!(collapsed, 1);
-        assert_eq!(initial_uncertainty.len(), 1, "{initial_uncertainty:?}");
-
-        assert!(pinned.absorb(manifest_pins(b.key, SHA, 1)).is_empty());
-        let (scanned, _, _) = reconcile_scanned_modules(&[a.clone(), b.clone()], &mut pinned);
-        let scan_id = pinned
-            .id_for_scanned(&a, a.key, &a.path)
-            .expect("canonical scan pin");
-        let manifest_id = pinned
-            .id_for_manifest(b.key, PATH)
-            .expect("exact manifest pin");
-        let plan = crate::plan::build_from_sources(&scanned, &[manifest_for(b.key)], &pinned);
-        let scan_slot = plan
-            .slots
-            .iter()
-            .find(|slot| slot.object == scan_id)
-            .expect("scan overlay slot");
-
-        assert!(
-            !scan_slot.semantic_authorized,
-            "an exact manifest for overlay B must not authorize uncertain scan peer A"
-        );
-        assert_eq!(
-            scan_slot.semantics,
-            p11scope_ebpf_common::SlotSemantics::COUNT_ONLY
-        );
-        let manifest_slot = plan
-            .slots
-            .iter()
-            .find(|slot| slot.object == manifest_id)
-            .expect("manifest B remains a distinct pinned object");
-        assert!(manifest_slot.semantic_authorized);
-        assert_ne!(scan_id, manifest_id);
+        for (answer, objects) in [(ScriptedAnswer::OneFile, 1), (ScriptedAnswer::Apart, 2)] {
+            let_kernel_say_for_test(answer);
+            let mut pinned = pins(&[(a.key, SHA, 1)]);
+            own_all_raws(&mut pinned);
+            assert!(pinned.absorb(manifest_pins(b.key, SHA, 1)).is_empty());
+            let (_, lost) = fold_same_kernel_files(&mut pinned);
+            assert!(lost.is_empty(), "{lost:?}");
+            assert_eq!(pinned.pinned().count(), objects);
+            let (scanned, _, _) = reconcile_scanned_modules(std::slice::from_ref(&a), &mut pinned);
+            let scan_id = pinned.id_for_scanned(&a, a.key, &a.path).expect("scanned");
+            let manifest_id = pinned.id_for_manifest(b.key, PATH).expect("named");
+            assert_eq!(scan_id == manifest_id, objects == 1);
+            let plan = crate::plan::build_from_sources(&scanned, &[manifest_for(b.key)], &pinned);
+            assert!(!plan.slots.is_empty());
+            for slot in &plan.slots {
+                assert_eq!(slot.semantic_authorized, slot.object == manifest_id);
+            }
+        }
     }
 
     #[test]

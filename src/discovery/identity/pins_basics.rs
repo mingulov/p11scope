@@ -22,7 +22,6 @@ impl PinnedObjects {
             raw_ownership: BTreeMap::new(),
             proven_targets: BTreeSet::new(),
             next_id: 0,
-            overlay_uncertain: false,
             changed: std::cell::Cell::new(false),
             revision: 0,
             copy_source: mint_pin_copy_cache_id(&NEXT_PIN_COPY_SOURCE),
@@ -57,7 +56,6 @@ impl PinnedObjects {
             || self.proven_collision_keys != other.proven_collision_keys
             || self.ambiguous_keys != other.ambiguous_keys
             || self.ambiguity_published != other.ambiguity_published
-            || self.overlay_uncertain != other.overlay_uncertain
             || self.changed.get() != other.changed.get()
             || self.superseded_keys != other.superseded_keys
             || self.raw_ownership != other.raw_ownership
@@ -140,7 +138,6 @@ impl PinnedObjects {
                 && entry.witness_fault == other_entry.witness_fault
                 && entry.overlay == other_entry.overlay
                 && entry.pre_copy_up == other_entry.pre_copy_up
-                && entry.collapsed == other_entry.collapsed
                 && entry.probed_maps_unproven == other_entry.probed_maps_unproven
                 && entry.probed_maps_key == other_entry.probed_maps_key
                 && entry.changed.get() == other_entry.changed.get()
@@ -185,14 +182,9 @@ impl PinnedObjects {
     pub fn absorb(&mut self, other: PinnedObjects) -> Vec<Skipped> {
         self.bump_revision();
         self.absorb_rewritten(&other);
-        // Incoming proofs never transfer: the overlay heuristic can
-        // join different files under one ID (the collapsed arm in
-        // `insert_entry_with_aliases`), so an incoming proof must
-        // re-prove here instead of remapping onto a possibly
-        // different file. Dropping is fail-closed; the strict bind
-        // re-proves. This set's own proofs are untouched.
+        // Incoming proofs never transfer: the strict bind proves them
+        // again here. This set's own proofs are untouched.
         drop(other.proven_targets);
-        let other_overlay_uncertain = other.overlay_uncertain;
         let other_raw_ownership = other.raw_ownership;
         let mut entries = other.by_id;
         let mut raws: BTreeMap<PinnedObjectId, Vec<RawObjectInstance>> = BTreeMap::new();
@@ -306,7 +298,6 @@ impl PinnedObjects {
             self.raw_ownership.entry(view).or_default().merge(custody);
         }
         self.changed.set(self.changed.get() || other.changed.get());
-        self.overlay_uncertain |= other_overlay_uncertain;
         self.publish_ambiguities(&mut skipped);
         self.debug_assert_claims_imply_fresh_custody();
         skipped
@@ -419,10 +410,6 @@ impl PinnedObjects {
         false
     }
 
-    pub(crate) fn has_overlay_uncertainty(&self) -> bool {
-        self.overlay_uncertain
-    }
-
     /// A loader-only absorption may add its pin and scan ownership, but every
     /// retained provider input must still name the same held File and facts.
     /// This compares stored state only; attachment keeps its ordinary metadata
@@ -434,8 +421,6 @@ impl PinnedObjects {
     ) -> bool {
         if self.changed.get()
             || candidate.changed.get()
-            || self.overlay_uncertain
-            || candidate.overlay_uncertain
             || self.rejected_keys != candidate.rejected_keys
             || self.ambiguous_keys != candidate.ambiguous_keys
             || self.ambiguity_published != candidate.ambiguity_published
@@ -462,7 +447,6 @@ impl PinnedObjects {
                 || old.exports != new.exports
                 || old.function_starts != new.function_starts
                 || old.overlay != new.overlay
-                || old.collapsed != new.collapsed
             {
                 return false;
             }

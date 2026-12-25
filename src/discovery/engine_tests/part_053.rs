@@ -156,6 +156,7 @@ fn publish_deferral_matches_full_publication_step_for_step() {
     assert_publish_deferral_evidence_equal(&deferred, &full);
     // Step 5: loader-pin folds take the miss path, so both engines fold
     // identically and publish: only the cached path defers.
+    let_kernel_say_for_test(ScriptedAnswer::OneFile);
     let (base, provider_module, provider, _) = engine_with_overlay(104);
     // The folding loader pins are built once and cloned per engine so both
     // engines fold identical pin stores.
@@ -225,8 +226,6 @@ fn publish_deferral_matches_full_publication_step_for_step() {
     let full_loader = full_loader.expect("the full path restores it too");
     assert_ne!(loader, provider);
     assert_ne!(full_loader, provider);
-    assert!(candidate.pinned.has_overlay_uncertainty());
-    assert!(full_candidate.pinned.has_overlay_uncertainty());
     let outcome = apply_loader_planning_candidate(&mut deferred, candidate);
     let full_outcome = apply_loader_planning_candidate(&mut full, full_candidate);
     assert_eq!(outcome.changed, full_outcome.changed);
@@ -242,6 +241,7 @@ fn publish_deferral_matches_full_publication_step_for_step() {
         (full_counts.0 + 1, full_counts.1 + 1),
         "the full engine merges"
     );
+    let_kernel_say_for_test(ScriptedAnswer::Apart);
     // Step 5b: a spilling pair's hits publish: the reseeded cache carries
     // the pre-sync plan, so the identity gate holds the merge open.
     let fixture = LoaderPlanningFixture::new();
@@ -713,6 +713,7 @@ fn publish_deferral_matches_full_publication_step_for_step() {
 
 #[test]
 fn loader_pin_reuse_falls_back_when_old_pin_source_authority_changes() {
+    let_kernel_say_for_test(ScriptedAnswer::OneFile);
     let fixture = LoaderPlanningFixture::new();
     // Minor 6 shares this existing manifest fixture's mount identity 7.
     let (mut engine, raw, provider, _) = engine_with_overlay(6);

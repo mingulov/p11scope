@@ -276,6 +276,9 @@ pub(in crate::attach::counter_banks) fn retained_same_kernel_file(
     left: &RetainedInventoryTarget,
     right: &RetainedInventoryTarget,
 ) -> bool {
+    if left.names().are_of_one_file(right.names()) {
+        return true;
+    }
     let (left_file, _) = left.borrowed_file_and_digest();
     let (right_file, _) = right.borrowed_file_and_digest();
     match (left_file.metadata(), right_file.metadata()) {

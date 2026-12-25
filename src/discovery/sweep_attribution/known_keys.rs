@@ -152,6 +152,7 @@ impl ObjectChecks for WatchedChecks<'_> {
     fn mapped_identity(&self, object: PinnedObjectId) -> Result<MappedFile, String> {
         self.0
             .pinned_mapped_identity(object)
+            .or_else(|| Some(self.0.overlay_file(object)?.1))
             .ok_or_else(|| "the pinned file has no stored mapping identity".into())
     }
 }

@@ -7,9 +7,7 @@ use super::*;
 impl PinnedObjects {
     /// Live owners of a learned-note key: distinct entries filing a
     /// raw under it — canonical pins and retained aliases alike —
-    /// that are present and uncollapsed. Collapsed entries file
-    /// heuristic observations that prove no physical identity, so
-    /// they neither route nor veto; witness-marked entries stay,
+    /// that are present. Witness-marked entries stay,
     /// since a pre mark is proven context on the observation rather
     /// than a different file. Callers decide ambiguity from the set.
     pub(super) fn live_note_owners(&self, key: ObjectKey) -> BTreeSet<PinnedObjectId> {
@@ -18,13 +16,9 @@ impl PinnedObjects {
             if raw.key != key {
                 continue;
             }
-            let Some(entry) = self.by_id.get(id) else {
-                continue;
-            };
-            if entry.collapsed {
-                continue;
+            if self.by_id.contains_key(id) {
+                owners.insert(*id);
             }
-            owners.insert(*id);
         }
         owners
     }
@@ -117,12 +111,6 @@ impl PinnedObjects {
         let probed = entry.probed_maps_key?;
         let mut targets = BTreeSet::new();
         for target in planned {
-            let Some(known) = self.by_id.get(target) else {
-                continue;
-            };
-            if known.collapsed {
-                continue;
-            }
             if !self.object_matches_key(
                 *target,
                 probed.device.major,
@@ -163,8 +151,7 @@ impl PinnedObjects {
     /// the key (rejected gate below) — so a voting alias never names a
     /// second live file. Anything else fails closed to `None` and the
     /// note keeps its own terminal record: a poisoned note key,
-    /// several live identities, an unproven or collapsed pin, a
-    /// collapsed target (never across a heuristic collapse, never by
+    /// several live identities, an unproven pin (never by
     /// key equality alone — inode numbers repeat across btrfs
     /// subvolumes and overlay layers), and genuinely distinct files.
     pub(crate) fn resolve_split_note_target(
@@ -261,10 +248,11 @@ impl PinnedObjects {
 
     pub(crate) fn owned_timing_key(&self, id: PinnedObjectId) -> Option<PinnedTimingKey> {
         let entry = self.by_id.get(&id)?;
+        let (mapping, fd_dev, pin) = entry.known_as();
         (!entry.sha256.is_empty()).then(|| PinnedTimingKey {
-            mapping: entry.mapping,
-            fd_dev: entry.fd_dev,
-            pin: entry.pin,
+            mapping,
+            fd_dev,
+            pin,
             sha256: Arc::from(entry.sha256.as_str()),
         })
     }

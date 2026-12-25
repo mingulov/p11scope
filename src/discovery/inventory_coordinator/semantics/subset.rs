@@ -67,7 +67,7 @@ impl AttestedSubset {
             else {
                 return false;
             };
-            if !std::ptr::eq(ours, theirs) {
+            if !Arc::ptr_eq(&ours, &theirs) {
                 return false;
             }
             self.pins
@@ -484,7 +484,7 @@ pub(super) fn accept_retained_inputs(
     // claims/table latches here before preparing fresh semantic authority.
     let mut pins = engine.publish.pinned().clone();
     let mut manifests = engine.inputs.manifests().to_vec();
-    let mut accepted = BTreeSet::new();
+    let mut providers = Vec::new();
     let mut refusals = inputs.refusals.clone();
     let scanned: Vec<_> = engine
         .publish
@@ -536,20 +536,27 @@ pub(super) fn accept_retained_inputs(
             {
                 bail!("manifest pin union unavailable");
             }
-            let provider = candidate
+            candidate
                 .id_for_path(&manifest.module_path)
                 .context("manifest provider unavailable")?;
-            Ok((manifest, candidate, provider))
+            Ok((manifest, candidate))
         })();
         match outcome {
-            Ok((manifest, candidate, provider)) => {
+            Ok((manifest, candidate)) => {
                 pins = candidate;
+                providers.push(manifest.module_path.clone());
                 manifests.push(manifest);
-                accepted.insert(provider);
             }
             Err(_) => refusals.push(SemanticRefusal::ManifestInput),
         }
     }
+    // Two manifests may name one file.
+    // The pass says so when the kernel does not answer.
+    crate::discovery::identity::fold_newly_opened(&mut pins);
+    let mut accepted: BTreeSet<_> = providers
+        .iter()
+        .filter_map(|path| pins.id_for_path(path))
+        .collect();
     // DEMO-4 scan seed: with no manifest requested, every provider
     // in the *current* scan inputs is a candidate; completeness in
     // `build_subset_from_accepted` still decides which ones mint.

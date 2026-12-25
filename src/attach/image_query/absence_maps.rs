@@ -62,7 +62,7 @@ pub(super) fn read_parsed_maps_with(
 pub(super) fn read_confirmed_ranges_with(
     proc: &crate::process::ProcPin<'_>,
     maps_keys: &[scopekit_procfs::maps::ObjectKey],
-    identity: crate::discovery::instances::MappedFileIdentity,
+    identities: &[crate::discovery::instances::MappedFileIdentity],
     deadline: Instant,
     max_bytes: usize,
     after_maps: impl FnOnce(),
@@ -81,7 +81,7 @@ pub(super) fn read_confirmed_ranges_with(
         return Err(ImageQueryRefusal::Capacity);
     }
     // Maps selection and map_files stat are different device domains.
-    crate::discovery::instances::confirm_identity(ranges, identity, |start, end| {
+    crate::discovery::instances::confirm_identity(ranges, identities, |start, end| {
         proc.mapped_file_identity(start, end, deadline)
             .map(Into::into)
     })

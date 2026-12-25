@@ -163,6 +163,31 @@ impl WatchedFile {
         }
     }
 
+    /// Every key of the file: containers of one image have their own each, and
+    /// more of them may have come since the file was calibrated.
+    pub(in crate::attach) fn all_maps_keys(&self) -> Vec<ObjectKey> {
+        let mut keys = self.maps_keys.clone();
+        keys.extend(self.target.names().maps_keys());
+        keys.sort();
+        keys.dedup();
+        keys
+    }
+
+    /// What `stat` shows for the file where a program has it mapped: kernels
+    /// before 6.8 the file below the overlay, which is what was calibrated,
+    /// later ones each name. See `Names::mapped_as` for `changed` ones.
+    pub(in crate::attach) fn mapped_as(&self, changed: bool) -> Vec<MappedFileIdentity> {
+        let names = self.target.names();
+        if !names.are_several() {
+            return vec![self.identity];
+        }
+        let mut shown = names.mapped_as(changed);
+        if !names.mapped_as(true).contains(&self.identity) {
+            shown.push(self.identity);
+        }
+        shown
+    }
+
     pub(in crate::attach) fn check_unchanged(&self) -> Result<bool, String> {
         self.target.check_unchanged()
     }
@@ -596,7 +621,7 @@ impl InstanceTracking {
     ) -> Result<WatchedFile, String> {
         let target = objects.retain_inventory_target(object)?;
         let (file, _) = target.borrowed_file_and_digest();
-        let (key, identity) = calibrate(ebpf, file).map_err(|error| format!("{error:#}"))?;
+        let (key, identity) = calibrate(ebpf, &file).map_err(|error| format!("{error:#}"))?;
         if !target.check_unchanged()? {
             return Err("watched object changed during calibration".into());
         }

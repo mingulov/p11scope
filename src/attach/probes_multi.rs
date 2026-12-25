@@ -39,6 +39,35 @@ pub(super) fn export_programs(abi: HookAbi) -> (&'static str, &'static str) {
     }
 }
 
+/// The opened files that one round of attaches hooks, by their paths.
+#[derive(Default)]
+pub(super) struct HookFiles(BTreeMap<PathBuf, crate::discovery::identity::HookFile>);
+
+impl HookFiles {
+    pub(super) fn add(&mut self, file: crate::discovery::identity::HookFile) -> PathBuf {
+        let path = file.path();
+        self.0.entry(path.clone()).or_insert(file);
+        path
+    }
+
+    /// Whether the file at `path` is still the one that was to be hooked.
+    pub(super) fn check(&self, path: &Path) -> io::Result<()> {
+        let file = self.0.get(path);
+        file.ok_or_else(|| io::Error::other("no file is held for this path"))?
+            .check()
+    }
+
+    /// Sets a hook and closes it again if the file changed meanwhile.
+    pub(super) fn hook(
+        &self,
+        path: &Path,
+        attach: impl FnOnce() -> io::Result<OwnedFd>,
+    ) -> io::Result<OwnedFd> {
+        let link = attach()?;
+        self.check(path).map(|()| link)
+    }
+}
+
 impl Session {
     /// Multi half of [`Session::attach_targets`]: regroups the targets by
     /// (attach path, entry program) and attaches one return link plus one
@@ -51,11 +80,13 @@ impl Session {
     /// support aborts with
     /// [`BackendFallbackRequired`] (downcastable through anyhow) so
     /// `start` can rebuild the session on singles.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn attach_targets_multi(
         &mut self,
         come_in: &MayComeIn,
         targets: &[Slot],
         attach_targets: &BTreeMap<u32, (PathBuf, ElfAbi)>,
+        hook_files: &HookFiles,
         roots: StaticRoots,
         journal: bool,
         key_sizes: bool,
@@ -112,7 +143,13 @@ impl Session {
                                 program,
                                 slice,
                                 &slots_by_cookie,
-                                || attach_group(prog_fd, pid, path, &offsets, &cookies, is_return),
+                                || {
+                                    hook_files.hook(path, || {
+                                        attach_group(
+                                            prog_fd, pid, path, &offsets, &cookies, is_return,
+                                        )
+                                    })
+                                },
                             )
                         },
                     )
@@ -140,7 +177,11 @@ impl Session {
                     let (offsets, cookies): (Vec<u64>, Vec<u64>) = slice.iter().copied().unzip();
                     let attempt = pid_continuity::NativeAttempt::run(
                         pid_continuity::comparable_monotonic_ns,
-                        || attach_group(prog_fd, pid, path, &offsets, &cookies, is_return),
+                        || {
+                            hook_files.hook(path, || {
+                                attach_group(prog_fd, pid, path, &offsets, &cookies, is_return)
+                            })
+                        },
                     );
                     let result = selected_detailed::multi::retain_success(attempt.result, |fd| {
                         book.register(come_in, |registration| RegisteredLink::MultiUProbe {
@@ -173,7 +214,9 @@ impl Session {
                     .expect("every group side pre-resolved its program fd");
                 let (offsets, cookies): (Vec<u64>, Vec<u64>) = slice.iter().copied().unzip();
                 pid_continuity::NativeAttempt::run(pid_continuity::comparable_monotonic_ns, || {
-                    attach_group(prog_fd, pid, path, &offsets, &cookies, is_return)
+                    hook_files.hook(path, || {
+                        attach_group(prog_fd, pid, path, &offsets, &cookies, is_return)
+                    })
                 })
             },
         )?;

@@ -311,10 +311,7 @@ pub fn capture_skipped_out(s: &Skipped) -> SkippedOut {
             == "static probes detached and final exact pairs reattached; the physical coverage interval remains in history"
     {
         STATIC_GAP_RECOVERED
-    } else if s
-        .reason
-        .contains("cannot prove physical identity across overlay instances")
-    {
+    } else if s.reason.contains(crate::discovery::identity::NO_ANSWER) {
         SHARED_OVERLAY_UNCERTAINTY
     } else if s.reason.contains("physical identity is ambiguous") {
         PHYSICAL_IDENTITY_AMBIGUITY

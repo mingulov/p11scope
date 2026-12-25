@@ -390,9 +390,9 @@ impl ExtensiveState {
             let path = pinned.attach_path_for(id).unwrap_or_default();
             let (id, soname) = match pinned.file_for(id) {
                 Some(file) => {
-                    let id = self.kernel_id(file);
+                    let id = self.kernel_id(&file);
                     let mut charge = 0u64;
-                    let soname = read_elf_needed(file, &mut charge, self.capture_bytes_charged)
+                    let soname = read_elf_needed(&file, &mut charge, self.capture_bytes_charged)
                         .map(|parsed| parsed.soname.unwrap_or_default())
                         .unwrap_or_default();
                     self.capture_bytes_charged = self.capture_bytes_charged.saturating_add(charge);

@@ -101,7 +101,7 @@ impl Engine {
             return Ok(OwnedLoaderPrearmOutcome::Unavailable);
         };
         let loader_snapshot = read_elf_snapshot(
-            loader_pins
+            &loader_pins
                 .file_for(local_loader)
                 .expect("the just-pinned pre-exec loader has its retained file"),
             &mut self.budget,

@@ -10,37 +10,24 @@ late-reported (N4 never-seen late provider), --self-test. Every check
 ships a mutation this oracle refuses; see --self-test and
 tests/python/test_container_cells_oracle.py.
 
-D1 follows the honest span split. Pre-copy-up the kernel leg collapses
-B onto A's module (same lower file, honest) while the userspace leg
-gaps both joins (no kernel witness there). The span shows B-pre's
-collapsed edge ended and its stale ranges rejoined on the new module
-carrying B's key (mapped, deep_scan, gap-free: the stale join); B2 and
-the round-2 twin are each either gap-only (the sweep never attributed
-the mapper: no edge, only the unproven gap) or admitted under the new
-module but unprobed (mapped or uncertain, deep_scan evidence, zero
-counted entries with the not_attached disclosure, never a gap). The two
-mapper shapes are the documented sweep-attribution race, not per-host
-pins: each branch carries its distinguishing evidence, and the verdict
-records which shape each mapper took. All four cell pids stay gap-only
-on the userspace span leg. No named identity loss is allowed on any leg:
-pre, span and fresh all assert global zero (the 0-vs-2 span flip race is
-a named known flake, never an allowance). A forced-kernel run either
-names its first proof fallback or reports null (no proof attempted: the
-sweep skipped under the 256 cap, never a proof claim). The copy-up
-itself is proven from facts.log (a different real inode in B's upper
-layer, same sha256: same bytes, different file identities), which also
-proves B's mount stacks at least two lower layers. A span profile of B's
-cgroup shows one stale row under the merge path (the twin's exact
-ledger, no layer marker) with an honestly lossy verdict (concrete_gap:
-the upper ranges refuse as an ambiguous all-plain collision, disclosed
-in skipped, so B2's in-span round is uncounted but never silent). Fresh
-captures after B restarts attribute B exactly on its own key. The
-observer runs on the host in the initial PID namespace, so no
-pid_namespace cause is allowed.
+D1: containers A and B of one image have their own path to the provider,
+and it is one file for the kernel. The observer lists one module for both
+and counts each call once. Then the file is written in B with the same
+bytes, so B has a file of its own from then on. The processes that already
+used the old file stay on the first module; a process of B that starts later
+is on a second one. Every call is counted, at the right module. All this
+needs the kernel's answer: with --identity userspace the calls are not
+assigned and each process has a gap that says so. No leg may lose an
+identity. facts.log proves the copy (another inode in B's upper layer, same
+sha256) and that B's mount stacks at least two lower layers. The profile of
+B that runs across the copy keeps the calls of the old file and says that it
+is incomplete, because the new file is not attached there. After a restart
+of B it is counted exactly on its own module. The observer runs in the
+initial PID namespace, so no pid_namespace cause is allowed.
 
 D1-changed patches one unmapped provider byte inside B (the holder
 image's patch-unmapped tool), so the copy-up changes both the inode
-and the bytes and no byte-identical collapse can preempt the witness.
+and the bytes.
 The kernel leg attributes B-pre to the witness-proven lower module and
 B2 to the upper module (the pair routes by proof under one maps key or
 two); the userspace leg honestly gaps both joins (the negative); the
@@ -223,29 +210,6 @@ def module_keys(document, module_suffix=PROVIDER):
     return keys
 
 
-COLLAPSE_RE = re.compile(
-    r"mapping ObjectKey \{ device: Device \{ major: (\d+), minor: (\d+) \}, "
-    r"inode: (\d+) \} was collapsed onto ObjectKey \{ device: Device \{ "
-    r"major: (\d+), minor: (\d+) \}, inode: (\d+) \}")
-
-
-def collapse_gaps(document, module_suffix=PROVIDER):
-    """[(mapping key, target key)] for the provider's overlay-collapse gaps."""
-    found = []
-    for gap in document["gaps"]:
-        reason = gap.get("reason") or ""
-        if "was collapsed onto" not in reason:
-            continue
-        if module_suffix not in (gap.get("subject") or ""):
-            continue
-        match = COLLAPSE_RE.search(reason)
-        assert match, ("unparsable collapse gap", gap)
-        numbers = tuple(int(part) for part in match.groups())
-        found.append(((numbers[0], numbers[1], numbers[2]),
-                      (numbers[3], numbers[4], numbers[5])))
-    return found
-
-
 def parse_facts(text):
     """facts.log key=value tokens (whitespace-separated; bare tokens ignored)."""
     facts = {}
@@ -254,47 +218,6 @@ def parse_facts(text):
             key, value = token.split("=", 1)
             facts[key] = value
     return facts
-
-
-def ledger_window(facts, prefix):
-    """A mapper's ledgered window from facts.log, or None.
-
-    The harness stamps the gate release (ledger start) and the LEDGER
-    line (ledger end) in CLOCK_MONOTONIC nanoseconds, the observer's
-    own clock basis for `since_ns`. A missing or unparsable stamp is
-    None: old runs without stamps still judge, only without the
-    calls-before-watch proof.
-    """
-    try:
-        start = int(facts[f"{prefix}-ledger-start-mono-ns"])
-        end = int(facts[f"{prefix}-ledger-end-mono-ns"])
-    except (KeyError, TypeError, ValueError):
-        return None
-    return (start, end)
-
-
-def calls_before_watch(window, record):
-    """Honesty of a tripped span edge: did the mapper's ledgered calls
-    complete before the edge's watch began (`since_ns`)?
-
-    The LEDGER line only prints after the round's last call, and the
-    end stamp is taken after it, so `end < since` proves the 0 count
-    is honest output, not a missed observation. (The start stamp is
-    taken after the gate release returns, so it bounds nothing; only
-    `end` decides PROVEN.) The gate still refuses the trip; this only
-    names the evidence.
-    """
-    if window is None:
-        return "calls-before-watch UNPROVEN (no ledger stamps in facts.log)"
-    since_ns = record["entries"]["coverage"].get("since_ns")
-    if not isinstance(since_ns, int):
-        return "calls-before-watch UNPROVEN (the edge states no since_ns)"
-    start, end = window
-    if end < since_ns:
-        return (f"calls-before-watch PROVEN (ledger [{start},{end}] "
-                f"ended {since_ns - end}ns before since_ns={since_ns})")
-    return (f"calls-before-watch NOT proven (ledger end {end} is not "
-            f"before since_ns={since_ns})")
 
 
 def stat_key(dev_ino):
@@ -306,12 +229,6 @@ def stat_key(dev_ino):
     return (major, minor, int(ino_text))
 
 
-def stale_caller_line(pid):
-    return (f"D1 cell=D1 copy-up-stale-caller resolved: pid={pid} "
-            f"edge=new-module mapped (stale ranges rejoined the proven lower "
-            f"on the cell's own key; the collapsed old edge ended; no gap)")
-
-
 def unproven_gaps_for(document, pid_of, pid, module_suffix=PROVIDER):
     """The honest overlay gaps for one pid: original_file_unproven on the cell path."""
     return [gap for gap in gaps_for(document, pid_of, pid)
@@ -319,11 +236,11 @@ def unproven_gaps_for(document, pid_of, pid, module_suffix=PROVIDER):
             and "original_file_unproven" in (gap.get("reason") or "")]
 
 
-def require_userspace_gap_only(document, label, pids, cell_keys, module_suffix=PROVIDER):
+def require_userspace_gap_only(document, label, pids, module_suffix=PROVIDER):
     """A userspace leg never edges the overlay provider: explicit userspace
     disables the kernel witness, so the guard's every overlay join is
     honestly unproven. Every cell pid is scanned yet un-edged and carries
-    the unproven gap; no collapse names a cell key; no identity loss.
+    the unproven gap; no identity loss.
     """
     pid_of, edges = inventory_maps(document, module_suffix)
     for pid in pids:
@@ -332,19 +249,7 @@ def require_userspace_gap_only(document, label, pids, cell_keys, module_suffix=P
             (label, "userspace leg edged the provider", pid, edges.get(pid))
         assert unproven_gaps_for(document, pid_of, pid, module_suffix), \
             (label, "cell pid without the honest gap", pid)
-    for mapping_key, target_key in collapse_gaps(document, module_suffix):
-        assert mapping_key not in cell_keys and target_key not in cell_keys, \
-            (label, "userspace collapse names a cell key", mapping_key, target_key)
     assert not has_identity_loss(document["gaps"]), (label, "identity loss")
-
-
-def round2_line(pid, ledger, shape):
-    if shape == "gap-only":
-        tail = "gap=original_file_unproven (uncounted: no edge)"
-    else:
-        tail = f"(admitted: {shape} new edge, uncounted: not_attached)"
-    return ("D1 cell=D1 copy-up-round2-caller resolved: "
-            f"pid={pid} ledgered={ledger} {tail}")
 
 
 def boundary_line(unwatched_ns, entries):
@@ -485,37 +390,56 @@ def has_identity_loss(gaps):
     return [g for g in gaps if "identity_mismatch" in g.get("reason", "")]
 
 
+# What gated.c calls before its loop: C_GetFunctionList, C_Initialize,
+# C_GetSlotList, C_OpenSession and C_Login. A process that starts after the
+# hooks are in place has them in its count; one that started before has not.
+SETUP_CALLS = 5
+
+
+def require_edges(document, label, module_suffix, want):
+    """Every process of `want` is on exactly one module with its exact count.
+
+    `want` maps a pid to (module key, calls of its loop); a process that made
+    calls may also have all of its set-up calls. Answers {key: module id}.
+    """
+    pid_of, edges = inventory_maps(document, module_suffix)
+    keys = module_keys(document, module_suffix)
+    _pid_of, records = edge_records(document, module_suffix)
+    used = {}
+    for pid, (key, calls) in want.items():
+        assert pid in pid_of.values(), (label, "unscanned", pid)
+        of_pid = {mid: record for (owner, mid), record in records.items()
+                  if owner == pid}
+        assert len(of_pid) == 1, (label, "want one module", pid, sorted(of_pid))
+        (mid, record), = of_pid.items()
+        assert edges.get(pid) == [mid], (label, "no live edge", pid, record)
+        assert keys[mid] == key, (label, "wrong module", pid, keys[mid], key)
+        mapping = record["mapping"]
+        assert mapping["evidence"] == "deep_scan", (label, pid, mapping)
+        assert mapping["state"] == "mapped", (label, pid, mapping)
+        exact = (calls, calls + SETUP_CALLS) if calls else (0,)
+        assert record["entries"]["count"] in exact, \
+            (label, "wrong count", pid, record["entries"], calls)
+        assert used.setdefault(key, mid) == mid, \
+            (label, "one file is two modules", key, used[key], mid)
+        assert not unproven_gaps_for(document, pid_of, pid, module_suffix), \
+            (label, "assigned yet still carries the gap", pid)
+    assert not has_identity_loss(document["gaps"]), (label, "identity loss")
+    return used
+
+
 def copy_up(pre_kernel, pre_userspace, span_kernel, span_userspace,
             fresh_kernel, fresh_userspace, pre_profile_a, pre_profile_b, post_profile_b,
-            pid_a, pid_b_pre, pid_b_span, pid_b_post, iters_a, iters_b, lane, dc73_note,
-            facts_text, b_pre_round2_pid=None,
+            pid_a, pid_b_pre, pid_b_span, pid_b_post, iters_a, iters_b, iters_b2,
+            lane, facts_text, b_pre_round2_pid=None,
             module_suffix=PROVIDER, span_profile=None):
-    """D1: pre collapse, the honest span split, fresh exactness.
+    """D1: one module before the copy, two after it, every call counted once.
 
-    pid_b_pre is B's first process (lower mapper, alive through the span);
-    pid_b_span is the second process in B that maps the upper copy inside the
-    span; pid_b_post is B's main process after the restart. facts_text is
-    facts.log, which proves the copy-up (a different real inode in B's upper
-    layer, same sha256). b_pre_round2_pid is the round-2 twin: a second
-    pre-copy-up mapper that ledgers iters_b rounds inside the span (gated.c
-    runs one round per process). The kernel legs prove; the userspace legs
-    honestly gap every overlay join (explicit userspace disables the kernel
-    witness, so no userspace edge, module collapse, or count is expected on
-    the cell path — only the unproven gap). Pre: the kernel leg collapses B
-    onto A's module. Span: the split is honest — A stays on its key, B-pre's
-    collapsed edge ends and its stale ranges rejoin the proven lower on B's
-    own key module (mapped, gap-free: the stale join), while B2 and the twin
-    are each either admitted under the same key but unprobed (the
-    byte-identical collapse suppresses probing, so their ledgered rounds
-    show count 0 with the not_attached disclosure, never a gap) or
-    gap-only where the sweep never attributed the mapper. Fresh: both
-    backends exact on
-    their own shape. span_profile is the cgroup-B capture spanning the
-    copy-up (required): one stale row with the twin's exact ledger, no
-    marker, honestly lossy (the upper ranges refuse as an ambiguous
-    all-plain collision — the named profile-spanning gap — so B2's
-    in-span round is uncounted but disclosed). A forced-kernel run names
-    its first proof fallback or null (no proof attempted).
+    pid_b_pre is B's first process, alive through the span; b_pre_round2_pid
+    is a second one of B that maps the old file and makes its iters_b rounds
+    after the copy; pid_b_span starts after the copy, maps the new file and
+    makes iters_b2 rounds; pid_b_post is B's main process after the restart.
+    facts_text is facts.log. span_profile is the profile of B across the copy.
     """
     assert lane in ("A", "B"), lane
     assert isinstance(facts_text, str) and facts_text.strip(), "facts.log is empty"
@@ -558,188 +482,41 @@ def copy_up(pre_kernel, pre_userspace, span_kernel, span_userspace,
         kernel_proof["runs"][label] = {"backend": identity["backend"],
                                        "fallback": identity["fallback"]}
 
-    # Pre: the kernel leg live-edges A and B-pre onto one shared module
-    # (A's key) with deep_scan evidence; exactly one collapse gap names
-    # B's key -> A's key; no named identity loss. The userspace leg gaps
-    # both honestly (no witness, no edges).
-    pre_k_pid, pre_k_edges = inventory_maps(pre_kernel, module_suffix)
-    pre_k_keys = module_keys(pre_kernel, module_suffix)
-    _pre_k_pid, pre_k_records = edge_records(pre_kernel, module_suffix)
-    label = "pre-kernel"
-    assert pid_a in pre_k_edges, (label, pid_a, sorted(pre_k_edges))
-    assert pid_b_pre in pre_k_edges, (label, pid_b_pre, sorted(pre_k_edges))
-    assert len(set(pre_k_edges[pid_a])) == 1 \
-        and set(pre_k_edges[pid_a]) == set(pre_k_edges[pid_b_pre]), \
-        (label, "A and B-pre edge different modules", pre_k_edges[pid_a],
-         pre_k_edges[pid_b_pre])
-    shared = pre_k_edges[pid_a][0]
-    assert pre_k_keys[shared] == key_a, (label, shared, pre_k_keys[shared], key_a)
-    for pid in (pid_a, pid_b_pre):
-        mapping = pre_k_records[(pid, shared)]["mapping"]
-        assert mapping["evidence"] == "deep_scan", (label, pid, mapping)
-        assert mapping["state"] == "mapped", (label, pid, mapping)
-    collapses = collapse_gaps(pre_kernel, module_suffix)
-    assert len(collapses) == 1, (label, "collapse gap count", len(collapses))
-    assert collapses[0] == (key_b, key_a), (label, collapses[0], key_b, key_a)
-    assert not has_identity_loss(pre_kernel["gaps"]), (label, "identity loss pre")
+    calls = len(LEDGER_FUNCTIONS)
+    require_edges(pre_kernel, "pre-kernel", module_suffix,
+                  {pid_a: (key_a, 0), pid_b_pre: (key_a, 0)})
+    # The file has one module, under the first path that was seen.
+    assert key_b not in module_keys(pre_kernel, module_suffix).values(), \
+        ("pre-kernel lists B's path as a second module", key_b)
     require_userspace_gap_only(pre_userspace, "pre-userspace",
-                               [pid_a, pid_b_pre], {key_a, key_b}, module_suffix)
-    # B's overlay key is new after the copy-up: no pre module carries it.
-    assert key_b not in pre_k_keys.values(), ("pre-kernel already has B's key", key_b)
+                               [pid_a, pid_b_pre], module_suffix)
     require_profile_exact(pre_profile_a, iters_a, "pre-profile-a", module_suffix)
     require_profile_exact(pre_profile_b, iters_b, "pre-profile-b", module_suffix)
 
-    # Span kernel: the split is honest. A stays on its key's module; one
-    # new module carries B's overlay key; B-pre's collapsed edge ended and
-    # its stale ranges rejoin the proven lower on the new module (mapped,
-    # deep_scan, gap-free: the stale join — never mapped to the old
-    # module anymore); B2 and the round-2 twin are each either admitted
-    # under the new module but unprobed (the byte-identical collapse
-    # suppresses probing, so their ledgered rounds show count 0 with the
-    # not_attached disclosure, never a gap) or gap-only where the sweep
-    # never attributed the mapper (no edge, only the unproven gap). At
-    # least one collapse names key_b (the flip records both directions
-    # while A keeps the committed survivor). Exactly the two shapes
-    # 23 dev-host spans showed: the stable single collapse (B's key
-    # onto A's) or the flip (B's onto A's, then A's onto B's — that
-    # order). Any other count, key or order refuses.
-    label = "span-kernel"
-    span_k_pid, span_k_edges = inventory_maps(span_kernel, module_suffix)
-    span_k_keys = module_keys(span_kernel, module_suffix)
-    _span_k_pid, span_k_records = edge_records(span_kernel, module_suffix)
-    assert pid_a in span_k_edges, (label, pid_a, sorted(span_k_edges))
-    assert len(set(span_k_edges[pid_a])) == 1, \
-        (label, "A edges", span_k_edges[pid_a])
-    old_id = span_k_edges[pid_a][0]
-    assert span_k_keys[old_id] == key_a, \
-        (label, old_id, span_k_keys[old_id], key_a)
-    new_ids = [mid for mid, key in span_k_keys.items() if key == key_b]
-    assert len(new_ids) == 1, (label, "no single new module with B's key",
-                               key_b, sorted(span_k_keys.items()))
-    new_id = new_ids[0]
-    assert new_id != old_id, (label, old_id, new_id)
-    assert span_k_edges.get(pid_b_pre) == [new_id], \
-        (label, "B-pre stale edge", pid_b_pre, span_k_edges.get(pid_b_pre),
-         new_id)
-    old_record = span_k_records.get((pid_b_pre, old_id))
-    assert old_record is not None \
-        and old_record["mapping"]["state"] == "ended", \
-        (label, "B-pre collapsed edge never ended", pid_b_pre)
-    new_record = span_k_records[(pid_b_pre, new_id)]
-    assert new_record["mapping"]["state"] == "mapped", (label, new_record)
-    assert new_record["mapping"]["evidence"] == "deep_scan", \
-        (label, new_record)
-    assert new_record["entries"]["count"] == 0, (label, new_record)
-    for pid in (pid_a, pid_b_pre):
-        assert not unproven_gaps_for(span_kernel, span_k_pid, pid,
-                                     module_suffix), \
-            (label, "joined yet still carries the gap", pid)
-    assert not has_identity_loss(span_kernel["gaps"]), \
-        (label, "identity loss in span")
-    collapses = collapse_gaps(span_kernel, module_suffix)
-    assert collapses == [(key_b, key_a)] \
-        or collapses == [(key_b, key_a), (key_a, key_b)], \
-        (label, "span collapse is not an observed shape", collapses)
     assert b_pre_round2_pid is not None, "round-2 twin pid is required"
-    round2_pid = b_pre_round2_pid
-    twin_shapes = {}
-    ledger_windows = {"B2": ledger_window(facts, "b2"),
-                      "twin": ledger_window(facts, "twin")}
-    for pid, tag in ((pid_b_span, "B2"), (round2_pid, "twin")):
-        assert pid in span_k_pid.values(), (label, tag, "unscanned", pid)
-        record = span_k_records.get((pid, new_id))
-        if record is None:
-            # Tolerated where the sweep never attributed the mapper: no
-            # provider edge at all, only the gap — honestly uncounted.
-            twin_shapes[tag] = "gap-only"
-            assert unproven_gaps_for(span_kernel, span_k_pid, pid,
-                                     module_suffix), \
-                (label, tag, "no edge yet no gap either", pid)
-        else:
-            # Admitted under the new module (mapped where the last pass
-            # confirmed the member, uncertain where it did not), deep_scan
-            # evidence, zero counted entries with the not_attached
-            # disclosure: never refused, never counted through the collapse.
-            twin_shapes[tag] = record["mapping"]["state"]
-            assert record["mapping"]["state"] in ("mapped", "uncertain"), \
-                (label, tag, record)
-            assert record["mapping"]["evidence"] == "deep_scan", \
-                (label, tag, record)
-            assert record["entries"]["count"] == 0, (label, tag, record)
-            honesty = calls_before_watch(ledger_windows[tag], record)
-            assert record["entries"]["coverage"].get("reason") == "not_attached", \
-                (label, tag, record, honesty)
-            assert not unproven_gaps_for(span_kernel, span_k_pid, pid,
-                                         module_suffix), \
-                (label, tag, "admitted yet still carries the gap", pid)
-        stale = span_k_records.get((pid, old_id))
-        assert stale is None or stale["mapping"]["state"] != "mapped", \
-            (label, tag, "mapped on the old module", pid)
-    b_pre_round2 = {"pid": round2_pid, "new_module": new_id, **twin_shapes}
-    # Span userspace: all four cell pids honestly gap-only.
+    span_modules = require_edges(
+        span_kernel, "span-kernel", module_suffix,
+        {pid_a: (key_a, 0), pid_b_pre: (key_a, 0),
+         b_pre_round2_pid: (key_a, calls * iters_b),
+         pid_b_span: (key_b, calls * iters_b2)})
     require_userspace_gap_only(
         span_userspace, "span-userspace",
-        [pid_a, pid_b_pre, pid_b_span, round2_pid], {key_a, key_b},
-        module_suffix)
-
-    assert "copy-up-stale-caller" in dc73_note, \
-        "run log without the copy-up-stale-caller disclosure"
-    assert "identity_mismatch is the correct leg" not in dc73_note, \
-        "run log repeats the disproven kernel-refusal sentence"
-    for token in ("lower", "upper", "unprobed", "lossy"):
-        assert token in dc73_note, \
-            ("run log without the copy-up proof facts", token)
-
-    # Fresh, after the restart: the split commits. A stays on its key's
-    # module, B-post edges B's key module (both mapped deep_scan), no
-    # collapse survives, no gaps. The userspace leg gaps both honestly.
-    label = "fresh-kernel"
-    fresh_k_pid, fresh_k_edges = inventory_maps(fresh_kernel, module_suffix)
-    fresh_k_keys = module_keys(fresh_kernel, module_suffix)
-    _fresh_k_pid, fresh_k_records = edge_records(fresh_kernel, module_suffix)
-    assert pid_a in fresh_k_edges, (label, pid_a, sorted(fresh_k_edges))
-    assert len(set(fresh_k_edges[pid_a])) == 1, \
-        (label, "A edges", fresh_k_edges[pid_a])
-    assert fresh_k_keys[fresh_k_edges[pid_a][0]] == key_a, (label, "A key")
-    assert pid_b_post in fresh_k_pid.values(), \
-        (label, "restarted B unscanned", pid_b_post)
-    assert pid_b_post in fresh_k_edges, \
-        (label, "restarted B lost its edge", pid_b_post)
-    assert len(set(fresh_k_edges[pid_b_post])) == 1, \
-        (label, "B-post edges", fresh_k_edges[pid_b_post])
-    assert fresh_k_keys[fresh_k_edges[pid_b_post][0]] == key_b, \
-        (label, "B-post key")
-    for pid, mid in ((pid_a, fresh_k_edges[pid_a][0]),
-                     (pid_b_post, fresh_k_edges[pid_b_post][0])):
-        mapping = fresh_k_records[(pid, mid)]["mapping"]
-        assert mapping["evidence"] == "deep_scan", (label, pid, mapping)
-        assert mapping["state"] == "mapped", (label, pid, mapping)
-    assert collapse_gaps(fresh_kernel, module_suffix) == [], \
-        (label, "a collapse survives the restart")
-    for pid in (pid_a, pid_b_post):
-        assert not unproven_gaps_for(fresh_kernel, fresh_k_pid, pid,
-                                     module_suffix), \
-            (label, "joined yet still carries the gap", pid)
-    assert not has_identity_loss(fresh_kernel["gaps"]), \
-        (label, "identity loss fresh")
-    require_userspace_gap_only(fresh_userspace, "fresh-userspace",
-                               [pid_a, pid_b_post], {key_a, key_b},
-                               module_suffix)
-    require_profile_exact(post_profile_b, iters_b, "post-profile-b", module_suffix)
+        [pid_a, pid_b_pre, pid_b_span, b_pre_round2_pid], module_suffix)
     assert span_profile is not None, "span profile of B is required"
     require_span_profile_stale_row(span_profile, iters_b, "span-profile-b",
                                    module_suffix)
+
+    fresh_modules = require_edges(fresh_kernel, "fresh-kernel", module_suffix,
+                                  {pid_a: (key_a, 0), pid_b_post: (key_b, 0)})
+    require_userspace_gap_only(fresh_userspace, "fresh-userspace",
+                               [pid_a, pid_b_post], module_suffix)
+    require_profile_exact(post_profile_b, iters_b, "post-profile-b", module_suffix)
     return {"check": "copy-up", "ok": True, "lane": lane,
-            "pre_kernel_edges": sorted(pre_k_edges),
-            "span_kernel_edges": sorted(span_k_edges),
-            "fresh_kernel_edges": sorted(fresh_k_edges),
-            "span_new_module": new_id,
+            "span_modules": {"old": span_modules[key_a], "new": span_modules[key_b]},
+            "fresh_modules": {"a": fresh_modules[key_a], "b": fresh_modules[key_b]},
             "copy_up_proof": copy_up_proof,
             "lower_stack_b": lower_stack,
-            "kernel_proof": kernel_proof,
-            "b_pre_round2": b_pre_round2,
-            "ledger_windows": ledger_windows,
-            "stale_caller": stale_caller_line(pid_b_pre)}
+            "kernel_proof": kernel_proof}
 
 
 def late_reported(document, pid_o, pid_l, late_module, iters_l, iters_o,
@@ -974,8 +751,7 @@ def copy_up_changed(kernel, userspace, profile, pid_b_pre, pid_b2, iters_s,
     pid_b_pre mapped the provider before the copy-up and keeps the lower
     file; pid_b2 mapped after and runs the upper copy. facts_text is
     facts.log, which proves the copy-up changed both the inode and the
-    bytes (an unmapped-byte patch: no byte-identical collapse can preempt
-    the witness). The kernel leg attributes B-pre to the witness-proven
+    bytes (an unmapped-byte patch). The kernel leg attributes B-pre to the witness-proven
     lower module and B2 to the upper module (the pair routes by proof:
     one maps key or two, the sha split decides); the userspace leg
     honestly gaps both joins (no witness, no edges — the negative); the
@@ -1020,8 +796,7 @@ def copy_up_changed(kernel, userspace, profile, pid_b_pre, pid_b2, iters_s,
 
     # Kernel: exactly the lower and upper provider modules; B-pre edges
     # only the lower (mapped, deep_scan, gap-free), B2 only the upper
-    # (mapped, deep_scan, gap-free). No collapse hides the split, no
-    # identity loss anywhere: the loss gate is global zero here too.
+    # (mapped, deep_scan, gap-free). No identity loss anywhere.
     label = "kernel"
     provider_modules = [module for module in kernel["modules"]
                         if any(p.endswith(module_suffix)
@@ -1042,8 +817,6 @@ def copy_up_changed(kernel, userspace, profile, pid_b_pre, pid_b2, iters_s,
             lower_mod["identity"]["inode"]) == lower_key, \
         (label, "lower module off B's pre key", lower_mod, lower_key)
     upper_device = upper_mod["identity"]["device"]
-    upper_key = (upper_device["major"], upper_device["minor"],
-                 upper_mod["identity"]["inode"])
     k_pid, k_edges = inventory_maps(kernel, module_suffix)
     _k_pid, k_records = edge_records(kernel, module_suffix)
     assert pid_b_pre in k_edges, (label, pid_b_pre, sorted(k_edges))
@@ -1059,13 +832,11 @@ def copy_up_changed(kernel, userspace, profile, pid_b_pre, pid_b2, iters_s,
     for pid in (pid_b_pre, pid_b2):
         assert not unproven_gaps_for(kernel, k_pid, pid, module_suffix), \
             (label, "joined yet still carries the gap", pid)
-    assert collapse_gaps(kernel, module_suffix) == [], \
-        (label, "a collapse hides the split")
     assert not has_identity_loss(kernel["gaps"]), (label, "identity loss")
 
     # Userspace: the negative — both joins honestly gapped, never edged.
     require_userspace_gap_only(userspace, "userspace", [pid_b_pre, pid_b2],
-                               {lower_key, upper_key}, module_suffix)
+                               module_suffix)
 
     assert "copy-up-stale-caller" in run_note, \
         "run log without the copy-up-stale-caller disclosure"
@@ -1157,16 +928,6 @@ def st_edge(pid, module, evidence="deep_scan", state="mapped", count=0,
             "first_seen": first_seen, "lossy": lossy, "reason": reason}
 
 
-def st_collapse(mapping_key=ST_KEY_B, target_key=ST_KEY_A):
-    (jmaj, jmnr, jino), (tmaj, tmnr, tino) = mapping_key, target_key
-    return (f"{ST_PROVIDER} (ObjectKey {{ device: Device {{ major: {jmaj}, "
-            f"minor: {jmnr} }}, inode: {jino} }})",
-            f"mapping ObjectKey {{ device: Device {{ major: {jmaj}, minor: {jmnr} }}, "
-            f"inode: {jino} }} was collapsed onto ObjectKey {{ device: Device {{ "
-            f"major: {tmaj}, minor: {tmnr} }}, inode: {tino} }} by the overlayfs + "
-            f"inode metadata + SHA-256 heuristic", None)
-
-
 def good_inventory(edges, gaps=(), observer="initial", backend="kernel",
                    fallback="anchor_not_installed",
                    modules=(("m7", ST_KEY_A, ST_PROVIDER),)):
@@ -1219,11 +980,6 @@ ST_MODULES_SPAN = (("m7", ST_KEY_A, ST_PROVIDER), ("m8", ST_KEY_B, ST_PROVIDER))
 ST_FACTS = ("stat-a-pre=138:100 941088 sha-a-pre=abc\n"
             "stat-b-pre=140:100 941088 sha-b-pre=abc lower-stack-b=3\n"
             "upper-stat-b=51:200 941088 upper-sha-b=abc\n")
-ST_NOTE = ("run log: copy-up-stale-caller disclosed for B-pre "
-             "(proven lower on its key, upper admitted-unprobed, "
-             "spanning profile honestly lossy)")
-
-
 def st_pre_edges():
     return [st_edge(101, "m7"), st_edge(102, "m7")]
 
@@ -1238,21 +994,9 @@ def st_unproven_gap(pid):
 
 
 def st_span_edges():
-    # A (101) stays on its key's module. B-pre (102): the collapsed edge
-    # ended, the stale ranges rejoin the proven lower on B's own key
-    # module (mapped, deep_scan, gap-free). B2 (104) and the twin (105)
-    # are admitted under the same key but unprobed (uncertain, deep_scan
-    # evidence, count 0, not_attached).
-    return [st_edge(101, "m7"),
-            st_edge(102, "m7", state="ended"),
-            st_edge(102, "m8"),
-            st_edge(104, "m8", state="uncertain", reason="not_attached"),
-            st_edge(105, "m8", state="uncertain", reason="not_attached")]
-
-
-def st_span_gaps():
-    # The flip records both directions while A keeps the committed survivor.
-    return [st_collapse(), st_collapse(ST_KEY_A, ST_KEY_B)]
+    return [st_edge(101, "m7"), st_edge(102, "m7"),
+            st_edge(105, "m7", count=1500, cov="counted"),
+            st_edge(104, "m8", count=6, cov="counted")]
 
 
 def good_span_profile(b3_iters=250):
@@ -1288,14 +1032,12 @@ def good_gap_only(*pids):
 
 
 def good_copy_up(lane="B"):
-    gap = st_collapse()
     return {
-        "pre_kernel": good_inventory(st_pre_edges(), [gap], backend="kernel",
+        "pre_kernel": good_inventory(st_pre_edges(), backend="kernel",
                                      fallback="anchor_not_installed",
                                      modules=ST_MODULES_PRE),
         "pre_userspace": good_gap_only(101, 102),
-        "span_kernel": good_inventory(st_span_edges(), st_span_gaps(),
-                                      backend="kernel",
+        "span_kernel": good_inventory(st_span_edges(), backend="kernel",
                                       fallback="anchor_not_installed",
                                       modules=ST_MODULES_SPAN),
         "span_userspace": good_gap_only(101, 102, 104, 105),
@@ -1314,8 +1056,8 @@ def good_copy_up(lane="B"):
         "pid_b_post": 103,
         "iters_a": 400,
         "iters_b": 250,
+        "iters_b2": 1,
         "lane": lane,
-        "dc73_note": ST_NOTE,
         "facts_text": ST_FACTS,
         "b_pre_round2_pid": 105,
     }
@@ -1345,17 +1087,6 @@ def refuses(label, check):
     raise SystemExit(f"container-cells mutation accepted: {label}")
 
 
-def refuses_with(label, text, check):
-    """The check must fail with `text` in its message (a named failure)."""
-    try:
-        check()
-    except (AssertionError, KeyError, IndexError, TypeError, ValueError) as error:
-        assert text in str(error), (label, "unnamed failure", str(error))
-        print(f"container-cells mutation rejected: {label}")
-        return
-    raise SystemExit(f"container-cells mutation accepted: {label}")
-
-
 def accepts(label, check):
     """The check must pass (an accepts-case); a refusal fails the self-test."""
     check()
@@ -1364,378 +1095,98 @@ def accepts(label, check):
 
 def self_test():
     healthy = copy_up(**good_copy_up("B"))
-    assert healthy["lane"] == "B"
-    assert "known_issue" not in healthy
-    assert healthy["b_pre_round2"] == {"pid": 105, "new_module": "m8",
-                                       "B2": "uncertain", "twin": "uncertain"}
+    assert healthy["span_modules"] == {"old": "m7", "new": "m8"}
     assert healthy["lower_stack_b"] == 3
-    assert healthy["span_new_module"] == "m8"
     assert "no proof attempted" in healthy["kernel_proof"]["finding"]
-    assert "edge=new-module mapped" in healthy["stale_caller"]
     assert copy_up(**good_copy_up("A"))["lane"] == "A"
-    assert stale_caller_line(102) == \
-        ("D1 cell=D1 copy-up-stale-caller resolved: pid=102 "
-         "edge=new-module mapped (stale ranges rejoined the proven lower "
-         "on the cell's own key; the collapsed old edge ended; no gap)")
     assert boundary_line(1000, 0) == \
         "BOUNDARY cell=N4 late-provider unwatched_ns=1000 entries=0"
 
     def mutate_copy(label, **overrides):
-        inputs = good_copy_up(overrides.pop("lane", "B"))
-        inputs.update(overrides)
+        inputs = {**good_copy_up("B"), **overrides}
         refuses(label, lambda: copy_up(**inputs))
 
-    mutate_copy("pre-kernel missing B edge",
-                pre_kernel=good_inventory([st_edge(101, "m7")], [st_collapse()],
-                                          backend="kernel", modules=ST_MODULES_PRE))
-    mutate_copy("pre-kernel A and B-pre on different modules",
-                pre_kernel=good_inventory([st_edge(101, "m7"), st_edge(102, "m8")],
-                                          [st_collapse()], backend="kernel",
-                                          modules=ST_MODULES_SPAN))
-    mutate_copy("pre B-pre edge not deep_scan",
-                pre_kernel=good_inventory(
-                    [st_edge(101, "m7"), st_edge(102, "m7", evidence="maps_match")],
-                    [st_collapse()], backend="kernel", modules=ST_MODULES_PRE))
-    mutate_copy("pre B-pre ended edge is not an edge",
-                pre_kernel=good_inventory(
-                    [st_edge(101, "m7"), st_edge(102, "m7", state="ended")],
-                    [st_collapse()], backend="kernel", modules=ST_MODULES_PRE))
-    mutate_copy("pre collapse gap missing",
-                pre_kernel=good_inventory(st_pre_edges(), backend="kernel",
-                                          modules=ST_MODULES_PRE))
-    mutate_copy("pre collapse gap duplicated",
-                pre_kernel=good_inventory(st_pre_edges(), [st_collapse(), st_collapse()],
-                                          backend="kernel", modules=ST_MODULES_PRE))
-    mutate_copy("pre collapse gap wrong keys",
-                pre_kernel=good_inventory(st_pre_edges(), [st_collapse((0, 141, 100))],
-                                          backend="kernel", modules=ST_MODULES_PRE))
-    mutate_copy("pre exact with identity loss",
-                pre_kernel=good_inventory(
-                    st_pre_edges(), [st_collapse(), ("x", "identity_mismatch", 102)],
-                    backend="kernel", modules=ST_MODULES_PRE))
-    mutate_copy("pre-kernel without kernel identity",
-                pre_kernel=good_inventory(st_pre_edges(), [st_collapse()],
-                                          backend="userspace", fallback=None,
-                                          modules=ST_MODULES_PRE))
-    # Fedora d1fed1 (under the 256 cap): the sweep never runs, so no
-    # kernel proof is attempted and forced-kernel runs report null.
-    fedora_none = good_copy_up("B")
+    def kernel(edges, gaps=(), modules=ST_MODULES_SPAN, **more):
+        return good_inventory(edges, gaps, modules=modules, **more)
+
+    def span_with(pid, *edges):
+        """The span with other edges for one process."""
+        return kernel([item for item in st_span_edges() if item["pid"] != pid]
+                      + list(edges))
+
+    mutate_copy("one file listed twice",
+                pre_kernel=kernel([st_edge(101, "m7"), st_edge(102, "m8")]))
+    mutate_copy("an unused second module",
+                pre_kernel=kernel(st_pre_edges()))
+    mutate_copy("a process without its module",
+                pre_kernel=kernel([st_edge(101, "m7")], modules=ST_MODULES_PRE))
+    mutate_copy("a call counted twice",
+                span_kernel=span_with(105, st_edge(105, "m7", count=3000)))
+    assert copy_up(**{**good_copy_up("B"), "span_kernel": span_with(
+        105, st_edge(105, "m7", count=1505))})["ok"] is True
+    mutate_copy("a set-up call lost",
+                span_kernel=span_with(105, st_edge(105, "m7", count=1504)))
+    mutate_copy("more calls than were made",
+                span_kernel=span_with(105, st_edge(105, "m7", count=1506)))
+    mutate_copy("a call lost",
+                span_kernel=span_with(105, st_edge(105, "m7", count=1499)))
+    mutate_copy("a call at both modules",
+                span_kernel=span_with(105, st_edge(105, "m7", count=1500),
+                                      st_edge(105, "m8", count=1500)))
+    mutate_copy("the new file taken for the old one",
+                span_kernel=span_with(104, st_edge(104, "m7", count=6)))
+    mutate_copy("the old file taken for the new one",
+                span_kernel=span_with(102, st_edge(102, "m8")))
+    mutate_copy("the calls at the new file are missing",
+                span_kernel=span_with(104, st_edge(104, "m8")))
+    mutate_copy("an edge that ended",
+                span_kernel=span_with(102, st_edge(102, "m7", state="ended")))
+    mutate_copy("an edge without a scan",
+                span_kernel=span_with(102, st_edge(102, "m7", evidence="maps_match")))
+    mutate_copy("assigned with a gap",
+                span_kernel=kernel(st_span_edges(), [(ST_PROVIDER, ST_STALE_GAP, 102)]))
+    mutate_copy("identity loss",
+                span_kernel=kernel(st_span_edges(), [("x", "identity_mismatch", None)]))
+    mutate_copy("nested observer", pre_kernel=kernel(
+        st_pre_edges(), observer="nested", modules=ST_MODULES_PRE))
+    mutate_copy("kernel leg without the kernel", pre_kernel=kernel(
+        st_pre_edges(), backend="userspace", fallback=None, modules=ST_MODULES_PRE))
+    mutate_copy("unknown fallback", pre_kernel=kernel(
+        st_pre_edges(), fallback="frobnicate", modules=ST_MODULES_PRE))
+    mutate_copy("userspace leg assigns", pre_userspace=good_inventory(
+        [st_edge(101, "m7")], [st_unproven_gap(101), st_unproven_gap(102)],
+        backend="userspace", fallback=None, modules=ST_MODULES_PRE))
+    mutate_copy("userspace leg is silent", pre_userspace=good_gap_only(101))
+    no_proof = good_copy_up("B")
     for key in ("pre_kernel", "span_kernel", "fresh_kernel"):
-        fedora_none[key]["observation"]["identity"]["fallback"] = None
-    assert copy_up(**fedora_none)["ok"] is True
-    assert copy_up(**fedora_none)["kernel_proof"]["runs"]["span-kernel"] == \
+        no_proof[key]["observation"]["identity"]["fallback"] = None
+    assert copy_up(**no_proof)["kernel_proof"]["runs"]["span-kernel"] == \
         {"backend": "kernel", "fallback": None}
-    mutate_copy("pre-kernel with an unknown fallback",
-                pre_kernel=good_inventory(st_pre_edges(), [st_collapse()],
-                                          backend="kernel",
-                                          fallback="frobnicate",
-                                          modules=ST_MODULES_PRE))
-    # Ambient host PKCS#11 users keep calling across the sequential legs,
-    # so an ambient-only count split (or an ambient-only module) passes:
-    # every assertion is scoped to the cell's pids and keys.
-    ambient_split = good_copy_up("B")
-    st_add_ambient(ambient_split["pre_kernel"], count=0)
-    st_add_ambient(ambient_split["pre_userspace"], count=3)
-    assert copy_up(**ambient_split)["ok"] is True
-    ambient_module = good_copy_up("B")
-    st_add_ambient(ambient_module["pre_userspace"], count=0)
-    assert copy_up(**ambient_module)["ok"] is True
-    # A foreign-key collapse on a userspace leg is ambient noise, not a
-    # cell failure; a collapse naming a cell key refuses.
-    ambient_collapse = good_copy_up("B")
-    ambient_collapse["span_userspace"]["gaps"].append(
-        {"subject": ST_PROVIDER, "reason": st_collapse((0, 141, 100),
-                                                       (0, 142, 100))[1],
-         "caller": None, "module": None, "pid": None})
-    assert copy_up(**ambient_collapse)["ok"] is True
-    mutate_copy("userspace leg edges the provider",
-                pre_userspace=good_inventory(
-                    [st_edge(101, "m7")], [st_unproven_gap(101),
-                                           st_unproven_gap(102)],
-                    backend="userspace", fallback=None,
-                    modules=ST_MODULES_PRE))
-    mutate_copy("userspace leg without the honest gap",
-                pre_userspace=good_inventory([], [st_unproven_gap(101)],
-                                             backend="userspace",
-                                             fallback=None, modules=()))
-    mutate_copy("userspace collapse names a cell key",
-                span_userspace=good_inventory(
-                    [], [st_unproven_gap(101), st_unproven_gap(102),
-                         st_unproven_gap(104), st_unproven_gap(105),
-                         st_collapse()],
-                    backend="userspace", fallback=None, modules=()))
-    mutate_copy("B key already in pre modules",
-                pre_kernel=good_inventory(st_pre_edges(), [st_collapse()],
-                                          backend="kernel", modules=ST_MODULES_SPAN))
+    # Another user of the provider on the host is not part of the cell.
+    ambient = good_copy_up("B")
+    st_add_ambient(ambient["pre_kernel"], count=3)
+    assert copy_up(**ambient)["ok"] is True
+    mutate_copy("second process of B missing", b_pre_round2_pid=None)
     mutate_copy("pre profile wrong count", pre_profile_b=good_profile(251))
-    mutate_copy("pre profile event loss", pre_profile_a={**good_profile(400),
-                "evidence": {**good_profile(400)["evidence"], "event_loss": 2}})
-    nested = good_inventory(st_pre_edges(), [st_collapse(),
-                            ("pid namespace", "nested", None)], observer="nested",
-                            backend="kernel", modules=ST_MODULES_PRE)
-    mutate_copy("pre pid_namespace cause", pre_kernel=nested)
-    mutate_copy("span without new module",
-                span_kernel=good_inventory(
-                    [st_edge(101, "m7"), st_edge(102, "m7")],
-                    [st_collapse()], backend="kernel", modules=ST_MODULES_PRE))
-    mutate_copy("span collapse gap missing",
-                span_kernel=good_inventory(st_span_edges(), backend="kernel",
-                                           modules=ST_MODULES_SPAN))
-    mutate_copy("span collapse names foreign keys only",
-                span_kernel=good_inventory(
-                    st_span_edges(),
-                    [st_collapse((0, 141, 100), (0, 142, 100))],
-                    backend="kernel", modules=ST_MODULES_SPAN))
-    # A mapped B2/twin is the quiet-host twin of the uncertain shape.
-    mapped_twin = good_copy_up("B")
-    mapped_twin["span_kernel"] = good_inventory(
-        [st_edge(101, "m7"), st_edge(102, "m7", state="ended"),
-         st_edge(102, "m8"),
-         st_edge(104, "m8", reason="not_attached"),
-         st_edge(105, "m8", reason="not_attached")],
-        st_span_gaps(), backend="kernel", fallback="anchor_not_installed",
-        modules=ST_MODULES_SPAN)
-    assert copy_up(**mapped_twin)["b_pre_round2"] == \
-        {"pid": 105, "new_module": "m8", "B2": "mapped", "twin": "mapped"}
-    # A sweep-missed mapper is tolerated gap-only, never silent.
-    gap_twin = good_copy_up("B")
-    gap_twin["span_kernel"] = good_inventory(
-        [item for item in st_span_edges() if item["pid"] != 105],
-        st_span_gaps() + [(ST_PROVIDER, ST_STALE_GAP, 105)],
-        backend="kernel", fallback="anchor_not_installed",
-        modules=ST_MODULES_SPAN)
-    assert copy_up(**gap_twin)["b_pre_round2"]["twin"] == "gap-only"
-    mutate_copy("span B2 without edge and without gap",
-                span_kernel=good_inventory(
-                    [item for item in st_span_edges() if item["pid"] != 104],
-                    st_span_gaps(), backend="kernel",
-                    modules=ST_MODULES_SPAN))
-    mutate_copy("span B2 edge ended",
-                span_kernel=good_inventory(
-                    [item if item["pid"] != 104
-                     else st_edge(104, "m8", state="ended",
-                                  reason="not_attached")
-                     for item in st_span_edges()],
-                    st_span_gaps(), backend="kernel",
-                    modules=ST_MODULES_SPAN))
-    mutate_copy("span B2 with identity loss",
-                span_kernel=good_inventory(
-                    st_span_edges(),
-                    st_span_gaps() + [("x", "identity_mismatch", 104)],
-                    backend="kernel", modules=ST_MODULES_SPAN))
-    mutate_copy("span pid-less mismatch aggregate",
-                span_kernel=good_inventory(
-                    st_span_edges(),
-                    st_span_gaps() + [("maps attribution",
-                                       "processes mapping pinned provider objects were "
-                                       "not attributed to them: 2 identity_mismatch "
-                                       "(per-process reasons in the process table)",
-                                       None)],
-                    backend="kernel", modules=ST_MODULES_SPAN))
-    mutate_copy("span B2 claims entries",
-                span_kernel=good_inventory(
-                    [item if item["pid"] != 104
-                     else st_edge(104, "m8", state="uncertain", count=6,
-                                  reason="not_attached")
-                     for item in st_span_edges()],
-                    st_span_gaps(), backend="kernel",
-                    modules=ST_MODULES_SPAN))
-    mutate_copy("span B2 without the disclosure",
-                span_kernel=good_inventory(
-                    [item if item["pid"] != 104
-                     else st_edge(104, "m8", state="uncertain")
-                     for item in st_span_edges()],
-                    st_span_gaps(), backend="kernel",
-                    modules=ST_MODULES_SPAN))
-    mutate_copy("span B2 admitted yet still gapped",
-                span_kernel=good_inventory(
-                    st_span_edges(),
-                    st_span_gaps() + [(ST_PROVIDER, ST_STALE_GAP, 104)],
-                    backend="kernel", modules=ST_MODULES_SPAN))
-    mutate_copy("span B2 mapped on the old module",
-                span_kernel=good_inventory(
-                    st_span_edges() + [st_edge(104, "m7")],
-                    st_span_gaps(), backend="kernel",
-                    modules=ST_MODULES_SPAN))
-    # The calls-before-watch honesty proof: a watched trip still refuses,
-    # but the refusal names whether the ledgered calls provably completed
-    # before the watch began. Stamps are optional: old runs judge without.
-    stamped_facts = ST_FACTS + ("b2-ledger-start-mono-ns=1000 "
-                                "b2-ledger-end-mono-ns=1500\n"
-                                "twin-ledger-start-mono-ns=1100 "
-                                "twin-ledger-end-mono-ns=1600\n")
-    stamped = good_copy_up("B")
-    stamped["facts_text"] = stamped_facts
-    assert copy_up(**stamped)["ledger_windows"] == \
-        {"B2": (1000, 1500), "twin": (1100, 1600)}
-    assert copy_up(**good_copy_up("B"))["ledger_windows"] == \
-        {"B2": None, "twin": None}
-
-    def tripped_b2(since, facts_text):
-        inputs = good_copy_up("B")
-        inputs["facts_text"] = facts_text
-        inputs["span_kernel"] = good_inventory(
-            [item if item["pid"] != 104
-             else st_edge(104, "m8", state="mapped", cov="watched_no_use",
-                          since=since)
-             for item in st_span_edges()],
-            st_span_gaps(), backend="kernel", fallback="anchor_not_installed",
-            modules=ST_MODULES_SPAN)
-        return inputs
-
-    refuses_with("span B2 trip with the calls before the watch",
-                 "calls-before-watch PROVEN",
-                 lambda: copy_up(**tripped_b2(2000, stamped_facts)))
-    refuses_with("span B2 trip with the ledger inside the watch",
-                 "calls-before-watch NOT proven",
-                 lambda: copy_up(**tripped_b2(1400, stamped_facts)))
-    refuses_with("span B2 trip without ledger stamps",
-                 "calls-before-watch UNPROVEN (no ledger stamps",
-                 lambda: copy_up(**tripped_b2(2000, ST_FACTS)))
-    mutate_copy("span B-pre collapsed edge missing",
-                span_kernel=good_inventory(
-                    [item for item in st_span_edges()
-                     if (item["pid"], item["module"]) != (102, "m7")],
-                    st_span_gaps(), backend="kernel",
-                    modules=ST_MODULES_SPAN))
-    mutate_copy("span B-pre collapsed edge still mapped",
-                span_kernel=good_inventory(
-                    [st_edge(101, "m7"), st_edge(102, "m7"),
-                     st_edge(102, "m8"),
-                     st_edge(104, "m8", state="uncertain",
-                              reason="not_attached"),
-                     st_edge(105, "m8", state="uncertain",
-                              reason="not_attached")],
-                    st_span_gaps(), backend="kernel",
-                    modules=ST_MODULES_SPAN))
-    mutate_copy("span B-pre missing new edge",
-                span_kernel=good_inventory(
-                    [st_edge(101, "m7"), st_edge(102, "m7", state="ended"),
-                     st_edge(104, "m8", state="uncertain",
-                              reason="not_attached"),
-                     st_edge(105, "m8", state="uncertain",
-                              reason="not_attached")],
-                    st_span_gaps(), backend="kernel",
-                    modules=ST_MODULES_SPAN))
-    b_pre_with_gap = good_copy_up("B")
-    b_pre_with_gap["span_kernel"] = good_inventory(
-        st_span_edges(), st_span_gaps() + [(ST_PROVIDER, ST_STALE_GAP, 102)],
-        backend="kernel", fallback="anchor_not_installed",
-        modules=ST_MODULES_SPAN)
-    refuses_with("span B-pre joined yet still gapped",
-                 "joined yet still carries the gap",
-                 lambda: copy_up(**b_pre_with_gap))
-    mutate_copy("facts lower-stack-b missing",
-                facts_text=ST_FACTS.replace(" lower-stack-b=3", ""))
-    mutate_copy("facts lower-stack-b single layer",
-                facts_text=ST_FACTS.replace("lower-stack-b=3", "lower-stack-b=1"))
-    mutate_copy("dc73 run note without the disclosure",
-                dc73_note="no copy-up here")
-    mutate_copy("dc73 run note repeats the disproven kernel-refusal sentence",
-                dc73_note=ST_NOTE + " identity_mismatch is the correct leg")
-    mutate_copy("dc73 run note without the copy-up proof facts",
-                dc73_note="D1 lane B copy-up-stale-caller resolved")
-    # Round 2 twin: admitted-unprobed on the kernel leg (uncertain or
-    # mapped, deep_scan, count 0, not_attached), gap-only on the
-    # userspace leg, and the twin pid is required.
-    mutate_copy("round-2 twin pid missing", b_pre_round2_pid=None)
-    round2_twin_maps_match = good_copy_up("B")
-    round2_twin_maps_match["span_kernel"] = good_inventory(
-        [item if item["pid"] != 105
-         else st_edge(105, "m8", evidence="maps_match", state="uncertain",
-                      reason="not_attached")
-         for item in st_span_edges()],
-        st_span_gaps(), backend="kernel", fallback="anchor_not_installed",
-        modules=ST_MODULES_SPAN)
-    refuses_with("round-2 twin edge maps_match", "maps_match",
-                 lambda: copy_up(**round2_twin_maps_match))
-    round2_twin_counted = good_copy_up("B")
-    round2_twin_counted["span_kernel"] = good_inventory(
-        [item if item["pid"] != 105
-         else st_edge(105, "m8", state="uncertain", count=1500,
-                      reason="not_attached")
-         for item in st_span_edges()],
-        st_span_gaps(), backend="kernel", fallback="anchor_not_installed",
-        modules=ST_MODULES_SPAN)
-    refuses_with("round-2 twin claims entries", "count",
-                 lambda: copy_up(**round2_twin_counted))
-    twin_no_gap = good_copy_up("B")
-    twin_no_gap["span_kernel"] = good_inventory(
-        [item for item in st_span_edges() if item["pid"] != 105],
-        st_span_gaps(), backend="kernel", fallback="anchor_not_installed",
-        modules=ST_MODULES_SPAN)
-    refuses_with("round-2 twin without edge and without gap",
-                 "no edge yet no gap either",
-                 lambda: copy_up(**twin_no_gap))
-    assert round2_line(105, 1500, "uncertain") == \
-        ("D1 cell=D1 copy-up-round2-caller resolved: pid=105 ledgered=1500 "
-         "(admitted: uncertain new edge, uncounted: not_attached)")
-    assert round2_line(105, 1500, "gap-only") == \
-        ("D1 cell=D1 copy-up-round2-caller resolved: pid=105 ledgered=1500 "
-         "gap=original_file_unproven (uncounted: no edge)")
-    mutate_copy("span profile missing", span_profile=None)
-    two_rows = good_span_profile()
-    two_rows["evidence"]["discovery"].append(
-        dict(two_rows["evidence"]["discovery"][0]))
-    two_rows["capture"]["modules"].append(
-        dict(two_rows["capture"]["modules"][0]))
-    mutate_copy("span profile twin rows", span_profile=two_rows)
-    marked = good_span_profile()
-    marked["evidence"]["discovery"][0]["layer"] = "pre_copy_up"
-    mutate_copy("span profile stale row marked", span_profile=marked)
-    short = good_span_profile()
-    short["functions"][0]["calls"] = 249
-    mutate_copy("span profile stale total short", span_profile=short)
-    leaked = good_span_profile()
-    leaked["functions"][0]["calls"] = 251
-    mutate_copy("span profile fresh calls leaked", span_profile=leaked)
-    dropped = good_span_profile()
-    dropped["functions"] = [row for row in dropped["functions"]
-                            if row["names"] != ["C_Digest"]]
-    mutate_copy("span profile stale row missing", span_profile=dropped)
-    misattributed = good_span_profile()
-    misattributed["functions"][0]["module"]["ino"] = 9999
-    mutate_copy("span profile row misattributed", span_profile=misattributed)
-    ambiguous = good_span_profile()
-    ambiguous["functions"][0]["module_ambiguous"] = True
-    mutate_copy("span profile module ambiguous", span_profile=ambiguous)
-    exact = good_span_profile()
-    exact["evidence"]["verdict_detail"] = "attribution_only"
-    exact["evidence"]["skipped"] = []
-    exact["evidence"]["gap_classes"]["observation"]["causes"] = []
-    mutate_copy("span profile silent about the upper miss",
-                span_profile=exact)
+    mutate_copy("pre profile event loss", pre_profile_a={
+        **good_profile(400),
+        "evidence": {**good_profile(400)["evidence"], "event_loss": 2}})
     mutate_copy("post profile wrong count", post_profile_b=good_profile(249))
-    mutate_copy("A inexact in the span",
-                span_kernel=good_inventory(
-                    [st_edge(102, "m7", state="ended"),
-                     st_edge(104, "m8", evidence="maps_match")],
-                    st_span_gaps(), backend="kernel", modules=ST_MODULES_SPAN))
-    mutate_copy("lane-B fresh kernel lost restarted B",
-                fresh_kernel=good_inventory([st_edge(101, "m7")],
-                                            backend="kernel",
-                                            modules=ST_MODULES_SPAN))
-    mutate_copy("lane-B fresh userspace identity loss",
-                fresh_userspace=good_inventory(
-                    [], [st_unproven_gap(101), st_unproven_gap(103),
-                         ("x", "identity_mismatch", 103)],
-                    backend="userspace", fallback=None, modules=()))
-    fresh_unscanned = good_inventory([st_edge(101, "m7")], backend="kernel",
-                                     modules=ST_MODULES_SPAN)
-    fresh_unscanned["callers"] = [c for c in fresh_unscanned["callers"]
-                                  if c["pid"] != 103]
-    mutate_copy("fresh restarted B unscanned", fresh_kernel=fresh_unscanned)
-    mutate_copy("lane-A fresh restarted B silently zero", lane="A",
-                fresh_userspace=good_inventory([st_edge(101, "m7")],
-                                               backend="userspace",
-                                               fallback=None,
-                                               modules=ST_MODULES_SPAN))
-    mutate_copy("fresh A inexact",
-                fresh_userspace=good_inventory([st_edge(103, "m8")],
-                                               backend="userspace",
-                                               fallback=None,
-                                               modules=ST_MODULES_SPAN))
-    refuses("unknown lane", lambda: copy_up(**{**good_copy_up("B"), "lane": "C"}))
+    mutate_copy("span profile missing", span_profile=None)
+    mutate_copy("span profile wrong count", span_profile=good_span_profile(251))
+    silent = good_span_profile()
+    silent["evidence"]["skipped"] = []
+    mutate_copy("span profile silent about the new file", span_profile=silent)
+    mutate_copy("restarted B without its module",
+                fresh_kernel=kernel([st_edge(101, "m7")]))
+    mutate_copy("restarted B on the old module",
+                fresh_kernel=kernel([st_edge(101, "m7"), st_edge(103, "m7")]))
+    mutate_copy("single lower layer",
+                facts_text=ST_FACTS.replace("lower-stack-b=3", "lower-stack-b=1"))
+    mutate_copy("no copy", facts_text=ST_FACTS.replace("51:200", "140:100"))
+    mutate_copy("other bytes",
+                facts_text=ST_FACTS.replace("upper-sha-b=abc", "upper-sha-b=x"))
+    mutate_copy("unknown lane", lane="C")
 
     ch_lower_sha = "a" * 64
     ch_upper_sha = "b" * 64
@@ -1866,9 +1317,6 @@ def self_test():
     mutate_changed("changed B2 admitted yet still gapped",
                    kernel=ch_inventory([st_edge(102, "m8"), st_edge(104, "m9")],
                                        [(ST_PROVIDER, ST_STALE_GAP, 104)]))
-    mutate_changed("changed kernel collapse hides the split",
-                   kernel=ch_inventory([st_edge(102, "m8"), st_edge(104, "m9")],
-                                       [st_collapse()]))
     mutate_changed("changed kernel identity loss",
                    kernel=ch_inventory([st_edge(102, "m8"), st_edge(104, "m9")],
                                        [("x", "identity_mismatch: stale",
@@ -2172,8 +1620,8 @@ def main(argv):
                "      --pid-a $PID_A --pid-b-pre $PID_B_PRE "
                "--pid-b-span $PID_B2 --pid-b-post $PID_B_POST \\\n"
                "      --iters-a 400 --iters-b 250 "
-               "--facts-log $WORK/facts.log "
-               "--dc73-note $WORK/dc73-note.txt\n"
+               "--iters-b2 1 "
+               "--facts-log $WORK/facts.log\n"
                "  python3 -I scripts/container-cells-oracle.py late-reported "
                "$WORK/n4.json \\\n"
                "      --pid-o $PID_O --pid-l $PID_L "
@@ -2198,8 +1646,8 @@ def main(argv):
     copy_parser.add_argument("--pid-b-post", type=int, required=True)
     copy_parser.add_argument("--iters-a", type=int, required=True)
     copy_parser.add_argument("--iters-b", type=int, required=True)
+    copy_parser.add_argument("--iters-b2", type=int, required=True)
     copy_parser.add_argument("--lane", required=True)
-    copy_parser.add_argument("--dc73-note")
     copy_parser.add_argument("--facts-log", required=True)
     copy_parser.add_argument("--b-pre-round2-pid", type=int, required=True)
     copy_parser.add_argument("--module-suffix", default=PROVIDER)
@@ -2242,10 +1690,6 @@ def main(argv):
             with open(path, encoding="utf-8") as handle:
                 return json.load(handle)
 
-        note = ""
-        if options.dc73_note is not None:
-            with open(options.dc73_note, encoding="utf-8") as handle:
-                note = handle.read()
         facts = open(options.facts_log, encoding="utf-8").read()
         result = copy_up(load(options.pre_kernel), load(options.pre_userspace),
                          load(options.span_kernel), load(options.span_userspace),
@@ -2253,16 +1697,11 @@ def main(argv):
                          load(options.pre_profile_a), load(options.pre_profile_b),
                          load(options.post_profile_b), options.pid_a, options.pid_b_pre,
                          options.pid_b_span, options.pid_b_post, options.iters_a,
-                         options.iters_b, options.lane, note, facts,
+                         options.iters_b, options.iters_b2, options.lane, facts,
                          options.b_pre_round2_pid,
                          options.module_suffix,
                          span_profile=load(options.span_profile))
         print(json.dumps(result, sort_keys=True))
-        print(stale_caller_line(options.pid_b_pre), file=sys.stderr)
-        round2 = result["b_pre_round2"]
-        print(round2_line(round2["pid"], 6 * options.iters_b,
-                          round2["twin"]),
-              file=sys.stderr)
     elif options.command == "copy-up-changed":
         def load(path):
             with open(path, encoding="utf-8") as handle:

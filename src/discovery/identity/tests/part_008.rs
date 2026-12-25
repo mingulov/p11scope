@@ -78,27 +78,6 @@
         );
     }
 
-    /// A collapsed alias owner never routes a note: heuristic joins
-    /// prove no physical identity, so the note keeps its own record.
-    #[test]
-    fn split_note_through_a_collapsed_merged_object_resolves_to_nothing() {
-        use super::test_fixture::{backing_file, overlay};
-        let fd_key = overlay(41);
-        let maps_key = overlay(21);
-        let dir = tempfile::tempdir().unwrap();
-        let file = backing_file(&dir, "provider.so");
-        let (mut pins, merged_id) = merged_split_pair(fd_key, maps_key, &file);
-        pins.by_id
-            .get_mut(&merged_id)
-            .expect("merged entry")
-            .collapsed = true;
-        assert_eq!(
-            pins.resolve_split_note_target(fd_key, &[merged_id]),
-            None,
-            "a collapsed owner never routes"
-        );
-    }
-
     /// A dangling alias filing (index corruption, impossible through
     /// paired removals) never vetoes the live owner: the join follows
     /// the live pin and ignores the dangling raw.
@@ -323,27 +302,6 @@
         );
     }
 
-    /// A collapsed canonical owner with no live claimant still joins:
-    /// nothing contradicts the adoption, so the note folds onto the
-    /// adopted row instead of publishing a phantom second row.
-    #[test]
-    fn exact_note_with_collapsed_canonical_owner_still_resolves() {
-        use super::test_fixture::{backing_file, overlay};
-        let maps_key = overlay(21);
-        let dir = tempfile::tempdir().unwrap();
-        let file = backing_file(&dir, "provider.so");
-        let (mut pins, scan_id) = unmerged_split_pair(overlay(41), maps_key, &file, &file);
-        pins.by_id
-            .get_mut(&scan_id)
-            .expect("the scan entry")
-            .collapsed = true;
-        assert_eq!(
-            pins.resolve_exact_note_target(maps_key, &[scan_id]),
-            Some(scan_id),
-            "an uncontradicted adoption still joins"
-        );
-    }
-
     /// A live divergent claimant vetoes the exact join: the adopted key
     /// names two identities, so neither row can take the note alone.
     #[test]
@@ -366,37 +324,6 @@
             pins.resolve_exact_note_target(fd_key, &[e_id]),
             None,
             "a divergent live claimant vetoes the exact join"
-        );
-    }
-
-    /// A divergent live claimant against a collapsed adoption never
-    /// joins: the single live group disagrees with the adopted
-    /// object, so the agreement check refuses what the group count
-    /// allows.
-    #[test]
-    fn exact_note_with_divergent_claimant_and_collapsed_adoption_resolves_to_nothing() {
-        use super::test_fixture::{
-            backing_file, mark_pre_copy_up, overlay, reback, split_prearm_pin,
-        };
-        let fd_key = overlay(41);
-        let dir = tempfile::tempdir().unwrap();
-        let file = backing_file(&dir, "provider.so");
-        let other = backing_file(&dir, "other.so");
-        let mut pins = split_prearm_pin(fd_key, fd_key, SHA, 1);
-        reback(&mut pins, &file);
-        let e_id = pins.pinned().next().expect("the pin").id;
-        let mut twin = split_prearm_pin(fd_key, fd_key, "deadbeef", 1);
-        reback(&mut twin, &other);
-        mark_pre_copy_up(&mut twin);
-        assert!(pins.absorb(twin).is_empty());
-        pins.by_id
-            .get_mut(&e_id)
-            .expect("the adopted entry")
-            .collapsed = true;
-        assert_eq!(
-            pins.resolve_exact_note_target(fd_key, &[e_id]),
-            None,
-            "a group divergent from the adoption never joins"
         );
     }
 
@@ -631,29 +558,6 @@
                 super::NoteRepresentation::Unpinned
             ),
             "an unfiled key is unpinned"
-        );
-    }
-
-    /// Representation for a collapsed alias owner: unpinned. Heuristic
-    /// joins prove no physical identity, so no digest renders.
-    #[test]
-    fn note_representation_for_a_collapsed_owner_is_unpinned() {
-        use super::test_fixture::{backing_file, overlay};
-        let fd_key = overlay(41);
-        let maps_key = overlay(21);
-        let dir = tempfile::tempdir().unwrap();
-        let file = backing_file(&dir, "provider.so");
-        let (mut pins, merged_id) = merged_split_pair(fd_key, maps_key, &file);
-        pins.by_id
-            .get_mut(&merged_id)
-            .expect("merged entry")
-            .collapsed = true;
-        assert!(
-            matches!(
-                pins.note_representation(fd_key),
-                super::NoteRepresentation::Unpinned
-            ),
-            "a collapsed owner stays unpinned"
         );
     }
 

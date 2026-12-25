@@ -7,6 +7,7 @@ use super::*;
 pub(super) use self::merge::*;
 
 mod merge;
+mod users;
 
 owned_state! {
     pub(in crate::discovery::engine) struct CarriedState {
@@ -70,6 +71,8 @@ owned_state! {
         /// the tick signals below are the only varying inputs — the key is
         /// exact. A hit returns O(1); a miss recomputes once and stores.
         carried_drop_cache: Option<CarriedDropCache>,
+        /// Who was looked at for the files whose last known user ended.
+        users: users::UsersLooked,
     }
 }
 
@@ -104,6 +107,7 @@ impl CarriedState {
             last_selection_deferred_any: false,
             last_scope_walk_complete: true,
             carried_drop_cache: None,
+            users: users::UsersLooked::default(),
         }
     }
 }
@@ -118,6 +122,7 @@ impl CarriedState {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct CarriedDropCache {
     pub(super) verdict: bool,
+    absence_proven: bool,
     pub(super) walk_complete: bool,
     pub(super) marks_empty: bool,
     pub(super) refresh_empty: bool,
@@ -194,13 +199,27 @@ impl Engine {
     /// walk; the capacity arm stays as defense-in-depth (retention holds
     /// while full). Once drained, every listed pid is desired and
     /// admitted, so absence re-proves on the first complete, serviced walk.
+    /// At last no listed process maps the file (`users`), which this does not
+    /// look up itself.
     pub(super) fn carried_absence_proven(&self) -> bool {
+        self.nothing_waits_for_a_scan() && self.all_users_looked_for()
+    }
+
+    fn nothing_waits_for_a_scan(&self) -> bool {
         self.carried.last_scope_walk_complete
             && self.newcomer.no_arrivals()
             && self.refresh_queue.is_empty()
             && self.newcomer.none_held_back()
             && self.view_table.views().len() < self.turnover.scan_limit()
             && !self.carried.last_selection_deferred_any
+    }
+
+    /// The same, after looking at the processes that were not looked at yet.
+    pub(super) fn prove_carried_absence(&mut self) -> bool {
+        if self.nothing_waits_for_a_scan() {
+            self.look_for_carried_users();
+        }
+        self.carried_absence_proven()
     }
 
     /// Whether every process that used a committed module's file is proven to
@@ -262,8 +281,10 @@ impl Engine {
         {
             return false;
         }
+        let absence_proven = self.prove_carried_absence();
         let key = CarriedDropCache {
             verdict: false,
+            absence_proven,
             walk_complete: self.carried.last_scope_walk_complete,
             marks_empty: self.newcomer.no_arrivals(),
             refresh_empty: self.refresh_queue.is_empty(),
@@ -274,6 +295,7 @@ impl Engine {
             views_len: self.view_table.views().len(),
         };
         if let Some(cached) = self.carried.carried_drop_cache
+            && cached.absence_proven == key.absence_proven
             && cached.walk_complete == key.walk_complete
             && cached.marks_empty == key.marks_empty
             && cached.refresh_empty == key.refresh_empty
@@ -317,7 +339,6 @@ impl Engine {
                 .or_default()
                 .push(&module.scanned);
         }
-        let absence_proven = self.carried_absence_proven();
         let verdict = self
             .publish
             .modules()

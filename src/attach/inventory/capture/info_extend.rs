@@ -298,7 +298,7 @@ pub(super) fn retry_info_returns<I: InventoryLinkIo>(
                     retry(book, receipt, &staged, format!("{error:#}"));
                     continue;
                 }
-                let Some(path) = targets.attach_path(local) else {
+                let Some(hook) = targets.hook_file(local) else {
                     retry(
                         book,
                         receipt,
@@ -309,9 +309,11 @@ pub(super) fn retry_info_returns<I: InventoryLinkIo>(
                 };
                 let attached = io.attach_return_group(InventoryGroupRequest {
                     program: "p11_info_return",
-                    path: &path,
+                    path: &hook.path(),
                     sites: &staged_points,
                 });
+                let attached = attached
+                    .map(|attached| attached.unless_changed(io, &hook, staged_points.len()));
                 match attached {
                     Err(scopekit_uprobe_multi::BisectHalt {
                         halt: scopekit_uprobe_multi::GroupHalt::Exhausted(_),

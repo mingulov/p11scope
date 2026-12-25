@@ -30,11 +30,12 @@
     /// Two *different* providers — different digests, so never merged — in two
     /// containers, both forwarding into one shared dependency. The dependency is one
     /// target with the measured shared-overlay shape. It becomes one slot claimed by
-    /// two modules, with explicit collapse uncertainty: Task 8's rule must still hold.
+    /// two modules: Task 8's rule must still hold.
     /// Without rewriting *entry* objects this is two slots and `module_ambiguous` reads
     /// 0 — the ambiguity would vanish rather than be reported.
     #[test]
     fn one_dependency_reached_through_two_mounts_is_one_ambiguous_slot() {
+        let_kernel_say_for_test(ScriptedAnswer::OneFile);
         const DEP: u64 = 56_317_999;
         let dep = |minor| ObjectKey {
             device: Device { major: 0, minor },
@@ -58,7 +59,7 @@
 
         let (modules, collapsed, uncertainty) = reconcile_scanned_modules(&modules, &mut pinned);
         assert_eq!(collapsed, 1);
-        assert_eq!(uncertainty.len(), 1, "{uncertainty:?}");
+        assert!(uncertainty.is_empty(), "{uncertainty:?}");
         let plan = crate::plan::build_from_reconciled_modules(&modules);
         assert_eq!(plan.modules.len(), 2, "{:?}", plan.modules);
         assert_eq!(plan.slots.len(), 1, "{:?}", plan.slots);
@@ -77,6 +78,7 @@
     /// a loss of its own: the object skip that caused it is already published.
     #[test]
     fn the_mapping_that_decoded_the_tables_is_the_one_kept() {
+        let_kernel_say_for_test(ScriptedAnswer::OneFile);
         let mut empty = module(overlay(104));
         empty.tables.clear();
         let modules = vec![empty, module(overlay(102))];
@@ -85,7 +87,7 @@
 
         let (modules, collapsed, uncertainty) = reconcile_scanned_modules(&modules, &mut pinned);
         assert_eq!(collapsed, 1);
-        assert_eq!(uncertainty.len(), 1, "{uncertainty:?}");
+        assert!(uncertainty.is_empty(), "{uncertainty:?}");
         assert_eq!(modules.len(), 2, "both process views are retained");
         assert_eq!(
             crate::plan::build_from_reconciled_modules(&modules)
@@ -100,6 +102,7 @@
     /// dependency mapped in only one mount namespace. Both views' targets must survive.
     #[test]
     fn all_process_views_overlay_target_union_is_retained() {
+        let_kernel_say_for_test(ScriptedAnswer::OneFile);
         let mut patched = module(overlay(104));
         let mut extra = patched.tables[0].entries[0].clone();
         extra.name = "C_Sign";
@@ -111,10 +114,7 @@
 
         let (modules, collapsed, lost) = reconcile_scanned_modules(&modules, &mut pinned);
         assert_eq!(collapsed, 1);
-        // Both views survive, so the only record is the unavoidable physical-
-        // identity uncertainty; neither view's target is lost.
-        assert_eq!(lost.len(), 1, "{lost:?}");
-        assert!(lost[0].reason.contains("cannot prove physical identity"));
+        assert!(lost.is_empty(), "neither view's target is lost: {lost:?}");
         let plan = crate::plan::build_from_reconciled_modules(&modules);
         assert_eq!(plan.slots.len(), 2);
         assert_eq!(
@@ -137,7 +137,7 @@
         let mut pinned = pins(&[(overlay(102), SHA, 1), (overlay(104), SHA, 1)]);
         own_all_raws(&mut pinned);
         let (modules, _, lost) = reconcile_scanned_modules(&modules, &mut pinned);
-        assert_eq!(lost.len(), 1, "only overlay uncertainty remains: {lost:?}");
+        assert!(lost.is_empty(), "{lost:?}");
         assert_eq!(
             crate::plan::build_from_reconciled_modules(&modules)
                 .slots
@@ -149,6 +149,7 @@
 
     #[test]
     fn overlay_target_union_is_order_independent() {
+        let_kernel_say_for_test(ScriptedAnswer::OneFile);
         let mut existing = module(overlay(102));
         let mut extra = existing.tables[0].entries[0].clone();
         extra.name = "C_Sign";
@@ -162,7 +163,7 @@
         own_all_raws(&mut pinned);
 
         let (modules, _, lost) = reconcile_scanned_modules(&modules, &mut pinned);
-        assert_eq!(lost.len(), 1, "only overlay uncertainty remains: {lost:?}");
+        assert!(lost.is_empty(), "{lost:?}");
         assert_eq!(
             crate::plan::build_from_reconciled_modules(&modules)
                 .slots
@@ -285,7 +286,6 @@
         assert_eq!(actual.ownership, expected.ownership);
         assert_eq!(actual.raw_ownership, expected.raw_ownership);
         assert_eq!(actual.next_id, expected.next_id);
-        assert_eq!(actual.overlay_uncertain, expected.overlay_uncertain);
         assert_eq!(actual.changed.get(), expected.changed.get());
         assert_eq!(actual.revision(), expected.revision());
         assert_eq!(actual.by_id.len(), expected.by_id.len());
@@ -300,7 +300,6 @@
             assert_eq!(new.build_id, old.build_id);
             assert_eq!(new.abi, old.abi);
             assert_eq!(new.overlay, old.overlay);
-            assert_eq!(new.collapsed, old.collapsed);
             assert!(
                 new.file.ptr_eq(&old.file),
                 "the SAME opened File is retained"

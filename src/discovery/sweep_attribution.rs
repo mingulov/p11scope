@@ -10,8 +10,8 @@
 //!
 //! - A key matches only by exact `(device, inode)` equality with a key a
 //!   deep scan bound, this pass, to exactly one pinned, non-rejected
-//!   object (`PinnedObjects::sweep_match_keys`). Overlay-collapsed and
-//!   alias keys never match; neither does a key on a filesystem whose
+//!   object (`PinnedObjects::sweep_match_keys`). Alias
+//!   keys never match; neither does a key on a filesystem whose
 //!   inode numbers are not unique (FUSE, network filesystems, tmpfs
 //!   mounted `inode32` or whose mount cannot be resolved).
 //! - Each phase-1 match is confirmed while the aggregate pins (and their

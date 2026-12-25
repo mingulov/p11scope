@@ -25,7 +25,6 @@ impl PinnedObjects {
             return None;
         }
         let mut out = PinnedObjects::empty();
-        out.overlay_uncertain = self.overlay_uncertain;
         out.changed.set(self.changed.get());
         out.next_id = self.next_id;
         // One pass: collect every wanted id first (the own file

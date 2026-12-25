@@ -32,7 +32,7 @@ fn colliding_maps_keys_are_confirmed_by_map_files_identity() {
         })
     };
 
-    let confirmed = confirm_identity(candidates.clone(), WATCHED, stat).expect("all stat");
+    let confirmed = confirm_identity(candidates.clone(), &[WATCHED], stat).expect("all stat");
     assert_eq!(
         confirmed,
         vec![
@@ -58,7 +58,7 @@ fn colliding_maps_keys_are_confirmed_by_map_files_identity() {
 
     // An unreadable identity refuses the whole scan; nothing is kept.
     let mut seen = 0;
-    let refused = confirm_identity(candidates, WATCHED, |start, end| {
+    let refused = confirm_identity(candidates.clone(), &[WATCHED], |start, end| {
         seen += 1;
         if seen == 3 {
             Err(format!("identity of mapped range {start:x}-{end:x}: gone"))
@@ -67,6 +67,10 @@ fn colliding_maps_keys_are_confirmed_by_map_files_identity() {
         }
     });
     assert!(refused.is_err());
+
+    // Two containers show one file under two identities: both are kept.
+    let both = confirm_identity(candidates.clone(), &[WATCHED, OTHER], stat).unwrap();
+    assert_eq!(both, candidates);
 }
 
 /// Repeated hook-miss eras over an unchanged load never use up the

@@ -683,7 +683,7 @@ fn loader_budget_refusals_keep_named_causes_and_fail_closed_cleanup() {
         .id_for_scanned(&loader_module, loader_module.key, &loader_module.path)
         .expect("calibration must pin the exact mapped loader");
     let loader_snapshot = read_elf_snapshot(
-        loader_pins
+        &loader_pins
             .file_for(loader_id)
             .expect("the calibration pin retains its loader file"),
         &mut sizing_budget,

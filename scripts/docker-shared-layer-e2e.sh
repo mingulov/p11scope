@@ -5,20 +5,14 @@
 #
 # Two containers A and B start from one holder image (deploy/Dockerfile.holder,
 # reused verbatim: pinned ubuntu:26.04 base, SoftHSM2, ledgered `gated` client),
-# so both map the provider through overlay lower layers. Pre-copy-up both
-# identity backends collapse B onto A's module (same lower file, honest).
-# Two inventory captures plus a cgroup profile then span a same-bytes
-# copy-up in B only (OQ5): B's first process ends its collapsed edge and
-# rejoins the proven lower file on B's own key module (mapped, deep_scan,
-# gap-free: the stale join), while a second process in B maps the upper
-# copy and ledgers one round admitted-but-unprobed (the byte-identical
-# collapse suppresses probing: count 0, not_attached, never a gap) or
-# gap-only where the sweep never attributed it. A second pre-copy-up
-# mapper (the round-2 twin) ledgers its round after the copy-up inside
-# the span with the same two shapes. Every userspace leg honestly gaps
-# the overlay joins (no kernel witness there). The span profile of B keeps
-# one stale row with the twin's exact ledger, no layer marker, honestly
-# lossy (concrete_gap with the upper refusal disclosed in skipped). After
+# so both map the provider through overlay lower layers. The observer lists one
+# module for both. Two inventory captures plus a cgroup profile then span a
+# write of the same bytes in B only, which gives B a file of its own. A second
+# process of B that mapped the old file makes its calls after that and is
+# counted on the first module; a process of B that starts after it is counted on
+# a second one. Every inventory without the kernel's answer assigns nothing and
+# says so. The span profile of B keeps the calls of the old file and names the
+# new one as not attached. After
 # B restarts, fresh captures open their anchor from the upper copy and
 # attribute B exactly. The observer is the host release binary run through
 # `sudo -n` in the initial PID namespace.
@@ -44,7 +38,7 @@ SPAN_DEFAULT=60
 # at a gate nobody releases (it only has to map the upper copy).
 # The round-2 twin: a second pre-copy-up mapper in B whose own gate is held
 # until after the copy-up. gated.c runs one round per process, so B-pre
-# itself cannot re-ledger; the twin's in-span round measures the false zero.
+# itself cannot re-ledger; the twin's in-span round is on the old file.
 GATED=/usr/local/bin/p11scope-ledger-gated
 B2_GATE=/tmp/gate-b2
 B3_GATE=/tmp/gate-b3
@@ -55,7 +49,7 @@ usage: scripts/docker-shared-layer-e2e.sh --host dev|fedora-private --observer B
        scripts/docker-shared-layer-e2e.sh --bundle OUTDIR [--image NAME] [--token TOKEN]
        scripts/docker-shared-layer-e2e.sh --self-test | --help
 
-  Cell D1 driver (D1-extended: the stale join). Run modes share one flow:
+  Cell D1 driver. Run modes share one flow:
   build (or load) the holder image, start containers A and B, capture
   pre-copy-up evidence, start two inventory captures plus a cgroup
   profile that span B's same-bytes copy-up, a held round-2 gate released
@@ -174,16 +168,8 @@ self_test() {
             exit 1
         }
     done
-    # The run-log note discloses copy-up-stale-caller (the disproven
-    # kernel-refusal sentence must not come back), and the oracle call
-    # proves the copy-up from facts.log. The bracketed letters keep these
-    # greps from matching their own lines.
-    grep -q 'copy-up-stale-caller.*dc73-no[t]e' "$0" \
-        || { echo "driver lost its copy-up-stale-caller note" >&2; exit 1; }
-    if grep -q "identity_mismatch is the correct le[g]" "$0"; then
-        echo "disproven kernel-refusal note is back" >&2
-        exit 1
-    fi
+    # The oracle call proves the copy-up from facts.log. The bracketed letter
+    # keeps this grep from matching its own line.
     grep -q -- '--facts-log "\$FACT[S]"' "$0" \
         || { echo "oracle call lost --facts-log" >&2; exit 1; }
     grep -q -- '--b-pre-round2-pid "\$PID_B[3]"' "$0" \
@@ -430,11 +416,6 @@ LEDGER one" PRIVATE=0 PATH="$stub:$PATH" wait_docker_log_count c '^LEDGER ' 2 1 
         echo "one LEDGER line counted as two" >&2
         exit 1
     fi
-    # Hosted-harness contract: container-cells.sh greps d1/facts.log for
-    # this exact line to record a passing D1 as expected-failure. The
-    # bracketed letter keeps this grep from matching its own line.
-    grep -q -- 'KNOWN_ISSUE cell=D1 copy-up-stale-calle[r]' "$0" \
-        || { echo "D1 KNOWN_ISSUE disclosure lost" >&2; exit 1; }
     # Cgroup resolution: v2 path only, verified as a directory.
     mkdir -p "$stub/cg/system.slice/docker-abc.scope"
     printf '0::/system.slice/docker-abc.scope\n' > "$stub/cgroup"
@@ -1210,11 +1191,8 @@ maps_provider "$PID_B3" || fail_cell "round-2 twin does not map the provider"
 STAT_B3=$(prov_stat "$PID_B3") || fail_cell "cannot stat the round-2 twin's provider"
 [ "$STAT_B3" = "$STAT_B_PRE" ] || fail_cell "round-2 twin does not map the lower copy (stat $STAT_B3, want $STAT_B_PRE)"
 fact "pid-b3=$PID_B3 stat-b3=$STAT_B3"
-# Let the spans settle on the twin before the copy-up. Which span shape the
-# twin takes depends on host process count vs the 256 deep-scan cap
-# (src/discovery/engine.rs:4013): over-cap hosts first scan the twin after
-# the collapse resolves (new-only), under-cap hosts deep-scan every pid so
-# the twin's first scan precedes the copy-up (old-ended-plus-new).
+# Let the spans settle on the twin before the copy-up, so that its hooks and
+# the ones of the old file are the same.
 R2M_K0=$(pass_count span-kernel)
 R2M_U0=$(pass_count span-userspace)
 fact "round2-passes-at-map=$R2M_K0,$R2M_U0"
@@ -1333,9 +1311,6 @@ awk '/^READY /{n++} n>=2' "$WORK/logs-b-post.txt" >"$WORK/logs-b-post-run.txt"
 ledger_is "$WORK/logs-b-post-run.txt" "$ITERS_B" || fail_cell "restarted B ledger is not 6x$ITERS_B"
 grep -h '^LEDGER ' "$WORK/logs-b-post.txt" >>"$FACTS"
 
-printf '%s\n' "copy-up-stale-caller: after B's same-bytes copy-up, B's pre-copy-up process ends its collapsed edge and rejoins the proven lower file on B's own key module (kernel backend: mapped, deep_scan, gap-free). The second mapper and the round-2 twin are each either admitted under the same key but unprobed (the byte-identical collapse suppresses probing: count 0, not_attached, never a gap) or gap-only where the sweep never attributed the mapper. Every userspace leg honestly gaps the overlay joins (no kernel witness there). The spanning profile of B keeps one stale row with the twin's exact ledger and discloses the upper miss as lossy (no second object: the named profile-spanning gap). No named identity loss is expected on any leg." >"$WORK/dc73-note.txt"
-fact "dc73-note=$(cat "$WORK/dc73-note.txt")"
-
 say "=== oracle ==="
 if python3 -I "$ORACLE" copy-up --lane "$LANE" \
         --pre-kernel "$WORK/d1-pre-kernel.json" \
@@ -1350,15 +1325,13 @@ if python3 -I "$ORACLE" copy-up --lane "$LANE" \
         --span-profile "$WORK/d1-span-b.json" \
         --pid-a "$PID_A" --pid-b-pre "$PID_B_PRE" --pid-b-span "$PID_B2" \
         --pid-b-post "$PID_B_POST" \
-        --iters-a "$ITERS_A" --iters-b "$ITERS_B" \
-        --dc73-note "$WORK/dc73-note.txt" \
+        --iters-a "$ITERS_A" --iters-b "$ITERS_B" --iters-b2 "$B2_ITERS" \
         --facts-log "$FACTS" \
         --b-pre-round2-pid "$PID_B3" \
         >"$WORK/oracle.json" 2>"$WORK/oracle.err"; then
     cat "$WORK/oracle.json" >>"$SUMMARY_JSONL"
     cat "$WORK/oracle.json" >>"$FACTS"
     cat "$WORK/oracle.err" >>"$FACTS"
-    fact "KNOWN_ISSUE cell=D1 copy-up-stale-caller disclosed-and-accepted"
     pass_cell "D1 lane $LANE copy-up verdict recorded"
 else
     cat "$WORK/oracle.err" >&2 || true

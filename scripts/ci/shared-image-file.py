@@ -1,0 +1,504 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+"""Two containers of one image: every call counts once.
+
+Two overlays over one lower folder give the provider two paths, but it is one
+file for the kernel. Each "container" is a program with its own mount
+namespace and the overlay at the same path, as in a container. The programs
+count their calls themselves; the report has to show exactly these.
+
+Usage, as root: shared-image-file.py --observer P11SCOPE --out NEW_DIR [CASE...]
+Needs gcc, unshare, mount and SoftHSM. NEW_DIR gets one folder per case and
+results.jsonl. Exit codes: 0 every case passed, 1 a case failed, 2 a harness
+error.
+"""
+
+import argparse
+import json
+import os
+import pathlib
+import select
+import subprocess
+import sys
+import time
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+PROVIDERS = (
+    "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so",
+    "/usr/lib/softhsm/libsofthsm2.so",
+    "/usr/lib64/pkcs11/libsofthsm2.so",
+)
+READY = {"profile": "capturing:", "inventory": "p11scope: pass 0:"}
+PATIENCE = 120
+
+
+class Failure(Exception):
+    """A count is wrong, or the capture did not run."""
+
+
+def run(*command):
+    subprocess.run([str(part) for part in command], check=True, stdout=subprocess.DEVNULL)
+
+
+def read_line(stream, what):
+    ready, _, _ = select.select([stream], [], [], PATIENCE)
+    line = stream.readline() if ready else ""
+    if not line:
+        raise Failure(f"{what}: no answer")
+    return line.strip()
+
+
+class Program:
+    """One running client; `made` is what it says it called."""
+
+    def __init__(self, case, name, merged):
+        self.made = 0
+        self.other = 0
+        # The same path in every container, as an image has it.
+        inside = case.dir / "app"
+        command = (
+            f"mount --bind '{merged}' '{inside}' && exec '{case.client}' '{inside}/provider.so'"
+        )
+        self.child = subprocess.Popen(
+            ["unshare", "--mount", "--propagation", "private", "sh", "-c", command],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+            env={**os.environ, "SOFTHSM2_CONF": str(case.conf)},
+        )
+        self.name = name
+        self.pid = int(self.answer().removeprefix("pid "))
+
+    def answer(self):
+        return read_line(self.child.stdout, f"program {self.name}")
+
+    def step(self, line):
+        self.child.stdin.write(line + "\n")
+        self.child.stdin.flush()
+        return self.answer()
+
+    def load(self):
+        if (answer := self.step("load")) != "loaded":
+            raise Failure(f"program {self.name}: {answer}")
+        self.other += 1  # C_Initialize
+
+    def call(self, threads, count):
+        want = threads * count
+        if self.step(f"info {threads} {count}") != f"made {want}":
+            raise Failure(f"program {self.name} did not make its calls")
+        self.made += want
+
+    def key(self, count):
+        if self.step(f"key {count}") != f"made {count}":
+            raise Failure(f"program {self.name} did not encrypt")
+        # Slot list, session, login and key, then two calls each time.
+        self.other += 4 + 2 * count
+
+    def quit(self):
+        self.child.stdin.write("quit\n")
+        self.child.stdin.close()
+        self.child.wait(PATIENCE)
+
+
+class Case:
+    def __init__(self, options, name):
+        self.name = name
+        self.dir = options.out / name
+        self.dir.mkdir(mode=0o755)
+        (self.dir / "app").mkdir()
+        self.observer = options.observer
+        self.client = options.client
+        self.conf = options.conf
+        self.mounts = []
+        self.programs = []
+        self.capture = None
+        self.settle = options.settle
+        self.discover = options.observer.with_name("p11scope-discover")
+
+    def layer(self, name):
+        """A lower folder with a provider no other program has."""
+        lower = self.dir / name
+        lower.mkdir()
+        provider = lower / "provider.so"
+        source = next(path for path in PROVIDERS if os.path.exists(path))
+        provider.write_bytes(
+            pathlib.Path(source).read_bytes() + f"{self.dir} {os.getpid()}".encode()
+        )
+        provider.chmod(0o755)
+        return lower
+
+    def mount(self, *arguments):
+        target = arguments[-1]
+        target.mkdir(exist_ok=True)
+        run("mount", *arguments)
+        self.mounts.append(target)
+        return target
+
+    def overlay(self, name, lower):
+        top = self.dir / name
+        for part in ("upper", "work"):
+            (top / part).mkdir(parents=True)
+        options = f"lowerdir={lower},upperdir={top}/upper,workdir={top}/work"
+        return self.mount("-t", "overlay", "-o", options, "overlay", top / "merged")
+
+    def program(self, name, merged):
+        self.programs.append(Program(self, name, merged))
+        return self.programs[-1]
+
+    def start(self, command, *arguments):
+        """Starts a capture of the whole system and waits until it counts."""
+        self.report = self.dir / "report.json"
+        if command == "inventory":
+            arguments += ("--duration", "10m")  # Without it one look is all.
+        log = open(self.dir / "observer.log", "w")
+        self.capture = subprocess.Popen(
+            [self.observer, command, "--system", *map(str, arguments), "-o", self.report],
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=log,
+            cwd=self.dir,
+        )
+        end = time.monotonic() + PATIENCE
+        while READY[command] not in (self.dir / "observer.log").read_text():
+            if self.capture.poll() is not None or time.monotonic() > end:
+                raise Failure("the capture did not start")
+            time.sleep(0.1)
+        if command == "inventory":
+            self.wait()  # The hooks of the first pass come after its line.
+
+    def wait(self):
+        """Gives the capture time to see a program that loaded the provider."""
+        time.sleep(self.settle)
+
+    def stop(self):
+        self.capture.send_signal(2)
+        if self.capture.wait(PATIENCE) != 0:
+            raise Failure(f"the capture ended with {self.capture.returncode}")
+        return json.loads(self.report.read_text())
+
+    def close(self):
+        for program in self.programs:
+            if program.child.poll() is None:
+                program.child.kill()
+                program.child.wait()
+        if self.capture and self.capture.poll() is None:
+            self.capture.kill()
+            self.capture.wait()
+        for target in reversed(self.mounts):
+            run("umount", target)
+
+
+def calls(report, function="C_GetInfo"):
+    """The calls of one function in a profile, all files together."""
+    return sum(
+        row.get("calls", 0) for row in report["functions"] if function in row.get("names", [])
+    )
+
+
+def expect(report, *programs):
+    made = sum(program.made for program in programs)
+    if (got := calls(report)) != made:
+        raise Failure(f"{got} calls reported, {made} made")
+    return f"{got} of {made} calls"
+
+
+def pair(case):
+    """Two containers of one image."""
+    lower = case.layer("lower")
+    first = case.overlay("one", lower)
+    second = case.overlay("two", lower)
+    return case.program("one", first), case.program("two", second), first, second
+
+
+def work(*programs):
+    """One call per thread, then many calls in one thread."""
+    for program in programs:
+        program.call(40, 1)
+        program.call(1, 50)
+
+
+def both_before(case):
+    one, two, *_ = pair(case)
+    one.load()
+    two.load()
+    case.start("profile")
+    work(one, two)
+    return expect(case.stop(), one, two)
+
+
+def both_after(case):
+    one, two, *_ = pair(case)
+    case.start("profile")
+    one.load()
+    two.load()
+    case.wait()
+    work(one, two)
+    return expect(case.stop(), one, two)
+
+
+def one_of_each(case):
+    one, two, *_ = pair(case)
+    one.load()
+    case.start("profile")
+    two.load()
+    case.wait()
+    work(one, two)
+    return expect(case.stop(), one, two)
+
+
+def named(case):
+    """Both files are named in advance and hooked before any program loads them."""
+    one, two, first, second = pair(case)
+    case.start(
+        "profile",
+        "--prearm-module", first / "provider.so",
+        "--prearm-module", second / "provider.so",
+    )  # fmt: skip
+    one.load()
+    two.load()
+    case.wait()
+    work(one, two)
+    return expect(case.stop(), one, two)
+
+
+def goes_on_alone(case, one, two):
+    """The program whose file was hooked first ends. The other one loaded the
+    file after that and calls it all the time: the hooks are never off."""
+    one.load()
+    case.start("profile")
+    two.load()
+    case.wait()
+    work(one, two)
+    one.quit()
+    end = time.monotonic() + 2 * case.settle
+    while time.monotonic() < end:
+        two.call(1, 3)
+        time.sleep(0.05)
+    return expect(case.stop(), one, two)
+
+
+def one_ends(case):
+    one, two, *_ = pair(case)
+    return goes_on_alone(case, one, two)
+
+
+def one_ends_no_container(case):
+    """The same with two programs that load one file under one path."""
+    lower = case.layer("lower")
+    return goes_on_alone(case, case.program("one", lower), case.program("two", lower))
+
+
+def copied_up(case):
+    """One container changes its file. Its running program keeps the shared
+    file, a new one there has a file of its own, and the other container is
+    not touched."""
+    one, two, first, second = pair(case)
+    one.load()
+    case.start("profile")
+    two.load()
+    case.wait()
+    work(one, two)
+    os.utime(first / "provider.so")
+    late = case.program("late", first)
+    late.load()
+    case.wait()
+    case.wait()
+    before = one.made + two.made
+    work(two)
+    work(late)
+    report = case.stop()
+    return expect(report, one, two, late) + f", {before} before the change"
+
+
+def look_alikes(case):
+    """Two images that were copied bit by bit: inode number, times and bytes
+    of the provider agree, and still these are two files."""
+    image = case.dir / "one.img"
+    run("truncate", "-s", "32M", image)
+    run("mkfs.ext4", "-q", "-F", image)
+    lower = case.layer("source")
+    disk = case.mount("-o", "loop", image, case.dir / "disk")
+    run("cp", "--preserve=mode", lower / "provider.so", disk)
+    run("umount", case.mounts.pop())
+    run("cp", image, case.dir / "two.img")
+    merged = []
+    for name in ("one", "two"):
+        disk = case.mount("-o", "loop,ro", case.dir / f"{name}.img", case.dir / f"disk-{name}")
+        merged.append(case.overlay(name, disk))
+    stats = [os.stat(path / "provider.so") for path in merged]
+    if len({(stat.st_ino, stat.st_size, stat.st_ctime_ns) for stat in stats}) != 1:
+        raise Failure("the two files do not look alike")
+    one, two = case.program("one", merged[0]), case.program("two", merged[1])
+    one.load()
+    two.load()
+    case.start("profile")
+    work(one, two)
+    return expect(case.stop(), one, two)
+
+
+def expect_inventory(report, *programs):
+    """Every program has all its calls, of any function, and nobody more."""
+    provider = {row["id"] for row in report["modules"] if "/app/" in "".join(row["paths"])}
+    provider |= {row["id"] for row in report["modules"] if "/merged/" in "".join(row["paths"])}
+    callers = {row["id"]: row["pid"] for row in report["callers"]}
+    got = {}
+    for edge in report["edges"]:
+        if edge["module"] in provider:
+            pid = callers[edge["caller"]]
+            got[pid] = got.get(pid, 0) + (edge["entries"]["count"] or 0)
+    made = {program.pid: program.made + program.other for program in programs}
+    if got != made:
+        raise Failure(f"calls by process: {got} reported, {made} made")
+    return f"{sum(got.values())} of {sum(made.values())} calls"
+
+
+def manifests(case, *merged):
+    arguments = []
+    for number, path in enumerate(merged):
+        manifest = case.dir / f"{number}.manifest.json"
+        # On stdout: the helper gives up root before it runs provider code.
+        command = [case.discover, "--module", path / "provider.so"]
+        manifest.write_bytes(subprocess.run(command, check=True, stdout=subprocess.PIPE).stdout)
+        arguments += ["--manifest", manifest]
+    return arguments
+
+
+def inventory_named(case):
+    one, two, first, second = pair(case)
+    one.load()
+    two.load()
+    case.start("inventory", *manifests(case, first, second))
+    work(one, two)
+    for program in (one, two):
+        program.other = 0  # what came before the capture
+    return expect_inventory(case.stop(), one, two)
+
+
+def inventory_prearmed(case):
+    one, two, first, second = pair(case)
+    case.start(
+        "inventory",
+        "--prearm-module", first / "provider.so",
+        "--prearm-module", second / "provider.so",
+    )  # fmt: skip
+    one.load()
+    two.load()
+    case.wait()
+    work(one, two)
+    case.wait()
+    return expect_inventory(case.stop(), one, two)
+
+
+def inventory_first_calls(case):
+    """The first calls of a new program are its own, on an overlay too, and in
+    the container that was not there first."""
+    lower = case.layer("lower")
+    merged, other = case.overlay("one", lower), case.overlay("two", lower)
+    old = case.program("old", merged)
+    old.load()
+    case.start("inventory", *manifests(case, merged))
+    old.other = 0  # what came before the capture
+    old.call(1, 5)
+    news = []
+    for number, place in enumerate((merged, merged, other)):
+        news.append(case.program(f"new-{number}", place))
+        news[-1].load()
+        news[-1].call(1, 2)
+    case.wait()
+    for new in news:
+        new.call(1, 10)
+    case.wait()
+    report = case.stop()
+    for gap in report["gaps"]:
+        if gap["subject"] == "calls not attributed to a process":
+            raise Failure(gap["reason"])
+    return expect_inventory(report, old, *news)
+
+
+def inventory_keys(case):
+    """Each program uses a key of its own; both keys have all their uses."""
+    one, two, first, second = pair(case)
+    one.load()
+    two.load()
+    case.start("inventory", "--key-operations", *manifests(case, first, second))
+    one.other = two.other = 0  # what came before the capture
+    one.key(70)
+    two.key(90)
+    case.wait()
+    report = case.stop()
+    detail = expect_inventory(report, one, two)
+    seen = sorted(row["completed"] for row in report["object_observations"]["key_operations"])
+    if seen != [70, 90]:
+        raise Failure(f"uses by key: {seen} reported, [70, 90] made")
+    return detail + f", uses by key {seen}"
+
+
+CASES = {
+    function.__name__.replace("_", "-"): function
+    for function in (
+        both_before,
+        both_after,
+        one_of_each,
+        named,
+        one_ends,
+        one_ends_no_container,
+        copied_up,
+        look_alikes,
+        inventory_named,
+        inventory_prearmed,
+        inventory_first_calls,
+        inventory_keys,
+    )
+}
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--observer", type=pathlib.Path, required=True)
+    parser.add_argument("--out", type=pathlib.Path, required=True)
+    parser.add_argument("--settle", type=float, default=6)
+    parser.add_argument("cases", nargs="*", metavar="CASE", help=", ".join(CASES))
+    options = parser.parse_args()
+    unknown = set(options.cases) - set(CASES)
+    if unknown or os.geteuid() != 0:
+        print("needs root" if not unknown else f"no such case: {unknown}", file=sys.stderr)
+        return 2
+    options.out.mkdir(mode=0o755)
+    options.out = options.out.resolve()
+    options.observer = options.observer.resolve()
+    options.client = options.out / "client"
+    source = REPO / "tests/fixtures/shared-image-file.c"
+    run("gcc", "-std=gnu17", "-O2", "-o", options.client, source, "-ldl", "-lpthread")
+    tokens = options.out / "tokens"
+    tokens.mkdir()
+    options.conf = options.out / "softhsm2.conf"
+    options.conf.write_text(f"directories.tokendir = {tokens}\nobjectstore.backend = file\n")
+    pins = ("--so-pin", "1234", "--pin", "1234")
+    os.environ["SOFTHSM2_CONF"] = str(options.conf)
+    run("softhsm2-util", "--init-token", "--free", "--label", "shared-image", *pins)
+    failed = False
+    with open(options.out / "results.jsonl", "w") as results:
+        for name in options.cases or CASES:
+            case = Case(options, name)
+            try:
+                detail, passed = CASES[name](case), True
+            except Failure as failure:
+                detail, passed = str(failure), False
+            finally:
+                case.close()
+            failed |= not passed
+            print(f"{'PASS' if passed else 'FAIL'} {name}: {detail}", flush=True)
+            row = {
+                "cell": f"shared-image-{name}",
+                "pass": passed,
+                "qualification": "qualified" if passed else "failed",
+                "detail": detail,
+            }
+            results.write(json.dumps(row) + "\n")
+    return int(failed)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

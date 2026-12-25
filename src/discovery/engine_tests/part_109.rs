@@ -473,11 +473,6 @@ fn facts_assert_twins_match(graph: &Engine, twin: &Engine, label: &str) {
         twin.publish.pinned.revision(),
         "{label}: pins revision"
     );
-    assert_eq!(
-        graph.publish.pinned.has_overlay_uncertainty(),
-        twin.publish.pinned.has_overlay_uncertainty(),
-        "{label}: overlay uncertainty"
-    );
     for view in graph.view_table.views.iter().map(|owner| owner.id()) {
         let left = graph.publish.pinned.view_claims(view);
         let right = twin.publish.pinned.view_claims(view);
@@ -541,7 +536,6 @@ fn collected_graph_matches_conservative_reference() {
     let mut setup_session = ScriptedSession::default();
     facts_queue_rejected_key(&mut engine, &mut setup_session, rejected);
     assert!(engine.inputs.manifests.is_empty());
-    assert!(!engine.publish.pinned.has_overlay_uncertainty());
     let (mut session, release, entered, _returned) = facts_attach_collected_carrier(&engine, false);
     drive_graph_until(&mut engine, &mut session, |_, session, outcome| {
         assert!(outcome.pending);

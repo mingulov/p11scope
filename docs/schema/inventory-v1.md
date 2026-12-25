@@ -615,7 +615,7 @@ and never proves an app identity. See the app identity rows of
   Absence is authoritative (`ended`)
   only after a complete deep scan of the live caller: a module missing
   from a maps match reads `uncertain`. A maps match never comes from a
-  ` (deleted)` mapping, an overlay-collapsed or aliased key, a rejected
+  ` (deleted)` mapping, an aliased key, a rejected
   key, or a filesystem whose inode numbers are not unique (FUSE,
   network filesystems, tmpfs mounted `inode32` or whose mount cannot be
   resolved). One transient proof failure never discards established

@@ -245,7 +245,7 @@ impl Engine {
             };
             let timing_key = pinned.owned_timing_key(object);
             let snapshot = match pinned.file_for(object) {
-                Some(file) => match read_elf_snapshot(file, &mut self.budget) {
+                Some(file) => match read_elf_snapshot(&file, &mut self.budget) {
                     Ok(snapshot) => Some(snapshot),
                     Err(reason) => {
                         collected.required_seed_complete = false;

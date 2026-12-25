@@ -545,9 +545,9 @@ fn loader_pin_reuse_adds_a_view_to_an_existing_exact_loader() {
         .id_for_scanned(&loader_module, loader_module.key, &loader_module.path)
         .unwrap();
     assert!(pins.exactly_matches(local, &engine.publish.pinned, loader));
-    assert!(!std::ptr::eq(
-        pins.file_for(local).unwrap(),
-        engine.publish.pinned.file_for(loader).unwrap()
+    assert!(!std::sync::Arc::ptr_eq(
+        &pins.file_for(local).unwrap(),
+        &engine.publish.pinned.file_for(loader).unwrap()
     ));
     let before = loader_planning_operation_counts(&engine);
     let (candidate, retained_loader) = engine
@@ -627,6 +627,7 @@ fn loader_pin_reuse_preserves_owed_retired_slot_reattachment() {
 
 #[test]
 fn loader_pin_reuse_falls_back_for_cross_overlay_canonicalization() {
+    let_kernel_say_for_test(ScriptedAnswer::OneFile);
     let fixture = LoaderPlanningFixture::new();
     let (mut engine, provider_module, provider, _) = engine_with_overlay(104);
     engine
@@ -647,7 +648,6 @@ fn loader_pin_reuse_falls_back_for_cross_overlay_canonicalization() {
     apply_loader_planning_candidate(&mut engine, settled);
     fixture.warm(&mut engine);
     assert_eq!(engine.publish.facts_revision, engine.publish.published_facts_revision);
-    assert!(!engine.publish.pinned.has_overlay_uncertainty());
     let mut loader_module = overlay_module(overlay_key(102));
     loader_module.tables.clear();
     loader_module.exports.clear();
@@ -674,7 +674,6 @@ fn loader_pin_reuse_falls_back_for_cross_overlay_canonicalization() {
     let loader = loader.expect("the original full path restores the exact loader pin");
     assert_ne!(loader, provider);
     assert!(loader_pins.exactly_matches(local_loader, &candidate.pinned, loader));
-    assert!(candidate.pinned.has_overlay_uncertainty());
     assert_eq!(candidate.plan.modules.len(), 1);
     assert_eq!(candidate.plan.modules[0].object, provider);
     assert!(

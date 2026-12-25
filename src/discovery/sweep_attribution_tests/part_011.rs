@@ -139,7 +139,7 @@ fn privileged_d4_btrfs_zombie_leader_single_survivor_backend_parity() {
                 "fixture: one exact actual proof range"
             );
             assert_eq!(identity(&held), physical);
-            assert_eq!(identity(pins.file_for(object).unwrap()), physical);
+            assert_eq!(identity(&pins.file_for(object).unwrap()), physical);
             assert!(
                 pins.object_unchanged(object)
                     .expect("fixture: actual held anchor unchanged")

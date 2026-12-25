@@ -75,9 +75,9 @@
         assert_eq!(retained.entry_count_for_test(), 1);
         assert_eq!(incoming.entry_count_for_test(), 1);
         assert!(
-            !std::ptr::eq(
-                retained.file_for(retained_id).unwrap(),
-                incoming.file_for(incoming_id).unwrap(),
+            !std::sync::Arc::ptr_eq(
+                &retained.file_for(retained_id).unwrap(),
+                &incoming.file_for(incoming_id).unwrap(),
             ),
             "each view opens its own fd before sharing",
         );

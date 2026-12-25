@@ -148,17 +148,17 @@ impl From<scopekit_identity::StatFileId> for MappedFileIdentity {
 }
 
 /// Keeps exactly the candidate ranges (selected by the non-unique maps key)
-/// whose mapped file is the watched one. A colliding file's ranges are
+/// whose mapped file is the watched one, which can show more than one identity. A colliding file's ranges are
 /// dropped; any range whose identity cannot be read refuses the whole scan
 /// (it may have changed under the read), never a silent keep.
 pub(crate) fn confirm_identity(
     ranges: Vec<MapRange>,
-    watched: MappedFileIdentity,
+    watched: &[MappedFileIdentity],
     mut stat: impl FnMut(u64, u64) -> Result<MappedFileIdentity, String>,
 ) -> Result<Vec<MapRange>, String> {
     let mut kept = Vec::with_capacity(ranges.len());
     for range in ranges {
-        if stat(range.start, range.end)? == watched {
+        if watched.contains(&stat(range.start, range.end)?) {
             kept.push(range);
         }
     }

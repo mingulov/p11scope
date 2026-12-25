@@ -674,9 +674,64 @@ fn inventory_pin_drift_before_or_during_attach_refuses_success_and_cleans_links(
         assert!(format!("{:#}", failure.error).contains("changed"));
         assert!(targets.provider_changed());
         assert!(io.state.lock().unwrap().live.is_empty());
+        if during {
+            assert!(format!("{:#}", failure.error).contains("while attaching"));
+        }
         if !during {
             assert!(io.state.lock().unwrap().requests.is_empty());
         }
+    }
+}
+
+/// A container can change its copy between the look at the file and the hook.
+/// On an overlay the hook is on the changed file then.
+#[test]
+fn a_hook_set_while_its_file_changed_is_taken_back() {
+    let change = |fixture: &Fixture| {
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&fixture.path)
+            .unwrap();
+        file.write_all(&[0]).unwrap();
+    };
+    for changed in [false, true] {
+        // A profile session.
+        let fixture = Fixture::new();
+        let hook = fixture.pins.hook_file(fixture.object).unwrap();
+        let mut files = crate::attach::probes_multi::HookFiles::default();
+        let path = files.add(hook.clone());
+        let link = files.hook(&path, || {
+            if changed {
+                change(&fixture);
+            }
+            Ok(std::fs::File::open("/dev/null")?.into())
+        });
+        match link {
+            Ok(_) => assert!(!changed),
+            Err(error) => {
+                assert!(changed);
+                assert_eq!(error.to_string(), "the file changed while attaching");
+            }
+        }
+
+        // An inventory group; the link that cannot be taken back is kept.
+        let mut io = LinkIo {
+            fail_detach: BTreeSet::from([1]),
+            ..LinkIo::default()
+        };
+        let links = (0..2)
+            .map(|_| {
+                let request = InventoryAttachRequest::Lifecycle {
+                    program: "p",
+                    tracepoint: "t",
+                };
+                io.attach(request).unwrap()
+            })
+            .collect();
+        let refused = Vec::new();
+        let group = InventoryGroupAttach { links, refused }.unless_changed(&mut io, &hook, 3);
+        let expected = if changed { (1, 3) } else { (2, 0) };
+        assert_eq!((group.links.len(), group.refused.len()), expected);
     }
 }
 

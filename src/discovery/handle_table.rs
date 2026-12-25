@@ -48,7 +48,6 @@ pub(crate) struct Row {
     mapped: Option<MappedFile>,
     pin: Pin,
     overlay: bool,
-    collapsed: bool,
 }
 
 impl Row {
@@ -59,7 +58,6 @@ impl Row {
     fn reusable_mapped(&self, live: &std::fs::File) -> Option<MappedFile> {
         self.mapped.filter(|mapped| {
             !self.overlay
-                && !self.collapsed
                 && retainable_for(mapped, live)
                 && pin_of(live).is_ok_and(|current| current == self.pin)
         })
@@ -349,7 +347,6 @@ impl HandleTable {
                 pin: scopekit_identity::file::change::pin_of(existing.arc())
                     .expect("adopt_existing stats a live handle"),
                 overlay: false,
-                collapsed: false,
             },
         );
         self.admits = self.admits.saturating_add(1);
@@ -514,7 +511,6 @@ impl HandleTable {
         self.rows.iter().any(|((key, _), row)| {
             key.maps == *maps
                 && !row.overlay
-                && !row.collapsed
                 && row.file.upgrade().is_some_and(|live| {
                     row.reusable_mapped(&live).is_some_and(|lender| {
                         lender.key_is_identity(p11scope_manifest::identity::maps_file_key(*maps))
@@ -524,7 +520,7 @@ impl HandleTable {
     }
 
     /// Route one proven pin: its table key plus whether it may share.
-    /// Empty-digest, non-unique, `pre_copy_up` and `collapsed` pins
+    /// Empty-digest, non-unique, and `pre_copy_up` pins
     /// take a fresh nonzero nonce, skip the lookup and insert-or-defer
     /// on their own row. An unreadable fstat fails closed the same way.
     fn derive_key(&mut self, meta: &EntryMeta, file: &std::fs::File) -> (ProvenKey, bool) {
@@ -533,11 +529,8 @@ impl HandleTable {
             .metadata()
             .ok()
             .map(|metadata| StatFileId::from_word(metadata.dev(), metadata.ino()));
-        let dedupable = identity.is_some()
-            && !meta.sha256.is_empty()
-            && meta.unique
-            && !meta.pre_copy_up
-            && !meta.collapsed;
+        let dedupable =
+            identity.is_some() && !meta.sha256.is_empty() && meta.unique && !meta.pre_copy_up;
         let nonce = if dedupable {
             0
         } else {
@@ -589,7 +582,6 @@ impl HandleTable {
                 mapped: meta.mapped,
                 pin: meta.pin,
                 overlay: meta.overlay,
-                collapsed: meta.collapsed,
             },
         );
         self.admits = self.admits.saturating_add(1);

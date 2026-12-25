@@ -390,10 +390,7 @@
             "the twin holds a distinct open of one file"
         );
         assert!(pins.exactly_matches(id_a, &other, id_b));
-        let retained = RetainedInventoryTarget {
-            entry: entry_a,
-            changed: std::cell::Cell::new(false),
-        };
+        let retained = RetainedInventoryTarget::of(entry_a);
         assert!(retained.same_object_as(&other, id_b));
         let mut merged = pins;
         let skipped = merged.absorb(other);
@@ -442,10 +439,7 @@
             "the twin carries the other domain's device"
         );
         assert!(pins_a.exactly_matches(id_a, &pins_b, id_b));
-        let retained = RetainedInventoryTarget {
-            entry: entry_a.clone(),
-            changed: std::cell::Cell::new(false),
-        };
+        let retained = RetainedInventoryTarget::of(entry_a.clone());
         assert!(retained.same_object_as(&pins_b, id_b));
         let mut merged = pins_a;
         let skipped = merged.absorb(pins_b);

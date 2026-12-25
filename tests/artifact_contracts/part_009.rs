@@ -604,7 +604,7 @@ fn knative_lane_uses_the_exact_manifest_only_shared_overlay_oracle() {
     let lane13_dispatch = between(
         &checker,
         "if argv[0] == \"lane13-knative-metrics\"",
-        "elif argv[0] == \"shared-layer-metrics\"",
+        "elif argv[0] == \"lane02-owned-run-metrics\"",
     );
     assert!(
         checker.contains("validate_lane13_knative_metrics(lane13, {\"C_Initialize\": 1})"),

@@ -1,0 +1,761 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! The one owner of the rule "these files are one file for the kernel".
+//!
+//! Two containers of one image each have their own path, device and mount for a
+//! library, but overlayfs maps the file of the shared layer for both. A hook
+//! belongs to the kernel's file, so hooks through both paths report each call
+//! twice. Bytes, sizes and times that agree only say which files to ask about;
+//! the kernel says which of them are one. Without its answer the files stay
+//! apart: a call reported twice is better than a file that is not watched.
+//!
+//! Files that are one become one object, which keeps every name it has. While
+//! one name still shows the file as it was, the object is unchanged: a
+//! container that changes its copy, or ends, takes only its own name along.
+//!
+//! `inventory` opens the files anew in every pass, and keeps the files that
+//! were named to it apart from those that it found. The names of a file are
+//! remembered while anybody uses it, so all of these come to one object, under
+//! the name that was there first.
+
+use super::*;
+use crate::discovery::instances::MappedFileIdentity;
+use scopekit_uprobe_multi::first_same_file;
+use std::sync::{Mutex, MutexGuard, OnceLock, Weak};
+use std::time::{Duration, Instant};
+
+/// How long files stay apart before the kernel is asked again after it could
+/// not answer.
+const ASK_AGAIN: Duration = Duration::from_secs(5);
+
+/// How the row about files without an answer begins.
+pub(crate) const NO_ANSWER: &str =
+    "the kernel could not say whether the files with these bytes are one file";
+
+/// One path to the file of an object, with the file opened through it.
+#[derive(Debug, Clone)]
+pub(crate) struct Name {
+    raw: RawObjectInstance,
+    mapping: MappingFileKey,
+    pub(super) fd_dev: u64,
+    file: TableHandle,
+    /// As it was pinned: tells names apart. Whether it still is that file is for
+    /// `proof` to say.
+    pub(super) pin: Pin,
+    proof: FileProof,
+    mapped: Option<MappedFile>,
+    path: String,
+    overlay: bool,
+    probed_maps_unproven: bool,
+    probed_maps_key: Option<ObjectKey>,
+}
+
+impl Name {
+    fn of(entry: &Entry) -> Self {
+        Self {
+            raw: entry.raw.clone(),
+            mapping: entry.mapping,
+            fd_dev: entry.fd_dev,
+            file: entry.file.clone(),
+            pin: entry.pin,
+            proof: entry.proof.clone(),
+            mapped: entry.mapped,
+            path: entry.path.clone(),
+            overlay: entry.overlay,
+            probed_maps_unproven: entry.probed_maps_unproven,
+            probed_maps_key: entry.probed_maps_key,
+        }
+    }
+
+    /// Whether the path still leads to the file it led to. A copy in the upper
+    /// layer always has a new change time.
+    fn stands(&self) -> bool {
+        self.proof.stands(&self.file)
+    }
+
+    fn same_as(&self, other: &Self) -> bool {
+        self.raw == other.raw && self.pin == other.pin && self.fd_dev == other.fd_dev
+    }
+
+    fn same_opening(&self, entry: &Entry) -> bool {
+        self.mapping == entry.mapping
+            && self.fd_dev == entry.fd_dev
+            && self.proof.same_reading(&entry.proof)
+            && file_inodes_are_unique(&self.file)
+            && file_inodes_are_unique(&entry.file)
+            || self.raw.key == entry.raw.key
+                && self.proof.same_reading(&entry.proof)
+                && same_kernel_file(&self.file, &entry.file)
+    }
+
+    fn keys(&self) -> impl Iterator<Item = ObjectKey> {
+        [Some(self.raw.key), self.probed_maps_key]
+            .into_iter()
+            .flatten()
+    }
+}
+
+/// All names of an object that has more than one, its present one included.
+/// Copies of an entry share them: that two paths are one file is a fact about
+/// the kernel's files, not about one plan.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Names(Arc<Known>);
+
+#[derive(Debug, Default)]
+struct Known {
+    names: Mutex<Vec<Name>>,
+    /// The name the file was first known by, also when nobody uses it any more.
+    /// Module numbers, counts and hooks go by it, so they stay when the
+    /// container ends that was there first.
+    first: OnceLock<(MappingFileKey, u64, Pin)>,
+}
+
+impl Names {
+    pub(super) fn list(&self) -> MutexGuard<'_, Vec<Name>> {
+        self.0
+            .names
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    fn is(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// Whether both are names of one file. Two lists are not made one everywhere
+    /// when a name is found to be in both.
+    pub(crate) fn are_of_one_file(&self, other: &Self) -> bool {
+        if self.is(other) {
+            return !self.list().is_empty();
+        }
+        let theirs = other.list().clone();
+        let ours = self.list();
+        ours.iter().any(|name| {
+            theirs
+                .iter()
+                .any(|other| name.same_as(other) && name.mapping == other.mapping)
+        })
+    }
+
+    pub(crate) fn are_several(&self) -> bool {
+        self.list().len() > 1
+    }
+
+    /// The keys under which maps show the file, by any of its names.
+    pub(crate) fn maps_keys(&self) -> Vec<ObjectKey> {
+        self.list().iter().flat_map(Name::keys).collect()
+    }
+
+    /// The device and inode that `stat` shows for the file when a program has it
+    /// mapped, by any of its names. After a change in a container its name
+    /// shows the same for the old file and for the new one: only for a question
+    /// where the wrong file does no harm take `changed` ones too.
+    pub(crate) fn mapped_as(&self, changed: bool) -> Vec<MappedFileIdentity> {
+        let names = self.list();
+        let names = names.iter().filter(|name| changed || name.stands());
+        let shown = names.map(|name| MappedFileIdentity {
+            dev: name.fd_dev,
+            ino: name.pin.parts().0,
+        });
+        shown.collect()
+    }
+
+    fn first_standing(&self) -> Option<Name> {
+        self.list().iter().find(|name| name.stands()).cloned()
+    }
+
+    /// Elsewhere one file has one device and inode, and is one object anyway.
+    fn on_an_overlay(&self) -> bool {
+        self.list().iter().any(|name| name.overlay)
+    }
+
+    fn add(&self, name: Name) {
+        let first = || (name.mapping, name.fd_dev, name.pin);
+        self.0.first.get_or_init(first);
+        let mut list = self.list();
+        if !list.iter().any(|known| known.same_as(&name)) {
+            list.push(name);
+        }
+    }
+}
+
+impl Entry {
+    /// The answer for the object, of `own` for the file it goes by: while another
+    /// name still shows the file, the object is proven.
+    pub(super) fn by_any_name(&self, own: FileAnswer) -> FileAnswer {
+        if own != FileAnswer::Proven && self.other_standing().is_some() {
+            return FileAnswer::Proven;
+        }
+        own
+    }
+
+    /// Whether the file that the object goes by is as it was.
+    fn own_stands(&self) -> bool {
+        self.proof.stands(&self.file)
+    }
+
+    /// Another name that still shows the file, when the own one does not.
+    fn other_standing(&self) -> Option<Name> {
+        // The own name is one of them.
+        self.has_names()
+            .then(|| self.names.first_standing())
+            .flatten()
+    }
+
+    /// Whether the own file is as it was pinned, so that an answer about it is
+    /// one about the object. Scripted answers are for files that tests make up.
+    fn may_be_asked_about(&self) -> bool {
+        #[cfg(test)]
+        if with_seen(|seen| seen.script.is_some()) {
+            return true;
+        }
+        self.own_stands()
+    }
+
+    /// The opened file that still is the pinned one, for whoever reads or hooks
+    /// it: the same that makes [`Self::ask`] say proven. The own one if none is.
+    pub(super) fn standing_file(&self) -> TableHandle {
+        self.standing().0
+    }
+
+    /// The file of [`Self::standing_file`] with its proof and its device.
+    pub(super) fn standing(&self) -> (TableHandle, FileProof, u64) {
+        let own = || (self.file.clone(), self.proof.clone(), self.fd_dev);
+        if !self.has_names() || self.own_stands() {
+            return own();
+        }
+        self.other_standing()
+            .map_or_else(own, |name| (name.file, name.proof, name.fd_dev))
+    }
+
+    /// Whether the object has a name under `key` that still leads to its file.
+    pub(super) fn has_standing_name(&self, key: ObjectKey) -> bool {
+        let names = self.names.list();
+        names
+            .iter()
+            .any(|name| name.raw.key == key && name.stands())
+    }
+
+    /// The file opened under the name `raw`, or the one the object goes by.
+    pub(super) fn file_named(&self, raw: &RawObjectInstance) -> TableHandle {
+        let names = self.names.list();
+        let name = names.iter().find(|name| name.raw == *raw);
+        name.map_or_else(|| self.file.clone(), |name| name.file.clone())
+    }
+
+    /// Whether every one of `keys` belongs to a name of the object. Also a name
+    /// that shows another file by now: a program that loaded the library before
+    /// that still has the old file under it. This only selects; what a program
+    /// has mapped is proven where it is bound.
+    pub(super) fn is_named_by(&self, keys: &BTreeSet<ObjectKey>) -> bool {
+        let names = self.names.list();
+        keys.iter().all(|key| {
+            *key == self.raw.key
+                || self.probed_maps_key == Some(*key)
+                || names.iter().any(|name| name.keys().any(|it| it == *key))
+        })
+    }
+
+    /// Whether the file behind `other`, or one of its names, was opened through
+    /// a name of this object.
+    pub(super) fn shares_a_name(&self, other: &Entry) -> bool {
+        if self.sha256.is_empty() || self.sha256 != other.sha256 {
+            return false;
+        }
+        let known = |names: &Entry, entry: &Entry| {
+            names.names.list().iter().any(|it| it.same_opening(entry))
+        };
+        if known(self, other) || known(other, self) {
+            return true;
+        }
+        self.names.are_of_one_file(&other.names)
+    }
+
+    /// The mapping, device and pin the object goes by as long as it is known.
+    pub(super) fn known_as(&self) -> (MappingFileKey, u64, Pin) {
+        let own = (self.mapping, self.fd_dev, self.pin);
+        self.names.0.first.get().copied().unwrap_or(own)
+    }
+
+    pub(super) fn has_names(&self) -> bool {
+        self.names.are_several()
+    }
+
+    /// Takes over every name of `other`, which is the same file.
+    pub(super) fn take_names(&self, other: &Entry) {
+        if self.names.is(&other.names) {
+            return;
+        }
+        self.names.add(Name::of(self));
+        self.names.add(Name::of(other));
+        let theirs = other.names.list().clone();
+        for name in theirs {
+            self.names.add(name);
+        }
+    }
+
+    /// Goes on under another name that `may_stand` for the object. The hooks
+    /// stay where they are: it is the same file. `false` when there is none.
+    fn go_on_as(&mut self, may_stand: impl Fn(&Name) -> bool) -> bool {
+        let next = {
+            let names = self.names.list();
+            names
+                .iter()
+                .find(|name| !name.same_as(&Name::of(self)) && may_stand(name) && name.stands())
+                .cloned()
+        };
+        next.map(|next| self.become_name(next)).is_some()
+    }
+
+    fn become_name(&mut self, next: Name) {
+        self.pre_copy_up = next.raw.pre_copy_up;
+        self.raw = next.raw;
+        self.mapping = next.mapping;
+        self.fd_dev = next.fd_dev;
+        self.file = next.file;
+        self.pin = next.pin;
+        self.proof = next.proof;
+        self.mapped = next.mapped;
+        self.path = next.path;
+        self.overlay = next.overlay;
+        self.probed_maps_unproven = next.probed_maps_unproven;
+        self.probed_maps_key = next.probed_maps_key;
+    }
+}
+
+impl PinnedObjects {
+    /// Whether a path that still leads to the object shows this device and inode
+    /// to `stat`.
+    pub(crate) fn is_shown_as(&self, id: PinnedObjectId, identity: (u64, u64)) -> bool {
+        let shown = |name: &Name| (name.fd_dev, name.pin.parts().0) == identity && name.stands();
+        self.by_id
+            .get(&id)
+            .is_some_and(|entry| shown(&Name::of(entry)) || entry.names.list().iter().any(shown))
+    }
+
+    /// Takes `key` from the objects that have another name: another file, or a
+    /// contradiction, is there now.
+    pub(super) fn take_name_away(&mut self, key: ObjectKey) {
+        for entry in self.by_id.values_mut() {
+            if entry.raw.key == key {
+                entry.go_on_as(|name| name.raw.key != key);
+            }
+            if entry.raw.key != key {
+                entry.names.list().retain(|name| name.raw.key != key);
+            }
+        }
+    }
+
+    /// The object under `key` whose own file there was changed while another
+    /// name still shows the old one: it leaves the key to the new file.
+    pub(super) fn yield_changed_name(&mut self, key: ObjectKey) {
+        for entry in self.by_id.values_mut() {
+            if entry.raw.key == key && !entry.own_stands() {
+                entry.go_on_as(|name| name.raw.key != key);
+            }
+        }
+    }
+
+    /// Goes on under a name that is in use and still shows the file, and drops
+    /// the names no process and no input uses any more: a container that ended
+    /// does not keep its files open here.
+    fn drop_unused_names(&mut self) {
+        let used = &self.raw_to_id;
+        for (id, entry) in &mut self.by_id {
+            if entry.names.list().is_empty() {
+                continue;
+            }
+            let in_use = |raw: &RawObjectInstance| used.get(raw) == Some(id);
+            let changed = !entry.own_stands();
+            if changed || !in_use(&entry.raw) {
+                entry.go_on_as(|name| in_use(&name.raw));
+            }
+            let own = Name::of(entry);
+            entry
+                .names
+                .list()
+                .retain(|name| name.same_as(&own) || in_use(&name.raw));
+        }
+    }
+
+    /// As [`Self::drop_unused_names`] for files that one pass opened: the name
+    /// that was first stays, because the hooks and the report have it, and so do
+    /// names that no pass found.
+    fn go_on_as_before(&mut self) {
+        let used = &self.raw_to_id;
+        for (id, entry) in &mut self.by_id {
+            if !entry.names.on_an_overlay() {
+                continue;
+            }
+            let mut first = true;
+            entry.names.list().retain(|name| {
+                std::mem::take(&mut first)
+                    || name.raw.mount_namespace.is_none()
+                    || used.get(&name.raw) == Some(id)
+            });
+            if let Some(before) = entry.names.first_standing()
+                && !before.same_as(&Name::of(entry))
+            {
+                entry.become_name(before);
+            }
+        }
+    }
+}
+
+/// What is known about files. A file is known by the opened file itself: a
+/// device number goes to the next container when one has ended.
+#[derive(Default)]
+struct Seen {
+    known: Vec<(String, Weak<Known>)>,
+    apart: Vec<Vec<Weak<std::fs::File>>>,
+    /// By digest: why the kernel did not answer, and when it is asked again.
+    unanswered: BTreeMap<String, (String, Instant)>,
+    #[cfg(test)]
+    script: Option<ScriptedAnswer>,
+}
+
+/// Passes run on more than one thread; tests must not see each other's files.
+#[cfg(not(test))]
+fn with_seen<R>(ask: impl FnOnce(&mut Seen) -> R) -> R {
+    static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+    let mut seen = SEEN.lock().unwrap_or_else(|poison| poison.into_inner());
+    ask(seen.get_or_insert_default())
+}
+
+#[cfg(test)]
+fn with_seen<R>(ask: impl FnOnce(&mut Seen) -> R) -> R {
+    thread_local! {
+        static SEEN: std::cell::RefCell<Seen> = std::cell::RefCell::default();
+    }
+    SEEN.with_borrow_mut(ask)
+}
+
+/// What a test lets the kernel say about files with the same bytes.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScriptedAnswer {
+    OneFile,
+    Apart,
+    /// No answer for the files with this digest; the others are one file.
+    Unavailable(&'static str),
+}
+
+#[cfg(test)]
+pub(crate) fn let_kernel_say_for_test(answer: ScriptedAnswer) {
+    with_seen(|seen| {
+        *seen = Seen {
+            script: Some(answer),
+            ..Seen::default()
+        }
+    });
+}
+
+/// A file to ask about: one that is known, or a new object.
+struct Candidate {
+    file: Arc<std::fs::File>,
+    overlay: bool,
+    names: Names,
+    new: Option<PinnedObjectId>,
+}
+
+impl Seen {
+    fn known(&mut self, sha256: &str) -> Vec<Names> {
+        self.known.retain(|(_, names)| names.strong_count() > 0);
+        self.known
+            .iter()
+            .filter(|(digest, _)| digest == sha256)
+            .filter_map(|(_, names)| names.upgrade().map(Names))
+            .collect()
+    }
+
+    fn remember(&mut self, sha256: &str, names: &Names) {
+        self.known
+            .push((sha256.to_string(), Arc::downgrade(&names.0)));
+    }
+
+    fn forget(&mut self, names: &Names) {
+        self.known
+            .retain(|(_, known)| !std::ptr::eq(known.as_ptr(), Arc::as_ptr(&names.0)));
+    }
+
+    fn are_apart(&self, files: &[Candidate]) -> bool {
+        self.apart.iter().any(|known| {
+            files.iter().all(|it| {
+                known
+                    .iter()
+                    .any(|file| std::ptr::eq(file.as_ptr(), Arc::as_ptr(&it.file)))
+            })
+        })
+    }
+
+    fn note_apart(&mut self, files: Vec<Weak<std::fs::File>>) {
+        for known in &mut self.apart {
+            known.retain(|file| file.strong_count() > 0);
+        }
+        self.apart.retain(|known| known.len() > 1);
+        if files.len() > 1 {
+            self.apart.push(files);
+        }
+    }
+}
+
+/// Files with the same bytes to ask about. The known ones come first.
+struct Question {
+    sha256: String,
+    path: String,
+    files: Vec<Candidate>,
+    /// How many of the known ones, all or none, were told apart before.
+    settled: usize,
+}
+
+/// Files with the same bytes, of which at least one is on an overlay and one is
+/// in `pinned`, that are as they were pinned and not known to be apart.
+fn may_be_one_file(pinned: &PinnedObjects) -> Vec<Question> {
+    let mut by_digest: BTreeMap<&str, Vec<PinnedObjectId>> = BTreeMap::new();
+    for (id, entry) in &pinned.by_id {
+        if !entry.sha256.is_empty() {
+            by_digest.entry(&entry.sha256).or_default().push(*id);
+        }
+    }
+    let mut questions = Vec::new();
+    for (sha256, ids) in by_digest {
+        let known = with_seen(|seen| seen.known(sha256));
+        let mut files: Vec<_> = known
+            .iter()
+            .filter_map(|names| {
+                let names = names.clone();
+                let name = names.first_standing()?;
+                Some(Candidate {
+                    file: name.file.arc().clone(),
+                    overlay: name.overlay,
+                    names,
+                    new: None,
+                })
+            })
+            .collect();
+        let apart = files.len() < 2 || with_seen(|seen| seen.are_apart(&files));
+        let settled = if apart { files.len() } else { 0 };
+        files.extend(ids.iter().filter_map(|id| {
+            let entry = &pinned.by_id[id];
+            let is_known = known.iter().any(|names| names.is(&entry.names));
+            let new = !is_known && entry.may_be_asked_about();
+            new.then(|| Candidate {
+                file: entry.file.arc().clone(),
+                overlay: entry.overlay,
+                names: entry.names.clone(),
+                new: Some(*id),
+            })
+        }));
+        if files.len() >= 2 && files.len() > settled && files.iter().any(|it| it.overlay) {
+            questions.push(Question {
+                sha256: sha256.to_string(),
+                path: pinned.by_id[&ids[0]].path.clone(),
+                files,
+                settled,
+            });
+        }
+    }
+    questions
+}
+
+/// For every file the index of the first one that is the same file. Files that
+/// got no answer are not asked about again at once.
+fn ask_kernel(question: &Question) -> Result<Vec<usize>, String> {
+    let now = crate::clock::now();
+    let waiting = with_seen(|seen| seen.unanswered.get(&question.sha256).cloned());
+    if let Some((why, until)) = waiting
+        && now < until
+    {
+        return Err(why);
+    }
+    let answer = answer_of_kernel(question);
+    with_seen(|seen| match &answer {
+        Ok(_) => drop(seen.unanswered.remove(&question.sha256)),
+        Err(why) => {
+            let until = now + ASK_AGAIN;
+            let unanswered = &mut seen.unanswered;
+            unanswered.retain(|_, (_, until)| now < *until);
+            unanswered.insert(question.sha256.clone(), (why.clone(), until));
+        }
+    });
+    answer
+}
+
+fn answer_of_kernel(question: &Question) -> Result<Vec<usize>, String> {
+    let files = &question.files;
+    #[cfg(test)]
+    if let Some(answer) = with_seen(|seen| seen.script) {
+        return match answer {
+            ScriptedAnswer::OneFile => Ok(vec![0; files.len()]),
+            ScriptedAnswer::Apart => Ok((0..files.len()).collect()),
+            ScriptedAnswer::Unavailable(sha256) if sha256 == question.sha256 => {
+                Err("scripted".into())
+            }
+            ScriptedAnswer::Unavailable(_) => Ok(vec![0; files.len()]),
+        };
+    }
+    let files: Vec<&std::fs::File> = files.iter().map(|it| it.file.as_ref()).collect();
+    first_same_file(&files, question.settled).map_err(|error| error.to_string())
+}
+
+/// Gives every object the names of its file: those that are known by the
+/// opened file, and those that the kernel says are the same.
+fn name_objects(pinned: &mut PinnedObjects) -> Vec<Skipped> {
+    for entry in pinned.by_id.values_mut() {
+        if entry.sha256.is_empty() {
+            continue;
+        }
+        let known = with_seen(|seen| seen.known(&entry.sha256));
+        if known.iter().any(|names| names.is(&entry.names)) {
+            continue;
+        }
+        // Another copy of the entry may have been joined to a file since, and
+        // left this one a list that is not known any more.
+        let same = |names: &Names| {
+            names.list().iter().any(|name| name.same_opening(entry))
+                || names.are_of_one_file(&entry.names)
+        };
+        if let Some(names) = known.into_iter().find(same) {
+            names.add(Name::of(entry));
+            for name in entry.names.list().clone() {
+                names.add(name);
+            }
+            entry.names = names;
+        }
+    }
+    let mut rows = Vec::new();
+    for question in may_be_one_file(pinned) {
+        let first = match ask_kernel(&question) {
+            Ok(first) => first,
+            Err(why) => {
+                rows.push(Skipped {
+                    subject: question.path,
+                    reason: format!(
+                        "{NO_ANSWER} ({why}); each is watched on its own, and a call may be \
+                         counted at more than one of them"
+                    ),
+                });
+                continue;
+            }
+        };
+        let files = question.files;
+        // The answer is about the files as they are now, the pins are older.
+        let stand = files.iter().all(|it| match it.new {
+            Some(id) => pinned.by_id[&id].may_be_asked_about(),
+            None => it.names.first_standing().is_some_and(|name| {
+                // The first name may have changed since, and another stands now.
+                Arc::ptr_eq(name.file.arc(), &it.file)
+            }),
+        });
+        if !stand {
+            continue;
+        }
+        for (at, file) in files.iter().enumerate() {
+            if let Some(id) = file.new {
+                file.names.add(Name::of(&pinned.by_id[&id]));
+            }
+            if first[at] == at {
+                continue;
+            }
+            let kept = &files[first[at]].names;
+            for name in file.names.list().clone() {
+                kept.add(name);
+            }
+            with_seen(|seen| seen.forget(&file.names));
+            for entry in pinned.by_id.values_mut() {
+                if entry.names.is(&file.names) {
+                    entry.names = kept.clone();
+                }
+            }
+        }
+        let apart = files.iter().enumerate().filter(|(at, _)| first[*at] == *at);
+        let apart = apart.map(|(_, it)| Arc::downgrade(&it.file)).collect();
+        with_seen(|seen| seen.note_apart(apart));
+    }
+    for entry in pinned.by_id.values() {
+        if entry.sha256.is_empty() {
+            continue;
+        }
+        if entry.names.list().is_empty() {
+            entry.names.add(Name::of(entry));
+        }
+        with_seen(|seen| {
+            if !seen
+                .known(&entry.sha256)
+                .iter()
+                .any(|it| it.is(&entry.names))
+            {
+                seen.remember(&entry.sha256, &entry.names);
+            }
+        });
+    }
+    rows
+}
+
+/// Whether two files that maps show under one number are one file. Kernels
+/// before 6.8 show the number of the shared layer's file for every container.
+pub(super) fn are_one_file(known: &mut Entry, new: &mut Entry) -> bool {
+    if !(known.overlay || new.overlay) || known.sha256 != new.sha256 {
+        return false;
+    }
+    let mut both = PinnedObjects::empty();
+    let ids = [PinnedObjectId(0), PinnedObjectId(1)];
+    both.by_id = BTreeMap::from([(ids[0], known.clone()), (ids[1], new.clone())]);
+    name_objects(&mut both);
+    known.names = both.by_id[&ids[0]].names.clone();
+    new.names = both.by_id[&ids[1]].names.clone();
+    known.names.is(&new.names)
+}
+
+/// Makes one object of the files that are one for the kernel. The object that
+/// is known longest stays, with its hooks. Returns how many were folded, and a
+/// row when the kernel could not be asked.
+pub fn fold_same_kernel_files(pinned: &mut PinnedObjects) -> (usize, Vec<Skipped>) {
+    pinned.drop_unused_names();
+    let rows = name_objects(pinned);
+    (fold_by_names(pinned), rows)
+}
+
+/// The same for files that were opened anew, beside objects that others hold:
+/// the object also gets the name that it has there.
+pub(crate) fn fold_newly_opened(pinned: &mut PinnedObjects) -> (usize, Vec<Skipped>) {
+    let rows = name_objects(pinned);
+    let folded = fold_by_names(pinned);
+    pinned.go_on_as_before();
+    (folded, rows)
+}
+
+fn fold_by_names(pinned: &mut PinnedObjects) -> usize {
+    let mut folded: BTreeMap<PinnedObjectId, PinnedObjectId> = BTreeMap::new();
+    let mut kept: Vec<(PinnedObjectId, Names)> = Vec::new();
+    for (id, entry) in &pinned.by_id {
+        if !entry.names.on_an_overlay() {
+            continue;
+        }
+        match kept.iter().find(|(_, names)| names.is(&entry.names)) {
+            Some((first, _)) => {
+                folded.insert(*id, *first);
+            }
+            None => kept.push((*id, entry.names.clone())),
+        }
+    }
+    if folded.is_empty() {
+        return 0;
+    }
+    for id in pinned.raw_to_id.values_mut() {
+        if let Some(kept) = folded.get(id) {
+            *id = *kept;
+        }
+    }
+    for claims in pinned.ownership.values_mut() {
+        claims.remap(&folded);
+    }
+    // What was proved about the offsets of a file is proved again for the kept
+    // object by the next strict bind.
+    pinned.scrub_proven_targets(folded.keys().copied());
+    for id in folded.keys() {
+        pinned.by_id.remove(id);
+    }
+    pinned.bump_revision();
+    folded.len()
+}

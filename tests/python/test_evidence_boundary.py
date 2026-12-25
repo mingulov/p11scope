@@ -2365,7 +2365,6 @@ ENTRY_BASES = {
     "validate_proxy_capacity_fallback": ("metrics", ()),
     "validate_clean_metrics": ("metrics", ("expected",)),
     "validate_lane02_owned_run_metrics": ("metrics", ("expected", "never")),
-    "validate_shared_layer_metrics": ("metrics", ("expected",)),
     "validate_lane13_knative_metrics": ("metrics", ("expected",)),
     "validate_canary": ("canary", ()),
     "validate_induced": ("induced", ()),
@@ -2384,7 +2383,6 @@ NESTED_ENTRIES = (
     "validate_proxy_capacity_fallback",
     "validate_clean_metrics",
     "validate_lane02_owned_run_metrics",
-    "validate_shared_layer_metrics",
     "validate_lane13_knative_metrics",
     "validate_canary",
     "validate_induced",
@@ -2423,8 +2421,6 @@ def call_entry_fn(function, module, name, document):
         return function(document, {})
     if name == "validate_lane02_owned_run_metrics":
         return function(document, {}, "never")
-    if name == "validate_shared_layer_metrics":
-        return function(document, {})
     if name == "validate_lane13_knative_metrics":
         return function(document, {})
     return function(document)
@@ -2495,7 +2491,7 @@ class WiringTests(unittest.TestCase):
         cls.tree = checker_tree()
 
     def test_every_entry_calls_the_boundary_first(self):
-        self.assertEqual(len(ENTRY_BASES), 13)
+        self.assertEqual(len(ENTRY_BASES), 12)
         for name in ENTRY_BASES:
             with self.subTest(entry=name):
                 statement = first_call_statement(
@@ -2548,7 +2544,7 @@ class WiringTests(unittest.TestCase):
         # construction; the outer call still fires first (proved by
         # the refusal pins above) and guards the entry's own
         # pre-reads. Verified here on every nested entry.
-        self.assertEqual(len(LEAF_ENTRIES) + len(NESTED_ENTRIES), 13)
+        self.assertEqual(len(LEAF_ENTRIES) + len(NESTED_ENTRIES), 12)
         module = load_checker("check_capture_evidence_nested")
         for name in NESTED_ENTRIES:
             with self.subTest(entry=name):

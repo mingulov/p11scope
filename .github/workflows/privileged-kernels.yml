@@ -232,12 +232,19 @@ jobs:
               >"$RUNNER_TEMP/nest.log" 2>&1 || nest_rc=$?
             sudo -n chown -R "$(id -un):$(id -gn)" "$out"
             tail -20 "$RUNNER_TEMP/nest.log"
+            # Containers of one image: one provider file under several paths.
+            shared_rc=0
+            sudo -n python3 -I scripts/ci/shared-image-file.py --observer "$in/p11scope" \
+              --out "$out/shared-image" 2>&1 | tee "$RUNNER_TEMP/shared-image.log" || shared_rc=$?
+            sudo -n chown -R "$(id -un):$(id -gn)" "$out"
             if [ "$qual_rc" -ne 0 ]; then
               rc="$qual_rc"
             elif [ "$minimal_rc" -ne 0 ]; then
               rc="$minimal_rc"
             elif [ "$nest_rc" -ne 0 ]; then
               rc="$nest_rc"
+            elif [ "$shared_rc" -ne 0 ]; then
+              rc="$shared_rc"
             fi
           else
             scripts/qualify-public-cli-vng.sh "${{ matrix.kernel }}" "$in/p11scope" "$out" || rc=$?

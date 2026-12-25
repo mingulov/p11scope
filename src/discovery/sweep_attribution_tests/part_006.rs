@@ -140,7 +140,7 @@ fn privileged_d4_btrfs_same_line_remap_backend_parity() {
     let a_pins: PinnedObjects = real_scan_pin(&path, Some(key), 0, &digest);
     let a_object = a_pins.pinned().next().expect("actual old-provider pin").id;
     assert_eq!(
-        file_identity(a_pins.file_for(a_object).unwrap()),
+        file_identity(&a_pins.file_for(a_object).unwrap()),
         a_identity
     );
     let (a_index, refused) = KnownKeyIndex::build(
@@ -212,7 +212,7 @@ fn privileged_d4_btrfs_same_line_remap_backend_parity() {
         .expect("actual current-provider pin")
         .id;
     assert_eq!(
-        file_identity(b_pins.file_for(b_object).unwrap()),
+        file_identity(&b_pins.file_for(b_object).unwrap()),
         b_identity
     );
     let (b_index, refused) = KnownKeyIndex::build(

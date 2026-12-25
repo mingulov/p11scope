@@ -124,3 +124,69 @@ impl MemberProbe for OsMemberProbe<'_> {
         stat_unpinned(&mut io, pid, ranges, budget)
     }
 }
+
+/// Another probe with the kernel's proof for a file on an overlay, as the scan
+/// pass has it: every range that the file may be in is asked about.
+pub(crate) struct WitnessedProbe<'a> {
+    pub inner: &'a mut dyn MemberProbe,
+    pub witness: &'a mut dyn crate::discovery::overlay_witness::SweepWitness,
+    pub file: &'a std::fs::File,
+    pub held: MappedFile,
+}
+
+impl MemberProbe for WitnessedProbe<'_> {
+    fn confirm(
+        &mut self,
+        pid: u32,
+        prove: &BTreeSet<ObjectKey>,
+        budget: &mut CaptureWorkBudget,
+    ) -> Confirmation {
+        use crate::discovery::overlay_witness::WitnessVerdict;
+        let mut read = match self.inner.confirm(pid, prove, budget) {
+            Confirmation::Confirmed(read) => read,
+            other => return other,
+        };
+        for key in prove {
+            let ranges = proof_ranges(&read.entries, &BTreeSet::from([*key]));
+            if ranges.is_empty()
+                || ranges
+                    .iter()
+                    .any(|range| read.mapped.get(range) == Some(&RangeProof::NotMapped))
+            {
+                continue;
+            }
+            let verdict = self
+                .witness
+                .prove(pid, self.file, &self.held, *key, &ranges, budget);
+            let proof = match verdict {
+                WitnessVerdict::SameFile => RangeProof::Witnessed,
+                _ => RangeProof::OverlayRefused,
+            };
+            read.mapped
+                .extend(ranges.into_iter().map(|range| (range, proof.clone())));
+        }
+        // The answers are about the process that was read if it still is that.
+        match self.inner.confirm(pid, prove, budget) {
+            Confirmation::Confirmed(after)
+                if (after.start_time, &after.exe, &after.entries)
+                    == (read.start_time, &read.exe, &read.entries) =>
+            {
+                Confirmation::Confirmed(read)
+            }
+            Confirmation::Confirmed(_) => Confirmation::Lost(
+                AttributionLoss::MappingChanged,
+                "the mappings changed while the kernel was asked about them".into(),
+            ),
+            other => other,
+        }
+    }
+
+    fn stat_ranges(
+        &mut self,
+        pid: u32,
+        ranges: &[(u64, u64)],
+        budget: &mut CaptureWorkBudget,
+    ) -> MappedIdentities {
+        self.inner.stat_ranges(pid, ranges, budget)
+    }
+}

@@ -777,7 +777,7 @@ fn collector_budget_excludes_all_retained_provider_anchors() {
             assert_eq!(
                 budget
                     .kernel_anchor_exclusions()
-                    .excludes(&BTreeSet::from([target.object_key()]), file,),
+                    .excludes(&BTreeSet::from([target.object_key()]), &file,),
                 physical_live || semantic_live,
                 "physical={physical_live}, semantic={semantic_live}"
             );

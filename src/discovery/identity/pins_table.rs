@@ -206,14 +206,11 @@ pub struct PinnedObjects {
     /// that was never proven must prove fresh or refuse with the
     /// named counted gap. Keyed by capture-local ID lineage, so it
     /// travels with the pins through clones; every site that drops an
-    /// ID scrubs its pairs, and absorbed incoming proofs are dropped
-    /// (the overlay heuristic can join different files under one ID,
-    /// so an incoming proof must re-prove here). A durable pin fact,
+    /// ID scrubs its pairs, and absorbed incoming proofs are dropped (an
+    /// incoming proof must re-prove here). A durable pin fact,
     /// not a derived claim: claim resets never clear it.
     pub(super) proven_targets: BTreeSet<(PinnedObjectId, u64)>,
     pub(super) next_id: u32,
-    /// Sticky proof loss from either accepted scan-only overlay heuristic.
-    pub(super) overlay_uncertain: bool,
     /// Sticky history, latched by `check_unchanged` the first time any pin
     /// differs: the report's provider-changed evidence. Never the live
     /// identity gate (`check_unchanged` judges the pins as they are now).
@@ -245,7 +242,6 @@ impl Clone for PinnedObjects {
             raw_ownership: self.raw_ownership.clone(),
             proven_targets: self.proven_targets.clone(),
             next_id: self.next_id,
-            overlay_uncertain: self.overlay_uncertain,
             changed: std::cell::Cell::new(self.changed.get()),
             revision: self.revision,
             copy_source: mint_pin_copy_cache_id(&NEXT_PIN_COPY_SOURCE),

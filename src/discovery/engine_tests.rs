@@ -2,6 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 use super::session_fixture::ScriptedSession;
 use super::*;
+use crate::discovery::identity::{ScriptedAnswer, let_kernel_say_for_test};
 use std::os::unix::ffi::OsStrExt as _;
 include!("engine_tests/part_001.rs");
 #[path = "async_global_tests.rs"]

@@ -340,7 +340,7 @@ impl<'p> AnchorPass<'p> {
             };
             // One retained ID may have several mapped aliases. Exclude the
             // entire file before allocating or mapping any anchor slot.
-            if exclusions.excludes(&keys, file) {
+            if exclusions.excludes(&keys, &file) {
                 for key in keys {
                     pass.fallback.insert(key, AnchorDeny::CaptureWatched);
                 }
@@ -355,7 +355,11 @@ impl<'p> AnchorPass<'p> {
             pass.candidates.push(Candidate {
                 keys,
                 slot: Slot(pass.candidates.len() as u32),
-                file: AnchorFile::Pinned { id, file },
+                file: AnchorFile::Pinned {
+                    id,
+                    file,
+                    pins: std::marker::PhantomData,
+                },
             });
         }
         let callers = &custody.callers;

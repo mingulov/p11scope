@@ -10,7 +10,8 @@ use super::*;
 use crate::discovery::caller_registry::SuccessorAdmission;
 use crate::discovery::engine::sweep_process_maps;
 use crate::discovery::sweep_attribution::{
-    MemberProbe, PinnedMemberOutcome, SweepAttribution, WatchedChecks, attribute_pinned_member,
+    MemberProbe, PinnedMemberOutcome, SweepAttribution, WatchedChecks, WitnessedProbe,
+    attribute_pinned_member,
 };
 use crate::semantics_objects::journal::joint_driver::PendingCallSource;
 
@@ -212,6 +213,21 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             });
         };
         let mut attribution = SweepAttribution::default();
+        let overlay = pins.overlay_file(entry.object);
+        let mut witness = crate::discovery::overlay_witness::KernelSweepWitness::new();
+        let mut witnessed;
+        let probe: &mut dyn MemberProbe = match &overlay {
+            Some((file, held)) => {
+                witnessed = WitnessedProbe {
+                    inner: probe,
+                    witness: &mut witness,
+                    file,
+                    held: *held,
+                };
+                &mut witnessed
+            }
+            None => probe,
+        };
         if attribute_pinned_member(
             &mut attribution,
             entry.pid,
@@ -285,8 +301,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             if let Some((loss, detail)) = attribution.member_losses.get(&entry.pid) {
                 match loss {
                     AttributionLoss::Budget => return EdgeOutcome::Requeue,
-                    // The capture owns the identity session mid-pass:
-                    // fall back, never block .
+                    // The kernel gave no proof: the pass asks again.
                     AttributionLoss::OverlayKernelUnavailable => {
                         return EdgeOutcome::Outcome(DemandOutcome::FallbackToPass {
                             pid: entry.pid,

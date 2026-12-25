@@ -75,7 +75,7 @@ fn task4_detailed_identity_source_serialization_synthetic_bundle() -> Result<()>
                 .context("synthetic borrowed pin")?;
             let meta = file.metadata()?;
             let summary = fixture.pins.summary(slot.object).context("synthetic pin")?;
-            let fresh = task4_fresh_pinned_hash(file)?;
+            let fresh = task4_fresh_pinned_hash(&file)?;
             ensure!(summary.sha256.to_string() == fresh);
             for (side, role, program, program_id) in [
                 (0, "return", "p11_return", return_program),

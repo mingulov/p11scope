@@ -161,20 +161,6 @@ impl Session {
             .cloned()
             .collect();
         let targets: &[Slot] = &admitted_targets;
-        let attach_targets: BTreeMap<_, _> = targets
-            .iter()
-            // By capture-local pinned ID only. There is deliberately no by-path
-            // fallback: a target pathname can name a different object here.
-            .map(|slot| {
-                let path = objects
-                    .attach_path_for(slot.object)
-                    .map_err(anyhow::Error::msg)?;
-                let abi = objects.abi_for(slot.object).ok_or_else(|| {
-                    anyhow!("object {:?} has no retained target ABI", slot.object)
-                })?;
-                Ok((slot.index, (path, abi)))
-            })
-            .collect::<Result<_>>()?;
         let held_objects: BTreeMap<_, _> = targets
             .iter()
             .map(|slot| slot.object)
@@ -182,6 +168,25 @@ impl Session {
             .into_iter()
             .map(|object| (object, objects.retain_inventory_target(object).ok()))
             .collect();
+        // One opened file for each object: hooked, retained and checked.
+        let mut hook_files = HookFiles::default();
+        let attach_targets: BTreeMap<_, _> = targets
+            .iter()
+            // By capture-local pinned ID only. There is deliberately no by-path
+            // fallback: a target pathname can name a different object here.
+            .map(|slot| {
+                let held = held_objects.get(&slot.object).and_then(Option::as_ref);
+                let file = held.map_or_else(
+                    || objects.hook_file(slot.object).map_err(anyhow::Error::msg),
+                    |held| Ok(held.hook_file().clone()),
+                )?;
+                let path = hook_files.add(file);
+                let abi = objects.abi_for(slot.object).ok_or_else(|| {
+                    anyhow!("object {:?} has no retained target ABI", slot.object)
+                })?;
+                Ok((slot.index, (path, abi)))
+            })
+            .collect::<Result<_>>()?;
         let prepared_targets: Vec<_> = targets
             .iter()
             .map(|slot| {
@@ -238,6 +243,7 @@ impl Session {
                 &come_in,
                 targets,
                 &attach_targets,
+                &hook_files,
                 roots,
                 self.setup.journal(),
                 self.setup.key_sizes(),
@@ -297,6 +303,17 @@ impl Session {
                         span.finish_result(&attempt.result);
                     }
                     let result = match attempt.result {
+                        Ok(id) if let Err(changed) = hook_files.check(path) => {
+                            // A detach that fails is kept as what it is: a hook
+                            // on a file that nobody asked for.
+                            let detached = prog.detach(id);
+                            Err(anyhow::Error::new(changed).context(match detached {
+                                Ok(()) => format!("slot {}", slot.index),
+                                Err(error) => {
+                                    format!("slot {}, and its hook stays: {error}", slot.index)
+                                }
+                            }))
+                        }
                         Ok(id) => {
                             book.register(&come_in, |registration| RegisteredLink::UProbe {
                                 program,

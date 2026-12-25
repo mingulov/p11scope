@@ -190,10 +190,7 @@
             reback(&mut kept, &file);
             let id = kept.id_for_manifest(fd_key, PATH).unwrap();
             kept.by_id.get_mut(&id).unwrap().probed_maps_key = proven;
-            let before = RetainedInventoryTarget {
-                entry: kept.by_id[&id].clone(),
-                changed: std::cell::Cell::new(false),
-            };
+            let before = RetainedInventoryTarget::of(kept.by_id[&id].clone());
             let mut scan = split_scan_pin(maps_key, fd_key, SHA, 1);
             reback(&mut scan, scanned);
             if !std::sync::Arc::ptr_eq(scanned, &file) {
@@ -692,48 +689,6 @@
             pins.resolve_split_note_target(fd_key, &[scan_id]),
             Some(scan_id),
             "one planned target resolves; the unplanned twin never counts"
-        );
-    }
-
-    /// A planned target across a heuristic collapse never resolves:
-    /// the collapse proves no physical identity, so the note keeps
-    /// its own row (fail closed).
-    #[test]
-    fn split_note_to_a_collapsed_target_resolves_to_nothing() {
-        use super::test_fixture::{backing_file, overlay};
-        let fd_key = overlay(41);
-        let maps_key = overlay(21);
-        let dir = tempfile::tempdir().unwrap();
-        let file = backing_file(&dir, "provider.so");
-        let (mut pins, scan_id) = unmerged_split_pair(fd_key, maps_key, &file, &file);
-        pins.by_id.get_mut(&scan_id).expect("scan entry").collapsed = true;
-        assert_eq!(
-            pins.resolve_split_note_target(fd_key, &[scan_id]),
-            None,
-            "a collapsed target never resolves"
-        );
-    }
-
-    /// A collapsed note pin never resolves either (same fail-closed
-    /// rule on the candidate side).
-    #[test]
-    fn split_note_from_a_collapsed_pin_resolves_to_nothing() {
-        use super::test_fixture::{backing_file, overlay};
-        let fd_key = overlay(41);
-        let maps_key = overlay(21);
-        let dir = tempfile::tempdir().unwrap();
-        let file = backing_file(&dir, "provider.so");
-        let (mut pins, scan_id) = unmerged_split_pair(fd_key, maps_key, &file, &file);
-        let fd_id = pins
-            .pinned()
-            .find(|pin| pin.key == fd_key)
-            .expect("the fd object")
-            .id;
-        pins.by_id.get_mut(&fd_id).expect("fd entry").collapsed = true;
-        assert_eq!(
-            pins.resolve_split_note_target(fd_key, &[scan_id]),
-            None,
-            "a collapsed pin never resolves"
         );
     }
 

@@ -75,18 +75,18 @@ fn actual_proc_ranges_reject_truncation_over_budget_and_calibration_collision() 
     let keys = [fixture.key];
     // Same maps key is insufficient: the original link resolves another file.
     assert!(
-        read_confirmed_ranges_with(&proc, &keys, fixture.identity, deadline, 1024, || {})
+        read_confirmed_ranges_with(&proc, &keys, &[fixture.identity], deadline, 1024, || {})
             .unwrap()
             .is_empty()
     );
     fixture.replace_map_file();
     assert!(
-        !read_confirmed_ranges_with(&proc, &keys, fixture.identity, deadline, 1024, || {})
+        !read_confirmed_ranges_with(&proc, &keys, &[fixture.identity], deadline, 1024, || {})
             .unwrap()
             .is_empty()
     );
     assert!(matches!(
-        read_confirmed_ranges_with(&proc, &keys, fixture.identity, deadline, 8, || {}),
+        read_confirmed_ranges_with(&proc, &keys, &[fixture.identity], deadline, 8, || {}),
         Err(ImageQueryRefusal::Custody)
     ));
     std::fs::write(
@@ -95,11 +95,11 @@ fn actual_proc_ranges_reject_truncation_over_budget_and_calibration_collision() 
     )
     .unwrap();
     assert!(matches!(
-        read_confirmed_ranges_with(&proc, &keys, fixture.identity, deadline, 1024, || {}),
+        read_confirmed_ranges_with(&proc, &keys, &[fixture.identity], deadline, 1024, || {}),
         Err(ImageQueryRefusal::Stream)
     ));
     assert!(
-        read_confirmed_ranges_with(&proc, &keys, fixture.identity, Instant::now(), 1024, || {})
+        read_confirmed_ranges_with(&proc, &keys, &[fixture.identity], Instant::now(), 1024, || {})
             .is_err()
     );
 }
@@ -142,7 +142,7 @@ fn calibration_keyed_ranges_keep_own_mount_and_drop_second_mount() {
         inode: 11,
     };
     assert!(
-        read_confirmed_ranges_with(&proc, &[raw], identity, deadline, 1024, || {})
+        read_confirmed_ranges_with(&proc, &[raw], &[identity], deadline, 1024, || {})
             .unwrap()
             .is_empty(),
         "raw-only keys must select nothing pre-6.8"
@@ -152,7 +152,7 @@ fn calibration_keyed_ranges_keep_own_mount_and_drop_second_mount() {
         p11scope_ebpf_common::InstanceFileKey { dev: 52, ino: 11 },
     );
     assert_eq!(
-        read_confirmed_ranges_with(&proc, &keys, identity, deadline, 1024, || {}).unwrap(),
+        read_confirmed_ranges_with(&proc, &keys, &[identity], deadline, 1024, || {}).unwrap(),
         vec![crate::discovery::instances::MapRange::new(
             0x1000, 0x2000, 0, false
         )]
@@ -184,7 +184,7 @@ impl ScanSource for ProcScript<'_> {
         read_confirmed_ranges_with(
             &self.proc,
             &[self.fixture.key],
-            self.fixture.identity,
+            &[self.fixture.identity],
             self.script.deadline,
             1024,
             || {
@@ -504,7 +504,7 @@ fn empty_maps_listing_refuses_as_corrupt_read() {
             read_confirmed_ranges_with(
                 &proc,
                 &[fixture.key],
-                fixture.identity,
+                &[fixture.identity],
                 deadline,
                 1024,
                 || {}

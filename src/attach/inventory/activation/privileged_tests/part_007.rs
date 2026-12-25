@@ -99,9 +99,9 @@ fn task4_record_registration(
         let summary = pins
             .summary(target.object)
             .context("Detailed pin summary")?;
-        let mapping = mapping_file_key(file).map_err(anyhow::Error::msg)?;
+        let mapping = mapping_file_key(&file).map_err(anyhow::Error::msg)?;
         let metadata = file.metadata()?;
-        let fresh = task4_fresh_pinned_hash(file)?;
+        let fresh = task4_fresh_pinned_hash(&file)?;
         ensure!(
             mapping.device_major == summary.key.device.major
                 && mapping.device_minor == summary.key.device.minor

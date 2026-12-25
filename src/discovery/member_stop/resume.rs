@@ -292,7 +292,6 @@ impl Engine {
         identity: (u64, u64),
         session: &dyn EngineSession,
     ) -> bool {
-        use std::os::unix::fs::MetadataExt as _;
         let mut objects: BTreeMap<crate::discovery::identity::PinnedObjectId, bool> =
             BTreeMap::new();
         let mut any = false;
@@ -303,13 +302,9 @@ impl Engine {
             .iter()
             .filter(|slot| self.publish.plan().is_active(slot.index))
         {
-            let of_file = *objects.entry(slot.object).or_insert_with(|| {
-                self.publish
-                    .pinned()
-                    .file_for(slot.object)
-                    .and_then(|file| file.metadata().ok())
-                    .is_some_and(|meta| (meta.dev(), meta.ino()) == identity)
-            });
+            let of_file = *objects
+                .entry(slot.object)
+                .or_insert_with(|| self.publish.pinned().is_shown_as(slot.object, identity));
             if !of_file {
                 continue;
             }

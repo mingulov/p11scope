@@ -1,10 +1,9 @@
 
     #[test]
     fn carried_proofs_scrub_on_overlay_canonicalization() {
-        // The folded-away overlay twin merges by identical bytes, so its
-        // entries re-prove against the kept entry; its carried pairs
-        // scrub rather than remap (fail-closed). The kept twin's pairs
-        // stay valid (its file is unchanged).
+        // The folded twin's offsets are proved again for the kept object, so
+        // its carried pairs scrub. The kept twin's pairs stay valid.
+        let_kernel_say_for_test(ScriptedAnswer::OneFile);
         let mut pins = pins(&[
             (overlay(1), SHA, 1),
             (overlay(2), SHA, 1),
@@ -23,9 +22,9 @@
         pins.proven_targets.insert((folded, 0x200));
         pins.proven_targets.insert((third, 0x300));
 
-        let (count, _) = canonicalize_scanned_overlays(&mut pins);
+        let (count, _) = fold_same_kernel_files(&mut pins);
 
-        assert_eq!(count, 1, "the identical-bytes twin folds");
+        assert_eq!(count, 1, "the twin folds");
         assert!(
             pins.proven_targets.iter().all(|(id, _)| *id != folded),
             "the folded ID's proof scrubs: {:?}",

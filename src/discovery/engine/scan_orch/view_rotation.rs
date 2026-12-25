@@ -184,6 +184,8 @@ impl Engine {
                     if complete {
                         self.note_view_read(*view_id);
                         self.note_scanned_opener(held_pid);
+                        self.carried
+                            .note_scanned(&self.view_table.views()[position]);
                     }
                     scans.push((*view_id, modules, pins));
                 }
@@ -985,7 +987,7 @@ impl Engine {
                 .values()
                 .map(|input| &input.pins),
         );
-        let _ = canonicalize_scanned_overlays(&mut pinned);
+        let _ = fold_same_kernel_files(&mut pinned);
         let (modules, _binding_skips) = bind_scanned_modules(&scan_modules, &mut pinned);
         (modules, pinned)
     }

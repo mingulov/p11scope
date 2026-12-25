@@ -114,53 +114,6 @@ pub(super) fn record_scanned_candidate(
     }
 }
 
-/// Collapses only scan-owned overlay aliases that have matching pinned metadata and
-/// digests. Manifest aliases remain exact inputs: the overlay heuristic never gives
-/// them a scan peer's capture-local identity.
-pub fn canonicalize_scanned_overlays(pinned: &mut PinnedObjects) -> (usize, Vec<Skipped>) {
-    let mut first: BTreeMap<(Pin, &str), PinnedObjectId> = BTreeMap::new();
-    let mut canonical: BTreeMap<PinnedObjectId, PinnedObjectId> = BTreeMap::new();
-    let mut lost = Vec::new();
-    for (id, entry) in &pinned.by_id {
-        if entry.sha256.is_empty() || !entry.overlay || !pinned.aliases_are_scan_only(*id) {
-            continue;
-        }
-        match first.entry((entry.pin, entry.sha256.as_str())) {
-            std::collections::btree_map::Entry::Vacant(slot) => {
-                slot.insert(*id);
-            }
-            std::collections::btree_map::Entry::Occupied(kept) => {
-                let kept = *kept.get();
-                canonical.insert(*id, kept);
-                lost.push(overlay_uncertainty(entry, &pinned.by_id[&kept]));
-            }
-        }
-    }
-    for id in pinned.raw_to_id.values_mut() {
-        if let Some(kept) = canonical.get(id) {
-            *id = *kept;
-        }
-    }
-    for claims in pinned.ownership.values_mut() {
-        claims.remap(&canonical);
-    }
-    // The folded-away IDs merge by identical bytes, so their entries
-    // re-prove against the kept entry; their carried pairs are
-    // scrubbed rather than remapped (fail-closed).
-    pinned.scrub_proven_targets(canonical.keys().copied());
-    for (id, kept) in &canonical {
-        pinned.by_id.remove(id);
-        if let Some(kept) = pinned.by_id.get_mut(kept) {
-            kept.collapsed = true;
-        }
-    }
-    if !canonical.is_empty() {
-        pinned.bump_revision();
-    }
-    pinned.overlay_uncertain |= !canonical.is_empty();
-    (canonical.len(), lost)
-}
-
 /// Refusal suffix for a forwarded bootstrap the pinned target does not
 /// define, appended to the target path. Shared by both bind paths, so the
 /// refusal reads identically however the table was bound.
@@ -624,16 +577,15 @@ pub(super) fn bind_scanned_modules_inner(
 
 /// Resolves every process-view-local mapping reference to a capture-local opened
 /// object. Ordinary identities merge only when their complete mapping identity,
-/// pin metadata, and digest agree. The bounded overlayfs heuristic is scan-only and
-/// preserves all process views while publishing uncertainty.
+/// pin metadata, and digest agree, or when the kernel says that they are one file.
 pub fn reconcile_scanned_modules(
     modules: &[ScannedModule],
     pinned: &mut PinnedObjects,
 ) -> (Vec<ReconciledModule>, usize, Vec<Skipped>) {
-    let (collapsed, mut lost) = canonicalize_scanned_overlays(pinned);
+    let (folded, mut lost) = fold_same_kernel_files(pinned);
     let (reconciled, binding_lost) = bind_scanned_modules(modules, pinned);
     lost.extend(binding_lost);
-    (reconciled, collapsed, lost)
+    (reconciled, folded, lost)
 }
 
 pub(super) fn pin_scanned_object(

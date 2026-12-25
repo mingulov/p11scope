@@ -228,7 +228,7 @@ fn a_dead_stale_view_with_a_new_attach_target_stays_loud() {
         .find(|summary| summary.object == object)
         .unwrap()
         .id;
-    let file_offset = ElfSnapshot::read(candidate.pinned.file_for(object).unwrap())
+    let file_offset = ElfSnapshot::read(&candidate.pinned.file_for(object).unwrap())
         .unwrap()
         .defined_symbol("C_GetFunctionList")
         .unwrap()
@@ -321,7 +321,7 @@ fn a_dead_stale_view_beside_a_live_newcomer_target_stays_loud() {
         .find(|summary| summary.object == object)
         .unwrap()
         .id;
-    let file_offset = ElfSnapshot::read(candidate.pinned.file_for(object).unwrap())
+    let file_offset = ElfSnapshot::read(&candidate.pinned.file_for(object).unwrap())
         .unwrap()
         .defined_symbol("C_GetFunctionList")
         .unwrap()

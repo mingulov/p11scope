@@ -473,7 +473,8 @@ pub(super) fn named_in_gaps(report: &serde_json::Value, processes: &[u32]) -> u6
 
 /// The calls of one library file that the recorder of key operations has in
 /// its rows, and those of `process` it names in a gap because no scan proved
-/// which load of the library they used.
+/// which load of the library they used. Prints both one by one, so that a
+/// failed comparison shows where the calls went.
 pub(super) fn key_operation_calls(
     report: &serde_json::Value,
     inode: u64,
@@ -484,13 +485,34 @@ pub(super) fn key_operation_calls(
     let rows = list(report, "semantic_edges")
         .iter()
         .filter(|edge| edge["module"] == module["id"])
-        .map(|edge| number(&edge["api_returns"]["count"], "api_returns.count"))
+        .map(|edge| {
+            let count = &edge["api_returns"]["count"];
+            let reasons = &edge["coverage"]["reasons"];
+            eprintln!(
+                "row {} of process {}: calls {count} lossy {} reasons {reasons}",
+                edge["instance"],
+                process_of(report, &edge["caller"]),
+                edge["coverage"]["lossy"],
+            );
+            // A row has no number until its first call: a load of the library
+            // that was given up before it was used. Such a row says so.
+            let unused = count.is_null()
+                && list(&edge["coverage"], "reasons")
+                    .iter()
+                    .any(|reason| reason == "no_calls");
+            if unused {
+                0
+            } else {
+                number(count, "api_returns.count")
+            }
+        })
         .sum();
     let named = list(report, "gaps")
         .iter()
         .filter(|gap| gap["subject"] == UNROUTED_CALLER_SUBJECT && gap["pid"] == process)
         .map(|gap| {
             let reason = gap["reason"].as_str().expect("a gap has a reason");
+            eprintln!("named, {} times: {reason}", gap["repeats"]);
             let calls: u64 = reason
                 .split_once(" calls: ")
                 .and_then(|(calls, _)| calls.parse().ok())

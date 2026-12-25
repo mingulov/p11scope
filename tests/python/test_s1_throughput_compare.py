@@ -3093,6 +3093,57 @@ class JointConservationGate(unittest.TestCase):
                                         "loss gap"):
                 self.run_joint(Path(tmp), mutate)
 
+    def test_unrouted_total_needs_the_rows_of_other_processes(self):
+        def gaps(*named):
+            def mutate(doc):
+                doc["gaps"].append(
+                    {"caller": None, "module": None, "pid": None,
+                     "subject": "semantic calls unrouted",
+                     "reason": "5 calls shed without a route (fault_era=5) "
+                               "with 2 bindings",
+                     "budget": None, "repeats": 1})
+                doc["gaps"].extend(
+                    {"caller": caller, "module": None, "pid": pid,
+                     "subject": "calls without a proven provider load",
+                     "reason": f"{calls} calls: no scan proved the provider "
+                               "load they used",
+                     "budget": None, "repeats": 1}
+                    for caller, pid, calls in named)
+            return mutate
+        with tempfile.TemporaryDirectory(prefix="joint-unr-") as tmp:
+            result = self.run_joint(Path(tmp), gaps(("c0", 999, 5)))
+            self.assertEqual(result["verdict"], "pass")
+            self.assertEqual(result["loss"]["other_caller_unrouted"], 5)
+        for named in ((), (("c0", 999, 4),), (("c0", None, 5),),
+                      (("c1", None, 5),)):
+            with self.subTest(named), \
+                    tempfile.TemporaryDirectory(prefix="joint-unr-") as tmp:
+                with self.assertRaisesRegex(require_s1(self).S1Error, "loss gap"):
+                    self.run_joint(Path(tmp), gaps(*named))
+
+    def test_missing_calls_only_of_another_named_process(self):
+        reason = "2 calls: the batch that held them was dropped"
+        for caller, pid, text, good in (
+                ("c0", 999, reason, True),
+                ("c1", None, reason, False),
+                ("c0", None, reason, False),
+                (None, None, "2 calls of unknown processes: x", False),
+                ("c0", 999, "the batch that held them was dropped", False)):
+            def mutate(doc):
+                doc["gaps"].append(
+                    {"caller": caller, "module": None, "pid": pid,
+                     "subject": "calls missing from the key operations",
+                     "reason": text, "budget": None, "repeats": 1})
+            with self.subTest((caller, pid, text)), \
+                    tempfile.TemporaryDirectory(prefix="joint-miss-") as tmp:
+                if good:
+                    result = self.run_joint(Path(tmp), mutate)
+                    self.assertEqual(result["verdict"], "pass")
+                else:
+                    with self.assertRaisesRegex(require_s1(self).S1Error,
+                                                "loss gap"):
+                        self.run_joint(Path(tmp), mutate)
+
     def prebinding_gaps(self, shed, noted):
         def mutate(doc):
             doc["gaps"].append(

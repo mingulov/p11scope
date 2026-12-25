@@ -153,7 +153,17 @@ LOSS_GAP_SUBJECTS = frozenset({
     "semantic admission refused",
     "semantic calls unrouted",
     "semantic calls unrouted from other callers",
+    "calls missing from the key operations",
 })
+# The calls "semantic calls unrouted" counts are listed again by process
+# under this subject, once the process is known. In --joint mode the total
+# is the other processes' loss when their rows have all of it.
+NAMED_UNROUTED = "calls without a proven provider load"
+MISSING_CALLS = "calls missing from the key operations"
+_NAMED_CALLS = re.compile(r"([0-9]+) calls: .+")
+_UNROUTED_TOTAL = re.compile(
+    r"([0-9]+) calls shed (?:without a route|from a dropped [a-z_]+ batch) "
+    r"\(.*\) with [0-9]+ bindings")
 # Unrouted sheds whose records prove a caller other than every bound
 # Joint caller (JK-17). In --joint mode they are the other caller's
 # loss: reported in the verdict, never a gap in the bound caller's
@@ -972,6 +982,38 @@ def _other_caller_unrouted(gap, selected):
     return int(match.group(1))
 
 
+def _named_calls_of_another(gap, selected):
+    """Calls a row names for a process other than the selected one, or
+    None. Without a process or a number the row names nothing."""
+    pid = gap.get("pid")
+    if (not _u64(pid) or pid == selected["pid"]
+            or gap.get("caller") in (None, selected["edge"]["caller"])):
+        return None
+    match = _NAMED_CALLS.fullmatch(gap["reason"])
+    return int(match.group(1)) if match else None
+
+
+def _is_unrouted_total(gap):
+    return (gap.get("subject") == "semantic calls unrouted"
+            and gap.get("caller") is None
+            and _UNROUTED_TOTAL.fullmatch(gap["reason"]) is not None)
+
+
+def _unrouted_calls_all_of_others(gaps, selected):
+    """The calls of the unrouted totals when rows of other processes name
+    every one of them, else 0."""
+    total = named = 0
+    for gap in gaps:
+        if type(gap) is not dict or type(gap.get("reason")) is not str:
+            continue
+        repeats = gap.get("repeats") if _u64(gap.get("repeats")) else 0
+        if _is_unrouted_total(gap):
+            total += int(_UNROUTED_TOTAL.fullmatch(gap["reason"]).group(1)) * repeats
+        elif gap.get("subject") == NAMED_UNROUTED:
+            named += (_named_calls_of_another(gap, selected) or 0) * repeats
+    return total if total == named else 0
+
+
 def _prebinding_counts(gaps):
     """(pre-binding sheds, noted as other callers') over snapshot gaps."""
     shed = noted = 0
@@ -1140,6 +1182,9 @@ def check_loss(selected, doc, events, joint=False):
         prebinding_resolved = pre_shed > 0 and pre_noted == pre_shed
         if prebinding_resolved:
             other_caller_unrouted += pre_shed
+        unrouted_of_others = _unrouted_calls_all_of_others(gaps, selected)
+        if not prebinding_resolved:
+            other_caller_unrouted += unrouted_of_others
     for gap in gaps:
         _require(type(gap) is dict, "gap entry must be an object")
         subject = gap.get("subject")
@@ -1153,6 +1198,11 @@ def check_loss(selected, doc, events, joint=False):
             _require(pid is None or _u64(pid), "gap pid out of range")
             if prebinding_resolved and _is_prebinding(gap):
                 continue
+            if unrouted_of_others and _is_unrouted_total(gap):
+                continue
+            _require(subject != MISSING_CALLS
+                     or _named_calls_of_another(gap, selected) is not None,
+                     "loss gap: calls missing from the key operations")
             other = _other_caller_unrouted(gap, selected)
             if other is not None:
                 other_caller_unrouted += other * gap["repeats"]
@@ -1195,6 +1245,11 @@ def check_loss(selected, doc, events, joint=False):
                 continue
             if prebinding_resolved and _is_prebinding(payload):
                 continue
+            if unrouted_of_others and _is_unrouted_total(payload):
+                continue
+            _require(subject != MISSING_CALLS
+                     or _named_calls_of_another(payload, selected) is not None,
+                     "loss gap: calls missing from the key operations")
             scoped = (payload.get("caller") in (None, selected["edge"]["caller"])
                       and (pid is None or pid == selected["pid"]))
             if not scoped:

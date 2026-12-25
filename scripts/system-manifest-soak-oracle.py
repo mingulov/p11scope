@@ -322,6 +322,24 @@ def gap_subjects(report):
     return subjects
 
 
+MISSING_CALLS = "calls missing from the key operations"
+_COUNTED_CALLS = re.compile(r"([0-9]+) calls: .+")
+
+
+def names_missing_calls(report):
+    """Whether a row names a process and the number of its calls that
+    reached the recorder of key operations but none of its rows. One
+    without a process or a number names nothing."""
+    for gap in report["gaps"]:
+        if gap["subject"] != MISSING_CALLS:
+            continue
+        pid = gap.get("pid")
+        match = _COUNTED_CALLS.fullmatch(gap["reason"])
+        if type(pid) is int and pid > 0 and match and int(match.group(1)) > 0:
+            return True
+    return False
+
+
 def gate_loss_accounting(evidence):
     report = evidence.report
     subjects = gap_subjects(report)
@@ -371,6 +389,7 @@ def gate_loss_accounting(evidence):
     for missing in (
             needs(shed, ("semantic", "shed"), "shed"),
             needs(refused, ("admission", "refus"), "refused"),
+            None if names_missing_calls(report) else
             needs(not_accepted, ("semantic input refused", "instance semantics refused"),
                   "not_accepted"),
             needs(unrouted, ("unrout",), "unrouted_returns"),

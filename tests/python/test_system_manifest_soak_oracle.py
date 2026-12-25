@@ -477,6 +477,25 @@ class SoakOracleTest(unittest.TestCase):
         silent = make_green(self.base / "silent-not-accepted", not_accepted=7)
         self.assert_red_only(self.evaluate(silent), "loss_accounting")
 
+    def test_missing_calls_count_only_with_process_and_number(self):
+        reason = "7 calls: the batch that held them was dropped"
+        for name, pid, text, good in (
+                ("named", PIDS[0], reason, True),
+                ("no-pid", None, reason, False),
+                ("no-number", PIDS[0], "the batch that held them was dropped", False),
+                ("unknown", None, "7 calls of unknown processes: x", False)):
+            with self.subTest(name):
+                run = make_green(self.base / f"missing-{name}", not_accepted=7)
+                rewrite_json(run / "report.json", lambda report: report.update(
+                    {"gaps": [{"subject": "calls missing from the key operations",
+                               "pid": pid, "reason": text}]}))
+                verdict = self.evaluate(run)
+                if good:
+                    self.assertEqual(verdict["verdict"], "PASS",
+                                     json.dumps(verdict["gates"]))
+                else:
+                    self.assert_red_only(verdict, "loss_accounting")
+
     def test_red_loss_silent_unrouted(self):
         silent = make_green(self.base / "silent-unrouted", unrouted=7)
         self.assert_red_only(self.evaluate(silent), "loss_accounting")

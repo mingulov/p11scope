@@ -93,6 +93,11 @@ versioned separately and are opaque, exact dispatch keys.
   all, and exit status 1. The last results are now worked through without a
   pause, and work that can no longer succeed is given up at once. What could
   not be settled is named in the report, and the exit status is 0.
+- With `inventory --key-operations`, some lost calls of a program were
+  reported as calls of other programs, and others only as a refusal without a
+  number. Both are now listed under the program that made them, with their
+  number and the reason; calls that reached no row at all have the new gap
+  `calls missing from the key operations`.
 - `inventory --event-log` with a bare file name such as `events.jsonl`, in a
   directory where an earlier run had left rotated files, lost the event log
   at the first rotation: the run numbered its rotations from 1 again, found

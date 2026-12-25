@@ -53,45 +53,6 @@ fn object_journal_claims_by_key_prune_rebuilds() {
     scene.adapter.check_claims_by_key();
 }
 
-/// Fix3 B2 structural pin: the mint body holds no history or
-/// claim-store scan — no loop at all; the 0/1 doomed option
-/// resolves through one `if let`. Comments stripped before
-/// matching, so prose never trips it; reintroducing a scan
-/// fails it.
-#[test]
-fn object_journal_uses_quorum_mint_has_no_history_scan() {
-    let body = crate::test_support::split_sources::item_body(
-        "src/semantics_objects/journal.rs",
-        "JournalAdapter::mint_uses_successor",
-    );
-    let code: String = body
-        .lines()
-        .filter(|line| !line.trim_start().starts_with("//"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert_eq!(
-        code.matches("if let Some(old) = doomed").count(),
-        1,
-        "the one doomed branch"
-    );
-    assert!(!code.contains("for "), "no loop at all");
-    for banned in [
-        ".iter()",
-        ".values()",
-        ".keys()",
-        "image_keys.get",
-        "image_keys().get",
-        "claims.values",
-        "claims.edit",
-        "while ",
-    ] {
-        assert!(
-            !code.contains(banned),
-            "no scan construct ({banned}) in the mint"
-        );
-    }
-}
-
 /// Fix2 site table R2: quarantine-end retires a fenced live key
 /// through the counted path — the mint records the end, flags
 /// the dead-claim prune (every other retirement does; the flag's

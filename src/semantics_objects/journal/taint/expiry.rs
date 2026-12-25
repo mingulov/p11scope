@@ -174,6 +174,7 @@ impl JournalAdapter {
     /// and resumes across passes via ordered cursors; an image stays
     /// blocked until its drain completes and records.
     pub(crate) fn sweep_expired_taints(&mut self, budget: &mut usize) -> Vec<ExpiredImageTaint> {
+        #[allow(clippy::disallowed_methods)]
         let mut credit = Credit::slice(SCOPED_RECOVERY_SLICE, budget);
         let mut out = Vec::new();
         let fallback = self.domains.fallback_pass();
@@ -551,6 +552,7 @@ impl JournalAdapter {
     /// yielding and resuming never double-applies and seals refuse
     /// throughout the drain. Returns true when nothing is owed.
     pub(crate) fn drain_taint_overflow_slice(&mut self, budget: &mut usize) -> bool {
+        #[allow(clippy::disallowed_methods)]
         let mut credit = Credit::slice(SCOPED_RECOVERY_SLICE, budget);
         while !self.taint.taint_overflow_pending.is_empty() {
             let Some(paid) = credit.pay() else {

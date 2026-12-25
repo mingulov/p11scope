@@ -394,6 +394,7 @@ impl JournalAdapter {
         recovery: &mut ScopedRecovery,
         budget: &mut usize,
     ) -> bool {
+        #[allow(clippy::disallowed_methods)]
         let mut credit = Credit::slice(SCOPED_RECOVERY_SLICE, budget);
         let mut journal = leaves::JournalLeaves::new(&mut *self);
         let mut model_leaves = model.state.leaves();

@@ -64,6 +64,7 @@ disallowed-methods = [
     { path = "aya::maps::PerCpuArray::pin", reason = "a BPF map is reached through its owner (src/bpf_maps)" },
     { path = "aya::maps::PerCpuHashMap::pin", reason = "a BPF map is reached through its owner (src/bpf_maps)" },
     { path = "aya::maps::ProgramArray::pin", reason = "a BPF map is reached through its owner (src/bpf_maps)" },
+    { path = "p11scope::semantics_objects::credit::Credit::slice", reason = "recovery spends the credit its caller passed in: only the journal cuts a slice from a service budget" },
 ]
 
 disallowed-macros = [

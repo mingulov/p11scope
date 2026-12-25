@@ -80,6 +80,7 @@ impl<'a> Credit<'a> {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods)]
 mod tests {
     use super::*;
 
@@ -105,94 +106,5 @@ mod tests {
         );
         assert_eq!(credit.spent(), 2);
         assert_eq!(budget, 98);
-    }
-
-    /// Per-item absence of credit construction: no production item
-    /// may mint credit. The error names the offending item.
-    fn check_no_credit_construction(
-        items: &[crate::test_support::split_sources::Item],
-    ) -> Result<(), String> {
-        for forbidden in ["Credit::slice", "Credit {", "usize::MAX"] {
-            for item in items {
-                if item.body.contains(forbidden) {
-                    return Err(format!(
-                        "the recovery cursor must not contain `{forbidden}` ({} at {}:{})",
-                        item.name, item.file, item.line
-                    ));
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn write_fixture_file(dir: &tempfile::TempDir, rel: &str, text: &str) {
-        let path = dir.path().join(rel);
-        std::fs::create_dir_all(path.parent().expect("fixture parent")).expect("fixture dirs");
-        std::fs::write(&path, text).expect("fixture writes");
-    }
-
-    /// Killing fixture: a clean root item plus a violating later
-    /// item; the per-item check must fail naming the violator.
-    #[test]
-    fn credit_check_rejects_construction_in_later_item() {
-        let dir = tempfile::tempdir().expect("fixture tempdir");
-        write_fixture_file(
-            &dir,
-            "src/fx.rs",
-            "fn clean() {}\n\nfn violator() {\n    let _ = Credit::slice;\n}\n",
-        );
-        let items =
-            crate::test_support::split_sources::production_items_in_at(dir.path(), "src/fx.rs");
-        let error = check_no_credit_construction(&items).expect_err("violator must fail");
-        assert!(error.contains("violator"), "{error:?}");
-    }
-
-    /// The recovery cursor never mints its own credit: every slice it
-    /// spends comes from the service budget its caller passed in.
-    #[test]
-    fn recovery_cursor_never_constructs_credit() {
-        let items = crate::test_support::split_sources::production_items_in(
-            "src/semantics_objects/recovery_cursor.rs",
-        );
-        check_no_credit_construction(&items).unwrap();
-    }
-
-    /// Killing test: production text hidden in a split child must
-    /// still be inspected. A prefix cut at the root's own test
-    /// marker stops before the child and misses the violation.
-    #[test]
-    fn cursor_prefix_cut_survives_adversarial_split() {
-        let dir = tempfile::tempdir().expect("fixture tempdir creates");
-        let root = dir.path().join("src/fx.rs");
-        std::fs::create_dir_all(root.parent().expect("src dir")).expect("src creates");
-        std::fs::write(&root, "mod part;\nfn f() {}\n#[cfg(test)]\nmod tests;\n")
-            .expect("root writes");
-        let child = dir.path().join("src/fx/part.rs");
-        std::fs::create_dir_all(child.parent().expect("child dir")).expect("child dir creates");
-        std::fs::write(
-            &child,
-            "//! split-from: src/fx.rs\nfn g() {\n    let _ = Credit::slice;\n}\n",
-        )
-        .expect("child writes");
-        std::fs::write(dir.path().join("src/fx/tests.rs"), "#[test]\nfn t() {}\n")
-            .expect("tests child writes");
-        let items =
-            crate::test_support::split_sources::production_items_in_at(dir.path(), "src/fx.rs");
-        assert!(
-            items.iter().any(|item| item.body.contains("Credit::slice")),
-            "production items expose the child violation"
-        );
-        let legacy_prefix = crate::test_support::split_sources::join_chunk_texts(
-            &crate::test_support::split_sources::read_chunks_at(dir.path(), "src/fx.rs")
-                .expect("fixture reads"),
-        )
-        .split("#[cfg(test)]\nmod tests")
-        .next()
-        .expect("marker exists")
-        .to_owned();
-        assert!(
-            !legacy_prefix.contains("Credit::slice"),
-            "a prefix cut at the root marker misses child production text"
-        );
     }
 }

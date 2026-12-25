@@ -318,6 +318,7 @@ impl ModelState {
         units: &mut usize,
     ) -> bool {
         let cap = *units;
+        #[allow(clippy::disallowed_methods)]
         let mut credit = super::super::credit::Credit::slice(cap, units);
         super::super::recovery_cursor::retire_step(
             &mut ModelLeaves::new(self),

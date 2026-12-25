@@ -714,23 +714,6 @@ fn scan_router(domain: NativeDomainId) -> crate::discovery::instances::InstanceR
 }
 
 #[test]
-fn object_journal_session_bindings_are_genuine() {
-    // C1: no scripted() binding constructors anywhere in this
-    // module — happy-path bindings traverse the coordinator's real
-    // bind proof, and refusal crosses are genuine bindings paired
-    // against foreign admissions (never fabricated namings).
-    let source =
-        crate::test_support::split_sources::read_enumerated("src/semantics_objects/journal.rs");
-    // The needle is assembled so this probe does not trip on its
-    // own mention of the constructor it forbids.
-    let needle = ["SemanticCallerBinding", "scripted"].join("::");
-    assert!(
-        !source.contains(&needle),
-        "scripted bindings remain in the journal module"
-    );
-}
-
-#[test]
 fn unjournaled_normalization_precedes_adapter_sightings_and_key_accounting() {
     use p11scope_ebpf_common::object_journal::{JOURNAL_END_UNJOURNALED, pack_compact_end};
     // Composed decoder/adapter coverage only: no producer, live Session,

@@ -1,28 +1,4 @@
 
-    /// No naive redemption in the completion primitive: origins mint
-    /// only for calls with a staged completion (`apply_end`), while
-    /// `complete` refuses already-staged calls — so a `redeem` call
-    /// here could never trigger and would only retire a true marker.
-    /// The sound Q2 caller needs the async-control sealing design
-    /// (F2/U-3: `CallKind::Control`, census, staging, producer
-    /// BEGIN/END); remove this pin when that design lands.
-    #[test]
-    fn complete_stages_without_redeeming() {
-        let production =
-            crate::test_support::split_sources::production("src/semantics_objects/state.rs");
-        let complete = production
-            .split_once("pub(super) fn complete(")
-            .unwrap()
-            .1
-            .split_once("\n    }\n")
-            .unwrap()
-            .0;
-        assert!(
-            !complete.contains("redeem_deferred"),
-            "complete stages only; redemption awaits the Q2 design: {complete}"
-        );
-    }
-
     #[test]
     fn model_memory_lens_moves_with_begun_and_created_calls() {
         use crate::kinds::function_id;

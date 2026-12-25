@@ -12,17 +12,15 @@
 //! geometry, `MOUNTINFO_BYTE_STRIDE` is 8 KiB of bytes, `REFRESH_STRIDE`
 //! is an alias of the graph stride) and stay where they are.
 
-/// The 64-unit step: a credit is one native call or at most this many
-/// entries, and a strided walk asks its stop source every this many
+/// The 64-unit step: a strided walk asks its stop source every this many
 /// units. Each site keeps its own allowance numbers; only the step is
 /// shared.
 pub const STRIDE: u32 = 64;
 
 /// One pacing stride cursor: counts examined units and asks the stop
 /// source every [`STRIDE`] units, so a stop lands within one stride
-/// instead of past a whole-table scan. No allowance: for bounded
-/// counting use [`Stride::spend_within`], for allowances use a
-/// [`Credit`](crate::Credit).
+/// instead of past a whole-table scan. It holds no allowance; for bounded
+/// counting use [`Stride::spend_within`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Stride {
     used: u64,

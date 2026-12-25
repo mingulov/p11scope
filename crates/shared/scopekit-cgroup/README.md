@@ -51,9 +51,8 @@ compare the shared behavior against the original implementation.
   (`sliced_walks_converge_to_the_unbounded_union_and_model`);
   per-pass traversal order stays fs-dependent and is covered by
   convergence and boundary vectors, not pinned.
-- **Budgets become credits**: the walk budget is transcribed locally
-  (`TODO(81-X6)`: become a `scopekit-credit` `Credit` field once that
-  crate joins the workspace — this lane's base predates it).
+- **The walk budget is the crate's own**: a local transcription of the
+  in-app owner.
 - **Privacy is behavior**: refusals carry finite reason vocabularies
   only — no paths, no errno text, no PID bytes; scratch is zeroed.
   `api_guards` asserts refusal `Debug` forms contain no `/` or

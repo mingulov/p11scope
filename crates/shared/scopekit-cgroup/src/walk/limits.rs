@@ -3,12 +3,6 @@
 //! Walk limits, quotas, and the per-collection budget.
 //!
 //! Port of the budget section of `src/scope/inventory_cgroup.rs`.
-//!
-//! TODO(81-X6): when `scopekit-credit` joins the workspace, the work counter
-//! inside [`CgroupWalkBudget`] becomes a `Credit` field (`try_units`,
-//! verdicts identical); the multi-limit policy, typed incompletes and the
-//! discovery slice stay here. The base of this lane has no credit crate, so
-//! the budget is a local transcription of the in-app owner.
 
 use super::control::{CollectionControl, CollectionProgress};
 use super::outcome::{CgroupIncomplete, CollectionOutcome, checkpoint, incomplete};

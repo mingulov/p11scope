@@ -12,7 +12,7 @@
 //! replaced.
 //!
 //! Deliberately absent: an `environ` reader, identity proofs
-//! (`scopekit-identity`), and charge policy (`scopekit-credit`;
+//! (`scopekit-identity`), and charge policy (the callers';
 //! budget-coupled readers take minimal domain-free traits or `admit`
 //! closures shaped exactly like the in-tree call sites).
 

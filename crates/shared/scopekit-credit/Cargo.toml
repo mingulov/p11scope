@@ -8,7 +8,7 @@ edition = "2024"
 rust-version = "1.101"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/mingulov/p11scope"
-description = "Work credit, stride counter and metered tables for paced Linux observers"
+description = "Stride counter and probe budget for paced Linux observers"
 publish = false
 
 [features]

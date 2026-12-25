@@ -44,9 +44,7 @@
 //! caller's reader closure (`FnMut(&File, &mut [u8], u64) ->
 //! io::Result<usize>`), which enforces its own time/progress budget and
 //! reports read failures. The pin-before/after discipline around the read
-//! stays with the caller too. (A `scopekit-credit` permit parameter is the
-//! switchover's mechanical follow-up once that crate lands; the reader seam
-//! keeps its shape.)
+//! stays with the caller too.
 
 pub mod budget;
 pub mod capped;

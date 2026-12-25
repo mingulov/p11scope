@@ -192,6 +192,35 @@ class GetterManifestTests(unittest.TestCase):
         self.assertIn("same address", result.stderr)
         self.assertFalse(target.exists())
 
+    def test_two_functions_of_one_name_are_refused_only_when_asked_for(self):
+        one = self.out("one.c")
+        one.write_text("__attribute__((noinline, used)) static int C_GetFunctionList(void)"
+                       " { return 1; }\n"
+                       "__attribute__((noinline, used)) static int C_GetInterface(void)"
+                       " { return 2; }\n"
+                       "int main(void) { return C_GetFunctionList() + C_GetInterface(); }\n")
+        two = self.out("two.c")
+        two.write_text("__attribute__((noinline, used)) static int C_GetFunctionList(void)"
+                       " { return 3; }\n"
+                       "int other(void) { return C_GetFunctionList(); }\n")
+        for label, sources in (("ab", (one, two)), ("ba", (two, one))):
+            with self.subTest(order=label):
+                binary = self.out(f"two-{label}")
+                subprocess.run(["cc", "-O2", "-fno-lto", "-o", str(binary),
+                                *map(str, sources)], check=True)
+                target = self.out(f"two-{label}.json")
+                for getter in ([], ["--getter", "C_GetFunctionList"]):
+                    result = run(binary, "-o", target, *getter)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn("C_GetFunctionList is defined at 2 addresses", result.stderr)
+                    self.assertFalse(target.exists())
+                result = run(binary, "-o", target, "--getter", "C_GetInterface")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                got = {g["name"]: g["resolution"]["file_offset"]
+                       for g in json.loads(target.read_text())["getters"]}
+                self.assertEqual(got, {"C_GetInterface":
+                                       oracle_offsets(binary)["C_GetInterface"]})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -654,8 +654,9 @@ sudo p11scope profile --pid <PID> --manifest app-getters.json \
 `scripts/getter-manifest.py` (in the source tree) writes every standard
 getter the symbol table defines, or only those named with repeatable
 `--getter C_GetFunctionList|C_GetInterface|C_GetInterfaceList`. It exits 1
-when a named getter is missing (a stripped program has none) and 2 on a
-usage or ELF error. You can also write the manifest yourself: it is a
+when a named getter is missing (a stripped program has none) or stands at
+more than one address (two providers in one program), and 2 on a usage or
+ELF error. You can also write the manifest yourself: it is a
 `p11scope-manifest/5` document whose `getters` array holds
 `{"name": ..., "resolution": {"status": "resolved", "object": ID,
 "file_offset": N}}` records with `surfaces: []`; the field is optional and

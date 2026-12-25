@@ -54,6 +54,9 @@ versioned separately and are opaque, exact dispatch keys.
   the program whose own record differs is listed now; the totals of a library
   stay in the JSON report but are no longer compared. See
   [KI-37](docs/known-limitations.md#ki-37).
+- `scripts/getter-manifest.py` took the first of several functions with the
+  same getter name without a word, so the calls of a second provider in the
+  program were not counted. It now refuses such a name.
 - `inventory --event-log` with a bare file name such as `events.jsonl`, in a
   directory where an earlier run had left rotated files, lost the event log
   at the first rotation: the run numbered its rotations from 1 again, found

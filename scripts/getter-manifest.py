@@ -22,8 +22,8 @@ Usage:
 
 Without --getter, every standard getter the symbol table defines is
 written. Exit 0 on success; 1 when a requested getter is missing, lies
-outside every executable segment or shares its address with another
-getter; 2 on usage errors or a malformed ELF file.
+outside every executable segment, shares its address with another getter
+or is defined at more than one address; 2 on usage errors or a malformed ELF file.
 """
 
 import argparse
@@ -117,12 +117,12 @@ class Elf:
                 yield self.data[start:end].decode("utf-8", "replace"), value, info & 0xF
 
     def getter_symbols(self):
-        """The standard getters' addresses: .symtab first, then .dynsym."""
+        """Every address each standard getter has in .symtab and .dynsym."""
         found = {}
         for table in (SHT_SYMTAB, SHT_DYNSYM):
             for name, value, kind in self.symbols(table):
-                if name in GETTERS and kind == STT_FUNC and name not in found:
-                    found[name] = value
+                if name in GETTERS and kind == STT_FUNC:
+                    found.setdefault(name, set()).add(value)
         return found
 
     def file_offset(self, vaddr):
@@ -171,7 +171,11 @@ def manifest(path, requested):
         if name not in symbols:
             problems.append(f"{name} is not defined in the symbol table")
             continue
-        offset = elf.file_offset(symbols[name])
+        if len(symbols[name]) > 1:
+            problems.append(f"{name} is defined at {len(symbols[name])} addresses; "
+                            "a manifest can name only one")
+            continue
+        offset = elf.file_offset(*symbols[name])
         if offset is None:
             problems.append(f"{name} lies outside every executable segment")
             continue

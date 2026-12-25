@@ -80,7 +80,7 @@ int main(void) {
     /// hook came, lies in a time the report names as not observed, so that
     /// shown and missed calls together are all calls.
     fn assert_calls_after_the_hook_are_shown(cell: &str, document: &serde_json::Value) {
-        let ledger = std::fs::read_to_string(wrapper_work_path(cell).join("ledger")).unwrap();
+        let ledger = std::fs::read_to_string(child_list(cell)).unwrap();
         let made: Vec<[u64; 3]> = ledger
             .lines()
             .map(|line| {
@@ -135,13 +135,20 @@ int main(void) {
         );
     }
 
-    fn build_child(dir: &std::path::Path, source: &str) -> std::path::PathBuf {
+    /// The file the child lists its calls in. Under sudo the child runs as
+    /// the invoking user, who cannot enter the runner's own folder; the runner
+    /// names one that this user can.
+    fn child_list(cell: &str) -> std::path::PathBuf {
+        std::env::var_os("CARGO_TARGET_TMPDIR")
+            .map_or_else(std::env::temp_dir, Into::into)
+            .join(format!("pause-calls-{cell}-{}", std::process::id()))
+    }
+
+    fn build_child(cell: &str, dir: &std::path::Path, source: &str) -> std::path::PathBuf {
         let file = dir.join("child.c");
         let program = dir.join("child");
         std::fs::write(&file, source).unwrap();
-        // Under sudo the child runs as the invoking user, who cannot create a
-        // file in this folder.
-        let ledger = dir.join("ledger");
+        let ledger = child_list(cell);
         std::fs::write(&ledger, "").unwrap();
         std::fs::set_permissions(&ledger, std::os::unix::fs::PermissionsExt::from_mode(0o666))
             .unwrap();
@@ -169,7 +176,7 @@ int main(void) {
     ) -> (T, crate::run::OwnedRunOutcome, serde_json::Value) {
         let _signal_guard = crate::run::ActualSignalTestGuard::hold();
         let dir = wrapper_work_dir(cell);
-        let program = build_child(&dir, source);
+        let program = build_child(cell, &dir, source);
         let report = dir.join("report.json");
         let argv: Vec<std::ffi::OsString> = vec![
             "run".into(),

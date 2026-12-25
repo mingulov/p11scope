@@ -76,9 +76,9 @@
 #     prebuilt and libc.a the cell fails naming the prerequisite.
 #   CARGO_TARGET_TMPDIR: the runner points this at an
 #     owned-child-writable dir under OUTDIR for exactly the
-#     OWNED_CHILD_TMP_TESTS cells (the owned-child counter run cell and
-#     the getter run-child dlopen cell, whose dropped children must read
-#     staged files); every other cell inherits the ambient value.
+#     OWNED_CHILD_TMP_TESTS cells (their dropped children must read staged
+#     files or write their own list of calls); every other cell inherits
+#     the ambient value.
 #   RLIMIT_NOFILE: the Task 4 gates sample soft/hard nofile per phase, the
 #     T7 boundary cell pref lights live FD occupancy against it, and
 #     Session::start may raise soft to hard at attach; wide cells attach
@@ -1028,13 +1028,16 @@ inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_s
 )
 
 # Owned-child-tmpdir membership: cells whose privilege-dropped `run`
-# child must read files the test stages (the runner points
+# child must read or write files the test stages (the runner points
 # CARGO_TARGET_TMPDIR at an invoker-owned dir under OUTDIR for exactly
 # these cells). Not a campaign list: every member also runs as a
 # default cell.
 OWNED_CHILD_TMP_TESTS=(
 metrics::counter_reader::tests::counter_cli_run_counts_with_owned_child_lp64
 manifest_getter_privileged_tests::privileged_getter_manifest_counts_a_later_dlopen_in_a_run_child
+discovery::pause::tests::privileged_pause_late_first_cycle_still_shows_a_later_provider_lp64
+discovery::pause::tests::privileged_pause_lost_key_still_shows_a_later_provider_lp64
+discovery::pause::tests::privileged_pause_provider_loaded_before_the_hook_returns_is_shown_lp64
 )
 
 # Static-getter membership: the getter cells that link the fixture with

@@ -2,11 +2,11 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 // These charges depend on the pinned alloc implementation. A stable compiler
 // bump requires semantic-budget remeasurement and source-proof revalidation.
-// Rust1.99.1 alloc/core and std's hashbrown0.17.1 retain the geometry used here;
+// Rust1.101.0 alloc/core and std's hashbrown0.17.1 retain the geometry used here;
 // this metadata guard does not replace allocation or final-type measurements.
 
-pub const RELEASE: &str = "1.99.1";
-pub const COMMIT: &str = "58cf8f9c35b355199727627d07ae34a4e2846d67";
+pub const RELEASE: &str = "1.101.0";
+pub const COMMIT: &str = "4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25";
 
 pub fn validate_metadata(metadata: &str) -> Result<(), String> {
     let mut release = None;

@@ -711,9 +711,9 @@ class BuildDriverTests(unittest.TestCase):
         (self.repo / "Cargo.lock").write_text("root lock\n", encoding="utf-8")
         (self.repo / "crates/ebpf/Cargo.lock").write_text("bpf lock\n", encoding="utf-8")
         (self.repo / "crates/ebpf/Cargo.toml").write_text("bpf manifest\n", encoding="utf-8")
-        (self.repo / ".release-rust-version").write_text("1.99.1\n", encoding="utf-8")
+        (self.repo / ".release-rust-version").write_text("1.101.0\n", encoding="utf-8")
         (self.repo / "build_support").mkdir()
-        self.write_compiler_guard("1.99.1", "58cf8f9c35b355199727627d07ae34a4e2846d67")
+        self.write_compiler_guard("1.101.0", "4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25")
         (self.repo / "object-source").write_text("unchanged", encoding="utf-8")
         self.git("init", "-q")
         self.git("add", ".")
@@ -807,7 +807,7 @@ class BuildDriverTests(unittest.TestCase):
                 self.assertTrue(Path(own["stdout"]).read_text().startswith(banner + "\n\n"))
                 self.assertIn("Usage: rustup", Path(own["stdout"]).read_text())
                 self.assertEqual(Path(own["stderr"]).read_bytes(), b"")
-                for channel in ("1.99.1", "nightly-2026-05-20"):
+                for channel in ("1.101.0", "nightly-2026-05-20"):
                     for tool in ("cargo", "rustc"):
                         expected = ["rustup", "which", "--toolchain", channel, tool]
                         self.assertTrue(any(command["argv"] == expected and command["status"] == 0
@@ -896,20 +896,20 @@ class BuildDriverTests(unittest.TestCase):
         receipt = json.loads((self.work / "comparison.json").read_text())
         self.assertEqual(receipt["mode"], "integration")
         for side in ("baseline", "candidate"):
-            self.assertEqual(receipt["host_compilers"][side]["release"], "1.99.1")
+            self.assertEqual(receipt["host_compilers"][side]["release"], "1.101.0")
             self.assertEqual(receipt["host_compilers"][side]["commit"],
-                             "58cf8f9c35b355199727627d07ae34a4e2846d67")
+                             "4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25")
         snapshots = [json.loads((self.work / side / "snapshot.json").read_text())
                      for side in ("baseline", "candidate")]
         self.assertEqual(snapshots[0]["tools"], snapshots[1]["tools"])
         self.assertEqual(snapshots[0]["nightly_source"], snapshots[1]["nightly_source"])
         for snapshot in snapshots:
-            self.assertEqual(snapshot["host_compiler"]["release"], "1.99.1")
+            self.assertEqual(snapshot["host_compiler"]["release"], "1.101.0")
             remaps = snapshot["build_environment"]["CARGO_ENCODED_RUSTFLAGS"].split("\x1f")
             self.assertEqual([flag.rsplit("=", 1)[1] for flag in remaps],
                              ["/p11scope-build"] * 2 + ["/p11scope"] * 2
                              + ["/cargo"] * 2 + ["/rustup", "/p11scope"])
-            for channel in ("1.99.1", "nightly-2026-05-20"):
+            for channel in ("1.101.0", "nightly-2026-05-20"):
                 for tool in ("cargo", "rustc"):
                     self.assertIn(channel + "-" + tool, snapshot["tools"])
             self.assertNotIn("1.98.1-cargo", snapshot["tools"])
@@ -921,6 +921,39 @@ class BuildDriverTests(unittest.TestCase):
             self.assertEqual(build["executable"], host["cargo"]["path"])
             self.assertEqual(build["rustc"], host["rustc"]["path"])
         self.assertEqual(receipt["matched_objects"], list(NAMES))
+
+    def test_a_baseline_tag_builds_with_the_compiler_it_selects(self):
+        # The v0.6.0 tag selects 1.99.1 and its guard refuses another compiler.
+        earlier = ("1.99.1", "58cf8f9c35b355199727627d07ae34a4e2846d67")
+        folder = self.root / "1.99.1"
+        folder.mkdir()
+        for tool in ("cargo", "rustc"):
+            shutil.copy2(self.bin / tool, folder / tool)
+        self.configure(toolchain_dirs={"1.99.1": str(folder)})
+        pin = self.repo / ".release-rust-version"
+        current = pin.read_text(encoding="utf-8")
+        guard = (self.repo / "build_support/semantic_rustc.rs").read_text(encoding="utf-8")
+        pin.write_text("1.99.1\n", encoding="utf-8")
+        self.write_compiler_guard(*earlier)
+        self.git("add", ".")
+        self.baseline = self.commit("baseline on the earlier compiler")
+        pin.write_text(current, encoding="utf-8")
+        (self.repo / "build_support/semantic_rustc.rs").write_text(guard, encoding="utf-8")
+        self.git("add", ".")
+        self.candidate = self.commit("candidate on the release compiler")
+        result = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        receipt = json.loads((self.work / "comparison.json").read_text())
+        self.assertEqual([receipt["host_compilers"][side]["release"] for side in ("baseline", "candidate")],
+                         ["1.99.1", "1.101.0"])
+        builds = [call for call in self.calls() if call["tool"] == "cargo" and "build" in call["argv"]]
+        self.assertEqual([build["executable"] for build in builds],
+                         [str(folder / "cargo"), str(self.bin / "cargo")])
+        repeated = self.invoke(repeat=True, work=self.root / "repeat-earlier")
+        self.assertEqual(repeated.returncode, 0, repeated.stdout + repeated.stderr)
+        receipt = json.loads((self.work / "comparison.json").read_text())
+        self.assertEqual([receipt["host_compilers"][side]["release"] for side in ("baseline", "candidate")],
+                         ["1.99.1", "1.99.1"])
 
     def test_removed_host_compiler_transition_option_is_refused(self):
         for repeat in (False, True):
@@ -934,8 +967,8 @@ class BuildDriverTests(unittest.TestCase):
                              for call in self.calls()))
 
     def test_selected_host_compiler_commit_is_validated_before_acquisition(self):
-        self.configure(host_metadata={"1.99.1":
-            "rustc 1.99.1\nrelease: 1.99.1\ncommit-hash: wrong\nhost: x86_64-unknown-linux-gnu"})
+        self.configure(host_metadata={"1.101.0":
+            "rustc 1.101.0\nrelease: 1.101.0\ncommit-hash: wrong\nhost: x86_64-unknown-linux-gnu"})
         result = self.invoke()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("host compiler metadata", result.stderr)
@@ -945,9 +978,10 @@ class BuildDriverTests(unittest.TestCase):
     def test_integration_rejects_unreviewed_pin_or_guard(self):
         for index, (release, guard_release, commit) in enumerate((
                 ("1.98.1", "1.98.1", "48a229ceaefd4985c50990b14116b6d856af0985"),
-                ("1.100.0", "1.100.0", "58cf8f9c35b355199727627d07ae34a4e2846d67"),
-                ("1.99.1", "1.98.1", "48a229ceaefd4985c50990b14116b6d856af0985"),
-                ("1.99.1", "1.99.1", "wrong"))):
+                ("1.99.1", "1.99.1", "58cf8f9c35b355199727627d07ae34a4e2846d67"),
+                ("1.100.0", "1.100.0", "4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25"),
+                ("1.101.0", "1.98.1", "48a229ceaefd4985c50990b14116b6d856af0985"),
+                ("1.101.0", "1.101.0", "wrong"))):
             with self.subTest(release=release, guard_release=guard_release, commit=commit):
                 (self.repo / ".release-rust-version").write_text(release + "\n")
                 self.write_compiler_guard(guard_release, commit)
@@ -1380,7 +1414,7 @@ class BuildDriverTests(unittest.TestCase):
         tools = json.loads((self.work / "baseline/tools-before.json").read_text())
         self.assertTrue("cargo" in tools, "actual PATH Cargo dispatcher is missing from the receipt")
         self.assertEqual(tools["cargo"]["path"], str(self.bin / "cargo"))
-        self.assertEqual(tools["1.99.1-cargo"]["path"], str(selected / "cargo"))
+        self.assertEqual(tools["1.101.0-cargo"]["path"], str(selected / "cargo"))
 
     def test_changed_dispatcher_fails_with_unchanged_selected_toolchain(self):
         selected = self.distinct_selected_toolchain()

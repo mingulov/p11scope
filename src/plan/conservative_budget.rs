@@ -90,7 +90,7 @@ pub(super) fn plan_text_bytes(text: &str) -> Result<usize, GraphRefusal> {
 }
 
 // consumed by T4: used only by the cursor measure phase.
-// Rust 1.99.1 B=6 BTree keeps every non-root node at >=5 keys, so n entries
+// Rust 1.101.0 B=6 BTree keeps every non-root node at >=5 keys, so n entries
 // need at most 1+(n-1)/5 nodes; empty maps allocate nothing. Node size is the
 // full internal size applied to every node.
 #[allow(dead_code)]

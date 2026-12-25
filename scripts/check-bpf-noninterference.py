@@ -5,8 +5,9 @@
 
 Run an explicit --repeat-baseline diagnostic first, then compare distinct
 baseline/candidate commits. Neither mode installs tools or uses target caches.
-The baseline decision is reviewed separately. Both sides build with the
-reviewed release host compiler and the shared BPF tool environment.
+The baseline decision is reviewed separately. The candidate builds with the
+release host compiler, the baseline with the reviewed one it selects itself
+(its own guard refuses any other); both share the BPF tool environment.
 A reviewed --allowed-change-record admits exactly the recorded diff
 shape; the repeat diagnostic stays strict.
 """
@@ -42,8 +43,10 @@ ALLOWED_CHANGE_TEXT_LIMIT = 2000
 ALLOWED_CHANGE_TRANSITIONS_LIMIT = 64
 ALLOWED_CHANGE_SECTIONS_LIMIT = 512
 ALLOWED_CHANGE_SECTION_NAME_LIMIT = 128
-RELEASE_RUST = "1.99.1"
-RELEASE_COMMIT = "58cf8f9c35b355199727627d07ae34a4e2846d67"
+RELEASE_RUST = "1.101.0"
+RELEASE_COMMIT = "4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25"
+# The compiler of the v0.6.0 tag, the baseline of the hosted comparison.
+BASELINE_RELEASES = (("1.99.1", "58cf8f9c35b355199727627d07ae34a4e2846d67"),)
 BPF_RUST = "nightly-2026-05-20"
 BPF_LINKER = "0.10.4"
 MAX_LOG_BYTES = 64 * 1024 * 1024
@@ -1069,17 +1072,21 @@ def main() -> int:
         baseline, candidate = revisions
         if (baseline == candidate) != options.repeat_baseline:
             raise CheckError("integration needs distinct commits; equal commits need explicit --repeat-baseline")
-        host_compilers = ((RELEASE_RUST, RELEASE_COMMIT),)
-        selected = (host_compilers[0], host_compilers[-1])
+        release = (RELEASE_RUST, RELEASE_COMMIT)
+        selected = []
         # Refuse either immutable pin/guard before paying for the first build.
         # The extracted archive is checked again at its actual consumption seam.
-        for side, revision, compiler in zip(("baseline", "candidate"), revisions, selected):
+        for side, revision in zip(("baseline", "candidate"), revisions):
             values = []
             for name, relative in (("pin", ".release-rust-version"), ("guard", "build_support/semantic_rustc.rs")):
                 path = run_command(["git", "-C", str(repo), "show", revision + ":" + relative],
                                    repo, dict(os.environ), work, "compiler-" + side + "-" + name)
                 values.append(read_output(path))
+            earlier = BASELINE_RELEASES if side == "baseline" or options.repeat_baseline else ()
+            compiler = next((pair for pair in earlier if pair[0] == values[0].strip()), release)
             validate_snapshot_compiler(*values, compiler)
+            selected.append(compiler)
+        host_compilers = tuple(dict.fromkeys(selected))
         baseline_scratch, candidate_scratch = work / "baseline-scratch", work / "candidate-scratch"
         left = build_snapshot(repo, baseline, baseline_scratch, work / "baseline", host_compiler=selected[0],
                               host_compilers=host_compilers, offline_payload=options.baseline_offline_payload)

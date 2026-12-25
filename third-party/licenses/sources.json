@@ -625,6 +625,11 @@
       "package_id": "registry+https://github.com/rust-lang/crates.io-index#r-efi@6.0.0",
       "sha256": "d027e91dbc9cdbb2f1190068e498bd6b61cff022b6a032b191021ba658d96111"
     },
+    "rust-1.101.0-musl-cve-2026-107891.diff.txt": {
+      "bytes": 5943,
+      "sha256": "0cf0090ab433e8f9ed08ae03a0c93aff557c1d3e347260f62a61a10281f5333b",
+      "url": "https://raw.githubusercontent.com/rust-lang/rust/1.101.0/src/ci/docker/scripts/musl-cve-2026-107891.diff"
+    },
     "rust-1.98.1-musl-cve-2026-40200.diff.txt": {
       "bytes": 5594,
       "sha256": "1ee29f64f9ca8e8ad7c349779d661ff6b52126a27575d3586981357a52c406fb",
@@ -638,12 +643,12 @@
     "rust-toolchain-APACHE.txt": {
       "bytes": 10280,
       "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
-      "source": "rust toolchains 1.99.1 and nightly-2026-05-20 share/doc/rust/licenses/Apache-2.0.txt (same bytes as pinned under toolchains[])"
+      "source": "rust toolchains 1.101.0 and nightly-2026-05-20 share/doc/rust/licenses/Apache-2.0.txt (same bytes as pinned under toolchains[])"
     },
     "rust-toolchain-MIT.txt": {
       "bytes": 1078,
       "sha256": "b85dcd3e453d05982552c52b5fc9e0bdd6d23c6f8e844b984a88af32570b0cc0",
-      "source": "rust toolchains 1.99.1 and nightly-2026-05-20 share/doc/rust/licenses/MIT.txt (same bytes as pinned under toolchains[])"
+      "source": "rust toolchains 1.101.0 and nightly-2026-05-20 share/doc/rust/licenses/MIT.txt (same bytes as pinned under toolchains[])"
     },
     "windows-link-0.2.1-apache.txt": {
       "bytes": 11351,
@@ -681,8 +686,8 @@
   "musl": [
     {
       "build_recipe": "scripts/verify-discover-containers.sh",
-      "notice_scope": "Full original musl source archive preserves individual file notices; the Rust static target applies rust_patches (musl-cross-make 3635262e 0001-0002 plus Rust-added 0003-0004; reviewed, no new terms) and the helper build pins Alpine musl 1.2.5-r13 with distro patches reviewed in helper_toolchains. No assertion all archive files or distro changes are linked.",
-      "rust_build_recipe": "https://github.com/rust-lang/rust/blob/1.99.1/src/ci/docker/scripts/musl-toolchain.sh",
+      "notice_scope": "Full original musl source archive preserves individual file notices; the Rust static target applies rust_patches (musl-cross-make 3635262e 0001-0002 plus Rust-added 0003-0005; reviewed, no new terms) and the helper build pins Alpine musl 1.2.5-r13 with distro patches reviewed in helper_toolchains. No assertion all archive files or distro changes are linked.",
+      "rust_build_recipe": "https://github.com/rust-lang/rust/blob/1.101.0/src/ci/docker/scripts/musl-toolchain.sh",
       "rust_patches": [
         {
           "file": "musl-cross-make-3635262e-0001-cve-2025-26519-p1.diff.txt",
@@ -703,6 +708,11 @@
           "file": "rust-1.98.1-musl-cve-2026-6042.diff.txt",
           "scope": "Rust-added (Upstream musl iconv gb18030 fix, src/locale); reviewed, no new license terms.",
           "sha256": "444fa70e52ca158fb7d4bad560637790bbf8f72e80b82fff840dd66fa83091e3"
+        },
+        {
+          "file": "rust-1.101.0-musl-cve-2026-107891.diff.txt",
+          "scope": "Rust-added (Upstream musl regcomp overflow fix, src/regex); reviewed, no new license terms.",
+          "sha256": "0cf0090ab433e8f9ed08ae03a0c93aff557c1d3e347260f62a61a10281f5333b"
         }
       ],
       "sha256": "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4",
@@ -781,73 +791,73 @@
     {
       "files": [
         {
-          "payload": "licenses/rust-1.99.1/COPYRIGHT-library.html",
-          "sha256": "5647be074c8edf7339fd863055923a8fc80bc5610a8d4661ec3b767b9d392c27",
+          "payload": "licenses/rust-1.101.0/COPYRIGHT-library.html",
+          "sha256": "6ff267b906703be75054cd9148037ad347f3afa78f189108e60bd9933a0e3766",
           "source": "share/doc/rust/COPYRIGHT-library.html"
         },
         {
-          "payload": "licenses/rust-1.99.1/licenses/Apache-2.0.txt",
+          "payload": "licenses/rust-1.101.0/licenses/Apache-2.0.txt",
           "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
           "source": "share/doc/rust/licenses/Apache-2.0.txt"
         },
         {
-          "payload": "licenses/rust-1.99.1/licenses/BSD-2-Clause.txt",
+          "payload": "licenses/rust-1.101.0/licenses/BSD-2-Clause.txt",
           "sha256": "f32fb3b417a194167cfad068223fc975ba96c5960513a10f66a3c28720aec1df",
           "source": "share/doc/rust/licenses/BSD-2-Clause.txt"
         },
         {
-          "payload": "licenses/rust-1.99.1/licenses/CC-BY-SA-4.0.txt",
+          "payload": "licenses/rust-1.101.0/licenses/CC-BY-SA-4.0.txt",
           "sha256": "23ee78c8bae49cf08ea2f0c84945c66b987ebe4520881fb51b3dad4fb43d07c2",
           "source": "share/doc/rust/licenses/CC-BY-SA-4.0.txt"
         },
         {
-          "payload": "licenses/rust-1.99.1/licenses/GCC-exception-3.1.txt",
+          "payload": "licenses/rust-1.101.0/licenses/GCC-exception-3.1.txt",
           "sha256": "a3966c9410ef94a1efbfa9ec04e9c1994026a70623fbf0885ce36737bfba3b54",
           "source": "share/doc/rust/licenses/GCC-exception-3.1.txt"
         },
         {
-          "payload": "licenses/rust-1.99.1/licenses/GPL-2.0-only.txt",
+          "payload": "licenses/rust-1.101.0/licenses/GPL-2.0-only.txt",
           "sha256": "54b212ba1f97f6948fa5486239ab505dd820b02e50cbfd296b4062c8609a70af",
           "source": "share/doc/rust/licenses/GPL-2.0-only.txt"
         },
         {
-          "payload": "licenses/rust-1.99.1/licenses/GPL-3.0-or-later.txt",
+          "payload": "licenses/rust-1.101.0/licenses/GPL-3.0-or-later.txt",
           "sha256": "05315fce6c35f79b8a35454828995fa26336f235895ac64557abc028f4ffcea2",
           "source": "share/doc/rust/licenses/GPL-3.0-or-later.txt"
         },
         {
-          "payload": "licenses/rust-1.99.1/licenses/ISC.txt",
+          "payload": "licenses/rust-1.101.0/licenses/ISC.txt",
           "sha256": "0ff61769b238634e042ab759dddfd104a8e69d091e3600ae3410e401a6164381",
           "source": "share/doc/rust/licenses/ISC.txt"
         },
         {
-          "payload": "licenses/rust-1.99.1/licenses/LLVM-exception.txt",
+          "payload": "licenses/rust-1.101.0/licenses/LLVM-exception.txt",
           "sha256": "e34c58338bd89d43e709e226610d8f32b3e3c47f4ad9a99a8dc1d4ac7842488e",
           "source": "share/doc/rust/licenses/LLVM-exception.txt"
         },
         {
-          "payload": "licenses/rust-1.99.1/licenses/MIT.txt",
+          "payload": "licenses/rust-1.101.0/licenses/MIT.txt",
           "sha256": "b85dcd3e453d05982552c52b5fc9e0bdd6d23c6f8e844b984a88af32570b0cc0",
           "source": "share/doc/rust/licenses/MIT.txt"
         },
         {
-          "payload": "licenses/rust-1.99.1/licenses/NCSA.txt",
+          "payload": "licenses/rust-1.101.0/licenses/NCSA.txt",
           "sha256": "39cb0234065c92b9e6cee3830cbb52b1aa289aa8fe9ba2e66730fec5cf05c630",
           "source": "share/doc/rust/licenses/NCSA.txt"
         },
         {
-          "payload": "licenses/rust-1.99.1/licenses/OFL-1.1.txt",
+          "payload": "licenses/rust-1.101.0/licenses/OFL-1.1.txt",
           "sha256": "8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd",
           "source": "share/doc/rust/licenses/OFL-1.1.txt"
         },
         {
-          "payload": "licenses/rust-1.99.1/licenses/Unicode-3.0.txt",
+          "payload": "licenses/rust-1.101.0/licenses/Unicode-3.0.txt",
           "sha256": "f5062c9a188d81dfe66b56db4182dcf9e4b17c0d9b0d311a8e20b3a1b075c443",
           "source": "share/doc/rust/licenses/Unicode-3.0.txt"
         }
       ],
-      "name": "1.99.1",
-      "rustc_verbose_version": "rustc 1.99.1 (58cf8f9c3 2026-10-13)\nbinary: rustc\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\ncommit-date: 2026-10-13\nhost: x86_64-unknown-linux-gnu\nrelease: 1.99.1\nLLVM version: 23.1.1"
+      "name": "1.101.0",
+      "rustc_verbose_version": "rustc 1.101.0 (4fe83d837 2026-12-22)\nbinary: rustc\ncommit-hash: 4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25\ncommit-date: 2026-12-22\nhost: x86_64-unknown-linux-gnu\nrelease: 1.101.0\nLLVM version: 23.1.8"
     },
     {
       "files": [

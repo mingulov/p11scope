@@ -263,14 +263,14 @@ self_test() {
     fmt_clean=$work/fmt-clean.log
     {
         echo '=== release-gate step fmt start 2026-11-28T00:00:00Z ==='
-        echo '+ TMPDIR=/tmp/gate CARGO_BUILD_JOBS=4 mise exec -- ./scripts/cargo.sh +1.99.1 fmt --all -- --check'
+        echo '+ TMPDIR=/tmp/gate CARGO_BUILD_JOBS=4 mise exec -- ./scripts/cargo.sh +1.101.0 fmt --all -- --check'
         echo '=== release-gate step fmt end 2026-11-28T00:00:01Z exit 0 seconds 1 ==='
     } >"$fmt_clean"
     expect_step_accept fmt "$fmt_clean" fmt-clean
     fmt_diff=$work/fmt-diff.log
     {
         echo '=== release-gate step fmt start 2026-11-28T00:00:00Z ==='
-        echo '+ TMPDIR=/tmp/gate CARGO_BUILD_JOBS=4 mise exec -- ./scripts/cargo.sh +1.99.1 fmt --all -- --check'
+        echo '+ TMPDIR=/tmp/gate CARGO_BUILD_JOBS=4 mise exec -- ./scripts/cargo.sh +1.101.0 fmt --all -- --check'
         echo 'Diff in src/foo.rs at line 1:'
         echo '-fn old() {}'
         echo '+fn new() {}'
@@ -280,7 +280,7 @@ self_test() {
     fmt_crash=$work/fmt-crash.log
     {
         echo '=== release-gate step fmt start 2026-11-28T00:00:00Z ==='
-        echo '+ TMPDIR=/tmp/gate CARGO_BUILD_JOBS=4 mise exec -- ./scripts/cargo.sh +1.99.1 fmt --all -- --check'
+        echo '+ TMPDIR=/tmp/gate CARGO_BUILD_JOBS=4 mise exec -- ./scripts/cargo.sh +1.101.0 fmt --all -- --check'
         echo 'memory allocation of 23341420440 bytes failed'
         echo '=== release-gate step fmt end 2026-11-28T00:00:01Z exit 0 seconds 1 ==='
     } >"$fmt_crash"

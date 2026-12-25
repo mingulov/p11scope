@@ -107,6 +107,7 @@ fn assert_hosted_bpf_noninterference(ci: &str) -> Result<(), String> {
         "    runs-on: ubuntu-26.04\n",
         "          fetch-depth: 0\n",
         "rustup toolchain install \"$(cat .release-rust-version)\" --profile minimal",
+        "rustup toolchain install \"$(git show v0.6.0:.release-rust-version)\" --profile minimal",
         "rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src",
         "apt-get install -y clang-18 gcc libseccomp-dev llvm python3",
         "install bpf-linker --version \"$CI_TOOL_BPF_LINKER\" --locked",

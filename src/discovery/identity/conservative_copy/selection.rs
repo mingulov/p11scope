@@ -95,7 +95,7 @@ impl ConservativePinSelection {
     }
 }
 
-/// Rust 1.99.1 alloc::collections::btree::node has B=6: eleven key/value
+/// Rust 1.101.0 alloc::collections::btree::node has B=6: eleven key/value
 /// slots, twelve edges, and a 16-byte header on Linux x86-64. Every
 /// non-root node keeps at least five keys after insert, remove, append
 /// and clone (MIN_LEN), so n entries need at most 1+(n-1)/5 nodes; an

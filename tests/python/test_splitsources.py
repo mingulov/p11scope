@@ -586,7 +586,7 @@ class ToolCostTests(unittest.TestCase):
             self.assertEqual(splitsources._run_rust_tool("read", "src/x.rs", None), "ok")
         command = seen["command"]
         self.assertEqual(command[0], str(ROOT / "scripts" / "cargo.sh"))
-        self.assertEqual(command[1:3], ["+1.99.1", "run"])
+        self.assertEqual(command[1:3], ["+" + (ROOT / ".release-rust-version").read_text(encoding="utf-8").strip(), "run"])
         self.assertIn("--locked", command)
         index = command.index("--manifest-path")
         self.assertEqual(command[index + 1], str(self.MANIFEST))
@@ -597,7 +597,7 @@ class ToolCostTests(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if k != "P11SCOPE_SOURCE_ROOT"}
         env.update(P11SCOPE_SPLIT_TOOL_OP="validate", P11SCOPE_SPLIT_TOOL_PATH="src/caps.rs")
         built = subprocess.run(
-            [str(ROOT / "scripts" / "cargo.sh"), "+1.99.1", "run", "--locked", "--quiet",
+            [str(ROOT / "scripts" / "cargo.sh"), "+" + (ROOT / ".release-rust-version").read_text(encoding="utf-8").strip(), "run", "--locked", "--quiet",
              "--manifest-path", str(self.MANIFEST)],
             env=env, capture_output=True, timeout=600)
         self.assertNotEqual(built.returncode, 0)

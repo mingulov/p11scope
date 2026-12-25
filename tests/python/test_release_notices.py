@@ -43,7 +43,7 @@ class ReleaseNoticesTests(unittest.TestCase):
         return self.mod.normalize_report(self.report, self.metadata, self.root, self.root, disabled)
 
     def toolchain_fixture(self, stable):
-        (self.root / ".release-rust-version").write_text("1.99.1\n")
+        (self.root / ".release-rust-version").write_text("1.101.0\n")
         sysroot = self.root / "sysroot"
         sysroot.mkdir()
         notice = b"Original compiler library notices\n"
@@ -75,21 +75,21 @@ class ReleaseNoticesTests(unittest.TestCase):
                 self.mod.toolchain_payload(self.root, recipe)
 
     def test_toolchain_payload_requires_one_current_release_entry(self):
-        recipe, run = self.toolchain_fixture("1.99.1")
+        recipe, run = self.toolchain_fixture("1.101.0")
         recipe["toolchains"].append(recipe["toolchains"][0])
         with mock.patch.object(self.mod, "run", side_effect=run):
             with self.assertRaisesRegex(self.mod.NoticeError, "current release compiler"):
                 self.mod.toolchain_payload(self.root, recipe)
 
     def test_toolchain_payload_keeps_current_release_and_nightly_notices(self):
-        recipe, run = self.toolchain_fixture("1.99.1")
+        recipe, run = self.toolchain_fixture("1.101.0")
         with mock.patch.object(self.mod, "run", side_effect=run):
             payload, facts = self.mod.toolchain_payload(self.root, recipe)
-        self.assertEqual(payload["licenses/rust-1.99.1/COPYRIGHT-library.html"],
+        self.assertEqual(payload["licenses/rust-1.101.0/COPYRIGHT-library.html"],
                          b"Original compiler library notices\n")
         self.assertEqual(payload["licenses/rust-nightly-2026-05-20/COPYRIGHT-library.html"],
                          b"Original compiler library notices\n")
-        self.assertEqual([item["name"] for item in facts], ["1.99.1", "nightly-2026-05-20"])
+        self.assertEqual([item["name"] for item in facts], ["1.101.0", "nightly-2026-05-20"])
 
     def test_synthesized_license_is_rejected(self):
         self.report["licenses"][0]["source_path"] = None
@@ -278,7 +278,7 @@ class ReleaseNoticesTests(unittest.TestCase):
     def test_generate_rejects_invalid_feature_disabled_pins(self):
         repo = self.root / "repo"
         (repo / "third-party/licenses").mkdir(parents=True)
-        (repo / ".release-rust-version").write_text("1.99.1\n")
+        (repo / ".release-rust-version").write_text("1.101.0\n")
         private = self.root / "private"
         private.mkdir(mode=0o700)
         about = self.root / "cargo-about"

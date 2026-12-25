@@ -107,9 +107,9 @@ class WorkflowShellContractTests(unittest.TestCase):
         self.assertEqual(bad, [])
 
     def test_piped_fmt_without_pipefail_is_refused(self):
-        good = "set -o pipefail\ncargo +1.99.1 fmt --all -- --check 2>&1 | tee fmt.log\n"
-        bad = "cargo +1.99.1 fmt --all -- --check 2>&1 | tee fmt.log\n"
-        commented = "# set -o pipefail\ncargo +1.99.1 fmt --all -- --check 2>&1 | tee fmt.log\n"
+        good = "set -o pipefail\ncargo +1.101.0 fmt --all -- --check 2>&1 | tee fmt.log\n"
+        bad = "cargo +1.101.0 fmt --all -- --check 2>&1 | tee fmt.log\n"
+        commented = "# set -o pipefail\ncargo +1.101.0 fmt --all -- --check 2>&1 | tee fmt.log\n"
         self.assertTrue(pipes_fmt(good) and sets_pipefail(good))
         self.assertTrue(pipes_fmt(bad) and not sets_pipefail(bad))
         self.assertTrue(pipes_fmt(commented) and not sets_pipefail(commented))

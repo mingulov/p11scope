@@ -21,6 +21,10 @@ SOFTHSM_FUNCTION_RECORDS=68
 # Rust 1.99.1 index, unique linux/amd64 child and config bytes were read from
 # registry-1.docker.io on 2026-10-24 and their SHA-256 values checked. These
 # image identities do not establish a container build or workload result.
+# On 2026-12-25 the registry had no image for the release compiler 1.101.0, so
+# the helper is still built with 1.99.1. Our crates declare 1.101, which that
+# cargo refuses without --ignore-rust-version. With the new images: move the
+# four pins and drop the flag from both builds.
 # Retain Ubuntu 24.04 and Alpine 3.22; changing a tag, index or selected
 # platform must not silently change the qualification inputs.
 DISCOVER_GLIBC_BUILD_IMAGE=rust:1.99.1-bookworm@sha256:48b7f435b8fc6378ce43b44f15e3a47fd8919b2825f835c39bd4bd3da50af5b8
@@ -333,7 +337,7 @@ GLIBC_BUILD_ID=$(create_owned --name "$GLIBC_BUILD" \
     "$DISCOVER_GLIBC_BUILD_PLATFORM_IMAGE" sh -ec '
   export CARGO_HOME=/tmp/cargo
   mkdir -p /tmp/cargo && cp /receipt/vendor/config.container.toml /tmp/cargo/config.toml
-  cargo build --locked --release -p p11scope-discover --offline --target-dir /receipt/glibc-build
+  cargo build --locked --release --ignore-rust-version -p p11scope-discover --offline --target-dir /receipt/glibc-build
   # The build runs as container root, so its tree lands root-owned on the
   # receipt mount. Hand it to the mount owner (the calling user) while still
   # root, or a mode-strict receipt cannot normalize this work root.
@@ -419,7 +423,7 @@ MUSL_BUILD_ID=$(create_owned --name "$MUSL_BUILD" \
   export CARGO_HOME=/tmp/cargo
   mkdir -p /tmp/cargo && cp /receipt/vendor/config.container.toml /tmp/cargo/config.toml
   export RUSTFLAGS="-C target-feature=-crt-static"
-  cargo build --locked --release -p p11scope-discover --offline --target-dir /receipt/musl-build
+  cargo build --locked --release --ignore-rust-version -p p11scope-discover --offline --target-dir /receipt/musl-build
   # Same root-ownership handover as the glibc build above.
   chown -R "$(stat -c %u:%g /receipt)" /receipt/musl-build
   file /receipt/musl-build/release/p11scope-discover | grep -q "dynamically linked" \

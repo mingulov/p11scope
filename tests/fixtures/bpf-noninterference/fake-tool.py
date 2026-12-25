@@ -9,6 +9,16 @@ from pathlib import Path
 import struct
 import sys
 
+COMMITS = {"1.98.1": "48a229ceaefd4985c50990b14116b6d856af0985",
+           "1.99.1": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+           "1.101.0": "4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25"}
+
+
+def selected_release():
+    """The release a test placed this tool under by folder name, else the current one."""
+    name = Path(sys.argv[0]).parent.name
+    return name if name in COMMITS else "1.101.0"
+
 
 def elf_object(sections):
     """A minimal 64-bit little-endian relocatable for section-shape tests."""
@@ -205,13 +215,12 @@ elif tool == "rustc":
                 changed.write("\n# source changed between snapshots\n")
         print(sysroot)
     else:
-        release = "1.98.1" if Path(sys.argv[0]).parent.name == "1.98.1" else "1.99.1"
-        commit = ("58cf8f9c35b355199727627d07ae34a4e2846d67" if release == "1.99.1"
-                  else "48a229ceaefd4985c50990b14116b6d856af0985")
+        release = selected_release()
+        commit = COMMITS[release]
         metadata = f"rustc {release}\nrelease: {release}\ncommit-hash: {commit}\nhost: x86_64-unknown-linux-gnu"
         print(control.get("host_metadata", {}).get(release, metadata))
 elif tool == "cargo":
-    release = "1.98.1" if Path(sys.argv[0]).parent.name == "1.98.1" else "1.99.1"
+    release = selected_release()
     print(f"cargo {release}")
 else:
     print("Ubuntu clang version 18.1.8")

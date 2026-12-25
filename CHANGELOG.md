@@ -8,6 +8,11 @@ versioned separately and are opaque, exact dispatch keys.
 
 ## [Unreleased]
 
+### Changed
+
+- Builds use Rust 1.101.0. The container helper stays on 1.99.1 until the
+  official Rust images for 1.101.0 are published.
+
 ### Fixed
 
 - A record that arrives after its process has ended is no longer read in a

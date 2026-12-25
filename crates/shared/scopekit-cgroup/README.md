@@ -74,13 +74,13 @@ compare the shared behavior against the original implementation.
 Run the lane gate:
 
 ```sh
-mise exec -- ./scripts/cargo.sh +1.99.1 test --locked -p scopekit-cgroup --target-dir target/v081-x5-cgroup
+mise exec -- ./scripts/cargo.sh +1.101.0 test --locked -p scopekit-cgroup --target-dir target/v081-x5-cgroup
 ```
 
 Run the oracle self-check (standalone workspace, offline-safe):
 
 ```sh
-mise exec -- cargo +1.99.1 run --offline --manifest-path \
+mise exec -- cargo +1.101.0 run --offline --manifest-path \
   crates/shared/scopekit-cgroup/oracle/Cargo.toml -- \
   <walk|membership|acquire|retained> --check \
   crates/shared/scopekit-cgroup/tests/corpus/<area>.txt

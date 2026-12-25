@@ -228,22 +228,22 @@ The official builder defaults to FULL; the observer example below selects P0.
 
 **Build prerequisites** (x86-64 Linux; Ubuntu package names): the pinned
 toolchains from [development setup](development.md). The scripts select
-the stable toolchain as `+1.99.1`, and the static observer needs its musl
+the stable toolchain as `+1.101.0`, and the static observer needs its musl
 target:
 
 ```sh
 sudo apt-get install -y build-essential clang-18 llvm python3 git
-rustup toolchain install 1.99.1 --profile minimal
-rustup target add --toolchain 1.99.1 x86_64-unknown-linux-musl
+rustup toolchain install 1.101.0 --profile minimal
+rustup target add --toolchain 1.101.0 x86_64-unknown-linux-musl
 rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
-cargo +1.99.1 install bpf-linker --version 0.10.4 --locked
+cargo +1.101.0 install bpf-linker --version 0.10.4 --locked
 ```
 
 **Observer (`p11scope`).** A static musl binary with the BPF object embedded;
 it never loads a provider, so one binary serves supported x86-64 Linux hosts:
 
 ```sh
-RUSTFLAGS='-C target-feature=+crt-static' ./scripts/cargo.sh +1.99.1 build \
+RUSTFLAGS='-C target-feature=+crt-static' ./scripts/cargo.sh +1.101.0 build \
   --locked --release --no-default-features \
   --features stub-object-attributes \
   --target x86_64-unknown-linux-musl --bin p11scope
@@ -259,7 +259,7 @@ The musl build needs `libgcc_s.so.1` at run time; on Alpine install it
 with `apk add libgcc`.
 
 ```sh
-./scripts/cargo.sh +1.99.1 build --locked --release -p p11scope-discover
+./scripts/cargo.sh +1.101.0 build --locked --release -p p11scope-discover
 sudo install -m 0755 target/release/p11scope-discover /usr/local/bin/
 ```
 
@@ -306,15 +306,15 @@ If you installed the optional helper, also run
 
 The root manifest selects two patched crates reconstructed from
 `third-party/sources.json`; their generated trees are intentionally absent from
-Git. Mise selects the project's Rust 1.99.1 toolchain, and `scripts/cargo.sh`
+Git. Mise selects the project's Rust 1.101.0 toolchain, and `scripts/cargo.sh`
 prepares the generated sources before executing Cargo:
 
 ```sh
 mise install
-mise exec -- ./scripts/cargo.sh +1.99.1 build --locked
+mise exec -- ./scripts/cargo.sh +1.101.0 build --locked
 ```
 
-The release compiler is defined by `.release-rust-version` (currently 1.99.1).
+The release compiler is defined by `.release-rust-version` (currently 1.101.0).
 CI and build scripts read that pin; `mise.toml` and host manifest floors stay
 in sync with it. It is the supported host compiler, with no older MSRV, and
 is updated when new stable Rust releases ship.
@@ -325,7 +325,7 @@ or frozen build, place the exact archives (`aya-0.14.0.crate` and
 `aya-obj-0.3.0.crate`, per `third-party/sources.json`) in
 `third-party/archives/` first; then
 `python3 -I scripts/prepare-dependencies.py --archive-dir DIRECTORY`, then
-use `mise exec -- ./scripts/cargo.sh +1.99.1 build --locked --offline`. An
+use `mise exec -- ./scripts/cargo.sh +1.101.0 build --locked --offline`. An
 ordinary fresh checkout therefore needs archive access. A plain Git checkout
 or GitHub's automatic source archive excludes the generated trees, receipts
 and local archive cache. All locked registry packages (including the

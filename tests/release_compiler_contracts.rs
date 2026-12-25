@@ -3,8 +3,8 @@
 //! The release compiler is single-sourced from `.release-rust-version`.
 //!
 //! Live release toolchain selectors (shell, Python, CI) read that file instead
-//! of pinning a literal; the exact BPF comparison rebuilds both sides with the
-//! release compiler and installs no historical toolchain. The crate
+//! of pinning a literal; the exact BPF comparison rebuilds its baseline tag
+//! with the compiler that tag selects. The crate
 //! `rust-version` fields equal the release compiler's major.minor (latest only,
 //! no older supported floor). These tests
 //! pin the mechanism so a future bump touches the version file first and cannot

@@ -409,7 +409,7 @@ def _run_rust_tool(op: str, path: str, item: str | None) -> str:
     env.setdefault("CARGO_BUILD_JOBS", "2")
     command = [
         str(ROOT / "scripts" / "cargo.sh"),
-        "+1.99.1",
+        "+" + (ROOT / ".release-rust-version").read_text(encoding="utf-8").strip(),
         "run",
         "--locked",
         "--quiet",

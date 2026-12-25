@@ -99,7 +99,7 @@ impl JointReceiptReservation<'_> {
     }
 }
 
-/// Requested allocation of the private grant table on the pinned Rust1.99.1
+/// Requested allocation of the private grant table on the pinned Rust1.101.0
 /// x86-64 implementation. Std selects hashbrown0.17.1; its raw.rs keeps a
 /// four-bucket minimum for this actual JointGrantEntry (>3 bytes), a 7/8 load
 /// bound above eight buckets and the SSE2 16-byte control group. Its larger

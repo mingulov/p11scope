@@ -13,18 +13,18 @@ fn native_semantic_resource_compiler_metadata_guard() {
     // Actual release metadata is independent of the guard's constants: a
     // stale compiler proof must reject this positive instead of validating
     // a fixture assembled from its own stale release and commit.
-    let valid = "rustc 1.99.1 (58cf8f9c3 2026-10-13)\n\
+    let valid = "rustc 1.101.0 (4fe83d837 2026-12-22)\n\
 binary: rustc\n\
-commit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\n\
-commit-date: 2026-10-13\n\
+commit-hash: 4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25\n\
+commit-date: 2026-12-22\n\
 host: x86_64-unknown-linux-gnu\n\
-release: 1.99.1\n\
-LLVM version: 23.1.1\n";
+release: 1.101.0\n\
+LLVM version: 23.1.8\n";
     assert!(semantic_rustc::validate_metadata(valid).is_ok());
-    for release in ["1.98.1", "1.99.0", "1.100.0"] {
+    for release in ["1.99.1", "1.100.0", "1.101.1"] {
         assert!(
             semantic_rustc::validate_metadata(
-                &valid.replace("release: 1.99.1", &format!("release: {release}"))
+                &valid.replace("release: 1.101.0", &format!("release: {release}"))
             )
             .is_err(),
             "unvalidated release {release} must refuse"
@@ -32,14 +32,14 @@ LLVM version: 23.1.1\n";
     }
     assert!(
         semantic_rustc::validate_metadata(
-            &valid.replace("58cf8f9c35b355199727627d07ae34a4e2846d67", "wrong-commit")
+            &valid.replace("4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25", "wrong-commit")
         )
         .is_err()
     );
-    assert!(semantic_rustc::validate_metadata("rustc 1.99.1\nrelease: 1.99.1\n").is_err());
+    assert!(semantic_rustc::validate_metadata("rustc 1.101.0\nrelease: 1.101.0\n").is_err());
     for duplicate in [
-        "release: 1.99.1\n",
-        "commit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\n",
+        "release: 1.101.0\n",
+        "commit-hash: 4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25\n",
         "host: x86_64-unknown-linux-gnu\n",
     ] {
         assert!(semantic_rustc::validate_metadata(&format!("{valid}{duplicate}")).is_err());

@@ -2583,7 +2583,7 @@ class RustDiscoveryTests(unittest.TestCase):
                        runner="privileged-lib")
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            (root / ".release-rust-version").write_text("1.99.1\n", encoding="utf-8")
+            (root / ".release-rust-version").write_text("1.101.0\n", encoding="utf-8")
             (root / "scripts").mkdir()
             (root / "scripts/cargo.sh").write_text("#!/bin/sh\n", encoding="utf-8")
             (root / "scripts/cargo.sh").chmod(0o755)
@@ -2613,7 +2613,7 @@ class RustDiscoveryTests(unittest.TestCase):
                        runner="privileged-lib")
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            (root / ".release-rust-version").write_text("1.99.1\n", encoding="utf-8")
+            (root / ".release-rust-version").write_text("1.101.0\n", encoding="utf-8")
             (root / "scripts").mkdir()
             (root / "scripts/cargo.sh").write_text("#!/bin/sh\n", encoding="utf-8")
             (root / "scripts/cargo.sh").chmod(0o755)
@@ -2635,7 +2635,7 @@ class RustDiscoveryTests(unittest.TestCase):
                        runner="privileged-lib")
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            (root / ".release-rust-version").write_bytes(b"1.99.1\xff\n")
+            (root / ".release-rust-version").write_bytes(b"1.101.0\xff\n")
             self.assertFalse(checker.cargo_list_probe(root, rust_row))
 
     def test_missing_toolchain_file_fails_probe_closed(self):
@@ -5501,7 +5501,7 @@ class ProducerMutationSweepTests(unittest.TestCase):
                 temp = Path(temporary)
                 script = temp / "check-known-failing.py"
                 script.write_text(source, encoding="utf-8")
-                (temp / ".release-rust-version").write_bytes(b"1.99.1\xff\n")
+                (temp / ".release-rust-version").write_bytes(b"1.101.0\xff\n")
                 module = load_script(script, f"checker_toolchain_{label}")
                 try:
                     outcomes[label] = module.cargo_list_probe(temp, {"path": "tests/x.rs"}) is False
@@ -5619,7 +5619,7 @@ class ProducerMutationSweepTests(unittest.TestCase):
                 except Exception:
                     return False
                 root = temp / "root"; (root / "scripts").mkdir(parents=True)
-                (root / ".release-rust-version").write_text("1.99.1\n", encoding="utf-8")
+                (root / ".release-rust-version").write_text("1.101.0\n", encoding="utf-8")
                 wrapper = root / "scripts/cargo.sh"
                 wrapper.write_text("#!/bin/sh\n", encoding="utf-8"); wrapper.chmod(0o755)
                 artifact = {"reason": "compiler-artifact", "executable": "/tmp/libtest",

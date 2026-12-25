@@ -316,6 +316,8 @@ glibc and musl in digest-pinned containers, and runs the canary, attach and host
 smokes against the packaged binaries. The helper lane
 (`scripts/verify-discover-containers.sh`) pins `rust:1.99.1-bookworm`,
 `rust:1.99.1-alpine3.22` and the `ubuntu:noble-20260810` run image by digest.
+The Rust images follow the release compiler as soon as the registry has them; on
+2026-12-25 it had none for 1.101.0, so the helper is still built with 1.99.1.
 FULL and P0 official bytes embed the journal object and the birth marker, and the official build strips caller switches.
 Qualify the packaged FULL bytes on the release candidate before publishing.
 
@@ -338,17 +340,17 @@ the inherited build inputs in `RECEIPT_BUILD_INPUTS` set (`RUSTFLAGS`,
 no untracked `.cargo/config.toml`, and the pinned toolchains:
 
 ```sh
-rustup toolchain install 1.99.1 --profile minimal --component rustfmt,clippy
-rustup target add --toolchain 1.99.1 x86_64-unknown-linux-musl
+rustup toolchain install 1.101.0 --profile minimal --component rustfmt,clippy
+rustup target add --toolchain 1.101.0 x86_64-unknown-linux-musl
 rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
-cargo +1.99.1 install bpf-linker --version 0.10.4 --locked
+cargo +1.101.0 install bpf-linker --version 0.10.4 --locked
 python3 -I scripts/prepare-dependencies.py
-cargo +1.99.1 fetch --locked
+cargo +1.101.0 fetch --locked
 cargo +nightly-2026-05-20 fetch --locked --manifest-path crates/ebpf/Cargo.toml
 ```
 
 The stable version above is the release compiler, single-sourced from
-`.release-rust-version` (currently 1.99.1); the release scripts and CI read
+`.release-rust-version` (currently 1.101.0); the release scripts and CI read
 that file rather than pinning a literal. The `bpf-linker` version matches
 `CI_TOOL_BPF_LINKER` in `.github/workflows/ci.yml`.
 
@@ -420,7 +422,7 @@ Record the build facts for the release notes:
 
 ```sh
 cd /var/tmp/p11scope-release/v0.5.0/work/dist
-rustc +1.99.1 -V; rustc +nightly-2026-05-20 -V; bpf-linker --version; clang-18 --version
+rustc +1.101.0 -V; rustc +nightly-2026-05-20 -V; bpf-linker --version; clang-18 --version
 if strings -a p11scope | grep -Fq -- "$HOME"; then
   echo 'release binary embeds build-home path' >&2
   exit 1
@@ -460,7 +462,7 @@ archive, top-level `RELEASE.json` and `SHA256SUMS` (which covers the three
 tarballs, the source archive, the `.deb`, the `.rpm` and `RELEASE.json`);
 those metadata files accompany the six archives on GitHub.
 
-Use `cargo-about` 0.9.2 and the official musl 1.2.5 source archive (the Rust 1.99.1 static target
+Use `cargo-about` 0.9.2 and the official musl 1.2.5 source archive (the Rust 1.101.0 static target
 builds patched musl 1.2.5; the Alpine helper links musl 1.2.5-r13). Both pins
 are enforced: the notice generator accepts only `cargo-about 0.9.2` output
 and the recipe-pinned musl SHA-256. Verify its SHA-256
@@ -469,7 +471,7 @@ example paths below are absolute; `/var/tmp/p11scope-release` was created with
 mode `0700` in step 5, each output is absent, and their parent remains private:
 
 ```sh
-cargo +1.99.1 install cargo-about --version 0.9.2 --locked --features cli
+cargo +1.101.0 install cargo-about --version 0.9.2 --locked --features cli
 mkdir -m 700 /var/tmp/p11scope-release/v0.5.0-package-inputs
 curl -fL https://musl.libc.org/releases/musl-1.2.5.tar.gz \
   -o /var/tmp/p11scope-release/v0.5.0-package-inputs/musl-1.2.5.tar.gz
@@ -543,7 +545,7 @@ tar --same-permissions --no-same-owner -xzf \
 (
   cd "$source_recipient/p11scope-source"
   python3 -I scripts/prepare-dependencies.py --offline
-  mise exec -- ./scripts/cargo.sh +1.99.1 build --locked --release \
+  mise exec -- ./scripts/cargo.sh +1.101.0 build --locked --release \
     --target x86_64-unknown-linux-musl --bin p11scope
   # P0 variant: add --no-default-features --features stub-object-attributes
 )

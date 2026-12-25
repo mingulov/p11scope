@@ -699,8 +699,8 @@ fn cnt1_pid_exit_custody_is_revoked_by_later_uncertainty() {
 }
 
 #[test]
-fn cnt1_pid_exit_custody_does_not_survive_lifecycle_loss_or_stop() {
-    for cause in 0..2 {
+fn cnt1_pid_exit_custody_does_not_survive_lifecycle_loss_object_drift_or_stop() {
+    for cause in 0..3 {
         let mut scene = pid_tail_scene();
         scene.native.scene.source.kill(7);
         let custody = original_exit_custody(&scene);
@@ -712,7 +712,19 @@ fn cnt1_pid_exit_custody_does_not_survive_lifecycle_loss_or_stop() {
                     reason: "lifecycle loss arrived after the exit poll".into(),
                 },
             ),
-            _ => scene.native.scene.coordinator.end_capture_coverage(240),
+            1 => scene.native.scene.coordinator.end_capture_coverage(240),
+            _ => {
+                let NativeBatch::Witness(mut batch) =
+                    scene.native.stamps.read(scene.native.domain, Vec::new())
+                else {
+                    unreachable!()
+                };
+                batch.custody = custody.clone();
+                batch
+                    .changed_objects
+                    .push(scene.native.scene.delta.endpoints[0].object);
+                scene.native.stage(NativeBatch::Witness(batch));
+            }
         }
         classify_exit_and_read_tail(&mut scene, custody);
         assert_eq!(scene.edge_count(), 1894);

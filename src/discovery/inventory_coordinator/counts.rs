@@ -645,8 +645,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }) if *caller == recovery.caller()
             && self.registry.module_id_for(module) == Some(recovery.carrier())
             && *endpoint == recovery.endpoint()
-            && self.attach_set.endpoint(*endpoint)
-                .is_some_and(|entry| entry.object.index() == key.object))
+            && self.attach_set.endpoint(*endpoint).is_some_and(|entry| entry.object.index() == key.object
+                && !capture.changed_objects.contains(&entry.object)))
     }
 
     /// Stages one pair's count to its edge (C7 C4): the (base-rebased,

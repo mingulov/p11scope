@@ -38,7 +38,8 @@ fn inode(path: &Path) -> u64 {
 
 /// Seven programs call every 10 ms for some 9 s under `inventory --system`;
 /// after 4 s the file of each but the control changes, and a program each
-/// starts with the two that were replaced.
+/// starts with the two that were replaced. Those two live long enough for a
+/// slow pass to find them.
 fn record_changes() -> (serde_json::Value, Vec<Program>) {
     let folder = tempfile::tempdir().expect("tempdir");
     let folder = folder.path().canonicalize().expect("the folder's own path");
@@ -84,7 +85,7 @@ fn record_changes() -> (serde_json::Value, Vec<Program>) {
         let Some(change) = *change else { continue };
         disturb::change(library, change);
         if change.makes_a_new_file() {
-            running.push((start(library, "400"), Some(change), true, inode(library)));
+            running.push((start(library, "1500"), Some(change), true, inode(library)));
         }
     }
     std::thread::sleep(Duration::from_secs(2));

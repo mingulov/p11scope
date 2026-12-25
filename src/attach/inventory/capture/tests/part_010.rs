@@ -113,3 +113,14 @@ fn calls_after_the_last_proof_of_a_changed_file_are_told_apart() {
     let changed = read_while(&mut book, &mut rows, FileAnswer::Changed);
     assert_eq!(changed, (vec![], vec![], vec![(5, 9)], false));
 }
+
+#[test]
+fn a_file_once_found_changed_stays_changed() {
+    let (mut book, mut rows) = book_with_one_row();
+    read_while(&mut book, &mut rows, FileAnswer::Proven);
+    let object = *book.published.values().next().unwrap();
+    book.changed_objects.insert(object);
+    set_count(&mut rows, 1, 9);
+    let read = read_while(&mut book, &mut rows, FileAnswer::Proven);
+    assert_eq!(read, (vec![], vec![], vec![(1, 9)], false));
+}

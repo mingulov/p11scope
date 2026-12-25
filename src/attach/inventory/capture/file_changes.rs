@@ -80,6 +80,10 @@ impl CaptureBook {
         counts: &mut CallerCountsRead,
         answers: &mut FileAnswers<'_>,
     ) {
+        // Once changed is changed, whatever is asked or answered later.
+        for object in &self.changed_objects {
+            answers.given.insert(object.index(), FileAnswer::Changed);
+        }
         let mut later = Vec::new();
         for (key, value) in std::mem::take(&mut rows.rows) {
             match answers.of(key.object_id) {

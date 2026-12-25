@@ -326,11 +326,10 @@ impl InventoryState {
             .pins
             .get(&object)
             .ok_or("missing Inventory target pin")?;
-        // The hooks are in the file that was there when they were placed. On
-        // overlayfs a later change goes to another file.
-        if !pin.readable_again() {
-            return Ok(FileAnswer::Proven);
-        }
+        // Asked for a file on overlayfs, too. New metadata there means changed,
+        // at once and for good: the hook may sit on the lower file, which a
+        // copy-up leaves as it was, or on the upper one, whose bytes can
+        // change in place, and the held file does not tell which.
         until.map_or_else(|| pin.file_answer(), |until| pin.file_answer_until(until))
     }
 

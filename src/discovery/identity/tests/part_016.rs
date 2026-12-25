@@ -851,3 +851,23 @@
         assert_eq!(staged.named_provider_answer(id), Ok(FileAnswer::Changed));
         assert!(staged.change_bracket(id).is_some());
     }
+
+    /// On overlayfs the open file cannot tell which file changed: new
+    /// metadata is a changed file, and nothing takes that back.
+    #[test]
+    fn a_changed_overlay_file_stays_changed_for_its_hooks() {
+        let key = overlay(7);
+        let dir = tempfile::tempdir().unwrap();
+        let (mut staged, path, _file) = staged_real_pin(&dir, "provider.so", key);
+        for entry in staged.by_id.values_mut() {
+            entry.overlay = true;
+        }
+        let id = staged.pinned().next().unwrap().id;
+        let mut held = staged.retain_inventory_target(id).unwrap();
+        assert_eq!(held.file_answer(), Ok(FileAnswer::Proven));
+        step_mtime(&path, 1_000_000);
+        assert_eq!(held.file_answer(), Ok(FileAnswer::Changed));
+        held.entry.repin();
+        assert_eq!(held.file_answer(), Ok(FileAnswer::Changed));
+        assert_eq!(held.share().file_answer(), Ok(FileAnswer::Changed));
+    }

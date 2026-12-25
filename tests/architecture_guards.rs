@@ -1,25 +1,15 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! Architecture guards (v0.8.0 P0): the allowlist-v1 byte-identity pin.
-//!
-//! Golden renderer snapshots land in this file after the port, mem-b2,
-//! handle-table and keyrow-yield lanes land; Wave 0 carries only the sha pin.
+//! The privacy allowlist pin, and the one owner rule the compiler does not
+//! hold yet.
 
 use sha2::{Digest as _, Sha256};
+use std::path::{Path, PathBuf};
 
-// Split children (change 9): this file is a test-target root, so plain
-// `mod` declarations would resolve beside it; the `#[path]` form keeps
-// the children in their stem directory.
-#[path = "architecture_guards/include_allow.rs"]
-mod include_allow;
-#[path = "architecture_guards/mod_guard.rs"]
-mod mod_guard;
-#[path = "../src/test_support/split_sources.rs"]
-mod split_sources;
 #[path = "../src/test_support/test_paths.rs"]
 mod test_paths;
 
-/// Pinned sha256 of `docs/privacy/allowlist-v1.md` (Global Constraints).
+/// Pinned sha256 of `docs/privacy/allowlist-v1.md`.
 const ALLOWLIST_V1_SHA256: &str =
     "26940546a4962008778650f66550d93e62f6228decc166fe8fba845a70b0df6e";
 
@@ -35,647 +25,62 @@ fn allowlist_v1_sha256_pin() {
     );
 }
 
-use std::collections::BTreeSet;
-
-/// Files that may change `RLIMIT_NOFILE` anywhere: the shared helper is
-/// the only test-side owner, and the integration-test crate cannot link a
-/// `cfg(test)` lib module.
-const SETRLIMIT_ALLOWED_FILES: &[&str] = &[
-    "src/test_support/isolation.rs",
-    "tests/capture_stderr_delivery.rs",
-];
-
-/// Exact whitespace-normalized statements after
-/// `libc::setrlimit(libc::RLIMIT_NOFILE` for the production raise sites
-/// reserved for their own lane. Matching the whole statement keeps a new
-/// raw change in a test module of the same file from hiding behind the
-/// file-level allowance.
-const SETRLIMIT_ALLOWED_SITES: &[(&str, &str)] = &[
-    (
-        "crates/shared/scopekit-hostenv/src/fd.rs",
-        ",&next)}!=0{returnErr(io::Error::last_os_error());}Ok(())",
-    ),
-    (
-        "crates/shared/scopekit-hostenv/src/fd.rs",
-        ",&raised)}==0{Ok(hard.min(usize::MAXaslibc::rlim_t)asusize)}else{Ok(soft.min(usize::MAXaslibc::rlim_t)asusize)}",
-    ),
-    // Test-only lowered-soft raise probe (the child helper in fd.rs tests).
-    ("crates/shared/scopekit-hostenv/src/fd.rs", ",&next)==0}};"),
-];
-
-/// Every remaining specialized re-exec child gate that is not a plain
-/// isolated test body (readiness protocols, watchdogs, PTY fixtures), so a
-/// new gate must use `src/test_support/isolation.rs` instead.
-const CHILD_GATES_ALLOWED: &[(&str, &str)] = &[
-    (
-        "src/discovery/noise.rs",
-        "P11SCOPE_DISCOVERY_NOISE_REPORT_CHILD",
-    ),
-    ("src/inventory/capture_tests.rs", "P11SCOPE_COUNT_CHILD"),
-    ("src/inventory/capture_tests.rs", "P11SCOPE_STOPFLAG_CHILD"),
-    (
-        "src/inventory/dashboard_tests.rs",
-        "P11SCOPE_DASHBOARD_STDIO_CHILD",
-    ),
-    (
-        "src/inventory/diff/input_tests.rs",
-        "P11SCOPE_DIFF_FIFO_CHILD",
-    ),
-    ("src/inventory/tests.rs", "P11SCOPE_CGROUP_STOP_TEST_CHILD"),
-    ("src/inventory/tests.rs", "P11SCOPE_DASHBOARD_CANCEL_CHILD"),
-    ("src/inventory/tests.rs", "P11SCOPE_NAMESPACE_OUTPUT_CHILD"),
-    (
-        "src/metrics/counter_reader/tests.rs",
-        "P11SCOPE_A27_SOFT1024_CHILD",
-    ),
-    (
-        "src/metrics/counter_reader/tests.rs",
-        "P11SCOPE_SOFT1024_CHILD_DONE",
-    ),
-    (
-        "src/run/cancellation_tests.rs",
-        "P11SCOPE_CANCEL_MARKER_CHILD",
-    ),
-    (
-        "src/run/diagnostics.rs",
-        "P11SCOPE_CLEANUP_DIAGNOSTIC_CHILD",
-    ),
-    (
-        "src/test_support/isolation.rs",
-        "P11SCOPE_TEST_ISOLATED_CHILD",
-    ),
-    (
-        "tests/identity_iter_standalone.rs",
-        "P11SCOPE_PROBE_SHADOW_CHILD",
-    ),
-];
-
-/// Every Rust file under `root` exactly as it is on disk.
-fn raw_rust_sources(root: &str) -> Vec<(String, String)> {
-    fn visit(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
-        for entry in std::fs::read_dir(dir).expect("read source directory") {
-            let path = entry.expect("source entry").path();
-            if path.is_dir() {
-                visit(&path, out);
-            } else if path.extension().is_some_and(|extension| extension == "rs") {
-                let relative = path
-                    .strip_prefix(std::env::current_dir().expect("workspace root"))
-                    .expect("source path under the workspace")
-                    .to_string_lossy()
-                    .into_owned();
-                if relative != "tests/architecture_guards.rs" {
-                    let text = std::fs::read_to_string(&path).expect("read Rust source");
-                    out.push((relative, text));
-                }
-            }
-        }
-    }
-    let mut out = Vec::new();
-    visit(
-        &std::path::Path::new(root)
-            .canonicalize()
-            .expect("canonical source root"),
-        &mut out,
-    );
-    out.sort();
-    out
-}
-
-/// Every Rust file under `root` as it reads uncut: a generated part is
-/// read inside the file that includes it, under that file's name. A part
-/// nothing includes keeps its own row.
-fn rust_sources(root: &str) -> Vec<(String, String)> {
-    let here = std::path::Path::new(".");
-    let raw = raw_rust_sources(root);
-    let included: BTreeSet<String> = raw
-        .iter()
-        .flat_map(|(path, _)| split_sources::parts_of(here, path))
-        .collect();
-    raw.into_iter()
-        .filter(|(path, _)| !included.contains(path))
-        .map(|(path, _)| {
-            let text = split_sources::load_joined(here, &path).expect("read Rust source");
-            (path, text)
-        })
-        .collect()
-}
-
-fn setrlimit_violations(sources: &[(String, String)]) -> Vec<String> {
-    let needle = concat!("libc::setrlimit(", "libc::RLIMIT_NOFILE");
-    let mut violations = Vec::new();
-    for (path, text) in sources {
-        if SETRLIMIT_ALLOWED_FILES.contains(&path.as_str()) {
-            continue;
-        }
-        // Whitespace-normalized copy (comment-only lines dropped) so a call
-        // split across lines is matched too. `line_starts` maps compact
-        // offsets back to source lines for the report.
-        let mut compact = String::new();
-        let mut line_starts = vec![(0usize, 1usize)];
-        for (index, line) in text.lines().enumerate() {
-            if line.trim_start().starts_with("//") {
-                continue;
-            }
-            line_starts.push((compact.len(), index + 1));
-            compact.extend(line.chars().filter(|character| !character.is_whitespace()));
-        }
-        let mut search = 0;
-        while let Some(offset) = compact[search..].find(needle) {
-            let at = search + offset;
-            let allowed = SETRLIMIT_ALLOWED_SITES.iter().any(|(site, suffix)| {
-                *site == path.as_str() && compact[at + needle.len()..].starts_with(suffix)
-            });
-            if !allowed {
-                let line = line_starts
-                    .iter()
-                    .rev()
-                    .find(|(start, _)| *start <= at)
-                    .map(|(_, line)| *line)
-                    .unwrap_or(1);
-                violations.push(format!("{path}:{line}"));
-            }
-            search = at + needle.len();
-        }
-    }
-    violations
-}
-
-fn child_gate_violations(sources: &[(String, String)]) -> Vec<String> {
-    let allowed: BTreeSet<(&str, &str)> = CHILD_GATES_ALLOWED.iter().copied().collect();
-    let mut violations = Vec::new();
-    for (path, text) in sources {
-        for (line_number, line) in text.lines().enumerate() {
-            let trimmed = line.trim_start();
-            if trimmed.starts_with("//") {
-                continue;
-            }
-            let mut rest = line;
-            while let Some(quote) = rest.find('"') {
-                rest = &rest[quote + 1..];
-                if let Some(name) = rest.strip_prefix("P11SCOPE_") {
-                    let end = name
-                        .find(|character: char| {
-                            !(character.is_ascii_uppercase()
-                                || character.is_ascii_digit()
-                                || character == '_')
-                        })
-                        .unwrap_or(name.len());
-                    let name = format!("P11SCOPE_{}", &name[..end]);
-                    if name.contains("CHILD") && !allowed.contains(&(path.as_str(), name.as_str()))
-                    {
-                        violations.push(format!("{path}:{} {name}", line_number + 1));
-                    }
-                }
-            }
-        }
-    }
-    violations
-}
-
 /// The shipped files that may make the raw `bpf(2)` call.
 const BPF_SYSCALL_OWNERS: &[&str] = &[
     "crates/shared/scopekit-uprobe-multi/src/lib.rs",
     "src/attach/bpf_sys.rs",
 ];
 
-/// Lines outside the owners that name the `bpf(2)` syscall number. Files that
-/// compile only for tests are the ones `test_paths` lists (`tests/`
-/// directories, `src/attach/post_setup_shed_tests.rs`, which is declared under
-/// `cfg(test)`, and so on); `examples/` is not shipped and not read.
-fn bpf_syscall_violations(sources: &[(String, String)]) -> Vec<String> {
-    let needle = concat!("SYS_", "bpf");
-    sources
-        .iter()
-        .filter(|(path, _)| {
-            !test_paths::is_test_path(path) && !BPF_SYSCALL_OWNERS.contains(&path.as_str())
-        })
-        .flat_map(|(path, text)| {
-            text.lines()
-                .enumerate()
-                .filter(|(_, line)| !line.trim_start().starts_with("//") && line.contains(needle))
-                .map(move |(index, _)| format!("{path}:{}", index + 1))
-        })
-        .collect()
+fn rust_files(root: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(root).expect("read source directory") {
+        let path = entry.expect("source entry").path();
+        if path.is_dir() {
+            // Developer tools built on their own leave generated files behind.
+            if path.file_name().is_none_or(|name| name != "target") {
+                rust_files(&path, out);
+            }
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            out.push(path);
+        }
+    }
 }
 
+/// A text search, because nothing else can hold this yet: the call is
+/// `libc::syscall` with a constant, so a Clippy `disallowed-methods` entry
+/// would have to refuse `libc::syscall` itself and give every other system
+/// call in the product an allow. Test-only files are the ones `test_paths`
+/// lists; `examples/` is not shipped and not read.
 #[test]
 fn only_the_bpf_syscall_owners_name_it() {
-    let mut sources = rust_sources("src");
-    sources.extend(rust_sources("crates"));
-    // Developer tools built on their own leave generated files behind.
-    sources.retain(|(path, _)| !path.contains("/target/"));
-    let build = std::fs::read_to_string("build.rs").expect("read build.rs");
-    sources.push(("build.rs".to_string(), build));
-    for owner in BPF_SYSCALL_OWNERS {
-        assert!(
-            sources
-                .iter()
-                .any(|(path, text)| path == owner && text.contains(concat!("SYS_", "bpf"))),
-            "{owner} no longer makes the call: drop it from the owners"
-        );
+    let needle = concat!("SYS_", "bpf");
+    let mut files = vec![PathBuf::from("build.rs")];
+    rust_files(Path::new("src"), &mut files);
+    rust_files(Path::new("crates"), &mut files);
+    let mut owners_seen = Vec::new();
+    let mut violations = Vec::new();
+    for file in files {
+        let path = file.to_str().expect("utf-8 source path");
+        let text = std::fs::read_to_string(&file).expect("read Rust source");
+        let lines = text
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| !line.trim_start().starts_with("//") && line.contains(needle));
+        if BPF_SYSCALL_OWNERS.contains(&path) {
+            if lines.count() > 0 {
+                owners_seen.push(path.to_string());
+            }
+        } else if !test_paths::is_test_path(path) {
+            violations.extend(lines.map(|(index, _)| format!("{path}:{}", index + 1)));
+        }
     }
-    let violations = bpf_syscall_violations(&sources);
+    owners_seen.sort();
+    assert_eq!(
+        owners_seen, BPF_SYSCALL_OWNERS,
+        "an owner no longer makes the call: drop it from the owners"
+    );
     assert!(
         violations.is_empty(),
         "raw bpf(2) belongs to src/attach/bpf_sys.rs and scopekit-uprobe-multi:\n{}",
         violations.join("\n")
     );
-
-    // One more use, in any other shipped file, fails.
-    sources.push((
-        "src/attach/another.rs".to_string(),
-        concat!("fn f() { libc::syscall(libc::SYS_", "bpf, 0); }\n").to_string(),
-    ));
-    assert_eq!(
-        bpf_syscall_violations(&sources),
-        vec!["src/attach/another.rs:1".to_string()]
-    );
-}
-
-#[test]
-fn raw_fd_limit_guards_stay_in_the_shared_helper() {
-    let sources = rust_sources("src");
-    let mut sources = sources;
-    sources.extend(rust_sources("tests"));
-    sources.extend(rust_sources("crates/shared"));
-    assert_eq!(
-        setrlimit_violations(&sources),
-        Vec::<String>::new(),
-        "setrlimit(RLIMIT_NOFILE) outside src/test_support/isolation.rs"
-    );
-}
-
-#[test]
-fn reexec_child_gates_stay_in_the_shared_helper() {
-    let mut sources = rust_sources("src");
-    sources.extend(rust_sources("tests"));
-    assert_eq!(
-        child_gate_violations(&sources),
-        Vec::<String>::new(),
-        "a new re-exec child gate must use src/test_support/isolation.rs"
-    );
-}
-
-#[test]
-fn isolation_architecture_guard_detects_planted_violations() {
-    let planted = vec![(
-        "src/planted.rs".to_string(),
-        "let _ = unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) };\n\
-         const CHILD: &str = \"P11SCOPE_PLANTED_CHILD\";"
-            .to_string(),
-    )];
-    assert_eq!(
-        setrlimit_violations(&planted),
-        vec!["src/planted.rs:1".to_string()]
-    );
-    assert_eq!(
-        child_gate_violations(&planted),
-        vec!["src/planted.rs:2 P11SCOPE_PLANTED_CHILD".to_string()]
-    );
-    // A production-file allowance is per statement, so a test module in
-    // that file cannot add a raw limit change under its cover.
-    let planted_in_production_file = vec![(
-        "src/fd_budget.rs".to_string(),
-        "mod tests {\n    fn raw() {\n        let _ = unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &saved) };\n    }\n}"
-            .to_string(),
-    )];
-    assert_eq!(
-        setrlimit_violations(&planted_in_production_file),
-        vec!["src/fd_budget.rs:3".to_string()]
-    );
-    // A call split across lines is still one statement to the scanner.
-    let planted_multiline = vec![(
-        "src/planted.rs".to_string(),
-        "let _ = unsafe {\n    libc::setrlimit(\n        libc::RLIMIT_NOFILE,\n        &saved,\n    )\n};"
-            .to_string(),
-    )];
-    assert_eq!(
-        setrlimit_violations(&planted_multiline),
-        vec!["src/planted.rs:2".to_string()]
-    );
-    let allowed = vec![(
-        "src/test_support/isolation.rs".to_string(),
-        "libc::setrlimit(libc::RLIMIT_NOFILE, &next);\n\
-         const CHILD_ENV: &str = \"P11SCOPE_TEST_ISOLATED_CHILD\";"
-            .to_string(),
-    )];
-    assert!(setrlimit_violations(&allowed).is_empty());
-    assert!(child_gate_violations(&allowed).is_empty());
-}
-
-/// The collectors whose deep-scan cap decision must go through the one
-/// census rule, with the marker that starts each file's inline test
-/// module (production text is everything before it).
-const CENSUS_COLLECTORS: &[(&str, &str)] = &[
-    ("src/inspect_system.rs", "#[cfg(test)]\nmod tests {"),
-    (
-        "src/inspect_system/inventory_cgroup.rs",
-        "#[cfg(test)]\nmod tests {",
-    ),
-];
-
-/// One owner for the census cap rule: `census_over_cap` is defined once,
-/// counts user processes through `user_process_pids`, and every collector
-/// calls it instead of comparing a raw pid count with its cap.
-/// `production_overrides` substitutes helper-read production text per
-/// collector (the real test reads through the helper so splits stay
-/// covered); collectors without an override are cut at their inline
-/// test marker (the planted test passes synthetic sources).
-fn census_cap_violations(
-    sources: &[(String, String)],
-    production_overrides: &[(&str, &str)],
-) -> Vec<String> {
-    let mut violations = Vec::new();
-    let owners: Vec<&(String, String)> = sources
-        .iter()
-        .filter(|(_, text)| text.contains("fn census_over_cap("))
-        .collect();
-    if owners.len() != 1 {
-        violations.push(format!(
-            "census_over_cap defined {} times (want exactly once)",
-            owners.len()
-        ));
-    }
-    for (path, text) in &owners {
-        let body = &text[text.find("fn census_over_cap(").unwrap()..];
-        let body = &body[..body.find("\n}\n").unwrap_or(body.len())];
-        if !body.contains("user_process_pids(") {
-            violations.push(format!(
-                "{path}: census_over_cap does not count user processes"
-            ));
-        }
-    }
-    for (collector, test_marker) in CENSUS_COLLECTORS {
-        let production;
-        if let Some((_, supplied)) = production_overrides
-            .iter()
-            .find(|(path, _)| path == collector)
-        {
-            production = supplied.to_string();
-        } else {
-            let Some((_, text)) = sources.iter().find(|(path, _)| path == collector) else {
-                violations.push(format!("{collector}: missing"));
-                continue;
-            };
-            production = text.split(test_marker).next().unwrap_or(text).to_string();
-        };
-        // The owner's own body is the rule itself, not a bypass of it.
-        let production = match production.find("fn census_over_cap(") {
-            Some(start) => {
-                let end = production[start..]
-                    .find("\n}\n")
-                    .map_or(production.len(), |end| start + end);
-                format!("{}{}", &production[..start], &production[end..])
-            }
-            None => production,
-        };
-        let compact: String = production
-            .lines()
-            .filter(|line| !line.trim_start().starts_with("//"))
-            .flat_map(|line| line.chars().filter(|character| !character.is_whitespace()))
-            .collect();
-        if !compact.contains("census_over_cap(") {
-            violations.push(format!(
-                "{collector}: cap decision bypasses census_over_cap"
-            ));
-        }
-        for raw in [".len()>cap", ".len()>max_scan_pids"] {
-            if compact.contains(raw) {
-                violations.push(format!("{collector}: raw census comparison `{raw}`"));
-            }
-        }
-    }
-    violations
-}
-
-#[test]
-fn census_cap_rule_has_one_owner() {
-    let sources = rust_sources("src");
-    let overrides = [
-        (
-            "src/inspect_system.rs",
-            split_sources::production("src/inspect_system.rs"),
-        ),
-        (
-            "src/inspect_system/inventory_cgroup.rs",
-            split_sources::production("src/inspect_system/inventory_cgroup.rs"),
-        ),
-    ];
-    for (collector, _) in CENSUS_COLLECTORS {
-        assert!(
-            overrides.iter().any(|(path, _)| path == collector),
-            "census test must read every collector through the helper: {collector} unlisted"
-        );
-    }
-    assert_eq!(
-        census_cap_violations(&sources, &overrides),
-        Vec::<String>::new(),
-        "every collector's deep-scan cap must go through census_over_cap"
-    );
-}
-
-#[test]
-fn census_cap_guard_detects_planted_violations() {
-    let owner = (
-        "src/inspect_system.rs".to_string(),
-        "pub(crate) fn census_over_cap(pids: &[u32], proc_root: &Path, cap: usize) -> bool {\n    \
-         user_process_pids(pids, proc_root).len() > cap\n}\n\
-         fn collect() { let cap_hit = census_over_cap(&pids, root, cap); }\n\
-         #[cfg(test)]\nmod tests {\n    fn twin() { assert!(pids.len() > cap); }\n}\n"
-            .to_string(),
-    );
-    let cgroup = (
-        "src/inspect_system/inventory_cgroup.rs".to_string(),
-        "fn collect() { let cap_hit = census_over_cap(&pids, root, cap); }\n".to_string(),
-    );
-    assert!(census_cap_violations(&[owner.clone(), cgroup.clone()], &[]).is_empty());
-    // A collector comparing its raw pid count with the cap.
-    let raw = (
-        "src/inspect_system/inventory_cgroup.rs".to_string(),
-        "fn collect() {\n    let cap_hit = pids.len()\n        > cap;\n}\n".to_string(),
-    );
-    assert_eq!(
-        census_cap_violations(&[owner.clone(), raw], &[]),
-        vec![
-            "src/inspect_system/inventory_cgroup.rs: cap decision bypasses census_over_cap"
-                .to_string(),
-            "src/inspect_system/inventory_cgroup.rs: raw census comparison `.len()>cap`"
-                .to_string(),
-        ]
-    );
-    // A second owner, and an owner that counts every pid.
-    let second = (
-        "src/discovery/census.rs".to_string(),
-        "fn census_over_cap(pids: &[u32], cap: usize) -> bool {\n    pids.len() > cap\n}\n"
-            .to_string(),
-    );
-    assert_eq!(
-        census_cap_violations(&[owner, cgroup, second], &[]),
-        vec![
-            "census_over_cap defined 2 times (want exactly once)".to_string(),
-            "src/discovery/census.rs: census_over_cap does not count user processes".to_string(),
-        ]
-    );
-}
-
-/// Lines of `text` covered by `#[cfg(test)]`-gated module declarations.
-/// File-backed declarations contribute wiring only (the attribute
-/// lines plus the `mod` line); inline modules contribute their whole
-/// span, since the gate covers the body too. Everything else that
-/// names the helper is real use.
-fn gated_mod_lines(text: &str) -> std::collections::BTreeSet<usize> {
-    use syn::spanned::Spanned as _;
-    let mut lines = std::collections::BTreeSet::new();
-    let Ok(ast) = syn::parse_file(text) else {
-        return lines;
-    };
-    struct Find<'a> {
-        lines: &'a mut std::collections::BTreeSet<usize>,
-    }
-    impl<'ast> syn::visit::Visit<'ast> for Find<'_> {
-        fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
-            let gated = node.attrs.iter().any(|attr| {
-                attr.path().is_ident("cfg")
-                    && matches!(&attr.meta, syn::Meta::List(list) if list.tokens.to_string().trim() == "test")
-            });
-            if gated {
-                // The item span starts at its attributes; the module
-                // name's own span is the `mod` line.
-                for attr in &node.attrs {
-                    self.lines.insert(attr.span().start().line);
-                }
-                if node.content.is_none() {
-                    self.lines.insert(node.ident.span().start().line);
-                } else {
-                    let start = node.ident.span().start().line;
-                    let end = node.span().end().line;
-                    for line in start..=end {
-                        self.lines.insert(line);
-                    }
-                }
-            }
-            syn::visit::visit_item_mod(self, node);
-        }
-    }
-    let mut find = Find { lines: &mut lines };
-    syn::visit::visit_file(&mut find, &ast);
-    lines
-}
-
-/// Offending production lines of one file for rule H8: lines that name
-/// the helper outside gated module declarations. The head comes from
-/// the reader (the walk finds split children as files; test-only files
-/// are skipped by path, never read), and gating is computed on that
-/// same head, so both sides share production coordinates (the reader
-/// strips gated declarations, which would shift source line numbers).
-/// Reported lines are production lines for the same reason.
-fn h8_file_lines(path: &str, text: &str) -> Vec<usize> {
-    let head = split_sources::production_of_one(path, text);
-    if !head.contains("split_sources") {
-        return Vec::new();
-    }
-    let gated = gated_mod_lines(&head);
-    head.lines()
-        .enumerate()
-        .filter(|(index, line)| line.contains("split_sources") && !gated.contains(&(index + 1)))
-        .map(|(index, _)| index + 1)
-        .collect()
-}
-
-fn h8_violations(sources: &[(String, String)]) -> Vec<String> {
-    let mut violations = Vec::new();
-    for (path, text) in sources {
-        if test_paths::is_test_path(path) {
-            continue;
-        }
-        let lines = h8_file_lines(path, text);
-        if !lines.is_empty() {
-            violations.push(format!(
-                "{path}: production names split_sources at {lines:?}"
-            ));
-        }
-    }
-    violations
-}
-
-/// Rule H8: production code never names the test-only split-source reader.
-/// Test-only files per `test_paths` may name it;
-/// every other file under `src/` must not name it in production text.
-#[test]
-fn production_code_never_names_split_sources() {
-    let violations = h8_violations(&rust_sources("src"));
-    assert!(
-        violations.is_empty(),
-        "production code must never name split_sources (rule H8):\n{}",
-        violations.join("\n")
-    );
-}
-
-#[test]
-fn h8_guard_detects_planted_violations() {
-    let gated_wiring = (
-        "src/wired.rs".to_string(),
-        "#[cfg(test)]\npub(crate) mod split_sources;\nfn production() {}\n".to_string(),
-    );
-    assert!(h8_violations(&[gated_wiring]).is_empty());
-    let ungated_wiring = (
-        "src/wired.rs".to_string(),
-        "pub(crate) mod split_sources;\nfn production() {}\n".to_string(),
-    );
-    assert_eq!(
-        h8_violations(&[ungated_wiring]),
-        vec!["src/wired.rs: production names split_sources at [1]".to_string()]
-    );
-    let real_use = (
-        "src/wired.rs".to_string(),
-        "use crate::test_support::split_sources;\nfn production() {}\n".to_string(),
-    );
-    assert_eq!(
-        h8_violations(&[real_use]),
-        vec!["src/wired.rs: production names split_sources at [1]".to_string()]
-    );
-    // Built with concat! so this file's own text never contains a
-    // helper-call-shaped string for the swap checker to trip on.
-    let helper_call = (
-        "src/wired.rs".to_string(),
-        concat!(
-            "fn production() {\n    let _ = split_sources",
-            "::read(\"src/a.rs\");\n}\n"
-        )
-        .to_string(),
-    );
-    assert_eq!(
-        h8_violations(&[helper_call]),
-        vec!["src/wired.rs: production names split_sources at [2]".to_string()]
-    );
-    let inline_mod = (
-        "src/wired.rs".to_string(),
-        "fn production() {}\n#[cfg(test)]\nmod tests {\n    use super::split_sources;\n}\n"
-            .to_string(),
-    );
-    assert!(h8_violations(&[inline_mod]).is_empty());
-    // An inline test module under another name is test code too: its
-    // body never reports (the depcheck-twin shape).
-    let inline_named_test_mod = (
-        "src/wired.rs".to_string(),
-        "fn production() {}\n#[cfg(test)]\nmod twin_tests {\n    use super::split_sources;\n}\n"
-            .to_string(),
-    );
-    assert!(h8_violations(&[inline_named_test_mod]).is_empty());
-    // Gating shares the head's coordinates: stripped declarations
-    // above must not shift the inline body onto production lines
-    // (the shifted mention would otherwise report).
-    let stripped_shifted_mod = (
-        "src/wired.rs".to_string(),
-        "#[cfg(test)]\nmod a;\n#[cfg(test)]\nmod b;\nfn production() {}\nfn more() {}\n#[cfg(test)]\nmod twin {\n    use super::split_sources;\n}\n"
-            .to_string(),
-    );
-    assert!(h8_violations(&[stripped_shifted_mod]).is_empty());
-    // Exotic gated visibility the line strip misses still counts as
-    // wiring via the parsed gate (the strip backstop).
-    let exotic_wiring = (
-        "src/wired.rs".to_string(),
-        "#[cfg(test)]\npub(in crate) mod split_sources;\nfn production() {}\n".to_string(),
-    );
-    assert!(h8_violations(&[exotic_wiring]).is_empty());
 }

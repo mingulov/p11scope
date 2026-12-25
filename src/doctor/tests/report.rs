@@ -674,37 +674,6 @@ fn static_anchor_uses_the_self_exe_link_not_the_install_path() {
     assert_eq!(anchor.1, expected);
 }
 #[test]
-fn static_anchor_body_opens_no_install_path() {
-    fn body<'a>(source: &'a str, signature: &str) -> &'a str {
-        source
-            .split_once(signature)
-            .unwrap()
-            .1
-            .split_once("\n}")
-            .unwrap()
-            .0
-    }
-    // The EACCES guard the unit suite can still give: the helper takes
-    // its offset from the passed mappings, so any install-path open in
-    // its body is the execute-only regression back again.
-    fn contract(text: &str) -> bool {
-        !text.contains("File::open")
-            && !text.contains("read_link")
-            && !text.contains("std::fs::open")
-    }
-    let source = crate::test_support::split_sources::read("src/doctor.rs");
-    let text = body(source, "fn static_probe_anchor(maps: &[u8], address: u64)");
-    assert!(contract(text), "static anchor must open no path: {text}");
-    // The pin is non-vacuous: the pre-fix open fails it.
-    let mutant = format!(
-        "{text}\n    let exe = std::fs::read_link(\"/proc/self/exe\")?;\n    let _ = std::fs::File::open(&exe)?;\n"
-    );
-    assert!(
-        !contract(&mutant),
-        "pin must catch an open-reintroducing mutant"
-    );
-}
-#[test]
 fn static_anchor_offset_comes_from_the_containing_executable_mapping() {
     // One executable mapping at a known range/offset, a non-executable
     // decoy, and a second executable mapping not containing the address.

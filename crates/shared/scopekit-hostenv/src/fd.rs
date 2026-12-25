@@ -657,6 +657,30 @@ mod tests {
                 .as_nanos()
         ));
         assert_eq!(open_fd_count_in(&missing), None);
+        // A file is not a directory either.
+        let dir = ScratchDir::with_files("notdir", &["0"]);
+        assert_eq!(open_fd_count_in(&dir.path.join("0")), None);
+    }
+
+    /// The limits come from the kernel, soft and hard in that order, and a
+    /// sample judges against that soft limit. `/proc/self/limits` is the
+    /// kernel's own rendering. The raise first makes the values stable:
+    /// other tests of this process only ever raise soft to hard.
+    #[test]
+    fn limits_and_sample_match_proc_self_limits() {
+        raise_nofile().expect("limits readable");
+        let text = std::fs::read_to_string("/proc/self/limits").expect("limits file reads");
+        let row = text
+            .lines()
+            .find_map(|line| line.strip_prefix("Max open files"))
+            .expect("open files row");
+        let mut values = row
+            .split_whitespace()
+            .map(|value| value.parse::<u64>().expect("finite descriptor limit"));
+        let (soft, hard) = (values.next().unwrap(), values.next().unwrap());
+        assert_eq!(read_nofile_limits().expect("getrlimit"), (soft, hard));
+        let sample = FdReserveTick::sample().expect("sample reads");
+        assert_eq!(sample.soft(), soft);
     }
 
     #[test]

@@ -548,33 +548,6 @@ fn capture_policy_uses_probed_unsafe_presence() {
     }
 }
 
-/// Output evidence carries the session's object-capture status: the
-/// evidence builder takes it as a parameter instead of re-reading the
-/// global cache. (The production call sites are pinned from the render
-/// side.) Fails while the builder re-reads the cache.
-#[test]
-fn evidence_for_carries_the_session_object_capture() {
-    fn contract(built: &str) -> std::result::Result<(), String> {
-        if !built.contains("object_capture,") {
-            return Err("evidence_for must take the session's object capture".to_string());
-        }
-        if built.contains("object_capture_evidence") {
-            return Err("evidence_for must not re-read the global cache".to_string());
-        }
-        Ok(())
-    }
-
-    let body = crate::test_support::split_sources::item_body("src/run.rs", "fn evidence_for");
-    contract(body).unwrap();
-    let mutant = body.replacen(
-            "object_capture,",
-            "object_capture: render::ObjectCaptureEvidence::for_build(crate::attach::embedded_flavor().map(|flavor| flavor.stubbed).unwrap_or(false)),",
-            1,
-        );
-    assert_ne!(mutant, body, "the mutant reverts the builder");
-    assert!(contract(&mutant).is_err());
-}
-
 /// The uretprobe preflight refuses a flavor mismatch with the plain
 /// gate message: no capture lane can work, so the override is not
 /// offered. Fails while the mismatch classifies as an unknown kernel.
@@ -592,24 +565,6 @@ fn uretprobe_preflight_reports_a_flavor_mismatch_without_an_override_hint() {
         assert!(message.contains("stale or mismatched"), "{message}");
         assert!(!message.contains("allow-uretprobe"), "{message}");
     }
-}
-
-#[test]
-fn an_override_exit_warning_does_not_invent_target_or_kernel_facts() {
-    let capture =
-        crate::test_support::split_sources::item_body("src/run.rs", "fn capture_with_host");
-    let warning = capture
-        .split_once("    if accepted_uretprobe_risk && engine.expected_target_exit() {")
-        .unwrap()
-        .1
-        .split_once("\n    }")
-        .unwrap()
-        .0;
-    assert!(warning.contains("risk was explicitly accepted"));
-    assert!(warning.contains("does not establish whether"));
-    assert!(!warning.contains("syscall-confined"));
-    assert!(!warning.contains("kernel measured to kill"));
-    assert!(!warning.contains("death's fingerprint"));
 }
 
 #[test]

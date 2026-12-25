@@ -84,7 +84,7 @@ pub(crate) const POST_Q_RECORD_REASON: &str =
 /// Reports the post-Q invariant violation for one ring: PARTIAL with the
 /// named reason. The terminal evidence is already PARTIAL via the kept
 /// unproven marker; the reason says which ring broke quiescence.
-pub(super) fn report_post_q_record(ring: &str) {
+fn report_post_q_record(ring: &str) {
     let _ = crate::sink::try_stderr_line(&format!(
         "p11scope: terminal {ring} drain: {POST_Q_RECORD_REASON}"
     ));

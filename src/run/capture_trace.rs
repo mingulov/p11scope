@@ -187,7 +187,7 @@ pub(super) fn capture_trace(
         engine.owned_tree_watch(crate::attach::monotonic_ns());
         // Fresh every tick: only this tick's backlog pass may
         // schedule a zero sleep below.
-        scheduling.note_discovery_backlog(false);
+        scheduling.clear_discovery_backlog();
         let pass = decide_discovery_pass(crate::clock::elapsed(&last_frame), drain,
             engine, session, owned.as_deref(), interrupted);
         let tick = with_trace_identity_frame(engine, session, pass, &mut identities, |engine, session, identities| {

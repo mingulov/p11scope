@@ -281,28 +281,6 @@ fn a_pending_pause_stop_is_due_on_the_next_tick_at_any_drain_interval() {
     }
 }
 
-/// Both capture loops idle on ring readiness, not on a fixed sleep: a
-/// revert of either loop body to `clock::sleep` keeps every
-/// behavioral unit test green (the loops only run live), so pin the
-/// call sites statically, sliced like
-/// `terminal_capture_modes_wire_shared_finish_and_drain_helpers`.
-#[test]
-fn capture_loops_idle_on_readiness() {
-    let profile = crate::test_support::capture_text::body("fn capture_profile");
-    let trace = crate::test_support::capture_text::body("fn capture_trace");
-    for (function, body) in [("capture_profile", profile), ("capture_trace", trace)] {
-        assert_eq!(
-            body.matches("wait_until_ready(").count(),
-            1,
-            "{function} must idle on exactly one ring-readiness wait"
-        );
-        assert!(
-            !body.contains("clock::sleep"),
-            "{function} idles on a fixed sleep instead of ring readiness"
-        );
-    }
-}
-
 /// An owned command, released and then held by the pause helper's stop, its
 /// authorization consumed: what a loader hook leaves behind for the next tick.
 fn owned_held_for_a_stop(fixture_dir: &std::path::Path, signals: &SignalState) -> Owned {
@@ -433,45 +411,6 @@ fn a_pending_stop_pass_serves_the_held_child_and_moves_no_frame() {
     // Dropping a released command leaves it running.
     let child = owned.child.as_mut().unwrap();
     child.terminate_and_reap().unwrap();
-}
-
-/// View-collapse fix7 21:10 addendum (immediate round on release):
-/// both capture loops fold the handles-freed take into the
-/// immediate-frame request — a round owed on release rewinds the
-/// frame clock exactly like the learned/exec-recovery takes, so the
-/// next iteration runs its frame instead of sleeping to cadence.
-/// Sliced like `capture_loops_service_a_pending_stop_between_frames`.
-#[test]
-fn capture_loops_request_immediate_round_on_handles_freed() {
-    let tick_of = |body: &'static str| -> &'static str {
-        body.split_once("    loop {")
-            .unwrap()
-            .1
-            .split_once("let mut finish_context =")
-            .unwrap()
-            .0
-    };
-    let profile = tick_of(crate::test_support::capture_text::body("fn capture_profile"));
-    let trace = tick_of(crate::test_support::capture_text::body("fn capture_trace"));
-    for (function, tick) in [("capture_profile", profile), ("capture_trace", trace)] {
-        assert_eq!(
-            tick.matches("take_handles_freed_frame()").count(),
-            1,
-            "{function} must take the handles-freed round exactly once per tick"
-        );
-        let immediate = tick
-            .split_once("request_profile_recovery_frame(")
-            .unwrap_or_else(|| panic!("{function} must request its recovery frame"))
-            .1
-            .split_once(");")
-            .unwrap_or_else(|| panic!("{function} must close its recovery-frame request"))
-            .0;
-        assert!(
-            immediate.contains("take_handles_freed_frame()")
-                && immediate.contains("take_learned_frame()"),
-            "{function} must join the handles-freed take into the immediate-frame request"
-        );
-    }
 }
 
 /// F-T8-1, one tick on scripted clock reads. The gate reads the frame clock

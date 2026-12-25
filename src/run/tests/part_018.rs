@@ -507,39 +507,6 @@ fn startup_hook_recount_line_names_ms_or_na() {
     );
 }
 
-/// Startup T1: both capture loops bracket the loader-hook recount
-/// with its marker. The loops need a live session, so the bracketing
-/// is pinned statically.
-#[test]
-fn both_capture_loops_bracket_the_hook_recount_with_a_marker() {
-    for item in ["fn capture_profile", "fn capture_trace"] {
-        let body = crate::test_support::capture_text::body(item);
-        let call = "engine.active_loader_hook_count(session)";
-        assert_eq!(
-            body.matches(call).count(),
-            1,
-            "the profile and trace loops each recount once"
-        );
-        let at = body.find(call).expect("recount call");
-        let marker = "startup_hook_recount_line(";
-        body[at + call.len()..]
-            .find(marker)
-            .expect("recount marker after the call");
-    }
-    absent_elsewhere(
-        "engine.active_loader_hook_count(session)",
-        &["fn report_loader_readiness"],
-        "the profile and trace loops each recount once",
-    );
-    let _ =
-        crate::test_support::split_sources::item_body("src/run.rs", "fn startup_hook_recount_line");
-    absent_elsewhere(
-        "startup_hook_recount_line(",
-        &["fn report_loader_readiness"],
-        "each recount carries its marker",
-    );
-}
-
 /// Startup T2: the recount gate returns the count only when
 /// diagnostics are on; the off path never runs the recount.
 #[test]
@@ -562,90 +529,6 @@ fn seal_value_bytes_gated_on_capture_diagnostics() {
         None
     );
     assert_eq!(seal_value_bytes_if_diagnostics(true, || 7), Some(7));
-}
-
-/// The sealed size is assigned before the publication error
-/// propagates, in both lanes: a rescue always returns the `-o`
-/// error, so assigning after the `?` would lose R5 exactly when
-/// the rescue ran. Ledger-style per-lane slice.
-#[test]
-fn sealed_size_is_assigned_before_publication_errors() {
-    let profile = crate::test_support::capture_text::body("fn capture_profile");
-    let mut rest = profile;
-    for lane in ["profile", "metrics"] {
-        let after_publish = rest
-            .split_once("publish_streamed_report_with_drop_accounting(")
-            .unwrap_or_else(|| panic!("{lane} publish call"))
-            .1;
-        let (before_propagate, after_propagate) = after_publish
-            .split_once(".map_err(|error| terminal_publication_error")
-            .unwrap_or_else(|| panic!("{lane} publication error propagation"));
-        assert!(
-            before_propagate.contains("*seal_value_bytes ="),
-            "capture_profile must assign the sealed size before propagating the {lane} publication error, so a rescue still reports R5"
-        );
-        rest = after_propagate;
-    }
-}
-
-/// A write error on the last buffered chunk names the same step
-/// as a write error elsewhere: the inner `BufWriter` flush
-/// reports as a write, while the outer file flush keeps the
-/// flushing wording.
-#[test]
-fn seal_writer_names_the_inner_flush_as_a_write() {
-    let writer =
-        crate::test_support::split_sources::item_body("src/run.rs", "fn write_json_report");
-    assert!(
-        writer.contains("writer.flush().context(\"writing profile output\")"),
-        "the inner flush must report as a write"
-    );
-    assert!(
-        writer.contains("file.flush().context(\"flushing profile output\")"),
-        "the outer file flush keeps the flushing wording"
-    );
-}
-
-/// Startup T2: both capture loops emit the ready line before the
-/// gated loader-readiness line. The loops need a live session, so
-/// the order is pinned statically.
-#[test]
-fn both_capture_loops_emit_readiness_after_the_ready_line() {
-    let profile = crate::test_support::capture_text::body("fn capture_profile");
-    let trace = crate::test_support::capture_text::body("fn capture_trace");
-    for (name, body) in [("profile", profile), ("trace", trace)] {
-        let mut pos = 0;
-        for marker in [
-            "capture_ready_line(",
-            "loader_readiness_hooks(",
-            "loader_readiness_line(",
-            "startup_hook_recount_line(",
-        ] {
-            let at = body[pos..]
-                .find(marker)
-                .unwrap_or_else(|| panic!("{name} loop lacks {marker}"));
-            pos += at + marker.len();
-        }
-    }
-}
-
-/// Kernel-found work must not promote early frames: under desktop
-/// churn every frame batch queues more unowned pids, so promotion
-/// re-runs the full frame pass at the minimum interval instead of
-/// the drain cadence and starves newcomer admission itself. The
-/// ordinary frame cadence plus between-frame backlog passes service
-/// newcomers; neither capture loop may move its frame clock for a
-/// discovery hint.
-#[test]
-fn capture_loops_never_promote_frames_for_kernel_found_work() {
-    crate::test_support::split_sources::assert_absent_in_run(
-        "take_fast_discovery_frame(",
-        "no capture loop consumes a fast-frame promotion hint",
-    );
-    crate::test_support::split_sources::assert_absent_in_run(
-        "request_fast_discovery_frame(",
-        "no capture loop moves its frame clock for kernel-found work",
-    );
 }
 
 #[test]

@@ -186,7 +186,11 @@ fn prearm_counter_kernel_failure_never_proves_idle() {
     let snapshot = ConsumerFixture::new().quiet_counter(1, Some(PrearmFault::Kernel));
     zero_row(&snapshot);
     assert_eq!(snapshot.kernel_evidence().unknown_cells, 0x3fff);
-    assert!(PrearmRead::from_snapshot(Some(&snapshot)).reports.is_none());
+    assert!(
+        PrearmRead::from_snapshot(Some(&snapshot))
+            .reports()
+            .is_none()
+    );
     assert_eq!(close_snapshot(&snapshot), scope_truncated());
 }
 
@@ -261,7 +265,11 @@ fn prearm_degraded_counter_with_readable_kernel_has_no_use_proof() {
 fn prearm_degraded_legacy_snapshot_truncates() {
     let snapshot = CaptureSnapshot::degraded_legacy("legacy_stats", "missing terminal read".into());
     assert_eq!(snapshot.kernel_evidence().unknown_cells, 0x3fff);
-    assert!(PrearmRead::from_snapshot(Some(&snapshot)).reports.is_none());
+    assert!(
+        PrearmRead::from_snapshot(Some(&snapshot))
+            .reports()
+            .is_none()
+    );
     assert_eq!(close_snapshot(&snapshot), scope_truncated());
 }
 
@@ -277,7 +285,11 @@ fn prearm_failed_final_read_cannot_reuse_quiet_rows() {
             seal_terminal_snapshot(Some(&good), Err(anyhow::anyhow!("terminal")));
         assert!(error.is_some());
         assert_eq!(snapshot.reports(), good.reports());
-        assert!(PrearmRead::from_snapshot(Some(&snapshot)).reports.is_none());
+        assert!(
+            PrearmRead::from_snapshot(Some(&snapshot))
+                .reports()
+                .is_none()
+        );
         assert_eq!(close_snapshot(&snapshot), truncated());
     }
 }
@@ -289,9 +301,9 @@ fn prearm_events_only_seal_has_no_use_or_health_proof() {
     assert!(snapshot.reports().is_empty());
     assert_eq!(close_snapshot(&snapshot), scope_truncated());
     let read = PrearmRead::from_snapshot(Some(&snapshot));
-    assert!(read.reports.is_none());
+    assert!(read.reports().is_none());
     assert_eq!(
-        read.kernel,
+        read.kernel(),
         KernelEvidence {
             unknown_cells: 0x3fff,
             ..Default::default()
@@ -306,7 +318,7 @@ fn prearm_trace_failed_counts_truncate_with_clean_health() {
         seal_trace_kernel(Ok(KernelEvidence::default()), |_| panic!("unexpected gap"));
     assert!(error.is_none());
     let read = PrearmRead::trace(&reports, kernel);
-    assert!(read.reports.is_none());
+    assert!(read.reports().is_none());
     assert_eq!(close(read), truncated());
 }
 
@@ -357,9 +369,9 @@ fn prearm_trace_preserves_known_kernel_and_observed_use() {
 #[test]
 fn prearm_owned_profile_missing_read_truncates_without_a_stop_stamp() {
     let read = PrearmRead::from_snapshot(None);
-    assert!(read.reports.is_none());
+    assert!(read.reports().is_none());
     assert_eq!(
-        read.kernel,
+        read.kernel(),
         KernelEvidence {
             unknown_cells: 0x3fff,
             ..Default::default()
@@ -409,8 +421,8 @@ fn prearm_fresh_legacy_partial_kernel_keeps_counts_and_refuses_idle() {
     let snapshot = ConsumerFixture::new().quiet_legacy(Some(PrearmFault::Kernel));
     zero_row(&snapshot);
     let read = PrearmRead::from_snapshot(Some(&snapshot));
-    assert_eq!(read.reports, Some(snapshot.reports()));
-    assert_eq!(read.kernel.unknown_cells, 1 << 13);
+    assert_eq!(read.reports(), Some(snapshot.reports()));
+    assert_eq!(read.kernel().unknown_cells, 1 << 13);
     assert_eq!(close(read), truncated());
 }
 
@@ -427,9 +439,9 @@ fn prearm_counter_rv_lower_bound_preserves_exact_application_counts() {
     );
     assert_eq!(snapshot.kernel_evidence().rv_update_failures, 1);
     let read = PrearmRead::from_snapshot(Some(&snapshot));
-    assert_eq!(read.reports, Some(snapshot.reports()));
-    assert_eq!(read.kernel.rv_update_failures, 1);
-    assert_eq!(read.kernel.unknown_cells, 0);
+    assert_eq!(read.reports(), Some(snapshot.reports()));
+    assert_eq!(read.kernel().rv_update_failures, 1);
+    assert_eq!(read.kernel().unknown_cells, 0);
     assert_eq!(close(read), truncated());
 }
 

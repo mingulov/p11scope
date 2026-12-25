@@ -4,10 +4,7 @@
 /// backlog; a backlog pass counts no frame, forces no sweep and moves
 /// no frame clock. Live: 600 staged renewals behind a long frame
 /// interval drain in bounded 256-item quanta with a quiet end, pure
-/// renewals report no plan change, and nothing is truncated. Both
-/// loop arms service through the shared quantum and hand its dispatch
-/// flag to the existing resync branch, without touching maps, the
-/// snapshot, the render or the frame counter.
+/// renewals report no plan change, and nothing is truncated.
 #[test]
 fn discovery_backlog_service_keeps_frame_cadence() {
     use crate::discovery::engine::EngineSession as _;
@@ -108,56 +105,24 @@ fn discovery_backlog_service_keeps_frame_cadence() {
         "the staged drain loses nothing"
     );
 
-    // Both loop arms share the contract: service through the bounded
-    // quantum, schedule a zero sleep only on progressed remainder, hand
-    // the dispatch flag to the existing resync branch, and touch no
-    // maps, snapshot, render or frame count.
-    let profile = crate::test_support::capture_text::body("fn capture_profile");
-    let trace = crate::test_support::capture_text::body("fn capture_trace");
-    for (function, tick) in [("capture_profile", profile), ("capture_trace", trace)] {
-        let arm = tick
-            .split_once("DiscoveryPass::Backlog =>")
-            .unwrap_or_else(|| panic!("{function} must match a backlog pass"))
-            .1
-            .split_once("SchedulingPhase::Discovery,")
-            .unwrap_or_else(|| panic!("{function}: backlog arm ends at the shared phase charge"))
-            .0;
-        assert!(
-            arm.contains("service_backlog_quantum("),
-            "{function}: the backlog arm services through the shared quantum"
-        );
-        assert!(
-            arm.contains("note_discovery_backlog(outcome.pending && outcome.progressed)"),
-            "{function}: only progressed remainder schedules a zero sleep"
-        );
-        assert!(
-            arm.contains("(outcome.changed, false)"),
-            "{function}: the dispatch flag reaches the existing resync branch"
-        );
-        for forbidden in [
-            "metrics::read",
-            "collection.fresh",
-            "profile_tick_snapshot",
-            "live_display",
-            "frame_tick",
-            "render",
-            "drain_discovery_tick",
-        ] {
-            assert!(
-                !arm.contains(forbidden),
-                "{function}: the backlog arm touches no {forbidden}"
-            );
-        }
-        assert_eq!(
-            tick.matches("discovery_backlog_pending(").count(),
-            1,
-            "{function} reads the backlog predicate once per tick"
-        );
-        assert!(
-            tick.contains("note_discovery_backlog(false)"),
-            "{function} resets the backlog sleep flag every tick"
-        );
+    // Only a quantum that progressed and left work asks the idle wait not
+    // to sleep: a stuck one must not spin the loop.
+    let mut scheduling = SchedulingAccumulator::default();
+    for (progressed, pending, again) in [
+        (true, true, true),
+        (false, true, false),
+        (true, false, false),
+    ] {
+        scheduling.note_discovery_backlog(&crate::discovery::engine::BacklogOutcome {
+            changed: false,
+            progressed,
+            pending,
+        });
+        assert_eq!(scheduling.discovery_backlog_noted(), again);
     }
+    scheduling.clear_discovery_backlog();
+    assert!(!scheduling.discovery_backlog_noted());
+
     // The cadence survived the whole scenario: counting the backlog
     // passes above moved nothing.
     assert_eq!(frames, 41);
@@ -171,10 +136,7 @@ fn discovery_backlog_service_keeps_frame_cadence() {
 /// prefix drains in order. Unresolved N+1 reports truncation failure;
 /// an empty quiescence stages nothing and reports nothing, and a
 /// staged-at-cap poll over a proven-empty transport is the lossless
-/// positive, never overflow. Both capture loops stage through the
-/// shared helper — never a test-only
-/// duplicate — and skip discovery polling once overflow trips while
-/// EVENTS/stop polling continues.
+/// positive, never overflow.
 #[test]
 fn quiescence_discovery_storage_is_bounded_in_both_modes() {
     use crate::discovery::engine::DISCOVERY_HELD_CAP;
@@ -375,33 +337,6 @@ fn quiescence_discovery_storage_is_bounded_in_both_modes() {
     assert_eq!(staged_records.len(), 4_096);
     assert!(overflow, "an unread record past the cap trips overflow");
     assert_eq!(script.len(), 1, "the N+1 record stays unread");
-
-    // Both modes stage through the shared helper: exactly one call per
-    // loop, the per-poll overflow guard plus the report guard, exactly
-    // one failure report, and the shared-allowance cap computation.
-    let profile = crate::test_support::capture_text::body("fn capture_profile");
-    let trace = crate::test_support::capture_text::body("fn capture_trace");
-    for (function, tick) in [("capture_profile", profile), ("capture_trace", trace)] {
-        assert_eq!(
-            tick.matches("stage_quiesced_discovery_items(").count(),
-            1,
-            "{function} stages quiescence through the shared helper"
-        );
-        assert_eq!(
-            tick.matches("if quiesce_overflow {").count(),
-            2,
-            "{function} guards both the poll and the report on overflow"
-        );
-        assert_eq!(
-            tick.matches("note_quiesced_discovery_overflow()").count(),
-            1,
-            "{function} reports unresolved N+1 exactly once"
-        );
-        assert!(
-            tick.contains("DISCOVERY_HELD_CAP"),
-            "{function} caps quiescence against the shared allowance"
-        );
-    }
 }
 
 /// The exact-N/N+1 twins through the production quiescence

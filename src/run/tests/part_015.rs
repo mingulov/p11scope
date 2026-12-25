@@ -520,32 +520,6 @@ fn resource_evidence_reports_the_kernel_peak_over_the_sampled_max() {
     assert_eq!(ev.max_rss_kb, None);
 }
 
-/// The scheduling snapshot re-reads the kernel high-water mark: the
-/// one production caller of `resource_evidence_of` passes a live
-/// `read_peak_rss_kb()`, never `None` or a cached value.
-#[test]
-fn scheduling_snapshot_reads_the_kernel_peak_rss() {
-    let _ = crate::test_support::split_sources::item_body("src/run.rs", "fn resource_evidence_of");
-    let snapshot = crate::test_support::split_sources::item_body(
-        "src/run.rs",
-        "SchedulingAccumulator::snapshot",
-    );
-    assert_eq!(
-        snapshot
-            .matches(
-                "resource: resource_evidence_of(&self.resource, crate::timing::read_peak_rss_kb()),"
-            )
-            .count(),
-        1,
-        "the snapshot passes a live high-water read"
-    );
-    absent_elsewhere(
-        "resource_evidence_of(",
-        &["SchedulingAccumulator::snapshot"],
-        "the definition and its one snapshot caller",
-    );
-}
-
 /// The inter-drain gap is a capture-loop quantity: drains after
 /// loop end (the undrained detach window, then the terminal drain)
 /// must not extend it — the detach window is separately counted
@@ -847,4 +821,13 @@ fn profile_healthy_then_failed_final_is_unknown_never_clean() {
         "{line}"
     );
     assert!(!line.contains("clean"), "{line}");
+}
+
+/// The published peak comes from the kernel high-water mark, so a capture
+/// with no periodic sample still reports one.
+#[test]
+fn scheduling_snapshot_reads_the_kernel_peak_rss() {
+    let ev = SchedulingAccumulator::default().snapshot(65536);
+
+    assert!(ev.resource.max_rss_kb.is_some_and(|kb| kb > 0));
 }

@@ -14,10 +14,10 @@ use super::*;
 /// `Serialize`, so small test documents work too), never from a
 /// materialized tree. Bytes are identical either way: the same pretty
 /// formatter over the same key order.
-pub(super) fn write_json_report(
-    file: &mut std::fs::File,
-    report: &impl serde::Serialize,
-) -> Result<()> {
+///
+/// Private on purpose: production reaches it only through
+/// [`write_streamed_report_with_recovery`].
+fn write_report_file(file: &mut std::fs::File, report: &impl serde::Serialize) -> Result<()> {
     #[cfg(test)]
     if let Some(n) = fault_seam::take_armed() {
         return write_json_report_seamed(file, report, n);
@@ -32,6 +32,14 @@ pub(super) fn write_json_report(
     }
     file.flush().context("flushing profile output")?;
     file.sync_all().context("syncing profile output")
+}
+
+#[cfg(test)]
+pub(super) fn write_json_report(
+    file: &mut std::fs::File,
+    report: &impl serde::Serialize,
+) -> Result<()> {
+    write_report_file(file, report)
 }
 
 /// Test-only seamed write: renders fully, captures the emitted bytes,
@@ -169,7 +177,7 @@ pub(super) fn write_streamed_report_with_recovery(
     mut out_file: crate::output::AtomicFile,
     streamed: &impl serde::Serialize,
 ) -> Result<crate::output::AtomicFile> {
-    if let Err(error) = write_json_report(out_file.file(), streamed) {
+    if let Err(error) = write_report_file(out_file.file(), streamed) {
         return Err(recover_failed_streamed_write(out_file, streamed, error));
     }
     Ok(out_file)

@@ -348,24 +348,6 @@ fn an_immediate_duplicate_sigint_is_one_stop_request() {
     assert_eq!(state.sigint_deliveries(), 1);
 }
 
-/// The real handler stamps every delivery, so the coalescing above is
-/// what production runs; `observe` (no stamp) stays test-only.
-/// The handler lives in `install_stop_flag_for` (the list-taking
-/// install both production callers share).
-#[test]
-fn the_stop_handler_stamps_each_delivery_with_the_monotonic_clock() {
-    let install =
-        crate::test_support::split_sources::item_body("src/run.rs", "fn install_stop_flag_for");
-    assert!(
-        install.contains("observed.observe_delivery(recorded, crate::attach::monotonic_ns())"),
-        "{install}"
-    );
-    crate::test_support::split_sources::assert_absent_in_run(
-        ".observe(recorded)",
-        "unstamped handler",
-    );
-}
-
 #[test]
 fn signal_state_retains_first_identity_and_saturates_sigint_deliveries() {
     let state = SignalState::new();

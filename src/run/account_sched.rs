@@ -187,11 +187,24 @@ impl SchedulingAccumulator {
     }
 
     /// Records this tick's discovery-backlog outcome for the idle wait:
-    /// `more` is true only when the pass both progressed and left retained
-    /// work, which sleeps nothing like a drain backlog. A stuck pass
-    /// reports false and returns to the normal readiness wait.
-    pub(crate) fn note_discovery_backlog(&mut self, more: bool) {
-        self.last_discovery_backlog = more;
+    /// only a pass that both progressed and left retained work sleeps
+    /// nothing, like a drain backlog. A stuck pass returns to the normal
+    /// readiness wait.
+    pub(crate) fn note_discovery_backlog(
+        &mut self,
+        outcome: &crate::discovery::engine::BacklogOutcome,
+    ) {
+        self.last_discovery_backlog = outcome.pending && outcome.progressed;
+    }
+
+    /// Starts a tick with no discovery backlog noted.
+    pub(crate) fn clear_discovery_backlog(&mut self) {
+        self.last_discovery_backlog = false;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn discovery_backlog_noted(&self) -> bool {
+        self.last_discovery_backlog
     }
 
     /// Carries the engine's live-discovery frame-deferral count (F4) into

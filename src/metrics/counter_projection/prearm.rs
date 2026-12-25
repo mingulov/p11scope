@@ -6,12 +6,22 @@ use super::{CaptureData, CaptureSnapshot, KernelEvidence, SlotReport};
 
 /// Only current, complete application counts can establish no use. A
 /// successful empty read is distinct from a missing or incomplete one.
+///
+/// The fields are private: the two constructors are the only way to build one.
 pub(crate) struct PrearmRead<'a> {
-    pub(crate) reports: Option<&'a [SlotReport]>,
-    pub(crate) kernel: KernelEvidence,
+    reports: Option<&'a [SlotReport]>,
+    kernel: KernelEvidence,
 }
 
 impl<'a> PrearmRead<'a> {
+    pub(crate) fn reports(&self) -> Option<&'a [SlotReport]> {
+        self.reports
+    }
+
+    pub(crate) fn kernel(&self) -> KernelEvidence {
+        self.kernel
+    }
+
     pub(crate) fn from_snapshot(snapshot: Option<&'a CaptureSnapshot>) -> Self {
         // Gap counts carry no slot identities. A single unread STATS row
         // therefore affects every watch. RV and INTERNAL gaps alone leave

@@ -195,7 +195,7 @@ pub(crate) fn sink_on_fd(fd: RawFd) -> io::Result<SinkWriter<StdoutInner>> {
 /// still publish) instead of aborting before settlement. Callers start
 /// closed and never write through it, but a write is safe: bytes go to
 /// `/dev/null`.
-pub(crate) fn null_sink() -> io::Result<SinkWriter<StdoutInner>> {
+fn null_sink() -> io::Result<SinkWriter<StdoutInner>> {
     let null = std::fs::OpenOptions::new().write(true).open("/dev/null")?;
     Ok(SinkWriter::without_flag_change(StdoutInner::File(null)))
 }
@@ -532,6 +532,11 @@ impl<W: Write + AsRawFd> SinkWriter<W> {
 
     fn cancelled(&self) -> bool {
         self.cancel.as_ref().is_some_and(|stop| stop.is_stopped())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn stop_observed(&self) -> bool {
+        self.cancelled()
     }
 
     /// Drains the drop counters accumulated since the last call.

@@ -292,7 +292,7 @@ pub(super) fn capture_profile(
                         .owned_tree_watch(crate::attach::monotonic_ns());
                     // Fresh every tick: only this tick's backlog pass may
                     // schedule a zero sleep below.
-                    consumers.scheduling.note_discovery_backlog(false);
+                    consumers.scheduling.clear_discovery_backlog();
                     // The tick's one frame read stays the gate's.
                     let Some(pass) = decide_discovery_pass(tick_frame.since_frame, drain,
                         context.0, context.1, context.2.as_deref(), interrupted) else {

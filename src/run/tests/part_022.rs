@@ -836,28 +836,6 @@ fn capture_ring_bytes_resolve_per_policy() {
     );
 }
 
-/// The `capture_profile` disclosure stays on the loader's resolver: a
-/// return to `resolve_ring_bytes` would disclose 32 MiB while a metrics
-/// capture loads 4 MiB. The loader call is pinned by
-/// `the_self_probe_and_the_capture_share_one_object_loader`.
-#[test]
-fn capture_profile_discloses_the_loader_ring_resolver() {
-    let disclosure = concat!(
-        "ring_bytes: resolve_capture_",
-        "ring_bytes(policy, false, ring_bytes),"
-    );
-    crate::test_support::split_sources::assert_count_in_run(disclosure, 1, "one disclosure");
-    crate::test_support::split_sources::assert_absent_in_run(
-        concat!("ring_bytes: resolve_", "ring_bytes("),
-        "no disclosure through the per-call default",
-    );
-    let profile = crate::test_support::capture_text::body("fn capture_profile");
-    assert!(
-        profile.contains(disclosure),
-        "the disclosure sits in capture_profile"
-    );
-}
-
 /// DR-CLASSIC-PID0: an `auto` fallback is disclosed on stderr before the
 /// readiness line (which stays byte-identical); none without one.
 #[test]

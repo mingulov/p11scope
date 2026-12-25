@@ -11,8 +11,6 @@ mod terminal_seal;
 mod loss_tests;
 #[path = "capture_loop_tests/prearm_tests.rs"]
 mod prearm_tests;
-#[path = "capture_loop_tests/prearm_wiring.rs"]
-mod prearm_wiring;
 include!("capture_loop_tests/part_001.rs");
 include!("capture_loop_tests/part_002.rs");
 include!("capture_loop_tests/part_003.rs");

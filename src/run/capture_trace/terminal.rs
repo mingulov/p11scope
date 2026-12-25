@@ -6,8 +6,10 @@ use super::super::*;
 
 /// Seals the terminal trace evidence after the drains and publishes the
 /// trace's closing lines. Every failed step is named in the returned error;
-/// the evidence still publishes.
+/// the evidence still publishes: `?` is refused here, so no step can return
+/// before the closing lines unnoticed.
 #[allow(clippy::too_many_arguments)]
+#[deny(clippy::question_mark_used)]
 pub(super) fn seal_trace_terminal(
     context: &mut TraceTickContext<'_, '_, '_, '_, '_, '_, '_, '_, '_, '_>,
     consumers: &mut CaptureConsumers<'_>,
@@ -140,6 +142,9 @@ pub(super) fn seal_trace_terminal(
     // the terminal records account all drops so far (F3:
     // snapshotting first stranded the terminal flush's drops
     // outside the emitted EVIDENCE).
+    // A hard stdout error (not a closed pipe) still returns here, before the
+    // evidence is sealed.
+    #[allow(clippy::question_mark_used)]
     flush_stdout(context.5, context.6)?;
     collect_sink_drops(
         context.5,
@@ -261,6 +266,8 @@ pub(super) fn seal_trace_terminal(
             *consumers.malformed_records
         ));
     }
+    // The publication itself.
+    #[allow(clippy::question_mark_used)]
     emit_trace_terminal_accounted(
         &mut evidence,
         policy,

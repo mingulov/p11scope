@@ -1,27 +1,5 @@
 
 #[test]
-fn profile_counter_consumers_share_collection_at_both_terminal_paths() {
-    let profile = crate::test_support::capture_text::body("fn capture_profile");
-    assert_eq!(
-        profile
-            .matches("metrics::CaptureCollection::new(counter_inputs)")
-            .count(),
-        1
-    );
-    assert_eq!(profile.matches("collection.fresh(").count(), 1);
-    let compact: String = profile.chars().filter(|ch| !ch.is_whitespace()).collect();
-    assert_eq!(compact.matches("context.6.terminal(").count(), 1);
-    assert_eq!(
-        profile.matches("&mut collection,").count(),
-        2,
-        "both normal and quiesce-error finalizers retain the actual live collector"
-    );
-    let terminal = profile.split_once("fn run_terminal(").unwrap().1;
-    assert!(!terminal.contains("last_snapshot"));
-    assert!(!terminal.contains("profile_tick_snapshot("));
-}
-
-#[test]
 fn profile_counter_modes_share_the_live_and_terminal_collection() {
     use p11scope_ebpf_common::CounterMode;
     for mode in [

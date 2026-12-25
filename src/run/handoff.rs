@@ -209,7 +209,7 @@ pub(super) fn finish_prearm_terminal(
     release_ns: Option<u64>,
 ) {
     let used = if engine.has_prearm_watches() {
-        prearm_used_modules(read.reports, engine.plan(), engine.pinned())
+        prearm_used_modules(read.reports(), engine.plan(), engine.pinned())
     } else {
         None
     };
@@ -219,7 +219,7 @@ pub(super) fn finish_prearm_terminal(
         used.as_ref(),
         attach_failures,
         stop_ns,
-        &read.kernel,
+        &read.kernel(),
         malformed_records,
         hold,
         owned_run,

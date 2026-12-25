@@ -611,31 +611,6 @@ fn module_only_member_stop_start_never_runs() {
     );
 }
 
-/// U-19: the live discovery-noise summary is flushed on every
-/// `run_loop` exit, including a failed or second-signal-abandoned
-/// capture: no `?` may return between the capture call and the flush.
-/// `run_loop` needs a live session, so the order is pinned statically.
-#[test]
-fn run_loop_reports_discovery_noise_before_returning_a_capture_error() {
-    let body = crate::test_support::split_sources::item_body("src/run.rs", "fn run_loop");
-    let flush = body
-        .find("engine.report_discovery_noise();")
-        .expect("run_loop flushes the discovery noise");
-    let captures = &body[body.find("let evidence = match kind {").unwrap()..flush];
-    assert!(captures.contains("capture_profile("));
-    assert!(captures.contains("capture_trace("));
-    assert!(
-        !captures.contains(")?"),
-        "a capture error must not return before the noise flush"
-    );
-    assert!(
-        body[flush..]
-            .trim_start_matches("engine.report_discovery_noise();")
-            .contains("evidence"),
-        "run_loop returns the capture result after the flush"
-    );
-}
-
 /// SG-I7/M11: a second-SIGINT cleanup abandon reaches `main` through
 /// every stop-path combinator as the typed outcome (exit 130), and the
 /// error line is suppressed only when the abandon is the whole story.

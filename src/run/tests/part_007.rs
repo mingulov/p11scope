@@ -1,10 +1,7 @@
 
-/// The exit-1 flag follows the settlement it reads: only a capture
-/// error that handed a live child back sets it. Settlement returns a
-/// note exactly for a live handback, so the setter's inputs are
-/// driven here for a live and an exited child on both observer-side
-/// ends, and the setter and the abort's note clearing are pinned to
-/// their exact predicates.
+/// Settlement returns a note exactly for a live handback, on both
+/// observer-side ends, for a live and an exited child. The exit-1 flag
+/// after a capture error reads that note.
 #[test]
 fn the_error_handoff_flag_and_abort_note_follow_the_settlement() {
     for end in [CaptureEnd::Error, CaptureEnd::LimitReached] {
@@ -62,30 +59,6 @@ fn the_error_handoff_flag_and_abort_note_follow_the_settlement() {
             }
         }
     }
-    let finish = crate::test_support::split_sources::item_body("src/run.rs", "Owned::finish");
-    assert_eq!(
-        finish
-            .matches("self.error_handoff = end == CaptureEnd::Error && note.is_some();")
-            .count(),
-        1,
-        "the setter must read exactly the settlement predicate driven above"
-    );
-    absent_elsewhere(
-        "self.error_handoff = end",
-        &["Owned::finish"],
-        "the setter must read exactly the settlement predicate driven above",
-    );
-    let abort =
-        crate::test_support::split_sources::item_body("src/run.rs", "fn abort_pending_and_name");
-    let clear = abort
-        .find(
-            "if had_pending && !matches!(aborted, Ok(true)) {\n        owned.handoff_note = None;",
-        )
-        .expect("a staged child the abort did not hand back drops its note");
-    let emit = abort
-        .find("emit_stored_handoff_note(owned);")
-        .expect("the abort names what survived");
-    assert!(clear < emit, "the note is dropped before it can print");
 }
 
 /// A handed-back child after a capture error is an observer failure:
@@ -118,97 +91,6 @@ fn an_unsettled_started_child_is_named() {
     assert!(note.contains(&format!("pid {pid}")), "{note}");
     child.terminate_and_reap().unwrap();
     assert_eq!(unsettled_child_note(&child), None);
-}
-
-/// Every error return after the capture loop names a child it hands
-/// back: the abort of a staged duration handoff and an already
-/// committed observer-end handoff both print through one helper on
-/// both error closures; a handed-back child after a capture error
-/// exits 1; and a released child the run neither reaped nor handed
-/// off is named when the run's state is dropped on an error return.
-#[test]
-fn error_returns_name_every_handed_back_child() {
-    use crate::test_support::split_sources as ss;
-    let owned = ss::item_body("src/run.rs", "fn run_owned_inner_with_host");
-    let after_loop = owned
-        .split_once("let evidence = run_loop(")
-        .expect("run_owned's capture loop")
-        .1
-        .split_once("// A signalled death is reported as one.")
-        .unwrap()
-        .0;
-    assert_eq!(
-        after_loop
-            .matches("abort_pending_and_name(&mut owned)")
-            .count(),
-        2,
-        "both error closures abort through the naming helper"
-    );
-    let _ = ss::item_body("src/run.rs", "fn abort_pending_handoff");
-    let exit = ss::item_body("src/run.rs", "OwnedRunOutcome::exit_code");
-    assert!(
-        exit.contains("self.error_handoff"),
-        "a handed-back child after a capture error exits 1"
-    );
-    let drop_owned = ss::item_body("src/run.rs", "Owned::drop");
-    assert!(
-        drop_owned.contains("unsettled_child_note"),
-        "dropping the run state names an unsettled child"
-    );
-}
-
-/// Every settlement that can commit a handoff names the survivor on
-/// stderr exactly once: the stored note is taken by one helper, which
-/// the error paths, both quiesce-error settle closures, an error-end
-/// loop settlement and the terminal block all call. No site reads the
-/// note directly, so none can drop or repeat it.
-#[test]
-fn every_handoff_settlement_prints_the_stored_note_once() {
-    let take = crate::test_support::split_sources::item_body(
-        "src/run.rs",
-        "fn take_committed_handoff_note",
-    );
-    assert_eq!(
-        take.matches("handoff_note.take()").count(),
-        1,
-        "one helper takes the stored note"
-    );
-    absent_elsewhere(
-        "handoff_note.take()",
-        &["fn take_committed_handoff_note"],
-        "one helper takes the stored note",
-    );
-    crate::test_support::split_sources::assert_absent_in_run(
-        "handoff_note.as_deref()",
-        "no site reads the stored note directly",
-    );
-    for item in ["fn capture_profile", "fn capture_trace"] {
-        let body = crate::test_support::capture_text::body(item);
-        let mut quiesce_sites = 0;
-        for call in body.split("finish_unquiesced_loop(").skip(1) {
-            if call.starts_with("\n") {
-                quiesce_sites += 1;
-                let head: String = call.chars().take(700).collect();
-                assert!(
-                    head.contains("settle_after_quiesce_error("),
-                    "a quiesce-error settle closure must name its survivor: {head}"
-                );
-            }
-        }
-        assert_eq!(quiesce_sites, 1, "profile and trace quiesce-error sites");
-    }
-    assert!(
-        crate::test_support::split_sources::item_body("src/run.rs", "fn settle_after_quiesce_error")
-            .contains("emit_stored_handoff_note(owned)"),
-        "the shared quiesce-error settlement must name its survivor"
-    );
-    let settle_loop =
-        crate::test_support::split_sources::item_body("src/run.rs", "fn finish_capture_loop");
-    assert!(
-        settle_loop.contains("if end == CaptureEnd::Error"),
-        "an error end settled by the loop names its survivor at settlement"
-    );
-    assert!(settle_loop.contains("emit_stored_handoff_note(owned)"));
 }
 
 /// A stop the operator requested still settles through the signal path

@@ -228,7 +228,7 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
         }
     };
     let read = metrics::PrearmRead::from_snapshot(snapshot_opt.as_ref());
-    let kernel_evidence = read.kernel;
+    let kernel_evidence = read.kernel();
     let reports = snapshot_opt
         .as_ref()
         .map_or(&[][..], metrics::CaptureSnapshot::reports);
@@ -427,6 +427,8 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
             );
             write_streamed_report_with_recovery(out_file, &streamed)
         };
+        // A handoff has no stdout rescue to withhold, so the message is enough.
+        #[allow(clippy::disallowed_methods)]
         let commit = written.and_then(|file| file.commit().map_err(anyhow::Error::msg));
         // The file is the report; a display-only stdout failure never
         // fails a sealed file.

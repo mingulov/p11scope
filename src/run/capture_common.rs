@@ -244,7 +244,7 @@ pub(super) fn run_discovery_pass(
             let outcome = engine
                 .service_backlog_quantum(session)
                 .map_err(|error| ObserverFatal::lift_loop_error(FatalSite::DiscoveryPass, error))?;
-            scheduling.note_discovery_backlog(outcome.pending && outcome.progressed);
+            scheduling.note_discovery_backlog(&outcome);
             (outcome.changed, false)
         }
     };

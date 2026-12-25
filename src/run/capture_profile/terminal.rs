@@ -11,7 +11,11 @@ use super::terminal_caller::reconcile_terminal_caller;
 /// teardown keeps the "report already written" contract. Drains stay
 /// with the terminal callback; the error path seals from partial state
 /// with quiescence unproven, never reusing Q positions it never reached.
+///
+/// A failed read or check seals a named gap and fails the run after the
+/// report is written, so `?` is refused here except on the publication.
 #[allow(clippy::too_many_arguments)]
+#[deny(clippy::question_mark_used)]
 pub(super) fn run_terminal(
     context: &mut ProfileTerminalContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     consumers: &mut CaptureConsumers<'_>,
@@ -362,6 +366,8 @@ pub(super) fn run_terminal(
             // its largest section rides out through this cell so R5
             // can take the larger of the two passes.
             let rescue_largest = std::cell::Cell::new(0u64);
+            // The publication itself.
+            #[allow(clippy::question_mark_used)]
             let published = publish_streamed_report_with_drop_accounting(
                 context.3,
                 context.4,
@@ -402,6 +408,7 @@ pub(super) fn run_terminal(
                 crate::memory_counters::json_value_bytes(&envelope)
                     .saturating_add(streamed.largest_section_bytes().max(rescue_largest.get()))
             });
+            #[allow(clippy::question_mark_used)]
             published.map_err(|error| terminal_publication_error(terminal_error.take(), error))?;
         } else {
             let envelope = render::evidence_envelope(
@@ -422,6 +429,8 @@ pub(super) fn run_terminal(
                 count_internal_calls,
             );
             let rescue_largest = std::cell::Cell::new(0u64);
+            // The publication itself.
+            #[allow(clippy::question_mark_used)]
             let published = publish_streamed_report_with_drop_accounting(
                 context.3,
                 context.4,
@@ -455,6 +464,7 @@ pub(super) fn run_terminal(
                 crate::memory_counters::json_value_bytes(&envelope)
                     .saturating_add(streamed.largest_section_bytes().max(rescue_largest.get()))
             });
+            #[allow(clippy::question_mark_used)]
             published.map_err(|error| terminal_publication_error(terminal_error.take(), error))?;
         }
     } else if let Some(error) = frame_error {

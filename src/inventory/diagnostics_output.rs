@@ -235,6 +235,8 @@ impl DiagnosticsDestination {
                 destination.path.display()
             ));
         }
+        // A diagnostics export, not a capture report.
+        #[allow(clippy::disallowed_methods)]
         destination.output.commit().map_err(|error| {
             format!(
                 "publishing diagnostics {} failed: {error}",

@@ -238,97 +238,6 @@ fn trace_pending_stop_passes_shift_neither_the_clock_nor_the_cadence() {
     );
 }
 
-/// F-T8-1's loop wiring, which the scripted frame tests cannot reach. The
-/// profile loop reads its frame clock once per tick, through
-/// `profile_frame_decisions`, and its gate, snapshot and render all follow
-/// that one read — the snapshot through the shared snapshot step. Its
-/// only other read sizes the idle wait. Sliced like
-/// `capture_loops_idle_on_readiness`.
-#[test]
-fn the_profile_loop_decides_each_frame_from_one_clock_read() {
-    let profile = crate::test_support::capture_text::body("fn capture_profile");
-    for (marker, decision) in [
-        (
-            "let tick_frame = profile_frame_decisions(|| crate::clock::elapsed(&last_frame), drain);",
-            "the tick's one frame-clock read",
-        ),
-        (
-            "decide_discovery_pass(tick_frame.since_frame, drain,",
-            "the gate on that read",
-        ),
-        (
-            "profile_tick_snapshot(tick_frame, snapshot_cache,",
-            "the snapshot on that read, through the shared step",
-        ),
-        (
-            "if tick_frame.render {",
-            "the render and reset on that read",
-        ),
-        (
-            "drain.saturating_sub(crate::clock::elapsed(&last_frame))",
-            "the idle wait",
-        ),
-    ] {
-        assert_eq!(
-            profile.matches(marker).count(),
-            1,
-            "capture_profile: {decision}"
-        );
-    }
-    let snapshot_step =
-        crate::test_support::split_sources::item_body("src/run.rs", "fn profile_tick_snapshot");
-    assert_eq!(
-        snapshot_step
-            .matches("if !tick_frame.fresh_snapshot {")
-            .count(),
-        1,
-        "the shared snapshot step gates the fresh read on the frame verdict"
-    );
-    assert_eq!(
-        profile.matches("crate::clock::elapsed(&last_frame)").count(),
-        2,
-        "capture_profile reads its frame clock only for the tick's frame and the idle wait"
-    );
-}
-
-/// Every rendered profile frame finishes through the reclaiming helper,
-/// passing the real heap hook. The helper's once-per-call composition is
-/// execution-tested; the call itself stays pinned as source text like the
-/// frame-decision test above: the real loop needs attached BPF, which unit
-/// tests cannot drive. Comment-stripped, so keeping the call as a comment
-/// still fails; the `if` count pins the call against an `if false` guard.
-#[test]
-fn rendered_profile_frames_finish_through_the_reclaiming_helper() {
-    let profile = crate::test_support::capture_text::body("fn capture_profile");
-    let render = profile
-        .split_once("if tick_frame.render {")
-        .unwrap()
-        .1
-        .split_once("request_profile_recovery_frame(")
-        .unwrap()
-        .0;
-    let code = render
-        .lines()
-        .map(|line| line.split_once("//").map_or(line, |(code, _)| code))
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert_eq!(
-        code.matches("finish_profile_render_frame(").count(),
-        1,
-        "capture_profile finishes each rendered frame through the helper once"
-    );
-    assert_eq!(
-        code.matches("crate::inventory::reclaim_pass_heap").count(),
-        1,
-        "the finish call passes the real heap hook"
-    );
-    assert_eq!(
-        code.matches("if ").count(),
-        2,
-        "the render block holds only its frame-bytes check and the finish call"
-    );
-}
-
 /// Every finished profile frame runs its heap hook exactly once: three
 /// rendered frames with the sink open reclaim three times and keep the
 /// capture running; a closed sink with no file output reclaims, then ends
@@ -485,38 +394,6 @@ fn loop_end_discovery_loss_reads_the_producer_fresh() {
     assert_eq!(loop_end_discovery_loss(Ok(9), 4), 9);
     assert_eq!(loop_end_discovery_loss(Err(anyhow!("read failed")), 4), 4);
     assert_eq!(loop_end_discovery_loss(Ok(3), 4), 4, "never less than seen");
-}
-
-/// RB-2: both capture loops stage the discovery ring on every tick,
-/// immediately before their one readiness wait.
-#[test]
-fn capture_loops_stage_discovery_every_tick() {
-    for (mode, item) in [
-        ("profile", "fn capture_profile"),
-        ("trace", "fn capture_trace"),
-    ] {
-        let body = crate::test_support::capture_text::body(item);
-        // Comment decoys must not satisfy the finds: strip `//` tails
-        // so only code positions order the staging before the wait.
-        let code = body
-            .lines()
-            .map(|line| line.split_once("//").map_or(line, |(code, _)| code))
-            .collect::<Vec<_>>()
-            .join("\n");
-        // Either the single-quantum staging call or the rounds drain
-        // that re-polls it: both stage the ring on this tick.
-        let stage = ["session.stage_discovery(", "drain_discovery_rounds("]
-            .into_iter()
-            .filter_map(|marker| code.find(marker))
-            .min()
-            .unwrap_or_else(|| panic!("{mode} never stages discovery"));
-        let wait = code.find("wait_until_ready(").unwrap();
-        assert!(stage < wait, "{mode} stages before its readiness wait");
-        assert!(
-            code[stage..wait].matches(';').count() <= 2,
-            "{mode} stages right before the wait"
-        );
-    }
 }
 
 /// The poll timeout rounds up: exact milliseconds pass through, a

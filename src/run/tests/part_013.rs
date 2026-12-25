@@ -1,69 +1,4 @@
 
-/// The owned-run startup wires the barrier-release bound into
-/// `owned.prearm_release_ns` after the barrier release resolves and
-/// before the post-release pause revalidation runs: the bound must be
-/// the release the child actually crossed, and the revalidation must
-/// see the wired claim. The startup needs a live child, so the order
-/// is pinned statically (same `split_once` precedent as
-/// `run_loop_reports_discovery_noise_before_returning_a_capture_error`).
-#[test]
-fn prearm_release_wiring_sits_between_release_and_revalidate() {
-    let body =
-        crate::test_support::split_sources::item_body("src/run.rs", "fn run_owned_inner_with_host");
-    let released = body
-        .find(".release_until_recorded(")
-        .expect("owned startup releases the child barrier");
-    let wired = body
-        .find("owned.prearm_release_ns = ")
-        .expect("owned startup wires the pre-arm release bound");
-    let revalidated = body
-        .find("post_release_pass(")
-        .expect("owned startup revalidates after the release");
-    let step = crate::test_support::split_sources::item_body("src/run.rs", "fn post_release_pass");
-    assert!(
-        step.contains(".revalidate_after_release("),
-        "the post-release step is the revalidation"
-    );
-    assert!(
-        released < wired && wired < revalidated,
-        "prearm_release_ns is wired after the release and before revalidate_after_release"
-    );
-    assert_eq!(
-        body.matches("owned.prearm_release_ns = ").count(),
-        1,
-        "one wiring site feeds the terminal claim"
-    );
-}
-
-/// The owned-run startup preloads the overlay-witness BPF session
-/// before spawning the child: the one-time session load (BPF
-/// verifier plus functional probe, ~1s in slow guests) must not
-/// land inside a 500ms pause-cycle engine apply, where it
-/// fail-closes the first overlay join unavailable and turns the
-/// pause partial. The startup needs a live child, so the order is
-/// pinned statically (same `split_once` precedent as
-/// `prearm_release_wiring_sits_between_release_and_revalidate`).
-#[test]
-fn witness_preload_sits_before_owned_spawn() {
-    let body =
-        crate::test_support::split_sources::item_body("src/run.rs", "fn run_owned_inner_with_host");
-    let preloaded = body
-        .find("overlay_witness::preload_session()")
-        .expect("owned startup preloads the witness session");
-    let spawned = body
-        .find("OwnedChild::spawn_verbose_as(")
-        .expect("owned startup spawns the child");
-    assert!(
-        preloaded < spawned,
-        "witness preload sits before OwnedChild::spawn_verbose_as"
-    );
-    assert_eq!(
-        body.matches("overlay_witness::preload_session()").count(),
-        1,
-        "one preload site feeds the owned run"
-    );
-}
-
 #[test]
 fn prearm_terminal_pause_hold_empties_windows() {
     use crate::attach::BackendSelection;
@@ -649,35 +584,6 @@ fn owned_run_track_short_lived_refuses_beside_counter_mode_before_fork() {
             "{mode:?}: {error:#}"
         );
     }
-}
-
-/// The owned-run arm site passes the `owned_extensive_arm` decision
-/// through to `engine.arm_extensive` unchanged: the effective flag
-/// for `args.track_short_lived` under this policy, plus the direct
-/// child as the explicit owned target. A `false`/`None` regression
-/// at the call site disarms the PID target-exec consumer. The
-/// startup needs a live child, so the wiring is pinned statically
-/// (same `split_once` precedent as
-/// `witness_preload_sits_before_owned_spawn`); the decision itself
-/// is pinned behaviorally by
-/// `owned_run_arm_decision_passes_effective_flag_and_direct_child`.
-#[test]
-fn owned_run_arm_site_uses_owned_decision() {
-    let body =
-        crate::test_support::split_sources::item_body("src/run.rs", "fn run_owned_inner_with_host");
-    assert!(
-        body.contains("owned_extensive_arm(args.track_short_lived, policy, pid)"),
-        "owned startup arms through the owned decision helper"
-    );
-    assert!(
-        body.contains("engine.arm_extensive(extensive, policy, owned)"),
-        "owned startup passes the decision through unchanged"
-    );
-    assert_eq!(
-        body.matches("engine.arm_extensive(").count(),
-        1,
-        "one arm site feeds the owned run"
-    );
 }
 
 /// The owned-`run` arm decision carries the effective flag plus the

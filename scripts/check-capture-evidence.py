@@ -1741,7 +1741,20 @@ LEARNED_TABLE_UNBOUND_REASON = (
 )
 LEARNED_TABLE_LATE_REASON = (
     "the function table of a learned provider file was read late or not at all; "
-    "calls through it to functions that are not exported were not counted before that"
+    "calls through it to functions that are not exported may be missing before that"
+)
+LEARNED_TABLE_FILE_ONLY_REASON = (
+    "no program was seen receiving the function table of a learned provider file; "
+    "calls through another table than the ones in the file may be missing"
+)
+LEARNED_TABLE_SEARCH_ENDED_REASON = (
+    "the search for function tables in a learned provider file used up its "
+    "allowance before the end of the file; calls through a table it did not reach "
+    "may be missing"
+)
+LEARNED_TABLE_TOO_MANY_REASON = (
+    "a learned provider file has more relocations or function tables than p11scope "
+    "reads from a file; calls of very short tools through its tables may be missing"
 )
 LEARNED_UNAVAILABLE_REASON = (
     "file learning was unavailable; short-lived first loads "
@@ -1805,6 +1818,9 @@ LEARNED_SKIP_REASONS = {
     LEARNED_TABLE_CAP_REASON,
     LEARNED_TABLE_UNBOUND_REASON,
     LEARNED_TABLE_LATE_REASON,
+    LEARNED_TABLE_FILE_ONLY_REASON,
+    LEARNED_TABLE_SEARCH_ENDED_REASON,
+    LEARNED_TABLE_TOO_MANY_REASON,
     LEARNED_UNAVAILABLE_REASON,
     LEARNED_REPLACED_DELETED_REASON,
     LEARNED_DISABLED_REASON,
@@ -2703,6 +2719,7 @@ _U64_CEILING_PATHS = (
     ('evidence', 'attached_probes'),
     ('evidence', 'auth_state_ambiguities'),
     ('evidence', 'cgroup_scope_failures'),
+    ('evidence', 'counted_until_ns'),
     ('evidence', 'coverage_retired_slots'),
     ('evidence', 'discovery_conflicts'),
     ('evidence', 'discovery_read_failures'),
@@ -3700,6 +3717,10 @@ def exact_evidence_keys(evidence, *, profile, terminal=False, child=False, histo
     if not historical and "pin_omission_notes" in evidence:
         wanted.add("pin_omission_notes")
         exact_pin_omission_notes(evidence["pin_omission_notes"])
+    # The instant up to which the counts go: absent when it is unknown.
+    if not historical and "counted_until_ns" in evidence:
+        wanted.add("counted_until_ns")
+        uint(evidence["counted_until_ns"], U64_MAX, "counted_until_ns")
     # Slots that kept their hooks past their time: absent when there is none.
     if not historical and "kept_hooks" in evidence:
         wanted.add("kept_hooks")
@@ -6947,18 +6968,42 @@ def exact_capture_modules(document):
 # refusal (`module needs` without `admitted`) is never that record.
 ADMITTED_GROWTH_PREFIX = "admitted module needs "
 
+# src/render/verdict/library_gaps.rs: beside the record of a cut-down module,
+# the row that says how many of its functions have no hook.
+UNHOOKED_RECORD_RE = re.compile(
+    r"calls may be missing: (?:1 function of it|[1-9]\d* of its functions) "
+    r"could not be hooked"
+)
+
+
+def without_unhooked_rows(skips, path):
+    """`skips` less the unhooked-functions row of `path`, at most one."""
+    rows = [
+        skip for skip in skips
+        if path is not None
+        and isinstance(skip, dict)
+        and set(skip) == {"name", "reason"}
+        and exact_equal(skip["name"], path)
+        and isinstance(skip["reason"], str)
+        and UNHOOKED_RECORD_RE.fullmatch(skip["reason"])
+    ]
+    require(len(rows) <= 1, f"more than one unhooked-functions row: {rows!r}")
+    return [skip for skip in skips if skip not in rows]
+
 
 # Live caller outside this file: scripts/matrix/verify-proxy-stack.sh's nested
 # exports lane calls this with growth_path=None (no growth record allowed).
 def exact_admitted_growth_skips(evidence, growth_path=None):
     """`modules_skipped` holds only G-03 growth records for `growth_path`.
 
-    With `growth_path` None no record is allowed. A record makes the
+    With `growth_path` None no record is allowed. The unhooked-functions row
+    of `growth_path` may stand beside them. A record or that row makes the
     document PARTIAL. Returns how many records there were (0 or 1).
     """
     skips = evidence["modules_skipped"]
     require(isinstance(skips, list), f"invalid modules_skipped: {skips!r}")
-    for skip in skips:
+    records = without_unhooked_rows(skips, growth_path)
+    for skip in records:
         require(
             growth_path is not None
             and isinstance(skip, dict)
@@ -6967,13 +7012,13 @@ def exact_admitted_growth_skips(evidence, growth_path=None):
             and skip["reason"].startswith(ADMITTED_GROWTH_PREFIX),
             f"modules_skipped allows only an admitted-growth record for {growth_path!r}: {skip!r}",
         )
-    require(len(skips) <= 1, f"more than one admitted-growth record: {skips!r}")
+    require(len(records) <= 1, f"more than one admitted-growth record: {records!r}")
     if skips:
         require(
             evidence["completeness"] == "PARTIAL",
             f"an admitted-growth record forces PARTIAL: {evidence['completeness']!r}",
         )
-    return len(skips)
+    return len(records)
 
 
 PREFIX_RECORD_RE = re.compile(r"^(\d+) of (\d+) template tables attached")
@@ -6992,7 +7037,8 @@ def exact_prefix_skips(evidence, prefix_path=None):
 
     With `prefix_path` None no record is allowed. The record names how many
     leading template tables attached out of how many decoded (N of M); a
-    record makes the document PARTIAL. Anything else — a whole-module
+    record makes the document PARTIAL. The unhooked-functions row of
+    `prefix_path` may stand beside it. Anything else — a whole-module
     refusal, an admitted-growth record, a record for another module — fails:
     a non-closure refusal or omission fails the lane (I2). Returns (N, M).
     """
@@ -7001,8 +7047,9 @@ def exact_prefix_skips(evidence, prefix_path=None):
     if prefix_path is None:
         require(skips == [], f"prefix records allowed none: {skips!r}")
         return None
-    require(len(skips) == 1, f"exactly one prefix record: {skips!r}")
-    skip = skips[0]
+    records = without_unhooked_rows(skips, prefix_path)
+    require(len(records) == 1, f"exactly one prefix record: {skips!r}")
+    skip = records[0]
     require(
         isinstance(skip, dict)
         and exact_equal(skip.get("name"), prefix_path)
@@ -10207,6 +10254,23 @@ def self_test():
     claimed["evidence"]["completeness"] = "COMPLETE"
     rejected(lambda: exact_prefix_skips(claimed["evidence"], proxy_path))
     rejected(lambda: exact_prefix_skips(grown["evidence"], None))
+    # The unhooked-functions row stands beside the record of the same module
+    # only: not alone, not for another file, not twice, no other such text.
+    unhooked = {"name": proxy_path,
+                "reason": "calls may be missing: 3 of its functions could not be hooked"}
+    beside = copy.deepcopy(grown)
+    beside["evidence"]["modules_skipped"].append(unhooked)
+    exact_prefix_skips(beside["evidence"], proxy_path)
+    for rows in (
+        [unhooked],
+        [*grown["evidence"]["modules_skipped"], {**unhooked, "name": soft_path}],
+        [*beside["evidence"]["modules_skipped"], unhooked],
+        [*grown["evidence"]["modules_skipped"],
+         {**unhooked, "reason": "calls may be missing: its function table was not identified"}],
+    ):
+        bad = copy.deepcopy(grown)
+        bad["evidence"]["modules_skipped"] = rows
+        rejected(lambda bad=bad: exact_prefix_skips(bad["evidence"], proxy_path))
     print("proxy lane accepts only its prefix record, always PARTIAL: OK")
     # The lane pins its own module by exact path, so a capture that attached
     # some other SoftHSM2 build is not this lane's evidence.

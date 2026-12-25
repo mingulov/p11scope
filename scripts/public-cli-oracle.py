@@ -140,7 +140,7 @@ LEARNED_FIRST_USE_SKIP = {"name": "learned provider file",
 LEARNED_TABLE_LATE_SKIP = {"name": "learned provider file",
                            "reason": "the function table of a learned provider file was read "
                                      "late or not at all; calls through it to functions that "
-                                     "are not exported were not counted before that"}
+                                     "are not exported may be missing before that"}
 # Learned unavailable fixed row (F1): file learning was unavailable
 # for the capture (the Rocky 5.14 vendor kernel lacks
 # FAN_REPORT_PIDFD), so short-lived first loads of new provider

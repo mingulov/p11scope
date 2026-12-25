@@ -1156,7 +1156,8 @@ class SchemaOracleAgreement(unittest.TestCase):
                "pause_refused", "snapshot_failure",
                "deep_scan_selection", "discovery_retry_classes",
                "pin_omission_notes", "discovery_mode",
-               "module_unresolved_counted_slots", "slot_sizing"}
+               "module_unresolved_counted_slots", "slot_sizing",
+               "counted_until_ns", "kept_hooks"}
             | set(CHECKER["EXIT_RESCAN_KEYS"])
         )
         self.assertEqual(set(evidence_schema()["properties"]), wanted)
@@ -1903,17 +1904,17 @@ class SchemaOracleAgreement(unittest.TestCase):
         )
 
     def test_handoff_vocabulary_matches_producer(self):
-        """The oracle's handoff vocabulary is exactly what `src/run.rs`
-        emits: transcription drift between the producer consts and this
-        checker fails closed here."""
+        """The oracle's handoff subjects are exactly what the producer under
+        `src/run.rs` files. The reasons need no reading of source here: a
+        Rust test holds the published ones to the schema's enum, which
+        test_enums_match_oracle holds to the oracle."""
         run_rs = splitsources.read("src/run.rs")
-        kinds = {"REASON": set(), "GAP": set(), "STEP": set()}
+        kinds = {"GAP": set(), "STEP": set()}
         for const, value in re.findall(
-            r'const (HANDOFF_(?:REASON|GAP|STEP)_\w+): &str =\s*"([^"]*)";',
+            r'const (HANDOFF_(?:GAP|STEP)_\w+): &str =\s*"([^"]*)";',
             run_rs,
         ):
             kinds[const.split("_")[1]].add(value)
-        self.assertEqual(set(kinds["REASON"]), set(CHECKER["HANDOFF_REASONS"]))
         self.assertEqual(
             set(kinds["GAP"]) | set(kinds["STEP"]),
             set(CHECKER["HANDOFF_SUBJECTS"]),

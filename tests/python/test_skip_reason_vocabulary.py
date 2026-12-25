@@ -32,7 +32,6 @@ import splitsources
 CHECKER = runpy.run_path(str(ROOT / "scripts/check-capture-evidence.py"))
 ORACLE = runpy.run_path(str(ROOT / "scripts/public-cli-oracle.py"))
 RENDER_RS = ROOT / "src" / "render.rs"
-RUN_RS = ROOT / "src" / "run.rs"
 SCHEMA_DOC = ROOT / "docs" / "schema" / "observed-profile-v2.md"
 
 # The named public-reason constants `capture_skipped_out` renders, plus the
@@ -134,8 +133,8 @@ VERDICT_PRODUCER_CONSTANTS = (
     "ADMISSION_WINDOW_PENDING",
 )
 
-# Owned-handoff gap reasons live in src/run.rs beside the seals that
-# file them (HANDOFF_GAP_* are subjects, not reasons, and stay out).
+# Owned-handoff gap reasons live under src/run.rs, in the one
+# `handoff_reasons!` list (HANDOFF_GAP_* are subjects, not reasons, and stay out).
 HANDOFF_PRODUCER_CONSTANTS = (
     "HANDOFF_REASON_STEP_PROFILE",
     "HANDOFF_REASON_STEP_TRACE",
@@ -285,11 +284,11 @@ def producer_reasons():
         const["PAUSE_STOP_DOUBT_ARM_REASON"],
     }
     member_stop = {const["MEMBER_STOP_UNAVAILABLE_REASON"]}
+    # The macro writes the constants, so each is a `NAME = "..."` entry of it.
     run_text = splitsources.read("src/run.rs")
-    handoff_const = {
-        name: producer_constant_in(run_text, RUN_RS, name)
-        for name in HANDOFF_PRODUCER_CONSTANTS
-    }
+    handoff_const = dict(re.findall(
+        r'\b(HANDOFF_REASON_\w+)\s*=\s*"([^"\\]*)"', run_text))
+    assert set(handoff_const) == set(HANDOFF_PRODUCER_CONSTANTS), handoff_const
     handoff = set(handoff_const.values())
     assert (
         len(entry) == 2

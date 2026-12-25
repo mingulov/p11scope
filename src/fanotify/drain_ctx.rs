@@ -5,15 +5,6 @@
 use super::*;
 use p11scope_manifest::identity::{ProofRefusal, RefusalCause};
 
-/// Reads the `Pid:` of a pidfd from its fdinfo: the pid belongs to the
-/// pinned task, so it cannot name a reused process. A dead task reads
-/// `Pid: -1`, which fails the `u32` parse and yields `None`: callers
-/// must treat that as "loader already gone", never as a skip.
-pub(super) fn pid_of_pidfd(pidfd: BorrowedFd<'_>) -> Option<u32> {
-    let text = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", pidfd.as_raw_fd())).ok()?;
-    scopekit_procfs::fdinfo::fdinfo_pid(&text).ok()
-}
-
 /// The tally pid for one event: the reuse-immune pidfd pid when the
 /// loader is still alive, else the metadata pid the kernel captured at
 /// event time. The metadata fallback is lower-bound-correct for counts

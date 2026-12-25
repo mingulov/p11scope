@@ -9,6 +9,7 @@ use super::*;
 use crate::discovery::inventory_attach_set::tests as fx;
 use crate::fixture_guard::DieWithParent as _;
 use crate::plan::AdmissionPolicy;
+use crate::process::TaskStat;
 use p11scope_ebpf_common::inventory_callers::CALLER_ENTRY_COUNT_SATURATED;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};

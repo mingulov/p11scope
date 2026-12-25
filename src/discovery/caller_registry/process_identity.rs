@@ -639,7 +639,7 @@ impl ProcessSource for OsProcessSource {
     }
 
     fn install_shared_custody_charge(&self, pin: &mut PidPin, charge: &Arc<CustodyCharge>) {
-        pin.install_shared_custody_charge(Arc::clone(charge));
+        pin.install_shared_custody_charge(charge.clone());
     }
 
     fn semantic_custody_ref<'pin>(&self, pin: &'pin PidPin) -> Option<&'pin PidPin> {

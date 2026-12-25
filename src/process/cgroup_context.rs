@@ -19,7 +19,6 @@
 
 use super::{ProcPin, relative_proc_open};
 use scopekit_cgroup::acquire::{MembershipSource, SampleRefusal, UncommittedSample};
-use std::os::fd::AsFd as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
@@ -61,7 +60,7 @@ impl MembershipSource for RetainedCgroupSource<'_> {
     }
 
     fn check_original(&mut self) -> Result<(), SampleRefusal> {
-        match self.proc_pin.pin.original_exited() {
+        match self.proc_pin.pin().original_exited() {
             Ok(false) => Ok(()),
             Ok(true) => Err(SampleRefusal::OriginalExited),
             Err(_) => Err(SampleRefusal::OriginalUnknown),
@@ -69,7 +68,7 @@ impl MembershipSource for RetainedCgroupSource<'_> {
     }
 
     fn open_membership(&mut self) -> Result<std::fs::File, SampleRefusal> {
-        let fd = relative_proc_open(self.proc_pin.directory.as_fd(), c"cgroup")
+        let fd = relative_proc_open(self.proc_pin.directory(), c"cgroup")
             .map_err(|_| SampleRefusal::MembershipOpenFailed)?;
         Ok(std::fs::File::from(fd))
     }

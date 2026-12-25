@@ -299,13 +299,7 @@ impl ScopeBitmap {
 /// (`F_DUPFD_CLOEXEC`, restoring the closed-stdin state): the link
 /// encoder rejects fd 0 rather than risk a silent whole-system walk.
 pub fn open_pidfd(pid: u32) -> io::Result<OwnedFd> {
-    // SAFETY: `pidfd_open(pid, 0)` returns a new owned fd or -1.
-    let raw = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
-    if raw < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: the syscall returned a new owned fd.
-    let owned = unsafe { OwnedFd::from_raw_fd(raw as i32) };
+    let owned = scopekit_process::pidfd_open(pid)?;
     if owned.as_raw_fd() != 0 {
         return Ok(owned);
     }

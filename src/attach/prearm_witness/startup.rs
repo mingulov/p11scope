@@ -134,11 +134,11 @@ impl<B: FinalizeBackend> StartupWitness<B> {
 
 /// `stat()` of one `map_files` entry while the range is still mapped.
 pub(super) fn map_file_identity(start: u64, end: u64) -> std::result::Result<(u64, u64), String> {
-    use std::os::unix::fs::MetadataExt as _;
-    let link = std::path::PathBuf::from(format!("/proc/self/map_files/{start:x}-{end:x}"));
-    let metadata = std::fs::metadata(&link)
-        .map_err(|error| format!("identity of mapped range {start:x}-{end:x}: {error}"))?;
-    Ok((metadata.dev(), metadata.ino()))
+    let identity = scopekit_identity::file::map_files::map_files_entry_identity(&format!(
+        "/proc/self/map_files/{start:x}-{end:x}"
+    ))
+    .map_err(|error| format!("identity of mapped range {start:x}-{end:x}: {error}"))?;
+    Ok((identity.dev.word(), identity.ino))
 }
 
 /// Whether the upper layer file is a metadata-only copy-up: the kernel
@@ -273,6 +273,7 @@ pub(super) fn calibration_backing_accepted_with(
 /// insert keys, activate. Pure over the backend seam; file syscalls are
 /// real (temp files in tests, provider paths in production).
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::disallowed_methods, reason = "gettid calls, not pidfd ones")]
 pub(crate) fn start_with<B: WitnessBackend>(
     paths: &[std::path::PathBuf],
     scope_kind: u32,
@@ -545,14 +546,8 @@ pub(crate) fn start(
     let mut backend = LiveBackend::from_loaded(loaded.ebpf);
     // --pid walks use a pidfd link; cgroup/system walk whole-system.
     if let crate::attach::Scope::Pid(pid) = scope {
-        // SAFETY: pidfd_open on a live pid; closed with the backend.
-        let raw = unsafe { libc::syscall(libc::SYS_pidfd_open, *pid, 0) };
-        if raw < 0 {
-            return Err(Unavailable::Btf("witness pidfd_open failed".into()));
-        }
-        use std::os::unix::io::FromRawFd as _;
-        // SAFETY: owned fd from a successful pidfd_open.
-        let pidfd = unsafe { std::os::fd::OwnedFd::from_raw_fd(raw as i32) };
+        let pidfd = scopekit_process::pidfd_open(*pid)
+            .map_err(|_| Unavailable::Btf("witness pidfd_open failed".into()))?;
         backend.set_pidfd(Some(pidfd));
     }
     start_with(

@@ -192,7 +192,7 @@ fn cgroup_creator_events_are_hints_and_never_count_descendant_gaps() {
     };
     let plan = crate::plan::build_from_reconciled_modules(&[]);
     let mut state = semantics::State::new(&plan);
-    let mut tracker = process::Tracker::with_limits(0, 16);
+    let mut tracker = process::Tracker::new();
     for event_type in [
         p11scope_ebpf_common::event_type::FORK,
         p11scope_ebpf_common::event_type::FORK_INTO_CGROUP,

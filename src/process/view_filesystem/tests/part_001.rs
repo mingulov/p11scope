@@ -238,7 +238,7 @@
         let mut warm = ColdLeaderSubject::spawn(1);
         group.leave_leader();
         let pin = PidPin::open(group.pid()).unwrap();
-        let original_pidfd = pin.pidfd.as_ref().unwrap().as_raw_fd();
+        let original_pidfd = pin.pidfd_raw_for_test().unwrap();
         let mut work = CaptureWorkBudget::default();
         let proof = ViewFilesystem::open(&pin, &mut work).unwrap();
         proof.validate(&mut work).unwrap();
@@ -248,7 +248,7 @@
             let cold = proof.cold.as_ref().unwrap();
             assert_eq!(cold.members.len(), 1);
             vec![
-                cold.original.directory.as_raw_fd(),
+                cold.original.directory().as_raw_fd(),
                 cold.members[0].directory.as_raw_fd(),
                 cold.filesystem._namespace.as_raw_fd(),
                 cold.filesystem.root.as_raw_fd(),
@@ -417,7 +417,7 @@
                 Ok(())
             })
             .unwrap();
-        let warm_pidfd = warm_view.pin.pidfd.as_ref().unwrap().as_raw_fd();
+        let warm_pidfd = warm_view.pin.pidfd_raw_for_test().unwrap();
         group.call_three();
         warm.leave_leader();
         warm.call_three();
@@ -436,17 +436,20 @@
 
     #[test]
     fn exiting_or_dead_task_metadata_never_proves_a_live_member() {
-        let mut task = Task {
-            birth: 7,
-            state: b'S',
-            flags: 0,
-        };
-        assert!(task.live(), "a sleeping nonexiting member remains useful");
-        task.flags = 4; // Linux PF_EXITING, independently fixed by the task ABI.
-        assert!(!task.live(), "a live-looking state cannot waive PF_EXITING");
-        task.flags = 0;
-        task.state = b'Z';
-        assert!(!task.live(), "a zombie cannot serve the live filesystem");
+        // Linux PF_EXITING is 4, independently fixed by the task ABI.
+        let task = |state, flags| TaskStat::for_test(state, flags, 7);
+        assert!(
+            task(b'S', 0).live_nonexiting(),
+            "a sleeping nonexiting member remains useful"
+        );
+        assert!(
+            !task(b'S', 4).live_nonexiting(),
+            "a live-looking state cannot waive PF_EXITING"
+        );
+        assert!(
+            !task(b'Z', 0).live_nonexiting(),
+            "a zombie cannot serve the live filesystem"
+        );
     }
 
     #[test]

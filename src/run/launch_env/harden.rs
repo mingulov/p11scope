@@ -105,6 +105,10 @@ impl GapCloser {
     /// limit (opened before the limit was lowered) and leak them into the
     /// workload. Only when `/proc` is unavailable, sweep one by one to the
     /// hard limit. Async-signal-safe: raw syscalls and stack data only.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "close_range calls, not pidfd ones"
+    )]
     pub(in crate::run) unsafe fn close(
         &mut self,
         first: u32,
@@ -140,6 +144,7 @@ impl GapCloser {
 /// number first. Async-signal-safe: raw syscalls and stack data only, no
 /// allocation. Returns -1 when `/proc` is unavailable or no number can be
 /// freed, in which case the fallback degrades to the bounded sweep.
+#[allow(clippy::disallowed_methods, reason = "prlimit64 calls, not pidfd ones")]
 pub(in crate::run) unsafe fn open_own_fd_enumeration(keep: &[i32]) -> i32 {
     // "/proc/self/fd" with its NUL, passed to raw open without allocation.
     const SELF_FD: &[u8; 14] = b"/proc/self/fd\0";
@@ -202,6 +207,10 @@ pub(in crate::run) unsafe fn open_own_fd_enumeration(keep: &[i32]) -> i32 {
 /// filesystem detail, at the price of a bounded set. Returns false on any
 /// enumeration error or an overfull set (more than 8192 in range), so the
 /// caller falls back to the bounded sweep.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "getdents64 calls, not pidfd ones"
+)]
 pub(in crate::run) unsafe fn close_enumerated_range(first: u32, last: u32, enum_dir: i32) -> bool {
     if enum_dir < 0 {
         return false;
@@ -297,6 +306,7 @@ pub(in crate::run) unsafe fn close_enumerated_range(first: u32, last: u32, enum_
 /// unavailable: the hard limit still bounds every number the process could
 /// hold below fs.nr_open, but not an inheritable descriptor above it (only
 /// the enumeration reaches those). Async-signal-safe.
+#[allow(clippy::disallowed_methods, reason = "prlimit64 calls, not pidfd ones")]
 pub(in crate::run) unsafe fn close_sweep_range(
     first: u32,
     last: u32,
@@ -327,6 +337,10 @@ pub(in crate::run) unsafe fn close_sweep_range(
     Ok(())
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "credential and capability calls, not pidfd ones"
+)]
 pub(in crate::run) unsafe fn harden_owned_child(
     identity: &ChildIdentity,
 ) -> std::result::Result<(), i32> {

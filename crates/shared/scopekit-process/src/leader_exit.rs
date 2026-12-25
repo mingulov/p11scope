@@ -3,13 +3,13 @@
 //! Cold, bounded adjudication of a leader-exit hook under original custody.
 
 use super::*;
-use scopekit_procfs::stat::{PF_EXITING, STAT_LIMIT, parse_stat};
+use scopekit_procfs::stat::STAT_LIMIT;
 use scopekit_procfs::status::{STATUS_LIMIT, status_tgid};
 use std::io::Read;
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LeaderExitObservation {
+pub enum LeaderExitObservation {
     GroupExited,
     LiveNonleader,
     Unresolved,
@@ -17,7 +17,7 @@ pub(crate) enum LeaderExitObservation {
 
 /// Shared by all pending exits in one publication; every directory entry
 /// and bounded metadata operation consumes it. Exhaustion never proves absence.
-pub(crate) struct LeaderExitReadBudget {
+pub struct LeaderExitReadBudget {
     remaining: u32,
     deadline: Instant,
     /// The thread CPU time at which the work ends, when that is the limit.
@@ -38,13 +38,19 @@ const FINAL_EXIT_BACKSTOP: Duration = Duration::from_millis(250);
 /// Many final-exit proofs in a row without a deadline of their own. Each
 /// has [`FINAL_EXIT_WALL`]; the time beyond it is shared, so blocked reads
 /// cannot add up to a stall.
-pub(crate) struct FinalExitSeries {
+pub struct FinalExitSeries {
     extra: Duration,
     clock: Clock,
 }
 
+impl Default for FinalExitSeries {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl FinalExitSeries {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self::with_clock(Clock::Os)
     }
 
@@ -56,7 +62,7 @@ impl FinalExitSeries {
     }
 
     /// Run one proof, which is told how much wall time it has.
-    pub(crate) fn prove(&mut self, proof: impl FnOnce(Duration) -> bool) -> bool {
+    pub fn prove(&mut self, proof: impl FnOnce(Duration) -> bool) -> bool {
         let start = self.clock.wall();
         let proven = proof(FINAL_EXIT_WALL + self.extra);
         let over = (self.clock.wall() - start).saturating_sub(FINAL_EXIT_WALL);
@@ -91,7 +97,7 @@ impl Clock {
 }
 
 impl LeaderExitReadBudget {
-    pub(crate) fn for_commit() -> Self {
+    pub fn for_commit() -> Self {
         Self::new(128, crate::clock::now() + Duration::from_millis(2))
     }
 
@@ -100,9 +106,9 @@ impl LeaderExitReadBudget {
     /// is the caller's own deadline (`CLOCK_MONOTONIC`): the proof ends there
     /// when that comes before the backstop, but a late one still has
     /// [`FINAL_EXIT_WALL`].
-    pub(crate) fn for_final_exit_proof(until_ns: Option<u64>) -> Self {
+    pub fn for_final_exit_proof(until_ns: Option<u64>) -> Self {
         let left = until_ns.map_or(FINAL_EXIT_BACKSTOP, |until| {
-            let now = crate::attach::monotonic_ns().unwrap_or(u64::MAX);
+            let now = crate::clock::monotonic_ns().unwrap_or(u64::MAX);
             Duration::from_nanos(until.saturating_sub(now))
         });
         Self::final_exit_proof_with(Clock::Os, left, until_ns)
@@ -123,7 +129,7 @@ impl LeaderExitReadBudget {
         }
     }
 
-    pub(crate) fn until_ns(&self) -> Option<u64> {
+    pub fn until_ns(&self) -> Option<u64> {
         self.until_ns
     }
 
@@ -137,7 +143,7 @@ impl LeaderExitReadBudget {
         }
     }
 
-    pub(crate) fn spend(&mut self, units: u32) -> bool {
+    pub fn spend(&mut self, units: u32) -> bool {
         let cpu_spent = self
             .cpu_deadline
             .is_some_and(|end| self.clock.thread_cpu().is_none_or(|at| at >= end));
@@ -148,25 +154,9 @@ impl LeaderExitReadBudget {
         true
     }
 
-    #[cfg(test)]
-    pub(crate) fn for_test(units: u32) -> Self {
+    #[cfg(any(test, feature = "test-hook"))]
+    pub fn for_test(units: u32) -> Self {
         Self::new(units, Instant::now() + Duration::from_secs(10))
-    }
-}
-
-#[derive(Clone, Copy)]
-struct TaskStat {
-    birth: u64,
-    state: u8,
-    flags: u32,
-}
-
-impl TaskStat {
-    fn live_nonexiting(self) -> bool {
-        matches!(
-            self.state,
-            b'R' | b'S' | b'D' | b'T' | b't' | b'I' | b'P' | b'W'
-        ) && self.flags & PF_EXITING == 0
     }
 }
 
@@ -200,7 +190,7 @@ fn observe_with<Io: ExitIo>(
     if !work.spend(1)
         || !io
             .leader()
-            .is_ok_and(|stat| stat.birth == retained_birth && stat.state == b'Z')
+            .is_ok_and(|stat| stat.start_time == retained_birth && stat.state == b'Z')
         || !work.spend(1)
     {
         return Unresolved;
@@ -239,7 +229,7 @@ fn observe_with<Io: ExitIo>(
         let (Ok(after), Ok(tgid)) = (io.member(&member), io.member_tgid(&member)) else {
             continue;
         };
-        if before.birth != after.birth || !after.live_nonexiting() || tgid != pid {
+        if before.start_time != after.start_time || !after.live_nonexiting() || tgid != pid {
             continue;
         }
         // The held member directory, its birth and original leader birth
@@ -255,9 +245,9 @@ fn observe_with<Io: ExitIo>(
         if exited {
             return GroupExited;
         }
-        if leader.birth == retained_birth
+        if leader.start_time == retained_birth
             && leader.state == b'Z'
-            && final_member.birth == after.birth
+            && final_member.start_time == after.start_time
             && final_member.live_nonexiting()
         {
             return LiveNonleader;
@@ -289,22 +279,12 @@ fn read_relative(
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// The task fields of one stat record, with its thread count.
-fn task_fields(stat: &str) -> Result<(TaskStat, Option<u32>), ()> {
-    let fields = parse_stat(stat.as_bytes()).map_err(|_| ())?;
-    let task = TaskStat {
-        birth: fields.start_time.ok_or(())?,
-        state: fields.state_byte(),
-        flags: fields.flags_u32().ok_or(())?,
-    };
-    let threads = fields
-        .num_threads
-        .and_then(|threads| u32::try_from(threads).ok());
-    Ok((task, threads))
+fn task_stat(stat: &str) -> Result<TaskStat, ()> {
+    TaskStat::parse(stat.as_bytes()).map_err(|_| ())
 }
 
 fn stat_at(directory: BorrowedFd<'_>, path: &std::ffi::CStr) -> Result<TaskStat, ()> {
-    Ok(task_fields(&read_relative(directory, path, STAT_LIMIT)?)?.0)
+    task_stat(&read_relative(directory, path, STAT_LIMIT)?)
 }
 
 struct OsExitIo<'a> {
@@ -358,7 +338,7 @@ impl ExitIo for OsExitIo<'_> {
 }
 
 impl PidPin {
-    pub(crate) fn leader_exit_observation(
+    pub fn leader_exit_observation(
         &self,
         work: &mut LeaderExitReadBudget,
     ) -> LeaderExitObservation {
@@ -395,32 +375,16 @@ impl PidPin {
     }
 }
 
-/// One task's exit-relevant state: its stat line.
-#[derive(Clone, Copy)]
-struct ExitingTask {
-    stat: TaskStat,
-    /// Stat field 20 (`num_threads`): the group's unreleased thread
-    /// count, read under the task's `siglock` after its state field
-    /// (`fs/proc/array.c` `do_task_stat`); 0 when the task was released
-    /// mid-read. `None` when the field is malformed.
-    threads: Option<u32>,
-}
-
-impl ExitingTask {
+impl TaskStat {
     /// Whether this task can never execute user code again: it is a
-    /// zombie or dead, or it is already in `do_exit` (`PF_EXITING` is set
-    /// there and never cleared). Both are irreversible. A merely pending
-    /// `SIGKILL` does not count: a task running in user mode can execute
-    /// a little more user code before the kernel takes the signal.
+    /// zombie or dead, or it is already in `do_exit`. Both are
+    /// irreversible. A merely pending `SIGKILL` does not count: a task
+    /// running in user mode can execute a little more user code before the
+    /// kernel takes the signal. Note that `dead` alone is stronger than it
+    /// looks here: the state field is read before the thread count in the
+    /// same `stat` read, the flags after it.
     fn past_user_mode(self) -> bool {
-        self.dead() || self.stat.flags & PF_EXITING != 0
-    }
-
-    /// A zombie or dead state. Unlike `PF_EXITING` (the flags word is
-    /// printed after the thread count), the state field is read before
-    /// the count in the same `stat` read.
-    fn dead(self) -> bool {
-        matches!(self.stat.state, b'Z' | b'X' | b'x')
+        self.dead() || self.exiting()
     }
 }
 
@@ -428,7 +392,7 @@ trait FinalExitIo {
     type Tasks: Iterator<Item = Result<u32, ()>>;
     type Member;
     fn group_exited(&mut self) -> Result<bool, ()>;
-    fn leader(&mut self) -> Result<ExitingTask, ()>;
+    fn leader(&mut self) -> Result<TaskStat, ()>;
     fn tasks(&mut self) -> Result<Self::Tasks, ()>;
     /// Open the member's `task/<tid>` directory and hold it. The handle
     /// pins the struct pid object, not the number (`free_pid` frees the
@@ -443,7 +407,7 @@ trait FinalExitIo {
     /// owns the held struct pid now, never a recycled number's occupant.
     /// Any failure, including a release after the open, is `Err` and
     /// fails closed.
-    fn member(&mut self, member: &Self::Member) -> Result<ExitingTask, ()>;
+    fn member(&mut self, member: &Self::Member) -> Result<TaskStat, ()>;
     /// The held member's `Tgid` through the same directory, so the stat
     /// and membership reads cannot straddle a reuse. Any failure is
     /// `Err` and fails closed.
@@ -511,7 +475,7 @@ fn final_exit_with<Io: FinalExitIo>(
     }
     let leader_dying = |io: &mut Io| {
         io.leader()
-            .is_ok_and(|task| task.stat.birth == retained_birth && task.past_user_mode())
+            .is_ok_and(|task| task.start_time == retained_birth && task.past_user_mode())
     };
     if !work.spend(1) || !leader_dying(io) || !work.spend(1) {
         return false;
@@ -538,7 +502,7 @@ fn final_exit_with<Io: FinalExitIo>(
         };
         match io.member(&held) {
             Ok(task) if task.past_user_mode() => {
-                seen.insert(tid, (task.stat.birth, held));
+                seen.insert(tid, (task.start_time, held));
             }
             Ok(_) | Err(()) => return false,
         }
@@ -567,7 +531,7 @@ fn final_exit_with<Io: FinalExitIo>(
         return false;
     }
     let threads = match io.leader() {
-        Ok(leader) if leader.stat.birth == retained_birth && leader.dead() => leader.threads,
+        Ok(leader) if leader.start_time == retained_birth && leader.dead() => leader.threads,
         Ok(_) | Err(()) => None,
     };
     let Some(threads) = threads.filter(|threads| *threads > 0) else {
@@ -588,7 +552,7 @@ fn final_exit_with<Io: FinalExitIo>(
         let Ok(task) = io.member(held) else {
             return false;
         };
-        if task.stat.birth != *first || !task.past_user_mode() {
+        if task.start_time != *first || !task.past_user_mode() {
             return false;
         }
         if io.task_tgid(held) != Ok(pid) {
@@ -658,11 +622,6 @@ fn open_task_dir(directory: BorrowedFd<'_>, tid: u32) -> Result<Option<OwnedFd>,
     Ok(Some(unsafe { OwnedFd::from_raw_fd(fd) }))
 }
 
-fn parse_exiting_task(stat: &str) -> Result<ExitingTask, ()> {
-    let (stat, threads) = task_fields(stat)?;
-    Ok(ExitingTask { stat, threads })
-}
-
 impl FinalExitIo for OsExitIo<'_> {
     type Tasks =
         std::iter::Map<std::fs::ReadDir, fn(io::Result<std::fs::DirEntry>) -> Result<u32, ()>>;
@@ -671,10 +630,10 @@ impl FinalExitIo for OsExitIo<'_> {
     fn group_exited(&mut self) -> Result<bool, ()> {
         self.original.original_exited().map_err(|_| ())
     }
-    fn leader(&mut self) -> Result<ExitingTask, ()> {
+    fn leader(&mut self) -> Result<TaskStat, ()> {
         let directory = self.directory.directory.as_fd();
         let stat = read_relative_io(directory, c"stat", STAT_LIMIT).map_err(|_| ())?;
-        parse_exiting_task(&stat)
+        task_stat(&stat)
     }
     fn tasks(&mut self) -> Result<Self::Tasks, ()> {
         ExitIo::tasks(self)
@@ -682,9 +641,9 @@ impl FinalExitIo for OsExitIo<'_> {
     fn open_member(&mut self, tid: u32) -> Result<Option<Self::Member>, ()> {
         open_task_dir(self.directory.directory.as_fd(), tid)
     }
-    fn member(&mut self, member: &Self::Member) -> Result<ExitingTask, ()> {
+    fn member(&mut self, member: &Self::Member) -> Result<TaskStat, ()> {
         let stat = read_relative_io(member.as_fd(), c"stat", STAT_LIMIT).map_err(|_| ())?;
-        parse_exiting_task(&stat)
+        task_stat(&stat)
     }
     fn task_tgid(&mut self, member: &Self::Member) -> Result<u32, ()> {
         let text = read_relative_io(member.as_fd(), c"status", STATUS_LIMIT).map_err(|_| ())?;
@@ -695,7 +654,7 @@ impl FinalExitIo for OsExitIo<'_> {
 impl PidPin {
     /// Bounded final-exit proof for this retained generation (see
     /// `final_exit_with`). A start-time fallback pin never qualifies.
-    pub(crate) fn final_exit_in_progress(&self, work: &mut LeaderExitReadBudget) -> bool {
+    pub fn final_exit_in_progress(&self, work: &mut LeaderExitReadBudget) -> bool {
         if self.pidfd().is_err() || !work.spend(1) {
             return false;
         }

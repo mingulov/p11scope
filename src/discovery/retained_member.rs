@@ -27,9 +27,10 @@ use std::time::Instant;
 use crate::discovery::caller_registry::ExeIdentity;
 use crate::discovery::scan::CaptureWorkBudget;
 use crate::discovery::sweep_attribution::{RANGE_NOT_MAPPED, lease_refusal};
-use crate::process::{PidPin, generation_gone, process_start_time};
+use crate::process::{PidPin, TaskStat, generation_gone, process_start_time};
 use scopekit_hostenv::lease::{FdLease, ReservationOwner};
 use scopekit_identity::file::keys::StatFileId;
+use scopekit_identity::file::map_files::map_files_entry_identity;
 
 /// The discovery work units one mint charges (liveness, two stats, one status).
 const MINT_WORK_UNITS: u64 = 4;
@@ -119,24 +120,18 @@ pub(crate) struct TransientMapFilesDir {
 
 impl TransientMapFilesDir {
     pub(crate) fn stat(&self, start: u64, end: u64) -> Result<StatFileId, String> {
-        let name = CString::new(format!("{start:x}-{end:x}")).map_err(|error| error.to_string())?;
-        let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
-        // SAFETY: a valid directory fd, a writable stat buffer read only on
-        // success, and a NUL-terminated relative range name.
-        if unsafe { libc::fstatat(self.dir.as_raw_fd(), name.as_ptr(), stat.as_mut_ptr(), 0) } != 0
-        {
-            let error = std::io::Error::last_os_error();
+        // Through the held directory, so it stays this member's listing.
+        let entry = format!("/proc/self/fd/{}/{start:x}-{end:x}", self.dir.as_raw_fd());
+        map_files_entry_identity(&entry).map_err(|error| {
             // A renamed-away entry is the same "not mapped" verdict the
             // shared map_files reader reports, so member stats stay a
             // drop-in for `HeldMapFiles::stat` under `RangeProof::from`.
             if error.raw_os_error() == Some(libc::ENOENT) {
-                return Err(RANGE_NOT_MAPPED.to_string());
+                RANGE_NOT_MAPPED.to_string()
+            } else {
+                error.to_string()
             }
-            return Err(error.to_string());
-        }
-        // SAFETY: initialized by the successful `fstatat`.
-        let stat = unsafe { stat.assume_init() };
-        Ok(StatFileId::from_word(stat.st_dev, stat.st_ino))
+        })
     }
 }
 
@@ -467,6 +462,7 @@ impl RetainedGroupMember {
 /// while tgkill converges with the reclaim itself (death is monotonic, so
 /// tests poll for convergence). EPERM still means alive (unpermitted, but
 /// present); anything else means gone.
+#[allow(clippy::disallowed_methods, reason = "tgkill calls, not pidfd ones")]
 fn thread_alive_in_group(tgid: u32, tid: u32) -> bool {
     // SAFETY: signal 0 sends nothing; only the existence check runs. The raw
     // syscall keeps the static musl build, whose libc has no tgkill wrapper.
@@ -586,8 +582,8 @@ fn read_link_relative(dir: BorrowedFd<'_>, name: &CStr) -> Option<String> {
 
 /// A stat record's (start-time ticks, state char).
 fn birth_and_state(text: &str) -> Option<(u64, char)> {
-    let fields = scopekit_procfs::stat::parse_stat(text.as_bytes()).ok()?;
-    Some((fields.start_time?, char::from(fields.state_byte())))
+    let stat = TaskStat::parse(text.as_bytes()).ok()?;
+    Some((stat.start_time(), char::from(stat.state())))
 }
 
 fn read_task_stat(tgid: u32, tid: u32) -> Result<(u64, char), String> {

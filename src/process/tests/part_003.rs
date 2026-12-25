@@ -190,10 +190,10 @@
             let view = ProcessView::open(ProcessViewId::for_test(1), target)
                 .expect("the /proc fallback admits a live target without a pidfd");
             assert!(
-                view.pin.pidfd.is_none(),
+                !view.pin.has_pidfd(),
                 "denied pidfd_open retains no pidfd"
             );
-            assert_eq!(view.pin.start_time, Some(start));
+            assert_eq!(view.pin.start_time(), Some(start));
             assert!(view.still_the_same());
             assert_eq!(view.generation_sameness(), GenerationProof::Current);
             assert_eq!(view.original_exited(), Ok(false));
@@ -203,8 +203,8 @@
             );
             assert_fallback_has_no_signal_authority(&view.pin);
             let pin = PidPin::open(target).expect("PidPin falls back to /proc identity");
-            assert!(pin.pidfd.is_none());
-            assert_eq!(pin.start_time, Some(start));
+            assert!(!pin.has_pidfd());
+            assert_eq!(pin.start_time(), Some(start));
             assert_fallback_has_no_signal_authority(&pin);
             ack("live");
 
@@ -474,7 +474,7 @@
             let pid = target.child().id();
             let start = process_start_time(pid).expect("the parent reads the real start time");
             let exit_witness =
-                pidfd_open(pid).expect("the parent stays unconfined and can open a pidfd");
+                PidPin::open(pid).expect("the parent stays unconfined and can open a pidfd");
 
             let mut helper = PidfdDenialHelper::spawn(errno, pid, start);
             helper.expect_ack("live");
@@ -485,9 +485,10 @@
             );
 
             target.child().kill().expect("SIGKILL the owned target");
-            let deadline_ms = PIDFD_DENIAL_DEADLINE.as_millis() as i32;
             assert!(
-                pidfd_ready_with_timeout(&exit_witness, deadline_ms).unwrap(),
+                exit_witness
+                    .wait_ready(Some(PIDFD_DENIAL_DEADLINE))
+                    .unwrap(),
                 "the target must exit within the deadline"
             );
             assert_eq!(exited_unreaped(pid).unwrap(), Some(libc::CLD_KILLED));

@@ -180,8 +180,6 @@ fn replacement_first_open_retains_unfenced_predecessor_in_both_drains() {
         c.feed([event(100, 4, 0)]);
         assert_eq!(c.vector(), (2, 0, 0, 2, 2, 1));
         assert_eq!(c.state.semantic_evidence().semantic_history_drops, 0);
-        assert!(c.tracker.poll_exited().is_empty());
-        assert!(c.tracker.poll_exited().is_empty());
         assert_eq!(c.vector(), (2, 0, 0, 2, 2, 1));
         apply_confirmed_retirement(
             &mut c.tracker,
@@ -192,8 +190,6 @@ fn replacement_first_open_retains_unfenced_predecessor_in_both_drains() {
         assert_eq!(c.vector(), (2, 0, 1, 1, 2, 0));
         assert_eq!(c.state.semantic_evidence().semantic_history_drops, 1);
         c.adapter.set(&replacement, Membership::Exited);
-        assert!(c.tracker.poll_exited().is_empty());
-        assert!(c.tracker.poll_exited().is_empty());
         assert_eq!(c.vector(), (2, 0, 1, 1, 2, 0));
         apply_confirmed_retirement(
             &mut c.tracker,
@@ -233,7 +229,6 @@ fn producer_admission_ignores_optional_control_samples_without_retiring() {
             c.adapter.bind(100, 4);
             c.adapter.set(&old, old_sample);
             c.feed([event(100, 4, 0), event(100, 4, 2)]);
-            assert!(c.tracker.poll_exited().is_empty());
             assert_eq!(c.vector(), (3, 0, 0, 3, 3, 0));
             assert_eq!(c.state.semantic_evidence().semantic_history_drops, 0);
             // Exit alone changes no semantic eligibility; all histories survive.
@@ -279,7 +274,6 @@ fn authentic_unbound_and_closed_trace_withholds_unverified_provider_semantics() 
             let fd = c.adapter.bind(100, 90);
             c.feed([event(100, 90, 2)]);
             c.adapter.set(&fd, Membership::Exited);
-            assert!(c.tracker.poll_exited().is_empty());
             apply_confirmed_retirement(
                 &mut c.tracker,
                 &mut c.state,
@@ -384,7 +378,6 @@ fn correction2_same_pid_live_original_does_not_activate_or_close_other_cookie() 
         c.feed([event(100, 4, 0)]);
         assert_eq!(c.vector(), (2, 0, 0, 2, 2, 0));
         c.adapter.set(&original, Membership::Exited);
-        assert!(c.tracker.poll_exited().is_empty());
         c.feed([event(100, 90, 2)]);
         assert_eq!(c.vector(), (2, 0, 0, 2, 2, 0));
         assert_eq!(c.state.semantic_evidence().semantic_history_drops, 0);
@@ -517,7 +510,6 @@ fn correction2_exit_without_fence_preserves_tail_and_pending_until_explicit_reti
         pending.rv = pkcs11_types::CkRv::PENDING.0;
         c.feed([event(100, 90, 0), pending]);
         c.adapter.set(&fd, Membership::Exited);
-        assert!(c.tracker.poll_exited().is_empty());
         let mut tail = event(100, 90, 0);
         tail.session = 8;
         c.feed([tail]);

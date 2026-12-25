@@ -219,7 +219,7 @@
         use std::sync::Arc;
 
         let pin = Arc::new(crate::process::PidPin::open(std::process::id()).expect("self pins"));
-        let custody = crate::process::WeakProcessCustody::pinned_for_test(&pin);
+        let custody = crate::process::weak_custody_for_test(&pin);
         let incarnation = 1u32;
         let (cookie, exec_id) = (0xC00u64, 0xE9Eu64);
         let view = scripted_promotion_view_with_baseline_for_test(

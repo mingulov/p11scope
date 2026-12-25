@@ -8,7 +8,7 @@ use scopekit_heldfile::{
     reopen_pinned_regular,
 };
 use scopekit_procfs::metered;
-use scopekit_procfs::stat::{PF_EXITING, parse_stat};
+use scopekit_procfs::stat::parse_stat;
 use scopekit_procfs::status::status_tgid;
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -93,22 +93,6 @@ pub(crate) fn with_cold_snapshot_filesystem<T>(
     let result = read(&filesystem, work);
     filesystem.validate(work)?;
     result
-}
-
-#[derive(Clone, Copy)]
-struct Task {
-    birth: u64,
-    state: u8,
-    flags: u32,
-}
-
-impl Task {
-    fn live(self) -> bool {
-        matches!(
-            self.state,
-            b'R' | b'S' | b'D' | b'T' | b't' | b'I' | b'P' | b'W'
-        ) && self.flags & PF_EXITING == 0
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -205,25 +189,24 @@ fn task_at(
     name: &std::ffi::CStr,
     work: &mut CaptureWorkBudget,
     deadline: Instant,
-) -> Result<Task, String> {
+) -> Result<TaskStat, String> {
     task_from_stat(&text_at(directory, name, STAT_LIMIT, work, deadline)?)
 }
 
-/// One task's birth, state and flags from its whole stat record.
-fn task_from_stat(stat: &str) -> Result<Task, String> {
-    let fields = parse_stat(stat.as_bytes()).map_err(|_| "cold process task stat is malformed")?;
-    Ok(Task {
-        birth: fields.start_time.ok_or("stat starttime")?,
-        state: fields.state_byte(),
-        flags: fields
-            .flags_u32()
-            .ok_or("cold process task flags are unavailable")?,
+/// One task's whole stat record, with this reader's words for a refusal.
+fn task_from_stat(stat: &str) -> Result<TaskStat, String> {
+    TaskStat::parse(stat.as_bytes()).map_err(|refusal| {
+        String::from(match refusal {
+            StatRefusal::Malformed => "cold process task stat is malformed",
+            StatRefusal::NoStartTime => "stat starttime",
+            StatRefusal::NoFlags => "cold process task flags are unavailable",
+        })
     })
 }
 
 /// One task's stat record read whole through the metered primitives.
 /// `None` is a refused admission.
-fn metered_task(path: &str, admit: &mut dyn FnMut() -> bool) -> Option<Result<Task, String>> {
+fn metered_task(path: &str, admit: &mut dyn FnMut() -> bool) -> Option<Result<TaskStat, String>> {
     Some(match metered::read_record(path, STAT_LIMIT, admit)? {
         Ok(bytes) => task_from_stat(&String::from_utf8_lossy(&bytes)),
         Err(error) => Err(format!("cold process task stat unreadable: {error}")),
@@ -299,7 +282,7 @@ fn metered_leader_at_z(
         Err(error) => return Some(Err(error)),
     };
     Some(
-        if Some(leader.birth) != pin.start_time() || leader.state != b'Z' {
+        if Some(leader.start_time()) != pin.start_time() || leader.state() != b'Z' {
             Err("cold process filesystem requires the original leader at Z".into())
         } else {
             Ok(())
@@ -366,7 +349,7 @@ pub(crate) fn metered_cold_closing_proof(
     for tid in &tids {
         let base = format!("/proc/{pid}/task/{tid}");
         let before = proven!(metered_task(&format!("{base}/stat"), admit));
-        if !before.live() {
+        if !before.live_nonexiting() {
             return Some(Err(
                 "cold process task census contains an unproven or exiting member".into(),
             ));
@@ -401,7 +384,7 @@ pub(crate) fn metered_cold_closing_proof(
             return Some(Err("cold process filesystem is ambiguous: live members do not share one mount namespace and root".into()));
         }
         let after = proven!(metered_task(&format!("{base}/stat"), admit));
-        if after.birth != before.birth || !after.live() {
+        if after.start_time() != before.start_time() || !after.live_nonexiting() {
             return Some(Err(
                 "cold process member changed while its filesystem was checked".into(),
             ));
@@ -423,7 +406,7 @@ fn task_ids(
     deadline: Instant,
 ) -> Result<Vec<u32>, String> {
     spend(work, deadline, 1)?;
-    let entries = std::fs::read_dir(fd_path(original.directory.as_fd(), "task"))
+    let entries = std::fs::read_dir(fd_path(original.directory(), "task"))
         .map_err(|error| format!("cold process task census unavailable: {error}"))?;
     let mut tids = Vec::new();
     for entry in entries {
@@ -434,7 +417,7 @@ fn task_ids(
             .to_str()
             .and_then(|name| name.parse::<u32>().ok())
             .ok_or("cold process task census is malformed")?;
-        if tid == original.pin.pid() {
+        if tid == original.pin().pid() {
             continue;
         }
         if tids.len() == MAX_MEMBERS {
@@ -574,11 +557,11 @@ impl ColdFilesystem<'_> {
     ) -> Result<(), String> {
         let deadline = self.deadline;
         spend(work, deadline, 1)?;
-        if self.original.pin.original_exited()? {
+        if self.original.pin().original_exited()? {
             return Err("original process exited during cold filesystem proof".into());
         }
-        let leader = task_at(self.original.directory.as_fd(), c"stat", work, deadline)?;
-        if Some(leader.birth) != self.original.pin.start_time() || leader.state != b'Z' {
+        let leader = task_at(self.original.directory(), c"stat", work, deadline)?;
+        if Some(leader.start_time()) != self.original.pin().start_time() || leader.state() != b'Z' {
             return Err("cold process leader generation or Z boundary changed".into());
         }
         let tids = task_ids(&self.original, work, deadline)?;
@@ -593,7 +576,7 @@ impl ColdFilesystem<'_> {
         }
         for member in &self.members {
             let stat = task_at(member.directory.as_fd(), c"stat", work, deadline)?;
-            if stat.birth != member.birth || !stat.live() {
+            if stat.start_time() != member.birth || !stat.live_nonexiting() {
                 return Err("cold process member generation or liveness changed".into());
             }
             let status = text_at(
@@ -604,7 +587,7 @@ impl ColdFilesystem<'_> {
                 deadline,
             )?;
             let tgid = status_tgid(&status).ok();
-            if tgid != Some(self.original.pin.pid()) {
+            if tgid != Some(self.original.pin().pid()) {
                 return Err(
                     "cold process member no longer proves original group membership".into(),
                 );
@@ -614,19 +597,19 @@ impl ColdFilesystem<'_> {
                 return Err("cold process filesystem is ambiguous: live members do not share one mount namespace and root".into());
             }
             let after = task_at(member.directory.as_fd(), c"stat", work, deadline)?;
-            if after.birth != member.birth || !after.live() {
+            if after.start_time() != member.birth || !after.live_nonexiting() {
                 return Err("cold process member changed while its filesystem was checked".into());
             }
         }
         if task_ids(&self.original, work, deadline)? != tids {
             return Err("cold process task census changed; filesystem remains unproven".into());
         }
-        let leader = task_at(self.original.directory.as_fd(), c"stat", work, deadline)?;
-        if Some(leader.birth) != self.original.pin.start_time() || leader.state != b'Z' {
+        let leader = task_at(self.original.directory(), c"stat", work, deadline)?;
+        if Some(leader.start_time()) != self.original.pin().start_time() || leader.state() != b'Z' {
             return Err("cold process leader generation or Z boundary changed".into());
         }
         spend(work, deadline, 1)?;
-        if self.original.pin.original_exited()? {
+        if self.original.pin().original_exited()? {
             return Err("original process exited during cold filesystem proof".into());
         }
         Ok(())

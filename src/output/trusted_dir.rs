@@ -76,6 +76,7 @@ where
     }
 }
 
+#[allow(clippy::disallowed_methods, reason = "openat2 calls, not pidfd ones")]
 pub(super) fn openat2_directory(path: &Path) -> std::io::Result<std::fs::File> {
     let path = CString::new(path.as_os_str().as_bytes()).map_err(|_| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "path contains a NUL byte")

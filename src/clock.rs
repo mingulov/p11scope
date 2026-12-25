@@ -29,11 +29,6 @@ pub(crate) fn system_elapsed(since: &SystemTime) -> Result<Duration, SystemTimeE
     since.elapsed()
 }
 
-/// `CLOCK_THREAD_CPUTIME_ID`: the CPU time the calling thread has used.
-pub(crate) fn thread_cpu() -> Option<Duration> {
-    read_ns(libc::CLOCK_THREAD_CPUTIME_ID).map(Duration::from_nanos)
-}
-
 /// `CLOCK_MONOTONIC` in nanoseconds; `None` exactly when the read fails.
 pub(crate) fn monotonic_ns() -> Option<u64> {
     read_ns(libc::CLOCK_MONOTONIC)

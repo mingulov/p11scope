@@ -21,6 +21,7 @@ disallowed-methods = [
     { path = "std::thread::spawn", reason = "owner: src/threads.rs (threads::spawn)" },
     { path = "std::thread::scope", reason = "owner: src/threads.rs (threads::scope)" },
     { path = "std::thread::Builder::new", reason = "owner: src/threads.rs (threads::builder)" },
+    { path = "libc::syscall", reason = "the pidfd calls are owned by crates/shared/scopekit-process; a file that makes another call says which in an allow" },
     { path = "std::process::Command::new", reason = "owner: src/process/child.rs (child::command)" },
     { path = "std::process::exit", reason = "owner: src/process/child.rs (child::exit)" },
     { path = "libc::fork", reason = "owner: src/process/child.rs (child::fork)" },

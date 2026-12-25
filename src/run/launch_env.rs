@@ -653,6 +653,7 @@ pub(super) fn run_as_notice(program: &OsStr, user: &OsStr, uid: libc::uid_t) -> 
 /// The parent sorts the expected list; the child sorts its readback the
 /// same way. Async-signal-safe: stack data and raw syscalls only —
 /// `identity` is read-only mapped memory, never a lock.
+#[allow(clippy::disallowed_methods, reason = "getgroups calls, not pidfd ones")]
 pub(super) unsafe fn child_groups_match(identity: &ChildIdentity) -> bool {
     const STACK_GROUPS: usize = 128;
     let Some(drop) = identity.restored() else {
@@ -704,6 +705,7 @@ thread_local! {
 /// identity change, which may clear it. Test builds overwrite this with
 /// the SIGKILL arm below unless they opt out with
 /// [`spawn_with_production_parent_death`].
+#[allow(clippy::disallowed_methods, reason = "prctl calls, not pidfd ones")]
 pub(super) unsafe fn arm_parent_death_continue() -> std::result::Result<(), i32> {
     // SAFETY: raw prctl syscall only; async-signal-safe after fork.
     if unsafe {

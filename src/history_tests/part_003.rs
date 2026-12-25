@@ -605,15 +605,6 @@ fn ar13_delayed_init_and_fork_admit_only_to_the_authenticated_generation() {
     assert_eq!(s.sessions().inherited, 0);
     assert_eq!(s.semantic_evidence().semantic_history_drops, 3);
 
-    // The consumers never touched the pid-keyed acquisition table. The
-    // tripwire holds because production trackers use `for_producer` with
-    // pidfd_limit == 0, so any nonzero evidence means the pid table has
-    // been re-wired. Positive control: one direct acquisition for the
-    // same pid is visible there.
-    assert_eq!(t.evidence(), process::TrackingEvidence::default());
-    t.identify(100);
-    assert_ne!(t.evidence(), process::TrackingEvidence::default());
-
     // FORK ts_ns is never written by the producer; an authentic first FORK is
     // admitted identically at zero, at the maximum, and older than the
     // parent's own CALL.
@@ -713,7 +704,6 @@ fn history_terminal_tail_precedes_confirmation_and_late_closed_record_is_loss() 
     );
     assert_eq!(vector(&s), (2, 0, 0, 2, 2, 1));
     feed(&mut s, &mut t, []);
-    assert!(t.poll_exited().is_empty());
     assert_eq!(vector(&s), (2, 0, 0, 2, 2, 1));
     let mut drain = EventDrain::over_test_domain(
         ScriptedRecords::events([ev(100, 90, 0, 7), ev(100, 90, 0, 0)], 2),
@@ -722,7 +712,6 @@ fn history_terminal_tail_precedes_confirmation_and_late_closed_record_is_loss() 
     drain_profile_events(&mut drain, &mut s, &mut t, &scope(), Some(1)).unwrap();
     assert_eq!(drain.source().remaining(), 1);
     a.sample(100, Membership::Exited);
-    assert!(t.poll_exited().is_empty());
     drain_profile_events(&mut drain, &mut s, &mut t, &scope(), None).unwrap();
     assert_eq!(vector(&s), (3, 0, 1, 2, 2, 1));
     assert_eq!(s.semantic_evidence().semantic_history_drops, 0);
@@ -835,7 +824,6 @@ fn history_finite_membership_refuses_new_tasks_but_never_forgets_empty_known_tas
     assert_eq!(vector(&s), (1, 0, 0, 1, 1, 0));
     assert_eq!(s.semantic_evidence().semantic_history_drops, 1);
     a.sample(100, Membership::Exited);
-    assert!(t.poll_exited().is_empty());
     apply_confirmed_retirement(&mut t, &mut s, key(90, 0));
     a.sample(
         100,
@@ -865,11 +853,9 @@ fn history_detached_join_changes_exact_custody_before_retirement() {
     feed(&mut s, &mut t, [pending, get, join]);
     assert_eq!(s.pending_at_end(), 1);
     a.sample(100, Membership::Exited);
-    assert!(t.poll_exited().is_empty());
     apply_confirmed_retirement(&mut t, &mut s, key(90, 0));
     assert_eq!(s.pending_at_end(), 1);
     a.sample(200, Membership::Exited);
-    assert!(t.poll_exited().is_empty());
     apply_confirmed_retirement(
         &mut t,
         &mut s,

@@ -144,19 +144,6 @@ pub(super) fn set_cloexec(fd: std::os::unix::io::RawFd) {
     }
 }
 
-/// Whether the task a pidfd pins has exited: a pidfd becomes readable
-/// exactly when its task terminates.
-pub(super) fn pidfd_exited(pidfd: BorrowedFd<'_>) -> bool {
-    let mut polled = libc::pollfd {
-        fd: pidfd.as_raw_fd(),
-        events: libc::POLLIN,
-        revents: 0,
-    };
-    // SAFETY: libc poll on one valid fd with a zero timeout.
-    let ready = unsafe { libc::poll(&mut polled, 1, 0) };
-    ready > 0 && polled.revents & libc::POLLIN != 0
-}
-
 /// Names the loading program through a live pidfd, bracketed: the pid
 /// comes from the pidfd's fdinfo, the exe link is read only while the
 /// pinned task provably still lives, and both are re-checked after

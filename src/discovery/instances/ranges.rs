@@ -138,6 +138,15 @@ pub(crate) struct MappedFileIdentity {
     pub(crate) ino: u64,
 }
 
+impl From<scopekit_identity::StatFileId> for MappedFileIdentity {
+    fn from(id: scopekit_identity::StatFileId) -> Self {
+        Self {
+            dev: id.dev.word(),
+            ino: id.ino,
+        }
+    }
+}
+
 /// Keeps exactly the candidate ranges (selected by the non-unique maps key)
 /// whose mapped file is the watched one. A colliding file's ranges are
 /// dropped; any range whose identity cannot be read refuses the whole scan

@@ -16,11 +16,7 @@
             Ok(self.ready)
         }
         fn leader(&mut self) -> Result<TaskStat, ()> {
-            Ok(TaskStat {
-                birth: self.birth,
-                state: self.leader_state,
-                flags: PF_EXITING,
-            })
+            Ok(TaskStat::for_test(self.leader_state, PF_EXITING, self.birth))
         }
         fn tasks(&mut self) -> Result<Self::Tasks, ()> {
             Ok(self.tids.clone().into_iter())
@@ -49,11 +45,7 @@
             birth: 500,
             leader_state: b'Z',
             tids: vec![Ok(7), Ok(8)],
-            worker: TaskStat {
-                birth: 600,
-                state: b'S',
-                flags: 0,
-            },
+            worker: TaskStat::for_test(b'S', 0, 600),
             tgid: 7,
             post_flags: None,
             reads: 0,
@@ -132,13 +124,13 @@
 
     struct ScriptedFinalExit {
         exited: bool,
-        leader: ExitingTask,
-        members: Vec<(u32, Result<Option<ExitingTask>, ()>)>,
+        leader: TaskStat,
+        members: Vec<(u32, Result<Option<TaskStat>, ()>)>,
         reused_leader_after_walk: bool,
         leader_reads: usize,
         late_member: Option<u32>,
-        reused_member: Option<(u32, ExitingTask)>,
-        resurrected: Option<(u32, ExitingTask)>,
+        reused_member: Option<(u32, TaskStat)>,
+        resurrected: Option<(u32, TaskStat)>,
         gone_at_reread: Option<u32>,
         /// Seen in the first walk, released before the closing listing
         /// (omitted there, its held re-read fails).
@@ -156,12 +148,12 @@
         fn group_exited(&mut self) -> Result<bool, ()> {
             Ok(self.exited)
         }
-        fn leader(&mut self) -> Result<ExitingTask, ()> {
+        fn leader(&mut self) -> Result<TaskStat, ()> {
             self.leader_reads += 1;
             let mut leader = self.leader;
             leader.threads = Some(self.leader_threads);
             if self.reused_leader_after_walk && self.leader_reads > 1 {
-                leader.stat.birth += 1;
+                leader.start_time += 1;
             }
             Ok(leader)
         }
@@ -207,7 +199,7 @@
                 None => Err(()),
             }
         }
-        fn member(&mut self, member: &Self::Member) -> Result<ExitingTask, ()> {
+        fn member(&mut self, member: &Self::Member) -> Result<TaskStat, ()> {
             let tid = *member;
             if tid == 7 {
                 return Ok(self.leader);
@@ -248,15 +240,8 @@
             Ok(self.tgid)
         }
     }
-    fn task(state: u8, flags: u32) -> ExitingTask {
-        ExitingTask {
-            stat: TaskStat {
-                birth: 500,
-                state,
-                flags,
-            },
-            threads: None,
-        }
+    fn task(state: u8, flags: u32) -> TaskStat {
+        TaskStat::for_test(state, flags, 500)
     }
     fn dying_group() -> ScriptedFinalExit {
         ScriptedFinalExit {
@@ -322,7 +307,7 @@
     #[test]
     fn reused_leader_and_budgets_never_prove_final_exit() {
         let mut reused = dying_group();
-        reused.leader.stat.birth = 501;
+        reused.leader.start_time = 501;
         assert!(!final_exit(&mut reused));
         let mut reused_late = dying_group();
         reused_late.reused_leader_after_walk = true;
@@ -354,7 +339,7 @@
         fn group_exited(&mut self) -> Result<bool, ()> {
             self.group.group_exited()
         }
-        fn leader(&mut self) -> Result<ExitingTask, ()> {
+        fn leader(&mut self) -> Result<TaskStat, ()> {
             let (wall, cpu) = self.clock.get();
             self.clock.set((wall + self.wall, cpu + self.cpu));
             self.group.leader()
@@ -365,7 +350,7 @@
         fn open_member(&mut self, tid: u32) -> Result<Option<Self::Member>, ()> {
             self.group.open_member(tid)
         }
-        fn member(&mut self, member: &Self::Member) -> Result<ExitingTask, ()> {
+        fn member(&mut self, member: &Self::Member) -> Result<TaskStat, ()> {
             self.group.member(member)
         }
         fn task_tgid(&mut self, member: &Self::Member) -> Result<u32, ()> {
@@ -450,12 +435,12 @@
         assert!(!final_exit(&mut late));
         assert_eq!(late.listings, 2, "the task list is read twice");
         let parsed =
-            parse_exiting_task("7 (x) R 1 7 7 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 500 0 0")
+            task_stat("7 (x) R 1 7 7 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 500 0 0")
                 .unwrap();
-        assert_eq!(parsed.stat.birth, 500);
+        assert_eq!(parsed.start_time, 500);
         assert!(!parsed.past_user_mode());
         assert!(
-            parse_exiting_task("7 (x").is_err(),
+            task_stat("7 (x").is_err(),
             "a torn stat is not proof"
         );
     }
@@ -468,14 +453,7 @@
         let mut reused = dying_group();
         reused.reused_member = Some((
             8,
-            ExitingTask {
-                stat: TaskStat {
-                    birth: 501,
-                    state: b'S',
-                    flags: 0,
-                },
-                threads: None,
-            },
+            TaskStat::for_test(b'S', 0, 501),
         ));
         assert!(
             !final_exit(&mut reused),
@@ -488,14 +466,7 @@
         let mut resurrected = dying_group();
         resurrected.resurrected = Some((
             10,
-            ExitingTask {
-                stat: TaskStat {
-                    birth: 502,
-                    state: b'S',
-                    flags: 0,
-                },
-                threads: None,
-            },
+            TaskStat::for_test(b'S', 0, 502),
         ));
         assert!(
             !final_exit(&mut resurrected),
@@ -587,11 +558,11 @@
             "a count read after the leader's release is no census"
         );
         let parsed =
-            parse_exiting_task("7 (x) Z 1 7 7 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 3 0 500 0 0")
+            task_stat("7 (x) Z 1 7 7 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 3 0 500 0 0")
                 .unwrap();
         assert_eq!(parsed.threads, Some(3), "stat field 20");
         let torn =
-            parse_exiting_task("7 (x) Z 1 7 7 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 x 0 500 0 0")
+            task_stat("7 (x) Z 1 7 7 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 x 0 500 0 0")
                 .unwrap();
         assert_eq!(torn.threads, None, "a malformed count is no count");
     }
@@ -661,7 +632,7 @@
         fn group_exited(&mut self) -> Result<bool, ()> {
             FinalExitIo::group_exited(&mut self.inner)
         }
-        fn leader(&mut self) -> Result<ExitingTask, ()> {
+        fn leader(&mut self) -> Result<TaskStat, ()> {
             FinalExitIo::leader(&mut self.inner)
         }
         fn tasks(&mut self) -> Result<Self::Tasks, ()> {
@@ -674,7 +645,7 @@
         fn open_member(&mut self, tid: u32) -> Result<Option<Self::Member>, ()> {
             FinalExitIo::open_member(&mut self.inner, tid)
         }
-        fn member(&mut self, member: &Self::Member) -> Result<ExitingTask, ()> {
+        fn member(&mut self, member: &Self::Member) -> Result<TaskStat, ()> {
             FinalExitIo::member(&mut self.inner, member)
         }
         fn task_tgid(&mut self, member: &Self::Member) -> Result<u32, ()> {
@@ -762,7 +733,7 @@
             }
         };
         wait_for("zombie leader with the gated worker", &|| {
-            crate::process::process_is_zombie(pid) && task_tids(pid).len() == 2
+            crate::process_is_zombie(pid) && task_tids(pid).len() == 2
         });
         let before = task_tids(pid);
         let worker = *before.iter().find(|tid| **tid != pid).unwrap();
@@ -771,12 +742,12 @@
             .unwrap()
             .expect("the zombie leader's task directory opens");
         let read_held = || {
-            parse_exiting_task(&read_relative_io(held.as_fd(), c"stat", STAT_LIMIT).unwrap())
+            task_stat(&read_relative_io(held.as_fd(), c"stat", STAT_LIMIT).unwrap())
                 .unwrap()
         };
         let old = read_held();
-        assert_eq!(old.stat.state, b'Z');
-        assert_eq!(old.stat.birth, birth);
+        assert_eq!(old.state, b'Z');
+        assert_eq!(old.start_time, birth);
         assert!(
             !pin.final_exit_in_progress(&mut LeaderExitReadBudget::for_test(512)),
             "a live worker keeps the zombie-leader group live"
@@ -789,7 +760,7 @@
         assert_eq!(ready, *b"R", "the new image is up");
         wait_for("exec'd leader leaves, its thread lives", &|| {
             let tids = task_tids(pid);
-            crate::process::process_is_zombie(pid) && tids.len() == 2 && !tids.contains(&worker)
+            crate::process_is_zombie(pid) && tids.len() == 2 && !tids.contains(&worker)
         });
         let after = task_tids(pid);
         let live = *after.iter().find(|tid| **tid != pid).unwrap();
@@ -797,11 +768,11 @@
         at("held leader follows the execing thread");
         let new = read_held();
         assert_eq!(
-            new.stat.state, b'Z',
+            new.state, b'Z',
             "the exec'd leader left by pthread_exit"
         );
         assert_eq!(
-            new.stat.birth, birth,
+            new.start_time, birth,
             "de_thread copies the leader's start time"
         );
         assert_eq!(new.threads, Some(2), "the count sees the live thread");

@@ -312,6 +312,7 @@ pub(super) fn own_text_file_offset(address: u64) -> Result<u64> {
 /// right up to the return being probed, and an allowlist would risk killing it
 /// for an unrelated syscall and reporting that as this defect.
 #[cfg(target_arch = "x86_64")]
+#[allow(clippy::disallowed_methods, reason = "seccomp calls, not pidfd ones")]
 pub(super) unsafe fn arm_deny_uretprobe() -> std::result::Result<(), ()> {
     const BPF_LD: u16 = 0x00;
     const BPF_W: u16 = 0x00;

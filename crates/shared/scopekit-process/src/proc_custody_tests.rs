@@ -1,9 +1,9 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! split-from: src/process.rs
+//! A `/proc` directory is opened only under the original pidfd.
 
-use super::acquire_proc_dir_with;
-use crate::fixture_guard::DieWithParent as _;
+use crate::pin::*;
+use crate::test_support::DieWithParent as _;
 use std::cell::Cell;
 
 #[test]
@@ -81,7 +81,7 @@ fn original_pin_death_during_actual_maps_read_refuses() {
             .spawn()
             .unwrap(),
     );
-    let pin = super::PidPin::open(child.0.id()).unwrap();
+    let pin = PidPin::open(child.0.id()).unwrap();
     let proc = pin.open_proc_dir().unwrap();
     let mut killed = false;
     let result = proc.read_maps_with(

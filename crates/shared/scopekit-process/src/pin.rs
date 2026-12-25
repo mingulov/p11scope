@@ -12,7 +12,7 @@ use scopekit_procfs::stat::{read_stat_bytes, start_time_from_stat};
 /// unpinned start time). Unknown never creates resume state and never
 /// retires it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum GenerationProof {
+pub enum GenerationProof {
     Current,
     Changed,
     Unknown,
@@ -25,7 +25,7 @@ pub(crate) enum GenerationProof {
 /// one is a reuse; a failed read proves nothing unless the pid probe
 /// proves no process holds the pid (hidepid or a namespace boundary can
 /// hide a live process's stat). `None` is a refused admission.
-pub(crate) fn metered_pid_generation(
+pub fn metered_pid_generation(
     pid: u32,
     retained: u64,
     admit: &mut dyn FnMut() -> bool,
@@ -42,7 +42,7 @@ pub(crate) fn metered_pid_generation(
 
 /// The closing generation proof of a warm view.
 #[derive(Debug)]
-pub(crate) enum ClosingProof {
+pub enum ClosingProof {
     /// Same mount namespace, original process current.
     Current,
     /// The namespace link is gone: the leader may have left survivors,
@@ -53,7 +53,7 @@ pub(crate) enum ClosingProof {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OriginalGenerationState {
+pub enum OriginalGenerationState {
     Current,
     Exited,
     Reused,
@@ -64,69 +64,30 @@ pub(crate) enum OriginalGenerationState {
 /// unavailable. Both already back `Tracker`; `PidPin` exposes them for the
 /// discovery path, which must drop any per-pid action whose target was recycled.
 pub struct PidPin {
-    pub(super) pid: u32,
-    pub(super) pidfd: Option<OwnedFd>,
-    pub(super) start_time: Option<u64>,
-    pub(super) shared_charge: Option<Arc<CustodyCharge>>,
+    pub(crate) pid: u32,
+    pub(crate) pidfd: Option<OwnedFd>,
+    pub(crate) start_time: Option<u64>,
+    pub(crate) shared_charge: Option<KeptWith>,
 }
 
-/// Accounting only. The same peer follows all strong process custody and every
-/// paired weak view; it cannot establish process or semantic authority.
-pub(crate) struct CustodyCharge {
-    pub(super) _storage: ResourceLease,
-}
-
-impl CustodyCharge {
-    pub(super) fn arc_bytes<T>() -> Option<usize> {
-        // Pinned alloc::sync::ArcInner is repr(C, align(2)), two atomic usize
-        // counters then data. Match its header.extend(data).pad_to_align().
-        std::alloc::Layout::new::<[std::sync::atomic::AtomicUsize; 2]>()
-            .extend(std::alloc::Layout::new::<T>())
-            .ok()
-            .map(|(layout, _)| layout.pad_to_align().size())
-    }
-
-    pub(crate) fn requested_bytes<Pin>(inline_bytes: usize) -> Option<usize> {
-        Self::arc_bytes::<Pin>()?
-            .checked_add(Self::arc_bytes::<Self>()?)?
-            .checked_add(2 * OWNED_ALLOCATION_PADDING)?
-            .checked_add(inline_bytes)
-    }
-
-    pub(crate) fn reserve<Pin>(
-        reserve: &SemanticResourceReserver,
-        inline_bytes: usize,
-    ) -> Result<Arc<Self>, SemanticResourceRefusal> {
-        let bytes = Self::requested_bytes::<Pin>(inline_bytes).unwrap_or(usize::MAX);
-        // No Arc allocation precedes this reservation.
-        let storage = reserve.reserve(bytes)?;
-        Ok(Arc::new(Self { _storage: storage }))
-    }
-}
+/// What must live as long as the pin and its weak views: a lease of the caller.
+pub type KeptWith = Arc<dyn std::any::Any + Send + Sync + std::panic::RefUnwindSafe>;
 
 /// A weak process identity paired with the charge for its still-live allocation.
 /// Field order matters: release the Weak allocation before refunding its lease.
-pub(crate) struct WeakProcessCustody {
-    pub(super) original: Weak<PidPin>,
-    pub(super) _charge: Arc<CustodyCharge>,
+pub struct WeakProcessCustody {
+    pub(crate) original: Weak<PidPin>,
+    pub(crate) _charge: KeptWith,
 }
 
 impl WeakProcessCustody {
-    pub(crate) fn matches_original(&self, original: &Arc<PidPin>) -> bool {
+    pub fn matches_original(&self, original: &Arc<PidPin>) -> bool {
         self.original
             .upgrade()
             .is_some_and(|held| Arc::ptr_eq(&held, original))
     }
 
-    /// Tests-only custody over a caller-held live pin: downgrades the
-    /// pin with a test-pool charge, so `matches_original` passes for
-    /// that pin through the real upgrade + ptr_eq check. Reclaim-path
-    /// scenes only (I4): production custody comes from acquisition.
-    #[cfg(test)]
-    pub(crate) fn pinned_for_test(pin: &Arc<PidPin>) -> Self {
-        let pool = crate::semantics_edge::resources::SemanticResourcePool::default();
-        let charge = CustodyCharge::reserve::<PidPin>(&pool.reserver(), 0)
-            .expect("the test pool charges one custody");
+    pub fn over(pin: &Arc<PidPin>, charge: KeptWith) -> Self {
         Self {
             original: Arc::downgrade(pin),
             _charge: charge,
@@ -135,7 +96,7 @@ impl WeakProcessCustody {
 }
 
 impl PidPin {
-    pub(crate) fn install_shared_custody_charge(&mut self, charge: Arc<CustodyCharge>) {
+    pub fn install_shared_custody_charge(&mut self, charge: KeptWith) {
         assert!(
             self.shared_charge.is_none(),
             "original custody is charged exactly once"
@@ -143,7 +104,7 @@ impl PidPin {
         self.shared_charge = Some(charge);
     }
 
-    pub(crate) fn downgrade_shared(original: &Arc<Self>) -> Option<WeakProcessCustody> {
+    pub fn downgrade_shared(original: &Arc<Self>) -> Option<WeakProcessCustody> {
         let charge = Arc::clone(original.shared_charge.as_ref()?);
         Some(WeakProcessCustody {
             original: Arc::downgrade(original),
@@ -153,7 +114,7 @@ impl PidPin {
 }
 
 /// Acquisition seam shared by the strict proc owner and its race regressions.
-pub(super) fn acquire_proc_dir_with<T>(
+pub(crate) fn acquire_proc_dir_with<T>(
     has_pidfd: bool,
     birth: Option<u64>,
     mut alive: impl FnMut() -> Result<bool, String>,
@@ -183,12 +144,12 @@ pub(super) fn acquire_proc_dir_with<T>(
 
 /// A proc directory acquired under original-pidfd custody. It pins a struct
 /// pid, not an mm: only the full-image scan brackets authorize its ranges.
-pub(crate) struct ProcPin<'a> {
-    pub(super) pin: &'a PidPin,
-    pub(super) directory: OwnedFd,
+pub struct ProcPin<'a> {
+    pub(crate) pin: &'a PidPin,
+    pub(crate) directory: OwnedFd,
 }
 
-pub(super) fn relative_proc_open(
+pub fn relative_proc_open(
     directory: BorrowedFd<'_>,
     path: &std::ffi::CStr,
 ) -> Result<OwnedFd, String> {
@@ -211,8 +172,8 @@ pub(super) fn relative_proc_open(
 }
 
 impl PidPin {
-    pub(crate) fn open_proc_dir(&self) -> Result<ProcPin<'_>, String> {
-        if !crate::pidns::numbering().agrees() {
+    pub fn open_proc_dir(&self) -> Result<ProcPin<'_>, String> {
+        if !numbering().agrees() {
             return Err("full-image custody requires observer/proc/kernel PID agreement".into());
         }
         let path = std::ffi::CString::new(format!("/proc/{}", self.pid)).unwrap();
@@ -253,7 +214,15 @@ impl PidPin {
 }
 
 impl ProcPin<'_> {
-    pub(super) fn before_io(&self, deadline: std::time::Instant) -> Result<(), String> {
+    pub fn pin(&self) -> &PidPin {
+        self.pin
+    }
+
+    pub fn directory(&self) -> BorrowedFd<'_> {
+        self.directory.as_fd()
+    }
+
+    pub(crate) fn before_io(&self, deadline: std::time::Instant) -> Result<(), String> {
         if crate::clock::now() >= deadline {
             return Err("full-image scan deadline exhausted".into());
         }
@@ -265,7 +234,7 @@ impl ProcPin<'_> {
 
     /// One relative maps open retained to real EOF. `max_bytes` includes all
     /// maps rows, not just selected ranges; truncation never means completion.
-    pub(crate) fn read_maps(
+    pub fn read_maps(
         &self,
         deadline: std::time::Instant,
         max_bytes: usize,
@@ -275,7 +244,7 @@ impl ProcPin<'_> {
 
     /// The retained process's `mountinfo`, read like [`Self::read_maps`]
     /// (bounded, against the deadline, to real EOF).
-    pub(crate) fn read_mountinfo(
+    pub fn read_mountinfo(
         &self,
         deadline: std::time::Instant,
         max_bytes: usize,
@@ -283,7 +252,7 @@ impl ProcPin<'_> {
         self.read_retained(c"mountinfo", deadline, max_bytes, || {})
     }
 
-    pub(super) fn read_maps_with(
+    pub(crate) fn read_maps_with(
         &self,
         deadline: std::time::Instant,
         max_bytes: usize,
@@ -292,7 +261,7 @@ impl ProcPin<'_> {
         self.read_retained(c"maps", deadline, max_bytes, after_read)
     }
 
-    pub(super) fn read_retained(
+    pub(crate) fn read_retained(
         &self,
         name: &std::ffi::CStr,
         deadline: std::time::Instant,
@@ -329,8 +298,8 @@ impl ProcPin<'_> {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn test_open_at<'a>(
+    #[cfg(any(test, feature = "test-hook"))]
+    pub fn test_open_at<'a>(
         pin: &'a PidPin,
         path: &std::path::Path,
     ) -> Result<ProcPin<'a>, String> {
@@ -357,7 +326,7 @@ impl ProcPin<'_> {
     /// `map_files` link (the kernel follows the VMA's own file, so no
     /// pathname is re-resolved). Needs `CAP_SYS_ADMIN` (or
     /// `CAP_CHECKPOINT_RESTORE`); a refusal is returned, never retried.
-    pub(crate) fn open_mapped_file(
+    pub fn open_mapped_file(
         &self,
         start: u64,
         end: u64,
@@ -390,41 +359,25 @@ impl ProcPin<'_> {
     }
 
     /// Typed range confirmation only; no raw descriptor or arbitrary-path API.
-    pub(crate) fn mapped_file_identity(
+    pub fn mapped_file_identity(
         &self,
         start: u64,
         end: u64,
         deadline: std::time::Instant,
-    ) -> Result<crate::discovery::instances::MappedFileIdentity, String> {
+    ) -> Result<scopekit_identity::file::StatFileId, String> {
         if start >= end || start & 4095 != 0 || end & 4095 != 0 {
             return Err("invalid mapped range".into());
         }
         self.before_io(deadline)?;
-        let path = std::ffi::CString::new(format!("map_files/{start:x}-{end:x}")).unwrap();
-        let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
-        // SAFETY: retained directory, typed internally generated range path,
-        // output buffer; flags=0 follows this procfs map_files link.
-        let result = unsafe {
-            libc::fstatat(
-                self.directory.as_raw_fd(),
-                path.as_ptr(),
-                stat.as_mut_ptr(),
-                0,
-            )
-        };
-        if result != 0 {
-            return Err(format!(
-                "confirming retained mapped file: {}",
-                io::Error::last_os_error()
-            ));
-        }
+        // Through the held directory, so it stays this process's listing.
+        let entry = format!(
+            "/proc/self/fd/{}/map_files/{start:x}-{end:x}",
+            self.directory.as_raw_fd()
+        );
+        let identity = scopekit_identity::file::map_files::map_files_entry_identity(&entry)
+            .map_err(|error| error.to_string())?;
         self.before_io(deadline)?;
-        // SAFETY: successful fstatat initialized the complete stat buffer.
-        let stat = unsafe { stat.assume_init() };
-        Ok(crate::discovery::instances::MappedFileIdentity {
-            dev: stat.st_dev,
-            ino: stat.st_ino,
-        })
+        Ok(identity)
     }
 }
 
@@ -432,7 +385,7 @@ impl PidPin {
     /// A second custody handle on the same pinned generation: the pidfd is
     /// duplicated (`F_DUPFD_CLOEXEC`), never reopened by PID, so it names
     /// exactly the process the original names.
-    pub(crate) fn try_clone(&self) -> Result<Self, String> {
+    pub fn try_clone(&self) -> Result<Self, String> {
         let pidfd = match &self.pidfd {
             Some(pidfd) => Some(
                 pidfd
@@ -453,7 +406,7 @@ impl PidPin {
 /// The kernel's current pid ceiling: a pid above it never named a process.
 /// `None` when the sysctl is unreadable — the failure text then falls back
 /// to the in-range wording, which stays true either way.
-pub(super) fn max_pid() -> Option<u32> {
+pub(crate) fn max_pid() -> Option<u32> {
     std::fs::read_to_string("/proc/sys/kernel/pid_max")
         .ok()?
         .trim()
@@ -465,7 +418,7 @@ pub(super) fn max_pid() -> Option<u32> {
 /// plumbing: an above-maximum pid is a typo, while an in-range pid with no
 /// live process either exited before attach or is an in-range typo — each
 /// names the check to run next.
-pub(super) fn pin_failure(pid: u32) -> String {
+pub(crate) fn pin_failure(pid: u32) -> String {
     match max_pid() {
         Some(max) if pid > max => format!(
             "cannot pin pid {pid}: no such pid (above this host's maximum {max}); check for a typo"
@@ -522,8 +475,8 @@ impl PidPin {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn test_proc_only(pid: u32) -> Self {
+    #[cfg(any(test, feature = "test-hook"))]
+    pub fn test_proc_only(pid: u32) -> Self {
         Self {
             pid,
             pidfd: None,
@@ -536,16 +489,16 @@ impl PidPin {
     /// The terminal-close twins prove real last-owner FD liveness with
     /// it (`fcntl` reads the descriptor table; a stale number fails
     /// `EBADF` instead of touching another file).
-    #[cfg(test)]
-    pub(crate) fn pidfd_raw_for_test(&self) -> Option<std::os::fd::RawFd> {
+    #[cfg(any(test, feature = "test-hook"))]
+    pub fn pidfd_raw_for_test(&self) -> Option<std::os::fd::RawFd> {
         self.pidfd.as_ref().map(AsRawFd::as_raw_fd)
     }
 
     /// Tests-only pidfd custody with no retained start time: the
     /// shape `open` yields when the pidfd succeeds but the `/proc`
     /// start-time read does not.
-    #[cfg(test)]
-    pub(crate) fn test_pidfd_only(pid: u32) -> Self {
+    #[cfg(any(test, feature = "test-hook"))]
+    pub fn test_pidfd_only(pid: u32) -> Self {
         Self {
             pid,
             pidfd: pidfd_open(pid).ok(),
@@ -558,8 +511,8 @@ impl PidPin {
     /// its pidfd missing but the caller's admitted start time, so the
     /// sampler's fallback-refusal twin refuses only for the missing
     /// pidfd.
-    #[cfg(test)]
-    pub(crate) fn test_pidfd_fallback(pid: u32, start_time: Option<u64>) -> Self {
+    #[cfg(any(test, feature = "test-hook"))]
+    pub fn test_pidfd_fallback(pid: u32, start_time: Option<u64>) -> Self {
         Self {
             pid,
             pidfd: None,
@@ -572,16 +525,22 @@ impl PidPin {
         self.pid
     }
 
+    /// Which process is pinned; `None` when its start time was unreadable.
+    pub fn id(&self) -> Option<ProcessId> {
+        self.start_time
+            .map(|start_time| ProcessId::new(self.pid, start_time))
+    }
+
     /// Whether this pin holds the original pidfd: generation-strong
     /// custody. A fallback pin (the pidfd open was refused) compares
     /// start-time ticks only, which cannot prove a generation.
-    pub(crate) fn has_pidfd(&self) -> bool {
+    pub fn has_pidfd(&self) -> bool {
         self.pidfd.is_some()
     }
 
     /// The `/proc` start time retained at `open` (clock ticks since boot),
     /// the same basis caller incarnations carry; `None` when unreadable.
-    pub(crate) fn start_time(&self) -> Option<u64> {
+    pub fn start_time(&self) -> Option<u64> {
         self.start_time
     }
 
@@ -594,7 +553,7 @@ impl PidPin {
     /// Whether the held pidfd proves that the pinned process itself ended.
     /// What was proven about it while it lived then stands for good: no
     /// other process can be behind this pin.
-    pub(crate) fn original_ended(&self) -> bool {
+    pub fn original_ended(&self) -> bool {
         self.pidfd.is_some() && self.original_exited() == Ok(true)
     }
 
@@ -607,8 +566,8 @@ impl PidPin {
     /// loader pin. (The old bool compared `None == None` for a fallback
     /// pin with no retained start time over a dead pid and answered
     /// "same"; the tri-state answers `Unknown` there.)
-    pub(crate) fn generation_sameness(&self) -> GenerationProof {
-        #[cfg(test)]
+    pub fn generation_sameness(&self) -> GenerationProof {
+        #[cfg(any(test, feature = "test-hook"))]
         generation_probe_test::probe();
         match &self.pidfd {
             Some(fd) => pidfd_generation_with(|| pidfd_ready(fd)),
@@ -622,11 +581,8 @@ impl PidPin {
     /// units). `None` is a refused admission. A failed or interrupted
     /// call, or a fallback pin with no retained start time, is
     /// [`GenerationProof::Unknown`], never a change.
-    pub(crate) fn metered_generation(
-        &self,
-        admit: &mut dyn FnMut() -> bool,
-    ) -> Option<GenerationProof> {
-        #[cfg(test)]
+    pub fn metered_generation(&self, admit: &mut dyn FnMut() -> bool) -> Option<GenerationProof> {
+        #[cfg(any(test, feature = "test-hook"))]
         generation_probe_test::probe();
         match &self.pidfd {
             Some(fd) => Some(
@@ -645,7 +601,7 @@ impl PidPin {
         }
     }
 
-    pub(crate) fn original_exited(&self) -> Result<bool, String> {
+    pub fn original_exited(&self) -> Result<bool, String> {
         let exited = match &self.pidfd {
             Some(fd) => pidfd_exited_with(|| pidfd_ready(fd)),
             None => proc_generation_exited(
@@ -662,7 +618,7 @@ impl PidPin {
         })
     }
 
-    pub(crate) fn original_generation_state(&self) -> Result<OriginalGenerationState, String> {
+    pub fn original_generation_state(&self) -> Result<OriginalGenerationState, String> {
         let pidfd_ready = self.pidfd.as_ref().map(pidfd_ready);
         original_generation_state_with(pidfd_ready, self.start_time, || {
             process_start_time(self.pid)
@@ -677,11 +633,11 @@ impl PidPin {
 
     /// Proves that this pin retained the original pidfd and that the kernel
     /// still grants signal authority for that exact process generation.
-    pub(crate) fn probe_signal_authority(&self) -> Result<(), String> {
+    pub fn probe_signal_authority(&self) -> Result<(), String> {
         self.send_signal(0)
     }
 
-    pub(crate) fn pidfd(&self) -> io::Result<BorrowedFd<'_>> {
+    pub fn pidfd(&self) -> io::Result<BorrowedFd<'_>> {
         self.pidfd
             .as_ref()
             .map(AsFd::as_fd)
@@ -690,7 +646,7 @@ impl PidPin {
 
     /// Sends through the retained original pidfd. A `/proc` fallback pin is
     /// identity evidence only and can never become signal authority.
-    pub(crate) fn send_signal(&self, signal: i32) -> Result<(), String> {
+    pub fn send_signal(&self, signal: i32) -> Result<(), String> {
         let fd = self
             .pidfd
             .as_ref()
@@ -699,7 +655,7 @@ impl PidPin {
             .map_err(|error| format!("pidfd signal {signal} for pid {} failed: {error}", self.pid))
     }
 
-    pub(crate) fn wait_ready(&self, timeout: Option<std::time::Duration>) -> io::Result<bool> {
+    pub fn wait_ready(&self, timeout: Option<std::time::Duration>) -> io::Result<bool> {
         let fd = self
             .pidfd
             .as_ref()
@@ -714,7 +670,7 @@ impl PidPin {
 
 /// The pidfd arm of [`PidPin::generation_sameness`]: a readable pidfd
 /// proves the exit, an unreadable one proves nothing.
-pub(super) fn pidfd_generation_with(ready: impl FnOnce() -> io::Result<bool>) -> GenerationProof {
+pub(crate) fn pidfd_generation_with(ready: impl FnOnce() -> io::Result<bool>) -> GenerationProof {
     match ready() {
         Ok(false) => GenerationProof::Current,
         Ok(true) => GenerationProof::Changed,
@@ -726,7 +682,7 @@ pub(super) fn pidfd_generation_with(ready: impl FnOnce() -> io::Result<bool>) ->
 /// current start time compared with the retained one. An unreadable
 /// `/proc` entry is [`GenerationProof::Unknown`] even with no retained
 /// start time (never the old `None == None` "same").
-pub(super) fn proc_generation_with(
+pub(crate) fn proc_generation_with(
     retained: Option<u64>,
     current: io::Result<u64>,
 ) -> GenerationProof {
@@ -739,11 +695,11 @@ pub(super) fn proc_generation_with(
     }
 }
 
-pub(super) fn pidfd_exited_with(ready: impl FnOnce() -> io::Result<bool>) -> io::Result<bool> {
+pub(crate) fn pidfd_exited_with(ready: impl FnOnce() -> io::Result<bool>) -> io::Result<bool> {
     ready()
 }
 
-pub(super) fn proc_generation_exited(retained: u64, current: io::Result<u64>) -> io::Result<bool> {
+pub(crate) fn proc_generation_exited(retained: u64, current: io::Result<u64>) -> io::Result<bool> {
     match current {
         Ok(current) => Ok(current != retained),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
@@ -751,7 +707,7 @@ pub(super) fn proc_generation_exited(retained: u64, current: io::Result<u64>) ->
     }
 }
 
-pub(super) fn original_generation_state_with(
+pub(crate) fn original_generation_state_with(
     pidfd_ready: Option<io::Result<bool>>,
     retained_start: Option<u64>,
     current_start: impl FnOnce() -> io::Result<u64>,

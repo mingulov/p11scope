@@ -78,7 +78,7 @@ fn scripted_baseline_view_derives_for_live_original() {
     // paired baseline view, a live promoter request, and a genuine
     // `for_request` derivation through every real check.
     let pin = Arc::new(crate::process::PidPin::open(std::process::id()).expect("self pins"));
-    let custody = crate::process::WeakProcessCustody::pinned_for_test(&pin);
+    let custody = crate::process::weak_custody_for_test(&pin);
     let incarnation = 1u32;
     let view = scripted_promotion_view_with_baseline_for_test(
         pin.pid(),

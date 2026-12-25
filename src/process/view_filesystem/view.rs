@@ -83,8 +83,8 @@ impl<'a> ViewFilesystem<'a> {
         }
         spend(work, deadline, 3)?;
         let original = pin.open_proc_dir()?;
-        let leader = task_at(original.directory.as_fd(), c"stat", work, deadline)?;
-        if Some(leader.birth) != pin.start_time() || leader.state != b'Z' {
+        let leader = task_at(original.directory(), c"stat", work, deadline)?;
+        if Some(leader.start_time()) != pin.start_time() || leader.state() != b'Z' {
             return Err("cold process filesystem requires the original leader at Z".into());
         }
         // A later refusal stays unknown, but cannot erase this one-way
@@ -94,26 +94,26 @@ impl<'a> ViewFilesystem<'a> {
         for tid in task_ids(&original, work, deadline)? {
             let relative = std::ffi::CString::new(format!("task/{tid}")).unwrap();
             let before = task_at(
-                original.directory.as_fd(),
+                original.directory(),
                 &std::ffi::CString::new(format!("task/{tid}/stat")).unwrap(),
                 work,
                 deadline,
             )?;
-            if !before.live() {
+            if !before.live_nonexiting() {
                 return Err(
                     "cold process task census contains an unproven or exiting member".into(),
                 );
             }
             spend(work, deadline, 1)?;
-            let directory = relative_proc_open(original.directory.as_fd(), &relative)?;
+            let directory = relative_proc_open(original.directory(), &relative)?;
             let after = task_at(directory.as_fd(), c"stat", work, deadline)?;
-            if before.birth != after.birth || !after.live() {
+            if before.start_time() != after.start_time() || !after.live_nonexiting() {
                 return Err("cold process member changed during directory acquisition".into());
             }
             members.push(Member {
                 directory,
                 tid,
-                birth: after.birth,
+                birth: after.start_time(),
             });
         }
         let filesystem = filesystem_at(&members[0], work, deadline)?;
@@ -197,7 +197,10 @@ impl<'a> ViewFilesystem<'a> {
                 let stat = task_at(directory, c"stat", work, cold.deadline)?;
                 let status = text_at(directory, c"status", STATUS_LIMIT, work, cold.deadline)?;
                 let tgid = status_tgid(&status).ok();
-                if stat.birth != member.birth || !stat.live() || tgid != Some(self.pin.pid()) {
+                if stat.start_time() != member.birth
+                    || !stat.live_nonexiting()
+                    || tgid != Some(self.pin.pid())
+                {
                     return Err(
                         "TID proc directory does not prove the retained live group member".into(),
                     );

@@ -329,7 +329,7 @@ fn promotion_scene_with_pin(
     exec_id: u64,
 ) -> PromotionScene {
     use crate::discovery::caller_registry::{CallerId, ModuleId};
-    let custody = crate::process::WeakProcessCustody::pinned_for_test(&pin);
+    let custody = crate::process::weak_custody_for_test(&pin);
     let view = scripted_promotion_view_with_baseline_for_test(
         pin.pid(),
         pin.start_time(),
@@ -497,7 +497,7 @@ fn selected_detail_promotion_request_carries_endpoint_receipt() {
         PromotionRefusal, PromotionRequestError, SelectedEndpointReceipt, ViewRevision,
     };
     let pin = Arc::new(crate::process::PidPin::open(std::process::id()).expect("self pins"));
-    let custody = crate::process::WeakProcessCustody::pinned_for_test(&pin);
+    let custody = crate::process::weak_custody_for_test(&pin);
     let view = scripted_promotion_view_with_baseline_for_test(
         pin.pid(),
         pin.start_time(),

@@ -143,7 +143,7 @@
         wait_exit_event(leader, libc::PTRACE_EVENT_EXIT, "the leader exit");
         ptrace_op(libc::PTRACE_CONT, leader, 0);
         let deadline = Instant::now() + Duration::from_secs(10);
-        while !crate::process::process_is_zombie(leader as u32) {
+        while !crate::process_is_zombie(leader as u32) {
             assert!(
                 Instant::now() < deadline,
                 "the leader never became a zombie"

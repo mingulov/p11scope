@@ -615,6 +615,7 @@ dependencies = [
  "scopekit-heldfile",
  "scopekit-hostenv",
  "scopekit-identity",
+ "scopekit-process",
  "scopekit-procfs",
  "scopekit-uprobe-multi",
  "serde",
@@ -923,6 +924,17 @@ dependencies = [
  "scopekit-credit",
  "scopekit-heldfile",
  "scopekit-procfs",
+]
+
+[[package]]
+name = "scopekit-process"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "scopekit-heldfile",
+ "scopekit-identity",
+ "scopekit-procfs",
+ "tempfile",
 ]
 
 [[package]]

@@ -3,6 +3,7 @@
 //! split-from: src/attach/inventory/capture.rs
 
 use super::*;
+use crate::process::TaskStat;
 
 /// A clock reading usable as a drain floor: `u64::MAX` marks a failed
 /// CLOCK_MONOTONIC read (`monotonic_ns`).
@@ -26,23 +27,11 @@ pub(super) enum CustodyPoll {
     Lost(String),
 }
 
-/// The leader thread's `/proc/<pid>/stat` state and start time.
-pub(super) struct LeaderStat {
-    pub(super) state: char,
-    /// `task->flags` (stat field 9).
-    pub(super) flags: u64,
-    pub(super) start_time: u64,
-}
-
-pub(super) fn read_leader_stat(pid: u32) -> std::io::Result<LeaderStat> {
+/// The leader thread's `/proc/<pid>/stat` record.
+pub(super) fn read_leader_stat(pid: u32) -> std::io::Result<TaskStat> {
     let stat = scopekit_procfs::stat::read_stat_path(format!("/proc/{pid}/stat"))?;
-    let invalid = || std::io::Error::new(std::io::ErrorKind::InvalidData, "stat fields");
-    let fields = scopekit_procfs::stat::parse_stat(stat.as_bytes()).map_err(|_| invalid())?;
-    Ok(LeaderStat {
-        state: char::from(fields.state_byte()),
-        flags: fields.flags.ok_or_else(invalid)?,
-        start_time: fields.start_time.ok_or_else(invalid)?,
-    })
+    TaskStat::parse(stat.as_bytes())
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "stat fields"))
 }
 
 /// The custody discipline: pidfd live, the leader thread's stat read, then
@@ -50,7 +39,7 @@ pub(super) fn read_leader_stat(pid: u32) -> std::io::Result<LeaderStat> {
 pub(super) fn poll_custody_with(
     expected_start: Option<u64>,
     exited: impl Fn() -> std::result::Result<bool, String>,
-    leader: impl FnOnce() -> std::io::Result<LeaderStat>,
+    leader: impl FnOnce() -> std::io::Result<TaskStat>,
 ) -> CustodyPoll {
     match exited() {
         Ok(false) => {}
@@ -67,21 +56,19 @@ pub(super) fn poll_custody_with(
         Err(error) => CustodyPoll::Unproven(format!(
             "the PID target's leader thread state is unreadable: {error}"
         )),
-        Ok(stat) if stat.flags & u64::from(scopekit_procfs::stat::PF_EXITING) != 0 => {
-            CustodyPoll::Unproven(format!(
-                "the PID target's thread-group leader is exiting (flags {:#x}): its OneProcess entries are going away",
-                stat.flags
-            ))
-        }
-        Ok(stat) if matches!(stat.state, 'Z' | 'X' | 'x') => CustodyPoll::Unproven(format!(
-            "the PID target's thread-group leader exited (state {}) while other threads run: its OneProcess entries no longer fire",
-            stat.state
+        Ok(stat) if stat.exiting() => CustodyPoll::Unproven(format!(
+            "the PID target's thread-group leader is exiting (flags {:#x}): its OneProcess entries are going away",
+            stat.flags()
         )),
-        Ok(stat) if expected_start.is_some_and(|start| start != stat.start_time) => {
+        Ok(stat) if stat.dead() => CustodyPoll::Unproven(format!(
+            "the PID target's thread-group leader exited (state {}) while other threads run: its OneProcess entries no longer fire",
+            char::from(stat.state())
+        )),
+        Ok(stat) if expected_start.is_some_and(|start| start != stat.start_time()) => {
             CustodyPoll::Unproven(format!(
                 "the PID target's start time changed from {} to {}",
                 expected_start.unwrap_or_default(),
-                stat.start_time
+                stat.start_time()
             ))
         }
         Ok(_) => CustodyPoll::Held,

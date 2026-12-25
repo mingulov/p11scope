@@ -83,6 +83,7 @@ pub(super) fn read_confirmed_ranges_with(
     // Maps selection and map_files stat are different device domains.
     crate::discovery::instances::confirm_identity(ranges, identity, |start, end| {
         proc.mapped_file_identity(start, end, deadline)
+            .map(Into::into)
     })
     .map_err(|_| ImageQueryRefusal::Custody)
 }

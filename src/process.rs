@@ -10,34 +10,37 @@ use crate::semantics_edge::resources::{
 use scopekit_procfs::mountinfo::{
     MountinfoProgress, MountinfoStep, read_mountinfo, read_mountinfo_resumable,
 };
-#[cfg(test)]
-use std::collections::BTreeMap;
 use std::io;
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 
 // Staged DR04 backend; no live caller metadata publication is wired yet.
 #[allow(dead_code)]
 pub(crate) mod cgroup_context;
 pub(crate) mod child;
-pub(crate) mod leader_exit;
 mod view_filesystem;
 
-mod exit_probe;
+mod custody;
 mod loader_pid;
 mod mount_table;
-mod pid_pin;
 mod process_view;
-mod stat_readers;
 mod tracker;
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
-pub(crate) use self::exit_probe::*;
+pub(crate) use self::custody::*;
 pub(crate) use self::loader_pid::*;
 pub(crate) use self::mount_table::*;
-pub use self::pid_pin::*;
 pub use self::process_view::*;
-pub(crate) use self::stat_readers::*;
 pub use self::tracker::*;
+#[cfg(test)]
+pub(crate) use scopekit_process::leader_is_sole_task;
+pub(crate) use scopekit_process::{
+    ClosingProof, GenerationProof, OriginalGenerationState, ProcPin, StatRefusal, TaskStat,
+    WeakProcessCustody, ended_generation_dead, generation_dead, generation_gone, leader_exit,
+    leader_stat_live, metered_pid_generation, pid_generation_ended, process_is_kthread,
+    process_is_zombie, process_proven_exited, process_start_time, process_stat_pair,
+    read_proc_stat, relative_proc_open, scan_failure_gone,
+};
+pub use scopekit_process::{MissingNamedProcess, PidPin};
 pub(crate) use view_filesystem::{
     MappedOpenError, ViewFilesystem, cold_filesystem_deadline, observer_mount_namespace,
     snapshot_leader_is_zombie, with_cold_snapshot_filesystem,
@@ -83,10 +86,7 @@ pub(crate) use test_views::{
 /// `/proc/<pid>/stat` read on the fallback pin), so twins can count the
 /// probes a code path issues.
 #[cfg(test)]
-pub(crate) mod generation_probe_test;
-
-#[cfg(test)]
-mod proc_custody_tests;
+pub(crate) use scopekit_process::generation_probe_test;
 
 #[cfg(test)]
 mod tests;

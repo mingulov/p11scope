@@ -4,21 +4,17 @@
 
 use super::*;
 use scopekit_heldfile::{TRANSIENT_PROBE_RETRIES, is_transient_probe_error};
-use scopekit_procfs::stat::{PF_EXITING, parse_stat};
-
-pub(crate) fn raise_nofile() -> io::Result<usize> {
-    scopekit_hostenv::fd::raise_nofile()
-}
 
 /// The `Tgid` of `pid` from `/proc/<pid>/status`: the pid of its
 /// thread-group leader. `None` when unreadable or malformed — callers
 /// fail closed.
-pub(super) fn tgid_of(pid: u32) -> Option<u32> {
+pub(crate) fn tgid_of(pid: u32) -> Option<u32> {
     let status = scopekit_procfs::status::read_status_path(format!("/proc/{pid}/status")).ok()?;
     scopekit_procfs::status::status_tgid(&status).ok()
 }
 
-pub(super) fn pidfd_open(pid: u32) -> io::Result<OwnedFd> {
+/// A descriptor of the process that holds `pid` now.
+pub fn pidfd_open(pid: u32) -> io::Result<OwnedFd> {
     // SAFETY: Linux pidfd_open syscall takes scalar pid/flags and returns a new fd.
     let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) } as i32;
     if fd < 0 {
@@ -29,14 +25,31 @@ pub(super) fn pidfd_open(pid: u32) -> io::Result<OwnedFd> {
     }
 }
 
-pub(super) fn pidfd_ready(fd: &OwnedFd) -> io::Result<bool> {
+pub fn pidfd_ready(fd: &OwnedFd) -> io::Result<bool> {
     pidfd_ready_with_timeout(fd, 0)
 }
 
-pub(super) fn pidfd_ready_with_timeout(fd: &OwnedFd, timeout_ms: i32) -> io::Result<bool> {
+pub(crate) fn pidfd_ready_with_timeout(fd: &OwnedFd, timeout_ms: i32) -> io::Result<bool> {
     pidfd_poll_retry_with(timeout_ms, crate::clock::now, |timeout| {
-        poll_pidfd_once(fd, timeout)
+        poll_pidfd_once(fd.as_fd(), timeout)
     })
+}
+
+/// Whether the task a pidfd pins has exited: a pidfd becomes readable
+/// exactly when its task terminates. A poll that fails proves no exit.
+pub fn pidfd_exited(pidfd: BorrowedFd<'_>) -> bool {
+    pidfd_poll_retry_with(0, crate::clock::now, |timeout| {
+        poll_pidfd_once(pidfd, timeout)
+    })
+    .unwrap_or(false)
+}
+
+/// The number of the task a pidfd pins, from its fdinfo, so it cannot name
+/// a process that took the number later. A task that was collected reads
+/// `Pid: -1`, which is no number: `None`.
+pub fn pid_of_pidfd(pidfd: BorrowedFd<'_>) -> Option<u32> {
+    let text = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", pidfd.as_raw_fd())).ok()?;
+    scopekit_procfs::fdinfo::fdinfo_pid(&text).ok()
 }
 
 /// Retries an interrupted pidfd readiness poll, preserving the caller's
@@ -45,7 +58,7 @@ pub(super) fn pidfd_ready_with_timeout(fd: &OwnedFd, timeout_ms: i32) -> io::Res
 /// deadline, so signals can never stretch it into an infinite one.
 /// `Interrupted` retries unbounded; transient pressure retries bounded;
 /// any other failure propagates unchanged.
-pub(super) fn pidfd_poll_retry_with(
+pub(crate) fn pidfd_poll_retry_with(
     timeout_ms: i32,
     mut now: impl FnMut() -> std::time::Instant,
     mut poll: impl FnMut(i32) -> io::Result<bool>,
@@ -99,7 +112,7 @@ pub(super) fn pidfd_poll_retry_with(
     }
 }
 
-pub(super) fn poll_pidfd_once(fd: &OwnedFd, timeout_ms: i32) -> io::Result<bool> {
+pub(crate) fn poll_pidfd_once(fd: BorrowedFd<'_>, timeout_ms: i32) -> io::Result<bool> {
     let mut pollfd = libc::pollfd {
         fd: fd.as_raw_fd(),
         events: libc::POLLIN,
@@ -119,7 +132,7 @@ pub(super) fn poll_pidfd_once(fd: &OwnedFd, timeout_ms: i32) -> io::Result<bool>
     }
 }
 
-pub(super) fn pidfd_send_signal(fd: &OwnedFd, signal: i32) -> io::Result<()> {
+pub(crate) fn pidfd_send_signal(fd: &OwnedFd, signal: i32) -> io::Result<()> {
     // SAFETY: fd is the retained pidfd; siginfo is null and flags are zero.
     let result = unsafe {
         libc::syscall(
@@ -141,7 +154,7 @@ pub(super) fn pidfd_send_signal(fd: &OwnedFd, signal: i32) -> io::Result<()> {
 /// proof available for a generation that was never pinned: a pid that still
 /// answers is not proven gone — it may even have been reused — so a caller
 /// that cannot prove the end keeps its loss.
-pub(crate) fn generation_gone(pid: u32) -> bool {
+pub fn generation_gone(pid: u32) -> bool {
     gone_from(process_start_time(pid))
 }
 
@@ -154,7 +167,7 @@ pub(crate) fn generation_gone(pid: u32) -> bool {
 /// proof, never the absence of a `/proc` entry. The caller must pass
 /// a TGID: a non-leader TID answers `ESRCH` once its thread is
 /// reaped while the group lives ([`PidPin::open`] refuses TID views).
-pub(crate) fn process_proven_exited(pid: u32) -> bool {
+pub fn process_proven_exited(pid: u32) -> bool {
     // `kill` takes a `pid_t`: convert exactly, never wrapping — a
     // negative `pid_t` would address a process GROUP. Zero addresses
     // the caller's own group, so it proves nothing either.
@@ -164,75 +177,9 @@ pub(crate) fn process_proven_exited(pid: u32) -> bool {
     if target <= 0 {
         return false;
     }
-    if crate::process::child::kill(target, 0) == 0 {
+    // SAFETY: signal 0 only asks.
+    if unsafe { libc::kill(target, 0) } == 0 {
         return false;
     }
     std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
-}
-
-/// Whether the view's whole original thread group provably exited:
-/// the proof behind the zero-byte exit wording and the errno'd
-/// mem-open silent path. It holds when the retained pidfd reports the
-/// group gone, when the leader and every member are past user mode
-/// ([`PidPin::final_exit_in_progress`]: held member task directories
-/// with birth and `Tgid` re-validation, failing closed on a
-/// listed-but-gone member, closed by a thread census — a zombie leader
-/// whose unreleased thread count is exactly accounted for by proven
-/// members, so a non-leader `exec` that hands the leader's pid and start
-/// time to a live thread cannot pass), or when `kill` answers `ESRCH`
-/// ([`process_proven_exited`], hidepid-proof). Pidfd authority only for
-/// the pin arm: a start-time fallback pin's mismatch means the pid was
-/// reused by a live process, which is NOT an exit. A fallback pin with
-/// an unreadable task set, an exhausted proof budget, or a zombie
-/// leader with live members is unproven, never exited.
-///
-/// Requires a TGID view: [`PidPin::open`] refuses non-leader TIDs, so
-/// the kill arm never proves a thread gone while its group lives.
-///
-/// Two documented exceptions keep their own proof: the cold-churn
-/// mem arm (a zombie-aware leader read, not a whole-group proof) and
-/// the engine's `generation_dead` silence for unreadable members
-/// (owned by MT-EXIT-SCAN; this helper governs the mid-scan exit
-/// decision, that path owns its per-class accounting). Silent paths
-/// must use this proof or a documented exception, never an empty maps
-/// re-read alone: a zombie-leader group shows empty TGID maps while
-/// alive, and a leader running `exit_mm` empties its TGID maps while
-/// members keep the mm — either would drop gaps for a live group.
-pub(crate) fn whole_group_proven_exited(view: &ProcessView, until_ns: Option<u64>) -> bool {
-    // Pidfd authority only: without it a mismatch is pid reuse.
-    if view.retained_pin().pidfd().is_ok() && view.original_exited() == Ok(true) {
-        return true;
-    }
-    // Leader and every member past user mode. Pidfd only inside: a
-    // fallback pin never qualifies, and an exhausted budget is false.
-    if view.final_exit_in_progress(until_ns) {
-        return true;
-    }
-    process_proven_exited(view.pid())
-}
-
-/// Whether the view's leader is inside its own teardown: the same
-/// generation (birth match), not yet a zombie or dead, but already in
-/// `do_exit` (`PF_EXITING`). Such a group proves nothing yet — the census
-/// needs the zombie — but it is not live either: it will prove within its
-/// page-teardown window (~160 ms at 1 GiB), so the engine holds its
-/// refusals and re-proves once after a bounded wait instead of filing
-/// loud gaps. A live leader (no `PF_EXITING`), a zombie or dead leader, a
-/// reused pid, an unreadable stat and a fallback pin without a retained
-/// birth all read false and stay on the immediate loud path.
-pub(crate) fn leader_exiting_not_zombie(view: &ProcessView) -> bool {
-    let Some(retained) = view.start_time() else {
-        return false;
-    };
-    let Ok(stat) = read_proc_stat(view.pid()) else {
-        return false;
-    };
-    let Ok(fields) = parse_stat(stat.as_bytes()) else {
-        return false;
-    };
-    fields.start_time == Some(retained)
-        && !fields.state_is_dead()
-        && fields
-            .flags_u32()
-            .is_some_and(|flags| flags & PF_EXITING != 0)
 }

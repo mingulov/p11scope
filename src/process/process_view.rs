@@ -112,18 +112,16 @@ impl ProcessView {
     /// pidfd, staging a generation change (pid reuse) on a live pid.
     #[cfg(test)]
     pub(crate) fn restage_start_time_for_test(&mut self, start_time: u64) {
-        self.pin = Arc::new(PidPin {
-            pid: self.pin.pid,
-            pidfd: None,
-            start_time: Some(start_time),
-            shared_charge: None,
-        });
+        self.pin = Arc::new(PidPin::test_pidfd_fallback(
+            self.pin.pid(),
+            Some(start_time),
+        ));
     }
 
     /// Tests only: nothing proves any more what became of this process.
     #[cfg(test)]
     pub(crate) fn lose_proof_for_test(&mut self) {
-        self.pin = Arc::new(PidPin::test_pidfd_fallback(self.pin.pid, None));
+        self.pin = Arc::new(PidPin::test_pidfd_fallback(self.pin.pid(), None));
     }
 
     /// Original leader metadata only, for native-owner custody before an

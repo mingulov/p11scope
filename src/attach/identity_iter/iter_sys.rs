@@ -172,6 +172,7 @@ pub(crate) fn test_bpf_call_count() -> u64 {
 /// member of the group (foreign TGID, stale or reaped selector) fails
 /// with the `tgkill` `ESRCH`, before any `bpf()` syscall. `EPERM` means
 /// alive (present but unpermitted), exactly like the custody gate.
+#[allow(clippy::disallowed_methods, reason = "tgkill calls, not pidfd ones")]
 pub fn encode_tid_selector(tgid: u32, tid: u32) -> io::Result<(IterLinkInfo, u32)> {
     if tgid == 0 || tid == 0 {
         return Err(io::Error::from_raw_os_error(libc::EINVAL));

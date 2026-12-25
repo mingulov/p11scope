@@ -52,7 +52,6 @@ fn domain_boundary_valid_affiliations_preserve_history_without_root_retirement()
         feed(&mut s, &mut t, [ev(200, 20, 0, 7)]);
         assert_eq!(vector(&s), (1, 1, 0, 2, 2, 0));
         assert_eq!(s.semantic_evidence().semantic_history_drops, 0);
-        assert!(t.poll_exited().is_empty());
     }
 }
 

@@ -600,6 +600,7 @@ impl<F: Fn() -> u64> AbsenceScanSource for LiveImageScan<'_, F> {
         // through its map_files link.
         self.proc
             .mapped_file_identity(start, end, self.window.deadline())
+            .map(Into::into)
             .map_err(|_| ImageQueryRefusal::Custody)
     }
 }

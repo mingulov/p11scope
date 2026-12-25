@@ -3,5 +3,6 @@
 //! split-from: src/process/leader_exit.rs
 
 use super::*;
+use scopekit_procfs::stat::PF_EXITING;
 include!("tests/part_001.rs");
 include!("tests/part_002.rs");

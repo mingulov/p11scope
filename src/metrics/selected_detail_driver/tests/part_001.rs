@@ -239,7 +239,7 @@ fn promotion_scene_with_required(
 ) -> PromotionScene {
     use crate::discovery::caller_registry::{CallerId, ModuleId};
     let pin = Arc::new(crate::process::PidPin::open(std::process::id()).expect("self pins"));
-    let custody = crate::process::WeakProcessCustody::pinned_for_test(&pin);
+    let custody = crate::process::weak_custody_for_test(&pin);
     let view = scripted_promotion_view_with_baseline_for_test(
         pin.pid(),
         pin.start_time(),

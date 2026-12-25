@@ -282,12 +282,8 @@ fn the_fd_preflight_refuses_a_named_fds_capacity() {
     assert!(fds_in_use().unwrap() > 2);
 }
 
-fn stat(state: char, start_time: u64) -> std::io::Result<LeaderStat> {
-    Ok(LeaderStat {
-        state,
-        flags: 0x40_0000,
-        start_time,
-    })
+fn stat(state: char, start_time: u64) -> std::io::Result<TaskStat> {
+    Ok(TaskStat::for_test(state as u8, 0x40_0000, start_time))
 }
 
 #[test]
@@ -700,13 +696,7 @@ fn cookies_compare_only_within_their_domain() {
 fn a_leader_with_pf_exiting_is_unproven_and_polls_stamp_before_the_read() {
     // C3 closure 3: an exiting leader (PF_EXITING, stat field 9) has not
     // reached `Z` yet but its entries are going away.
-    let exiting = || {
-        Ok(LeaderStat {
-            state: 'R',
-            flags: 0x40_0004,
-            start_time: 7,
-        })
-    };
+    let exiting = || Ok(TaskStat::for_test(b'R', 0x40_0004, 7));
     assert!(matches!(
         poll_custody_with(Some(7), || Ok(false), exiting),
         CustodyPoll::Unproven(reason) if reason.contains("exiting")
@@ -714,10 +704,10 @@ fn a_leader_with_pf_exiting_is_unproven_and_polls_stamp_before_the_read() {
     // The real stat of this process parses to its start time, not exiting.
     let me = read_leader_stat(std::process::id()).unwrap();
     assert_eq!(
-        me.start_time,
+        me.start_time(),
         crate::process::process_start_time(std::process::id()).unwrap()
     );
-    assert_eq!(me.flags & 0x4, 0);
+    assert!(!me.exiting());
     // The held instant is the one taken before the stat read: a leader
     // that exits during the read is never claimed held past it.
     let mut book = test_book(8, 8, Some(40));

@@ -394,6 +394,7 @@ fn symlink_loud_error(error: std::io::Error) -> std::io::Error {
     }
 }
 
+#[allow(clippy::disallowed_methods, reason = "openat2 calls, not pidfd ones")]
 fn openat2_nofollow_dir(path: &Path) -> std::io::Result<File> {
     use std::os::unix::ffi::OsStrExt as _;
     let path = std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|_| {

@@ -189,6 +189,7 @@ pub(super) fn copy_vma_proto_kind(raw: &[u8]) -> Option<CopyVmaTarget> {
 /// the target's `/proc/<pid>/map_files` entries.
 /// The file is the one already held: a new open would ask the filesystem
 /// again, and a hung FUSE or NFS server would block it.
+#[allow(clippy::disallowed_methods, reason = "gettid calls, not pidfd ones")]
 pub(super) fn calibrate(
     ebpf: &mut Ebpf,
     file: &File,

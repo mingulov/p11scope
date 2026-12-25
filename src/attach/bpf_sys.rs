@@ -48,6 +48,7 @@ pub(crate) const BPF_F_MMAPABLE: u32 = 1 << 10;
 /// `command`, with every pointer in it valid for what that command reads or
 /// writes. Where the kernel writes `attr` back, `attr` comes from a `*mut`.
 #[inline]
+#[allow(clippy::disallowed_methods, reason = "bpf(2) calls, not pidfd ones")]
 pub(crate) unsafe fn bpf_raw<T>(command: u32, attr: *const T, size: usize) -> libc::c_long {
     // SAFETY: the caller's contract.
     unsafe { libc::syscall(libc::SYS_bpf, libc::c_long::from(command), attr, size) }

@@ -212,6 +212,10 @@ fn map_update_grace_period() -> bool {
 /// first; `membarrier(MEMBARRIER_CMD_GLOBAL)` (`synchronize_rcu()` while
 /// more than one CPU is online, `EINVAL` under `nohz_full`) only when
 /// that fails. False when neither wait is proven.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "membarrier calls, not pidfd ones"
+)]
 pub(crate) fn rcu_grace_period() -> bool {
     if map_update_grace_period() {
         return true;

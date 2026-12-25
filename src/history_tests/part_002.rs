@@ -142,13 +142,10 @@ fn history_birth_fork_once_before_child_call_and_exact_death() {
     assert_eq!(vector(&s), (1, 1, 0, 2, 2, 0));
     assert_eq!(s.semantic_evidence().semantic_history_drops, 2);
     a.sample(100, Membership::Exited);
-    assert!(t.poll_exited().is_empty());
     apply_confirmed_retirement(&mut t, &mut s, key(90, 0));
     assert_eq!(vector(&s), (1, 1, 1, 1, 2, 0));
-    assert!(t.poll_exited().is_empty());
     assert_eq!(s.sessions().closed, 1);
     a.sample(200, Membership::Exited);
-    assert!(t.poll_exited().is_empty());
     apply_confirmed_retirement(
         &mut t,
         &mut s,

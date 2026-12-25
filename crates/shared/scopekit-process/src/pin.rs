@@ -452,8 +452,12 @@ impl std::error::Error for MissingNamedProcess {}
 
 impl PidPin {
     pub fn open(pid: u32) -> Result<Self, String> {
-        let start_time = process_start_time(pid).ok();
-        let pidfd = pidfd_open(pid).ok();
+        let (pidfd, start_time) = open_readings(
+            || pidfd_open(pid),
+            || process_start_time(pid),
+            |pidfd| still_numbered(pidfd, pid),
+        )
+        .ok_or_else(|| pin_failure(pid))?;
         if pidfd.is_none() && start_time.is_none() {
             return Err(pin_failure(pid));
         }
@@ -666,6 +670,30 @@ impl PidPin {
         };
         pidfd_ready_with_timeout(fd, timeout_ms)
     }
+}
+
+/// The readings of [`PidPin::open`], in the order that makes them one
+/// process: the pidfd, then the start time, then the pidfd again. A number
+/// can change hands between any two readings, but not while the process
+/// behind the pidfd still holds it; so only then is the start time its own.
+/// `None`: it gave the number up in between.
+pub(crate) fn open_readings<F>(
+    open: impl FnOnce() -> io::Result<F>,
+    start_time: impl FnOnce() -> io::Result<u64>,
+    still_numbered: impl FnOnce(&F) -> bool,
+) -> Option<(Option<F>, Option<u64>)> {
+    let pidfd = open().ok();
+    let start_time = start_time().ok();
+    match &pidfd {
+        Some(pidfd) if !still_numbered(pidfd) => None,
+        _ => Some((pidfd, start_time)),
+    }
+}
+
+/// Whether the process behind `pidfd` still holds `pid`: it runs, or it ended
+/// and nobody has collected it yet.
+fn still_numbered(pidfd: &OwnedFd, pid: u32) -> bool {
+    matches!(pidfd_ready(pidfd), Ok(false)) || pid_of_pidfd(pidfd.as_fd()) == Some(pid)
 }
 
 /// The pidfd arm of [`PidPin::generation_sameness`]: a readable pidfd

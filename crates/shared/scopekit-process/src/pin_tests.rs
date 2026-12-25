@@ -302,3 +302,113 @@ fn a_thread_reads_as_its_leaders_group() {
     assert_ne!(held.0, leader);
     assert_eq!(held.1, Some(leader), "thread {}", held.0);
 }
+
+/// Who holds one number, for readings that are taken one after another.
+struct Number {
+    /// The start time of the process that holds it now.
+    holder: Cell<u64>,
+    reads: Cell<u32>,
+    /// After which reading the holder ends, is collected, and a new process
+    /// takes the number. `0`: before the first.
+    changes_after: u32,
+}
+
+impl Number {
+    fn new(changes_after: u32) -> Self {
+        let number = Self {
+            holder: Cell::new(100),
+            reads: Cell::new(0),
+            changes_after,
+        };
+        if changes_after == 0 {
+            number.holder.set(200);
+        }
+        number
+    }
+
+    fn read<T>(&self, reading: impl FnOnce(u64) -> T) -> T {
+        let value = reading(self.holder.get());
+        self.reads.set(self.reads.get() + 1);
+        if self.reads.get() == self.changes_after {
+            self.holder.set(200);
+        }
+        value
+    }
+}
+
+/// The pidfd (named here by the start time of the process behind it) and the
+/// start time must be of one process, wherever the number changes hands.
+#[test]
+fn a_number_that_changes_hands_while_it_is_pinned_is_refused() {
+    let pin = |number: &Number| {
+        open_readings(
+            || number.read(Ok::<u64, io::Error>),
+            || number.read(Ok::<u64, io::Error>),
+            |pidfd| number.read(|holder| holder == *pidfd),
+        )
+    };
+    for (changes_after, expected) in [
+        (0, Some((Some(200), Some(200)))),
+        (1, None),
+        (2, None),
+        (3, Some((Some(100), Some(100)))),
+    ] {
+        assert_eq!(
+            pin(&Number::new(changes_after)),
+            expected,
+            "the number changed hands after reading {changes_after}"
+        );
+    }
+}
+
+/// Without a pidfd the start time alone stands, as before; an unread start
+/// time beside a held pidfd stays unknown.
+#[test]
+fn readings_that_fail_leave_what_the_others_say() {
+    let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
+    assert_eq!(
+        open_readings::<u64>(|| Err(denied()), || Ok(100), |_| unreachable!()),
+        Some((None, Some(100)))
+    );
+    assert_eq!(
+        open_readings(|| Ok(7u64), || Err(denied()), |_| true),
+        Some((Some(7), None))
+    );
+    assert_eq!(
+        open_readings::<u64>(|| Err(denied()), || Err(denied()), |_| unreachable!()),
+        Some((None, None))
+    );
+}
+
+/// A process that ended and that nobody has collected still holds its number,
+/// so it can be pinned as before; once collected it cannot.
+#[test]
+fn a_finished_uncollected_process_still_pins_with_its_start_time() {
+    let mut child = SleepChild(
+        Command::new("sleep")
+            .arg("30")
+            .die_with_parent()
+            .spawn()
+            .expect("a child to end"),
+    );
+    let pid = child.0.id();
+    let start = process_start_time(pid).expect("the child's start time");
+    let held = PidPin::open(pid).expect("pin the live child");
+    child.0.kill().expect("end the child");
+    assert!(held.wait_ready(Some(Duration::from_secs(10))).unwrap());
+    assert!(process_is_zombie(pid), "the child is not collected yet");
+    let pin = PidPin::open(pid).expect("an uncollected process can be pinned");
+    assert_eq!(pin.start_time(), Some(start));
+    assert_eq!(
+        pin.id().map(|id| (id.number(), id.start_time())),
+        Some((pid, start))
+    );
+    assert_eq!(pin.original_exited(), Ok(true));
+    let pidfd = pidfd_open(pid).expect("a pidfd of the uncollected child");
+    child.0.wait().expect("collect the child");
+    assert_eq!(
+        pid_of_pidfd(pidfd.as_fd()),
+        None,
+        "a collected process has no number"
+    );
+}

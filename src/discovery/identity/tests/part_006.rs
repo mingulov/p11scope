@@ -107,6 +107,37 @@
         );
     }
 
+    /// Another mode while the bytes are read is no change of the bytes: the
+    /// file is read once more, and the programs that use it keep it.
+    #[test]
+    fn a_file_whose_mode_changes_while_it_is_read_is_pinned() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("other-mode.so");
+        std::fs::copy("/bin/sh", &path).unwrap();
+        let mapping = mapping_file_key(&open_object(&path).unwrap()).unwrap();
+        let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
+        let mut module = test_fixture::module(object_key(mapping));
+        module.view = view.id();
+        module.mount_namespace = view.mount_namespace();
+        module.path = path.display().to_string();
+        module.tables.clear();
+        let _hook = BeforeHashHookGuard::install(move |_| {
+            // The new ctime differs from that of the copy.
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o711)).unwrap();
+        });
+        let (pinned, skipped) = pin_scanned_view_objects(
+            &view,
+            std::slice::from_ref(&module),
+            &mut CaptureWorkBudget::default(),
+        )
+        .unwrap();
+        assert_eq!(pinned.pinned().count(), 1, "{skipped:?}");
+        assert!(skipped.is_empty(), "{skipped:?}");
+        assert_eq!(pinned.check_unchanged(), Ok(true));
+    }
+
     #[test]
     fn a_deadline_expiring_at_the_actual_hash_gate_reads_no_object_bytes() {
         use crate::discovery::scan::SCAN_DEADLINE_REASON;

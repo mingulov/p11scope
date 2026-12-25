@@ -830,7 +830,7 @@ pub(super) fn pin_scanned_object_inner(
             object_key(found),
         ));
     }
-    let before = pin_of(&file).map_err(PinOutcome::for_fstat_error)?;
+    let mut before = pin_of(&file).map_err(PinOutcome::for_fstat_error)?;
     let mapped = budget
         .retained_mapped_identity(&file)
         .map(Ok)
@@ -858,7 +858,7 @@ pub(super) fn pin_scanned_object_inner(
     // A repeat pin of the unchanged file reuses the cached inspection with zero
     // reads. The key's (device, inode) is the mountinfo-validated identity above.
     let validated = object_key(found);
-    let cache_key =
+    let mut cache_key =
         InspectedFileKey::for_open_file(&file, validated.device, validated.inode, before)
             .map_err(PinOutcome::for_fstat_error)?;
     // On filesystems without unique inode numbers the key cannot name one
@@ -887,29 +887,47 @@ pub(super) fn pin_scanned_object_inner(
     // never trusted, so the per-object allowance must not refuse a
     // large provider the window still admits. Bytes charged in
     // earlier passes re-read free (owner resume offset).
-    let inspected = inspect_file_with_reader_exporting(
-        &file,
-        |file, bytes, offset| {
-            read_hash_chunk_with_resume(
-                file,
-                bytes,
-                offset,
-                &mut *budget,
-                cacheable.then_some(cache_key),
-                None,
-            )
-        },
-        &standard_function_names(),
-    )
-    .map_err(|error| PinOutcome::for_inspect_error(&error))?;
-    budget.pass_owner().drop_hash_resume(&cache_key);
-    // The pin was taken before the bytes were hashed; a write that lands during the
-    // hash must not become the baseline the capture trusts.
-    // The clock read precedes the verification it timestamps.
-    let verified_ns = crate::attach::monotonic_ns();
-    if pin_of(&file).map_err(PinOutcome::for_fstat_error)? != before {
-        return Err(PinOutcome::for_changed_mid_read());
-    }
+    let mut first_digest = None;
+    let (inspected, verified_ns) = loop {
+        let inspected = inspect_file_with_reader_exporting(
+            &file,
+            |file, bytes, offset| {
+                read_hash_chunk_with_resume(
+                    file,
+                    bytes,
+                    offset,
+                    &mut *budget,
+                    cacheable.then_some(cache_key),
+                    None,
+                )
+            },
+            &standard_function_names(),
+        )
+        .map_err(|error| PinOutcome::for_inspect_error(&error))?;
+        budget.pass_owner().drop_hash_resume(&cache_key);
+        // The pin was taken before the bytes were hashed; a write that lands during the
+        // hash must not become the baseline the capture trusts.
+        // The clock read precedes the verification it timestamps.
+        let verified_ns = crate::attach::monotonic_ns();
+        let now = pin_of(&file).map_err(PinOutcome::for_fstat_error)?;
+        let same_bytes = first_digest.as_ref().is_none_or(|first: &Option<String>| {
+            first.is_some() && *first == inspected.identity.sha256
+        });
+        if now == before && same_bytes {
+            break (inspected, verified_ns);
+        }
+        // New times or another mode do not say that the bytes changed, and
+        // without its file a running program would lose its row: one more
+        // reading tells. It must give the same bytes and stay undisturbed.
+        if first_digest.is_some() || now.parts().1 != before.parts().1 {
+            return Err(PinOutcome::for_changed_mid_read());
+        }
+        first_digest = Some(inspected.identity.sha256);
+        before = now;
+        cache_key =
+            InspectedFileKey::for_open_file(&file, validated.device, validated.inode, before)
+                .map_err(PinOutcome::for_fstat_error)?;
+    };
     // Only the stable read lands here: a file that changed mid-read is never cached.
     if cacheable {
         budget.note_inspected_file(cache_key, inspected.clone());

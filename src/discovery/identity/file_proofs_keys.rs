@@ -55,6 +55,18 @@ pub(crate) fn note_map_files_lacking() {
 }
 
 impl Entry {
+    /// What the kernel shows for a mapping of this file, where that names no
+    /// other file: never on overlayfs, on a filesystem whose inode numbers
+    /// can repeat, or for an entry that stands for several files.
+    pub(super) fn mapped_as_one_file(&self) -> Option<MappedFile> {
+        self.mapped.filter(|mapped| {
+            self.readable_again()
+                && !self.collapsed
+                && retainable_for(mapped, &self.file)
+                && file_inodes_are_unique(&self.file)
+        })
+    }
+
     pub(super) fn reusable_mapped_file(&self) -> Option<MappedFile> {
         self.mapped.filter(|mapped| {
             !self.overlay

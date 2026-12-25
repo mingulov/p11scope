@@ -269,7 +269,7 @@ pub(crate) struct RetainedInventoryTarget {
 pub(crate) struct RetainedMappedIdentities {
     pub(super) files: BTreeMap<StatFileId, RetainedMappedIdentity>,
     /// The targets themselves, by the file that the kernel shows for a
-    /// mapping of each.
+    /// mapping of each. Only those whose numbers name one file.
     held: BTreeMap<StatFileId, Entry>,
 }
 
@@ -290,7 +290,7 @@ impl RetainedMappedIdentities {
             if target.changed.get() {
                 continue;
             }
-            if let Some(mapped) = entry.mapped.filter(|_| entry.readable_again()) {
+            if let Some(mapped) = entry.mapped_as_one_file() {
                 result
                     .held
                     .entry(mapped.identity)

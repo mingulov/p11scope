@@ -884,12 +884,18 @@
         let dir = tempfile::tempdir().unwrap();
         let (mut staged, path, file) = staged_real_pin(&dir, "provider.so", key);
         let kernel_file = StatFileId::from_metadata(&file.metadata().unwrap());
+        const EXT4: u64 = 0xef53;
+        const FUSE: u64 = 0x6573_5546;
+        const NINE_P: u64 = 0x0102_1997;
+        let shown = |fs_magic| {
+            Some(MappedFile {
+                identity: kernel_file,
+                fs_magic,
+            })
+        };
         for entry in staged.by_id.values_mut() {
             entry.overlay = false;
-            entry.mapped = Some(MappedFile {
-                identity: kernel_file,
-                fs_magic: None,
-            });
+            entry.mapped = shown(Some(EXT4));
         }
         let id = staged.pinned().next().unwrap().id;
         let held = staged.retain_inventory_target(id).unwrap();
@@ -905,7 +911,21 @@
         assert!(targets.held_entry(&raw, None).is_none());
         let other = StatFileId::from_metadata(&dir.path().metadata().unwrap());
         assert!(targets.held_entry(&raw, Some(other)).is_none());
+        // Where a number can mean another file, the file is opened and read.
+        let answers = |target: &RetainedInventoryTarget| {
+            RetainedMappedIdentities::from_targets([target])
+                .held_entry(&raw, Some(kernel_file))
+                .is_some()
+        };
+        for magic in [Some(FUSE), Some(NINE_P), None] {
+            let mut target = held.share();
+            target.entry.mapped = shown(magic);
+            assert!(!answers(&target), "{magic:?}");
+        }
+        let mut target = held.share();
+        target.entry.collapsed = true;
+        assert!(!answers(&target));
+        assert!(answers(&held));
         held.changed.set(true);
-        let targets = RetainedMappedIdentities::from_targets([&held]);
-        assert!(targets.held_entry(&raw, Some(kernel_file)).is_none());
+        assert!(!answers(&held));
     }

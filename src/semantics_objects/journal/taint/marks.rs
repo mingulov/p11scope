@@ -221,9 +221,12 @@ impl JournalAdapter {
         // Shed history is observed-but-unattributed
         // (attach-observed-like), so a void fencing it lifts the
         // quarantine for fresh births above; timely binding still
-        // lifts through `untaint_shed_image`.
-        let evidence = self.stream.consumed_through();
-        self.taint_image_at(image, TaintCause::OtherCallerRefused, Some(evidence));
+        // lifts through `untaint_shed_image`. The records of the lost
+        // calls are read only after this decision: a void that ended
+        // right before them must not lift it, so the evidence is the next
+        // position. Without one (`None`) no void lifts it.
+        let evidence = self.stream.consumed_through().checked_add(1);
+        self.taint_image_at(image, TaintCause::OtherCallerRefused, evidence);
         true
     }
 

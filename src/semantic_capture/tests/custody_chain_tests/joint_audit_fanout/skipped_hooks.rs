@@ -3,6 +3,8 @@
 
 use super::*;
 
+#[path = "lost_after_skip.rs"]
+mod lost_after_skip;
 #[path = "repeated_skips.rs"]
 mod repeated_skips;
 
@@ -16,6 +18,8 @@ struct SigningScene {
     /// Both processes load this many modules and use them in turn.
     modules: u32,
     sequence: u64,
+    /// Calls of other processes that ended before they could be routed.
+    tool_calls: u64,
 }
 
 const OTHER: ImageIdentity = ImageIdentity {
@@ -59,6 +63,7 @@ impl SigningScene {
             other,
             modules,
             sequence: 0,
+            tool_calls: 0,
         };
         scene.call("C_CreateObject");
         scene
@@ -188,11 +193,11 @@ impl SigningScene {
         events(self);
         self.drain();
         let fate = self.fate() - before;
-        // Every call that was lost is counted under the skipped hooks.
+        // Every other call that was lost is counted under the skipped hooks.
         let held = self.machine.scene.real.h0.0.borrow();
         let named = held.capture.router.unknown_counts();
         assert_eq!(
-            named.values().sum::<u64>(),
+            named.values().sum::<u64>() - self.tool_calls,
             named.get(&UnknownReason::FaultEra).copied().unwrap_or(0),
             "{named:?}"
         );

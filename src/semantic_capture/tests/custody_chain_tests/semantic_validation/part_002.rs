@@ -491,9 +491,13 @@ impl CaptureIo for HeldIo {
         if let Some(refusal) = self.script.receipt_refusal {
             return Err(refusal);
         }
+        // A process that ended has nothing to read.
+        let Some((_, image)) = self.targets.get(&pin.pid()) else {
+            return Err(CurrentReceiptRefusal::Custody);
+        };
         let (_, local, global) = self.scan_input(endpoint.file_slot);
         Ok(ReceiptState {
-            image: self.targets[&pin.pid()].1,
+            image: *image,
             epochs: CompleteEpochs {
                 local: u64::from(local),
                 global: u64::from(global),
@@ -555,7 +559,10 @@ impl CaptureIo for HeldIo {
         if self.script.fail_file == Some(endpoint.file_slot) {
             return Err(ImageQueryRefusal::Unstable);
         }
-        self.scan_proof(self.targets[&pin.pid()].1, endpoint, fence)
+        let Some((_, image)) = self.targets.get(&pin.pid()) else {
+            return Err(ImageQueryRefusal::Custody);
+        };
+        self.scan_proof(*image, endpoint, fence)
     }
     fn storage_null(&mut self) -> Option<u64> {
         NativeSpy::bump(&self.script.spy.storage, 1);

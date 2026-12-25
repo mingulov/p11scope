@@ -889,3 +889,33 @@ fn object_journal_long_open_call_spans_seals() {
     assert!(closed.prefix.open_keys().is_empty());
     assert_eq!(scene.model.project().objects.len(), 50);
 }
+
+#[test]
+fn a_refusal_right_after_a_void_covers_the_records_still_to_be_read() {
+    // The refusal is decided before the records of its batch are read, so a
+    // void that ended just before that batch says nothing about them.
+    let mut scene = Scene::new(image_default());
+    let tool = (COOKIE + 11, EXEC);
+    let create = function_id("C_CreateObject");
+    assert_eq!(
+        scene.ingest(&begin_bytes(1, 1, create, 0)),
+        JournalDisposition::BeginAdmitted
+    );
+    let _ = scene
+        .adapter
+        .void_ingest_break_inner(&mut scene.model, JournalGap::IngestBreakLoss);
+    scene.adapter.stream.invalidated = false;
+    assert!(scene.adapter.refuse_other_caller_image(tool));
+    let begin = begin_bytes_image(2, 1, create, 0, tool);
+    assert_eq!(scene.ingest(&begin), JournalDisposition::Refused);
+    let end = end_bytes(&begin, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50);
+    scene.ingest(&end);
+    assert!(scene.adapter.unbound_staging_images_for_test().is_empty());
+    assert!(!scene.adapter.taint_lifts_at_fence_for_test(tool));
+
+    // The next void covers those records, and with them the refusal.
+    let _ = scene
+        .adapter
+        .void_ingest_break_inner(&mut scene.model, JournalGap::IngestBreakLoss);
+    assert!(scene.adapter.taint_lifts_at_fence_for_test(tool));
+}

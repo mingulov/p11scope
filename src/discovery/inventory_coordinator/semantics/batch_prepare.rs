@@ -53,6 +53,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             self.record_semantic_drop(&batch);
             return None;
         }
+        self.accept_bound_after_loss(domain);
         let observed_ns = batch.observed_ns();
         let batch_awaiting = batch.awaiting_floor();
         let batch_shed = batch.shed_floor();
@@ -384,7 +385,16 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                                     None => reasons.push((label, 1u64)),
                                 }
                             }
+                            // The call stays named for its own process; the
+                            // histories of the others have no part in it.
+                            let own_loss = shed_reason.is_some()
+                                && other_caller.is_none()
+                                && self.lost_before_its_history(domain, call_image);
                             match (token, other_caller) {
+                                (Some(at), None) if own_loss => {
+                                    staged_positions.push(Some(at));
+                                    refuse_images.insert((cookie, call_image.exec_id));
+                                }
                                 // Another caller's lost call is disposed
                                 // for the bound callers' history.
                                 (Some(at), Some(_)) => {

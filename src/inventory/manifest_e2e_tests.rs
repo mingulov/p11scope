@@ -35,3 +35,4 @@ mod churn_cell;
 include!("manifest_e2e_tests/part_007.rs");
 include!("manifest_e2e_tests/part_008.rs");
 include!("manifest_e2e_tests/part_009.rs");
+include!("manifest_e2e_tests/part_010.rs");

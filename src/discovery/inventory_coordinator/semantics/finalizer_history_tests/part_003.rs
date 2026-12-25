@@ -231,53 +231,123 @@ fn refused_other_caller_sheds_after_its_own_binding_keep_the_bound_history() {
     assert_eq!(unrouted_subject_calls(&coordinator, BLOCKING), 0);
 }
 
+/// A bound process loses a call. Its loss ends the key histories when the
+/// journal follows one of its own, and nobody else's when there is none.
 #[test]
-fn bound_other_caller_without_a_refusal_still_barriers() {
+fn a_lost_call_barriers_only_beside_a_history_of_its_own_process() {
     use crate::semantics_objects::journal::H3DispositionEvidence;
-    // Twin: a second bound caller that was never refused in the
-    // journal could still hold Joint history, so its unrouted call
-    // is a bound caller's own loss and barriers as today.
+    const SIGNER: ImageIdentity = ImageIdentity {
+        task_cookie: 41,
+        exec_id: 1,
+    };
+    const TOOL: ImageIdentity = ImageIdentity {
+        task_cookie: 77,
+        exec_id: 3,
+    };
+    // The program the journal follows of the tool's process: none, this one,
+    // or the one it ran before its exec.
+    for (followed, whole) in [(None, true), (Some(3), false), (Some(2), false)] {
+        let (mut coordinator, mut lane, domain) = drop_test_lanes();
+        bind_image(&mut coordinator, domain, 9, SIGNER);
+        bind_image(&mut coordinator, domain, 10, TOOL);
+        let journal = coordinator.joint_capture.adapter_mut();
+        journal.begin_history_for_test((SIGNER.task_cookie, SIGNER.exec_id));
+        if let Some(exec_id) = followed {
+            journal.begin_history_for_test((TOOL.task_cookie, exec_id));
+        }
+        let evidence = commit_outcomes(
+            &mut coordinator,
+            &mut lane,
+            domain,
+            vec![
+                invalidation_at(
+                    domain,
+                    crate::semantic_capture::InvalidationScope::CoverageFailed,
+                    1,
+                ),
+                unrouted_call(domain, TOOL.task_cookie, 2),
+            ],
+        );
+        if whole {
+            assert!(
+                matches!(
+                    evidence,
+                    H3DispositionEvidence::Clean {
+                        staged_max: 2,
+                        pending_floor: None
+                    }
+                ),
+                "the signer's history has no part in the tool's loss: {evidence:?}"
+            );
+        } else {
+            assert!(
+                matches!(evidence, H3DispositionEvidence::StagedLoss { barrier: 2 }),
+                "the tool's own history has a hole (exec {followed:?}): {evidence:?}"
+            );
+        }
+        // The call is named for its process either way.
+        assert_eq!(lane.shed_calls_disclosed(), 1);
+        coordinator.registry_mut().stage_settled_aggregates();
+        coordinator.registry_mut().publish();
+        assert_eq!(unrouted_subject_calls(&coordinator, BLOCKING), 1);
+        assert_eq!(unrouted_subject_calls(&coordinator, OTHER), 0);
+    }
+}
+
+/// The records of the quantum with the loss are read after its calls are
+/// judged, so the process is let in with the next one, not with the same.
+#[test]
+fn a_bound_process_enters_key_tracking_behind_its_lost_call() {
     let (mut coordinator, mut lane, domain) = drop_test_lanes();
-    bind_image(
-        &mut coordinator,
-        domain,
-        9,
-        ImageIdentity {
-            task_cookie: 41,
-            exec_id: 1,
-        },
-    );
-    bind_image(
-        &mut coordinator,
-        domain,
-        10,
-        ImageIdentity {
-            task_cookie: 77,
-            exec_id: 3,
-        },
-    );
-    let evidence = commit_outcomes(
+    let tool = ImageIdentity {
+        task_cookie: 77,
+        exec_id: 3,
+    };
+    bind_image(&mut coordinator, domain, 10, tool);
+    commit_outcomes(
         &mut coordinator,
         &mut lane,
         domain,
-        vec![
-            invalidation_at(
-                domain,
-                crate::semantic_capture::InvalidationScope::CoverageFailed,
-                1,
-            ),
-            unrouted_call(domain, 77, 2),
-        ],
+        vec![unrouted_call(domain, 77, 2)],
     );
-    assert!(
-        matches!(evidence, H3DispositionEvidence::StagedLoss { barrier: 2 }),
-        "an unrefused bound caller's shed still barriers: {evidence:?}"
+    let refused = |coordinator: &InventoryCoordinator<OsProcessSource>| {
+        coordinator
+            .joint_capture
+            .adapter()
+            .image_refused((tool.task_cookie, tool.exec_id))
+    };
+    assert!(refused(&coordinator), "its records of this quantum are dropped");
+    commit_outcomes(
+        &mut coordinator,
+        &mut lane,
+        domain,
+        vec![invalidation_at(
+            domain,
+            crate::semantic_capture::InvalidationScope::CoverageFailed,
+            3,
+        )],
     );
-    assert_eq!(lane.shed_calls_disclosed(), 1);
-    // Settle: accumulated sheds disclose before the row assertion.
-    coordinator.registry_mut().stage_settled_aggregates();
-    coordinator.registry_mut().publish();
-    assert_eq!(unrouted_subject_calls(&coordinator, BLOCKING), 1);
+    assert!(!refused(&coordinator), "its history may begin");
+}
+
+/// Without another call there is no next batch: the passes let it in.
+#[test]
+fn a_quiet_bound_process_is_not_refused_for_good() {
+    let (mut coordinator, mut lane, domain) = drop_test_lanes();
+    let tool = ImageIdentity {
+        task_cookie: 77,
+        exec_id: 3,
+    };
+    bind_image(&mut coordinator, domain, 10, tool);
+    commit_outcomes(
+        &mut coordinator,
+        &mut lane,
+        domain,
+        vec![unrouted_call(domain, 77, 2)],
+    );
+    assert!(coordinator.joint_capture.adapter().image_refused((77, 3)));
+    apply_own_passes(&mut coordinator, 4);
+    assert!(!coordinator.joint_capture.adapter().image_refused((77, 3)));
 }
 
 #[test]
@@ -454,6 +524,12 @@ fn shed_taint_lifts_when_image_binds_within_grace() {
             exec_id: 3,
         },
     );
+    let journal = coordinator.joint_capture.adapter_mut();
+    assert!(
+        !journal.image_refused((77, 3)),
+        "binding within grace lifts the shed-taint"
+    );
+    journal.begin_history_for_test((77, 3));
     let second = commit_outcomes(
         &mut coordinator,
         &mut lane,
@@ -469,7 +545,7 @@ fn shed_taint_lifts_when_image_binds_within_grace() {
     );
     assert!(
         !coordinator.joint_capture.adapter().image_refused((77, 3)),
-        "binding within grace lifts the shed-taint"
+        "a followed process is not refused for its loss"
     );
     assert!(
         matches!(second, H3DispositionEvidence::StagedLoss { barrier: 5 }),

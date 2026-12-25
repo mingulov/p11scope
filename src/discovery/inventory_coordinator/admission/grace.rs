@@ -49,6 +49,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Advance the pass clock by one. Every place that completes a pass
     /// comes through here, so none can forget to expire the grace.
     pub(in super::super) fn advance_pass_clock(&mut self) {
+        // A bound process that stays quiet brings no batch to accept it with:
+        // the grace must not run out on it.
+        let last = self.scan_pass.number();
+        self.accept_bound(|_, first| last.saturating_sub(first) + 1 >= LATE_BIND_PASSES);
         let pass = self.scan_pass.advance();
         self.admission
             .grace
@@ -84,6 +88,58 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .bound_in_grace(domain, key, self.scan_pass.number())
         {
             self.joint_capture.adapter_mut().untaint_shed_image(key);
+        }
+    }
+
+    /// Whether a call lost by this process leaves every key history whole: the
+    /// process is known, and the journal never began a history of it. What it
+    /// loses is its own, and its history begins behind the loss.
+    pub(in super::super) fn lost_before_its_history(
+        &self,
+        domain: NativeDomainId,
+        image: ImageIdentity,
+    ) -> bool {
+        image.task_cookie != 0
+            && self
+                .semantic_bindings
+                .find_by_image(domain, image)
+                .is_some()
+            && !self
+                .joint_capture
+                .adapter()
+                .has_history_of(image.task_cookie)
+    }
+
+    /// A bound process that lost a call before its history began was refused
+    /// for the records of that quantum. They are read by now: from here on
+    /// its history may begin.
+    pub(in super::super) fn accept_bound_after_loss(&mut self, domain: NativeDomainId) {
+        self.accept_bound(|of, _| of == domain);
+    }
+
+    /// Accept the refused images `due` picks, by domain and pass of the
+    /// refusal, as far as they are bound.
+    fn accept_bound(&mut self, due: impl Fn(NativeDomainId, u64) -> bool) {
+        let bound: Vec<(NativeDomainId, ImageIdentity)> = self
+            .admission
+            .grace
+            .iter()
+            .filter(|((cookie, _), first)| due(cookie.domain(), **first))
+            .map(|((cookie, exec_id), _)| {
+                let image = ImageIdentity {
+                    task_cookie: cookie.ticket(),
+                    exec_id: *exec_id,
+                };
+                (cookie.domain(), image)
+            })
+            .filter(|(domain, image)| {
+                self.semantic_bindings
+                    .find_by_image(*domain, *image)
+                    .is_some()
+            })
+            .collect();
+        for (domain, image) in bound {
+            self.accept_late_binding(domain, image);
         }
     }
 

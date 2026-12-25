@@ -182,6 +182,20 @@ impl JournalAdapter {
         self.domains.keys.len()
     }
 
+    /// Test-only: begin a key history of one process, as its attested birth
+    /// does.
+    #[cfg(test)]
+    pub(crate) fn begin_history_for_test(&mut self, image: (u64, u64)) {
+        assert!(self.domains.insert_key(JournalDomainKey {
+            domain_tag: 1,
+            caller: 1,
+            cookie: image.0,
+            exec: image.1,
+            router: 1,
+            incarnation: 0,
+        }));
+    }
+
     /// Test-only count of rows decided seals' applications visited after
     /// their prepay so far.
     #[cfg(test)]

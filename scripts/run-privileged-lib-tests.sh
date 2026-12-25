@@ -799,6 +799,10 @@ inventory::manifest_e2e_tests::privileged_inventory_pid_key_operations_attach_af
 # stayed provider must seat the seal and the stable workload's rows must
 # populate. Prints KEYOPS_CHURN lines (about two minutes).
 inventory::manifest_e2e_tests::privileged_inventory_system_key_operations_seat_through_provider_churn
+# A signer that runs all the time and forty short tools beside it: the tools end
+# before they can be followed, and every signature of the signer stays in its one
+# key row. Prints SHORT_TOOLS lines (about a minute).
+inventory::manifest_e2e_tests::privileged_inventory_system_short_tools_leave_the_signers_key_row_whole
 # Key-sizes Task 4 privacy canary: the same live shape over a
 # sentinel-guarded sign+verify workload (64-byte K3YS1Z3CANARY! guards
 # beside the S length cell and the V buffers). The marker must appear

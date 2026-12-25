@@ -227,6 +227,17 @@ impl JournalAdapter {
         true
     }
 
+    /// Whether the journal ever began a key history of this process, under
+    /// any program it ran. Without one, nothing the process did can leave a
+    /// hole in a history.
+    pub(crate) fn has_history_of(&self, task_cookie: u64) -> bool {
+        self.domains
+            .image_keys()
+            .range((task_cookie, 0)..=(task_cookie, u64::MAX))
+            .next()
+            .is_some()
+    }
+
     /// Whether the journal refuses future proof for this image (tainted,
     /// or untracked past taint saturation).
     pub(crate) fn image_refused(&self, image: (u64, u64)) -> bool {

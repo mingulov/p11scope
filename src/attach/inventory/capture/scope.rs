@@ -247,6 +247,10 @@ impl DomainCookie {
         self.domain
     }
 
+    pub(crate) fn ticket(&self) -> u64 {
+        self.cookie
+    }
+
     /// A scripted ticket for binder tests (never a host read).
     #[cfg(test)]
     pub(crate) fn scripted(domain: NativeDomainId, cookie: u64) -> Self {

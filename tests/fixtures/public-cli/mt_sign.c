@@ -16,6 +16,7 @@
  * Gate discipline (as mt_mixed): only C_Initialize/C_GetSlotList run
  * before READY; keygen, logins and every counted call happen after the
  * gate opens. MT_MIXED_HOLD=1 holds after LEDGER for capture windows.
+ * MT_SIGN_PAUSE_MS=N sleeps N ms after every signature.
  * Any unexpected return exits nonzero with no LEDGER.
  */
 #define _GNU_SOURCE
@@ -113,6 +114,8 @@ static void *worker(void *arg)
     mech.mechanism = CKM_SHA256_RSA_PKCS;
     mech.pParameter = NULL;
     mech.ulParameterLen = 0;
+    const char *pause = getenv("MT_SIGN_PAUSE_MS");
+    useconds_t pause_us = pause ? (useconds_t)atol(pause) * 1000 : 0;
     for (int i = 0; i < G_SIGNS; i++) {
         rv = F(G_FNS, 42, CK_RV (*)(CK_SESSION_HANDLE, CK_MECHANISM *, CK_OBJECT_HANDLE))(
             session, &mech, G_PRIV);
@@ -126,6 +129,8 @@ static void *worker(void *arg)
         out->sign++;
         if (rv != CKR_OK)
             die("C_Sign", rv);
+        if (pause_us)
+            usleep(pause_us);
     }
     rv = F(G_FNS, 13, CK_RV (*)(CK_SESSION_HANDLE))(session);
     if (rv != CKR_OK)

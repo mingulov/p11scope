@@ -331,17 +331,35 @@ fn a_skip_before_the_first_scan_does_not_end_key_tracking() {
         scene.skip(2);
     });
     assert_eq!((fate.joined, fate.signed), (0, 0));
-    // The loss before the first seal ends the first key histories too: their
-    // calls count without a key, and the report names it.
-    let first = scene.batch();
-    let all = scene.all_of(5);
-    assert_eq!(first, Fate { signed: 0, ..all }, "{:#?}", scene.rows());
+    // No history had begun, so none ends: the first ones begin behind the loss.
     scene.assert_recovered();
+    scene.assert_recovered();
+    let registry = scene.machine.scene.real.scene.coordinator.registry_mut();
+    registry.stage_settled_aggregates();
+    registry.publish();
+    // 4 keys made and 16 signatures of three calls each.
+    let named = |row: &String| row.contains("semantic calls unrouted: 52 calls");
     let rows = scene.rows();
-    for caller in ["CallerId(0)", "CallerId(1)"] {
-        let named = |row: &String| row.contains(caller) && row.contains("history_loss");
-        assert!(rows.iter().any(named), "{rows:#?}");
-    }
+    assert!(rows.iter().any(named), "{rows:#?}");
+}
+
+/// The program replaced its key before its history began, and those calls were
+/// lost. The later signatures go to a key nothing is known about, never to
+/// the first one, whose creation was read.
+#[test]
+fn signatures_after_an_early_loss_do_not_go_to_a_key_created_before() {
+    let mut scene = SigningScene::new(2);
+    let fate = scene.course(|scene| {
+        scene.sign(4);
+        scene.call("C_CreateObject");
+        scene.skip(2);
+    });
+    assert_eq!((fate.joined, fate.signed), (0, 0));
+    scene.assert_recovered();
+    let registry = scene.machine.scene.real.scene.coordinator.registry();
+    let report = registry.joint_observations(1);
+    let origins: Vec<&str> = report.objects.iter().map(|key| key.origin).collect();
+    assert_eq!(origins, ["first_observed"; 4], "{:#?}", scene.rows());
 }
 
 /// A program starts, or a browser wakes up: hooks are skipped while nobody

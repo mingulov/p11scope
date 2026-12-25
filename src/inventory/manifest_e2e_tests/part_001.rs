@@ -251,6 +251,22 @@ impl E2eWorkload {
         threads: u32,
         signs: u32,
     ) -> Result<E2eProcess> {
+        self.spawn_mt_sign_paused(out, module, gate, (threads, signs), 0)
+    }
+
+    /// One thread that signs `SIGNER_SIGNS` times, some 25 s long.
+    fn spawn_paced_signer(&self, out: &Path, module: &str, gate: &Path) -> Result<E2eProcess> {
+        self.spawn_mt_sign_paused(out, module, gate, (1, SIGNER_SIGNS), 50)
+    }
+
+    fn spawn_mt_sign_paused(
+        &self,
+        out: &Path,
+        module: &str,
+        gate: &Path,
+        (threads, signs): (u32, u32),
+        pause_ms: u32,
+    ) -> Result<E2eProcess> {
         use std::os::unix::fs::OpenOptionsExt as _;
 
         ensure!(!gate.exists(), "gate {} pre-exists", gate.display());
@@ -273,6 +289,7 @@ impl E2eWorkload {
             ])
             .env("SOFTHSM2_CONF", &self.conf)
             .env("MT_MIXED_HOLD", "1")
+            .env("MT_SIGN_PAUSE_MS", pause_ms.to_string())
             .stdin(Stdio::null())
             .stdout(private_log(out)?)
             .stderr(private_log(&stderr)?)

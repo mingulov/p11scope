@@ -128,6 +128,9 @@ fn joint_h3_loss_then_pending_carries_baseline_through_coordinator() {
         .project()
         .objects;
     let coordinator = &mut fixture.scene.real.scene.coordinator;
+    // C has a key history: only then does its lost call leave a hole.
+    let journal = coordinator.joint_capture_mut().adapter_mut();
+    journal.begin_history_for_test((c_image.task_cookie, c_image.exec_id));
     coordinator.stage_semantic_batch(batch1);
     coordinator
         .prepare_staged_semantic_batch(&mut fixture.scene.real.lane, None)

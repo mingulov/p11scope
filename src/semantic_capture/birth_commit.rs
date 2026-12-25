@@ -167,9 +167,7 @@ impl SemanticCapture {
     }
 
     /// The three latches never clear, so each is a final refusal with
-    /// its own slot (checked in this order); only a domain or health
-    /// mismatch, which a later tick can catch up, stays the contention
-    /// retry. One owner for every birth gate.
+    /// its own slot (checked in this order). One owner for every birth gate.
     pub(super) fn capture_ended_refusal(
         &self,
     ) -> Result<(), crate::attach::BirthObservationRefusal> {
@@ -203,7 +201,7 @@ impl SemanticCapture {
         let same_time =
             health.fault == self.fault.fault() || self.calls_precede_skip(io, health.fault);
         if !same_time || health.sticky != self.fault.sticky() || health.sticky != 0 {
-            return Err(Refusal::CurrentPartition);
+            return Err(Refusal::HooksMoved);
         }
         Ok(())
     }

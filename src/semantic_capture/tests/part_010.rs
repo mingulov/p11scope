@@ -365,7 +365,7 @@ fn joint_birth_recheck_catches_receipt_read_health_drift() {
     }
     assert_eq!(
         outcomes,
-        vec![(Err(Refusal::CurrentPartition), 0), (Ok(()), 2)],
+        vec![(Err(Refusal::HooksMoved), 0), (Ok(()), 2)],
         "a drift during the receipt read refuses before any row read; steady health takes"
     );
 }

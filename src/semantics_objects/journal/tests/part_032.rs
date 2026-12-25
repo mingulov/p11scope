@@ -32,6 +32,7 @@ fn seal_bootstrap_arm_names_cover_every_variant() {
         Take::Stopped,
         Take::AuthorityExhausted,
         Take::CoverageFailed,
+        Take::HooksMoved,
     ];
     assert_eq!(takes.len(), SealBootstrapCounts::TAKE_ARMS);
     let mut seen = [false; SealBootstrapCounts::TAKE_ARMS];
@@ -88,6 +89,7 @@ fn seal_bootstrap_arm_names_cover_every_variant() {
                 assert_eq!((index, name), (23, Some("AuthorityExhausted")))
             }
             Take::CoverageFailed => assert_eq!((index, name), (24, Some("CoverageFailed"))),
+            Take::HooksMoved => assert_eq!((index, name), (25, Some("HooksMoved"))),
         }
     }
     assert!(

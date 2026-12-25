@@ -45,8 +45,8 @@ pub(crate) trait BirthRowReader {
 /// `CaptureDrift` and `WitnessStale` name a witness that no longer
 /// matches live truth, while `TakeDeadline` and `SessionBorrowed`
 /// name a take that may succeed on retry. `CurrentPartition` keeps
-/// only the unclassified residue (capture-health and native-read
-/// failures); it still retries like any unknown take.
+/// only the unclassified residue (native-read failures); it still
+/// retries like any unknown take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BirthObservationRefusal {
     CurrentPartition,
@@ -132,6 +132,10 @@ pub(crate) enum BirthObservationRefusal {
     /// The capture's image coverage failed permanently: the latch
     /// never clears, so this is final like [`Self::Stopped`].
     CoverageFailed,
+    /// Our hooks were skipped or failed since the calls in question were
+    /// proved. Only the next batch's audit takes the new count, and that
+    /// batch waits behind this seal: no retry can succeed.
+    HooksMoved,
 }
 
 impl BirthObservationRefusal {

@@ -482,6 +482,7 @@ fn seal_failure_delivery_disposition_retries_partition_take() {
         Refusal::Stopped,
         Refusal::AuthorityExhausted,
         Refusal::CoverageFailed,
+        Refusal::HooksMoved,
     ] {
         assert_eq!(
             failure(JournalGap::BootstrapMismatch, Some(refusal)).delivery_disposition(),

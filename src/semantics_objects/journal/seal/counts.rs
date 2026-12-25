@@ -33,7 +33,7 @@ impl SealBootstrapCounts {
     /// variant. A new variant extends this count, the name table and
     /// the index match together (the index match is exhaustive, so a
     /// new variant fails to compile until it is placed).
-    pub(crate) const TAKE_ARMS: usize = 25;
+    pub(crate) const TAKE_ARMS: usize = 26;
     /// Re-verify-failure slots: one per `BirthRefusal` variant,
     /// with the same extend-together rule.
     pub(crate) const REVERIFY_ARMS: usize = 8;
@@ -65,6 +65,7 @@ impl SealBootstrapCounts {
         "Stopped",
         "AuthorityExhausted",
         "CoverageFailed",
+        "HooksMoved",
     ];
     /// Re-verify-failure slot names in index order.
     pub(in crate::semantics_objects::journal) const REVERIFY_ARM_NAMES: [&'static str;
@@ -109,6 +110,7 @@ impl SealBootstrapCounts {
             Stopped => 22,
             AuthorityExhausted => 23,
             CoverageFailed => 24,
+            HooksMoved => 25,
         }
     }
 

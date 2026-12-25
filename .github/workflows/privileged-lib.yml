@@ -395,7 +395,7 @@ jobs:
             ${{ github.workspace }}/lib-cells-out/v6.12.111/v6.12.111/cell-*.log
           if-no-files-found: error
           retention-days: 7
-  # Proves that the shards ran every listed cell and holds the campaign floor,
+  # Proves that the shards ran every listed cell and checks the branch expectations,
   # then runs the btrfs and overlay cells on the same runner.
   privileged-summary:
     needs: privileged-shard
@@ -448,7 +448,7 @@ jobs:
             bad=1
           fi
           test "$bad" -eq 0
-      - name: Enforce the campaign floor and branch expectations
+      - name: Enforce the branch expectations
         shell: bash
         run: |
           set -euo pipefail
@@ -461,18 +461,7 @@ jobs:
           want = {line.strip() for line in Path(sys.argv[1]).read_text().splitlines() if line.strip()}
           full = [line for line in Path(sys.argv[2]).read_text().splitlines() if line.strip()]
           campaign = json.loads(Path(sys.argv[3]).read_text())
-          assert campaign.get("schema") == "p11scope/privileged-campaign/v1", "floor schema"
-          floor = campaign["default_floor"]
-          cells = campaign["default_cells"]
-          assert floor == len(cells), "floor count must equal the listed names"
-          assert len(cells) == len(set(cells)), "floor names must be unique"
-          print(f"floor {floor}, listed {len(want)}")
-          if len(want) < floor:
-              raise SystemExit(f"listed count {len(want)} dropped below the floor {floor}")
-          missing = sorted(set(cells) - want)
-          if missing:
-              raise SystemExit("curated names disappeared without a reviewed floor edit: " + ", ".join(missing[:5]))
-          print(f"floor ok: all {len(cells)} curated names listed")
+          assert campaign.get("schema") == "p11scope/privileged-campaign/v1", "campaign schema"
           branches = {line.split()[1]: line for line in full if len(line.split()) >= 2}
           expectations = campaign.get("branch_expectations", {})
           checked = 0

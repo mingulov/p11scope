@@ -926,26 +926,6 @@ class CampaignDataTests(unittest.TestCase):
             public.get("inventory-provider-info-pid"), "provider-info-exact"
         )
 
-    def test_floor_file_is_consistent_with_the_runner(self):
-        campaign = json.loads(CAMPAIGN.read_text(encoding="utf-8"))
-        self.assertEqual(campaign.get("schema"), "p11scope/privileged-campaign/v1")
-        floor = campaign["default_floor"]
-        cells = campaign["default_cells"]
-        self.assertEqual(floor, len(cells))
-        self.assertEqual(len(cells), len(set(cells)))
-        # The floor names are the runner's DEFAULT_TESTS plus the default
-        # build's alternative member, in runner order.
-        runner = (ROOT / "scripts" / "run-privileged-lib-tests.sh").read_text(encoding="utf-8")
-        def array(name):
-            body = re.search(rf"{name}=\(\n(.*?)\n\)", runner, re.S).group(1)
-            return [line.strip() for line in body.splitlines()
-                    if line.strip() and not line.strip().startswith("#")]
-        expected = array("DEFAULT_TESTS") + ["attach::tests::full_root_load_refusal_is_classified"]
-        self.assertEqual(cells, expected,
-                         "campaign floor drifted from the runner: edit "
-                         "tests/privileged-campaign.json default_cells in runner order "
-                         "and set default_floor to the cell count")
-
     def test_pkcs11_check_campaign_pins_match_the_cell_script(self):
         # The external suite pins live in privileged-campaign.json (not lib
         # tests) and the cell script must match

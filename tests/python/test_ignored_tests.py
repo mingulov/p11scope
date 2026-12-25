@@ -1977,7 +1977,7 @@ class IgnoredTestsTests(unittest.TestCase):
                          result.stdout + result.stderr)
         # The fake models a default build: exactly one load-gate
         # alternative beside DEFAULT_TESTS. A name that disappears is caught
-        # by the campaign floor, so no total is written here.
+        # by check-ignored-tests.py, so no total is written here.
         self.assertIn(f"default ({len(lists['DEFAULT_TESTS']) + 1})", result.stdout)
         self.assertIn("btrfs (18, --include-btrfs only)", result.stdout)
         self.assertIn("overlay (14, --include-overlay only)", result.stdout)

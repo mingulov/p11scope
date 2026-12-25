@@ -87,6 +87,10 @@ versioned separately and are opaque, exact dispatch keys.
 - `inventory -v` gave a number of caller images behind "unidentified use"
   that counted records, not images. The number is gone; the next line lists
   the processes.
+- Stopping `inventory --key-operations` when much work was still staged, for
+  example after many very short programs, is less likely to end with
+  `joint finish settle bound reached` and exit status 1: the last results are
+  now worked through without a pause between small pieces of work.
 - `inventory --event-log` with a bare file name such as `events.jsonl`, in a
   directory where an earlier run had left rotated files, lost the event log
   at the first rotation: the run numbered its rotations from 1 again, found

@@ -1,4 +1,3 @@
-
 #[test]
 fn joint_prior_sealed_fixture_keeps_nonempty_original_two_domain_effects() {
     let mut fixture = CanonicalFanoutScene::prior_sealed();
@@ -209,7 +208,7 @@ impl JointBirthEvidenceSource for NativeFrameBirths<'_> {
         &mut self,
         target: &JointFeedTarget,
         binding: &SemanticCallerBinding,
- _cut: crate::semantics_objects::journal::SealCut,
+        _cut: crate::semantics_objects::journal::SealCut,
     ) -> Result<SessionBirthEvidence, BirthObservationRefusal> {
         assert_eq!(target.caller(), binding.caller());
         let (_, witness, rows) = self
@@ -254,7 +253,7 @@ impl JointBirthEvidenceSource for RefuseOneBirth<'_> {
         &mut self,
         target: &JointFeedTarget,
         binding: &SemanticCallerBinding,
- cut: crate::semantics_objects::journal::SealCut,
+        cut: crate::semantics_objects::journal::SealCut,
     ) -> Result<SessionBirthEvidence, BirthObservationRefusal> {
         self.inner.unreadable = self.refused == Some(target.caller());
         self.inner.take_for(target, binding, cut)
@@ -275,7 +274,7 @@ impl JointBirthEvidenceSource for FailTakesAlways {
         &mut self,
         _target: &JointFeedTarget,
         _binding: &SemanticCallerBinding,
- _cut: crate::semantics_objects::journal::SealCut,
+        _cut: crate::semantics_objects::journal::SealCut,
     ) -> Result<SessionBirthEvidence, BirthObservationRefusal> {
         Err(self.refusal)
     }
@@ -320,7 +319,7 @@ impl JointBirthEvidenceSource for FailTakeOnce<'_> {
         &mut self,
         target: &JointFeedTarget,
         binding: &SemanticCallerBinding,
- cut: crate::semantics_objects::journal::SealCut,
+        cut: crate::semantics_objects::journal::SealCut,
     ) -> Result<SessionBirthEvidence, BirthObservationRefusal> {
         if self.fail {
             self.fail = false;
@@ -351,7 +350,7 @@ impl crate::inventory_semantics::JointNativeIo for HeldCommitNative<'_> {
         capture: &SemanticCapture,
         attached: &crate::attach::AttachedSemanticSet,
         binding: &SemanticCallerBinding,
- _cut: crate::semantics_objects::journal::SealCut,
+        _cut: crate::semantics_objects::journal::SealCut,
     ) -> Result<SessionBirthEvidence, BirthObservationRefusal> {
         let (births, faults) = self.reads.get();
         self.reads.set((births + 1, faults));
@@ -455,6 +454,7 @@ fn joint_commit_io_shares_capture_and_fresh_native_reads() {
                     &scene.producers,
                     &mut frame,
                     &mut remaining,
+                    crate::clock::now(),
                 )
             })
             .expect("one disjoint borrow of the original H0 owner")
@@ -582,6 +582,7 @@ fn joint_commit_io_absorb_counts_distinct_move_once_per_budget() {
                     &scene.producers,
                     &mut frame,
                     &mut remaining,
+                    crate::clock::now(),
                 )
             })
             .expect("one disjoint borrow of the original H0 owner")
@@ -656,6 +657,7 @@ fn joint_commit_io_foreign_and_busy_reads_preserve_originals() {
                 &foreign,
                 &mut frame,
                 &mut remaining,
+                crate::clock::now(),
             )
         })
         .unwrap()
@@ -695,6 +697,7 @@ fn joint_commit_io_foreign_and_busy_reads_preserve_originals() {
                 &scene.producers,
                 &mut frame,
                 &mut zero,
+                crate::clock::now(),
             )
         })
         .unwrap()
@@ -724,7 +727,11 @@ fn joint_commit_io_foreign_and_busy_reads_preserve_originals() {
             let own = bindings.get(targets[0].caller()).unwrap();
             let other = bindings.get(targets[1].caller()).unwrap();
             assert!(matches!(
-                births.take_for(&targets[0], other, crate::semantics_objects::journal::SealCut::scripted(0, 0)),
+                births.take_for(
+                    &targets[0],
+                    other,
+                    crate::semantics_objects::journal::SealCut::scripted(0, 0)
+                ),
                 Err(BirthObservationRefusal::BindingMismatch)
             ));
             assert_eq!(
@@ -737,7 +744,11 @@ fn joint_commit_io_foreign_and_busy_reads_preserve_originals() {
                 // Borrow contention names itself; the refusal still
                 // precedes either native read and still retries.
                 assert!(matches!(
-                    births.take_for(&targets[0], own, crate::semantics_objects::journal::SealCut::scripted(0, 0)),
+                    births.take_for(
+                        &targets[0],
+                        own,
+                        crate::semantics_objects::journal::SealCut::scripted(0, 0)
+                    ),
                     Err(BirthObservationRefusal::SessionBorrowed)
                 ));
                 assert_eq!(
@@ -747,7 +758,15 @@ fn joint_commit_io_foreign_and_busy_reads_preserve_originals() {
                 );
             } else {
                 assert_eq!(fault.fault_epoch(), Ok(0));
-                assert!(births.take_for(&targets[0], own, crate::semantics_objects::journal::SealCut::scripted(0, 0)).is_ok());
+                assert!(
+                    births
+                        .take_for(
+                            &targets[0],
+                            own,
+                            crate::semantics_objects::journal::SealCut::scripted(0, 0)
+                        )
+                        .is_ok()
+                );
             }
         })
         .unwrap();

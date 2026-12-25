@@ -19,6 +19,7 @@ impl LiveJointMachine {
         q: Option<&CollectedFinishQ>,
     ) -> (Phase, Result<Step, SemanticRefusal>) {
         let before = budget.remaining_actions;
+        let deadline = budget.deadline;
         let final_original = self.finish.is_final_original(identity);
         #[cfg(test)]
         let wedged = self.posed.no_progress_poll();
@@ -36,7 +37,7 @@ impl LiveJointMachine {
                         &mut frame,
                         disposed,
                         completed,
-                        &mut budget.remaining_actions,
+                        budget,
                     )
                 } else {
                     coordinator.commit_joint_batch_with_io(
@@ -44,6 +45,7 @@ impl LiveJointMachine {
                         &self.producers,
                         &mut frame,
                         &mut budget.remaining_actions,
+                        deadline,
                     )
                 }
             })

@@ -49,6 +49,8 @@ pub(in crate::discovery::engine::inventory_coordinator) struct JointCommitInput<
     births: &'a mut dyn JointBirthEvidenceSource,
     fault: &'a dyn FaultEpoch,
     pub(super) remaining: &'a mut usize,
+    /// When the poll that lends `remaining` ends.
+    deadline: Instant,
     pub(super) finish: Option<FinishCommitOutput<'a>>,
 }
 
@@ -283,6 +285,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 births,
                 fault,
                 remaining,
+                deadline: crate::clock::now(),
                 finish: None,
             }),
             None,
@@ -297,6 +300,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         producers: &SessionDrainProducers,
         frame: &mut Option<IngestedJointQuantum>,
         remaining: &mut usize,
+        deadline: Instant,
     ) -> Result<JointCommitProgress> {
         let (continuation, births, fault) = io.into_parts();
         self.commit_batch_inner(
@@ -309,6 +313,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 births,
                 fault,
                 remaining,
+                deadline,
                 finish: None,
             }),
             None,
@@ -322,7 +327,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         frame: &mut Option<IngestedJointQuantum>,
         disposed: &mut Option<DisposedJointQuantum>,
         completed: &mut Option<CompletedJointFinish>,
-        remaining: &mut usize,
+        budget: &mut crate::inventory_semantics::JointWorkBudget,
     ) -> Result<JointCommitProgress> {
         let (continuation, births, fault) = io.into_parts();
         self.commit_batch_inner(
@@ -334,7 +339,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 frame,
                 births,
                 fault,
-                remaining,
+                remaining: &mut budget.remaining_actions,
+                deadline: budget.deadline,
                 finish: Some(FinishCommitOutput {
                     disposed,
                     completed,
@@ -426,6 +432,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             births,
             fault,
             remaining,
+            deadline,
             mut finish,
         } = input;
         if self
@@ -490,6 +497,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
         let mut births = BorrowedBirths(births);
         let fault = BorrowedFault(fault);
+        // A seal looks through the staged rows one bounded slice at a time. An
+        // unfinished look costs no action, so it goes on while the poll has
+        // time, with no more slices than the poll has actions.
+        let mut more_slices = remaining.saturating_sub(1);
         // A seal reads its process. The reads of a pass share its time, so
         // the frame waits for the next pass once that is used up.
         while *remaining != 0 && !births.read_pass_over() {
@@ -502,12 +513,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // (advance, effect, visit) draws from this shared action
             // pool exactly as before per-row metering; an unfinished
             // scan resumes on the next call's slice.
+            let mut seal_scan = crate::semantics_objects::journal::SEAL_CREDIT_UNITS;
+            let mut deliver_scan = crate::semantics_objects::journal::SEAL_CREDIT_UNITS;
             let outcome = {
                 let mut ports = self
                     .joint_frame_ports(producers)
                     .map_err(|reason| anyhow::anyhow!("Joint service ports refused: {reason:?}"))?;
                 let held = frame.as_mut().expect("same original service frame");
-                held.seal_next_credited(&mut ports, &mut births, &fault, remaining)
+                held.seal_next_credited(&mut ports, &mut births, &fault, &mut seal_scan, remaining)
             };
             self.joint_commit.seal_diagnosis.record(&outcome);
             outcome.map_err(|reason| anyhow::anyhow!("Joint seal refused: {reason:?}"))?;
@@ -519,7 +532,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 // Stack-local: the ports borrow the coordinator while the
                 // slice records, so the run total folds in after they drop.
                 let mut deliver = DeliverDiagnosis::default();
-                held.deliver_next_credited(&mut ports, remaining, &mut deliver)
+                held.deliver_next_credited(&mut ports, &mut deliver_scan, remaining, &mut deliver)
                     .map_err(|reason| anyhow::anyhow!("Joint delivery refused: {reason:?}"))?;
                 self.joint_commit.seal_diagnosis.deliver.absorb(&deliver);
             }
@@ -529,7 +542,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 return self.complete_joint_output(disposed, finish.as_mut(), producers);
             }
             if *remaining == before {
-                break; // Same-frontier retry or real future-input dependency.
+                let unfinished_look = seal_scan == 0 || deliver_scan == 0;
+                if !unfinished_look || more_slices == 0 || crate::clock::now() >= deadline {
+                    break; // Same-frontier retry or real future-input dependency.
+                }
+                more_slices -= 1;
             }
         }
         Ok(JointCommitProgress::Pending)

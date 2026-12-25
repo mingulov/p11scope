@@ -18,18 +18,18 @@ impl IngestedJointQuantum {
         self.deliver_next_inner(ports, &mut pools, diagnosis)
     }
 
-    /// Machine delivery call: the disposed-frame terminal scan draws
-    /// from a fresh [`super::super::SEAL_CREDIT_UNITS`] slice while every
-    /// effect draws from the shared action pool; an unfinished scan
-    /// resumes on the next call's slice.
+    /// Machine delivery call: the disposed-frame terminal scan draws from
+    /// `scan`, the caller's fresh [`super::super::SEAL_CREDIT_UNITS`] slice,
+    /// while every effect draws from the shared action pool; an unfinished
+    /// scan resumes on the next call's slice.
     pub(crate) fn deliver_next_credited(
         &mut self,
         ports: &mut JointPublicationPorts<'_>,
+        scan: &mut usize,
         steps: &mut usize,
         diagnosis: &mut DeliverDiagnosis,
     ) -> Result<QuantumSealProgress, RawQuantumRefusal> {
-        let mut scan = super::super::SEAL_CREDIT_UNITS;
-        let mut pools = super::super::SealPools::split(&mut scan, steps);
+        let mut pools = super::super::SealPools::split(scan, steps);
         self.deliver_next_inner(ports, &mut pools, diagnosis)
     }
 

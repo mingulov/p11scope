@@ -77,13 +77,11 @@ impl JointStaging {
             self.watchdog_unsealed = self.watchdog_unsealed.saturating_add(1);
         }
         let was_joint = self.mode == FeedMode::Joint;
+        self.leave_joint();
         if was_joint || self.selected_receipt.is_some() {
-            self.mode = FeedMode::S1Only;
             self.segment_resumable = false;
             self.degraded_window = Some(DegradedWindow::Watchdog);
         }
-        self.reseeded_segment = false;
-        self.reseeded_stuck_streak = 0;
         was_joint
     }
 
@@ -123,6 +121,16 @@ impl JointStaging {
         }
     }
 
+    /// Every end of a segment passes here, so what belongs to one segment
+    /// never reaches the next. Returns whether its calls left every handle
+    /// proved.
+    fn leave_joint(&mut self) -> bool {
+        self.mode = FeedMode::S1Only;
+        self.reseeded_segment = false;
+        self.reseeded_stuck_streak = 0;
+        self.handles_unproved.take().is_none()
+    }
+
     /// End the current Joint segment: degrade to S1Only and open
     /// the degraded window in which direct reductions count under
     /// this ending's reason until the next clean point resumes. The
@@ -130,10 +138,8 @@ impl JointStaging {
     /// a below-fence receipt never resumes onto it. Nor does any receipt of
     /// this birth once a call may have changed what its handles name.
     pub(super) fn close_segment(&mut self, loss: bool, resumable: bool, fence: Option<u64>) {
-        self.mode = FeedMode::S1Only;
-        self.segment_resumable = resumable && self.handles_unproved.take().is_none();
-        self.reseeded_segment = false;
-        self.reseeded_stuck_streak = 0;
+        let handles_proved = self.leave_joint();
+        self.segment_resumable = resumable && handles_proved;
         self.record_fence(fence);
         if loss {
             self.degraded_loss = true;

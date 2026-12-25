@@ -24,7 +24,7 @@ impl JournalAdapter {
         fault: &impl FaultEpoch,
     ) -> Result<SealSuccess, SealFailure> {
         let requested = self.retained_failure_domain(bootstrap);
-        self.seal_inner(model, audit, bootstrap, frontier, births, fault)
+        self.seal_inner(model, audit, bootstrap, frontier, births, fault, None)
             .map_err(|mut failure| {
                 if matches!(failure.scope, SealFailureScope::Unqualified)
                     && failure.gap != JournalGap::DrainMismatch
@@ -91,7 +91,32 @@ impl JournalAdapter {
         Ok(())
     }
 
+    /// [`Self::seal`] with the table a batch delivery walks, as the frame
+    /// asks for it.
     #[cfg(test)]
+    pub(crate) fn seal_for_batch_for_test(
+        &mut self,
+        model: &mut ObjectSemantics,
+        audit: &JournalAuditReceipt,
+        bootstrap: &BootstrapReceipt,
+        births: &mut impl BirthEvidenceSource,
+        fault: &impl FaultEpoch,
+    ) -> Result<SealSuccess, SealFailure> {
+        let frontier = self.consumed_frontier();
+        let replay = ReplayPreparation::for_test(self, model);
+        self.seal_inner(
+            model,
+            audit,
+            bootstrap,
+            frontier,
+            births,
+            fault,
+            Some(replay),
+        )
+    }
+
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::semantics_objects::journal) fn seal_inner(
         &mut self,
         model: &mut ObjectSemantics,
@@ -100,6 +125,7 @@ impl JournalAdapter {
         frontier: ConsumptionOrdinal,
         births: &mut impl BirthEvidenceSource,
         fault: &impl FaultEpoch,
+        replay: Option<ReplayPreparation>,
     ) -> Result<SealSuccess, SealFailure> {
         let mark = self.rejection_mark();
         let outcome = (|| {
@@ -115,7 +141,7 @@ impl JournalAdapter {
                 bootstrap,
                 ConsumptionOrdinal(frontier),
                 births,
-                None,
+                replay,
                 &mut barrier,
                 &mut pools,
             ) {

@@ -180,6 +180,16 @@ impl<'frame> SealBatchDelivery<'frame> {
 }
 
 impl SealSuccess {
+    /// Deliver this seal from its beginning, as the frame does.
+    #[cfg(test)]
+    pub(crate) fn with_batch_for_test<R>(
+        &self,
+        work: impl FnOnce(&mut SealBatchDelivery<'_>) -> R,
+    ) -> R {
+        let mut cursor = SealReplayCursor::default();
+        work(&mut SealBatchDelivery::new(self, &mut cursor))
+    }
+
     pub(crate) fn effects_for_step(&self, step: &SealReplayStep) -> Option<&[ObjectEffect]> {
         if !self.prefix.owns_step(step) {
             return None;
@@ -310,6 +320,16 @@ impl ReplayPreparation {
             invalid: false,
             _locator_storage: locator_storage,
         })
+    }
+
+    /// Storage from a pool of its own, for a seal outside any frame.
+    #[cfg(test)]
+    pub(super) fn for_test(adapter: &JournalAdapter, model: &ObjectSemantics) -> Self {
+        let bounds = ReplayBounds::sample(adapter, model).expect("bounded");
+        let pool = crate::semantics_edge::resources::SemanticResourcePool::default();
+        let bytes = bounds.temporary_bytes().expect("bounded");
+        let storage = pool.reserver().reserve(bytes).expect("an empty pool");
+        Self::allocate(bounds, storage).expect("the paid storage")
     }
 
     pub(super) fn take_calls(&mut self) -> Vec<SealedCall> {

@@ -1,4 +1,3 @@
-
 /// Off-mode drops lengths on the direct path too: wrap and unwrap
 /// directs infer families with the flag off while every size reads
 /// unknown with zero size completions.
@@ -433,4 +432,161 @@ fn keymeta_seal_carries_no_length_without_capture() {
         None,
         "a base-form END settles with no length"
     );
+}
+
+/// Seal what the scene ingested under `receipt` and deliver it to the feed
+/// as one batch, the way the frame does.
+fn deliver_batch(
+    scene: &mut JointScene,
+    staging: &mut JointStaging,
+    joint: &mut EdgeSemantics,
+    keyuse: &mut KeyUseReducer,
+    receipt: &BootstrapReceipt,
+    epoch: u64,
+) -> crate::semantics_key_use::SealBatchProgress {
+    scene.install_closure();
+    let audit = JournalAuditReceipt::scripted(
+        epoch,
+        epoch,
+        None,
+        0,
+        H3DispositionEvidence::scripted_clean(scene.fixture.h0_allocated_below() - 1),
+        scene.fixture.attachment().generation(),
+    );
+    let mut births = ScriptedBirthSource::once(SessionBirthEvidence::scripted_for_receipt(receipt));
+    let seal = scene
+        .adapter
+        .seal_for_batch_for_test(
+            &mut scene.model,
+            &audit,
+            receipt,
+            &mut births,
+            &SteadyFaultCell(epoch),
+        )
+        .expect("the batch seals");
+    let mut sink: Vec<OperationEffect> = Vec::new();
+    let mut remaining = 1024;
+    let (progress, _) = seal.with_batch_for_test(|batch| {
+        staging.apply_seal_batch(
+            batch,
+            &scene.model,
+            scene.adapter.ledger_mut(),
+            joint,
+            keyuse,
+            crate::discovery::caller_registry::instance_input::RegistryInstanceId::from_raw(3),
+            &mut sink,
+            None,
+            &mut remaining,
+        )
+    });
+    progress
+}
+
+/// A call the journal never saw begin may have changed a handle, so the uses
+/// behind it have no key and the history ends. That doubt ends with it: the
+/// history a new birth starts names the keys it sees.
+#[test]
+fn a_doubt_about_a_handle_ends_with_its_own_history() {
+    use crate::semantics_key_use::SealBatchProgress;
+
+    const OLD_KEY: u64 = 0xA1A1_A1A1_A1A1_A1A1;
+    const NEW_KEY: u64 = 0xB2B2_B2B2_B2B2_B2B2;
+    let create = |key| ShapedS1 {
+        session: Some(7),
+        result: Some(key),
+        ..ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0)
+    };
+    let sign = |key| ShapedS1 {
+        session: Some(7),
+        input0: Some((key, 1)),
+        ..ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture())
+    };
+    let named_uses = |keyuse: &KeyUseReducer| -> u64 {
+        keyuse.aggregates().values().map(|row| row.started).sum()
+    };
+    let mut scene = JointScene::new();
+    let bootstrap = scene.bootstrap();
+    let mut staging = JointStaging::select_joint(Some(&bootstrap));
+    let mut joint = EdgeSemantics::default();
+    let mut keyuse = KeyUseReducer::new();
+
+    prepare_call(&mut scene, &mut staging, &create(OLD_KEY));
+    prepare_call(&mut scene, &mut staging, &sign(OLD_KEY));
+    let progress = deliver_batch(
+        &mut scene,
+        &mut staging,
+        &mut joint,
+        &mut keyuse,
+        &bootstrap,
+        7,
+    );
+    assert!(
+        matches!(progress, SealBatchProgress::Complete { .. }),
+        "{progress:?}"
+    );
+    assert_eq!(named_uses(&keyuse), 1, "a use in a whole history");
+
+    // Only its return was seen.
+    let destroy = ShapedS1 {
+        session: Some(7),
+        input0: Some((OLD_KEY, 1)),
+        ..ShapedS1::shaped("C_DestroyObject", CkRv::OK.0, 0, 0)
+    };
+    attest_and_stage(&mut scene, &mut staging, &destroy);
+    prepare_call(&mut scene, &mut staging, &sign(OLD_KEY));
+    let progress = deliver_batch(
+        &mut scene,
+        &mut staging,
+        &mut joint,
+        &mut keyuse,
+        &bootstrap,
+        7,
+    );
+    assert!(
+        matches!(progress, SealBatchProgress::Ended { calls: 2, .. }),
+        "{progress:?}"
+    );
+    assert_eq!(named_uses(&keyuse), 1, "no key behind the unknown call");
+    assert_eq!(staging.mode(), FeedMode::S1Only);
+
+    // The old history dies with a call of a program image that is gone, and
+    // the next call starts its successor.
+    let getattr = crate::kinds::function_id("C_GetAttributeValue").unwrap();
+    let last = scene
+        .fixture
+        .admit_session_function(SESSION, "C_GetAttributeValue");
+    scene.adapter.attest_key(&last).expect("call attests");
+    let last = begin_bytes(9, 1, getattr, 0);
+    scene.ingest(&last);
+    scene.ingest_ordinary(ordinary_for(&last, CkRv::SESSION_HANDLE_INVALID.0));
+    let reason = p11scope_ebpf_common::object_journal::JOURNAL_REASON_EXEC_EXIT;
+    scene.ingest(&abandon_bytes(9, 1, reason, (COOKIE, EXEC)));
+    let fence = scene
+        .seal_with_fault_before(6, 7, 8)
+        .expect_err("the old history is refused")
+        .fence
+        .expect("and fenced");
+    let (admitted, _, proof) = ingest_and_attest(&mut scene, &create(NEW_KEY));
+    assert_ne!(proof, scene.proof, "a successor");
+    let grant = SessionBirthGrant::scripted(
+        proof,
+        BirthKind::AbsenceAppearance,
+        fence,
+        scene.fixture.attachment().generation(),
+    );
+    let fresh = BootstrapReceipt::attest(&scene.adapter, &grant).expect("the birth attests");
+    assert!(staging.reselect_joint(&fresh), "the new history starts");
+    stage_admitted(&mut scene, &mut staging, &admitted);
+    prepare_call(&mut scene, &mut staging, &sign(NEW_KEY));
+    let progress = deliver_batch(&mut scene, &mut staging, &mut joint, &mut keyuse, &fresh, 8);
+    assert_eq!(
+        named_uses(&keyuse),
+        2,
+        "a use in the new history has its key: {progress:?}"
+    );
+    assert!(
+        matches!(progress, SealBatchProgress::Complete { .. }),
+        "{progress:?}"
+    );
+    assert_eq!(staging.mode(), FeedMode::Joint, "the new history goes on");
 }

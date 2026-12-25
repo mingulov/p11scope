@@ -119,10 +119,10 @@ pub(in crate::discovery::scan) fn decode_candidate(
         let Resolved::File {
             permissions,
             path,
+            raw_path,
             device,
             inode,
             file_offset,
-            ..
         } = maps.resolve(value)
         else {
             // Anonymous or unmapped ⇒ not a function table, unless the
@@ -157,7 +157,19 @@ pub(in crate::discovery::scan) fn decode_candidate(
             short_prefix = true;
             break;
         }
-        let MappedPath::Usable(path) = path else {
+        // A library that was replaced on disk is scanned through its own
+        // mapping. Its functions are named as the library is, and the pin
+        // decides whether this deleted file is held.
+        let own_file = table_owner
+            .is_some_and(|(owner, number, _)| number != 0 && (owner, number) == (device, inode));
+        let path = match path {
+            MappedPath::Usable(path) => Some(path.display().to_string()),
+            MappedPath::Unusable { .. } if own_file && raw_path.ends_with(b" (deleted)") => {
+                Some(String::from_utf8_lossy(&raw_path).into_owned())
+            }
+            MappedPath::Unusable { .. } => None,
+        };
+        let Some(path) = path else {
             // Deleted/ambiguous pathname ⇒ cannot become an attach target,
             // unless the failure is a mislabelled tail past a complete
             // legacy prefix. The mapping is executable (a non-executable
@@ -169,12 +181,7 @@ pub(in crate::discovery::scan) fn decode_candidate(
             short_prefix = true;
             break;
         };
-        slots.push(Some((
-            path.display().to_string(),
-            device,
-            inode,
-            file_offset,
-        )));
+        slots.push(Some((path, device, inode, file_offset)));
     }
     // A short accept walked a known prefix, never the declared layout:
     // the `known_prefix` label carries that quirk into surfaces and the

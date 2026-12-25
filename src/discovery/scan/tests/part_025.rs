@@ -854,3 +854,40 @@ fn inventory_huge_dynsym_is_a_per_object_gap_that_leaves_the_pass_running() {
     budget.finish_scan(scan).unwrap();
     budget.finish_window(window).unwrap();
 }
+
+/// A library that a package update replaced goes on in the programs that run:
+/// its table names its own functions. A table never reaches into another
+/// deleted file.
+#[test]
+fn a_deleted_library_keeps_the_functions_of_its_own_table() {
+    let decode = |code: &str| {
+        let maps = parse_maps(
+            format!(
+                "1000-3000 r-xp 00000000 {code}\n\
+                 7000-9000 r--p 00002000 08:01 7 /lib/provider.so (deleted)\n"
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        decode_candidate(
+            LinuxLayout::Lp64,
+            &mislabelled_snapshot(0x2802, 68, 0),
+            0,
+            0x7000,
+            &MapIndex::new(&maps).unwrap(),
+            &mut CaptureWorkBudget::default(),
+            DecodeContext {
+                runtime_view: None,
+                strict_tail: true,
+            },
+        )
+        .expect("within the budget")
+        .map(|(table, _)| table)
+    };
+    let table = decode("08:01 7 /lib/provider.so (deleted)").expect("its own functions");
+    assert_eq!(table.entries.len(), 68);
+    assert!(table.entries.iter().all(|entry| {
+        entry.object.inode == 7 && entry.object_path == "/lib/provider.so (deleted)"
+    }));
+    assert!(decode("08:01 8 /lib/other.so (deleted)").is_none());
+}

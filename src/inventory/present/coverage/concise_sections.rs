@@ -269,48 +269,36 @@ pub(in crate::inventory_present) fn concise_module_status(
             return "not watched".to_string();
         }
     }
+    // Calls missed before the watch stand beside both a number and "no use".
+    // A single edge names its exact window; several name their count, with the
+    // exact windows in -v and JSON.
+    let with_early_calls = |status: String| {
+        let early = match edges {
+            [edge] => early_window_label(edge),
+            _ => early_windows_label(
+                edges
+                    .iter()
+                    .filter(|edge| edge.uncounted_before_ns().is_some())
+                    .count() as u64,
+                edges.len() as u64,
+            ),
+        };
+        match early {
+            Some(early) => format!("{status}; {early}"),
+            None => status,
+        }
+    };
     let total: u64 = edges.iter().map(|edge| edge.entry_count).sum();
     if total > 0 {
         let noun = if total == 1 { "entry" } else { "entries" };
-        return format!("{total} {noun} observed");
+        return with_early_calls(format!("{total} {noun} observed"));
     }
     if edges
         .iter()
         .all(|edge| matches!(edge.coverage, UseCoverage::WatchedNoUse { .. }))
         && !edges.is_empty()
     {
-        // A pre-watch mapping names its missed window beside the
-        // covered-interval "no use", so concise never reads as a bare
-        // "no use" while calls before the watch were missed. A single
-        // edge names its exact window; several name their count with
-        // the exact windows in -v and JSON.
-        let windows: Vec<u64> = edges
-            .iter()
-            .filter_map(|edge| match &edge.coverage {
-                UseCoverage::WatchedNoUse { since_ns, .. }
-                    if edge.mapping_first_seen_ns > 0 && edge.mapping_first_seen_ns < *since_ns =>
-                {
-                    Some(since_ns.saturating_sub(edge.mapping_first_seen_ns))
-                }
-                _ => None,
-            })
-            .collect();
-        if windows.is_empty() {
-            return "no use in the covered interval".to_string();
-        }
-        if windows.len() == 1 && edges.len() == 1 {
-            let before = crate::render::fmt_ns(Some(windows[0]));
-            return format!(
-                "no use in the covered interval; mapped at least {before} before the watch \
-                 started, earlier calls are not counted"
-            );
-        }
-        return format!(
-            "no use in the covered interval; {} of {} mappings predate the watch, earlier calls \
-             are not counted",
-            windows.len(),
-            edges.len()
-        );
+        return with_early_calls("no use in the covered interval".to_string());
     }
     if edges
         .iter()
@@ -392,6 +380,10 @@ pub(in crate::inventory_present) fn render_verbose_departed(
         if departed.coverage_lossy > 0 {
             label.push_str(" (capture incomplete)");
         }
+        if let Some(early) = early_windows_label(departed.coverage_early, departed.edges) {
+            label.push_str("; ");
+            label.push_str(&early);
+        }
         let _ = writeln!(
             out,
             "application{} {} (ended{folded}) -> module {} [{}]: {label}",
@@ -464,6 +456,10 @@ pub(in crate::inventory_present) fn render_concise_departed(
                 " (+{} mechanisms past the row bound)",
                 departed.mechs_overflow
             ));
+        }
+        if let Some(early) = early_windows_label(departed.coverage_early, departed.edges) {
+            tail.push_str("; ");
+            tail.push_str(&early);
         }
         let _ = writeln!(
             out,

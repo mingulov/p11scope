@@ -312,6 +312,7 @@
           "reason": "scan_only",
           "since_ns": null,
           "state": "unknown",
+          "uncounted_before_ns": null,
           "until_ns": null
         },
         "first_seen_ns": null,
@@ -345,6 +346,7 @@
           "reason": null,
           "since_ns": 100,
           "state": "counted",
+          "uncounted_before_ns": null,
           "until_ns": null
         },
         "first_seen_ns": null,
@@ -408,6 +410,7 @@
           "reason": null,
           "since_ns": 50,
           "state": "watched_no_use",
+          "uncounted_before_ns": null,
           "until_ns": null
         },
         "first_seen_ns": null,
@@ -441,6 +444,7 @@
           "reason": "scan_only",
           "since_ns": null,
           "state": "unknown",
+          "uncounted_before_ns": null,
           "until_ns": null
         },
         "first_seen_ns": null,
@@ -474,6 +478,7 @@
           "reason": "scan_only",
           "since_ns": null,
           "state": "unknown",
+          "uncounted_before_ns": null,
           "until_ns": null
         },
         "first_seen_ns": null,
@@ -507,6 +512,7 @@
           "reason": "scan_only",
           "since_ns": null,
           "state": "unknown",
+          "uncounted_before_ns": null,
           "until_ns": null
         },
         "first_seen_ns": null,
@@ -576,8 +582,10 @@
             "counted": 1,
             "first_min_ns": null,
             "lossy": 0,
+            "mapped_before_watch": 0,
             "pid_exit": 0,
             "since_min_ns": null,
+            "uncounted_before_max_ns": null,
             "unknown": {},
             "until_max_ns": null,
             "until_min_ns": null,
@@ -782,8 +790,10 @@
             "counted": 1,
             "first_min_ns": null,
             "lossy": 0,
+            "mapped_before_watch": 0,
             "pid_exit": 0,
             "since_min_ns": null,
+            "uncounted_before_max_ns": null,
             "unknown": {},
             "until_max_ns": null,
             "until_min_ns": null,

@@ -377,12 +377,22 @@ pub(crate) struct EdgeView {
     pub entry_in_flight: bool,
     pub entry_observation: &'static str,
     pub coverage: UseCoverage,
+    pub probes: Option<LibraryProbes>,
     /// Through when a counted row is complete, once the counting has ended.
     pub counted_until_ns: Option<u64>,
     pub presence: Presence,
     pub capture: Capture,
     pub activity: Activity,
     pub semantics: EdgeSemanticsView,
+}
+
+impl EdgeView {
+    /// Before when calls of this program into this library are not counted;
+    /// see [`UseCoverage::uncounted_before_ns`].
+    pub(crate) fn uncounted_before_ns(&self) -> Option<u64> {
+        self.coverage
+            .uncounted_before_ns(self.mapping_first_seen_ns, self.probes)
+    }
 }
 
 /// A public capture-local instance reference; private routing identity stays

@@ -64,7 +64,8 @@ fn record_skips() -> Recording {
     ];
     let mut signer = pkcs11::call(&client, &folder, &arguments);
     signer.wait_for("ready ", Duration::from_secs(20));
-    // Time for a pass to find the signer's library and to attach to it.
+    // Time for a pass to find the signer's library. The counting probes come
+    // only seconds later, so the first calls are made before them.
     std::thread::sleep(Duration::from_secs(4));
     let gate_ns = crate::attach::monotonic_ns().expect("a clock");
     std::fs::write(&gate, []).expect("open the gate");
@@ -88,12 +89,13 @@ fn record_skips() -> Recording {
     std::thread::sleep(Duration::from_secs(3));
     observer.interrupt();
     let status = observer.wait(Duration::from_secs(90));
-    let made = counter
+    let mut made: Vec<u64> = counter
         .stop(&folder)
         .into_iter()
         .filter(|call| call.pid == signer.pid() && call.file == library)
         .map(|call| call.ns)
         .collect();
+    made.sort_unstable();
     let Some(skipped_by) = skipped_by else {
         disturb::not_run("the kernel ran the program-change hook at every start");
     };
@@ -110,8 +112,9 @@ fn record_skips() -> Recording {
 }
 
 /// A skipped hook does not end the recording: mechanisms are still told after
-/// it, only to the signing program, and every call stands in a row or a named
-/// gap. Whether the capture then stops cleanly is the next test's question.
+/// it, only to the signing program, and every call stands in a row, in a named
+/// gap, or in the time the row names as not counted. Whether the capture then
+/// stops cleanly is the next test's question.
 #[test]
 #[ignore = "privileged: forces skipped hooks with real-time program starts (root, BPF, trace probes)"]
 fn privileged_forced_skipped_program_change_hook_does_not_end_the_recording() {
@@ -147,22 +150,41 @@ fn privileged_forced_skipped_program_change_hook_does_not_end_the_recording() {
         told.iter().all(|(process, _)| *process == signer),
         "mechanisms told for another program: {told:?}"
     );
-    // What it called before the gate may have preceded the probes.
-    let after_gate = made.iter().filter(|made| **made >= gate_ns).count() as u64;
+    // Every call is in a row or in a gap, or it was made before the counting
+    // probes were set and the row names that time.
     let rows = pkcs11::rows(&report, inode);
     let named = pkcs11::named_in_gaps(&report, &[signer]);
-    let accounted = rows.all() + named;
+    let counting = pkcs11::counting(&report, inode);
+    let told = rows.all() + named;
     eprintln!(
-        "made {} of them {after_gate} after the gate: rows {} gaps {named}",
+        "made {}: rows {} gaps {named}, {counting:?}, {} before the first counted call, {} \
+         before the gate",
         made.len(),
-        rows.all()
+        rows.all(),
+        made.iter().filter(|at| **at < counting.since_ns).count(),
+        made.iter().filter(|at| **at < gate_ns).count(),
     );
+    let early = (made.len() as u64)
+        .checked_sub(told)
+        .expect("no more calls told than made") as usize;
+    // Both sides stamp a call in the same probe hit, some microseconds apart.
+    const STAMPS_APART_NS: u64 = 200_000;
+    if let Some(last_early) = early.checked_sub(1).map(|last| made[last]) {
+        assert!(
+            last_early < counting.since_ns + STAMPS_APART_NS,
+            "{early} calls are missing, but fewer were made before the first counted one: \
+             {counting:?}"
+        );
+        assert!(
+            counting
+                .uncounted_before_ns
+                .is_some_and(|before| last_early < before),
+            "{early} calls before the first counted one are missing and not named: {counting:?}"
+        );
+    }
     assert!(
-        after_gate <= accounted && accounted <= made.len() as u64,
-        "{after_gate} to {} calls made, rows {:?} unnamed {} gaps {named}",
-        made.len(),
-        rows.named,
-        rows.unnamed
+        made[early] + STAMPS_APART_NS > counting.since_ns,
+        "calls before the first counted one are told as counted: {counting:?}"
     );
     assert!(
         rows.named.keys().all(|process| *process == signer),

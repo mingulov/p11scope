@@ -79,6 +79,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             claimed_children.contains(&(caller, module)),
         );
         Some(EdgeFoldFacts {
+            uncounted_before_ns: coverage
+                .uncounted_before_ns(edge.mapping_first_seen_ns, self.library_probes(edge)),
             coverage,
             observation,
             semantic_label,

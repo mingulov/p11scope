@@ -500,6 +500,11 @@ at all in a short capture. The calls before it attaches are not counted,
 and the report names them. Use `--prearm-module PATH`
 when first-use coverage matters.
 
+In `inventory`, a program that loads the library in the short time between
+the scan and the moment the probes are set is first seen by the next scan.
+Its row then cannot say that earlier calls are missing:
+`uncounted_before_ns` is `null`.
+
 Since: v0.7.0. Fix: planned with the rework of discovery.
 
 <a id="ki-18"></a>

@@ -241,6 +241,42 @@ impl UseCoverage {
     pub(crate) const fn is_witnessed(&self) -> bool {
         matches!(self, Self::Witnessed { .. })
     }
+
+    /// Before when calls of this edge are not counted: the start of the
+    /// watch, when the library was seen mapped earlier than that. The one
+    /// place that decides it, for every text and the JSON.
+    ///
+    /// `mapped_first_seen_ns` is the start of the pass that saw the mapping,
+    /// which can be before the program loaded the library. So a time before
+    /// the probes were set is no proof by itself: `probes` says whether the
+    /// mapping was seen first. A watch that began again later needs no such
+    /// proof.
+    pub(crate) fn uncounted_before_ns(
+        &self,
+        mapped_first_seen_ns: u64,
+        probes: Option<LibraryProbes>,
+    ) -> Option<u64> {
+        let seen_mapped_first = probes.is_some_and(|probes| probes.after_mapping);
+        let watch_ns = match self {
+            Self::WatchedNoUse { since_ns, .. } => (seen_mapped_first
+                || probes.is_none_or(|probes| probes.set_ns < *since_ns))
+            .then_some(*since_ns)?,
+            // Its own `since_ns` is only the first counted call.
+            Self::Counted { .. } => probes.filter(|_| seen_mapped_first)?.set_ns,
+            Self::Witnessed { .. } | Self::Unknown(_) => return None,
+        };
+        // Zero stands for a mapping whose time is unknown.
+        (mapped_first_seen_ns > 0 && mapped_first_seen_ns < watch_ns).then_some(watch_ns)
+    }
+}
+
+/// The probes of a library, as one program that maps it meets them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LibraryProbes {
+    /// When the last of them was set.
+    pub set_ns: u64,
+    /// The program was seen with the library before that.
+    pub after_mapping: bool,
 }
 
 pub(crate) use p11scope_model::CoverageNote;
@@ -343,6 +379,9 @@ pub(crate) struct EdgeRecord {
     /// Transitions from mapped to absent-while-live observed across
     /// passes (unload/reload evidence).
     pub mapping_interruptions: u64,
+    /// The mapping was seen while a probe of the library was still to be set,
+    /// so calls made before that are missing from the count.
+    pub(super) mapped_before_probes: bool,
     pub entry_count: u64,
     pub entry_saturated: bool,
     /// The call this caller was admitted on, before it is counted.
@@ -377,6 +416,11 @@ pub(crate) struct EdgeRecord {
 }
 
 impl EdgeRecord {
+    /// The library was seen mapped before its probes were all set.
+    pub(crate) fn mapped_before_probes(&self) -> bool {
+        self.mapped_before_probes
+    }
+
     /// The caller's first known call into this module, counted or not. A
     /// scan that started before it may have looked before the module was
     /// loaded, so it proves no absence.

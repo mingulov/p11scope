@@ -682,6 +682,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if self.coverage.capture.is_none() {
             return;
         }
+        if self.probes_set_ns(attach_key).is_none() {
+            self.registry.note_mapped_before_probes(caller, key);
+        }
         // The stop replays this projection with the final receipt state.
         self.coverage.stop_reprojection.insert(
             (caller, key.clone()),
@@ -726,6 +729,50 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         } else {
             staged
         }
+    }
+
+    /// When the last probe of a library was set; `None` while one that was not
+    /// refused is still to be set, and without native capture.
+    fn probes_set_ns(&self, key: &AttachModuleKey) -> Option<u64> {
+        let capture = self.coverage.capture.as_ref()?;
+        let ModuleMembers::Known(members) = self.attach_set.module_members(key)? else {
+            return None;
+        };
+        let mut set_ns = None;
+        for member in members {
+            // A function whose probe failed is another gap's matter.
+            if !capture.failed.contains(member) {
+                set_ns = set_ns.max(Some(*capture.attached_at.get(member)?));
+            }
+        }
+        set_ns
+    }
+
+    /// The probes of the edge's library, as its program meets them.
+    pub(crate) fn library_probes(&self, edge: &EdgeRecord) -> Option<LibraryProbes> {
+        let ModuleKey::Physical {
+            dev_major,
+            dev_minor,
+            ino,
+            sha256: Some(sha256),
+        } = &self.registry.module(edge.module)?.key
+        else {
+            return None;
+        };
+        let key = AttachModuleKey {
+            object: scopekit_procfs::maps::ObjectKey {
+                device: scopekit_procfs::maps::Device {
+                    major: *dev_major,
+                    minor: *dev_minor,
+                },
+                inode: *ino,
+            },
+            sha256: sha256.clone(),
+        };
+        Some(LibraryProbes {
+            set_ns: self.probes_set_ns(&key)?,
+            after_mapping: edge.mapped_before_probes(),
+        })
     }
 
     /// Whether `caller` (at `pid`) is the capture's scope incarnation.

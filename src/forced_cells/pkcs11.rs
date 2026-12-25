@@ -377,6 +377,37 @@ fn rows_of(report: &serde_json::Value, module: &serde_json::Value) -> Rows {
     }
 }
 
+/// What the report says of the calls before its count of one library file.
+#[derive(Debug)]
+pub(super) struct Counting {
+    /// The first counted call.
+    pub(super) since_ns: u64,
+    /// Calls before this are named as not counted.
+    pub(super) uncounted_before_ns: Option<u64>,
+}
+
+/// For a file that one program uses: from its row, or from the total of ended
+/// programs once the row went there.
+pub(super) fn counting(report: &serde_json::Value, inode: u64) -> Counting {
+    let module = module(report, inode);
+    let row = list(report, "edges")
+        .iter()
+        .find(|edge| edge["module"] == module["id"])
+        .map(|edge| &edge["entries"]["coverage"]);
+    let (coverage, since, before) = match row {
+        Some(coverage) => (coverage, "since_ns", "uncounted_before_ns"),
+        None => (
+            &module["departed_use"]["entries"]["coverage"],
+            "since_min_ns",
+            "uncounted_before_max_ns",
+        ),
+    };
+    Counting {
+        since_ns: number(&coverage[since], since),
+        uncounted_before_ns: coverage[before].as_u64(),
+    }
+}
+
 /// Every gap as (subject, reason), for what a cell asks of the texts.
 pub(super) fn gaps(report: &serde_json::Value) -> Vec<(&str, &str)> {
     list(report, "gaps")

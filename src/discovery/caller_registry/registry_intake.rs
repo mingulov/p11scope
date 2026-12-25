@@ -582,6 +582,14 @@ impl CallerRegistry {
         self.intake.staged.push(Mutation::NoteCountedPidExit);
     }
 
+    /// Stage that a mapping was seen before the library's probes were all set.
+    pub(crate) fn note_mapped_before_probes(&mut self, caller: CallerId, module: &ModuleKey) {
+        self.intake.staged.push(Mutation::NoteMappedBeforeProbes {
+            caller,
+            module: module.clone(),
+        });
+    }
+
     /// Stage until when a row's calls were counted, once the counting ended.
     pub(crate) fn note_counted_until(
         &mut self,

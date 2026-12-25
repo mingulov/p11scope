@@ -50,24 +50,38 @@ pub(crate) fn coverage_label_at(coverage: &UseCoverage, now_ns: u64) -> String {
     }
 }
 
-/// One edge's coverage with its pre-watch window: when a watched
-/// edge's mapping predates its watch, the covered-interval "no use"
-/// keeps its scope but names the missed window beside it, so the
-/// coverage never reads as a bare "no use" while calls before the
-/// watch were missed. Other coverages delegate to
-/// [`coverage_label_at`].
+/// The calls missed before the watch, for one edge: `None` when nothing
+/// shows that the library was mapped earlier.
+pub(crate) fn early_window_label(edge: &EdgeView) -> Option<String> {
+    let watch_ns = edge.uncounted_before_ns()?;
+    let before = crate::render::fmt_ns(Some(watch_ns - edge.mapping_first_seen_ns));
+    // Probes set one after the other: the first ones counted already.
+    let some = if edge.entry_first_seen_ns.is_some_and(|at| at < watch_ns) {
+        "some "
+    } else {
+        ""
+    };
+    Some(format!(
+        "mapped at least {before} before the watch started, {some}earlier calls are not counted"
+    ))
+}
+
+/// The same for several edges together: how many of them.
+pub(crate) fn early_windows_label(early: u64, edges: u64) -> Option<String> {
+    (early > 0).then(|| {
+        format!("{early} of {edges} mappings predate the watch, earlier calls are not counted")
+    })
+}
+
+/// One edge's coverage with its pre-watch window: neither "no use" nor
+/// "counted exactly" may stand alone while calls before the watch were
+/// missed.
 pub(crate) fn coverage_label_for_edge_at(edge: &EdgeView, now_ns: u64) -> String {
     let base = coverage_label_at(&edge.coverage, now_ns);
-    let UseCoverage::WatchedNoUse { since_ns, .. } = &edge.coverage else {
-        return base;
-    };
-    if edge.mapping_first_seen_ns == 0 || edge.mapping_first_seen_ns >= *since_ns {
-        return base;
+    match early_window_label(edge) {
+        Some(early) => format!("{base}; {early}"),
+        None => base,
     }
-    let before = crate::render::fmt_ns(Some(since_ns.saturating_sub(edge.mapping_first_seen_ns)));
-    format!(
-        "{base}; mapped at least {before} before the watch started, earlier calls are not counted"
-    )
 }
 
 /// Entries over every provider: the live edges, the folded ones and the use

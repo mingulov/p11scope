@@ -594,6 +594,9 @@ pub(crate) fn terminal_summary(
         ev,
         verbosity == crate::cli::TextVerbosity::Verbose,
     ));
+    if verbosity != crate::cli::TextVerbosity::Quiet {
+        lines.extend(render::early_calls_line(ev));
+    }
     lines.extend(caller_reason_lines(
         callers,
         verbosity == crate::cli::TextVerbosity::Verbose,

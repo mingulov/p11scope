@@ -170,6 +170,13 @@ impl CallerRegistry {
             departed.entries_in_flight = departed.entries_in_flight.saturating_add(1);
         }
         bump_count(&mut departed.entry_observation, facts.observation.label());
+        if facts.uncounted_before_ns.is_some() {
+            departed.coverage_early = departed.coverage_early.saturating_add(1);
+            max_opt(
+                &mut departed.coverage_uncounted_before_max_ns,
+                facts.uncounted_before_ns,
+            );
+        }
         match &facts.coverage {
             UseCoverage::Counted {
                 since_ns,

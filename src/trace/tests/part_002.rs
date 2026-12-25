@@ -52,6 +52,30 @@ fn terminal_summary_over_two_providers_says_a_passed_on_call_counts_twice() {
     );
 }
 
+/// A library that was mapped before its probes were set stands right after
+/// the coverage line, also when that line names another loss.
+#[test]
+fn terminal_summary_names_a_library_mapped_before_the_watch() {
+    let mut ev = crate::render::tests::evidence();
+    ev.event_loss = 1;
+    let module = &mut ev.discovery.modules[0];
+    module.path = "/opt/p11.so".into();
+    module.sources = vec!["scan"];
+    module.unobserved_windows = Some(vec![crate::render::UnobservedWindow {
+        start_ns: 50,
+        end_ns: 900,
+        reason: crate::render::UnobservedReason::PreAttach,
+    }]);
+    ev.verdict();
+    let tail =
+        |verbosity| terminal_summary(&one(19, 0, 0), &ev, verbosity, &CallerReasons::default());
+    let line = "Mapped before the watch started, earlier calls are not counted: /opt/p11.so.";
+    assert_eq!(tail(crate::cli::TextVerbosity::Concise)[2], line);
+    assert_eq!(tail(crate::cli::TextVerbosity::Verbose)[2], line);
+    let quiet = tail(crate::cli::TextVerbosity::Quiet);
+    assert!(!quiet.iter().any(|told| told == line), "{quiet:?}");
+}
+
 /// CLI text: the trace tail reports totals, one coverage line, and
 /// the `-v` hint in default text; verbose pairs machine names and
 /// drops the hint, quiet drops the hint.

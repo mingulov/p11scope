@@ -15,6 +15,15 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- `inventory` could leave calls out of a row without saying so. A program that
+  had the library loaded before p11scope set its probes lost every call it
+  made until then, and its row read "counted exactly". The row now says that
+  the library was mapped before the watch started and that earlier calls are
+  not counted, as it already did for a program without counted calls. In the
+  JSON, `edges[].entries.coverage.uncounted_before_ns` gives the instant, and
+  the total of ended programs has `mapped_before_watch` and
+  `uncounted_before_max_ns` (all new). `profile` and `trace` name the
+  libraries that were mapped before the watch started in one line.
 - A record that arrives after its process has ended is no longer read in a
   new process that got the same pid: the call it reports is named as lost
   instead. See [KI-20](docs/known-limitations.md#ki-20) for the two cases

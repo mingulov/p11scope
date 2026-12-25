@@ -610,6 +610,10 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
                     departed.mechs_overflow
                 ));
             }
+            if let Some(early) = early_windows_label(departed.coverage_early, departed.edges) {
+                tail.push_str("; ");
+                tail.push_str(&early);
+            }
             let _ = writeln!(
                 out,
                 "  departed use: {} caller{} folded with {} entr{} ({} edge{}){tail}",

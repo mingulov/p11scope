@@ -267,25 +267,20 @@ pub(crate) fn observation_label_at(edge: &EdgeView, now_ns: u64) -> String {
         if matches!(edge.coverage, UseCoverage::Counted { lossy: true, .. }) {
             label.push_str(" (capture incomplete)");
         }
+        if let Some(early) = early_window_label(edge) {
+            label.push_str("; ");
+            label.push_str(&early);
+        }
         return label;
     }
     match &edge.coverage {
         UseCoverage::Witnessed { .. } => "Use observed; count unavailable".into(),
-        UseCoverage::WatchedNoUse { since_ns, .. } => {
-            // A mapping first seen before the watch started leaves a
-            // pre-watch window whose calls are not counted: name it. A
-            // zero (unknown) or post-watch first sighting keeps the
-            // plain covered-interval line.
-            if edge.mapping_first_seen_ns > 0 && edge.mapping_first_seen_ns < *since_ns {
-                let before = crate::render::fmt_ns(Some(
-                    since_ns.saturating_sub(edge.mapping_first_seen_ns),
-                ));
-                return format!(
-                    "No entries observed during the covered interval; mapped at least {before} \
-                     before the watch started, earlier calls are not counted"
-                );
+        UseCoverage::WatchedNoUse { .. } => {
+            let none = "No entries observed during the covered interval";
+            match early_window_label(edge) {
+                Some(early) => format!("{none}; {early}"),
+                None => none.into(),
             }
-            "No entries observed during the covered interval".into()
         }
         UseCoverage::Counted { lossy: false, .. } => {
             "No entries observed in counted interval".into()

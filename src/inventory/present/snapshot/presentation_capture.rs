@@ -242,6 +242,7 @@ impl Presentation {
                     op_active,
                     &coverage,
                 ),
+                probes: coordinator.library_probes(edge),
                 counted_until_ns: registry
                     .counted_until_ns(edge)
                     .filter(|_| counted && coordinator.counting_ended_ns().is_some()),

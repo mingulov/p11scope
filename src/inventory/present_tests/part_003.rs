@@ -150,6 +150,73 @@ fn concise_module_status_counts_pre_watch_mappings_across_edges() {
     );
 }
 
+/// A counted row names the calls missed before the watch in every text, once,
+/// and only when the program was seen with the library before the probes were
+/// set: a time before them is no proof, because it is when the pass began.
+#[test]
+fn counted_rows_name_the_calls_missed_before_the_watch() {
+    use crate::discovery::caller_registry::LibraryProbes;
+    let probes = |after_mapping| {
+        Some(LibraryProbes {
+            set_ns: 100,
+            after_mapping,
+        })
+    };
+    for (first_seen, probes, named) in [
+        (40u64, probes(true), true),
+        (40, probes(false), false),
+        (100, probes(true), false),
+        (0, probes(true), false),
+        (40, None, false),
+    ] {
+        let harness = varied_harness();
+        let mut presentation = capture_for(&harness, &harness.render());
+        presentation.edges.truncate(1);
+        let edge = &mut presentation.edges[0];
+        edge.entry_count = 9;
+        edge.entry_first_seen_ns = Some(210);
+        edge.coverage = UseCoverage::Counted {
+            since_ns: 210,
+            lossy: false,
+            pid_exit: false,
+        };
+        edge.mapping_first_seen_ns = first_seen;
+        edge.probes = probes;
+        let edge = &presentation.edges[0];
+        let sentence =
+            "mapped at least 60ns before the watch started, earlier calls are not counted";
+        let line_of = |verbosity, start: &str| {
+            let text = render_snapshot_with_verbosity(&presentation, verbosity);
+            text.lines()
+                .find(|line| line.contains(start))
+                .unwrap_or_else(|| panic!("no line with {start:?}:\n{text}"))
+                .to_string()
+        };
+        for told in [
+            observation_label_at(edge, presentation.ended_ns),
+            crate::inventory_dashboard::coverage_item(&presentation, edge),
+            line_of(
+                crate::cli::TextVerbosity::Concise,
+                "mapped by 1 application",
+            ),
+            line_of(crate::cli::TextVerbosity::Verbose, "application "),
+            line_of(crate::cli::TextVerbosity::Verbose, "edge "),
+        ] {
+            assert_eq!(
+                told.matches(sentence).count(),
+                usize::from(named),
+                "first seen {first_seen}, {probes:?}: {told}"
+            );
+            assert_eq!(told.contains("before the watch"), named, "{told}");
+        }
+        assert_eq!(
+            crate::inventory::edge_json(edge)["entries"]["coverage"]["uncounted_before_ns"]
+                .as_u64(),
+            named.then_some(100)
+        );
+    }
+}
+
 #[test]
 fn snapshot_and_json_agree_on_identities_states_totals_and_gaps() {
     let harness = varied_harness();

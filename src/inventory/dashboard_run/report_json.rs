@@ -323,6 +323,8 @@ pub(in crate::inventory) fn departed_use_json(
                 "until_min_ns": departed.coverage_until_min_ns,
                 "until_max_ns": departed.coverage_until_max_ns,
                 "first_min_ns": departed.coverage_first_min_ns,
+                "mapped_before_watch": departed.coverage_early,
+                "uncounted_before_max_ns": departed.coverage_uncounted_before_max_ns,
             },
         },
         "mapping": {
@@ -437,12 +439,14 @@ pub(crate) fn edge_json(edge: &crate::inventory_present::EdgeView) -> serde_json
     })
 }
 
-/// A row's coverage, with the instant through which its count is complete.
+/// A row's coverage, with the instants from and through which its count is
+/// complete.
 fn edge_coverage_json(edge: &crate::inventory_present::EdgeView) -> serde_json::Value {
     let mut coverage = coverage_json(&edge.coverage);
     if let Some(until_ns) = edge.counted_until_ns {
         coverage["until_ns"] = until_ns.into();
     }
+    coverage["uncounted_before_ns"] = edge.uncounted_before_ns().into();
     coverage
 }
 

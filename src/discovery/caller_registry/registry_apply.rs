@@ -252,6 +252,14 @@ impl CallerRegistry {
                     self.apply_counted_install(caller, &module, count, first_ns, last_ns);
                 }
             }
+            Mutation::NoteMappedBeforeProbes { caller, module } => {
+                if let Some(edge) = self
+                    .module_id_for(&module)
+                    .and_then(|module| self.records.edge_mut(caller, module))
+                {
+                    edge.mapped_before_probes = true;
+                }
+            }
             Mutation::NoteCountedUntil {
                 caller,
                 module,

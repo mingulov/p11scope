@@ -36,6 +36,37 @@ pub(in crate::render) fn says_what_may_be_missing(reason: &str) -> bool {
         || reason == crate::discovery::engine::module_only::MODULE_ONLY_UNPROVEN_REASON
 }
 
+/// The libraries a program had mapped before their probes were set: the first
+/// scan found them. `None` when there is none. An unobserved window alone does
+/// not say so, because it starts with the capture also for a library loaded
+/// later, and a `--module` file is hooked whether or not a program maps it.
+pub(crate) fn early_calls_line(ev: &Evidence) -> Option<String> {
+    let mut paths: Vec<&str> = ev
+        .discovery
+        .modules
+        .iter()
+        .filter(|module| module.sources.contains(&"scan") && !module.sources.contains(&"prearm"))
+        .filter(|module| {
+            module.unobserved_windows.iter().flatten().any(|window| {
+                window.reason == UnobservedReason::PreAttach && window.end_ns > window.start_ns
+            })
+        })
+        .map(|module| module.path.as_str())
+        .collect();
+    paths.sort_unstable();
+    paths.dedup();
+    let more = paths.len().saturating_sub(3);
+    paths.truncate(3);
+    let names = escape_controls(&paths.join(", ")).into_owned();
+    (!paths.is_empty()).then(|| {
+        let more = match more {
+            0 => String::new(),
+            more => format!(", and {more} more"),
+        };
+        format!("Mapped before the watch started, earlier calls are not counted: {names}{more}.")
+    })
+}
+
 /// Appends to `discovery.modules_skipped` one row for each library of the
 /// capture that has functions nothing is hooked on. `skips` are the discovery
 /// losses, whose subject is a library's path where no table was found in it.

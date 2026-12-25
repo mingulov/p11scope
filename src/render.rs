@@ -19,6 +19,7 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use std::time::Duration;
 mod causes;
+mod counted;
 mod discovery;
 mod evidence_impl;
 mod json;
@@ -29,6 +30,7 @@ mod verdict;
 mod tick_tests;
 
 pub(crate) use self::causes::*;
+pub(crate) use self::counted::counted_note;
 pub use self::discovery::*;
 pub use self::json::*;
 pub use self::live::*;
@@ -181,6 +183,15 @@ pub struct Evidence {
     /// stands for them beside counted calls.
     #[serde(skip)]
     pub watched_late: Vec<String>,
+    /// Up to when the counts go, `CLOCK_MONOTONIC`: every call that entered
+    /// before this is counted unless a gap says otherwise. Absent when that
+    /// instant is unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub counted_until_ns: Option<u64>,
+    /// When the report was sealed, `CLOCK_MONOTONIC`: the end the text view
+    /// holds `counted_until_ns` against.
+    #[serde(skip)]
+    pub sealed_ns: Option<u64>,
     pub semantic_history_drops: u64,
     pub pending_at_end: u64,
     /// Ring-buffer records rejected by the size check (`events::OwnedDrain`/`EventDrain`).

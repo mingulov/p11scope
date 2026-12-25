@@ -891,6 +891,13 @@ pub(crate) fn coverage_line(ev: &Evidence, verbose: bool) -> String {
         line.push_str(": ");
         line.push_str(UNPAID_SKIP_REASON);
     }
+    line.push_str(&super::counted_note(
+        ev.counted_until_ns,
+        ev.scheduling.phase_mono_ns.attach_mono_ns,
+        ev.sealed_ns,
+        verbose,
+        "after the probes attached",
+    ));
     line
 }
 

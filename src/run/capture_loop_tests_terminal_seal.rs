@@ -86,6 +86,7 @@ fn terminal_seal_carries_nesting_cells_with_untracked_gap() {
         None,
         None,
         0,
+        None,
     );
     assert_eq!(ev.nest_suppressed, 7, "seal copies the suppressed cell");
     assert_eq!(ev.nest_untracked, 1, "seal copies the untracked cell");

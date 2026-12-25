@@ -377,7 +377,10 @@ functions and mechanisms, key-operation rows), one coverage status line
 (`coverage: complete since the probes attached`, or `coverage: partial` with
 plain-word reasons — including `coverage: partial - counts complete since
 probes attached; ...` when only names are unconfirmed; `inventory` reads
-`coverage: complete`), and a
+`coverage: complete`). When the counting ended at least a second before the
+report, and always with `-v`, the same line ends with up to when the capture
+counted (`; counted up to 116.9 s after the probes attached`, or `into the
+run` under `inventory`), and a
 `run with -v for details` hint. `-v` / `--verbose` shows the full detail —
 every gap and limitation with reasons, evidence, per-slot or per-table data,
 timing — plus the informational stderr notes. `--quiet` prints only the

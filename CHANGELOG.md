@@ -32,6 +32,10 @@ versioned separately and are opaque, exact dispatch keys.
 - A `profile`, `trace` or `run` report now names each library whose calls may
   be missing because its function table was not found or some of its functions
   could not be hooked, such as NSS's `libsoftokn3.so` under `--module-only`.
+- Reports now say up to when they counted (`counted_until_ns` in JSON, and in
+  the text view when the counting ended at least a second before the report),
+  since the report's end time can be seconds after the last reading of the
+  counters.
 
 ## [0.8.2] - 2026-12-25
 

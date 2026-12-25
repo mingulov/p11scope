@@ -160,6 +160,7 @@ fn a_process_tracking_failure_is_reported_and_forces_partial() {
         None,
         None,
         0,
+        None,
     );
 
     assert_eq!(evidence.pid_descendant_gaps, 0);

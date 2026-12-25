@@ -96,6 +96,7 @@
         "attach_failures": {"type": "array", "items": {"type": "string"}},
         "kept_hooks": {"type": "array", "minItems": 1, "items": {"type": "string"}},
         "attach_gap_ms": {"type": ["integer", "null"], "minimum": 0},
+        "counted_until_ns": {"type": "integer", "minimum": 0, "description": "CLOCK_MONOTONIC instant up to which the counts go: every call that entered before it is counted unless a gap says otherwise, later calls are not. The counts of all libraries stop together. Compare with scheduling.phase_mono_ns. Absent when the instant is unknown."},
         "attached_probes": {"type": "integer", "minimum": 0},
         "auth_state_ambiguities": {"type": "integer", "minimum": 0},
         "authority": {"const": "hash-pinned"},

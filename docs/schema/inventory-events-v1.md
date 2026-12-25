@@ -422,7 +422,10 @@ never sum successive cumulative records for an edge.
   edges_unretained, instance_events, instances_unretained,
   semantic_edge_events, semantic_edges_unretained,
   key_operation_events, key_operations_unretained}` — terminal marker
-  with final budgets plus stream accounting; `edge_events` counts the
+  with final budgets plus stream accounting; `counted_until_ns`, present
+  after a native capture, is up to when the counts go (see
+  `observation.counted_until_ns` in [inventory v1](inventory-v1.md)), where
+  `ended_ns` can be seconds later; `edge_events` counts the
   final edge sweep's records and `edges_unretained` the edges whose
   last record retention deleted (0 unless the retention cannot hold
   one record per edge; see `edge_observed`). The instance pairs carry

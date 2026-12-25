@@ -343,6 +343,16 @@ disclosures below, it introduces no new schema revision.
 
 ## Added `evidence` fields
 
+`counted_until_ns` is the `CLOCK_MONOTONIC` instant up to which the counts
+go: every call that entered before it is counted unless a gap says
+otherwise, and later calls are not. The counts of all libraries stop at
+the same instant, the moment the capture stopped counting; a report sealed
+from an earlier reading of the counters gives the start of that reading.
+Compare it with `scheduling.phase_mono_ns`. The coverage line of the text
+view gives it as the time after the probes attached, when the report was
+sealed at least a second later, and always with `-v`. The key is absent
+when the instant is unknown.
+
 `interface_selection` is always present and has exactly these keys:
 
 - `providers`: sorted, unique `{module, coverage}` objects. `module` is the

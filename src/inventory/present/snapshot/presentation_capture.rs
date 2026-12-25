@@ -377,6 +377,7 @@ impl Presentation {
             started_ns,
             ended_ns,
             counting_ended_ns: coordinator.counting_ended_ns(),
+            counted_until_ns: coordinator.capture_counted_until_ns(),
             passes,
             usage_feed: registry.usage_feed(),
             native_witnesses: registry.witness_census().clone(),

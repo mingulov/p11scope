@@ -47,6 +47,7 @@ pub(crate) fn scripted_promotion_view_for_test() -> std::sync::Arc<super::super:
         started_ns: 0,
         ended_ns: 0,
         counting_ended_ns: None,
+        counted_until_ns: None,
         passes: 0,
         usage_feed: false,
         native_witnesses: crate::discovery::native_binding::BindingCensus {

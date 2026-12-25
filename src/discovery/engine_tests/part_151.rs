@@ -380,6 +380,7 @@ fn pin_omission_notes_propagate_through_evidence_for() {
         None,
         None,
         0,
+        None,
     );
     assert_eq!(ev.pin_omission_notes.len(), 1, "evidence carries the note");
     assert_eq!(ev.pin_omission_notes[0].path, victim.path);

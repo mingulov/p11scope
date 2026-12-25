@@ -284,6 +284,7 @@ fn deferred_memory_scan_files_the_gap_only_after_attempting() {
         None,
         None,
         0,
+        None,
     );
     assert!(
         ev.skipped

@@ -116,6 +116,9 @@ pub(crate) struct CaptureCoverage {
     pub(super) counters_last_ns: Option<u64>,
     /// When the counting ended.
     pub(super) counting_ended_ns: Option<u64>,
+    /// Up to when the counts go: the start of the last complete reading of
+    /// all counters before the counting ended.
+    pub(super) counted_until_ns: Option<u64>,
     /// Pids of unbound CALLER_USE rows (R-C51-1): their callers' watches
     /// on the rows' modules read `use_before_admission`, whichever is
     /// staged first, the row or the caller's admission.
@@ -265,6 +268,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             counters_read_ns: None,
             counters_last_ns: None,
             counting_ended_ns: None,
+            counted_until_ns: None,
             preadmission: PreadmissionStash::new(PREADMISSION_STASH_LIMIT),
             stopped: false,
         });
@@ -528,6 +532,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         };
         capture.stopped = true;
         capture.counting_ended_ns = Some(at_ns);
+        // Readings after the end add nothing to the rows.
+        capture.counted_until_ns = capture.counters_read_ns;
         // Freeze the pre-arm stop boundary (C1): the published watch
         // interval ends here, never at a later publication read past the
         // detach. First wins: the loop-end freeze (if any) stands.
@@ -554,6 +560,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// When the counting ended, which is before the probes are all removed.
     pub(crate) fn counting_ended_ns(&self) -> Option<u64> {
         self.coverage.capture()?.counting_ended_ns
+    }
+
+    /// Up to when the capture counted: every row has every call that entered
+    /// before this, unless the row names an earlier instant of its own.
+    pub(crate) fn capture_counted_until_ns(&self) -> Option<u64> {
+        self.coverage.capture()?.counted_until_ns
     }
 
     /// The coverage note one mapped observation earns from the capture's

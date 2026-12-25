@@ -230,6 +230,74 @@ fn calls_on_both_sides_of_an_exec_are_counted_each_for_its_own_program() {
     }
 }
 
+/// The report gives one instant up to which it counted: the start of the last
+/// complete reading of the counters, which the rows give too. The end of the
+/// report, after the probes are removed, is later.
+#[test]
+fn the_report_says_up_to_when_it_counted() {
+    let mut scene = capture_tail_scene(CaptureScopeCoverage::System);
+    let report = |scene: &Cnt1Steady, ended_ns: u64| {
+        let coordinator = &scene.native.scene.coordinator;
+        (
+            crate::inventory::render_json(coordinator, "system", 0, ended_ns, 1),
+            crate::inventory::render_text(coordinator, "system", 0, ended_ns, 1),
+        )
+    };
+    let before = scene.native.stamps.tick();
+    pid_tail_read(&mut scene, 2002, ScopeCustody::System);
+    let (running, _) = report(&scene, before);
+    assert!(running["observation"].get("counted_until_ns").is_none());
+
+    let at = scene.native.stamps.tick();
+    scene.native.scene.coordinator.end_capture_coverage(at);
+    scene.drain();
+    scene.commit();
+    // The counters are read again while the probes are removed.
+    pid_tail_read(&mut scene, 2002, ScopeCustody::System);
+
+    let (document, text) = report(&scene, at + 7_000_000_000);
+    let counted = document["observation"]["counted_until_ns"]
+        .as_u64()
+        .expect("counted_until_ns");
+    assert!(before < counted && counted < at, "{before} {counted} {at}");
+    let coordinator = &scene.native.scene.coordinator;
+    let edge = coordinator
+        .registry()
+        .edges_of(scene.caller)
+        .next()
+        .unwrap();
+    assert_eq!(
+        coordinator.registry().counted_until_ns(edge),
+        Some(counted)
+    );
+    let coverage = |text: &str| {
+        text.lines()
+            .find(|line| line.starts_with("coverage: "))
+            .expect("coverage line")
+            .to_string()
+    };
+    let note = "; counted up to 0.0 s into the run";
+    assert!(coverage(&text).ends_with(note), "{text}");
+    // The text view says it only when the report ends a second or more after
+    // the counting, and always with `-v`.
+    for (after, verbosity, said) in [
+        (900_000_000, crate::cli::TextVerbosity::Concise, false),
+        (1_000_000_000, crate::cli::TextVerbosity::Concise, true),
+        (900_000_000, crate::cli::TextVerbosity::Verbose, true),
+    ] {
+        let line = coverage(&crate::inventory::render_text_with_verbosity(
+            coordinator,
+            "system",
+            0,
+            counted + after,
+            1,
+            verbosity,
+        ));
+        assert_eq!(line.ends_with(note), said, "{after}: {line}");
+        assert_eq!(line.contains("counted up to"), said, "{after}: {line}");
+    }
+}
+
 /// Every counted row says through when its count is complete: the start of the
 /// last reading for a row whose calls were all added, also for one that was
 /// quiet, and the last added reading for one with calls that were withheld.

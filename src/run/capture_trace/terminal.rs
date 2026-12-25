@@ -202,6 +202,8 @@ pub(super) fn seal_trace_terminal(
                 }
             }),
             context.1.unpublished_mechanisms(),
+            // The counts were read after the stop; without them none is known.
+            watch_stop_ns.filter(|_| reports_error.is_none()),
         );
     // An unsettled child, failed terminal reads (sealed with unknown
     // counts/evidence above), a failed loss report, and failed pinned/watch

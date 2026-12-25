@@ -376,6 +376,16 @@ fn prearm_stop_uses_first_stop_not_later_loop_end() {
     assert_eq!(prearm_stop_ns(FirstStop::Unknown, None), None);
 }
 
+/// A report counts up to the stop, or up to an earlier reading when its
+/// counts are stale.
+#[test]
+fn counted_until_is_the_earlier_of_the_stop_and_the_reading() {
+    assert_eq!(counted_until(Some(1000), Some(2000)), Some(1000));
+    assert_eq!(counted_until(Some(2000), Some(1000)), Some(1000));
+    assert_eq!(counted_until(None, Some(1000)), None);
+    assert_eq!(counted_until(Some(1000), None), None);
+}
+
 fn run_args(pause: cli::PausePolicy, command: &[&str]) -> RunArgs {
     RunArgs {
         track_short_lived: false,

@@ -68,13 +68,20 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
     let gaps = loss_gap_count(&presentation.gaps);
     let provider_gaps = provider_gap_total(presentation);
     let pending = presentation.pending_aggregate_loss;
+    let counted = crate::render::counted_note(
+        presentation.counted_until_ns,
+        Some(presentation.started_ns),
+        Some(presentation.ended_ns),
+        verbose,
+        "into the run",
+    );
     if gaps == 0
         && budgets.refusals() == 0
         && presentation.gaps_suppressed == 0
         && provider_gaps == 0
         && pending == 0
     {
-        let _ = writeln!(out, "coverage: complete");
+        let _ = writeln!(out, "coverage: complete{counted}");
     } else {
         let mut segments = Vec::new();
         if gaps > 0 {
@@ -95,7 +102,7 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
         if presentation.gaps_suppressed > 0 {
             segments.push(format!("{} more not shown", presentation.gaps_suppressed));
         }
-        let _ = writeln!(out, "coverage: partial - {}", segments.join(", "));
+        let _ = writeln!(out, "coverage: partial - {}{counted}", segments.join(", "));
     }
     // The edge list below never carries module-level use no caller could
     // claim: short-lived callers exit before their witness rows bind, so

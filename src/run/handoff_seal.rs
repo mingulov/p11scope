@@ -281,6 +281,10 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
         context.uretprobe_override.clone(),
         context.owned.still_running.then_some(context.owned.pid),
         context.session.unpublished_mechanisms(),
+        // No stop gate ran: the counts go up to their reading.
+        snapshot_opt
+            .as_ref()
+            .and_then(metrics::CaptureSnapshot::read_started_ns),
     );
     // The failed step, named in the finite vocabulary; the stderr error
     // carries the step's details. Every drain and read failure above

@@ -258,6 +258,8 @@ pub(in crate::run) fn seal_owned_handoff_trace(context: &mut HandoffReportContex
                     reason: HANDOFF_REASON_IDENTITY.to_string(),
                 });
             }
+            // No stop gate runs here: the counts go up to their reading.
+            let read_started_ns = crate::attach::monotonic_ns();
             let reports =
                 metrics::read(context.session, context.engine.plan()).inspect_err(|error| {
                     emit_capture_diagnostic(&format!(
@@ -296,6 +298,7 @@ pub(in crate::run) fn seal_owned_handoff_trace(context: &mut HandoffReportContex
                 prearm_owned_run,
                 prearm_release_ns,
             );
+            let counted_until_ns = read_started_ns.filter(|_| reports.is_ok());
             let reports = reports.unwrap_or_default();
             context.engine.settle_terminal_drain();
             scheduling.note_terminal(
@@ -332,6 +335,7 @@ pub(in crate::run) fn seal_owned_handoff_trace(context: &mut HandoffReportContex
                 context.uretprobe_override.clone(),
                 context.owned.still_running.then_some(context.owned.pid),
                 context.session.unpublished_mechanisms(),
+                counted_until_ns,
             );
             ev.stdout_data_sink = out_file.is_none();
             ev.trace_truncated = remaining == Some(0);

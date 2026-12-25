@@ -44,6 +44,7 @@ fn terminal_snapshot_without_last_good_seals_events_only() {
         None,
         None,
         0,
+        None,
     );
     ev.skipped.push(crate::render::SkippedOut {
         name: "discovery subject".into(),

@@ -235,6 +235,7 @@ fn document(
         None,
         None,
         session.unpublished_mechanisms(),
+        None,
     );
     evidence.mark_terminal_drain_unproven();
     let kernel_release = std::fs::read_to_string("/proc/sys/kernel/osrelease")?;

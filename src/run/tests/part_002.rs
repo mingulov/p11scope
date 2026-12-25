@@ -619,6 +619,7 @@ fn stored_attach_failures_escape_target_controls_like_the_terminal() {
         None,
         None,
         0,
+        None,
     );
     assert_eq!(
         evidence.attach_failures,

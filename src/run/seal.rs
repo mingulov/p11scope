@@ -153,6 +153,13 @@ pub(super) fn seal_terminal_snapshot(
     }
 }
 
+/// Up to when a report's counts go once the stop gate closed at `stopped_ns`:
+/// a reading that began before that saw nothing later. Unknown when either
+/// instant is.
+pub(super) fn counted_until(stopped_ns: Option<u64>, read_started_ns: Option<u64>) -> Option<u64> {
+    Some(stopped_ns?.min(read_started_ns?))
+}
+
 /// Both trace health samples and the owned handoff use strict reads.
 /// Keep the error for the gap and mark all cells unknown on failure.
 pub(super) fn seal_trace_kernel(
@@ -341,6 +348,7 @@ pub(crate) fn evidence_for(
     uretprobe_override: Option<render::UretprobeOverride>,
     handoff_child_pid: Option<u32>,
     unpublished_mechanisms: u64,
+    counted_until_ns: Option<u64>,
 ) -> render::Evidence {
     let semantic = state.semantic_evidence();
     // The frozen consumer map (plan Task 8 Step 2), in one place:
@@ -417,6 +425,8 @@ pub(crate) fn evidence_for(
         event_loss: kernel_evidence.ring_loss,
         coverage_retired_slots: engine.coverage_retired_slots(),
         watched_late: Vec::new(),
+        counted_until_ns,
+        sealed_ns: crate::attach::monotonic_ns(),
         start_insert_failures: kernel_evidence.start_insert_failures,
         unmatched_returns: kernel_evidence.unmatched_returns,
         rv_update_failures: kernel_evidence.rv_update_failures,
@@ -629,6 +639,7 @@ pub(crate) fn physical_gap_public_evidence_for_test(engine: &Engine) -> [serde_j
         None,
         None,
         0,
+        None,
     );
     let mut capture = render::CaptureMeta {
         started: "t0",

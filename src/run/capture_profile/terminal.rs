@@ -215,6 +215,8 @@ pub(super) fn run_terminal(
             }
         }),
         context.1.unpublished_mechanisms(),
+        // A stale report goes up to the reading it took its counts from.
+        counted_until(stop_ns, snapshot.read_started_ns()),
     );
     // An unsettled child, a failed terminal snapshot (sealed stale above,
     // or events-only when no snapshot was ever acquired) and a failed

@@ -3329,6 +3329,11 @@
             "selection"
           ]
         },
+        "counted_until_ns": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Up to when the counts go: the start of the last complete reading of all counters before the counting ended, the earliest reading among all libraries. A row with calls that could not be added names an earlier until_ns of its own."
+        },
         "counting_ended_ns": {
           "type": "integer",
           "minimum": 0

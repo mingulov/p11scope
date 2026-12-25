@@ -691,6 +691,7 @@ fn learned_proof_gaps_seal_into_terminal_evidence() {
         None,
         None,
         0,
+        None,
     );
     assert_eq!(ev.learned_proof_gaps, 5);
     let rows: Vec<(&str, &str)> = ev

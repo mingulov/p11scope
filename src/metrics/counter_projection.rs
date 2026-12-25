@@ -210,6 +210,8 @@ pub(crate) struct CaptureSnapshot {
     new_acquisition: bool,
     snapshot_failure: Option<&'static str>,
     terminal_error: Option<String>,
+    /// When a reading without a window of its own began.
+    legacy_started_ns: Option<u64>,
 }
 
 impl Clone for CaptureSnapshot {
@@ -219,6 +221,7 @@ impl Clone for CaptureSnapshot {
             new_acquisition: false,
             snapshot_failure: self.snapshot_failure,
             terminal_error: self.terminal_error.clone(),
+            legacy_started_ns: self.legacy_started_ns,
         }
     }
 }
@@ -232,6 +235,7 @@ impl CaptureSnapshot {
             new_acquisition: false,
             snapshot_failure: None,
             terminal_error: None,
+            legacy_started_ns: None,
         }
     }
 
@@ -249,7 +253,17 @@ impl CaptureSnapshot {
             data: CaptureData::Counter(snapshot),
             snapshot_failure: None,
             terminal_error: None,
+            legacy_started_ns: None,
         })
+    }
+
+    /// When the reading of these counts began; unknown when there is none.
+    pub(crate) fn read_started_ns(&self) -> Option<u64> {
+        match &self.data {
+            CaptureData::Counter(snapshot) => snapshot.window().map(|window| window.started_ns),
+            CaptureData::Legacy(..) => self.legacy_started_ns,
+            CaptureData::EventsOnly => None,
+        }
     }
 
     /// The failed read's finite name, when the terminal published
@@ -284,6 +298,7 @@ impl CaptureSnapshot {
             new_acquisition: false,
             snapshot_failure: Some(failure),
             terminal_error: Some(error),
+            legacy_started_ns: None,
         }
     }
 
@@ -307,6 +322,7 @@ impl CaptureSnapshot {
             new_acquisition: false,
             snapshot_failure: Some(failure),
             terminal_error: Some(error),
+            legacy_started_ns: None,
         }
     }
 

@@ -129,7 +129,7 @@ pub(crate) fn ended_payload(
     writer: &EventWriter,
 ) -> serde_json::Value {
     let document = render_json_from_presentation(presentation);
-    serde_json::json!({
+    let mut payload = serde_json::json!({
         "ended_ns": ended_ns,
         "passes": presentation.passes,
         "budgets": document["budgets"].clone(),
@@ -140,7 +140,11 @@ pub(crate) fn ended_payload(
             "evicted_events": writer.evicted_events(),
             "evicted_bytes": writer.evicted_bytes(),
         },
-    })
+    });
+    if let Some(at_ns) = presentation.counted_until_ns {
+        payload["counted_until_ns"] = at_ns.into();
+    }
+    payload
 }
 
 /// Periodic `totals` cadence (`--event-interval`): at most one

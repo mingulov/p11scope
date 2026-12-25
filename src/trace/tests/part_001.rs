@@ -404,6 +404,8 @@ fn empty_evidence() -> render::Evidence {
         exit_rescans: Default::default(),
         pid_descendant_gaps: 0,
         watched_late: Vec::new(),
+        counted_until_ns: None,
+        sealed_ns: None,
         pid_descendant_gaps_admitted: 0,
         member_stop_attached: 0,
         member_stop_unattached: 0,

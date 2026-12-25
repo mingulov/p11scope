@@ -667,6 +667,12 @@ and never proves an app identity. See the app identity rows of
     it. That is the start of the last complete reading of the counters;
     a row with later calls that could not be added names the last
     reading that was, and a gap gives their number and the reason.
+    `observation.counted_until_ns` gives this instant for the report as a
+    whole: one reading takes the counters of all libraries, and it is the
+    start of that reading, the earliest of them. A row whose own
+    `until_ns` is earlier is complete only that far. The coverage line of
+    the text view gives it as the time after `observation.started_ns`, when
+    `observation.ended_ns` is at least a second later, and always with `-v`.
     Later calls are never counted: `observation.ended_ns` also covers
     the removal of the probes, which can take seconds. Calls that only a
     reading after the end shows are in a gap for the program, also the few

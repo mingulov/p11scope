@@ -144,6 +144,7 @@ impl CaptureCollection {
                 if self.counter.is_some() {
                     anyhow::bail!("counter collection requires its prepared Session binding");
                 }
+                let legacy_started_ns = crate::attach::monotonic_ns();
                 let (reports, mut kernel, mut gaps) = legacy()?;
                 if !profile {
                     kernel.ring_loss = 0;
@@ -156,6 +157,7 @@ impl CaptureCollection {
                     new_acquisition: true,
                     snapshot_failure: None,
                     terminal_error: None,
+                    legacy_started_ns,
                 })
             }
             binding => {

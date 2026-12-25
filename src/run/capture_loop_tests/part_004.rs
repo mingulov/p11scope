@@ -105,6 +105,7 @@ fn canary_presentation() -> crate::inventory_present::Presentation {
         started_ns: 1_000,
         ended_ns: 2_000,
         counting_ended_ns: None,
+        counted_until_ns: None,
         passes: 1,
         usage_feed: true,
         semantic_capture: crate::inventory_semantics::SemanticCaptureSummary::default(),

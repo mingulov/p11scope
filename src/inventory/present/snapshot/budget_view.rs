@@ -158,6 +158,8 @@ pub(crate) struct Presentation {
     pub ended_ns: u64,
     /// When the counting ended: before the probes were all removed.
     pub counting_ended_ns: Option<u64>,
+    /// Up to when the capture counted, known once the counting ended.
+    pub counted_until_ns: Option<u64>,
     pub passes: u64,
     /// Derived summary only: some edge holds non-unknown coverage.
     pub usage_feed: bool,

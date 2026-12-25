@@ -119,6 +119,11 @@ pub(crate) fn render_json_from_presentation(presentation: &Presentation) -> serd
     if let Some(at_ns) = presentation.counting_ended_ns {
         document["observation"]["counting_ended_ns"] = at_ns.into();
     }
+    // Additive: up to when the counts go, the start of the last complete
+    // reading of the counters.
+    if let Some(at_ns) = presentation.counted_until_ns {
+        document["observation"]["counted_until_ns"] = at_ns.into();
+    }
     if !presentation.unmatched_excludes.is_empty() {
         document["unmatched_excludes"] =
             serde_json::to_value(&presentation.unmatched_excludes).unwrap_or_default();

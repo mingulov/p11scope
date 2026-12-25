@@ -431,6 +431,7 @@ pub(super) fn capture_profile(
                     .as_deref()
                     .and_then(|owned| owned.still_running.then_some(owned.pid)),
                 session.unpublished_mechanisms(),
+                snapshot.read_started_ns(),
             );
             render::apply_counter_snapshot(&mut ev, &snapshot);
             render::apply_legacy_gaps(&mut ev, &snapshot);

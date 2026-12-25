@@ -642,8 +642,8 @@ fn settlement_unknown_maps_to_absent_child_with_gap_and_partial() {
             crate::render::SchedulingEvidence::default(),
             None,
             handoff,
-            0,
-        )
+            0, None,
+)
     };
     // Healthy twin: a settled running child handed back, no settlement gap.
     let mut healthy = build(Some(true), Some(1234));
@@ -745,6 +745,7 @@ fn snapshot_fallback_seals_with_gap_and_partial() {
         None,
         None,
         0,
+        None,
     );
     ev.skipped.push(crate::render::SkippedOut {
         name: "discovery subject".into(),

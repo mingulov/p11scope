@@ -895,3 +895,28 @@ fn profile_summary_shows_coverage_once_with_event_loss() {
         assert_eq!(coverage_lines, 1, "{verbosity:?}: {out}");
     }
 }
+
+/// The JSON says up to when the counts go. The coverage line says it only when
+/// the report was sealed a second or more later, and always with `-v`: calls
+/// made between the two are not in it.
+#[test]
+fn the_report_says_up_to_when_it_counted_its_calls() {
+    let mut ev = evidence();
+    ev.verdict();
+    assert!(!coverage_line(&ev, false).contains("counted up to"));
+    assert!(serde_json::to_value(&ev).unwrap().get("counted_until_ns").is_none());
+    ev.scheduling.phase_mono_ns.attach_mono_ns = Some(7_000_000_000);
+    let plain = [coverage_line(&ev, false), coverage_line(&ev, true)];
+    ev.counted_until_ns = Some(123_999_999_999);
+    let note = "; counted up to 116.9 s after the probes attached";
+    ev.sealed_ns = Some(123_999_999_999 + 900_000_000);
+    assert_eq!(coverage_line(&ev, false), plain[0]);
+    assert_eq!(coverage_line(&ev, true), format!("{}{note}", plain[1]));
+    ev.sealed_ns = Some(123_999_999_999 + 1_000_000_000);
+    assert_eq!(coverage_line(&ev, false), format!("{}{note}", plain[0]));
+    assert_eq!(coverage_line(&ev, true), format!("{}{note}", plain[1]));
+    assert_eq!(
+        serde_json::to_value(&ev).unwrap()["counted_until_ns"],
+        123_999_999_999u64
+    );
+}

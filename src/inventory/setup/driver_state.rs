@@ -130,9 +130,8 @@ pub(in crate::inventory) enum JointFinishDriver {
 }
 
 /// The terminal paths that can meet a standing Joint publication.
-/// Every one goes through [`ClassicDriver::own_terminal_joint_publications`],
-/// and each variant is built at exactly one call site (pinned by
-/// `terminal_owner_guard`).
+/// Every one goes through [`ClassicDriver::own_terminal_joint_publications`]
+/// before it commits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TerminalPath {
     /// The direct stop's settle, before any terminal commit.
@@ -151,6 +150,7 @@ pub(crate) enum TerminalPath {
 
 impl TerminalPath {
     /// The cause a hold on this path names.
+    #[deny(clippy::wildcard_enum_match_arm)]
     pub(crate) fn cause(self) -> &'static str {
         match self {
             TerminalPath::DirectStop

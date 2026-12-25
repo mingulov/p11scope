@@ -65,6 +65,7 @@ pub(super) enum JointFrameSource {
 }
 
 impl JointFrameSource {
+    #[deny(clippy::wildcard_enum_match_arm)]
     pub(super) fn evidence(&self) -> JointFrameEvidence {
         match self {
             JointFrameSource::Missing => JointFrameEvidence::Missing,
@@ -295,6 +296,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Every arm that resolves something stages the named gap; the
     /// reason gains a clause for the shapes the old abandon left
     /// standing, so the loss names its state.
+    #[deny(clippy::wildcard_enum_match_arm)]
     fn abandon_joint_publication_inner(
         &mut self,
         lane: Option<&mut AttestedSemanticLane>,

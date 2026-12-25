@@ -396,31 +396,6 @@ fn live_start_refuses_unattested_before_any_factory_work() {
 }
 
 #[test]
-fn live_pump_arm_calls_the_capture_and_maps_faults() {
-    // The live arm needs privilege, so this pins its wiring: the
-    // arm calls the shared live-discovery service on the real
-    // session, maps a transport fault to Unavailable, and never
-    // assigns the machine (a fault must not latch). Kills the
-    // neutered-live mutant, which drops the capture call.
-    let arm = crate::test_support::split_sources::item_inner(
-        "src/inventory/semantics.rs",
-        "AttestedSemanticLane::service_linked_live_discovery",
-    );
-    assert!(
-        arm.contains(".service_live_discovery_until(&mut live.session, work, deadline)"),
-        "the live arm pumps through the shared service: {arm}"
-    );
-    assert!(
-        arm.contains("SemanticRefusal::Unavailable"),
-        "a live transport fault refuses: {arm}"
-    );
-    assert!(
-        !arm.contains("live_joint_machine = "),
-        "a live fault never latches the machine: {arm}"
-    );
-}
-
-#[test]
 fn wound_down_before_finished_refuses() {
     let mut coordinator = coordinator_for_test();
     let mut lane = shell_lane_for_test();

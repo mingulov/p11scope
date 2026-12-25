@@ -225,6 +225,7 @@ impl ClassicDriver<'_> {
     /// whatever an arm still left, and the drop abandons without a
     /// commit (the view is already out). Each pass leaves one typed
     /// record.
+    #[deny(clippy::wildcard_enum_match_arm)]
     pub(in crate::inventory) fn own_terminal_joint_publications(&mut self, path: TerminalPath) {
         let bound = terminal_settle_bound();
         // The record names what stood when the path reached the owner,
@@ -372,6 +373,7 @@ impl ClassicDriver<'_> {
     /// owner's lane and frame, staging the named gap without a commit
     /// (the final view is already out) and without taking the lane:
     /// the drop's own retention holds it as before.
+    #[deny(clippy::wildcard_enum_match_arm)]
     pub(super) fn abandon_owned_publication_at_drop(
         &mut self,
         owner: PublicationOwner,

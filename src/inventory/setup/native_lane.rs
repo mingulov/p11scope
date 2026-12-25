@@ -58,6 +58,31 @@ pub(in crate::inventory) fn pid_fallback_gap_reason(
     }
 }
 
+/// Shed the transient startup grant once attach completes, mirroring
+/// `Session::drop_post_setup_capabilities`: a multi lane drops
+/// `CAP_SYS_ADMIN` (no `perf_event_open` remains past attach), a singles
+/// lane keeps it for dynamic perf re-attach. The native lane has no
+/// perf-dynamic case (a PID scope with an unproven pid filter falls back
+/// to singles before this point), so multi alone decides. The sets come
+/// from `capget`, never `/proc`. Sets already at keep skip the drop, like
+/// the session shed. Fail-closed like the startup drop.
+///
+/// Private, with one caller: removing that call fails the strict lint.
+fn shed_after_attach(multi: bool) -> Result<()> {
+    if !multi {
+        return Ok(());
+    }
+    let sets = crate::caps::read_sets_via_capget()
+        .map_err(|error| anyhow::anyhow!("post-setup capability drop: {error}"))?;
+    // Inventory lanes are never owned `run` sessions.
+    let keep = crate::caps::post_setup_keep(multi, true, false, sets.effective);
+    if crate::caps::post_setup_shed_needed(keep, sets) {
+        crate::caps::drop_to_keep(keep)
+            .map_err(|error| anyhow::anyhow!("post-setup capability drop: {error}"))?;
+    }
+    Ok(())
+}
+
 /// The preparation boundary permits testing its actual arguments and startup
 /// refusal without loading BPF. An active lane's later refusals stay native.
 pub(in crate::inventory) fn open_native_lane_with(
@@ -175,27 +200,7 @@ pub(in crate::inventory) fn open_native_lane_with(
     });
     match NativeLane::start(capture, coordinator, LaneWindows::PROVISIONAL, lossy) {
         Ok(lane) => {
-            // Shed the transient startup grant once attach completes,
-            // mirroring `Session::drop_post_setup_capabilities`: a multi
-            // lane drops `CAP_SYS_ADMIN` (no `perf_event_open` remains
-            // past attach), a singles lane keeps it for dynamic perf
-            // re-attach. The native lane has no perf-dynamic case (a PID
-            // scope with an unproven pid filter falls back to singles
-            // before this point), so multi alone decides. The sets come
-            // from `capget`, never `/proc`. Sets already at keep skip
-            // the drop, like the session shed. Fail-closed like the
-            // startup drop.
-            let multi = backend.backend == crate::attach::AttachBackend::Multi;
-            if multi {
-                let sets = crate::caps::read_sets_via_capget()
-                    .map_err(|error| anyhow::anyhow!("post-setup capability drop: {error}"))?;
-                // Inventory lanes are never owned `run` sessions.
-                let keep = crate::caps::post_setup_keep(multi, true, false, sets.effective);
-                if crate::caps::post_setup_shed_needed(keep, sets) {
-                    crate::caps::drop_to_keep(keep)
-                        .map_err(|error| anyhow::anyhow!("post-setup capability drop: {error}"))?;
-                }
-            }
+            shed_after_attach(backend.backend == crate::attach::AttachBackend::Multi)?;
             inventory_diagnostic(&lane_active_line(&backend));
             Ok(Some(lane))
         }

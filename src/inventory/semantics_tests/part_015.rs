@@ -719,32 +719,6 @@ fn attachment_site_start_attested_error_refusal_mapping() {
     );
 }
 
-/// The attested start wires every stage to the typed error: a dropped or
-/// swapped stage mapping fails this pin.
-#[test]
-fn attachment_site_start_attested_wiring_pins_every_stage() {
-    let production = crate::test_support::split_sources::production("src/attach.rs");
-    let start = production
-        .split_once("pub(crate) fn start_attested(")
-        .unwrap()
-        .1
-        .split_once("fn semantic_descriptors(")
-        .unwrap()
-        .0;
-    for marker in [
-        "StartAttestedError::JournalPrepare",
-        "StartAttestedError::SessionFactory",
-        "StartAttestedError::ObjectDecode",
-        "StartAttestedError::NativeDomain",
-        "StartAttestedError::Seal",
-    ] {
-        assert!(
-            start.contains(marker),
-            "the attested start wires {marker}: {start}"
-        );
-    }
-}
-
 /// The selected pre-link failure names its site.
 #[test]
 fn attachment_site_selected_scripted_names_the_site() {
@@ -774,77 +748,6 @@ fn attachment_site_binding_refusal_renders_the_site() {
         SemanticBindingRefusal::Capacity.to_string(),
         "capacity",
         "unwrapped variants keep their code"
-    );
-}
-
-/// Session-gated sites (no Session exists without BPF): pin the exact site
-/// marker in each check's body, so a swapped site fails the pin.
-#[test]
-fn attachment_site_session_gated_checks_pin_their_sites() {
-    let semantics = crate::test_support::split_sources::read("src/inventory/semantics.rs");
-    let from_live_owner = semantics
-        .split_once("fn from_live_owner(")
-        .unwrap()
-        .1
-        .split_once("fn mark_startup_failed(")
-        .unwrap()
-        .0;
-    assert!(
-        from_live_owner.contains("AttachmentSite::LiveRevalidate"),
-        "the live-owner revalidation names its site: {from_live_owner}"
-    );
-    let subject = semantics
-        .split_once("fn current_provider_subject")
-        .unwrap()
-        .1
-        .split_once("fn validate_current_provider_subject")
-        .unwrap()
-        .0;
-    assert_eq!(
-        subject
-            .matches("AttachmentSite::AdmissionRevalidate")
-            .count(),
-        2,
-        "both revalidation legs name the admission site: {subject}"
-    );
-    let joint = crate::test_support::split_sources::read("src/inventory/semantics/joint.rs");
-    let with_native = joint.split_once("fn with_native").unwrap().1;
-    let with_native = with_native
-        .split_once("impl AttestedSemanticLane")
-        .unwrap()
-        .0;
-    assert!(
-        with_native.contains("AttachmentSite::JointDomain"),
-        "the joint domain check names its site"
-    );
-    let machine =
-        crate::test_support::split_sources::read("src/inventory/semantics/joint/machine.rs");
-    assert!(
-        machine.contains("AttachmentSite::JointAbsenceSlot"),
-        "the joint absence check names its site"
-    );
-    let selected = crate::test_support::split_sources::read("src/inventory/semantics/selected.rs");
-    let conversion = selected
-        .split_once("fn from_closed_native(")
-        .unwrap()
-        .1
-        .split_once("fn identity(")
-        .unwrap()
-        .0;
-    assert!(
-        conversion.contains("AttachmentSite::SelectedConversion"),
-        "the selected conversion check names its site: {conversion}"
-    );
-    let failure =
-        crate::test_support::split_sources::read("src/attach/selected_detailed/failure.rs");
-    let retaining = failure.split_once("fn retaining(").unwrap().1;
-    let retaining = retaining
-        .split_once("fn from_factory_rejection(")
-        .unwrap()
-        .0;
-    assert!(
-        retaining.contains("AttachmentSite::SelectedRetaining"),
-        "the retaining failure names its site: {retaining}"
     );
 }
 

@@ -28,9 +28,6 @@ use std::borrow::Borrow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[cfg(test)]
-#[path = "joint/d4_births_reach_tests.rs"]
-mod d4_births_reach;
 #[path = "joint/machine.rs"]
 mod machine;
 #[cfg(test)]

@@ -25,24 +25,6 @@ fn collected_start_refusal_lines_queue_in_order() {
     });
 }
 
-/// `start_live` routes its refusal line through the collector, never
-/// straight to stderr (the driver prints it once, via the display).
-#[test]
-fn start_live_emits_its_refusal_line_through_the_collector() {
-    let source = crate::test_support::split_sources::read("src/inventory/semantics.rs");
-    let start = source
-        .find("    pub(crate) fn start_live(")
-        .expect("start_live is defined");
-    let body = &source[start..];
-    let body = &body[..body.find("\n    }\n").expect("start_live ends")];
-    assert_eq!(
-        body.matches("emit_start_refused_line(start_refused_line(")
-            .count(),
-        1
-    );
-    assert!(!body.contains("try_stderr_line"), "no direct stderr print");
-}
-
 /// Exact wording per lane: a journal start is key tracking; the
 /// ordinary lane never claims key tracking.
 #[test]

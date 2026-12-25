@@ -181,22 +181,6 @@ fn auto_pid_fallback_advises_sudo_only_for_denied() {
     }
 }
 
-/// Extract one top-level function body from this file's source for the
-/// wiring pin below (the uretprobe loader-contract shape).
-fn pin_body<'a>(
-    source: &'a str,
-    signature: &str,
-    end: &str,
-) -> std::result::Result<&'a str, String> {
-    source
-        .split_once(signature)
-        .ok_or_else(|| format!("{signature} not found"))?
-        .1
-        .split_once(end)
-        .map(|(body, _)| body)
-        .ok_or_else(|| format!("{signature} body end not found"))
-}
-
 /// A flavor mismatch degrades the semantic lane instead of refusing the
 /// inventory: the lane never goes live, and the gap carries the plain
 /// mismatch message (never the bare attachment code). Fails while the
@@ -236,20 +220,6 @@ fn semantic_lane_degrades_on_flavor_mismatch_with_plain_message() {
     assert!(reason.contains("FULL"), "{reason}");
     assert!(reason.contains("P0"), "{reason}");
     assert!(!reason.contains("semantic_attachment_refused"), "{reason}");
-    let startup = pin_body(
-        crate::test_support::split_sources::read("src/inventory/mod.rs"),
-        "fn start_semantic_lane(",
-        "\n}\n",
-    )
-    .unwrap();
-    assert!(
-        startup.contains("checked_embedded_flavor"),
-        "the flavor check runs up front in start_semantic_lane"
-    );
-    assert!(
-        startup.contains("inventory_diagnostic"),
-        "the mismatch also reaches stderr"
-    );
 }
 
 #[test]

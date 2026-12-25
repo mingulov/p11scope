@@ -292,6 +292,7 @@ impl CallerRegistry {
 
     /// The retained phase as one value: every combination of its
     /// apply and target-binding flags.
+    #[deny(clippy::wildcard_enum_match_arm)]
     pub(crate) fn joint_phase(&self) -> RegistryJointPhase {
         match self
             .publication

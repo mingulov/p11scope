@@ -888,9 +888,13 @@ use.
 changed. Until the reading ends, calls through that file are held back, and
 then reported under their program. If the content is different, the calls since
 the last moment at which the file was known to be the old one are in a gap that
-names the program. A file whose metadata changes all the time is never read to
-its end; its calls then stay held back until the end of the capture, which
-waits two seconds for such a file and then puts them in a gap. If the content
+names the program. Each look at the calls waits up to a tenth of a second for
+such files, so a library of usual size is told apart even when it is touched
+all the time. Only a very large file, or one touched again every few
+hundredths of a second, is not read to its end; its calls then stay held back
+until the end of the capture. The end waits up to two seconds for all such
+files together, and then puts the calls in a gap, which names the process and
+says that the file could not be read again in time. If the content
 is changed and changed back between two looks at the file, p11scope does not
 notice it. On an overlay file system the second reading would prove nothing,
 because the kernel shows two files under one number there: any change of the

@@ -474,6 +474,8 @@
       "docs/releases/**",
       "docs/privacy/**",
       "LICENSES/**",
+      "LICENSE",
+      "COPYRIGHT",
       "README.md",
       ".github/workflows/upgrade-cells.yml"
      ],

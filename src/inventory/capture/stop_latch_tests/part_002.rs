@@ -24,6 +24,7 @@ fn sleep_cancellation_latches_before_tick_work() {
     let clock = LoopClock {
         deadline: Some(Instant::now() + Duration::from_secs(60)),
         stop: &stop,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::from_secs(60),
         tick: Duration::from_millis(1),
@@ -99,6 +100,7 @@ fn deadline_during_pass0_collection_keeps_the_completed_collection_scan_only() {
     let clock = LoopClock {
         deadline: Some(base + Duration::from_millis(150)),
         stop: &stop,
+        second_stop: &|| false,
         now: &now,
         interval: Duration::from_secs(60),
         tick: Duration::from_millis(10),
@@ -276,6 +278,7 @@ fn mid_pass_discard_after_a_published_pass_stays_silent() {
     let clock = LoopClock {
         deadline: Some(Instant::now() + Duration::from_secs(600)),
         stop: &stop,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::from_millis(1),
         tick: Duration::from_millis(1),

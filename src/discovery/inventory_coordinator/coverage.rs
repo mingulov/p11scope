@@ -87,8 +87,8 @@ pub(crate) struct CaptureCoverage {
     pub(super) original_pid_exit: Option<crate::attach::capture::OriginalPidExit>,
     /// Sticky: objects modified in place after they were attached.
     pub(super) changed_objects: BTreeSet<AttachObjectId>,
-    /// Those of them that only were not read again in time.
-    pub(super) unread_objects: BTreeSet<AttachObjectId>,
+    /// Those of them that nobody saw changed.
+    pub(super) unread_objects: BTreeMap<AttachObjectId, crate::attach::capture::Unread>,
     /// The last witness batch's unproven health (not sticky).
     pub(super) health_unproven: Option<String>,
     /// Sticky: the WatchedNoUse pair precondition failed (the seen set is
@@ -260,7 +260,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             unproven: None,
             original_pid_exit: None,
             changed_objects: BTreeSet::new(),
-            unread_objects: BTreeSet::new(),
+            unread_objects: BTreeMap::new(),
             health_unproven: None,
             pairs_unproven: None,
             pairs_uncounted: None,

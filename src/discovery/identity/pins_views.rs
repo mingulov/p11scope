@@ -188,6 +188,9 @@ impl PinnedObjects {
             FileAnswer::Proven => Ok(retained),
             FileAnswer::Reading => Err(format!("Inventory object {id:?} is being read again")),
             FileAnswer::Changed => Err(format!("Inventory object {id:?} changed before retention")),
+            FileAnswer::Unreadable => {
+                Err(format!("Inventory object {id:?} could not be read again"))
+            }
         }
     }
 

@@ -121,6 +121,7 @@ fn failed_pass_publication_retains_native_stop_for_final_sinks() {
     let clock = LoopClock {
         deadline: None,
         stop: &|| false,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::ZERO,
         tick: Duration::from_millis(1),
@@ -207,6 +208,7 @@ fn wedged_live_lane_collection_abandons_with_retirement_and_one_host_stop() {
     let clock = LoopClock {
         deadline: None,
         stop: &|| stop_flag.load(std::sync::atomic::Ordering::SeqCst),
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::ZERO,
         tick: Duration::from_millis(1),
@@ -308,6 +310,7 @@ fn failed_pass_application_still_reads_terminal_state_and_keeps_first_error() {
     let clock = LoopClock {
         deadline: None,
         stop: &|| false,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::ZERO,
         tick: Duration::from_millis(1),
@@ -352,7 +355,7 @@ fn zero_pass_successful_stop_keeps_the_full_pass_guard() {
     let started = NativeLane::start(ScriptedLane::new(&log), &mut scene, windows(), None)
         .map_err(|(_, reason)| reason)
         .unwrap();
-    started.stop(&mut scene);
+    started.stop(&mut scene, &|| false);
 }
 
 #[test]
@@ -365,6 +368,7 @@ fn zero_pass_prologue_failure_still_finishes_terminal_reads() {
     let clock = LoopClock {
         deadline: None,
         stop: &|| false,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::ZERO,
         tick: Duration::from_millis(1),
@@ -493,6 +497,7 @@ fn stop_event_failure_keeps_native_cleanup_report_and_stdout() {
     let clock = LoopClock {
         deadline: None,
         stop: &stop,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::ZERO,
         tick: Duration::from_millis(1),

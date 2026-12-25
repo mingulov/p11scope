@@ -406,6 +406,7 @@ fn drive_initial(
     let clock = LoopClock {
         deadline: Some(Instant::now() + GATE_TIMEOUT),
         stop: &stop,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: driver.interval,
         tick: Duration::from_millis(1),
@@ -691,6 +692,7 @@ fn compat_adapter_preserves_retained_failure_ownership() {
     let clock = LoopClock {
         deadline: Some(Instant::now() + GATE_TIMEOUT),
         stop: &stop,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::ZERO,
         tick: Duration::from_millis(1),

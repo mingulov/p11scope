@@ -465,6 +465,7 @@ fn zero_pass_stop_cause_reaches_presentation_once() {
     let clock = LoopClock {
         deadline: None,
         stop: &stop_now,
+        second_stop: &|| false,
         now: &std::time::Instant::now,
         interval: super::inventory_test_poll_interval(),
         tick: crate::inventory_capture::SERVICE_TICK,

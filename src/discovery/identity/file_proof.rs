@@ -22,18 +22,13 @@ use scopekit_identity::file::change::{Pin, pin_of};
 const CHUNK_BYTES: usize = 256 * 1024;
 const STEP_TIME: Duration = Duration::from_millis(10);
 
-/// Two changes within one tick of the kernel's coarse clock can carry one
-/// ctime. The reading starts this long after the ctime was first seen, so
-/// that a change during the reading shows.
-const TICK: Duration = Duration::from_millis(20);
 /// How long work that needs an answer now waits for all its files together:
 /// enough for files of usual size.
 pub(crate) const SOON: Duration = Duration::from_millis(100);
-/// How long the end of a capture waits for all files that are read again.
-pub(crate) const LAST_READING_TIME: Duration = Duration::from_secs(2);
-
-/// The same for a filesystem that keeps whole seconds.
-const WHOLE_SECONDS_TICK: Duration = Duration::from_secs(2);
+/// How long the end of a capture waits for all files that are read again. On a
+/// filesystem that keeps whole seconds a reading starts only after 2 s
+/// ([`Pin::same_ctime_for`]); the rest is for reading.
+pub(crate) const LAST_READING_TIME: Duration = Duration::from_millis(2_500);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FileAnswer {
@@ -43,6 +38,9 @@ pub(crate) enum FileAnswer {
     Reading,
     /// Other bytes, for good.
     Changed,
+    /// Reading it again failed. Nobody knows its bytes, and it is not asked
+    /// again.
+    Unreadable,
 }
 
 /// Shared by all copies of one opened object: they get one answer, and the
@@ -54,7 +52,8 @@ pub(crate) struct FileProof(Arc<Mutex<Standing>>);
 struct Standing {
     /// The metadata under which the bytes were last known to be the same.
     accepted: Pin,
-    changed: bool,
+    /// The answer that stays: changed or unreadable.
+    lost: Option<FileAnswer>,
     reading: Option<Reading>,
 }
 
@@ -76,14 +75,14 @@ impl Reading {
         }
     }
 
+    /// The reading starts this long after the ctime was first seen, so that a
+    /// change during the reading shows.
+    fn starts_at(&self) -> Instant {
+        self.since + self.pin.same_ctime_for()
+    }
+
     fn may_start(&self) -> bool {
-        let (_, _, (_, nanoseconds)) = self.pin.parts();
-        let tick = if nanoseconds == 0 {
-            WHOLE_SECONDS_TICK
-        } else {
-            TICK
-        };
-        self.at > 0 || crate::clock::elapsed(&self.since) >= tick
+        self.at > 0 || crate::clock::now() >= self.starts_at()
     }
 
     /// One step of about `time`. `Some` is the digest of all bytes there were.
@@ -188,7 +187,7 @@ impl super::Entry {
         if same {
             self.proof.read_elsewhere(other.proof.accepted());
         }
-        same && !self.proof.standing().changed
+        same && self.proof.standing().lost.is_none()
     }
 
     pub(super) fn readable_again(&self) -> bool {
@@ -200,7 +199,7 @@ impl FileProof {
     pub(super) fn new(read_under: Pin) -> Self {
         Self(Arc::new(Mutex::new(Standing {
             accepted: read_under,
-            changed: false,
+            lost: None,
             reading: None,
         })))
     }
@@ -222,7 +221,7 @@ impl FileProof {
     /// Whether `file` is unchanged at this moment, without reading it again.
     pub(super) fn stands(&self, file: &std::fs::File) -> bool {
         let standing = self.standing();
-        !standing.changed && pin_of(file).is_ok_and(|now| now == standing.accepted)
+        standing.lost.is_none() && pin_of(file).is_ok_and(|now| now == standing.accepted)
     }
 
     /// The answer now. While the file has to be read again, each call does
@@ -246,8 +245,8 @@ impl FileProof {
         time: Duration,
     ) -> Result<FileAnswer, String> {
         let mut standing = self.standing();
-        if standing.changed {
-            return Ok(FileAnswer::Changed);
+        if let Some(lost) = standing.lost {
+            return Ok(lost);
         }
         let now = pin_of(file)?;
         if now == standing.accepted {
@@ -257,7 +256,7 @@ impl FileProof {
         let (ino, size, _) = now.parts();
         let (proven_ino, proven_size, _) = standing.accepted.parts();
         if (ino, size) != (proven_ino, proven_size) || digest.is_empty() || !readable_again {
-            standing.changed = true;
+            standing.lost = Some(FileAnswer::Changed);
             standing.reading = None;
             return Ok(FileAnswer::Changed);
         }
@@ -272,21 +271,25 @@ impl FileProof {
             return Ok(FileAnswer::Reading);
         };
         let read = match reading.step(file, time.min(STEP_TIME)) {
-            Ok(Some(read)) => Some(read),
+            Ok(Some(read)) => read,
             Ok(None) => return Ok(FileAnswer::Reading),
-            // A file that cannot be read is not proven any more.
-            Err(_) => None,
+            // It is not proven any more, but nobody saw other bytes.
+            Err(_) => {
+                standing.lost = Some(FileAnswer::Unreadable);
+                standing.reading = None;
+                return Ok(FileAnswer::Unreadable);
+            }
         };
         standing.reading = None;
         // The digest is of one state only if nothing changed meanwhile.
         if pin_of(file)? != now {
             return Ok(FileAnswer::Reading);
         }
-        if read.as_deref() == Some(digest) {
+        if read == digest {
             standing.accepted = now;
             return Ok(FileAnswer::Proven);
         }
-        standing.changed = true;
+        standing.lost = Some(FileAnswer::Changed);
         Ok(FileAnswer::Changed)
     }
 
@@ -316,7 +319,10 @@ impl FileProof {
         let mut standing = self.standing();
         let (ino, size, ctime) = newer.parts();
         let (proven_ino, proven_size, proven_ctime) = standing.accepted.parts();
-        if !standing.changed && (ino, size) == (proven_ino, proven_size) && ctime > proven_ctime {
+        if standing.lost.is_none()
+            && (ino, size) == (proven_ino, proven_size)
+            && ctime > proven_ctime
+        {
             standing.accepted = newer;
             standing.reading = None;
         }

@@ -168,12 +168,13 @@ impl<L> NativeLane<L> {
         self.read_in(self.windows.witness())
     }
 
-    /// The same for the readings of a stop.
-    pub(super) fn read_at_end<Pin>(&mut self) -> WitnessBatch
+    /// The same for the readings of a stop, which wait for files that are
+    /// being read again until the user asks a second time to stop.
+    pub(super) fn read_at_end<Pin>(&mut self, asked_twice: bool) -> WitnessBatch
     where
         L: CaptureLane<Pin>,
     {
-        self.read_in(self.windows.witness().at_end())
+        self.read_in(self.windows.witness().at_end(asked_twice))
     }
 
     fn read_in<Pin>(&mut self, window: ReadWindow) -> WitnessBatch

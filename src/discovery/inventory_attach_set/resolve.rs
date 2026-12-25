@@ -312,7 +312,8 @@ impl InventoryAttachSet {
             .second_readings_until
             .get_or_insert_with(|| crate::clock::now() + crate::discovery::identity::SOON);
         match object.target.file_answer_until(until) {
-            Ok(FileAnswer::Changed) => {}
+            // The new bytes under `id` prove the change, too.
+            Ok(FileAnswer::Changed | FileAnswer::Unreadable) => {}
             Ok(FileAnswer::Proven | FileAnswer::Reading) => return NewBytes::Unknown,
             Err(_) => return NewBytes::OtherFile,
         }

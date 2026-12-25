@@ -119,6 +119,7 @@ pub(in crate::inventory) fn run_dashboard(
     let clock = LoopClock {
         deadline: Some(deadline.unwrap_or_else(unbounded_dashboard_deadline)),
         stop: &ending,
+        second_stop: second_signal,
         now: &crate::clock::now,
         interval: RESCAN_INTERVAL,
         tick: SERVICE_TICK,

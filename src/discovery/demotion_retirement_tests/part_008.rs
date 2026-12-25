@@ -775,7 +775,7 @@ fn calls_before_a_file_change_stay_and_those_after_it_are_named_in_a_gap() {
                 host_tgid: 7,
                 proven: 1894,
                 count,
-                unread: false,
+                unread: None,
             });
         scene.native.stage(NativeBatch::Witness(batch));
     }

@@ -892,13 +892,14 @@ names the program. Each look at the calls waits up to a tenth of a second for
 such files, so a library of usual size is told apart even when it is touched
 all the time. Only a very large file, or one touched again every few
 hundredths of a second, is not read to its end; its calls then stay held back
-until the end of the capture. The end waits up to two seconds for all such
-files together, and then puts the calls in a gap, which names the process and
-says that the file could not be read again in time. If the content
-is changed and changed back between two looks at the file, p11scope does not
-notice it. On an overlay file system the second reading would prove nothing,
-because the kernel shows two files under one number there: any change of the
-metadata counts as a change of the file.
+until the end of the capture. The end waits up to two and a half seconds for
+all such files together, and a second Ctrl-C ends that wait at once. Then the
+calls are put in a gap, which names the process and says that the file could
+not be read again in time. The gap of a file that cannot be read at all says
+so. If the content is changed and changed back between two looks at the file,
+p11scope does not notice it. On an overlay file system the second reading would
+prove nothing, because the kernel shows two files under one number there: any
+change of the metadata counts as a change of the file.
 
 ### Copy-up in-place truncation
 

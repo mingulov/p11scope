@@ -8,13 +8,17 @@ use std::time::{Duration, Instant, SystemTime, SystemTimeError};
 /// The monotonic clock, as a point to measure from.
 #[inline]
 pub(crate) fn now() -> Instant {
+    #[cfg(test)]
+    if let Some(now) = posed::now() {
+        return now;
+    }
     Instant::now()
 }
 
 /// The time on the monotonic clock since `since`.
 #[inline]
 pub(crate) fn elapsed(since: &Instant) -> Duration {
-    since.elapsed()
+    now().saturating_duration_since(*since)
 }
 
 /// The wall clock.
@@ -45,6 +49,10 @@ pub(crate) fn boot_ns() -> Option<u64> {
 /// Blocks the calling thread.
 #[inline]
 pub(crate) fn sleep(duration: Duration) {
+    #[cfg(test)]
+    if posed::pass(duration) {
+        return;
+    }
     std::thread::sleep(duration);
 }
 
@@ -59,4 +67,41 @@ fn read_ns(clock: libc::clockid_t) -> Option<u64> {
     let seconds = u64::try_from(timestamp.tv_sec).ok()?;
     let nanos = u64::try_from(timestamp.tv_nsec).ok()?;
     seconds.checked_mul(1_000_000_000)?.checked_add(nanos)
+}
+
+/// A clock for tests of time limits: it stands still, and a sleep moves it at
+/// once. A busy machine then changes nothing.
+#[cfg(test)]
+pub(crate) mod posed {
+    use super::*;
+    use std::cell::Cell;
+
+    thread_local! {
+        static NOW: Cell<Option<Instant>> = const { Cell::new(None) };
+    }
+
+    /// This thread's clock is posed while it lives.
+    pub(crate) struct Posed(());
+
+    pub(crate) fn pose() -> Posed {
+        NOW.set(Some(Instant::now()));
+        Posed(())
+    }
+
+    impl Drop for Posed {
+        fn drop(&mut self) {
+            NOW.set(None);
+        }
+    }
+
+    pub(super) fn now() -> Option<Instant> {
+        NOW.get()
+    }
+
+    /// False when the clock is not posed.
+    pub(super) fn pass(duration: Duration) -> bool {
+        let posed = NOW.get();
+        NOW.set(posed.map(|now| now + duration));
+        posed.is_some()
+    }
 }

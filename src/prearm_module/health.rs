@@ -42,7 +42,7 @@ impl IdentityRecheck {
         match check {
             Ok(FileAnswer::Proven) => Self::Unchanged,
             Ok(FileAnswer::Changed) => Self::Changed,
-            Ok(FileAnswer::Reading) | Err(_) => Self::Unproven,
+            Ok(FileAnswer::Reading | FileAnswer::Unreadable) | Err(_) => Self::Unproven,
         }
     }
 
@@ -150,6 +150,7 @@ mod tests {
             (Ok(FileAnswer::Proven), IdentityRecheck::Unchanged, true),
             (Ok(FileAnswer::Changed), IdentityRecheck::Changed, false),
             (Ok(FileAnswer::Reading), IdentityRecheck::Unproven, false),
+            (Ok(FileAnswer::Unreadable), IdentityRecheck::Unproven, false),
             (Err("fstat".to_string()), IdentityRecheck::Unproven, false),
         ];
         for (check, want, proven) in table {

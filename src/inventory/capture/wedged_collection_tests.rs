@@ -237,6 +237,7 @@ fn run_wedged(
             let clock = LoopClock {
                 deadline,
                 stop: &stop,
+                second_stop: &|| false,
                 now: &Instant::now,
                 interval: Duration::ZERO,
                 tick: Duration::from_millis(1),

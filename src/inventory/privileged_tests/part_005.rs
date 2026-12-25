@@ -615,6 +615,7 @@ deadline,
     let clock = LoopClock {
         deadline,
         stop: &stop,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: POLL_INTERVAL,
         tick: SERVICE_TICK,

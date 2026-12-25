@@ -66,13 +66,13 @@ impl<L> NativeLane<L> {
     /// activation: the loop guarantees it before calling (a stop latched
     /// before the first pass completed takes
     /// `stop_cancelled_unscoped_startup` instead).
-    pub(crate) fn stop<Pin, H>(self, host: &mut H) -> Stopped<L>
+    pub(crate) fn stop<Pin, H>(self, host: &mut H, second_stop: &dyn Fn() -> bool) -> Stopped<L>
     where
         L: CaptureLane<Pin>,
         H: LaneHost<Pin> + ?Sized,
     {
         debug_assert!(self.passes > 0, "stop before any pass after activation");
-        self.stop_after_error(host)
+        self.stop_after_error(host, second_stop)
     }
 
     /// A scoped startup stop retires the activated capture without
@@ -83,6 +83,7 @@ impl<L> NativeLane<L> {
         self,
         host: &mut H,
         control: &CollectionControl,
+        second_stop: &dyn Fn() -> bool,
     ) -> Stopped<L>
     where
         L: CaptureLane<Pin>,
@@ -94,13 +95,17 @@ impl<L> NativeLane<L> {
             CaptureScopeCoverage::Cgroup
         ));
         debug_assert!(control.check().is_err(), "scoped startup must be cancelled");
-        self.stop_after_error(host)
+        self.stop_after_error(host, second_stop)
     }
 
     /// A latched PID/System startup stop (F9) retires the activated
     /// capture without collecting or inventing a pass: like the scoped
     /// variant, a successful zero-pass stop, not a failure.
-    pub(super) fn stop_cancelled_unscoped_startup<Pin, H>(self, host: &mut H) -> Stopped<L>
+    pub(super) fn stop_cancelled_unscoped_startup<Pin, H>(
+        self,
+        host: &mut H,
+        second_stop: &dyn Fn() -> bool,
+    ) -> Stopped<L>
     where
         L: CaptureLane<Pin>,
         H: LaneHost<Pin> + ?Sized,
@@ -110,12 +115,16 @@ impl<L> NativeLane<L> {
             self.capture.scope_coverage(),
             CaptureScopeCoverage::Cgroup
         ));
-        self.stop_after_error(host)
+        self.stop_after_error(host, second_stop)
     }
 
     /// An ordinary failure can precede the first completed pass. Retire
     /// through the same bounded terminal reads without repeating that pass.
-    pub(super) fn stop_after_error<Pin, H>(mut self, host: &mut H) -> Stopped<L>
+    pub(super) fn stop_after_error<Pin, H>(
+        mut self,
+        host: &mut H,
+        second_stop: &dyn Fn() -> bool,
+    ) -> Stopped<L>
     where
         L: CaptureLane<Pin>,
         H: LaneHost<Pin> + ?Sized,
@@ -142,7 +151,7 @@ impl<L> NativeLane<L> {
         let mut sweep_deadline = crate::clock::now() + sweep_budget;
         let mut file_wait = FileWait::default();
         loop {
-            let terminal = self.read_at_end();
+            let terminal = self.read_at_end(second_stop());
             let swept = last_counts_read(&terminal);
             let now = crate::clock::now();
             sweep_deadline =
@@ -210,7 +219,7 @@ impl<L> NativeLane<L> {
         let refresh_budget = self.windows.terminal_sweep_budget;
         let mut refresh_deadline = crate::clock::now() + refresh_budget;
         let (witness_exact, refresh_exact) = loop {
-            let terminal = self.read_at_end();
+            let terminal = self.read_at_end(second_stop());
             let exact = terminal_batch_exact(&terminal);
             let now = crate::clock::now();
             refresh_deadline = file_wait.extend(

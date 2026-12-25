@@ -230,6 +230,7 @@ fn d1_stop_stages_held_info_before_the_terminal_cut() {
     let clock = LoopClock {
         deadline: Some(Instant::now() + Duration::from_secs(60)),
         stop: &keep_running,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::ZERO,
         tick: Duration::from_millis(1),
@@ -287,7 +288,7 @@ fn d1_blocking_stop_stages_held_info_before_its_terminal_cut() {
     started.after_pass(&mut scene);
     started.capture.arrive_info(30);
     started.collecting_tick(true);
-    let _stopped = started.stop(&mut scene);
+    let _stopped = started.stop(&mut scene, &|| false);
     assert_eq!(
         scene.staged_info_records,
         [0, 30, 0],
@@ -486,6 +487,7 @@ fn run_clocked(
     let clock = LoopClock {
         deadline: Some(Instant::now() + deadline),
         stop: &stop,
+        second_stop: &|| false,
         now: &Instant::now,
         interval,
         tick: Duration::from_millis(1),
@@ -595,7 +597,7 @@ fn recovery_rescans_never_follow_each_other() {
         granted.push(grant);
     }
     assert_eq!(granted, [true, false, true, false, true]);
-    let stopped = started.stop(&mut scene);
+    let stopped = started.stop(&mut scene, &|| false);
     let tally = stopped.summary.lifecycle;
     assert_eq!(
         (tally.ring_loss, tally.recovery_rescans),

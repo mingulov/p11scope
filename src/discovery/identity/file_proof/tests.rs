@@ -15,6 +15,8 @@ struct Library {
     proof: FileProof,
 }
 
+/// The step of a ctime on the filesystems the tests run on.
+const TICK: Duration = Duration::from_millis(20);
 const LONG: Duration = Duration::from_secs(30);
 
 fn library(bytes: &[u8]) -> Library {
@@ -141,6 +143,28 @@ fn a_reading_waits_until_a_further_change_would_show() {
             .may_start()
     );
     assert!(!whole_seconds.may_start());
+}
+
+/// On a filesystem that keeps whole seconds the last wait of a capture is long
+/// enough to begin the reading and to finish one of usual size.
+#[test]
+fn the_last_wait_has_time_for_a_file_with_whole_seconds() {
+    let reading = Reading::of(Pin::from_parts(1, 1, (1_000, 0)));
+    assert!(reading.starts_at() + SOON <= reading.since + LAST_READING_TIME);
+}
+
+/// Nobody saw other bytes, so it is not called changed. It is not proven any
+/// more either, whatever the metadata says later.
+#[test]
+fn a_file_that_cannot_be_read_is_not_called_changed() {
+    let mut library = library(b"the bytes");
+    // `fstat` works on it, reading does not.
+    library.file = OpenOptions::new().write(true).open(&library.path).unwrap();
+    library.chmod(0o700);
+    assert_eq!(library.ask(), FileAnswer::Reading);
+    assert_eq!(library.finish(), FileAnswer::Unreadable);
+    assert_eq!(library.ask(), FileAnswer::Unreadable);
+    assert!(!library.proof.stands(&library.file));
 }
 
 #[test]

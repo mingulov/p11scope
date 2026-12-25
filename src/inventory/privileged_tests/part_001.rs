@@ -404,6 +404,7 @@ deadline,
     let clock = LoopClock {
         deadline,
         stop: &stop_now,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::from_millis(300),
         tick: SERVICE_TICK,

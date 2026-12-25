@@ -469,6 +469,7 @@
             let clock = LoopClock {
                 deadline: Some(Instant::now() - Duration::from_secs(1)),
                 stop: &stop,
+                second_stop: &|| false,
                 now: &Instant::now,
                 interval: Duration::ZERO,
                 tick: Duration::from_millis(1),

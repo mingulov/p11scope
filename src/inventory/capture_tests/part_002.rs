@@ -208,7 +208,7 @@ impl CaptureLane<Pin> for ScriptedLane {
         ));
         self.note("read");
         self.last_reads.push(window.is_at_end());
-        std::thread::sleep(self.read_delay);
+        crate::clock::sleep(self.read_delay);
         let health_read_ns = self.stamps.next();
         self.read_stamps.push(health_read_ns);
         let rows = self
@@ -299,7 +299,8 @@ impl CaptureLane<Pin> for ScriptedLane {
             counts_read_ns: rows_read_ns,
             changed_objects: Vec::new(),
             files: crate::attach::capture::UnprovenFiles {
-                waiting: self.waiting_reads.contains(&self.read_stamps.len()),
+                waiting: window.waits_for_files()
+                    && self.waiting_reads.contains(&self.read_stamps.len()),
                 ..Default::default()
             },
             custody: self.custody(),

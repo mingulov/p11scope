@@ -477,6 +477,7 @@ pub(super) fn run_with_terminal_budget(
     let clock = LoopClock {
         deadline,
         stop,
+        second_stop: request.second_signal,
         now: &crate::clock::now,
         #[cfg(not(test))]
         interval: POLL_INTERVAL,

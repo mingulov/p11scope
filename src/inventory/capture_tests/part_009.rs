@@ -60,6 +60,7 @@ fn native_output_boundary_control(
     let clock = LoopClock {
         deadline: (!key_stop && before == 0).then(Instant::now),
         stop: &stop,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::ZERO,
         tick: Duration::from_millis(1),
@@ -301,6 +302,7 @@ fn a_refused_activation_hands_back_the_capture_and_forgets_coverage() {
     let clock = LoopClock {
         deadline: None,
         stop: &|| false,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::ZERO,
         tick: Duration::from_millis(1),
@@ -322,6 +324,7 @@ fn the_scan_lane_makes_no_native_call() {
     let clock = LoopClock {
         deadline: None,
         stop: &|| false,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::ZERO,
         tick: Duration::from_millis(1),
@@ -355,6 +358,7 @@ fn ticks_between_passes_stage_each_discovery_quantum() {
     let clock = LoopClock {
         deadline: Some(Instant::now() + Duration::from_secs(600)),
         stop: &stop,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::from_millis(40),
         tick: Duration::from_millis(5),
@@ -411,6 +415,7 @@ fn the_display_ticks_after_each_lane_service_without_reordering_it() {
     let clock = LoopClock {
         deadline: Some(Instant::now() + Duration::from_secs(600)),
         stop: &stop,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::from_millis(40),
         tick: Duration::from_millis(5),
@@ -491,6 +496,7 @@ fn the_display_ticks_in_the_scan_lane_too() {
     let clock = LoopClock {
         deadline: Some(Instant::now() + Duration::from_secs(600)),
         stop: &stop,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::from_millis(30),
         tick: Duration::from_millis(5),
@@ -586,6 +592,7 @@ fn scan_lane_polls_forward_no_acquisition() {
     let clock = LoopClock {
         deadline: None,
         stop: &|| false,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::ZERO,
         tick: Duration::from_millis(1),
@@ -644,6 +651,7 @@ fn native_jobs_receive_explicit_unavailability_in_scan_ticks() {
     let clock = LoopClock {
         deadline: Some(Instant::now() + Duration::from_secs(600)),
         stop: &stop,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::from_millis(30),
         tick: Duration::from_millis(5),
@@ -758,6 +766,7 @@ fn a_lossy_start_never_claims_a_watch() {
     let clock = LoopClock {
         deadline: Some(Instant::now() + Duration::from_secs(600)),
         stop: &stop,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::ZERO,
         tick: Duration::from_millis(1),

@@ -891,16 +891,16 @@ where
     // terminal before the final commit and cleanup below.
     driver.settle_joint_finish();
     let stopped = if error.is_some() {
-        lane.stop_after_error(driver.host())
+        lane.stop_after_error(driver.host(), clock.second_stop)
     } else if lane.passes == 0
         && let Some(control) = driver.collection_control()
         && control.check().is_err()
     {
-        lane.stop_cancelled_scoped_startup(driver.host(), &control)
+        lane.stop_cancelled_scoped_startup(driver.host(), &control, clock.second_stop)
     } else if lane.passes == 0 && stop_latched {
-        lane.stop_cancelled_unscoped_startup(driver.host())
+        lane.stop_cancelled_unscoped_startup(driver.host(), clock.second_stop)
     } else {
-        lane.stop(driver.host())
+        lane.stop(driver.host(), clock.second_stop)
     };
     // The driver's own terminal evidence finalizes before the commit
     // below publishes it beside the lane's stop.

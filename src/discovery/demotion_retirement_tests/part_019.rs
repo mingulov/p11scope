@@ -207,9 +207,16 @@ fn a_reading_with_calls_waiting_for_a_file_is_no_complete_one() {
     assert!(read(false));
 }
 
-/// The gap of a file that was not read in time does not say that it changed.
+/// The gap of a file that was not read in time, or not at all, does not say
+/// that it changed.
 #[test]
-fn a_file_not_read_in_time_is_not_called_changed() {
+fn a_file_that_was_not_read_is_not_called_changed() {
+    use crate::attach::capture::Unread;
+    not_called_changed(Unread::InTime, "could not be read again in time");
+    not_called_changed(Unread::Failed, "could not be read again");
+}
+
+fn not_called_changed(unread: crate::attach::capture::Unread, text: &str) {
     let mut scene = pid_tail_scene();
     let endpoint = scene.native.scene.delta.endpoints[0];
     let NativeBatch::Witness(mut batch) = scene.native.stamps.read(scene.native.domain, Vec::new())
@@ -217,7 +224,7 @@ fn a_file_not_read_in_time_is_not_called_changed() {
         unreachable!()
     };
     batch.changed_objects.push(endpoint.object);
-    batch.files.unread.push(endpoint.object);
+    batch.files.unread.push((endpoint.object, unread));
     batch
         .files
         .after_change
@@ -231,7 +238,7 @@ fn a_file_not_read_in_time_is_not_called_changed() {
             host_tgid: 7,
             proven: 1894,
             count: 1950,
-            unread: true,
+            unread: Some(unread),
         });
     scene.native.stage(NativeBatch::Witness(batch));
     let coordinator = &mut scene.native.scene.coordinator;
@@ -240,13 +247,13 @@ fn a_file_not_read_in_time_is_not_called_changed() {
         ..*coordinator.pairs.pair_targets.keys().next().unwrap()
     };
     let why = coordinator.withheld_why_of(key, DiagnosticReason::IdentityChanged);
-    assert_eq!(why, "; the library file could not be read again in time");
+    assert_eq!(why, format!("; the library file {text}"));
     coordinator.end_capture_coverage(240);
     coordinator.disclose_settled_aggregates_for_final();
     scene.commit();
     let gaps = scene.native.scene.coordinator.registry().gaps();
-    let told = |text| gaps.iter().filter(|gap| gap.reason.contains(text)).count();
-    assert_eq!(told("could not be read again in time; up to 56 calls"), 1);
+    let told = |text: &str| gaps.iter().filter(|gap| gap.reason.contains(text)).count();
+    assert_eq!(told(&format!("{text}; up to 56 calls")), 1);
     assert_eq!(told("library file was changed"), 0);
 }
 

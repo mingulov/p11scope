@@ -109,6 +109,7 @@ fn drive_cooperative_stop(scene: &mut Scene, lane: ScriptedLane) -> Stopped<Scri
     let clock = LoopClock {
         deadline: Some(Instant::now() + Duration::from_secs(60)),
         stop: &keep_running,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::ZERO,
         tick: Duration::from_millis(1),
@@ -289,6 +290,7 @@ fn mid_apply_cancellation_skips_extension_and_successor_mint_but_preserves_appli
     let clock = LoopClock {
         deadline: Some(Instant::now() + Duration::from_secs(600)),
         stop: &stop,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::ZERO,
         tick: Duration::from_millis(1),
@@ -390,6 +392,7 @@ fn stop_latched_after_pass0_collection_keeps_scan_only_modules_and_callers() {
     let clock = LoopClock {
         deadline: None,
         stop: &stop,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::ZERO,
         tick: Duration::from_millis(1),
@@ -569,6 +572,7 @@ fn a_rising_count_reads_recently_observed_at_its_own_pass_publication() {
     let clock = LoopClock {
         deadline: Some(Instant::now() + Duration::from_secs(600)),
         stop: &stop,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::ZERO,
         tick: Duration::from_millis(1),
@@ -713,6 +717,7 @@ fn a_stop_requested_during_startup_runs_zero_passes() {
     let clock = LoopClock {
         deadline: Some(Instant::now() + Duration::from_secs(600)),
         stop: &|| true,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::from_secs(600),
         tick: Duration::from_millis(1),

@@ -312,7 +312,9 @@ impl InventoryState {
             match verdict {
                 Ok(FileAnswer::Proven | FileAnswer::Reading) => {}
                 Ok(FileAnswer::Changed) => self.targets.changed.set(true),
-                Err(_) => self.pin_check_failures = self.pin_check_failures.saturating_add(1),
+                Ok(FileAnswer::Unreadable) | Err(_) => {
+                    self.pin_check_failures = self.pin_check_failures.saturating_add(1);
+                }
             }
             checked.push((*object, verdict));
         }

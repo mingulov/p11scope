@@ -64,6 +64,7 @@ impl PinnedObjects {
             FileAnswer::Proven if !entry.changed.get() => entry.last_ok_ns.set(before),
             FileAnswer::Proven | FileAnswer::Reading => {}
             FileAnswer::Changed => self.note_changed(entry),
+            FileAnswer::Unreadable => self.note_check_failed(),
         }
         Ok(answer)
     }

@@ -23,6 +23,7 @@ fn run_ticking(
     let clock = LoopClock {
         deadline: Some(Instant::now() + Duration::from_secs(600)),
         stop: &stop,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::ZERO,
         tick: Duration::from_millis(1),
@@ -240,7 +241,7 @@ fn zero_pass_activation_deferral_summarizes_without_a_pass_span() {
         "activation defers one of two"
     );
     assert_eq!(started.passes, 0, "no scan pass ran");
-    started.stop_cancelled_unscoped_startup(&mut scene);
+    started.stop_cancelled_unscoped_startup(&mut scene, &|| false);
     scene.coordinator.commit_batch(false).unwrap();
     let gaps = scene.coordinator.registry().gaps();
     let rows = gaps
@@ -279,7 +280,7 @@ fn post_activation_pass_counts_only_scan_passes() {
     );
     assert_eq!(lane.backlog.endpoints.len(), 2);
     lane.after_pass(&mut scene);
-    lane.stop(&mut scene);
+    lane.stop(&mut scene, &|| false);
     scene.coordinator.commit_batch(false).unwrap();
     let gaps = scene.coordinator.registry().gaps();
     let summary = gaps.iter().find(|gap| {
@@ -310,7 +311,7 @@ fn activation_deferrals_attached_by_passes_finish_late_without_a_pass_span() {
     let (mut scene, mut lane, _dir) =
         prearmed_start_with_single_entry_window(&log, &["C_Initialize", "C_GetFunctionList"]);
     lane.after_pass(&mut scene);
-    lane.stop(&mut scene);
+    lane.stop(&mut scene, &|| false);
     scene.coordinator.commit_batch(false).unwrap();
     let gaps = scene.coordinator.registry().gaps();
     let summary = gaps.iter().find(|gap| {

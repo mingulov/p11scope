@@ -9,6 +9,8 @@ use super::*;
 pub(crate) struct LoopClock<'a> {
     pub deadline: Option<Instant>,
     pub stop: &'a dyn Fn() -> bool,
+    /// The user asked a second time to stop: a stop waits for no file now.
+    pub second_stop: &'a dyn Fn() -> bool,
     /// The clock deadline reads use: `Instant::now` in production;
     /// tests inject a controlled clock so expiry-during-collection is
     /// established by the fixture, never raced on the wall clock.

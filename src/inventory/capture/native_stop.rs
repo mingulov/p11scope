@@ -316,6 +316,7 @@ impl<L> NativeStop<L> {
         now: Instant,
         slice_end: Instant,
         phase_end: Instant,
+        clock: &LoopClock<'_>,
     ) -> ReadWindow {
         ReadWindow::new(
             self.lane.windows.witness_rows,
@@ -324,7 +325,7 @@ impl<L> NativeStop<L> {
                 .min(now + self.lane.windows.witness_budget),
         )
         .expect("the retained witness row allowance is positive")
-        .at_end()
+        .at_end((clock.second_stop)())
     }
 
     /// One cooperative action. The caller checks its allowance before this
@@ -481,7 +482,7 @@ impl<L> NativeStop<L> {
                     let batch = self
                         .lane
                         .capture
-                        .read_witnesses(self.witness_window(now, slice_end, end));
+                        .read_witnesses(self.witness_window(now, slice_end, end, clock));
                     self.lane.loss_seen |= self.lane.tally.note_health(&batch);
                     self.witness_attempted = true;
                     self.after_stage = NativeAfterStage::PreWitness {
@@ -575,7 +576,7 @@ impl<L> NativeStop<L> {
                     let batch = self
                         .lane
                         .capture
-                        .read_witnesses(self.witness_window(now, slice_end, end));
+                        .read_witnesses(self.witness_window(now, slice_end, end, clock));
                     self.lane.loss_seen |= self.lane.tally.note_health(&batch);
                     self.refresh_attempted = true;
                     self.after_stage = NativeAfterStage::PostWitness {

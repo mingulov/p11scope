@@ -4,7 +4,7 @@
 //! changed. The calls before stay in their row; no row takes these.
 
 use super::*;
-use crate::attach::capture::{CallsAfterChange, UnprovenFiles};
+use crate::attach::capture::{CallsAfterChange, UnprovenFiles, Unread};
 
 /// One process and one changed file: more than `proven` calls, up to `count`.
 #[derive(Debug, Clone, Copy)]
@@ -14,7 +14,7 @@ pub(in crate::discovery::engine::inventory_coordinator) struct CallsOfChangedFil
     pid: u32,
     proven: u64,
     count: u64,
-    unread: bool,
+    unread: Option<Unread>,
 }
 
 impl PairCounts {
@@ -101,15 +101,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         else {
             return withheld_why(reason);
         };
-        let holds = |objects: &BTreeSet<AttachObjectId>| {
-            objects.iter().any(|object| object.index() == key.object)
+        let is_it = |object: &&AttachObjectId| object.index() == key.object;
+        let Some(object) = capture.changed_objects.iter().find(is_it) else {
+            return withheld_why(reason);
         };
-        if holds(&capture.unread_objects) {
-            "; the library file could not be read again in time"
-        } else if holds(&capture.changed_objects) {
-            "; the library file was changed"
-        } else {
-            withheld_why(reason)
+        match capture.unread_objects.get(object) {
+            Some(Unread::InTime) => "; the library file could not be read again in time",
+            Some(Unread::Failed) => "; the library file could not be read again",
+            None => "; the library file was changed",
         }
     }
 }

@@ -151,6 +151,7 @@ mod scan_terminal_accounting_tests {
         LoopClock {
             deadline: None,
             stop,
+            second_stop: &|| false,
             now: &Instant::now,
             interval: Duration::ZERO,
             tick: Duration::from_millis(1),
@@ -377,8 +378,15 @@ mod promotion_baseline_lane_tests {
     }
 }
 
-/// Runs one pass and one of the two stops over a lane.
-fn stop_after_a_pass(lane: ScriptedLane, host: &mut ContinuationHost, phased: bool) -> Vec<bool> {
+/// Runs one pass and one of the two stops over a lane. The clock is posed: only
+/// the readings and the pauses take time.
+fn stop_after_a_pass(
+    lane: ScriptedLane,
+    host: &mut ContinuationHost,
+    phased: bool,
+    second_stop: &dyn Fn() -> bool,
+) -> Vec<bool> {
+    let _posed = crate::clock::posed::pose();
     let short = LaneWindows {
         terminal_sweep_budget: Duration::from_millis(50),
         ..windows()
@@ -388,7 +396,7 @@ fn stop_after_a_pass(lane: ScriptedLane, host: &mut ContinuationHost, phased: bo
         .unwrap();
     started.after_pass(host);
     if !phased {
-        return started.stop(host).capture.last_reads.clone();
+        return started.stop(host, second_stop).capture.last_reads.clone();
     }
     let mut stop = started
         .into_finite_stop(NativeStopDisposition::Completed, None)
@@ -397,15 +405,19 @@ fn stop_after_a_pass(lane: ScriptedLane, host: &mut ContinuationHost, phased: bo
     let clock = LoopClock {
         deadline: None,
         stop: &|| false,
-        now: &Instant::now,
+        second_stop,
+        now: &crate::clock::now,
         interval: Duration::ZERO,
         tick: Duration::from_millis(1),
         collection_tick: Duration::ZERO,
     };
     loop {
-        let now = Instant::now();
+        let now = crate::clock::now();
         match stop.step(host, now, now + Duration::from_secs(60), &clock) {
-            NativeStopProgress::Pending(next) => stop = next,
+            NativeStopProgress::Pending(next) => {
+                stop = next;
+                crate::clock::sleep(clock.tick);
+            }
             NativeStopProgress::Stopped(stopped) => return stopped.capture.last_reads.clone(),
         }
     }
@@ -423,7 +435,7 @@ fn both_stops_wait_for_files_before_the_counting_ends() {
         // a sweep, and calls wait in all of them.
         lane.waiting_reads.extend(2..=6);
         lane.read_delay = Duration::from_millis(25);
-        let last = stop_after_a_pass(lane, &mut host, phased);
+        let last = stop_after_a_pass(lane, &mut host, phased, &|| false);
         let log = entries(&log);
         let ended = log.iter().position(|entry| entry == "begin_stop").unwrap();
         let reads = log[..ended].iter().filter(|entry| *entry == "read").count();
@@ -451,8 +463,31 @@ fn both_stops_wait_for_files_after_the_counting_ended() {
         let mut lane = ScriptedLane::new(&log);
         lane.waiting_reads.extend(3..=7);
         lane.read_delay = Duration::from_millis(25);
-        let last = stop_after_a_pass(lane, &mut host, phased);
+        let last = stop_after_a_pass(lane, &mut host, phased, &|| false);
         assert_eq!(last.len(), 8, "phased {phased}");
+        assert!(host.refresh_losses.is_empty(), "{:?}", host.refresh_losses);
+    }
+}
+
+/// The user asks a second time to stop while files are read again: the next
+/// reading gives them up, and none after it waits.
+#[test]
+fn both_stops_end_the_wait_for_files_when_asked_twice() {
+    for phased in [false, true] {
+        let log = Log::default();
+        let mut host = ContinuationHost::new(&log, Vec::new());
+        let mut lane = ScriptedLane::new(&log);
+        lane.waiting_reads.extend(2..=1_000);
+        lane.read_delay = Duration::from_millis(25);
+        // The stop looks once before each of its readings.
+        let looks = std::cell::Cell::new(0);
+        let second_stop = || {
+            looks.set(looks.get() + 1);
+            looks.get() > 2
+        };
+        let reads = stop_after_a_pass(lane, &mut host, phased, &second_stop);
+        // The pass's, two that wait, one that does not, and one after the end.
+        assert_eq!(reads.len(), 5, "phased {phased}");
         assert!(host.refresh_losses.is_empty(), "{:?}", host.refresh_losses);
     }
 }
@@ -467,8 +502,10 @@ fn the_wait_for_files_is_limited_once_for_all() {
     let mut wait = FileWait::default();
     assert_eq!(wait.extend(end, false, at(100), budget), end);
     assert_eq!(wait.extend(end, true, at(100), budget), at(600));
-    assert_eq!(wait.extend(at(600), true, at(2_099), budget), at(2_599));
-    assert_eq!(wait.extend(at(2_599), true, at(2_100), budget), at(2_599));
+    let limit = at(100) + LAST_READING_TIME;
+    let (before, end) = (limit - Duration::from_millis(1), limit + budget);
+    assert_eq!(wait.extend(at(600), true, before, budget), before + budget);
+    assert_eq!(wait.extend(end, true, limit, budget), end);
     let later = at(9_000);
     assert_eq!(wait.extend(later, true, at(8_600), budget), later);
 }

@@ -79,7 +79,7 @@ fn multi_lane_stop_after_tick_cadence_reports_zero_deferred() {
         lane.backlog.endpoints.len(),
     );
     lane.after_pass(&mut host);
-    let stopped = lane.stop(&mut host);
+    let stopped = lane.stop(&mut host, &|| false);
     assert_eq!(
         stopped.summary.attached, 40000,
         "ticks plus passes attach all demand before stop: {:?}",
@@ -643,7 +643,7 @@ fn stop_without_backlog_stages_no_deferral_summary() {
         .unwrap();
     lane.after_pass(&mut coordinator);
     assert!(lane.backlog.endpoints.is_empty());
-    lane.stop(&mut coordinator);
+    lane.stop(&mut coordinator, &|| false);
     coordinator.commit_batch(false).unwrap();
     let gaps = coordinator.registry().gaps();
     assert!(

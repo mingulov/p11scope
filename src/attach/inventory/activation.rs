@@ -201,6 +201,7 @@ impl InventoryTargets {
                 self.changed.set(true);
                 bail!("Inventory provider {id:?} changed")
             }
+            FileAnswer::Unreadable => bail!("Inventory provider {id:?} could not be read again"),
         }
     }
 

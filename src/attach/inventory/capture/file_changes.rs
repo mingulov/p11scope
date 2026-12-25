@@ -23,8 +23,17 @@ pub(crate) struct CallsAfterChange {
     pub host_tgid: u32,
     pub proven: u64,
     pub count: u64,
-    /// Not found changed: the end of the capture did not get it read in time.
-    pub unread: bool,
+    /// Why the file is not called changed.
+    pub unread: Option<Unread>,
+}
+
+/// A file that is not proven any more, though nobody saw other bytes in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unread {
+    /// The end of the capture did not get it read in time.
+    InTime,
+    /// Looking at it or reading it failed.
+    Failed,
 }
 
 /// What one read could not give to a proven file.
@@ -33,25 +42,45 @@ pub(crate) struct UnprovenFiles {
     /// Some rows wait for a file that is being read again: rows of this
     /// reading, or earlier ones of a sweep that this reading completed.
     pub waiting: bool,
-    /// Of the batch's changed objects, those that only were not read in time.
-    pub unread: Vec<AttachObjectId>,
+    /// Of the batch's changed objects, those that nobody saw changed.
+    pub unread: Vec<(AttachObjectId, Unread)>,
     pub after_change: Vec<CallsAfterChange>,
 }
 
-/// The answers for some files, each asked at least once; those that are being
-/// read again share the time until the instant.
-pub(super) type AskFiles<'a> = &'a dyn Fn(&BTreeSet<u32>, Instant) -> BTreeMap<u32, FileAnswer>;
+/// Each file with its answer.
+type Answers = BTreeMap<u32, FileAnswer>;
 
-/// The held files' answers. One that cannot be looked at is not proven.
+/// What a reading asks about the held files.
+#[derive(Clone, Copy)]
+pub(super) struct HeldFiles<'a> {
+    /// The answers for some files, each asked at least once; those that are
+    /// being read again share the time until the instant.
+    pub answers: &'a dyn Fn(&BTreeSet<u32>, Instant) -> Answers,
+    /// Whether two are one file of the kernel, whatever its bytes.
+    pub same_file: &'a dyn Fn(AttachObjectId, AttachObjectId) -> bool,
+}
+
+/// How long a reading waits for its files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FilePatience {
+    /// A pass follows, which asks again.
+    PassFollows,
+    /// No pass follows: the wait ends for good after a limited time.
+    Last,
+    /// The user does not want to wait any longer.
+    Over,
+}
+
+/// The held files' answers.
 pub(super) fn file_answers(
     state: &InventoryState,
     objects: &BTreeSet<u32>,
     until: Instant,
-) -> BTreeMap<u32, FileAnswer> {
+) -> Answers {
     let objects = objects.iter().copied().map(PinnedObjectId);
     let answers = state.file_answers(objects, until);
     let answer = |(object, answer): (PinnedObjectId, Result<_, _>)| {
-        (object.0, answer.unwrap_or(FileAnswer::Changed))
+        (object.0, answer.unwrap_or(FileAnswer::Unreadable))
     };
     answers.into_iter().map(answer).collect()
 }
@@ -59,15 +88,16 @@ pub(super) fn file_answers(
 impl CaptureBook {
     /// Takes what is not of a proven file out of a reading. The files wait
     /// together, long enough for one of usual size: a library that is touched
-    /// more often than there are readings is proven all the same. `last` when
-    /// no pass follows: then the wait ends for good after a limited time.
+    /// more often than there are readings is proven all the same.
+    /// `whole_round` when this reading alone went over all counts and rows.
     pub(super) fn keep_proven(
         &mut self,
         batch: &mut WitnessBatch,
         rows: &mut CallerRowsRead,
         counts: &mut CallerCountsRead,
-        last: bool,
-        ask: AskFiles<'_>,
+        patience: FilePatience,
+        whole_round: bool,
+        files: HeldFiles<'_>,
     ) {
         let asked = crate::clock::now();
         // Once changed is changed, whatever is asked or answered later.
@@ -79,37 +109,46 @@ impl CaptureBook {
             .chain(counts.updates.iter().map(|(key, _, _)| key.object_id))
             .filter(|object| !changed.contains(object))
             .collect();
-        let until = asked + SOON;
+        let until = match patience {
+            FilePatience::Over => asked,
+            FilePatience::PassFollows | FilePatience::Last => asked + SOON,
+        };
         let until = self.last_reading_until.map_or(until, |end| end.min(until));
-        let answers = ask(&objects, until);
+        let answers = (files.answers)(&objects, until);
         let waiting = answers.values().any(|one| *one == FileAnswer::Reading);
-        let out_of_time = waiting && last && self.last_reading_is_over(asked);
+        let out_of_time = waiting
+            && match patience {
+                FilePatience::PassFollows => false,
+                FilePatience::Last => self.last_reading_is_over(asked),
+                FilePatience::Over => true,
+            };
+        // `None` for a file whose calls are not those of the proven bytes.
         let answer_of = |object: u32| match answers.get(&object) {
-            Some(FileAnswer::Reading) if out_of_time => FileAnswer::Changed,
-            Some(answer) => *answer,
-            None => FileAnswer::Changed,
+            Some(FileAnswer::Proven) => Some(FileAnswer::Proven),
+            Some(FileAnswer::Reading) if !out_of_time => Some(FileAnswer::Reading),
+            _ => None,
         };
         let mut later = Vec::new();
         for (key, value) in std::mem::take(&mut rows.rows) {
             match answer_of(key.object_id) {
-                FileAnswer::Proven => rows.rows.push((key, value)),
-                FileAnswer::Reading => {
+                Some(FileAnswer::Proven) => rows.rows.push((key, value)),
+                Some(_) => {
                     self.cursor.put_back_row(&key, rows.sweep_completed);
                     rows.sweep_gaps |= rows.sweep_completed;
                     batch.files.waiting = true;
                 }
-                FileAnswer::Changed => later.push((key, value, 0)),
+                None => later.push((key, value, 0)),
             }
         }
         for (key, value, before) in std::mem::take(&mut counts.updates) {
             match answer_of(key.object_id) {
-                FileAnswer::Proven => counts.updates.push((key, value, before)),
-                FileAnswer::Reading => {
+                Some(FileAnswer::Proven) => counts.updates.push((key, value, before)),
+                Some(_) => {
                     let completed = counts.sweep_completed;
                     self.cursor.put_back_count(&key, before, completed);
                     batch.files.waiting = true;
                 }
-                FileAnswer::Changed => later.push((key, value, before)),
+                None => later.push((key, value, before)),
             }
         }
         batch.files.waiting |= self
@@ -119,13 +158,12 @@ impl CaptureBook {
             let Some(object) = self.published.get(&value.witness_endpoint).copied() else {
                 continue;
             };
-            if self.changed_objects.insert(object) {
-                batch.changed_objects.push(object);
-                if answers.get(&key.object_id) == Some(&FileAnswer::Reading) {
-                    self.unread_objects.insert(object);
-                    batch.files.unread.push(object);
-                }
-            }
+            let unread = match answers.get(&key.object_id) {
+                Some(FileAnswer::Reading) => Some(Unread::InTime),
+                Some(FileAnswer::Unreadable) => Some(Unread::Failed),
+                _ => None,
+            };
+            self.note_unproven(batch, object, unread);
             let replaced = self.replaced.get(&object);
             if replaced.is_some_and(|last| self.cursor.refresh_sweeps_completed() > *last) {
                 continue;
@@ -137,8 +175,32 @@ impl CaptureBook {
                 host_tgid: value.host_tgid,
                 proven,
                 count: value.saturated_entry_count(),
-                unread: self.unread_objects.contains(&object),
+                unread: self.unread_objects.get(&object).copied(),
             });
+        }
+        if !batch.changed_objects.is_empty() {
+            // Where this reading told all calls until now, it was the round
+            // for which the old hooks are still to be heard.
+            let rounds = self.cursor.refresh_sweeps_completed();
+            let last = if whole_round { rounds } else { rounds + 1 };
+            self.silence_replaced(last, files.same_file);
+        }
+    }
+
+    /// The file is not proven any more, for good. Told in the batch that finds
+    /// it; `unread` when nobody saw other bytes in it.
+    pub(super) fn note_unproven(
+        &mut self,
+        batch: &mut WitnessBatch,
+        object: AttachObjectId,
+        unread: Option<Unread>,
+    ) {
+        if self.changed_objects.insert(object) {
+            batch.changed_objects.push(object);
+            if let Some(unread) = unread {
+                self.unread_objects.insert(object, unread);
+                batch.files.unread.push((object, unread));
+            }
         }
     }
 
@@ -151,11 +213,8 @@ impl CaptureBook {
         crate::clock::now() >= until
     }
 
-    /// Hooks in the new bytes of a changed file count from now on. The hooks
-    /// for its old bytes count the same calls: they are heard for one more
-    /// complete round, for the calls made until now. A function whose new hook
-    /// is still to be set is counted by the old one alone, so that round
-    /// begins only when no new hook of the file is deferred any more.
+    /// Keeps which hooks are still to be set. New ones can be the hooks of a
+    /// file that was found changed before.
     pub(super) fn note_replaced(
         &mut self,
         receipt: &ExtendReceipt,
@@ -164,30 +223,48 @@ impl CaptureBook {
         for endpoint in &receipt.deferred.endpoints {
             self.deferred.insert(endpoint.id, endpoint.object);
         }
-        let attached = receipt.attached.iter().map(|one| (one.id, one.object));
-        let failed = receipt.failed.iter().map(|one| (one.id, one.object));
-        let settled: Vec<_> = attached.chain(failed).collect();
-        for id in settled.iter().map(|(id, _)| id).chain(&receipt.known) {
+        let attached = receipt.attached.iter().map(|one| &one.id);
+        let failed = receipt.failed.iter().map(|one| &one.id);
+        let mut settled = false;
+        for id in attached.chain(failed).chain(&receipt.known) {
             self.deferred.remove(id);
+            settled = true;
         }
-        if self.changed_objects.is_empty() {
+        if settled {
+            let last = self.cursor.refresh_sweeps_completed() + 1;
+            self.silence_replaced(last, &same_file);
+        }
+    }
+
+    /// Hooks in the new bytes of a changed file count its calls. The hooks for
+    /// its old bytes count the same calls and are heard until the round `last`,
+    /// for the calls made before the new hooks. The new hooks can come before
+    /// the change is noticed or after it, so this is decided at both times. A
+    /// function whose new hook is still to be set is counted by the old one
+    /// alone: nothing is decided while a hook of the new bytes is deferred.
+    fn silence_replaced(
+        &mut self,
+        last: u64,
+        same_file: &dyn Fn(AttachObjectId, AttachObjectId) -> bool,
+    ) {
+        let heard = |object: &&AttachObjectId| !self.replaced.contains_key(object);
+        let heard: Vec<_> = self.changed_objects.iter().filter(heard).copied().collect();
+        if heard.is_empty() {
             return;
         }
-        let round = self.cursor.refresh_sweeps_completed() + 1;
-        let objects: BTreeSet<_> = settled.into_iter().map(|(_, object)| object).collect();
-        for new in objects {
-            let hooked = |(endpoint, object): (&u32, &AttachObjectId)| {
-                *object == new && self.attached.contains(endpoint)
-            };
-            if self.deferred.values().any(|object| *object == new)
-                || !self.published.iter().any(hooked)
-            {
-                continue;
-            }
-            for &old in &self.changed_objects {
-                if old != new && !self.replaced.contains_key(&old) && same_file(old, new) {
-                    self.replaced.insert(old, round);
-                }
+        let mut hooked: BTreeSet<_> = self
+            .published
+            .iter()
+            .filter(|(endpoint, _)| self.attached.contains(endpoint))
+            .map(|(_, object)| *object)
+            .collect();
+        for object in self.deferred.values() {
+            hooked.remove(object);
+        }
+        for old in heard {
+            // Numbers are given in order, so the newer bytes have a higher one.
+            if hooked.iter().any(|new| *new > old && same_file(old, *new)) {
+                self.replaced.insert(old, last);
             }
         }
     }

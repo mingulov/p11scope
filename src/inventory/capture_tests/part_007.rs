@@ -66,6 +66,7 @@ fn both_stops_read_all_counters_before_the_counting_ends() {
             let clock = LoopClock {
                 deadline: None,
                 stop: &|| false,
+                second_stop: &|| false,
                 now: &Instant::now,
                 interval: Duration::ZERO,
                 tick: Duration::from_millis(1),
@@ -79,7 +80,7 @@ fn both_stops_read_all_counters_before_the_counting_ends() {
                 }
             }
         } else {
-            let _ = started.stop(&mut host);
+            let _ = started.stop(&mut host, &|| false);
         }
         let log = entries(&log);
         let ended = log.iter().position(|entry| entry == "begin_stop").unwrap();
@@ -481,7 +482,7 @@ fn a_stop_with_an_owed_exit_decision_reads_past_the_first_exact_refresh() {
         .map_err(|(_, reason)| reason)
         .unwrap();
     started.after_pass(&mut host);
-    let _ = started.stop(&mut host);
+    let _ = started.stop(&mut host, &|| false);
     let log = entries(&log);
     let stopped_at = log.iter().position(|entry| entry == "begin_stop").unwrap();
     let after: Vec<&str> = log[stopped_at..]
@@ -521,6 +522,7 @@ fn a_phased_stop_with_an_owed_exit_decision_reads_past_the_first_exact_refresh()
     let clock = LoopClock {
         deadline: None,
         stop: &|| false,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::ZERO,
         tick: Duration::from_millis(1),
@@ -571,7 +573,7 @@ fn a_stop_with_an_owed_exit_decision_past_its_deadline_finishes_exact() {
         .map_err(|(_, reason)| reason)
         .unwrap();
     started.after_pass(&mut host);
-    let _ = started.stop(&mut host);
+    let _ = started.stop(&mut host, &|| false);
     let log = entries(&log);
     let stopped_at = log.iter().position(|entry| entry == "begin_stop").unwrap();
     let reads = log[stopped_at..]
@@ -621,6 +623,7 @@ fn a_phased_stop_with_an_owed_exit_decision_past_its_deadline_finishes_exact() {
     let clock = LoopClock {
         deadline: None,
         stop: &|| false,
+        second_stop: &|| false,
         now: &|| scripted.get(),
         interval: Duration::ZERO,
         tick: Duration::from_millis(1),
@@ -714,6 +717,7 @@ fn a_phased_stop_with_no_exact_refresh_past_its_deadline_reports_the_loss() {
     let clock = LoopClock {
         deadline: None,
         stop: &|| false,
+        second_stop: &|| false,
         now: &|| scripted.get(),
         interval: Duration::ZERO,
         tick: Duration::from_millis(1),
@@ -798,6 +802,7 @@ fn a_phased_stop_with_no_exact_witness_past_its_deadline_reports_the_loss() {
     let clock = LoopClock {
         deadline: None,
         stop: &|| false,
+        second_stop: &|| false,
         now: &|| scripted.get(),
         interval: Duration::ZERO,
         tick: Duration::from_millis(1),
@@ -873,6 +878,7 @@ fn a_phased_stop_with_both_traversals_inexact_reports_the_loss() {
     let clock = LoopClock {
         deadline: None,
         stop: &|| false,
+        second_stop: &|| false,
         now: &|| scripted.get(),
         interval: Duration::ZERO,
         tick: Duration::from_millis(1),
@@ -943,7 +949,7 @@ fn a_stop_names_a_lifecycle_drain_cut_by_its_deadline() {
         .map_err(|(_, reason)| reason)
         .unwrap();
     started.after_pass(&mut host);
-    let _ = started.stop(&mut host);
+    let _ = started.stop(&mut host, &|| false);
     assert_eq!(host.scope_gaps, [TERMINAL_DRAIN_CUT_SUBJECT]);
 }
 
@@ -964,6 +970,7 @@ fn a_phased_stop_names_a_lifecycle_drain_cut_by_its_deadline() {
     let clock = LoopClock {
         deadline: None,
         stop: &|| false,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::ZERO,
         tick: Duration::from_millis(1),

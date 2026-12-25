@@ -63,11 +63,24 @@ fn read_batch(
 ) -> WitnessBatch {
     let mut window = ReadWindow::new(max_rows, Instant::now() + Duration::from_secs(5)).unwrap();
     if last {
-        window = window.at_end();
+        window = window.at_end(false);
     }
+    read_in(book, rows, answer, window)
+}
+
+/// Every object is the same file of the kernel.
+fn read_in(
+    book: &mut CaptureBook,
+    rows: &mut FakeRows,
+    answer: FileAnswer,
+    window: ReadWindow,
+) -> WitnessBatch {
     let mut batch = read_witnesses_from(None, book, CapturePhase::Active, window);
-    let ask = |objects: &BTreeSet<u32>, _| objects.iter().map(|one| (*one, answer)).collect();
-    read_rows_asking(rows, book, &mut batch, window, 8, &mut monotonic_ns, &ask);
+    let files = HeldFiles {
+        answers: &|objects, _| objects.iter().map(|one| (*one, answer)).collect(),
+        same_file: &|_, _| true,
+    };
+    read_rows_asking(rows, book, &mut batch, window, 8, &mut monotonic_ns, files);
     batch
 }
 
@@ -159,13 +172,48 @@ fn only_the_last_readings_give_up_a_file_and_say_why() {
     let batch = read_batch(&mut book, &mut rows, FileAnswer::Reading, 16, true);
     let object = *book.published.values().next().unwrap();
     assert_eq!(batch.changed_objects, [object]);
-    assert_eq!(batch.files.unread, [object]);
+    assert_eq!(batch.files.unread, [(object, Unread::InTime)]);
     let [calls] = batch.files.after_change[..] else {
         panic!("{:?}", batch.files)
     };
-    assert_eq!((calls.proven, calls.count, calls.unread), (1, 9, true));
+    let told = (calls.proven, calls.count, calls.unread);
+    assert_eq!(told, (1, 9, Some(Unread::InTime)));
     // What is put back once more would be read by nobody.
     assert!(!batch.files.waiting);
+}
+
+/// The user asked a second time to stop: the reading does not wait, and the
+/// file is named as one that was not read in time.
+#[test]
+fn a_file_is_given_up_at_once_when_the_user_asks_twice() {
+    let (mut book, mut rows) = book_with_one_row();
+    read_while(&mut book, &mut rows, FileAnswer::Proven);
+    set_count(&mut rows, 1, 9);
+    let window = ReadWindow::new(16, Instant::now() + Duration::from_secs(5)).unwrap();
+    let batch = read_in(
+        &mut book,
+        &mut rows,
+        FileAnswer::Reading,
+        window.at_end(true),
+    );
+    let object = *book.published.values().next().unwrap();
+    assert_eq!(batch.files.unread, [(object, Unread::InTime)]);
+    assert_eq!(batch.files.after_change.len(), 1);
+    assert!(!batch.files.waiting);
+}
+
+/// Nobody saw other bytes in a file that could not be read.
+#[test]
+fn a_file_that_cannot_be_read_is_told_apart_from_a_changed_one() {
+    let (mut book, mut rows) = book_with_one_row();
+    read_while(&mut book, &mut rows, FileAnswer::Proven);
+    set_count(&mut rows, 1, 9);
+    let batch = read_batch(&mut book, &mut rows, FileAnswer::Unreadable, 16, false);
+    let object = *book.published.values().next().unwrap();
+    assert_eq!(batch.changed_objects, [object]);
+    assert_eq!(batch.files.unread, [(object, Unread::Failed)]);
+    let unread: Vec<_> = batch.files.after_change.iter().map(|one| one.unread).collect();
+    assert_eq!(unread, [Some(Unread::Failed)]);
 }
 
 /// A sweep of the counts can take several readings. When one of them put a
@@ -229,6 +277,62 @@ fn old_hooks_are_heard_until_every_new_one_is_set() {
     assert_eq!(harness.book.replaced, BTreeMap::from([(old, 1)]));
 }
 
+/// A scan can see the new bytes and hook them before a reading notices that
+/// the file changed. The calls until that reading go to the gap; later ones
+/// are only in the row of the new file.
+#[test]
+fn old_hooks_fall_silent_when_the_change_is_noticed_after_the_new_hooks() {
+    // One reading over all rows, and readings of one row each.
+    for max_rows in [16, 1] {
+        let mut book = test_book(8, 8, None);
+        let mut fixture = SetFixture::new(8);
+        for name in ["old.so", "new.so"] {
+            for endpoint in &fixture.pass(name, 2).endpoints {
+                book.published.insert(endpoint.id.0, endpoint.object);
+                book.attached.insert(endpoint.id.0);
+            }
+        }
+        let mut rows = FakeRows::default();
+        for program in [1, 2] {
+            rows.insert(key(program, 0), Some(value(40, 0)));
+        }
+        let mut told = |count: u32, answer: FileAnswer| -> Vec<u64> {
+            for program in [1, 2] {
+                set_count(&mut rows, program, count.into());
+            }
+            let mut told = Vec::new();
+            for _ in 0..12 {
+                let batch = read_batch(&mut book, &mut rows, answer, max_rows, false);
+                told.extend(batch.files.after_change.iter().map(|one| one.count));
+            }
+            told
+        };
+        assert!(told(1, FileAnswer::Proven).is_empty());
+        assert_eq!(told(9, FileAnswer::Changed), [9, 9], "{max_rows} rows");
+        assert!(told(12, FileAnswer::Changed).is_empty(), "{max_rows} rows");
+    }
+}
+
+/// When the reading that notices the change went over all calls, it was the
+/// last one to hear the old hooks.
+#[test]
+fn a_whole_reading_after_the_new_hooks_is_the_last_of_the_old_ones() {
+    let (mut book, mut rows) = book_with_one_row();
+    let mut fixture = SetFixture::new(8);
+    fixture.pass("a.so", 2);
+    for endpoint in &fixture.pass("new.so", 2).endpoints {
+        book.published.insert(endpoint.id.0, endpoint.object);
+        book.attached.insert(endpoint.id.0);
+    }
+    read_while(&mut book, &mut rows, FileAnswer::Proven);
+    set_count(&mut rows, 1, 9);
+    let noticed = read_while(&mut book, &mut rows, FileAnswer::Changed);
+    assert_eq!(noticed.2, [(1, 9)]);
+    set_count(&mut rows, 1, 12);
+    let next = read_while(&mut book, &mut rows, FileAnswer::Changed);
+    assert_eq!(next.2, []);
+}
+
 /// The old hooks of a replaced file fall silent after one more whole round.
 #[test]
 fn a_replaced_file_is_heard_for_one_more_round() {
@@ -269,7 +373,10 @@ fn the_files_of_a_reading_share_one_short_wait() {
             window,
             8,
             &mut monotonic_ns,
-            &ask,
+            HeldFiles {
+                answers: &ask,
+                same_file: &|_, _| false,
+            },
         );
         let [until] = asked.borrow_mut().drain(..).collect::<Vec<_>>()[..] else {
             panic!("asked more than once")

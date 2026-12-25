@@ -142,7 +142,7 @@ pub(crate) struct ReadWindow {
     pub(super) max_rows: usize,
     pub(super) deadline: Instant,
     /// Set by [`Self::at_end`].
-    pub(super) last: bool,
+    pub(super) patience: FilePatience,
 }
 
 impl ReadWindow {
@@ -153,19 +153,30 @@ impl ReadWindow {
         Ok(Self {
             max_rows,
             deadline,
-            last: false,
+            patience: FilePatience::PassFollows,
         })
     }
 
     /// For the readings after the stop request: files that are read again
-    /// have a limited time now, because no pass follows.
-    pub(crate) fn at_end(self) -> Self {
-        Self { last: true, ..self }
+    /// have a limited time now, because no pass follows, and none at all once
+    /// the user has asked a second time.
+    pub(crate) fn at_end(self, asked_twice: bool) -> Self {
+        let patience = if asked_twice {
+            FilePatience::Over
+        } else {
+            FilePatience::Last
+        };
+        Self { patience, ..self }
     }
 
     #[cfg(test)]
     pub(crate) fn is_at_end(&self) -> bool {
-        self.last
+        self.patience != FilePatience::PassFollows
+    }
+
+    #[cfg(test)]
+    pub(crate) fn waits_for_files(&self) -> bool {
+        self.patience != FilePatience::Over
     }
 
     /// The row bound (scripted facades honour it).

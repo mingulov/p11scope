@@ -361,6 +361,7 @@ pub(super) fn requested_stop_runs_no_pass() {
     let clock = LoopClock {
         deadline: None,
         stop: &stop,
+        second_stop: &|| false,
         now: &std::time::Instant::now,
         interval: std::time::Duration::from_secs(60),
         tick: std::time::Duration::from_millis(10),

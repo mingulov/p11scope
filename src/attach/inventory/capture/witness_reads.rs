@@ -73,10 +73,15 @@ pub(super) fn read_witnesses_from(
     // The rows keep at least half of the time.
     let now = crate::clock::now();
     let recheck_until = now + window.deadline.saturating_duration_since(now) / 2;
-    batch.changed_objects = recheck_pins(state, book, recheck_until);
+    recheck_pins(state, book, &mut batch, recheck_until);
     let capacity = state.endpoint_capacity();
     let mut io: &Ebpf = state.ebpf();
-    let ask = |objects: &BTreeSet<u32>, until| file_answers(state, objects, until);
+    let files = HeldFiles {
+        answers: &|objects, until| file_answers(state, objects, until),
+        same_file: &|one, other| {
+            state.same_file(PinnedObjectId(one.index()), PinnedObjectId(other.index()))
+        },
+    };
     read_rows_asking(
         &mut io,
         book,
@@ -84,7 +89,7 @@ pub(super) fn read_witnesses_from(
         window,
         capacity,
         &mut monotonic_ns,
-        &ask,
+        files,
     );
     batch.custody = book.custody();
     batch.custody_proven_ns = book.incarnation().map(|_| book.held_ns);
@@ -124,19 +129,21 @@ pub(super) fn witness_rejection(
 }
 
 /// Rechecks at most `PIN_RECHECK_PER_READ` held pins until `deadline`, round-robin, and
-/// returns the objects newly found changed (or unreadable).
+/// tells the batch of those newly found changed or unreadable.
 pub(super) fn recheck_pins(
     state: &mut InventoryState,
     book: &mut CaptureBook,
+    batch: &mut WitnessBatch,
     deadline: Instant,
-) -> Vec<AttachObjectId> {
+) {
     let (checked, next) = state.recheck_pins(book.recheck_after, PIN_RECHECK_PER_READ, deadline);
     book.recheck_after = next;
-    let mut changed = Vec::new();
     for (object, answer) in checked {
-        if !matches!(answer, Ok(FileAnswer::Changed) | Err(_)) {
-            continue;
-        }
+        let unread = match answer {
+            Ok(FileAnswer::Proven | FileAnswer::Reading) => continue,
+            Ok(FileAnswer::Changed) => None,
+            Ok(FileAnswer::Unreadable) | Err(_) => Some(Unread::Failed),
+        };
         let Some(object) = book
             .published
             .values()
@@ -145,11 +152,8 @@ pub(super) fn recheck_pins(
         else {
             continue;
         };
-        if book.changed_objects.insert(object) {
-            changed.push(object);
-        }
+        book.note_unproven(batch, object, unread);
     }
-    changed
 }
 
 /// The row half of one witness read over any CALLER_USE IO (the real map
@@ -176,14 +180,17 @@ pub(super) fn read_rows_from_with_clock<I: CallerUseIo>(
     capacity: u32,
     clock: &mut impl FnMut() -> u64,
 ) {
-    let proven = |objects: &BTreeSet<u32>, _| {
-        let proven = |object: &u32| (*object, FileAnswer::Proven);
-        objects.iter().map(proven).collect()
+    let files = HeldFiles {
+        answers: &|objects, _| {
+            let proven = |object: &u32| (*object, FileAnswer::Proven);
+            objects.iter().map(proven).collect()
+        },
+        same_file: &|_, _| false,
     };
-    read_rows_asking(io, book, batch, window, capacity, clock, &proven);
+    read_rows_asking(io, book, batch, window, capacity, clock, files);
 }
 
-/// `ask` says which files are proven, after their rows were read.
+/// `files` says which files are proven, after their rows were read.
 pub(super) fn read_rows_asking<I: CallerUseIo>(
     io: &mut I,
     book: &mut CaptureBook,
@@ -191,12 +198,13 @@ pub(super) fn read_rows_asking<I: CallerUseIo>(
     window: ReadWindow,
     capacity: u32,
     clock: &mut impl FnMut() -> u64,
-    ask: AskFiles<'_>,
+    files: HeldFiles<'_>,
 ) {
     let published = &book.published;
     let failed = &book.failed;
     let scope_pid = book.scope_pid();
     batch.rows_anchor_ns = clock();
+    let from_the_start = book.cursor.at_start();
     let mut read = book.cursor.read_with(
         io,
         window.max_rows,
@@ -215,8 +223,23 @@ pub(super) fn read_rows_asking<I: CallerUseIo>(
         .cursor
         .refresh_with(io, window.max_rows, window.deadline);
     batch.rows_read_ns = clock();
-    let last = window.last || book.stopping;
-    book.keep_proven(batch, &mut read, &mut refreshed, last, ask);
+    let patience = match window.patience {
+        FilePatience::PassFollows if book.stopping => FilePatience::Last,
+        patience => patience,
+    };
+    let whole_round = from_the_start
+        && read.sweep_completed
+        && !read.sweep_gaps
+        && refreshed.sweep_completed
+        && !refreshed.sweep_gaps;
+    book.keep_proven(
+        batch,
+        &mut read,
+        &mut refreshed,
+        patience,
+        whole_round,
+        files,
+    );
     absorb_rows(book, batch, read);
     absorb_counts(book, batch, refreshed);
 }

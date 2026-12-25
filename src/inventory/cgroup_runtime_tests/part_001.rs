@@ -112,6 +112,7 @@ fn clock(stop: &dyn Fn() -> bool) -> LoopClock<'_> {
     LoopClock {
         deadline: None,
         stop,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::ZERO,
         tick: Duration::from_millis(1),

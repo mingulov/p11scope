@@ -3,6 +3,7 @@
 //! split-from: src/discovery/caller_registry.rs
 
 use super::*;
+use crate::attach::capture::Unread;
 
 owned_state! {
     /// Where witness counts are placed, and the decisions waiting for publication.
@@ -368,16 +369,20 @@ impl CallerRegistry {
         caller: Option<CallerId>,
         pid: u32,
         calls: u64,
-        unread: bool,
+        unread: Option<Unread>,
     ) {
         if calls == 0 {
             return;
         }
-        let what = if unread {
-            "the library file was touched while the program used it and could not be read again \
-             in time"
-        } else {
-            "the library file was changed while the program used it"
+        let what = match unread {
+            Some(Unread::InTime) => {
+                "the library file was touched while the program used it and could not be read \
+                 again in time"
+            }
+            Some(Unread::Failed) => {
+                "the library file was touched while the program used it and could not be read again"
+            }
+            None => "the library file was changed while the program used it",
         };
         self.record_gap(RegistryGap {
             caller,

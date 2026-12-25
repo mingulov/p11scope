@@ -311,6 +311,7 @@ fn probe_clock(stop: &dyn Fn() -> bool) -> LoopClock<'_> {
     LoopClock {
         deadline: None,
         stop,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::from_secs(60),
         tick: Duration::from_millis(10),
@@ -579,6 +580,7 @@ fn passed_deadline_reports_zero_passes_under_a_terminal_marker() {
     let clock = LoopClock {
         deadline: Some(Instant::now() - Duration::from_secs(1)),
         stop: &stop,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::from_secs(60),
         tick: Duration::from_millis(10),
@@ -691,6 +693,7 @@ fn collection_tick_extend_gate_truth_table() {
     let past = LoopClock {
         deadline: Some(Instant::now() - Duration::from_secs(1)),
         stop: &stop,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::from_secs(60),
         tick: Duration::from_millis(10),

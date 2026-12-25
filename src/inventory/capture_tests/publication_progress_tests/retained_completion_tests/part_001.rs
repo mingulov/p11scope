@@ -24,6 +24,7 @@
             let clock = LoopClock {
                 deadline: None,
                 stop: &|| stop.get(),
+                second_stop: &|| false,
                 now: &Instant::now,
                 interval: Duration::ZERO,
                 tick: Duration::from_millis(1),
@@ -59,6 +60,7 @@
             let clock = LoopClock {
                 deadline: None,
                 stop: &|| stop.get(),
+                second_stop: &|| false,
                 now: &|| now,
                 interval: Duration::ZERO,
                 tick: Duration::from_millis(1),
@@ -162,6 +164,7 @@
             let clock = LoopClock {
                 deadline: None,
                 stop: &stop,
+                second_stop: &|| false,
                 now: &Instant::now,
                 interval: Duration::ZERO,
                 tick: Duration::from_millis(1),
@@ -218,6 +221,7 @@
                         calls.set(calls.get() + 1);
                         false
                     },
+                    second_stop: &|| false,
                     now: &|| {
                         calls.set(calls.get() + 1);
                         now

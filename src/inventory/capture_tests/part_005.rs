@@ -17,7 +17,7 @@ fn stop_notes_the_lane_backlog_without_taking_the_host_delta() {
     lane.after_pass(&mut host);
     assert_eq!(host.receipts[1], (512, 88));
     host.delta = fabricated_delta(3);
-    lane.stop(&mut host);
+    lane.stop(&mut host, &|| false);
     assert_eq!(
         host.stop_backlogs.len(),
         1,
@@ -89,7 +89,7 @@ fn blocking_stop_folds_tick_info_and_multi_credit_backlog() {
     assert_eq!(lane.backlog.endpoints.len(), 624);
     let mut coordinator = info_coordinator();
     coordinator.begin_capture_coverage(CaptureScopeCoverage::System);
-    lane.stop(&mut coordinator);
+    lane.stop(&mut coordinator, &|| false);
     let (_, observations) = coordinator.provider_info_snapshot();
     assert_eq!(
         observations.gaps.return_deferred, 3,
@@ -161,6 +161,7 @@ where
     let clock = LoopClock {
         deadline: Some(Instant::now() + Duration::from_secs(60)),
         stop: &keep_running,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::ZERO,
         tick: Duration::from_millis(1),
@@ -248,7 +249,7 @@ fn stop_without_backlog_notes_nothing() {
         .unwrap();
     lane.after_pass(&mut host);
     assert!(lane.backlog.endpoints.is_empty());
-    lane.stop(&mut host);
+    lane.stop(&mut host, &|| false);
     assert!(
         host.stop_backlogs.is_empty(),
         "no terminal note without deferred endpoints: {:?}",
@@ -295,6 +296,7 @@ fn cooperative_stop_notes_the_lane_backlog() {
     let clock = LoopClock {
         deadline: Some(Instant::now() + Duration::from_secs(60)),
         stop: &keep_running,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::ZERO,
         tick: Duration::from_millis(1),
@@ -348,6 +350,7 @@ fn cooperative_coverage_end_resumes_until_the_drain_empties() {
     let clock = LoopClock {
         deadline: Some(Instant::now() + Duration::from_secs(60)),
         stop: &keep_running,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::ZERO,
         tick: Duration::from_millis(1),
@@ -403,6 +406,7 @@ fn retiring_line_counts_tick_attaches_buffered_since_the_last_pass() {
     let clock = LoopClock {
         deadline: Some(Instant::now() + Duration::from_secs(600)),
         stop: &stop,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::from_secs(600),
         tick: Duration::from_millis(1),
@@ -540,6 +544,7 @@ fn cooperative_stop_drains_pending_info_before_finish() {
     let clock = LoopClock {
         deadline: Some(Instant::now() + Duration::from_secs(60)),
         stop: &keep_running,
+        second_stop: &|| false,
         now: &Instant::now,
         interval: Duration::ZERO,
         tick: Duration::from_millis(1),

@@ -23,6 +23,12 @@
 //! the times up (FUSE, network) is as reliable here as its server.
 
 use std::os::unix::fs::MetadataExt as _;
+use std::time::Duration;
+
+/// The longest tick of the kernel's coarse clock is 10 ms; the rest is margin.
+const FINE_STEP: Duration = Duration::from_millis(20);
+/// Covers the coarsest timestamps in use.
+const COARSEST_STEP: Duration = Duration::from_secs(2);
 
 /// The pin of one opened file: `(ino, size, ctime)`.
 ///
@@ -50,15 +56,26 @@ impl Pin {
     ///
     /// A filesystem stamps changes with a coarse clock: a file that changed a
     /// moment ago can change again and keep its pin. `now` is a reading of the
-    /// same wall clock, taken after the file was read. Two seconds cover the
-    /// coarsest timestamps in use.
+    /// same wall clock, taken after the file was read. Whoever can wait and look
+    /// again needs only [`Pin::same_ctime_for`].
     pub fn is_settled(self, now: std::time::SystemTime) -> bool {
-        const COARSEST_STAMP_SECONDS: i64 = 2;
         now.duration_since(std::time::UNIX_EPOCH)
             .ok()
             .and_then(|now| i64::try_from(now.as_secs()).ok())
             .and_then(|now| now.checked_sub(self.ctime.0))
-            .is_some_and(|age| age > COARSEST_STAMP_SECONDS)
+            .is_some_and(|age| age > COARSEST_STEP.as_secs().cast_signed())
+    }
+
+    /// How long after this change a further one can still get the same ctime.
+    /// For someone who saw the pin, waits this long and then reads the file: a
+    /// change during that reading shows. A ctime without a part of a second is
+    /// taken for one of a filesystem that keeps whole seconds.
+    pub fn same_ctime_for(self) -> Duration {
+        if self.ctime.1 == 0 {
+            COARSEST_STEP
+        } else {
+            FINE_STEP
+        }
     }
 
     /// Read back the pinned `(ino, size, ctime)`.
@@ -195,6 +212,13 @@ mod tests {
         for ctime in [998, 1_000, 1_001, i64::MAX] {
             assert!(!settled(ctime), "{ctime}");
         }
+    }
+
+    #[test]
+    fn a_ctime_of_whole_seconds_may_stand_for_a_longer_time() {
+        let step = |nanoseconds| Pin::from_parts(9, 1024, (100, nanoseconds)).same_ctime_for();
+        assert_eq!(step(0), Duration::from_secs(2));
+        assert_eq!(step(4_000_000), Duration::from_millis(20));
     }
 
     #[test]

@@ -192,6 +192,42 @@ pub const fn info_uses_arg(kind: u8, index: u8) -> bool {
     )
 }
 
+/// Where the info entry's argument words come from. The position is a
+/// const parameter: a runtime index into the probe registers becomes
+/// register-offset arithmetic, which the verifier rejects.
+pub trait InfoArgSource {
+    fn arg<const INDEX: u8>(&mut self) -> Option<u64>;
+}
+
+/// Read the positions `kind` authorizes and no other (spec §17.1,
+/// allowlist-v3 named positions), so an ia32 stack word outside the
+/// function signature is never touched. Returns the words, zero where
+/// unread, and the mask of the positions that were read.
+#[inline(always)]
+pub fn info_prefetch_args(kind: u8, source: &mut impl InfoArgSource) -> ([u64; 3], u8) {
+    let mut words = [0u64; 3];
+    let mut present = 0u8;
+    if info_uses_arg(kind, 0) {
+        if let Some(word) = source.arg::<0>() {
+            words[0] = word;
+            present |= 0x01;
+        }
+    }
+    if info_uses_arg(kind, 1) {
+        if let Some(word) = source.arg::<1>() {
+            words[1] = word;
+            present |= 0x02;
+        }
+    }
+    if info_uses_arg(kind, 2) {
+        if let Some(word) = source.arg::<2>() {
+            words[2] = word;
+            present |= 0x04;
+        }
+    }
+    (words, present)
+}
+
 /// Whether `kind` is a published INFO kind (spec §17.4): exactly
 /// the three info functions. Kind 0 (usage-only, return-deferred,
 /// or revoked) and unknown values authorize nothing. The BPF entry
@@ -395,6 +431,38 @@ pub fn encode_info_record(
 mod tests {
     use super::*;
     use core::mem::{align_of, offset_of, size_of};
+
+    /// Privacy (spec §17.1): the entry probe reads exactly the argument
+    /// positions of its kind's signature, and none for any other kind.
+    #[test]
+    fn info_prefetch_reads_only_the_positions_its_kind_authorizes() {
+        struct Spy(u8);
+        impl InfoArgSource for Spy {
+            fn arg<const INDEX: u8>(&mut self) -> Option<u64> {
+                self.0 |= 1 << INDEX;
+                Some(100 + u64::from(INDEX))
+            }
+        }
+        for kind in 0..=u8::MAX {
+            let authorized = match kind {
+                INFO_KIND_PROVIDER => 0b001,
+                INFO_KIND_TOKEN => 0b011,
+                INFO_KIND_MECHANISM => 0b111,
+                _ => 0,
+            };
+            let mut spy = Spy(0);
+            let (words, present) = info_prefetch_args(kind, &mut spy);
+            assert_eq!((spy.0, present), (authorized, authorized), "kind {kind}");
+            for (index, word) in words.into_iter().enumerate() {
+                let read = authorized & (1 << index) != 0;
+                assert_eq!(
+                    word,
+                    if read { 100 + index as u64 } else { 0 },
+                    "kind {kind}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn info_trailer_layout_matches_the_wire() {

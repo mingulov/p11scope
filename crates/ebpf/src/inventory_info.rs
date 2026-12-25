@@ -10,7 +10,8 @@ use super::*;
 use core::ffi::c_void;
 use p11scope_ebpf_common::inventory_info::{
     INFO_LAYOUT_ILP32, INFO_LAYOUT_LP64, INFO_PAYLOAD_MAX, INFO_RECORD_LEN, INFO_STATUS_OK,
-    INFO_STATUS_UNAVAILABLE, InfoHeader, encode_info_record, info_kind_valid, info_uses_arg,
+    INFO_STATUS_UNAVAILABLE, InfoArgSource, InfoHeader, encode_info_record, info_kind_valid,
+    info_prefetch_args,
 };
 use p11scope_ebpf_common::object_capture::validate_target_span;
 use p11scope_ebpf_common::object_flow::{
@@ -249,6 +250,18 @@ fn info_entry(ctx: ProbeContext, declared_layout: LinuxLayout) -> u32 {
     0
 }
 
+struct ProbeArgs<'a> {
+    ctx: &'a ProbeContext,
+    layout: LinuxLayout,
+}
+
+impl InfoArgSource for ProbeArgs<'_> {
+    #[inline(always)]
+    fn arg<const INDEX: u8>(&mut self) -> Option<u64> {
+        arg_u64(self.ctx, INDEX, self.layout).ok()
+    }
+}
+
 /// Run the info entry adapter and bind the stash row: insert on
 /// retention (overwrite, counting the nested overwrite), delete on
 /// unavailable (a stale row is never trusted), count full-map insert
@@ -257,36 +270,10 @@ fn info_entry(ctx: ProbeContext, declared_layout: LinuxLayout) -> u32 {
 #[inline(never)]
 fn stash_info_entry(ctx: &ProbeContext, endpoint: u32, kind: u8, layout: LinuxLayout) {
     let mut row = InfoStart::default();
-    // Pre-fetch every info argument slot with a compile-time-constant
-    // index (spec §17.1: indices ≤ 2). A dynamic index into `arg_u64`
-    // becomes register-offset pt_regs arithmetic, which the verifier
-    // rejects; words start zeroed beside a validity mask (the length
-    // stash precedent). The fetch closure only indexes these arrays,
-    // never `arg_u64`.
-    let mut words = [0u64; 3];
-    let mut present: u8 = 0;
-    // Kind-gated loads (spec §17.1, allowlist-v3 named positions):
-    // each constant-index site reads only when the kind authorizes
-    // that position, so ia32 stack words outside the function
-    // signature are never touched.
-    if info_uses_arg(kind, 0) {
-        if let Ok(word) = arg_u64(ctx, 0, layout) {
-            words[0] = word;
-            present |= 0x01;
-        }
-    }
-    if info_uses_arg(kind, 1) {
-        if let Ok(word) = arg_u64(ctx, 1, layout) {
-            words[1] = word;
-            present |= 0x02;
-        }
-    }
-    if info_uses_arg(kind, 2) {
-        if let Ok(word) = arg_u64(ctx, 2, layout) {
-            words[2] = word;
-            present |= 0x04;
-        }
-    }
+    // Words start zeroed beside a validity mask (the length stash
+    // precedent); the fetch closure only indexes them, never
+    // `arg_u64`.
+    let (words, present) = info_prefetch_args(kind, &mut ProbeArgs { ctx, layout });
     let mut fetch = |index: u8| {
         if index < 3 && present & (1 << index) != 0 {
             Some(words[index as usize])

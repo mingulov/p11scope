@@ -2372,11 +2372,11 @@ def inspect_object(path, variant):
     }
 
 
-def object_contract(facts, variant):
-    maps, programs = expected_inventory(variant)
+def structure_contract(facts):
+    """What the code of the built object shows, whatever its maps are sized or
+    named: every discovery record is zeroed before use, the pause and producer
+    paths keep their order, and table writes stay in bounds."""
     checks = [
-        (facts["maps"] == maps, "map ABI/inventory differs"),
-        (facts["programs"] == programs, "program inventory differs"),
         (facts["record_size"] == 920, "record size differs"),
         (facts["record_align"] == 8, "record alignment differs"),
         (facts["counter_indices"] == COUNTERS, "counter permutation differs"),
@@ -2388,18 +2388,27 @@ def object_contract(facts, variant):
         (facts["cmpxchg_count"] == 3, "cmpxchg_64 inventory differs"),
         (facts["signal_count"] == 3, "signal helper inventory differs"),
         (facts["pause_order"], "CAS/timestamp/signal/result/submit order differs"),
-        (facts["unrelated_memset"], "unrelated memset positive control is absent"),
         (len(facts["initializer_regions"]) == 3, "initializer copy inventory differs"),
     ]
-    for region in facts["initializer_regions"]:
-        checks.extend(
-            [
-                (region["offsets"] == list(range(0, 920, 8)), "initializer offsets differ"),
-            ]
-        )
+    checks.extend(
+        (region["offsets"] == list(range(0, 920, 8)), "initializer offsets differ")
+        for region in facts["initializer_regions"]
+    )
     for okay, message in checks:
         if not okay:
             fail(message)
+
+
+def object_contract(facts, variant):
+    maps, programs = expected_inventory(variant)
+    for okay, message in [
+        (facts["maps"] == maps, "map ABI/inventory differs"),
+        (facts["programs"] == programs, "program inventory differs"),
+        (facts["unrelated_memset"], "unrelated memset positive control is absent"),
+    ]:
+        if not okay:
+            fail(message)
+    structure_contract(facts)
 
 
 def _initializer_block(function, tail="", null_to_failure=False):
@@ -3662,6 +3671,7 @@ def parse_args(argv):
     parser.add_argument("--variant", choices=VARIANTS)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--object", type=Path)
+    parser.add_argument("--structure", type=Path)
     parser.add_argument("--manifest", type=Path)
     return parser.parse_args(argv)
 
@@ -3675,6 +3685,11 @@ def main(argv=None):
         ) or args.write_test_manifest:
             fail("--self-test accepts no other arguments")
         self_test()
+        return
+
+    if args.structure:
+        structure_contract(inspect_object(args.structure, "default"))
+        print("live discovery object structure: OK")
         return
 
     if args.write_test_manifest:

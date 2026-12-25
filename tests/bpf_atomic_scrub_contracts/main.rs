@@ -2,7 +2,8 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Counting rules of the BPF programs, read from the objects the product
 //! embeds: no count is added without an atomic, a lost record is counted,
-//! and no info row outlives its thread. The retirement of the native start
+//! and no info row outlives its thread; and the structure of the discovery
+//! record paths. The retirement of the native start
 //! and side rows is run by the fixtures in tests/fixtures/task-owner and
 //! tests/fixtures/object-journal.
 
@@ -46,4 +47,29 @@ fn embedded_objects_keep_the_counting_rules() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(report.lines().count(), checked, "one result per object");
+}
+
+/// The discovery record is zeroed over its whole length before anything is
+/// written into it, so no stale kernel bytes reach the ring; the pause writer
+/// keeps its order; the table writes stay in bounds.
+#[test]
+fn detailed_object_keeps_the_discovery_record_structure() {
+    let directory = tempfile::tempdir().expect("object to check");
+    let path = directory.path().join("detailed");
+    std::fs::write(&path, p11scope::EBPF_OBJECT).expect("write the embedded object");
+    let output = Command::new("python3")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args([
+            "-I",
+            "scripts/check-live-discovery-object.py",
+            "--structure",
+        ])
+        .arg(&path)
+        .output()
+        .expect("run the live discovery checker");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }

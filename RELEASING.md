@@ -148,6 +148,9 @@ a change of the code. They are the `advisories` job
 `integration/**` updates qualify via their open PR. PRs and merge queues test
 merge results, not the frozen release SHA. Ordinary tag pushes do not repeat
 these checks; the release-specific workflows keep their own gates.
+A pull request from a branch of this repository that has its own push run
+(`main`, `dev/**`, `test/**`) starts no second test run; the push run covers
+it. Pull requests from forks and from other branches run as usual.
 Coverage runs weekly and on request (`coverage.yml`, with the floor in
 `.coverage-floor`); it is not a condition for a release.
 

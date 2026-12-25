@@ -104,6 +104,11 @@ jobs:
   # One short job decides what has to run. scripts/ci/reuse-groups.json names
   # each group's paths; a group whose key an earlier run stored is covered.
   plan:
+    # A branch with a push run is not tested again for its pull request.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository ||
+      !(github.head_ref == 'main' || startsWith(github.head_ref, 'dev/') || startsWith(github.head_ref, 'test/'))
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -854,7 +859,9 @@ jobs:
   # It stores the key of each group that ran green.
   gate:
     needs: [plan, advisories, lint, tests, bpf-noninterference, contracts, scripts, privileged-e2e, release-preview]
-    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.gate == 'run') }}
+    if: >-
+      ${{ !cancelled() && needs.plan.result != 'skipped' &&
+      (needs.plan.result != 'success' || needs.plan.outputs.gate == 'run') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:

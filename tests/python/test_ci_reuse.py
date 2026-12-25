@@ -643,6 +643,48 @@ class Triggers(unittest.TestCase):
                 self.assertNotEqual(day, "*", "no nightly runs")
 
 
+def holds(condition, values):
+    """A job condition of GitHub's expression language for these values."""
+    text = " ".join(str(condition).split()).removeprefix("${{").removesuffix("}}")
+    text = text.replace("||", " or ").replace("&&", " and ").replace("!cancelled()", "True")
+    text = re.sub(r"!(?=\()", " not ", text)
+    for name in sorted(values, key=len, reverse=True):
+        text = text.replace(name, repr(values[name]))
+    return eval(text.strip(), {"__builtins__": {}},  # noqa: S307 - the repository's own workflow
+                {"startsWith": lambda value, prefix: value.startswith(prefix)})
+
+
+class PullRequests(unittest.TestCase):
+    def runs(self, name, event="pull_request", repo="o/r", branch="task/x"):
+        return holds(REUSING[name]["jobs"]["plan"]["if"], {
+            "github.event_name": event, "github.repository": "o/r",
+            "github.event.pull_request.head.repo.full_name": repo, "github.head_ref": branch})
+
+    def test_the_same_content_is_not_tested_twice(self):
+        for name, document in REUSING.items():
+            pushed = document["on"]["push"]["branches"]
+            for branch in ("main", "dev/v1", "test/x", "task/x", "integration/x", "dependabot/x"):
+                covered = any(branch == one or (one.endswith("/**") and branch.startswith(one[:-2]))
+                              for one in pushed)
+                with self.subTest(workflow=name, branch=branch):
+                    self.assertEqual(self.runs(name, branch=branch), not covered)
+                    # A fork's push runs nothing here, whatever its branch is called.
+                    self.assertTrue(self.runs(name, repo="fork/r", branch=branch))
+            for event in ("push", "schedule", "workflow_dispatch", "merge_group"):
+                self.assertTrue(self.runs(name, event=event, branch=""), (name, event))
+
+    def test_a_skipped_plan_skips_the_gates_and_a_failed_one_does_not(self):
+        for workflow, spec in TABLE["workflows"].items():
+            for gate in spec["gates"]:
+                condition = REUSING[workflow]["jobs"][gate]["if"]
+                output = "needs.plan.outputs." + gate.replace("-", "_")
+                for result, decision, expected in (("skipped", "", False), ("failure", "", True),
+                                                   ("success", "run", True), ("success", "covered", False)):
+                    with self.subTest(workflow=workflow, gate=gate, plan=result, decision=decision):
+                        self.assertEqual(holds(condition, {"needs.plan.result": result,
+                                                           output: decision}), expected)
+
+
 def width(workflow):
     """The most runners one run of a workflow can hold at once."""
     # A delivery route starts no test job: it does not run beside them.

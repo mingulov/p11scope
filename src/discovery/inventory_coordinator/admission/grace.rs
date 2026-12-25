@@ -3,7 +3,8 @@
 //! split-from: src/discovery/inventory_coordinator/admission.rs
 //!
 //! The late-binding grace: an image refused because its calls came before
-//! its binding is accepted again when the exact image binds soon after.
+//! its binding is accepted again when the exact image binds soon after, and a
+//! bound one that lost calls before its key history began, behind that loss.
 
 use super::*;
 
@@ -22,10 +23,17 @@ fn key(domain: NativeDomainId, image: (u64, u64)) -> (DomainCookie, u64) {
 }
 
 impl Admission {
-    /// An image was refused for calls before its binding. Past the bound a
-    /// new image simply never gets the grace.
-    fn refused_before_binding(&mut self, domain: NativeDomainId, image: (u64, u64), pass: u64) {
-        if self.grace.len() < MAX_PENDING {
+    /// An image was refused for lost calls. Past the bound a new image that
+    /// is not `bound` never gets the grace: its binding will name that. The
+    /// bound ones are as few as the bindings.
+    fn refused_for_lost_calls(
+        &mut self,
+        domain: NativeDomainId,
+        image: (u64, u64),
+        pass: u64,
+        bound: bool,
+    ) {
+        if bound || self.grace.len() < MAX_PENDING {
             self.grace.insert(key(domain, image), pass);
         }
     }
@@ -59,16 +67,24 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .retain(|_, first| pass.saturating_sub(*first) < LATE_BIND_PASSES);
     }
 
-    /// Images just refused in the Joint journal because their calls came
-    /// before any binding: each may still bind within the grace.
-    pub(in super::super) fn await_late_binding(
+    /// Images just refused in the Joint journal for lost calls: each may
+    /// still bind within the grace, or is bound and waits for its next batch.
+    pub(in super::super) fn await_acceptance(
         &mut self,
         domain: NativeDomainId,
         images: Vec<(u64, u64)>,
     ) {
         for image in images {
+            let identity = ImageIdentity {
+                task_cookie: image.0,
+                exec_id: image.1,
+            };
+            let bound = self
+                .semantic_bindings
+                .find_by_image(domain, identity)
+                .is_some();
             self.admission
-                .refused_before_binding(domain, image, self.scan_pass.number());
+                .refused_for_lost_calls(domain, image, self.scan_pass.number(), bound);
         }
     }
 
@@ -118,28 +134,32 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     }
 
     /// Accept the refused images `due` picks, by domain and pass of the
-    /// refusal, as far as they are bound.
+    /// refusal, as far as they are bound. One that stays refused was bound
+    /// before the refusal, so its binding could not name that.
     fn accept_bound(&mut self, due: impl Fn(NativeDomainId, u64) -> bool) {
-        let bound: Vec<(NativeDomainId, ImageIdentity)> = self
+        let bound: Vec<(NativeDomainId, ImageIdentity, CallerId)> = self
             .admission
             .grace
             .iter()
             .filter(|((cookie, _), first)| due(cookie.domain(), **first))
-            .map(|((cookie, exec_id), _)| {
+            .filter_map(|((cookie, exec_id), _)| {
+                let domain = cookie.domain();
                 let image = ImageIdentity {
                     task_cookie: cookie.ticket(),
                     exec_id: *exec_id,
                 };
-                (cookie.domain(), image)
-            })
-            .filter(|(domain, image)| {
-                self.semantic_bindings
-                    .find_by_image(*domain, *image)
-                    .is_some()
+                let binding = self.semantic_bindings.find_by_image(domain, image)?;
+                Some((domain, image, binding.caller()))
             })
             .collect();
-        for (domain, image) in bound {
+        for (domain, image, caller) in bound {
             self.accept_late_binding(domain, image);
+            semantics::name_refused_image_binding(
+                &mut self.registry,
+                self.joint_capture.adapter(),
+                caller,
+                image,
+            );
         }
     }
 

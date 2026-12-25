@@ -350,6 +350,61 @@ fn a_quiet_bound_process_is_not_refused_for_good() {
     assert!(!coordinator.joint_capture.adapter().image_refused((77, 3)));
 }
 
+/// So many processes wait for their binding that the list is full: a process
+/// that is bound already still gets its key tracking back.
+#[test]
+fn a_full_waiting_list_does_not_refuse_a_bound_process_for_good() {
+    let (mut coordinator, mut lane, domain) = drop_test_lanes();
+    let tool = ImageIdentity {
+        task_cookie: 77,
+        exec_id: 3,
+    };
+    bind_image(&mut coordinator, domain, 10, tool);
+    let pass = coordinator.scan_pass.number();
+    for other in 0..MAX_PENDING as u64 {
+        let key = (DomainCookie::new(domain, 1_000 + other), 1);
+        coordinator.admission.grace.insert(key, pass);
+    }
+    commit_outcomes(
+        &mut coordinator,
+        &mut lane,
+        domain,
+        vec![unrouted_call(domain, 77, 2)],
+    );
+    assert!(coordinator.joint_capture.adapter().image_refused((77, 3)));
+    apply_own_passes(&mut coordinator, 4);
+    assert!(!coordinator.joint_capture.adapter().image_refused((77, 3)));
+}
+
+/// The journal found another reason to refuse the process meanwhile. It was
+/// bound before, so only this row says why it has no keys.
+#[test]
+fn a_bound_process_that_stays_refused_is_named() {
+    let (mut coordinator, mut lane, domain) = drop_test_lanes();
+    let tool = ImageIdentity {
+        task_cookie: 77,
+        exec_id: 3,
+    };
+    bind_image(&mut coordinator, domain, 10, tool);
+    commit_outcomes(
+        &mut coordinator,
+        &mut lane,
+        domain,
+        vec![unrouted_call(domain, 77, 2)],
+    );
+    let journal = coordinator.joint_capture.adapter_mut();
+    journal.taint_image_for_test((77, 3));
+    apply_own_passes(&mut coordinator, 4);
+    assert!(coordinator.joint_capture.adapter().image_refused((77, 3)));
+    coordinator.registry_mut().publish();
+    let gaps = coordinator.registry().gaps();
+    let named = gaps
+        .iter()
+        .filter(|gap| gap.caller == Some(CallerId(10)) && gap.reason == JOINT_IMAGE_REFUSED)
+        .count();
+    assert_eq!(named, 1, "{gaps:?}");
+}
+
 #[test]
 fn refused_image_sheds_still_barrier_beside_an_unrefused_same_cookie_binding() {
     use crate::semantics_objects::journal::H3DispositionEvidence;

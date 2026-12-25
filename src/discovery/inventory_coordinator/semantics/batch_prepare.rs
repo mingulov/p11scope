@@ -560,7 +560,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 .as_ref()
                 .is_some_and(|state| state.domain == domain)
             {
-                self.await_late_binding(domain, fresh);
+                self.await_acceptance(domain, fresh);
             }
         }
         if shed_calls != 0 {

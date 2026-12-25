@@ -67,7 +67,7 @@ impl std::fmt::Debug for SelectedInstallFailure {
 /// can never enter Joint: its refused history is a hole. It stays S1;
 /// name that once, at the binding, so it never depends on a birth being
 /// offered.
-pub(super) fn name_refused_image_binding(
+pub(in super::super) fn name_refused_image_binding(
     registry: &mut CallerRegistry,
     journal: &crate::semantics_objects::journal::JournalAdapter,
     caller: CallerId,

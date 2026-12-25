@@ -565,7 +565,7 @@ fn start_records_open_time_pin_for_condition_4() {
     assert_eq!(witnessed.files.len(), 1);
     let expected = scopekit_identity::file::change::pin_of(&std::fs::File::open(&path).expect("open"))
         .expect("pin");
-    assert_eq!(witnessed.files[0].pin, expected);
+    assert_eq!(witnessed.files[0].stamp.pin(), expected);
 }
 
 #[test]

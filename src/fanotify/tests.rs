@@ -283,6 +283,14 @@ fn dup_fd_high(fd: std::os::unix::io::RawFd) -> std::os::unix::io::RawFd {
     high
 }
 
+/// A generation of a file that no test has to make.
+fn generation(dev: u64, ino: u64, size: u64, seconds: i64, nanos: i64) -> FileGeneration {
+    scopekit_identity::Stamp::joined(
+        dev,
+        scopekit_identity::file::change::Pin::from_parts(ino, size, (seconds, nanos)),
+    )
+}
+
 mod churn;
 mod drain;
 mod events;

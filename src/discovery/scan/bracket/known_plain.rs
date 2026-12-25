@@ -46,8 +46,7 @@ pub(in crate::discovery::scan) fn known_plain_files(
         let inspected = InspectedFileKey {
             device: key.device,
             inode: key.inode,
-            pin,
-            fd_dev,
+            stamp: Stamp::joined(fd_dev, pin),
         };
         let Some(facts) = budget.plain_file_facts_for(&inspected) else {
             continue;

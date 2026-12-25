@@ -22,8 +22,7 @@ fn inventory_stale_carried_entries_are_reclaimed_for_new_files() {
     let stale_key = |inode| InspectedFileKey {
         device: Device { major: 8, minor: 1 },
         inode,
-        pin,
-        fd_dev: 7,
+        stamp: scopekit_identity::Stamp::joined(7, pin),
     };
     for inode in 0..4u64 {
         let key = stale_key(inode);
@@ -31,10 +30,7 @@ fn inventory_stale_carried_entries_are_reclaimed_for_new_files() {
         assert!(first.note_elf_export_facts(key, export_facts.clone()));
         assert!(first.note_table_cap_refusal(key, "stale table-cap refusal".into()));
         assert!(first.note_loader_elf_facts(
-            LoaderFactsKey {
-                device: 100 + inode,
-                pin,
-            },
+            scopekit_identity::Stamp::joined(100 + inode, pin),
             loader_facts.clone(),
         ));
     }
@@ -65,10 +61,9 @@ fn inventory_stale_carried_entries_are_reclaimed_for_new_files() {
     let fresh = InspectedFileKey {
         device: Device { major: 8, minor: 1 },
         inode: 99,
-        pin,
-        fd_dev: 8,
+        stamp: scopekit_identity::Stamp::joined(8, pin),
     };
-    let fresh_loader = LoaderFactsKey { device: 999, pin };
+    let fresh_loader = scopekit_identity::Stamp::joined(999, pin);
     assert!(second.inspected_file(&fresh).is_none());
     assert!(second.elf_export_facts_for(&fresh).is_none());
     assert!(second.table_cap_refusal_for(&fresh).is_none());
@@ -77,7 +72,7 @@ fn inventory_stale_carried_entries_are_reclaimed_for_new_files() {
     // would otherwise pick it first, so surviving the insertion proves
     // touched carried entries are protected.
     let used_stale = stale_key(0);
-    let used_loader = LoaderFactsKey { device: 100, pin };
+    let used_loader = scopekit_identity::Stamp::joined(100, pin);
     assert!(second.inspected_file(&used_stale).is_some());
     assert!(second.elf_export_facts_for(&used_stale).is_some());
     assert!(second.table_cap_refusal_for(&used_stale).is_some());

@@ -54,7 +54,7 @@ fn learn_live_drain_reports_opened_provider() {
         candidate.loader_exe.is_some() || candidate.loader_unknown_reason.is_some(),
         "loader named or finitely unknown"
     );
-    assert_ne!((candidate.dev, candidate.ino), (0, 0));
+    assert_ne!(candidate.stamp.numbers(), (0, 0));
     // A long-lived loader is named, not finitely unknown: the
     // shell opens a second provider and sleeps holding the fd, so
     // the pidfd bracket reads its exe while it provably lives.
@@ -589,11 +589,7 @@ fn learn_live_ignore_mark_counts_once_and_rechecks_the_race() {
         "the raced negative strikes toward the torn-read gap"
     );
     let fresh = super::file_generation(&file2).unwrap();
-    assert_ne!(
-        (fresh.2, fresh.3, fresh.4),
-        (stale.2, stale.3, stale.4),
-        "the race moved size+ctime"
-    );
+    assert_ne!(fresh, stale, "the race moved size+ctime");
     assert!(
         ctx.cache.needs_check(fresh),
         "the new generation still needs its proof"
@@ -651,7 +647,7 @@ fn learn_live_drain_reports_opened_provider_across_mount_ns() {
         candidate.loader_exe.is_some() || candidate.loader_unknown_reason.is_some(),
         "loader named or finitely unknown"
     );
-    assert_ne!((candidate.dev, candidate.ino), (0, 0));
+    assert_ne!(candidate.stamp.numbers(), (0, 0));
 }
 /// The per-file cache stays bounded: negatives may be forgotten under
 /// pressure (a re-check is just work), staged providers never are.
@@ -659,7 +655,7 @@ fn learn_live_drain_reports_opened_provider_across_mount_ns() {
 fn learn_cache_stays_bounded() {
     let mut cache = super::LearnCache::new();
     for ino in 0..(super::LEARN_CACHE_CAP as u64 + 10) {
-        let generation = (7, ino, 1024, 0, 0);
+        let generation = super::generation(7, ino, 1024, 0, 0);
         if cache.needs_check(generation) {
             cache.note_decided(generation, false);
         }
@@ -669,22 +665,25 @@ fn learn_cache_stays_bounded() {
         "negatives must not grow without bound: {}",
         cache.len()
     );
-    assert!(cache.needs_check((7, 1, 1024, 0, 0)));
-    cache.note_decided((7, 1, 1024, 0, 0), true);
+    assert!(cache.needs_check(super::generation(7, 1, 1024, 0, 0)));
+    cache.note_decided(super::generation(7, 1, 1024, 0, 0), true);
     for ino in 100_000..(100_000 + super::LEARN_CACHE_CAP as u64 + 10) {
-        let generation = (7, ino, 1024, 0, 0);
+        let generation = super::generation(7, ino, 1024, 0, 0);
         if cache.needs_check(generation) {
             cache.note_decided(generation, false);
         }
     }
-    assert_eq!(cache.decided_provider((7, 1, 1024, 0, 0)), Some(true));
+    assert_eq!(
+        cache.decided_provider(super::generation(7, 1, 1024, 0, 0)),
+        Some(true)
+    );
 }
 /// Parked doubts consult by generation without deciding: the park
 /// skips re-reads, never clears.
 #[test]
 fn learn_cache_parks_and_consults_stable_doubts() {
     let mut cache = super::LearnCache::new();
-    let generation = (7, 9, 128, 11, 12);
+    let generation = super::generation(7, 9, 128, 11, 12);
     assert_eq!(cache.doubted_reason(generation), None);
     cache.note_doubted(generation, "identify failed: not an ELF object");
     assert_eq!(
@@ -692,7 +691,10 @@ fn learn_cache_parks_and_consults_stable_doubts() {
         Some("identify failed: not an ELF object")
     );
     assert!(cache.needs_check(generation), "a doubt is not a decision");
-    assert_eq!(cache.doubted_reason((7, 10, 128, 11, 12)), None);
+    assert_eq!(
+        cache.doubted_reason(super::generation(7, 10, 128, 11, 12)),
+        None
+    );
 }
 /// The doubt park stays bounded: pressure drops parked doubts
 /// (forgetting one only re-examines once) but keeps the current.
@@ -700,14 +702,17 @@ fn learn_cache_parks_and_consults_stable_doubts() {
 fn learn_doubt_park_stays_bounded() {
     let mut cache = super::LearnCache::new();
     for ino in 0..(super::LEARN_DOUBT_CAP as u64 + 10) {
-        cache.note_doubted((7, ino, 128, 0, 0), "identify failed: always");
+        cache.note_doubted(
+            super::generation(7, ino, 128, 0, 0),
+            "identify failed: always",
+        );
     }
     assert!(
         cache.len() <= super::LEARN_DOUBT_CAP,
         "doubts must not grow without bound: {}",
         cache.len()
     );
-    let current = (7, super::LEARN_DOUBT_CAP as u64 + 9, 128, 0, 0);
+    let current = super::generation(7, super::LEARN_DOUBT_CAP as u64 + 9, 128, 0, 0);
     assert_eq!(
         cache.doubted_reason(current),
         Some("identify failed: always")
@@ -718,18 +723,6 @@ fn learn_doubt_park_stays_bounded() {
         super::LEARN_DOUBT_REASON_CHARS,
         "parked reasons truncate"
     );
-}
-/// The stability re-check compares length plus ctime: the parts a
-/// racing writer cannot preserve.
-#[test]
-fn generation_unchanged_compares_length_and_ctime() {
-    let before = (7u64, 9u64, 128u64, 11i64, 12i64);
-    assert!(super::generation_unchanged(before, before));
-    assert!(!super::generation_unchanged(before, (7, 9, 129, 11, 12)));
-    assert!(!super::generation_unchanged(before, (7, 9, 128, 13, 12)));
-    assert!(!super::generation_unchanged(before, (7, 9, 128, 11, 14)));
-    // Device and inode ride the open fd, not the comparison.
-    assert!(super::generation_unchanged(before, (8, 10, 128, 11, 12)));
 }
 /// A stably unprovable file parks its doubt on the first open and
 /// skips the re-proof on later opens of the same bytes; a new

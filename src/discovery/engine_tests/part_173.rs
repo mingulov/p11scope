@@ -161,8 +161,7 @@ fn a_rewrite_that_file_learning_sees_first_is_counted_again_too() {
         let facts = file.metadata().unwrap();
         engine.stage_learned_candidate(crate::fanotify::LearnedCandidate {
             file,
-            dev: std::os::unix::fs::MetadataExt::dev(&facts),
-            ino: std::os::unix::fs::MetadataExt::ino(&facts),
+            stamp: scopekit_identity::Stamp::of(&facts),
             display_path: library.to_string_lossy().into_owned(),
             loader_exe: None,
             loader_unknown_reason: None,

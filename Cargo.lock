@@ -896,6 +896,7 @@ version = "0.0.0"
 dependencies = [
  "object",
  "scopekit-heldfile",
+ "scopekit-identity",
 ]
 
 [[package]]

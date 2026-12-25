@@ -14,13 +14,12 @@ fn member_stop_drain_first_staging_key_refuses_the_later_hold() {
     let mut session = ScriptedSession::default();
     // The drain stages generation 1 before any member stops.
     let file = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     let (tx, rx) = std::sync::mpsc::sync_channel(8);
     tx.send(crate::fanotify::LearnMsg::Candidate(
         crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path: library.to_string_lossy().into_owned(),
             loader_exe: None,
             loader_unknown_reason: None,
@@ -51,11 +50,10 @@ fn member_stop_drain_first_staging_key_refuses_the_later_hold() {
     let pin2 = scopekit_identity::file::change::pin_of(&std::fs::File::open(&library).unwrap()).unwrap();
     assert_ne!(pin1, pin2, "the churn step moves the pin");
     let file = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     engine.stage_learned_candidate(crate::fanotify::LearnedCandidate {
         file,
-        dev,
-        ino,
+        stamp,
         display_path: library.to_string_lossy().into_owned(),
         loader_exe: None,
         loader_unknown_reason: None,
@@ -102,7 +100,6 @@ fn member_stop_bind_entry_drop_keeps_the_hold_waiting() {
         .and_then(|prearm| prearm.inputs.first().map(|input| input.key))
         .expect("staging records its key");
     let file = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
     // One entry under a dead key, beside the live module key.
     let mut module = module;
     assert_eq!(
@@ -147,7 +144,7 @@ fn member_stop_bind_entry_drop_keeps_the_hold_waiting() {
         None,
     );
     assert!(
-        !engine.hold_refused_for_test((dev, ino)),
+        !engine.hold_refused_for_test(crate::fanotify::file_generation(&file).unwrap()),
         "an entry-only drop records no refusal"
     );
     engine.service_member_stops(&mut io, &mut session, Some(10_000_000));
@@ -258,7 +255,7 @@ fn member_stop_trial_only_rejection_keeps_a_live_hold_attached() {
         "the trial leaks no rejection"
     );
     assert!(
-        !engine.hold_refused_for_test((dev, ino)),
+        !engine.hold_refused_for_test(crate::fanotify::file_generation(&file).unwrap()),
         "a trial-only rejection records no refusal"
     );
     assert!(
@@ -381,7 +378,7 @@ fn member_stop_trial_mixed_newcomers_clear_trial_keys_before_rebuild() {
         "the pre-rebuild restore clears the trial key"
     );
     assert!(
-        !engine.hold_refused_for_test((dev, ino)),
+        !engine.hold_refused_for_test(crate::fanotify::file_generation(&file).unwrap()),
         "a trial-only rejection records no refusal"
     );
     assert!(
@@ -519,7 +516,7 @@ fn member_stop_refresh_recovery_clears_first_build_rejection() {
         "the first-build-only rejection is cleared, not baselined"
     );
     assert!(
-        !engine.hold_refused_for_test((dev, ino)),
+        !engine.hold_refused_for_test(crate::fanotify::file_generation(&file).unwrap()),
         "a first-build-only rejection records no refusal"
     );
     assert!(
@@ -618,7 +615,7 @@ fn member_stop_trial_entry_discards_first_build_pollution() {
         "entry plus restores clear the pollution and the trial key"
     );
     assert!(
-        !engine.hold_refused_for_test((dev, ino)),
+        !engine.hold_refused_for_test(crate::fanotify::file_generation(&file).unwrap()),
         "a trial-only rejection records no refusal"
     );
     assert!(
@@ -719,7 +716,7 @@ fn member_stop_trial_all_broken_discards_the_broken_trial_key() {
         "the baseline restore drops the broken trial key"
     );
     assert!(
-        !engine.hold_refused_for_test((dev, ino)),
+        !engine.hold_refused_for_test(crate::fanotify::file_generation(&file).unwrap()),
         "a trial-only rejection records no refusal"
     );
     assert!(

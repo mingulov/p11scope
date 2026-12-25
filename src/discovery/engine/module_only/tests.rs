@@ -695,14 +695,13 @@ fn module_only_named_target_exited_guards_mode_scope_and_pid() {
 fn module_only_service_learned_files_never_stages() {
     let mut engine = module_only_engine();
     let file = std::fs::File::open("/dev/null").unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     engine
         .learn
         .pending_learned
         .push(crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path: "/dev/null".to_string(),
             loader_exe: None,
             loader_unknown_reason: None,

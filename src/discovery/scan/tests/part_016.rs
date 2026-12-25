@@ -710,8 +710,7 @@ fn inventory_runtime_interface_and_cache_bounds_are_independent_and_exact() {
     let key = |inode| InspectedFileKey {
         device: Device { major: 8, minor: 1 },
         inode,
-        pin,
-        fd_dev,
+        stamp: scopekit_identity::Stamp::joined(fd_dev, pin),
     };
     assert!(budget.note_inspected_file(key(1), inspected.clone()));
     assert!(!budget.note_inspected_file(key(2), inspected));
@@ -746,8 +745,7 @@ fn capture_file_caches_refuse_past_entry_ceilings() {
     let key = |inode| InspectedFileKey {
         device: Device { major: 8, minor: 1 },
         inode,
-        pin,
-        fd_dev,
+        stamp: scopekit_identity::Stamp::joined(fd_dev, pin),
     };
     let facts = elf_export_facts(ElfAbi::Lp64, vec![("C_GetFunctionList".into(), 7)]);
     assert!(budget.note_inspected_file(key(0), inspected.clone()));
@@ -781,8 +779,7 @@ fn capture_file_caches_refuse_past_byte_ceiling() {
     let key = |inode| InspectedFileKey {
         device: Device { major: 8, minor: 1 },
         inode,
-        pin,
-        fd_dev,
+        stamp: scopekit_identity::Stamp::joined(fd_dev, pin),
     };
     // ~1 MiB of export names per value: 200 values would retain ~200 MiB.
     let exports: Vec<(String, u64)> = (0..20_000u64)
@@ -811,7 +808,7 @@ fn capture_loader_cache_refuses_past_entry_ceiling() {
     let mut budget = CaptureWorkBudget::new(ScanLimits::default());
     let file = File::open("/bin/sh").unwrap();
     let pin = pin_of(&file).unwrap();
-    let key = |device| LoaderFactsKey { device, pin };
+    let key = |device| scopekit_identity::Stamp::joined(device, pin);
     let facts = LoaderElfFacts {
         abi: ElfAbi::Lp64,
         hook: Ok(None),
@@ -853,8 +850,7 @@ fn btrfs_equal_pin_twins_never_share_an_inspection() {
             minor: 140,
         },
         inode: 257,
-        pin,
-        fd_dev: 82,
+        stamp: scopekit_identity::Stamp::joined(82, pin),
     };
     let twin_b = InspectedFileKey {
         device: Device {
@@ -862,8 +858,7 @@ fn btrfs_equal_pin_twins_never_share_an_inspection() {
             minor: 140,
         },
         inode: 257,
-        pin,
-        fd_dev: 97,
+        stamp: scopekit_identity::Stamp::joined(97, pin),
     };
     let facts = elf_export_facts(ElfAbi::Lp64, vec![("C_GetFunctionList".into(), 7)]);
     assert!(budget.note_inspected_file(twin_a, inspected));

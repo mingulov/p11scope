@@ -5,7 +5,7 @@
 use super::*;
 
 /// One dynamic loader file's arming facts: reused from an earlier completed
-/// arm when the opened file still has the same `st_dev` and pin, otherwise
+/// arm when the opened file still has the same stamp, otherwise
 /// read from the file under the capture budget exactly as before. Returns the
 /// key alongside freshly read facts whose pin held across the read, so the
 /// caller can retain them once its arm commits; a reuse returns `None`.
@@ -13,18 +13,16 @@ pub(in crate::discovery::engine) fn loader_elf_facts(
     file: &std::fs::File,
     budget: &mut CaptureWorkBudget,
 ) -> std::result::Result<(LoaderElfFacts, Option<LoaderFactsKey>), String> {
-    let key = LoaderFactsKey {
-        device: file
-            .metadata()
-            .map_err(|error| format!("metadata failed: {error}"))?
-            .dev(),
-        pin: pin_of(file)?,
-    };
+    let device = file
+        .metadata()
+        .map_err(|error| format!("metadata failed: {error}"))?
+        .dev();
+    let key = LoaderFactsKey::joined(device, pin_of(file)?);
     // Nothing is read for this hit, but the file may have changed since the
     // key was taken; only the still-unchanged file may reuse the facts.
     if let Some(facts) = budget
         .loader_elf_facts_for(&key)
-        .filter(|_| pin_of(file).is_ok_and(|after| after == key.pin))
+        .filter(|_| pin_of(file).is_ok_and(|after| after == key.pin()))
     {
         return Ok((facts, None));
     }
@@ -36,7 +34,7 @@ pub(in crate::discovery::engine) fn loader_elf_facts(
             .map(|hook| hook.filter(|hook| snapshot.is_executable_offset(hook.file_offset))),
         state_address: loader_state_address(&snapshot),
     };
-    let stable = pin_of(file).is_ok_and(|after| after == key.pin);
+    let stable = pin_of(file).is_ok_and(|after| after == key.pin());
     Ok((facts, stable.then_some(key)))
 }
 

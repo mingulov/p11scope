@@ -8,13 +8,12 @@ fn learned_staging_invalidates_a_stable_plan() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
     let file = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     let (tx, rx) = std::sync::mpsc::sync_channel(8);
     tx.send(crate::fanotify::LearnMsg::Candidate(
         crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path: library.to_string_lossy().into_owned(),
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
@@ -100,12 +99,11 @@ fn learned_replaced_file_at_same_path_stages_fresh() {
     let (tx, rx) = std::sync::mpsc::sync_channel(8);
     for so in [&first, &second] {
         let file = std::fs::File::open(so).unwrap();
-        let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+        let stamp = crate::fanotify::file_generation(&file).unwrap();
         tx.send(crate::fanotify::LearnMsg::Candidate(
             crate::fanotify::LearnedCandidate {
                 file,
-                dev,
-                ino,
+                stamp,
                 display_path: display.clone(),
                 loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
                 loader_unknown_reason: None,
@@ -153,7 +151,7 @@ fn learned_deleted_held_file_is_refused_not_staged() {
             .success()
     );
     let file = std::fs::File::open(&so).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     std::fs::remove_file(&so).unwrap();
     assert_eq!(
         file.metadata().unwrap().nlink(),
@@ -167,8 +165,7 @@ fn learned_deleted_held_file_is_refused_not_staged() {
     tx.send(crate::fanotify::LearnMsg::Candidate(
         crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path,
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
@@ -235,7 +232,7 @@ fn learned_file_deleted_between_check_and_pin_is_refused_not_staged() {
             .success()
     );
     let file = std::fs::File::open(&so).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     assert!(
         file.metadata().unwrap().nlink() > 0,
         "the file is alive at candidate entry, so the entry check passes"
@@ -245,8 +242,7 @@ fn learned_file_deleted_between_check_and_pin_is_refused_not_staged() {
     tx.send(crate::fanotify::LearnMsg::Candidate(
         crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path,
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
@@ -322,7 +318,7 @@ fn learned_file_replaced_over_opened_path_with_hard_link_is_refused() {
     let so = build("linked", 5);
     let replacement = build("linked_replacement", 6);
     let file = std::fs::File::open(&so).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     // A sibling hard link keeps the old inode linked after the
     // rename over the opened pathname: nlink never reaches zero.
     std::fs::hard_link(&so, dir.path().join("liblinked-sibling.so")).unwrap();
@@ -337,8 +333,7 @@ fn learned_file_replaced_over_opened_path_with_hard_link_is_refused() {
     tx.send(crate::fanotify::LearnMsg::Candidate(
         crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path,
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
@@ -563,13 +558,12 @@ fn loader_exhaustion_names_once_and_watch_still_stages() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
     let file = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     let (tx, rx) = std::sync::mpsc::sync_channel(8);
     tx.send(crate::fanotify::LearnMsg::Candidate(
         crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path: library.to_string_lossy().into_owned(),
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
@@ -815,13 +809,12 @@ fn learned_staging_applies_without_a_discovery_batch() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
     let file = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     let (tx, rx) = std::sync::mpsc::sync_channel(8);
     tx.send(crate::fanotify::LearnMsg::Candidate(
         crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path: library.to_string_lossy().into_owned(),
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,

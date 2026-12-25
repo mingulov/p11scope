@@ -16,8 +16,10 @@ fn key(pid: u32, start_time: u64, inode: u64) -> DecodeCursorKey {
         file: crate::discovery::scan::InspectedFileKey {
             device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode,
-            pin: scopekit_identity::file::change::pin_of(&file).unwrap(),
-            fd_dev: 7,
+            stamp: scopekit_identity::Stamp::joined(
+                7,
+                scopekit_identity::file::change::pin_of(&file).unwrap(),
+            ),
         },
         exec: None,
     }

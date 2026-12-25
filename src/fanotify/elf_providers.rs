@@ -15,24 +15,17 @@ pub(crate) fn file_identity(file: &std::fs::File) -> Result<(u64, u64), String> 
     Ok((meta.dev(), meta.ino()))
 }
 
-/// Check-once generation key: an in-place rewrite is a new generation and
-/// is re-checked, so a file first seen mid-write is not negative forever.
-/// Mirrors the pin bracket (`ino`, `size`, `ctime`) plus the device.
-pub(crate) type FileGeneration = (u64, u64, u64, i64, i64);
+/// Check-once generation key: the stamp of a held fd. An in-place rewrite is
+/// a new generation and is re-checked, so a file first seen mid-write is not
+/// negative forever.
+pub(crate) type FileGeneration = Stamp;
 
-/// `(st_dev, st_ino, size, ctime seconds, ctime nanoseconds)` of a held fd.
+/// The generation of a held fd, from one `fstat`.
 pub(crate) fn file_generation(file: &std::fs::File) -> Result<FileGeneration, String> {
-    use std::os::unix::fs::MetadataExt;
     let meta = file
         .metadata()
         .map_err(|error| format!("metadata failed: {error}"))?;
-    Ok((
-        meta.dev(),
-        meta.ino(),
-        meta.len(),
-        meta.ctime(),
-        meta.ctime_nsec(),
-    ))
+    Ok(Stamp::of(&meta))
 }
 
 /// The one provider test, over held bytes only: ELF magic, then the shared

@@ -685,7 +685,8 @@ impl Engine {
             open_view_executable_cached(view, &mut mounts, budget).map_err(anyhow::Error::msg)?;
         let before_file = FileSnapshot::read(&executable).map_err(anyhow::Error::msg)?;
         let (interpreter, executable_abi) =
-            read_bounded_interpreter(&executable, before_file.size).map_err(anyhow::Error::msg)?;
+            read_bounded_interpreter(&executable, before_file.size())
+                .map_err(anyhow::Error::msg)?;
         let after_file = FileSnapshot::read(&executable).map_err(anyhow::Error::msg)?;
         if before_file != after_file {
             bail!("retained executable changed during bounded PT_INTERP discovery");

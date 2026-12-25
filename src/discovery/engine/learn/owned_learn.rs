@@ -488,7 +488,6 @@ impl Engine {
         key: Option<OwnedLearnedKey>,
         proving_retained: bool,
     ) -> LearnedStageOutcome {
-        use std::os::unix::fs::MetadataExt as _;
         #[cfg(test)]
         if self.learn.fail_learned_stage_clone_for_test {
             return LearnedStageOutcome::CloneFailed;
@@ -503,14 +502,8 @@ impl Engine {
         let Ok(meta) = held.metadata() else {
             return LearnedStageOutcome::StatFailed;
         };
-        let identity = (meta.dev(), meta.ino());
-        if self.learn.learned_settled.contains(&identity)
-            || self
-                .learn
-                .pending_learned
-                .iter()
-                .any(|queued| (queued.dev, queued.ino) == identity)
-        {
+        let stamp = scopekit_identity::Stamp::of(&meta);
+        if self.learned_is_known(stamp) {
             // Terminal through another path (or an earlier proof
             // this apply): remember the exact key so later
             // applies skip before the duplicate/stat.
@@ -525,8 +518,7 @@ impl Engine {
         // first-use gap when the key is scan-covered.
         let learned = crate::fanotify::LearnedCandidate {
             file: held,
-            dev: identity.0,
-            ino: identity.1,
+            stamp,
             display_path: display_path.to_owned(),
             loader_exe,
             loader_pid: None,

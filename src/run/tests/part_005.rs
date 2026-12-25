@@ -429,7 +429,7 @@ fn launch_path_check_detects_replacement_rewrite_and_removal() {
     let path = dir.path().join("tool");
     std::fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
     let file = File::open(&path).unwrap();
-    let opened = FileIdentity::of(&file.metadata().unwrap());
+    let opened = Stamp::of(&file.metadata().unwrap());
     let current = CString::new(std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str())).unwrap();
     assert_eq!(launch_path_check(&current, opened), None);
     // An in-place rewrite with a new size mismatches.

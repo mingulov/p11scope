@@ -8,32 +8,11 @@ use super::*;
 pub(crate) struct PreparedExecutable {
     pub(super) path: PathBuf,
     pub(super) file: File,
-    pub(super) identity: FileIdentity,
+    pub(super) identity: Stamp,
     pub(super) interpreter: PathBuf,
     pub(super) interpreter_file: File,
-    pub(super) interpreter_identity: FileIdentity,
+    pub(super) interpreter_identity: Stamp,
     pub(super) abi: ElfAbi,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct FileIdentity {
-    pub(super) device: u64,
-    pub(super) inode: u64,
-    pub(super) size: u64,
-    pub(super) ctime: i64,
-    pub(super) ctime_ns: i64,
-}
-
-impl FileIdentity {
-    pub(super) fn of(metadata: &std::fs::Metadata) -> Self {
-        Self {
-            device: metadata.dev(),
-            inode: metadata.ino(),
-            size: metadata.len(),
-            ctime: metadata.ctime(),
-            ctime_ns: metadata.ctime_nsec(),
-        }
-    }
 }
 
 /// Launch binaries over this size are never snapshotted whole: preparation
@@ -86,10 +65,10 @@ impl PreparedExecutable {
         Ok(Some(Self {
             path,
             file,
-            identity: FileIdentity::of(&metadata),
+            identity: Stamp::of(&metadata),
             interpreter,
             interpreter_file,
-            interpreter_identity: FileIdentity::of(&interpreter_metadata),
+            interpreter_identity: Stamp::of(&interpreter_metadata),
             abi: snapshot.abi(),
         }))
     }
@@ -117,14 +96,10 @@ impl PreparedExecutable {
     }
 
     pub(crate) fn unchanged(&self) -> io::Result<bool> {
-        Ok(
-            FileIdentity::of(&std::fs::metadata(&self.path)?) == self.identity
-                && FileIdentity::of(&self.file.metadata()?) == self.identity
-                && FileIdentity::of(&std::fs::metadata(&self.interpreter)?)
-                    == self.interpreter_identity
-                && FileIdentity::of(&self.interpreter_file.metadata()?)
-                    == self.interpreter_identity,
-        )
+        Ok(Stamp::of(&std::fs::metadata(&self.path)?) == self.identity
+            && Stamp::of(&self.file.metadata()?) == self.identity
+            && Stamp::of(&std::fs::metadata(&self.interpreter)?) == self.interpreter_identity
+            && Stamp::of(&self.interpreter_file.metadata()?) == self.interpreter_identity)
     }
 }
 
@@ -216,7 +191,7 @@ pub(super) fn is_elf_launch(launch_file: &File) -> bool {
 /// the identity describe the same file. Shared by the fail-fast
 /// pre-fork refusal and `OwnedChild::spawn`'s own guard, so the early
 /// refusal never weakens the guard at the fork.
-pub(super) fn classify_launch_file(launch_file: &File) -> io::Result<(LaunchKind, FileIdentity)> {
+pub(super) fn classify_launch_file(launch_file: &File) -> io::Result<(LaunchKind, Stamp)> {
     let metadata = launch_file.metadata()?;
     if !metadata.is_file() || metadata.mode() & 0o111 == 0 {
         return Err(io::Error::new(
@@ -224,11 +199,11 @@ pub(super) fn classify_launch_file(launch_file: &File) -> io::Result<(LaunchKind
             "owned command must be a regular executable file",
         ));
     }
-    let identity = FileIdentity::of(&metadata);
+    let identity = Stamp::of(&metadata);
     // Past the cap no whole read runs: classify from bounded sniffs
     // (the kernel decides the rest at exec), refusing only files
     // with neither magic.
-    let sniff = |launch_file: &File| -> io::Result<(LaunchKind, FileIdentity)> {
+    let sniff = |launch_file: &File| -> io::Result<(LaunchKind, Stamp)> {
         if is_script_launch(launch_file) {
             return Ok((LaunchKind::Script, identity));
         }
@@ -264,14 +239,13 @@ pub(super) fn classify_launch_file(launch_file: &File) -> io::Result<(LaunchKind
 /// never be confused with a kernel errno from execve itself.
 pub(super) const SCRIPT_IDENTITY_MISMATCH: i32 = -1;
 
-/// Checks that `path` still names the file the observer opened: device,
-/// inode, size and ctime all equal the opened identity (`None`). Raw
-/// syscalls only, so the pre-exec child can call it after dropping
+/// Checks that `path` still names the file the observer opened, unchanged:
+/// its stamp equals the opened one (`None`). Raw syscalls only, so the pre-exec child can call it after dropping
 /// privileges and before exec. Fail-closed either way: a path the
 /// dropped child cannot stat returns its errno (what execve itself would
 /// report, e.g. `EACCES` for a directory the target account cannot
 /// search), and a different file returns `SCRIPT_IDENTITY_MISMATCH`.
-pub(super) fn launch_path_check(path: &CStr, opened: FileIdentity) -> Option<i32> {
+pub(super) fn launch_path_check(path: &CStr, opened: Stamp) -> Option<i32> {
     // SAFETY: stat writes only its output struct; the path pointer lives.
     let mut current: libc::stat = unsafe { std::mem::zeroed() };
     if unsafe { libc::stat(path.as_ptr(), &mut current) } != 0 {
@@ -279,12 +253,7 @@ pub(super) fn launch_path_check(path: &CStr, opened: FileIdentity) -> Option<i32
         let errno = unsafe { last_errno() };
         return Some(if errno > 0 { errno } else { libc::EACCES });
     }
-    let same = current.st_dev == opened.device
-        && current.st_ino == opened.inode
-        && current.st_size as u64 == opened.size
-        && current.st_ctime == opened.ctime
-        && current.st_ctime_nsec == opened.ctime_ns;
-    (!same).then_some(SCRIPT_IDENTITY_MISMATCH)
+    (Stamp::of_stat(&current) != opened).then_some(SCRIPT_IDENTITY_MISMATCH)
 }
 
 /// Where snapd installs its command launchers: symlinks to `/usr/bin/snap`,

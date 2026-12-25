@@ -216,7 +216,7 @@ impl CaptureWorkBudget {
         let value = self
             .elf_export_facts
             .get(key)
-            .filter(|facts| file_facts_fresh(facts.read_ns, now, key.fd_dev, key.inode))
+            .filter(|facts| file_facts_fresh(facts.read_ns, now, key.stamp.dev(), key.inode))
             .cloned();
         if value.is_some() {
             self.touched_inspected_files.insert(*key);
@@ -236,12 +236,13 @@ impl CaptureWorkBudget {
         &mut self,
         key: &InspectedFileKey,
     ) -> Option<&ElfExportFacts> {
-        if self.getter_objects.contains(&(key.fd_dev, key.inode)) {
+        if self.getter_objects.contains(&(key.stamp.dev(), key.inode)) {
             return None;
         }
         let now = self.file_facts_now();
         let facts = self.elf_export_facts.get(key).filter(|facts| {
-            facts.plain != Plain::No && file_facts_fresh(facts.read_ns, now, key.fd_dev, key.inode)
+            facts.plain != Plain::No
+                && file_facts_fresh(facts.read_ns, now, key.stamp.dev(), key.inode)
         })?;
         self.touched_inspected_files.insert(*key);
         Some(facts)
@@ -266,7 +267,7 @@ impl CaptureWorkBudget {
         let value = self
             .table_cap_refusals
             .get(key)
-            .filter(|(read_ns, _)| file_facts_fresh(*read_ns, now, key.fd_dev, key.inode))
+            .filter(|(read_ns, _)| file_facts_fresh(*read_ns, now, key.stamp.dev(), key.inode))
             .map(|(_, reason)| reason.clone());
         if value.is_some() {
             self.touched_inspected_files.insert(*key);
@@ -364,7 +365,7 @@ impl CaptureWorkBudget {
         now_ns: u64,
     ) -> Option<ElfExportFacts> {
         let entry = self.preopen_file_facts.get(key)?;
-        if !file_facts_fresh(entry.stored_ns, now_ns, key.fd_dev, key.maps_inode) {
+        if !file_facts_fresh(entry.stored_ns, now_ns, key.stamp.dev(), key.maps_inode) {
             return None;
         }
         self.touched_preopen_files.insert(*key);

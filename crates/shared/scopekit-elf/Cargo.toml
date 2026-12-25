@@ -14,3 +14,4 @@ publish = false
 [dependencies]
 object = { version = "0.39", default-features = false, features = ["read"] }
 scopekit-heldfile = { version = "0.0.0", path = "../scopekit-heldfile" }
+scopekit-identity = { version = "0.0.0", path = "../scopekit-identity" }

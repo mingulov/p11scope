@@ -40,15 +40,10 @@ pub(crate) enum Plain {
 }
 
 /// Identity of one dynamic loader file whose ELF facts loader arming read: the
-/// opened descriptor's own `st_dev` plus its `(ino, size, ctime)` pin. Both
-/// the reading and the reusing side key on `fstat` of an opened descriptor,
-/// so the comparison is like-for-like; any change to the file moves its
-/// ctime and misses.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct LoaderFactsKey {
-    pub(crate) device: u64,
-    pub(crate) pin: Pin,
-}
+/// stamp of the opened descriptor. Both the reading and the reusing side take
+/// it from an opened descriptor, so the comparison is like-for-like; any
+/// change to the file moves its ctime and misses.
+pub(crate) type LoaderFactsKey = Stamp;
 
 /// The file-derived facts loader arming and its revalidation take from one
 /// dynamic loader ELF: its ABI, its executable `_dl_debug_state` hook and its
@@ -335,8 +330,7 @@ impl RetainedFileFacts {
             file: InspectedFileKey {
                 device: Device { major: 8, minor: 1 },
                 inode: 11,
-                pin,
-                fd_dev: 7,
+                stamp: scopekit_identity::Stamp::joined(7, pin),
             },
             exec: None,
         };

@@ -46,11 +46,10 @@ fn learned_staging_refusals_record_the_hold_refusal() {
     std::fs::write(&bogus, b"not an ELF provider at all").unwrap();
     // The per-capture cap site.
     let file = std::fs::File::open(&bogus).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     engine.refuse_learned_candidate(crate::fanotify::LearnedCandidate {
         file,
-        dev,
-        ino,
+        stamp,
         display_path: bogus.to_string_lossy().into_owned(),
         loader_exe: None,
         loader_unknown_reason: None,
@@ -59,17 +58,17 @@ fn learned_staging_refusals_record_the_hold_refusal() {
         proving_retained: false,
     });
     assert!(
-        engine.hold_refused_for_test((dev, ino)),
+        engine.hold_refused_for_test(stamp),
         "the cap refusal records the hold refusal"
     );
     // The replaced-file site.
     let bogus = dir.path().join("libbogus-gone.so");
     std::fs::write(&bogus, b"not an ELF provider at all").unwrap();
     let file = std::fs::File::open(&bogus).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
-    engine.refuse_learned_gone_file((dev, ino), "libbogus-gone.so");
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
+    engine.refuse_learned_gone_file(stamp, "libbogus-gone.so");
     assert!(
-        engine.hold_refused_for_test((dev, ino)),
+        engine.hold_refused_for_test(stamp),
         "the replaced-file refusal records the hold refusal"
     );
     // The terminal pin refusal, through the real staging path: an
@@ -77,13 +76,12 @@ fn learned_staging_refusals_record_the_hold_refusal() {
     let bogus = dir.path().join("libbogus-terminal.so");
     std::fs::write(&bogus, b"not an ELF provider at all").unwrap();
     let file = std::fs::File::open(&bogus).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     let (tx, rx) = std::sync::mpsc::sync_channel(8);
     tx.send(crate::fanotify::LearnMsg::Candidate(
         crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path: bogus.to_string_lossy().into_owned(),
             loader_exe: None,
             loader_unknown_reason: None,
@@ -102,7 +100,7 @@ fn learned_staging_refusals_record_the_hold_refusal() {
         "an unidentifiable file never stages"
     );
     assert!(
-        engine.hold_refused_for_test((dev, ino)),
+        engine.hold_refused_for_test(stamp),
         "the terminal refusal records the hold refusal"
     );
 }
@@ -414,13 +412,12 @@ fn member_stop_superseded_attached_provider_with_queued_retry_never_refuses() {
     assert!(!engine.learn.learned_unapplied, "the staging applied");
     // A learned retry of the same identity is still queued.
     let file = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     engine
         .learn.pending_learned
         .push(crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path: library.to_string_lossy().into_owned(),
             loader_exe: None,
             loader_unknown_reason: Some("test"),
@@ -496,8 +493,9 @@ fn member_stop_superseded_attached_provider_waits_for_another_provider() {
     assert!(!engine.learn.learned_unapplied, "the staging applied");
     // An unrelated second provider: never staged, no slots.
     let probe = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&probe).unwrap();
-    assert!(engine.add_held_provider_for_test(pid, (dev, ino.wrapping_add(0x5eed))));
+    let stamp = crate::fanotify::file_generation(&probe).unwrap();
+    let other = scopekit_identity::Stamp::joined(stamp.numbers().0, scopekit_identity::file::change::Pin::from_parts(stamp.numbers().1.wrapping_add(0x5eed), 0, (0, 0)));
+    assert!(engine.add_held_provider_for_test(pid, other));
     engine.service_member_stops(&mut io, &mut session, Some(20));
     let stats = engine.member_stop_stats_for_test();
     assert_eq!(
@@ -530,7 +528,7 @@ fn member_stop_retry_staged_rotation_keeps_stable_object() {
     let mut engine = member_stop_engine();
     let mut session = ScriptedSession::default();
     let probe = std::fs::File::open(&library).unwrap();
-    let identity = crate::fanotify::file_identity(&probe).unwrap();
+    let identity = crate::fanotify::file_generation(&probe).unwrap();
     // The first prove HITs the race and requeues instead of refusing.
     crate::discovery::identity::prearm_pin_test::inject_file_change_once();
     engine.service_member_stops(&mut io, &mut session, Some(10));
@@ -541,7 +539,7 @@ fn member_stop_retry_staged_rotation_keeps_stable_object() {
         "the HIT stages nothing yet"
     );
     assert_eq!(
-        engine.learn.learned_pin_retries.get(&identity).copied(),
+        engine.learn.learned_pin_retries.get(&identity.numbers()).copied(),
         Some(1),
         "the HIT requeues"
     );
@@ -771,11 +769,10 @@ fn member_stop_committed_supersede_refuses_the_hold() {
     // for the new generation.
     touch_for_test(&library, 2_000_000);
     let file = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     engine.stage_learned_candidate(crate::fanotify::LearnedCandidate {
         file,
-        dev,
-        ino,
+        stamp,
         display_path: library.to_string_lossy().into_owned(),
         loader_exe: None,
         loader_unknown_reason: None,

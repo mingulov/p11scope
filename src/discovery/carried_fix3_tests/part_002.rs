@@ -379,6 +379,7 @@ fn carried_fix3_non_row_coowners_survive_carrier_detach() {
     let (mut engine, object) = fix3_seed_carrier(938);
     let witness_pin =
         scopekit_identity::file::change::pin_of(&File::open("/dev/null").unwrap()).unwrap();
+    let witness_stamp = scopekit_identity::Stamp::joined(0, witness_pin);
     engine.prearm_watch.prearm_witness = Some(BTreeMap::from([(
         object,
         WitnessProof {
@@ -386,9 +387,7 @@ fn carried_fix3_non_row_coowners_survive_carrier_detach() {
             active_ns: 0,
             scope_start_ns: None,
             walk_started_ns: 0,
-            fd_dev: 0,
-            fd_ino: 0,
-            pin: witness_pin,
+            stamp: witness_stamp,
         },
     )]));
     detach_quietly(&mut engine);
@@ -845,14 +844,14 @@ fn carried_fix4_deferred_drain_uses_proving_store() {
     assert_eq!(engine.learn.pending_learned.len(), 1, "the drain stages proof 65");
     let staged = &engine.learn.pending_learned[0];
     assert!(
-        !colliding.contains(&(staged.dev, staged.ino)),
+        !colliding.contains(&staged.stamp.numbers()),
         "the drain never stages the drain store's colliding file: {:?}",
-        (staged.dev, staged.ino),
+        staged.stamp.numbers(),
     );
     let right = std::fs::metadata(dir.path().join(format!("libprov{}.so", PROOFS - 1)))
         .expect("stat the proven backing");
     assert_eq!(
-        (staged.dev, staged.ino),
+        staged.stamp.numbers(),
         (right.dev(), right.ino()),
         "the drain stages the proven file"
     );

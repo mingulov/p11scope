@@ -16,8 +16,7 @@ fn concise_cap_keeps_run_wide_and_terminal_progress_rows() {
             file: crate::discovery::scan::InspectedFileKey {
                 device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
                 inode: 11,
-                pin: scopekit_identity::file::change::pin_of(&file).unwrap(),
-                fd_dev: 7,
+                stamp: scopekit_identity::Stamp::joined(7, scopekit_identity::file::change::pin_of(&file).unwrap()),
             },
             exec: None,
         };
@@ -367,8 +366,7 @@ fn member_continuation_filter_drops_pin_mount_table_stops() {
         file: crate::discovery::scan::InspectedFileKey {
             device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 11,
-            pin: scopekit_identity::file::change::pin_of(&file).unwrap(),
-            fd_dev: 7,
+            stamp: scopekit_identity::Stamp::joined(7, scopekit_identity::file::change::pin_of(&file).unwrap()),
         },
         exec: None,
     };
@@ -547,8 +545,7 @@ fn member_continuation_filter_keeps_no_table_diagnosis() {
         file: crate::discovery::scan::InspectedFileKey {
             device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 11,
-            pin: scopekit_identity::file::change::pin_of(&file).unwrap(),
-            fd_dev: 7,
+            stamp: scopekit_identity::Stamp::joined(7, scopekit_identity::file::change::pin_of(&file).unwrap()),
         },
         exec: None,
     };

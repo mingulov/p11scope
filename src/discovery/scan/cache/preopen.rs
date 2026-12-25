@@ -7,37 +7,34 @@
 use super::*;
 
 /// Identity of one inspected file: the maps-comparable (device, inode) plus the
-/// `(ino, size, ctime)` pin the inspection was read under, plus the held
-/// fd's own `st_dev`. The maps half alone cannot tell apart two Btrfs
-/// subvolume files (one maps device for every subvolume) that share an
-/// inode number, size and change time; the fd device (the subvolume's
-/// anonymous device) can. Both store and lookup read it from the opened
-/// fd, so the comparison is like-for-like. A repeat pin of the unchanged
-/// file reuses the cached inspection with zero reads; a changed file
-/// misses and is read (and charged) again.
+/// stamp of the held fd the inspection was read under. The maps half alone
+/// cannot tell apart two Btrfs subvolume files (one maps device for every
+/// subvolume) that share an inode number, size and change time; the device in
+/// the stamp (the subvolume's anonymous device) can. Both store and lookup
+/// take it from the opened fd, so the comparison is like-for-like. A repeat
+/// pin of the unchanged file reuses the cached inspection with zero reads; a
+/// changed file misses and is read (and charged) again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct InspectedFileKey {
     pub(crate) device: Device,
     pub(crate) inode: u64,
-    pub(crate) pin: Pin,
-    pub(crate) fd_dev: u64,
+    pub(crate) stamp: Stamp,
 }
 
 impl InspectedFileKey {
-    /// The key for one held fd from a single `fstat` of it: the pin and
-    /// the fd's own `st_dev` come from the same result.
+    /// The key for one held fd from a single `fstat` of it.
     pub(crate) fn of_stat(stat: &libc::stat, device: Device, inode: u64) -> Self {
         Self {
             device,
             inode,
-            pin: scopekit_identity::file::change::pin_from_stat(stat),
-            fd_dev: stat.st_dev,
+            stamp: Stamp::of_stat(stat),
         }
     }
 
     /// The cache key for one opened file: the maps-comparable (device,
     /// inode) the caller validated, the pin the inspection was read
-    /// under, and the held fd's own `st_dev`.
+    /// under (taken before the reads, so a file that changed meanwhile
+    /// misses), and the held fd's own `st_dev`.
     pub(crate) fn for_open_file(
         file: &File,
         device: Device,
@@ -53,8 +50,7 @@ impl InspectedFileKey {
         Ok(Self {
             device,
             inode,
-            pin,
-            fd_dev,
+            stamp: Stamp::joined(fd_dev, pin),
         })
     }
 }
@@ -91,7 +87,7 @@ pub(crate) struct PreopenEntry {
 /// Pre-open cache key: the mount namespace (the consult runs only under
 /// the same mount namespace and root, so identity never crosses either),
 /// the maps (device, inode) the group was keyed by, and the target file's
-/// pin plus `st_dev` read from the usable path itself before any open. A
+/// stamp read from the usable path itself before any open. A
 /// hit reuses facts a full examination proved for this exact generation;
 /// any replacement, overwrite, remount or copy-up misses and takes the
 /// full path.
@@ -100,8 +96,7 @@ pub(crate) struct PreopenFileKey {
     pub(in crate::discovery::scan) mount_ns: (u64, u64),
     pub(in crate::discovery::scan) maps_device: Device,
     pub(in crate::discovery::scan) maps_inode: u64,
-    pub(in crate::discovery::scan) pin: Pin,
-    pub(in crate::discovery::scan) fd_dev: u64,
+    pub(in crate::discovery::scan) stamp: Stamp,
 }
 
 impl PreopenFileKey {
@@ -111,13 +106,11 @@ impl PreopenFileKey {
         maps_inode: u64,
         target: &std::fs::Metadata,
     ) -> Self {
-        use std::os::unix::fs::MetadataExt as _;
         Self {
             mount_ns: (mount_ns.device, mount_ns.inode),
             maps_device,
             maps_inode,
-            pin: scopekit_identity::file::change::pin_from_metadata(target),
-            fd_dev: target.dev(),
+            stamp: Stamp::of(target),
         }
     }
 }

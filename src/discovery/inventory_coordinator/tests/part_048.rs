@@ -498,8 +498,7 @@ fn accepted_empty_bundle_return_clears_the_stashed_scan_progress() {
         file: crate::discovery::scan::InspectedFileKey {
             device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 11,
-            pin: scopekit_identity::file::change::pin_of(&file).unwrap(),
-            fd_dev: 7,
+            stamp: scopekit_identity::Stamp::joined(7, scopekit_identity::file::change::pin_of(&file).unwrap()),
         },
         exec: None,
     };
@@ -569,8 +568,7 @@ fn departed_test_key(
         file: crate::discovery::scan::InspectedFileKey {
             device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode,
-            pin: scopekit_identity::file::change::pin_of(&file).unwrap(),
-            fd_dev: 7,
+            stamp: scopekit_identity::Stamp::joined(7, scopekit_identity::file::change::pin_of(&file).unwrap()),
         },
         exec: None,
     }

@@ -690,8 +690,10 @@ fn learn_blocked_send_marks_lost_tail_at_shutdown() {
         &state,
         super::LearnMsg::Candidate(super::LearnedCandidate {
             file,
-            dev: 1,
-            ino: 2,
+            stamp: scopekit_identity::Stamp::joined(
+                1,
+                scopekit_identity::file::change::Pin::from_parts(2, 0, (0, 0)),
+            ),
             display_path: "/bin/sh".to_string(),
             loader_exe: None,
             loader_unknown_reason: Some(super::LOADER_EXE_UNREADABLE_REASON),

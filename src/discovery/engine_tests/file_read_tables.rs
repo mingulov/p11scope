@@ -44,15 +44,14 @@ fn report(engine: &mut Engine, all: &[&HalfLoadable]) {
     engine.set_learned_rx_for_test(messages);
     for files in all {
         let file = std::fs::File::open(&files.provider).unwrap();
-        let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+        let stamp = crate::fanotify::file_generation(&file).unwrap();
         let pid = 1_000_000_000;
         learner
-            .send(crate::fanotify::LearnMsg::Load { dev, ino, pid })
+            .send(crate::fanotify::LearnMsg::Load { stamp, pid })
             .unwrap();
         let candidate = crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path: files.provider.to_string_lossy().into_owned(),
             loader_exe: None,
             loader_unknown_reason: None,

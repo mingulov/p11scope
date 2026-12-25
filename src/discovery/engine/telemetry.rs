@@ -68,10 +68,8 @@ pub(crate) struct WitnessProof {
     /// fails condition 3.
     pub(crate) scope_start_ns: Option<u64>,
     pub(crate) walk_started_ns: u64,
-    pub(crate) fd_dev: u64,
-    pub(crate) fd_ino: u64,
-    /// The witness fd's open-time pin, for the condition-4 baseline join.
-    pub(crate) pin: Pin,
+    /// The witness fd's open-time stamp, for the condition-4 baseline join.
+    pub(crate) stamp: scopekit_identity::Stamp,
 }
 
 impl TableOccurrence {

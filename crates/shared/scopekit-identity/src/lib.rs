@@ -14,4 +14,4 @@ pub mod file;
 
 pub use dev::{KernelDev, StatDev};
 pub use error::DevError;
-pub use file::{KernelExeId, KernelFileId, StatFileId};
+pub use file::{KernelExeId, KernelFileId, Stamp, StatFileId};

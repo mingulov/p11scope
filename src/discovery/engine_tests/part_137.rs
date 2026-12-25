@@ -81,9 +81,9 @@ fn member_stop_shared_staging_key_refuses_both_holds() {
         "both providers stage"
     );
     let file1 = std::fs::File::open(&library1).unwrap();
-    let id1 = crate::fanotify::file_identity(&file1).unwrap();
+    let id1 = crate::fanotify::file_generation(&file1).unwrap();
     let file2 = std::fs::File::open(&library2).unwrap();
-    let id2 = crate::fanotify::file_identity(&file2).unwrap();
+    let id2 = crate::fanotify::file_generation(&file2).unwrap();
     assert_ne!(id1, id2, "two staged identities");
     // Only the alias is seeded: both identities stage under one key.
     let shared = engine
@@ -91,8 +91,8 @@ fn member_stop_shared_staging_key_refuses_both_holds() {
         .as_ref()
         .and_then(|prearm| prearm.inputs.first().map(|input| input.key))
         .expect("staging records its key");
-    engine.member_stops.note_staged_key(id1, shared);
-    engine.member_stops.note_staged_key(id2, shared);
+    engine.member_stops.note_staged_key(id1.numbers(), shared);
+    engine.member_stops.note_staged_key(id2.numbers(), shared);
     engine.retire.pending_rejected_keys.insert(shared);
     engine.service_member_stops(&mut io, &mut session, Some(10_000_000));
     assert!(

@@ -103,7 +103,7 @@ impl Engine {
             if input.scope_start_ns != Some(scope_start) {
                 continue;
             }
-            if !Self::witness_pin_matches(input.fd_dev, input.fd_ino, input.pin, *object, pins) {
+            if !Self::witness_pin_matches(input.stamp, *object, pins) {
                 continue;
             }
             // Declared-set attached_at, the same rule as `assemble`.
@@ -136,8 +136,8 @@ impl Engine {
         proofs
     }
 
-    /// Condition 4: the witness fd's `(st_dev, st_ino)` equals the pin's own held fd identity, and
-    /// the witness fd's open-time `(ino, size, ctime)` equals the pin's held baseline. Same-domain
+    /// Condition 4: the witness fd's numbers equal those of the pin's own held fd, and the witness
+    /// fd's open-time stamp holds the pin's held baseline. Same-domain
     /// by construction: raw keys are maps-visible identities, which live in a different device
     /// domain than fd stats on split filesystems (btrfs: fd `0:37` vs maps `00:23` for the same
     /// file), so comparing the witness fd against raw keys would refuse every proof there. The pin
@@ -145,19 +145,17 @@ impl Engine {
     /// the overlay `(dev, ino)` stable while rewriting ctime (size is preserved), so the proof
     /// relies on ctime — the fd identity alone would join the lower watch to the copied-up pin.
     pub(crate) fn witness_pin_matches(
-        fd_dev: u64,
-        fd_ino: u64,
-        witness_pin: Pin,
+        witness: scopekit_identity::Stamp,
         object: PinnedObjectId,
         pins: &PinnedObjects,
     ) -> bool {
         use std::os::unix::fs::MetadataExt as _;
         pins.file_for(object).is_some_and(|file| {
             file.metadata()
-                .is_ok_and(|meta| meta.dev() == fd_dev && meta.ino() == fd_ino)
+                .is_ok_and(|meta| (meta.dev(), meta.ino()) == witness.numbers())
         }) && pins
             .pin_for(object)
-            .is_some_and(|baseline| baseline == witness_pin)
+            .is_some_and(|baseline| baseline == witness.pin())
     }
 
     /// Keys a driver verdict's input-ordered slots to watched objects by
@@ -173,7 +171,7 @@ impl Engine {
         let mut map = BTreeMap::new();
         for slot in &verdict.slots {
             for object in watches.keys() {
-                if Self::witness_pin_matches(slot.fd_dev, slot.fd_ino, slot.pin, *object, pins) {
+                if Self::witness_pin_matches(slot.stamp, *object, pins) {
                     map.insert(
                         *object,
                         WitnessProof {
@@ -181,9 +179,7 @@ impl Engine {
                             active_ns: verdict.active_ns,
                             scope_start_ns: verdict.scope_start_ns,
                             walk_started_ns: verdict.walk_started_ns,
-                            fd_dev: slot.fd_dev,
-                            fd_ino: slot.fd_ino,
-                            pin: slot.pin,
+                            stamp: slot.stamp,
                         },
                     );
                 }

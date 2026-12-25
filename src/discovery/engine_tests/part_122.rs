@@ -278,13 +278,12 @@ fn terminal_flush_duplicate_note_folds_onto_planned_row() {
     );
     engine.publish.discovery.modules = evidence.modules;
     let file = std::fs::File::open(&so).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     let (tx, rx) = std::sync::mpsc::sync_channel(8);
     tx.send(crate::fanotify::LearnMsg::Candidate(
         crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path: spelling,
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
@@ -416,13 +415,12 @@ fn learned_cap_names_the_excess_once() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
     let file = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     let (tx, rx) = std::sync::mpsc::sync_channel(8);
     tx.send(crate::fanotify::LearnMsg::Candidate(
         crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path: library.to_string_lossy().into_owned(),
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
@@ -500,12 +498,11 @@ fn learned_service_bounds_pins_per_tick() {
     let (tx, rx) = std::sync::mpsc::sync_channel(16);
     for so in &libraries {
         let file = std::fs::File::open(so).unwrap();
-        let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+        let stamp = crate::fanotify::file_generation(&file).unwrap();
         tx.send(crate::fanotify::LearnMsg::Candidate(
             crate::fanotify::LearnedCandidate {
                 file,
-                dev,
-                ino,
+                stamp,
                 display_path: so.to_string_lossy().into_owned(),
                 loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
                 loader_unknown_reason: None,
@@ -564,12 +561,11 @@ fn learned_capture_end_flushes_pending_candidates() {
     let (tx, rx) = std::sync::mpsc::sync_channel(16);
     for so in &libraries {
         let file = std::fs::File::open(so).unwrap();
-        let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+        let stamp = crate::fanotify::file_generation(&file).unwrap();
         tx.send(crate::fanotify::LearnMsg::Candidate(
             crate::fanotify::LearnedCandidate {
                 file,
-                dev,
-                ino,
+                stamp,
                 display_path: so.to_string_lossy().into_owned(),
                 loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
                 loader_unknown_reason: None,
@@ -623,13 +619,12 @@ fn learned_shutdown_stages_unserviced_channel() {
             .success()
     );
     let file = std::fs::File::open(&so).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     let (tx, rx) = std::sync::mpsc::sync_channel(8);
     tx.send(crate::fanotify::LearnMsg::Candidate(
         crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path: so.to_string_lossy().into_owned(),
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
@@ -679,13 +674,12 @@ fn learned_clean_shutdown_after_drain_join_files_no_loss() {
             .success()
     );
     let file = std::fs::File::open(&so).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     let (tx, rx) = std::sync::mpsc::sync_channel(8);
     tx.send(crate::fanotify::LearnMsg::Candidate(
         crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path: so.to_string_lossy().into_owned(),
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
@@ -737,13 +731,12 @@ fn learned_terminal_record_publishes_unserviced_file() {
             .success()
     );
     let file = std::fs::File::open(&so).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     let (tx, rx) = std::sync::mpsc::sync_channel(8);
     tx.send(crate::fanotify::LearnMsg::Candidate(
         crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path: so.to_string_lossy().into_owned(),
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
@@ -804,19 +797,17 @@ fn learned_pin_refusal_after_proof_settles_without_staging() {
     let bogus = dir.path().join("libbogus.so");
     std::fs::write(&bogus, b"not an ELF provider at all").unwrap();
     let file = std::fs::File::open(&bogus).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     let (tx, rx) = std::sync::mpsc::sync_channel(8);
     tx.send(crate::fanotify::LearnMsg::Load {
-        dev,
-        ino,
+        stamp,
         pid: 4242,
     })
     .unwrap();
     tx.send(crate::fanotify::LearnMsg::Candidate(
         crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path: bogus.to_string_lossy().into_owned(),
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
@@ -846,11 +837,11 @@ fn learned_pin_refusal_after_proof_settles_without_staging() {
         engine.publish.counters.object_skips
     );
     assert!(
-        engine.learn.learned_settled.contains(&(dev, ino)),
+        engine.learn.learned_settled.contains_key(&stamp.numbers()),
         "the refused identity settles"
     );
     assert!(
-        !engine.learn.learned_load_tally.contains_key(&(dev, ino)),
+        !engine.learn.learned_load_tally.contains_key(&stamp.numbers()),
         "the tally drops with the refusal"
     );
 }

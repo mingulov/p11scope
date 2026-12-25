@@ -2,7 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //!
 //! File keys and proofs: the typed `(device, inode)` identities, the
-//! `(ino, size, ctime)` change detector, the filesystem allowlist on
+//! `(device, inode, size, ctime)` change detector, the filesystem allowlist on
 //! which a maps key is an identity, the `map_files` bridge that proves
 //! a mapped range is a held file, and the self-mapping probe.
 //!
@@ -17,7 +17,8 @@
 //!   mount table.
 //! - Module [`rows`][]: [`row_hint`](rows::row_hint) and
 //!   [`row_means`](rows::row_means): a maps row against an opened file.
-//! - Module [`change`][]: the [`Pin`](change::Pin) change detector.
+//! - Module [`change`][]: [`Stamp`](change::Stamp), "as it was when I
+//!   looked", and its device-less part [`Pin`](change::Pin).
 //! - Module [`allowlist`][]:
 //!   [`KEY_IS_IDENTITY_FILESYSTEMS`](allowlist::KEY_IS_IDENTITY_FILESYSTEMS)
 //!   and the pure filesystem gate.
@@ -42,5 +43,6 @@ pub mod mount_key;
 pub mod probe;
 pub mod rows;
 
+pub use change::Stamp;
 pub use kernel_exe::KernelExeId;
 pub use keys::{KernelFileId, StatFileId};

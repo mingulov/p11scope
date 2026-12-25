@@ -583,7 +583,7 @@ fn cell_file_replaced() -> CellResult {
     }
     let file = File::open(&fixture.path).unwrap();
     let current_pin = pin_of(&file).map_err(|e| format!("pin read failed: {e}"))?;
-    if cursors[0].0.file.pin != current_pin {
+    if cursors[0].0.file.stamp.pin() != current_pin {
         return Err("the carried cursor must name the replacement pin".into());
     }
     // The process memory still holds the old bytes (mmap does not follow

@@ -86,10 +86,10 @@ impl ExtensiveState {
         let pre = if self.test_fail_exe_pre_snapshot {
             None
         } else {
-            snapshot_of(&exe).ok()
+            state_of(&exe).ok()
         };
         #[cfg(not(test))]
-        let pre = snapshot_of(&exe).ok();
+        let pre = state_of(&exe).ok();
         let Some(pre) = pre else {
             return StaticHint::Unknown;
         };
@@ -102,10 +102,10 @@ impl ExtensiveState {
         let post = if self.test_fail_exe_post_snapshot {
             Err(std::io::Error::other("injected post-snapshot failure"))
         } else {
-            snapshot_of(&exe)
+            state_of(&exe)
         };
         #[cfg(not(test))]
-        let post = snapshot_of(&exe);
+        let post = state_of(&exe);
         let Ok(post) = post else {
             return StaticHint::Unknown;
         };
@@ -124,11 +124,7 @@ impl ExtensiveState {
                 id,
                 VerdictEntry {
                     hint,
-                    size: pre.0,
-                    mtime_sec: pre.1,
-                    mtime_nsec: pre.2,
-                    ctime_sec: pre.3,
-                    ctime_nsec: pre.4,
+                    state: pre,
                     deps: proof.deps,
                     resolutions: proof.resolutions,
                     watched_names: self.effective_watched_names(),
@@ -151,16 +147,12 @@ impl ExtensiveState {
     }
 
     /// Reopen the known path and demand the recorded identity plus
-    /// the recorded size/mtime/ctime snapshot. This is the same-file
+    /// the recorded file state. This is the same-file
     /// proof a cache hit demands of the executable and of every
     /// dependency behind a transitive verdict; anything else refuses.
     /// The reopen is not a custody grant: it supplies no birth,
     /// admission, or absence authority.
-    pub(super) fn verify_unchanged(
-        &mut self,
-        id: KernelExeId,
-        snapshot: (u64, i64, i64, i64, i64),
-    ) -> bool {
+    pub(super) fn verify_unchanged(&mut self, id: KernelExeId, state: FileState) -> bool {
         let Some(path) = self.learned_path(id) else {
             return false;
         };
@@ -172,7 +164,7 @@ impl ExtensiveState {
         if self.kernel_id(&file) != Some(id) {
             return false;
         }
-        snapshot_of(&file).is_ok_and(|snap| snap == snapshot)
+        state_of(&file).is_ok_and(|now| now == state)
     }
 
     /// A cache hit must reproduce the whole recorded basis: the
@@ -192,26 +184,11 @@ impl ExtensiveState {
         {
             return false;
         }
-        let exe = (
-            entry.size,
-            entry.mtime_sec,
-            entry.mtime_nsec,
-            entry.ctime_sec,
-            entry.ctime_nsec,
-        );
-        self.verify_unchanged(id, exe)
-            && entry.deps.iter().all(|dep| {
-                self.verify_unchanged(
-                    dep.id,
-                    (
-                        dep.size,
-                        dep.mtime_sec,
-                        dep.mtime_nsec,
-                        dep.ctime_sec,
-                        dep.ctime_nsec,
-                    ),
-                )
-            })
+        self.verify_unchanged(id, entry.state)
+            && entry
+                .deps
+                .iter()
+                .all(|dep| self.verify_unchanged(dep.id, dep.state))
     }
 
     /// The name each watched provider contributes to the Row B name
@@ -321,7 +298,7 @@ impl ExtensiveState {
             // Row A: bracket the bounded parse. A change or an
             // unavailable snapshot voids this candidate like any other
             // failed read; span charges already taken are never refunded.
-            let pre = snapshot_of(&file).ok();
+            let pre = state_of(&file).ok();
             #[cfg(test)]
             if let Some(mutate) = self.test_intermediate_mutator {
                 mutate(&path);
@@ -333,7 +310,7 @@ impl ExtensiveState {
                     continue;
                 }
             };
-            let (Some(pre), Ok(post)) = (pre, snapshot_of(&file)) else {
+            let (Some(pre), Ok(post)) = (pre, state_of(&file)) else {
                 proof.clean = false;
                 continue;
             };
@@ -350,14 +327,7 @@ impl ExtensiveState {
             // Marked only after a successful parse: a failed candidate
             // must not shadow an intact alias with the same identity.
             visited.insert(id);
-            proof.deps.push(DepProof {
-                id,
-                size: pre.0,
-                mtime_sec: pre.1,
-                mtime_nsec: pre.2,
-                ctime_sec: pre.3,
-                ctime_nsec: pre.4,
-            });
+            proof.deps.push(DepProof { id, state: pre });
             proof.resolutions.push((name.to_vec(), candidate_count));
             return Some(Some(parsed));
         }

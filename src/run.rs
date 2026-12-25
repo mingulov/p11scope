@@ -26,6 +26,7 @@ use crate::process::{PidPin, ProcessView, ProcessViewId};
 use crate::{metrics, process, render, scope, semantics, trace, uretprobe_hazard};
 use anyhow::{Context as _, Result, anyhow};
 use scopekit_elf::{ElfAbi, ElfSnapshot};
+use scopekit_identity::Stamp;
 use std::collections::BTreeSet;
 use std::ffi::{CStr, CString, OsStr, OsString};
 use std::fs::File;

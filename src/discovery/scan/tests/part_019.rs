@@ -237,7 +237,7 @@ fn preopen_facts_lookup_misses_after_ttl_expiry() {
     let facts = elf_export_facts(ElfAbi::Lp64, Vec::new());
     let mut budget = CaptureWorkBudget::default();
     let stored_ns = 1_000u64;
-    let lifetime = file_facts_lifetime_ns(key.fd_dev, key.maps_inode);
+    let lifetime = file_facts_lifetime_ns(key.stamp.dev(), key.maps_inode);
     assert!(
         budget.note_preopen_facts(
             key,
@@ -316,8 +316,7 @@ fn inventory_carried_cold_entries_are_reclaimed_before_a_live_entry() {
     let key = |inode| InspectedFileKey {
         device: Device { major: 8, minor: 1 },
         inode,
-        pin,
-        fd_dev: 7,
+        stamp: scopekit_identity::Stamp::joined(7, pin),
     };
     let facts = elf_export_facts(ElfAbi::Lp64, vec![("C_GetFunctionList".into(), 7)]);
     let limits = || inventory_limits(8 << 20, 1 << 20, 4096, 32768, 4096, 512);
@@ -361,8 +360,7 @@ fn inventory_refused_byte_ceiling_insertion_keeps_carried_entries() {
     let key = |inode| InspectedFileKey {
         device: Device { major: 8, minor: 1 },
         inode,
-        pin,
-        fd_dev: 7,
+        stamp: scopekit_identity::Stamp::joined(7, pin),
     };
     let facts = elf_export_facts(ElfAbi::Lp64, vec![("C_GetFunctionList".into(), 7)]);
     let small_bytes = export_cache_bytes(&key(0), &facts);
@@ -419,8 +417,7 @@ fn inventory_byte_ceiling_evicts_until_the_insertion_fits() {
     let key = |inode| InspectedFileKey {
         device: Device { major: 8, minor: 1 },
         inode,
-        pin,
-        fd_dev: 7,
+        stamp: scopekit_identity::Stamp::joined(7, pin),
     };
     let facts = elf_export_facts(ElfAbi::Lp64, vec![("C_GetFunctionList".into(), 7)]);
     let small_bytes = export_cache_bytes(&key(0), &facts);
@@ -484,8 +481,7 @@ fn decode_cursor_for_test(
         file: InspectedFileKey {
             device: Device { major: 8, minor: 1 },
             inode,
-            pin: pin_of(&file).unwrap(),
-            fd_dev: 7,
+            stamp: scopekit_identity::Stamp::joined(7, pin_of(&file).unwrap()),
         },
         exec: None,
     };

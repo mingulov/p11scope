@@ -702,8 +702,7 @@ fn budgets_without_carried_facts_refuse_without_an_eviction_scan() {
     let key = |inode| InspectedFileKey {
         device: Device { major: 8, minor: 1 },
         inode,
-        pin,
-        fd_dev: 7,
+        stamp: scopekit_identity::Stamp::joined(7, pin),
     };
     let facts = elf_export_facts(ElfAbi::Lp64, vec![("C_GetFunctionList".into(), 7)]);
 

@@ -10,6 +10,7 @@
 //! the provider test never leave this module.
 
 use crate::process::LoaderPid;
+use scopekit_identity::Stamp;
 use scopekit_process::{pid_of_pidfd, pidfd_exited};
 use scopekit_procfs::metered;
 use std::collections::{BTreeSet, HashMap, HashSet};

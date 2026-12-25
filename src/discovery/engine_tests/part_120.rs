@@ -11,13 +11,12 @@ fn learned_pin_retry_recovers_on_its_pass_budget() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
     let file = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     let (tx, rx) = std::sync::mpsc::sync_channel(8);
     tx.send(crate::fanotify::LearnMsg::Candidate(
         crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path: library.to_string_lossy().into_owned(),
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
@@ -102,13 +101,12 @@ fn learned_pin_retry_recovers_when_pressure_lands_between_passes() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
     let file = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     let (tx, rx) = std::sync::mpsc::sync_channel(8);
     tx.send(crate::fanotify::LearnMsg::Candidate(
         crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path: library.to_string_lossy().into_owned(),
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
@@ -143,7 +141,7 @@ fn learned_pin_retry_recovers_when_pressure_lands_between_passes() {
         1,
         "the retry stages on its pass budget despite exhausted capture credit"
     );
-    assert!(engine.learn.learned_settled.contains(&(dev, ino)));
+    assert!(engine.learn.learned_settled.contains_key(&stamp.numbers()));
     // The capture budget paid nothing for the recovery: still
     // exhausted, still the same DetailedLegacy allowance.
     assert_eq!(
@@ -191,13 +189,12 @@ fn learned_pin_retry_stages_from_large_mount_table() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
     let file = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     let (tx, rx) = std::sync::mpsc::sync_channel(8);
     tx.send(crate::fanotify::LearnMsg::Candidate(
         crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path: library.to_string_lossy().into_owned(),
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
@@ -230,7 +227,7 @@ fn learned_pin_retry_stages_from_large_mount_table() {
         1,
         "the retry stages from the same supported table"
     );
-    assert!(engine.learn.learned_settled.contains(&(dev, ino)));
+    assert!(engine.learn.learned_settled.contains_key(&stamp.numbers()));
     assert_eq!(
         engine.budget.attempted_io_bytes(),
         attempted_before_retry,
@@ -265,13 +262,12 @@ fn learned_pin_refuses_overlimit_mount_table() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
     let file = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     let (tx, rx) = std::sync::mpsc::sync_channel(8);
     tx.send(crate::fanotify::LearnMsg::Candidate(
         crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path: library.to_string_lossy().into_owned(),
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
@@ -288,7 +284,7 @@ fn learned_pin_refuses_overlimit_mount_table() {
     crate::discovery::identity::prearm_pin_test::inject_mountinfo_append_for_reads(1, 67_108_865);
     engine.service_learned_files();
     assert!(
-        engine.learn.learned_settled.contains(&(dev, ino)),
+        engine.learn.learned_settled.contains_key(&stamp.numbers()),
         "an over-limit pin settles at once"
     );
     assert!(
@@ -296,7 +292,7 @@ fn learned_pin_refuses_overlimit_mount_table() {
         "an over-limit pin requeues nothing"
     );
     assert!(
-        !engine.learn.learned_pin_retries.contains_key(&(dev, ino)),
+        !engine.learn.learned_pin_retries.contains_key(&stamp.numbers()),
         "an over-limit pin leaves no retry count"
     );
     assert_eq!(engine.learned_staged_files_for_test(), 0);
@@ -345,13 +341,12 @@ fn learned_pin_initial_completes_padded_overlay_maps_proof() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
     let file = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     let (tx, rx) = std::sync::mpsc::sync_channel(8);
     tx.send(crate::fanotify::LearnMsg::Candidate(
         crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path: library.to_string_lossy().into_owned(),
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
@@ -375,7 +370,7 @@ fn learned_pin_initial_completes_padded_overlay_maps_proof() {
         1,
         "the padded pin stages"
     );
-    assert!(engine.learn.learned_settled.contains(&(dev, ino)));
+    assert!(engine.learn.learned_settled.contains_key(&stamp.numbers()));
     let (answer, consumed) =
         crate::discovery::identity::prearm_pin_test::take_last_overlay_probe_for_test()
             .expect("the padded overlay probe ran");
@@ -421,13 +416,12 @@ fn learned_pin_retry_completes_padded_overlay_maps_proof() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
     let file = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     let (tx, rx) = std::sync::mpsc::sync_channel(8);
     tx.send(crate::fanotify::LearnMsg::Candidate(
         crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path: library.to_string_lossy().into_owned(),
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
@@ -459,7 +453,7 @@ fn learned_pin_retry_completes_padded_overlay_maps_proof() {
         1,
         "the retry stages past the padded proof"
     );
-    assert!(engine.learn.learned_settled.contains(&(dev, ino)));
+    assert!(engine.learn.learned_settled.contains_key(&stamp.numbers()));
     assert_eq!(
         engine.budget.attempted_io_bytes(),
         attempted_before_retry,
@@ -526,13 +520,12 @@ fn learned_pin_failure_files_after_bounded_retries() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
     let file = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     let (tx, rx) = std::sync::mpsc::sync_channel(8);
     tx.send(crate::fanotify::LearnMsg::Candidate(
         crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path: library.to_string_lossy().into_owned(),
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
@@ -555,14 +548,14 @@ fn learned_pin_failure_files_after_bounded_retries() {
             engine.publish.counters.object_skips
         );
         assert!(
-            !engine.learn.learned_settled.contains(&(dev, ino)),
+            !engine.learn.learned_settled.contains_key(&stamp.numbers()),
             "retries settle nothing"
         );
     }
     crate::discovery::identity::prearm_pin_test::inject_file_change_once();
     engine.service_learned_files();
     assert!(
-        engine.learn.learned_settled.contains(&(dev, ino)),
+        engine.learn.learned_settled.contains_key(&stamp.numbers()),
         "exhausted retries settle the candidate"
     );
     let public: Vec<_> = engine
@@ -625,19 +618,18 @@ impl Drop for LearnedPinStderrCapture {
 fn learned_pin_lines_engine() -> (
     LoadedSeedProvider,
     Engine,
-    (u64, u64),
+    scopekit_identity::Stamp,
     std::sync::mpsc::SyncSender<crate::fanotify::LearnMsg>,
 ) {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
     let file = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     let (tx, rx) = std::sync::mpsc::sync_channel(8);
     tx.send(crate::fanotify::LearnMsg::Candidate(
         crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path: library.to_string_lossy().into_owned(),
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
@@ -650,7 +642,7 @@ fn learned_pin_lines_engine() -> (
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::System;
     engine.set_learned_rx_for_test(rx);
-    (fixture, engine, (dev, ino), tx)
+    (fixture, engine, stamp, tx)
 }
 
 /// Restores `P11SCOPE_CAPTURE_DIAGNOSTICS` on drop. Held under the
@@ -709,7 +701,7 @@ fn drive_learned_pin_lines(
         // Silent phases must not depend on the ambient shell.
         RestoreCaptureDiagnosticsEnv::cleared()
     };
-    let (_fixture, mut engine, (dev, ino), _alive) = learned_pin_lines_engine();
+    let (_fixture, mut engine, stamp, _alive) = learned_pin_lines_engine();
     let (capture, _file) = LearnedPinStderrCapture::start(stderr_path);
     crate::discovery::identity::prearm_pin_test::inject_file_change_once();
     engine.service_learned_files();
@@ -722,7 +714,7 @@ fn drive_learned_pin_lines(
         engine.service_learned_files();
     }
     assert!(
-        engine.learn.learned_settled.contains(&(dev, ino)),
+        engine.learn.learned_settled.contains_key(&stamp.numbers()),
         "exhausted retries settle the candidate at {verbosity:?}"
     );
     let public: Vec<_> = engine

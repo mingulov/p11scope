@@ -275,8 +275,7 @@ fn a_full_cache_forgets_known_files() {
     let key = |inode| InspectedFileKey {
         device: Device { major: 8, minor: 1 },
         inode,
-        pin,
-        fd_dev: 7,
+        stamp: scopekit_identity::Stamp::joined(7, pin),
     };
     let facts = elf_export_facts(ElfAbi::Lp64, Vec::new());
     let limits = || tight_export_limits(export_cache_bytes(&key(1), &facts) * 2);
@@ -422,8 +421,7 @@ fn file_facts_expire_spread_over_a_quarter_of_the_longest_lifetime() {
     let key = InspectedFileKey {
         device: Device { major: 8, minor: 1 },
         inode: 9,
-        pin,
-        fd_dev: 7,
+        stamp: scopekit_identity::Stamp::joined(7, pin),
     };
     let mut budget = CaptureWorkBudget::default();
     assert!(budget.note_table_cap_refusal(key, "too many".into()));

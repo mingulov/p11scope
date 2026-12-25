@@ -21,8 +21,7 @@ use crate::discovery::identity::PinnedObjects;
 use crate::process::ProcessView;
 use p11scope_ebpf_common::DiscoveryRecord;
 use scopekit_heldfile::open_regular;
-use scopekit_identity::file::change::{Pin, pin_from_metadata};
-use scopekit_identity::{KernelExeId, StatFileId};
+use scopekit_identity::{KernelExeId, Stamp, StatFileId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::os::unix::ffi::OsStrExt as _;
@@ -166,24 +165,27 @@ struct StashedExe {
 }
 
 /// One dependency object whose parsed content supports a cached
-/// verdict: its recorded identity plus the size/mtime/ctime snapshot
-/// taken inside its stability bracket. A cache hit must reproduce
-/// every recorded snapshot exactly.
+/// verdict: its recorded identity plus the state it had inside its
+/// stability bracket. A cache hit must reproduce every one exactly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct DepProof {
     id: KernelExeId,
-    size: u64,
-    mtime_sec: i64,
-    mtime_nsec: i64,
-    ctime_sec: i64,
-    ctime_nsec: i64,
+    state: FileState,
 }
 
-/// A cached per-executable verdict with the identity snapshot a hit
-/// must reproduce exactly: same file (dev, ino) and unchanged
-/// size/mtime/ctime, so an in-place modification never serves stale.
+/// An opened file's stamp, plus its modification time for a filesystem that
+/// moves that and not the change time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileState {
+    stamp: Stamp,
+    mtime: (i64, i64),
+}
+
+/// A cached per-executable verdict with the state a hit must reproduce
+/// exactly: the same kernel numbers and an unchanged [`FileState`], so an
+/// in-place modification never serves stale.
 /// Transitive verdicts also carry every intermediate dependency
-/// snapshot, the candidate count each resolution chose from, and the
+/// state, the candidate count each resolution chose from, and the
 /// effective watched-name list the name test used: a hit revalidates
 /// all of it, so a changed, removed or newly shadowed dependency
 /// refuses the hit instead of serving stale. Only completed
@@ -194,11 +196,7 @@ struct DepProof {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct VerdictEntry {
     hint: StaticHint,
-    size: u64,
-    mtime_sec: i64,
-    mtime_nsec: i64,
-    ctime_sec: i64,
-    ctime_nsec: i64,
+    state: FileState,
     deps: Vec<DepProof>,
     resolutions: Vec<(Vec<u8>, usize)>,
     watched_names: Vec<Vec<u8>>,
@@ -217,15 +215,12 @@ struct WalkProof {
     clean: bool,
 }
 
-fn snapshot_of(file: &File) -> std::io::Result<(u64, i64, i64, i64, i64)> {
+fn state_of(file: &File) -> std::io::Result<FileState> {
     let meta = file.metadata()?;
-    Ok((
-        meta.size(),
-        meta.mtime(),
-        meta.mtime_nsec(),
-        meta.ctime(),
-        meta.ctime_nsec(),
-    ))
+    Ok(FileState {
+        stamp: Stamp::of(&meta),
+        mtime: (meta.mtime(), meta.mtime_nsec()),
+    })
 }
 
 fn path_basename(path: &Path) -> Option<&[u8]> {
@@ -251,7 +246,7 @@ pub(crate) struct ExtensiveState {
     path_cache: BTreeMap<KernelExeId, PathBuf>,
     /// The kernel's numbers of each opened file, asked once per state of the
     /// file: asking maps a page of it.
-    kernel_ids: BTreeMap<(StatFileId, Pin), KernelExeId>,
+    kernel_ids: BTreeMap<Stamp, KernelExeId>,
     /// The one file each pair of kernel numbers was seen for, `None` once a
     /// second file had the same pair.
     kernel_id_files: BTreeMap<KernelExeId, Option<StatFileId>>,
@@ -331,18 +326,19 @@ impl ExtensiveState {
     /// not say which of them ran: from the second file on it is `None` for both.
     pub(crate) fn kernel_id(&mut self, file: &File) -> Option<KernelExeId> {
         let meta = file.metadata().ok()?;
-        let state = (StatFileId::from_metadata(&meta), pin_from_metadata(&meta));
-        let id = match self.kernel_ids.get(&state) {
+        let stamp = Stamp::of(&meta);
+        let id = match self.kernel_ids.get(&stamp) {
             Some(known) => *known,
             None => {
                 let id = crate::discovery::unbound_exe::kernel_id_of_open_file(file)?;
                 if self.kernel_ids.len() < HINT_MAX_PATH_CACHE_ENTRIES {
-                    self.kernel_ids.insert(state, id);
+                    self.kernel_ids.insert(stamp, id);
                 }
                 id
             }
         };
-        self.only_file_of(id, state.0).then_some(id)
+        self.only_file_of(id, StatFileId::from_metadata(&meta))
+            .then_some(id)
     }
 
     /// Whether `file` is the only one seen with these kernel numbers. A full

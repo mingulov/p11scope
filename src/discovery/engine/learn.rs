@@ -3,6 +3,7 @@
 //! split-from: src/discovery/engine.rs
 
 use super::*;
+use scopekit_identity::Stamp;
 
 mod file_learning;
 mod file_tables;
@@ -38,11 +39,13 @@ owned_state! {
         file_searches: Vec<file_tables::WaitingFile>,
         /// Turns that were given out for reading them.
         table_turns: u64,
-        /// Learned identities past staging-or-refusal: later `Load`
-        /// tallies for these drop (their runs are covered, not missed).
-        /// Bounded: past the cap new identities are simply not retained
-        /// (a re-staged candidate dedupes by pinned identity instead).
-        learned_settled: BTreeSet<(u64, u64)>,
+        /// Learned files past staging-or-refusal, under their numbers the
+        /// stamp they had: later `Load` tallies for these drop (their runs
+        /// are covered, not missed). Read only through
+        /// [`Engine::learned_is_settled`]. Bounded: past the cap new numbers
+        /// are simply not retained (a re-staged candidate dedupes by pinned
+        /// identity instead).
+        learned_settled: BTreeMap<(u64, u64), Stamp>,
         /// Learned identities the table deferred at least once and not
         /// yet staged-or-refused, each with the maps key its first prove
         /// filed under: their retries requeue without re-proving while
@@ -225,16 +228,12 @@ impl LearnState {
         self.file_searches.retain(|waiting| waiting.key() != key);
     }
 
-    /// `identity` still waits in the staging queue.
+    /// `identity` still waits in the staging queue. The queue holds the file
+    /// open, so its numbers are its own.
     pub(in crate::discovery) fn is_queued(&self, identity: (u64, u64)) -> bool {
         self.pending_learned
             .iter()
-            .any(|queued| (queued.dev, queued.ino) == identity)
-    }
-
-    /// `identity` was staged or refused, or waits in the staging queue.
-    pub(in crate::discovery) fn is_known(&self, identity: (u64, u64)) -> bool {
-        self.learned_settled.contains(&identity) || self.is_queued(identity)
+            .any(|queued| queued.stamp.numbers() == identity)
     }
 
     /// Queues a candidate for staging; a full queue gives it back.
@@ -259,7 +258,7 @@ impl LearnState {
             unread_tables: BTreeMap::new(),
             file_searches: Vec::new(),
             table_turns: 0,
-            learned_settled: BTreeSet::new(),
+            learned_settled: BTreeMap::new(),
             learned_waited: BTreeMap::new(),
             learned_pin_retries: BTreeMap::new(),
             learned_finalize: false,

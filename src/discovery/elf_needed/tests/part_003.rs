@@ -208,8 +208,7 @@ fn a_pair_that_two_files_share_reads_unknown() {
     state.set_watched_for_test(vec![watched(&provider, b"libprov.so.1")]);
     // The kernel's answer for the second file, as for a second subvolume.
     let meta = second.metadata().unwrap();
-    let seen = (StatFileId::from_metadata(&meta), pin_from_metadata(&meta));
-    state.kernel_ids.insert(seen, shared);
+    state.kernel_ids.insert(Stamp::of(&meta), shared);
 
     assert_eq!(state.kernel_id(&first), Some(shared));
     state.learn_scan_path(shared, &linked);

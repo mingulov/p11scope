@@ -215,7 +215,8 @@ impl Engine {
         // really live the hold ends attached instead of ending refused
         // forever over a timestamp rotation.
         let hard_refused = held.providers.iter().any(|identity| {
-            self.member_stops.refused.contains(identity) || self.stop_staged_key_rejected(*identity)
+            self.member_stops.refused.contains(identity)
+                || self.stop_staged_key_rejected(identity.numbers())
         });
         // Attached means real session attach stamps, never scheduling
         // flags: a deferred, refused or no-link apply can clear those
@@ -223,8 +224,8 @@ impl Engine {
         // already settled the hold.
         let attached_now = !hard_refused
             && held.providers.iter().all(|identity| {
-                !self.learn.is_queued(*identity)
-                    && self.provider_object_attached(*identity, session)
+                !self.learn.is_queued(identity.numbers())
+                    && self.provider_object_attached(identity.numbers(), session)
             });
         // Per identity: a superseded provider refuses only while that
         // provider itself has no live probe. Another provider still
@@ -232,8 +233,8 @@ impl Engine {
         // attached superseded provider into a refusal.
         let refused = hard_refused
             || held.providers.iter().any(|identity| {
-                self.stop_staged_key_superseded(*identity)
-                    && !self.provider_object_attached(*identity, session)
+                self.stop_staged_key_superseded(identity.numbers())
+                    && !self.provider_object_attached(identity.numbers(), session)
             });
         let attached = !refused && attached_now;
         HoldState {

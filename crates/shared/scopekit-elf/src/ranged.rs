@@ -24,6 +24,7 @@ use crate::{
 };
 use object::elf;
 use scopekit_heldfile::loop_read_capped_at;
+use scopekit_identity::Stamp;
 use std::os::unix::fs::MetadataExt as _;
 
 // The walks live in `ranged_walk`; the re-export keeps every
@@ -308,11 +309,10 @@ fn fetch_span(
 /// refuses as torn instead of mixing generations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RangedPin {
-    len: u64,
-    mtime: i64,
-    mtime_nsec: i64,
-    ctime: i64,
-    ctime_nsec: i64,
+    stamp: Stamp,
+    /// Beside the stamp: two more words of the same `stat`, for a filesystem
+    /// that moves this time and not the change time.
+    mtime: (i64, i64),
 }
 
 impl RangedPin {
@@ -323,13 +323,14 @@ impl RangedPin {
         if !metadata.file_type().is_file() {
             return Err("not a regular file".into());
         }
-        Ok(RangedPin {
-            len: metadata.len(),
-            mtime: metadata.mtime(),
-            mtime_nsec: metadata.mtime_nsec(),
-            ctime: metadata.ctime(),
-            ctime_nsec: metadata.ctime_nsec(),
-        })
+        Ok(RangedPin::of(&metadata))
+    }
+
+    fn of(metadata: &std::fs::Metadata) -> Self {
+        RangedPin {
+            stamp: Stamp::of(metadata),
+            mtime: (metadata.mtime(), metadata.mtime_nsec()),
+        }
     }
 
     /// Re-check the file against the opening pin: a move refuses as
@@ -339,12 +340,7 @@ impl RangedPin {
         let after = file
             .metadata()
             .map_err(|error| format!("metadata failed: {error}"))?;
-        if after.len() != self.len
-            || after.mtime() != self.mtime
-            || after.mtime_nsec() != self.mtime_nsec
-            || after.ctime() != self.ctime
-            || after.ctime_nsec() != self.ctime_nsec
-        {
+        if RangedPin::of(&after) != *self {
             return Err("file changed during read; scattered proof unproven".into());
         }
         Ok(after.len())

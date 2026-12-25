@@ -18,7 +18,7 @@ impl OwnedChild {
         // A script runs by path — the kernel resolves its `#!`, which a
         // descriptor path cannot carry — so the child re-verifies the
         // path still names this opened file after the barrier hold.
-        let script_exec: Option<(CString, FileIdentity)> = if launch_kind == LaunchKind::Script {
+        let script_exec: Option<(CString, Stamp)> = if launch_kind == LaunchKind::Script {
             let path = CString::new(resolved.as_os_str().as_bytes()).map_err(|_| {
                 io::Error::new(io::ErrorKind::InvalidInput, "script path contains NUL")
             })?;
@@ -242,7 +242,7 @@ impl OwnedChild {
             // truthful PARTIAL reason in the engine. The interpreter-size
             // decline stays with P2's bounded read; only the target size
             // is named here.
-            launch_exceeds_snapshot_cap: opened_identity.size > MAX_LAUNCH_SNAPSHOT_BYTES,
+            launch_exceeds_snapshot_cap: opened_identity.size() > MAX_LAUNCH_SNAPSHOT_BYTES,
             released: false,
             release_ns: None,
             exec_confirmed: false,

@@ -578,7 +578,10 @@ fn learn_owned_proofs_stages_a_scan_proven_file_once() {
     );
     // Settled identities stay silent even with an empty pending queue.
     let staged = engine.learn.pending_learned.pop().expect("one staged");
-    engine.learn.learned_settled.insert((staged.dev, staged.ino));
+    engine
+        .learn
+        .learned_settled
+        .insert(staged.stamp.numbers(), staged.stamp);
     engine.learn_owned_proofs(&mut pins, &proofs);
     assert!(
         engine.learn.pending_learned.is_empty(),

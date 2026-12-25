@@ -180,6 +180,7 @@ include!("engine_tests/part_169.rs");
 include!("engine_tests/part_174.rs");
 include!("engine_tests/part_173.rs");
 include!("engine_tests/part_175.rs");
+include!("engine_tests/learned_stamp.rs");
 include!("engine_tests/part_134.rs");
 include!("engine_tests/part_135.rs");
 include!("engine_tests/part_136.rs");

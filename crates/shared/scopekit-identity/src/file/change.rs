@@ -1,22 +1,26 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //!
-//! The `(ino, size, ctime)` change detector.
+//! "Is this file as it was when I looked?": [`Stamp`], the one answer.
 //!
-//! Ports `Pin`, `pin_of`, `pin_of_fd`, `pin_from_stat` and
-//! `pin_from_metadata` (`src/discovery/identity/pins_table.rs`): the pin taken at
-//! open that every later `check_unchanged` re-judges. A pin carries no
-//! device: it is a per-fd change stamp, and the device lives in the
-//! [`StatFileId`](crate::file::StatFileId) beside it. Equality is the
-//! whole proof: any field differing means the file changed (user space
-//! cannot set a ctime back, so a stale pin keeps refusing).
+//! A stamp is the device and inode numbers, the size and the change time of
+//! one `stat` result. [`Pin`] is the same without the device: what the pin
+//! table keeps beside the [`StatFileId`](crate::file::StatFileId) of a file it
+//! holds open, where the numbers cannot go to another file. Everyone who keeps
+//! an answer about a file without holding it open keeps a [`Stamp`].
 //!
-//! Not ported: the `provider_metadata_read_test` observer calls inside
-//! `pin_of`/`pin_of_fd` (app test instrumentation over the observer's
-//! own reads; stays app-side) and the `#[cfg(test)]`
-//! `test_parts`/`test_with_ctime` accessors, whose role the additive
-//! [`Pin::parts`]/[`Pin::from_parts`] constructors take for recorded
-//! corpora (same field order, no behaviour change to live paths).
+//! Equality is the whole proof: any field differing means the file changed
+//! (user space cannot set a ctime back, so a stale stamp keeps refusing).
+//!
+//! What equality cannot see: a filesystem stamps changes with a coarse clock
+//! (a kernel tick of some milliseconds on the usual local filesystems, two
+//! seconds on the coarsest). A second change inside one such step that keeps
+//! the size leaves the stamp as it was. A deleted file and a successor under
+//! the same numbers are told apart by size and change time only, with the same
+//! limit. Whoever keeps an answer and cannot see the next change asks
+//! [`Stamp::is_settled`] after reading. The modification time is left out:
+//! every change of it moves the change time. A filesystem whose server makes
+//! the times up (FUSE, network) is as reliable here as its server.
 
 use std::os::unix::fs::MetadataExt as _;
 
@@ -25,7 +29,7 @@ use std::os::unix::fs::MetadataExt as _;
 /// Opaque: build with [`pin_of`], [`pin_of_fd`], [`pin_from_stat`] or
 /// [`pin_from_metadata`]; compare with `==`. A changed file never
 /// equals its pin again under the same ctime.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Pin {
     ino: u64,
     size: u64,
@@ -64,6 +68,60 @@ impl Pin {
     /// differential tests are integration tests.
     pub fn parts(self) -> (u64, u64, (i64, i64)) {
         (self.ino, self.size, self.ctime)
+    }
+}
+
+/// A file as it was when it was looked at: `(device, inode, size, ctime)`.
+///
+/// `==` means "as it was when I looked", within the limits the module
+/// describes. It does not mean "the same file": a changed file keeps its
+/// numbers ([`Stamp::numbers`]) and gets another stamp.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Stamp {
+    pin: Pin,
+    dev: u64,
+}
+
+impl Stamp {
+    /// The stamp of one `stat` or `fstat` result.
+    pub fn of(metadata: &std::fs::Metadata) -> Self {
+        Self::joined(metadata.dev(), pin_from_metadata(metadata))
+    }
+
+    /// The stamp of one raw `stat` result. Allocates nothing: a child may call
+    /// it between `fork` and `exec`.
+    pub fn of_stat(stat: &libc::stat) -> Self {
+        Self::joined(stat.st_dev, pin_from_stat(stat))
+    }
+
+    /// The stamp from a pin and the device of the file the pin was taken from.
+    pub fn joined(dev: u64, pin: Pin) -> Self {
+        Self { pin, dev }
+    }
+
+    /// The device number `stat` reports.
+    pub fn dev(self) -> u64 {
+        self.dev
+    }
+
+    /// `(device, inode)`: which file, as long as somebody holds it open.
+    pub fn numbers(self) -> (u64, u64) {
+        (self.dev, self.pin.ino)
+    }
+
+    /// The size in bytes.
+    pub fn size(self) -> u64 {
+        self.pin.size
+    }
+
+    /// The part the pin table keeps.
+    pub fn pin(self) -> Pin {
+        self.pin
+    }
+
+    /// [`Pin::is_settled`].
+    pub fn is_settled(self, now: std::time::SystemTime) -> bool {
+        self.pin.is_settled(now)
     }
 }
 
@@ -145,6 +203,23 @@ mod tests {
         let before = Pin::from_parts(9, 1024, (100, 0));
         let after = Pin::from_parts(9, 1024, (101, 0));
         assert_ne!(before, after);
+    }
+
+    #[test]
+    fn every_part_of_a_stamp_detects() {
+        let stamp = |dev, ino, size, ctime| Stamp::joined(dev, Pin::from_parts(ino, size, ctime));
+        let seen = stamp(7, 9, 1024, (100, 5));
+        for other in [
+            stamp(8, 9, 1024, (100, 5)),
+            stamp(7, 10, 1024, (100, 5)),
+            stamp(7, 9, 1025, (100, 5)),
+            stamp(7, 9, 1024, (101, 5)),
+            stamp(7, 9, 1024, (100, 6)),
+        ] {
+            assert_ne!(seen, other);
+        }
+        assert_eq!(seen, stamp(7, 9, 1024, (100, 5)));
+        assert_eq!(seen.numbers(), (7, 9));
     }
 
     #[test]

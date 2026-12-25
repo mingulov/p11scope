@@ -471,7 +471,7 @@ fn learn_mark_period_resets_only_after_a_successful_flush() {
         cache: super::LearnCache::new(),
         stats: super::DrainStats::default(),
         ignore_marks: 5,
-        marked_this_period: std::collections::HashSet::from([(1u64, 2u64, 3u64, 4i64, 5i64)]),
+        marked_this_period: std::collections::HashSet::from([super::generation(1, 2, 3, 4, 5)]),
     };
     super::reset_marks_after_flush(&mut ctx, false);
     assert_eq!(ctx.ignore_marks, 5, "a failed flush keeps the counter");

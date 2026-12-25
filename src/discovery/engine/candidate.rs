@@ -21,16 +21,15 @@ pub(super) fn is_newly_observed_module(retained: &[ScannedModule], module: &Scan
     })
 }
 
+/// The stamp of a retained executable or loader, known to be a regular file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct FileSnapshot {
-    pub(super) device: u64,
-    pub(super) inode: u64,
-    pub(super) size: u64,
-    pub(super) ctime: i64,
-    pub(super) ctime_ns: i64,
-}
+pub(super) struct FileSnapshot(scopekit_identity::Stamp);
 
 impl FileSnapshot {
+    pub(super) fn size(self) -> u64 {
+        self.0.size()
+    }
+
     pub(super) fn read(file: &std::fs::File) -> std::result::Result<Self, String> {
         let metadata = file
             .metadata()
@@ -38,13 +37,7 @@ impl FileSnapshot {
         if !metadata.file_type().is_file() {
             return Err("retained executable is not a regular file".into());
         }
-        Ok(Self {
-            device: metadata.dev(),
-            inode: metadata.ino(),
-            size: metadata.len(),
-            ctime: metadata.ctime(),
-            ctime_ns: metadata.ctime_nsec(),
-        })
+        Ok(Self(scopekit_identity::Stamp::of(&metadata)))
     }
 }
 

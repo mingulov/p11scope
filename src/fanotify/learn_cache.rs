@@ -11,10 +11,9 @@ pub(crate) struct LearnedCandidate {
     /// Held `O_RDONLY` event fd. Pins the file; the pin worker opens
     /// `/proc/self/fd/N` while this is alive.
     pub(crate) file: std::fs::File,
-    /// `st_dev`/`st_ino` of the held fd: the kernel identity of the file
-    /// that was actually opened. Display only travels beside it.
-    pub(crate) dev: u64,
-    pub(crate) ino: u64,
+    /// The stamp of the held fd when it was proved: which file was actually
+    /// opened, and in which state. Display only travels beside it.
+    pub(crate) stamp: Stamp,
     /// Readlink of the event fd at first sight: display spelling only,
     /// never opened, never identity.
     pub(crate) display_path: String,
@@ -53,8 +52,7 @@ pub(crate) struct LearnedCandidate {
 pub(crate) enum LearnMsg {
     Candidate(LearnedCandidate),
     Load {
-        dev: u64,
-        ino: u64,
+        stamp: Stamp,
         pid: u32,
     },
     /// A proof stayed unproven on a file that sat still under it:
@@ -139,7 +137,7 @@ impl LearnCache {
     pub(crate) fn note_decided(&mut self, generation: FileGeneration, provider: bool) {
         // A settled verdict ends the churn episode: later moves
         // strike fresh instead of inheriting stale ones.
-        self.unstable.remove(&(generation.0, generation.1));
+        self.unstable.remove(&generation.numbers());
         self.decided.insert(generation, provider);
         if self.decided.len() > LEARN_CACHE_CAP {
             self.decided.retain(|_, proved| *proved);
@@ -164,7 +162,7 @@ impl LearnCache {
     /// doubt never clears and never suppresses kernel events: a new
     /// generation still reports and still proves.
     pub(crate) fn note_doubted(&mut self, generation: FileGeneration, reason: &str) {
-        self.unstable.remove(&(generation.0, generation.1));
+        self.unstable.remove(&generation.numbers());
         let reason: String = reason.chars().take(LEARN_DOUBT_REASON_CHARS).collect();
         self.doubted.insert(generation, reason);
         if self.doubted.len() > LEARN_DOUBT_CAP {
@@ -198,11 +196,4 @@ impl LearnCache {
         }
         next == LEARN_UNSETTLED_STRIKES && prev != LEARN_UNSETTLED_STRIKES
     }
-}
-
-/// Whether a re-stat after a proof still names the same bytes: length
-/// plus ctime, the parts a racing writer cannot preserve (an open fd
-/// pins device and inode already). Mirrors the ignore-mark re-check.
-pub(crate) fn generation_unchanged(before: FileGeneration, after: FileGeneration) -> bool {
-    before.2 == after.2 && before.3 == after.3 && before.4 == after.4
 }

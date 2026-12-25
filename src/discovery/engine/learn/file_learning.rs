@@ -427,20 +427,21 @@ impl Engine {
                 }
             };
             match msg {
-                crate::fanotify::LearnMsg::Load { dev, ino, pid } => {
-                    if self.learn.learned_settled.contains(&(dev, ino)) {
-                        self.learn.note_opener((dev, ino), pid);
+                crate::fanotify::LearnMsg::Load { stamp, pid } => {
+                    if self.learned_is_settled(stamp) {
+                        self.learn.note_opener(stamp.numbers(), pid);
                         continue;
                     }
                     // Bounded bookkeeping: tallies for unstaged files
                     // cap out; the candidate still stages with at
                     // least its own first load counted.
-                    if !self.learn.learned_load_tally.contains_key(&(dev, ino))
+                    let numbers = stamp.numbers();
+                    if !self.learn.learned_load_tally.contains_key(&numbers)
                         && self.learn.learned_load_tally.len() >= 128
                     {
                         continue;
                     }
-                    let tally = self.learn.learned_load_tally.entry((dev, ino)).or_default();
+                    let tally = self.learn.learned_load_tally.entry(numbers).or_default();
                     if tally.len() < TALLY_PIDS_PER_FILE {
                         tally.insert(pid);
                     }
@@ -491,18 +492,14 @@ impl Engine {
                     self.mark_partial(crate::render::LEARNED_SKIP_SUBJECT, cause);
                 }
                 crate::fanotify::LearnMsg::Candidate(candidate) => {
-                    if self
-                        .learn
-                        .learned_settled
-                        .contains(&(candidate.dev, candidate.ino))
-                    {
+                    if self.learned_is_settled(candidate.stamp) {
                         continue;
                     }
                     // No spelling pre-check here: a file the witness or
                     // the operator staged first still gains the loader
                     // note (post-pin classification below), and a
                     // replaced file shares only the spelling. Each
-                    // identity pins at most once (settled above).
+                    // file pins at most once (settled above).
                     if self.learn.learned_notes.len()
                         >= crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP
                     {

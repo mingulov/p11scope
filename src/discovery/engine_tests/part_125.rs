@@ -178,15 +178,14 @@ fn handle_table_learned_candidate_pushed_back_on_budget_wait() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
     let file = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::System;
     let dir = tempfile::tempdir().unwrap();
     let live = fill_handle_table_to_cap_for_test(&mut engine, dir.path(), 1);
     let candidate = crate::fanotify::LearnedCandidate {
         file,
-        dev,
-        ino,
+        stamp,
         display_path: library.to_string_lossy().into_owned(),
         loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
         loader_unknown_reason: None,
@@ -202,7 +201,7 @@ fn handle_table_learned_candidate_pushed_back_on_budget_wait() {
         "the candidate is pushed back, not settled"
     );
     assert!(
-        !engine.learn.learned_settled.contains(&(dev, ino)),
+        !engine.learn.learned_settled.contains_key(&stamp.numbers()),
         "a wait never settles"
     );
     assert!(
@@ -218,7 +217,7 @@ fn handle_table_learned_candidate_pushed_back_on_budget_wait() {
         "the retry drains the queue"
     );
     assert!(
-        engine.learn.learned_settled.contains(&(dev, ino)),
+        engine.learn.learned_settled.contains_key(&stamp.numbers()),
         "the retry settles"
     );
     assert_eq!(engine.learned_staged_files_for_test(), 1);
@@ -306,14 +305,13 @@ fn handle_table_learned_retry_shares_a_resident_row() {
     let dir = tempfile::tempdir().unwrap();
     let mut live = fill_handle_table_to_cap_for_test(&mut engine, dir.path(), 2);
     let held = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&held).unwrap();
+    let stamp = crate::fanotify::file_generation(&held).unwrap();
     drop(held);
     let stage = |engine: &mut Engine| {
         let file = std::fs::File::open(&library).unwrap();
         engine.stage_learned_candidate(crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path: library.to_string_lossy().into_owned(),
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
@@ -329,7 +327,7 @@ fn handle_table_learned_retry_shares_a_resident_row() {
         "the first staging defers under the full table"
     );
     assert!(
-        !engine.learn.learned_settled.contains(&(dev, ino)),
+        !engine.learn.learned_settled.contains_key(&stamp.numbers()),
         "a wait never settles"
     );
     // Another path files the candidate's own file: one filler drops
@@ -371,7 +369,7 @@ fn handle_table_learned_retry_shares_a_resident_row() {
         "the retry shares the resident row instead of requeueing"
     );
     assert!(
-        engine.learn.learned_settled.contains(&(dev, ino)),
+        engine.learn.learned_settled.contains_key(&stamp.numbers()),
         "the retry settles"
     );
     assert!(
@@ -399,14 +397,13 @@ fn handle_table_learned_retry_under_full_table_proves_nothing() {
     let live = fill_handle_table_to_cap_for_test(&mut engine, dir.path(), 1);
     let gaps_before = engine.publish.counters.object_skips.len();
     let held = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&held).unwrap();
+    let stamp = crate::fanotify::file_generation(&held).unwrap();
     drop(held);
     let stage = |engine: &mut Engine| {
         let file = std::fs::File::open(&library).unwrap();
         engine.stage_learned_candidate(crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path: library.to_string_lossy().into_owned(),
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
@@ -451,7 +448,7 @@ fn handle_table_learned_retry_under_full_table_proves_nothing() {
         "both candidates ride the next drain"
     );
     assert!(
-        !engine.learn.learned_settled.contains(&(dev, ino)),
+        !engine.learn.learned_settled.contains_key(&stamp.numbers()),
         "a wait never settles"
     );
     drop(live);
@@ -478,11 +475,10 @@ fn handle_table_learned_same_subject_defers_file_once() {
     let display = path.to_string_lossy().into_owned();
     let stage = |engine: &mut Engine| {
         let file = std::fs::File::open(&path).unwrap();
-        let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+        let stamp = crate::fanotify::file_generation(&file).unwrap();
         engine.stage_learned_candidate(crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path: display.clone(),
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
@@ -490,7 +486,7 @@ fn handle_table_learned_same_subject_defers_file_once() {
             proving_retained: false,
             loader_pid: None,
         });
-        (dev, ino)
+        stamp
     };
     let first = stage(&mut engine);
     let fresh = dir.path().join("twin.so.next");
@@ -529,7 +525,7 @@ fn handle_table_learned_push_back_holds_the_pending_bound() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
     let file = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::System;
     let dir = tempfile::tempdir().unwrap();
@@ -542,13 +538,12 @@ fn handle_table_learned_push_back_holds_the_pending_bound() {
         let path = fill.path().join(format!("pending{n:02}.so"));
         std::fs::write(&path, format!("pending-{n}")).unwrap();
         let held = std::fs::File::open(&path).unwrap();
-        let (pending_dev, pending_ino) = crate::fanotify::file_identity(&held).unwrap();
+        let pending = crate::fanotify::file_generation(&held).unwrap();
         engine
             .learn.pending_learned
             .push(crate::fanotify::LearnedCandidate {
                 file: held,
-                dev: pending_dev,
-                ino: pending_ino,
+                stamp: pending,
                 display_path: path.to_string_lossy().into_owned(),
                 loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
                 loader_unknown_reason: None,
@@ -559,8 +554,7 @@ fn handle_table_learned_push_back_holds_the_pending_bound() {
     }
     let candidate = crate::fanotify::LearnedCandidate {
         file,
-        dev,
-        ino,
+        stamp,
         display_path: library.to_string_lossy().into_owned(),
         loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
         loader_unknown_reason: None,
@@ -575,7 +569,7 @@ fn handle_table_learned_push_back_holds_the_pending_bound() {
         "the push-back holds the pending bound instead of growing past it"
     );
     assert!(
-        engine.learn.learned_settled.contains(&(dev, ino)),
+        engine.learn.learned_settled.contains_key(&stamp.numbers()),
         "the excess settles so later loads drop"
     );
     assert_eq!(
@@ -619,12 +613,11 @@ fn handle_table_learned_flush_under_full_table_holds_the_pending_bound() {
         let path = dir.path().join(format!("flush{n:02}.so"));
         std::fs::write(&path, &bytes).unwrap();
         let file = std::fs::File::open(&path).unwrap();
-        let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+        let stamp = crate::fanotify::file_generation(&file).unwrap();
         tx.send(crate::fanotify::LearnMsg::Candidate(
             crate::fanotify::LearnedCandidate {
                 file,
-                dev,
-                ino,
+                stamp,
                 display_path: path.to_string_lossy().into_owned(),
                 loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
                 loader_unknown_reason: None,

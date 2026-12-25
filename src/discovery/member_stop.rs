@@ -14,6 +14,7 @@
 
 use super::{Engine, EngineSession};
 use p11scope_ebpf_common::{MemberFileKey, MemberStop};
+use scopekit_identity::Stamp;
 use scopekit_procfs::maps::ObjectKey;
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::MetadataExt as _;
@@ -105,9 +106,9 @@ pub(crate) struct HeldMember {
     pin: crate::process::PidPin,
     /// Kernel identities to clear when the hold ends.
     files: Vec<MemberFileKey>,
-    /// Pinned (`st_dev`, `st_ino`) identities of the providers staged
+    /// Stamps of the providers staged
     /// for this member: the hold ends when all of them are attached.
-    providers: Vec<(u64, u64)>,
+    providers: Vec<Stamp>,
     since_ns: u64,
 }
 owned_state! {
@@ -136,7 +137,7 @@ owned_state! {
         disabled: bool,
         /// Pinned identities whose staging was refused (cap, replaced file,
         /// pin budget, nothing pinnable): settled, but never attached.
-        refused: BTreeSet<(u64, u64)>,
+        refused: BTreeSet<Stamp>,
         /// The release's grace-period wait was not proven: each member's maps
         /// are read before its resume, and the capture-end table is scanned
         /// again.
@@ -192,7 +193,7 @@ impl MemberStopState {
     /// cap a refused identity is not retained and counted, and its hold
     /// ends at the bound instead). Re-recording a retained identity is
     /// free at any size.
-    pub(crate) fn note_refused(&mut self, identity: (u64, u64)) {
+    pub(crate) fn note_refused(&mut self, identity: Stamp) {
         if self.refused.contains(&identity) || self.refused.len() < MEMBER_STOP_REFUSED_CAP {
             self.refused.insert(identity);
         } else {
@@ -383,7 +384,7 @@ impl Engine {
     /// Adds a provider identity to `tgid`'s hold (test seam for a
     /// multi-provider hold). Returns whether the hold exists.
     #[cfg(test)]
-    pub(crate) fn add_held_provider_for_test(&mut self, tgid: u32, identity: (u64, u64)) -> bool {
+    pub(crate) fn add_held_provider_for_test(&mut self, tgid: u32, identity: Stamp) -> bool {
         self.member_stops
             .held
             .get_mut(&tgid)
@@ -394,7 +395,7 @@ impl Engine {
     /// Whether `identity`'s staging was refused (test probe for the
     /// refusal record each staging-refusal site owes its holds).
     #[cfg(test)]
-    pub(crate) fn hold_refused_for_test(&self, identity: (u64, u64)) -> bool {
+    pub(crate) fn hold_refused_for_test(&self, identity: Stamp) -> bool {
         self.member_stops.refused.contains(&identity)
     }
 
@@ -468,7 +469,10 @@ impl Engine {
             HeldMember {
                 pin,
                 files: Vec::new(),
-                providers: vec![(u64::MAX, u64::MAX)],
+                providers: vec![Stamp::joined(
+                    u64::MAX,
+                    scopekit_identity::file::change::Pin::from_parts(u64::MAX, 0, (0, 0)),
+                )],
                 since_ns,
             },
         );
@@ -725,12 +729,12 @@ impl Engine {
         let mut identities = Vec::new();
         for (key, candidate) in providers {
             files.push(key);
-            identities.push((candidate.dev, candidate.ino));
-            let identity = (candidate.dev, candidate.ino);
-            if self.learn.is_known(identity) {
+            let identity = candidate.stamp;
+            identities.push(identity);
+            if self.learned_is_known(identity) {
                 continue;
             }
-            self.member_stops.note_stop_staged(identity);
+            self.member_stops.note_stop_staged(identity.numbers());
             if let Some(refused) = self.learn.queue_candidate(candidate) {
                 self.refuse_learned_candidate(refused);
             }
@@ -827,15 +831,14 @@ impl Engine {
                     cleared.push(row.key);
                 }
                 Ok(crate::fanotify::Proof::Provider((loader_exe, loader_unknown_reason))) => {
-                    let (dev, ino) = (meta.dev(), meta.ino());
+                    let stamp = Stamp::of(&meta);
                     let display_path = crate::fanotify::display_path_for(&file)
                         .unwrap_or_else(|| String::from_utf8_lossy(&row.path).into_owned());
                     providers.push((
                         row.key,
                         crate::fanotify::LearnedCandidate {
                             file,
-                            dev,
-                            ino,
+                            stamp,
                             display_path,
                             loader_exe,
                             loader_unknown_reason,

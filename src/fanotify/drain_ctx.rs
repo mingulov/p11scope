@@ -332,7 +332,7 @@ impl DrainCtx<'_> {
                 self.cache.note_decided(generation, false);
             }
             IgnoreMarkOutcome::Changed
-                if not_elf && !self.cache.was_admitted((generation.0, generation.1)) =>
+                if not_elf && !self.cache.was_admitted(generation.numbers()) =>
             {
                 self.stats.unreadable = self.stats.unreadable.saturating_add(1);
             }
@@ -353,7 +353,7 @@ impl DrainCtx<'_> {
         window: SendWindow,
     ) {
         self.stats.unreadable = self.stats.unreadable.saturating_add(1);
-        if self.cache.strike_unstable((generation.0, generation.1)) {
+        if self.cache.strike_unstable(generation.numbers()) {
             self.file_proof_gap(
                 file,
                 &ProofRefusal::refused(RefusalCause::Changing, "the file moved under its proof"),
@@ -398,12 +398,7 @@ impl DrainCtx<'_> {
             self.marked_this_period.remove(&generation);
             return IgnoreMarkOutcome::Refused;
         }
-        let unchanged = match file_generation(file) {
-            Ok(fresh) => {
-                fresh.2 == generation.2 && fresh.3 == generation.3 && fresh.4 == generation.4
-            }
-            Err(_) => false,
-        };
+        let unchanged = file_generation(file).is_ok_and(|fresh| fresh == generation);
         if !unchanged {
             remove_ignore_mark(self.group, file);
             self.marked_this_period.remove(&generation);
@@ -542,8 +537,8 @@ impl DrainCtx<'_> {
             let Some(pid) = tally_pid(&event, pidfd.as_ref()) else {
                 return true;
             };
-            let (dev, ino) = (generation.0, generation.1);
-            if !self.send(LearnMsg::Load { dev, ino, pid }, window) {
+            let stamp = generation;
+            if !self.send(LearnMsg::Load { stamp, pid }, window) {
                 return false;
             }
             self.stats.sent_loads = self.stats.sent_loads.saturating_add(1);
@@ -573,7 +568,7 @@ impl DrainCtx<'_> {
             prove_with_loader(&file, naming, m)
         });
         if admitted {
-            self.cache.note_admitted((generation.0, generation.1));
+            self.cache.note_admitted(generation.numbers());
         }
         if let Some(hook) = proved_hook {
             hook(&file);
@@ -590,9 +585,7 @@ impl DrainCtx<'_> {
                 // Unprovable: park the doubt when the file sat still
                 // under its proof (the same bytes would doubt again),
                 // else retry on the next open like a transient stall.
-                let settled = file_generation(&file)
-                    .map(|fresh| generation_unchanged(generation, fresh))
-                    .unwrap_or(false);
+                let settled = file_generation(&file).is_ok_and(|fresh| fresh == generation);
                 if settled {
                     // The park files the capture-visible gap, once
                     // per generation; the send is best-effort (a
@@ -612,9 +605,7 @@ impl DrainCtx<'_> {
         // generations — a positive proved from bytes the file no
         // longer holds sends and caches nothing, and retries on the
         // next open like a transient stall.
-        let settled = file_generation(&file)
-            .map(|fresh| generation_unchanged(generation, fresh))
-            .unwrap_or(false);
+        let settled = file_generation(&file).is_ok_and(|fresh| fresh == generation);
         if !settled {
             self.note_unsettled(generation, &file, window);
             return true;
@@ -629,17 +620,16 @@ impl DrainCtx<'_> {
             self.stats.unreadable = self.stats.unreadable.saturating_add(1);
             return true;
         };
-        let (dev, ino) = (generation.0, generation.1);
         if let Some(pid) = tally {
-            if !self.send(LearnMsg::Load { dev, ino, pid }, window) {
+            let stamp = generation;
+            if !self.send(LearnMsg::Load { stamp, pid }, window) {
                 return false;
             }
             self.stats.sent_loads = self.stats.sent_loads.saturating_add(1);
         }
         let candidate = LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp: generation,
             display_path,
             loader_exe,
             loader_unknown_reason,

@@ -52,7 +52,7 @@ struct LearnedLoad {
     session: ScriptedSession,
     learner: std::sync::mpsc::SyncSender<crate::fanotify::LearnMsg>,
     library: PathBuf,
-    identity: (u64, u64),
+    identity: scopekit_identity::Stamp,
     _dir: tempfile::TempDir,
 }
 
@@ -78,7 +78,7 @@ impl LearnedLoad {
         engine.set_learned_rx_for_test(messages);
         let file = std::fs::File::open(&library).unwrap();
         Self {
-            identity: crate::fanotify::file_identity(&file).unwrap(),
+            identity: crate::fanotify::file_generation(&file).unwrap(),
             loader,
             engine,
             session: ScriptedSession::default(),
@@ -92,8 +92,8 @@ impl LearnedLoad {
         self.file_opened_by(self.identity, pid);
     }
 
-    fn file_opened_by(&mut self, (dev, ino): (u64, u64), pid: u32) {
-        self.learner.send(crate::fanotify::LearnMsg::Load { dev, ino, pid }).unwrap();
+    fn file_opened_by(&mut self, stamp: scopekit_identity::Stamp, pid: u32) {
+        self.learner.send(crate::fanotify::LearnMsg::Load { stamp, pid }).unwrap();
         self.engine.service_learned_files();
     }
 
@@ -107,11 +107,10 @@ impl LearnedLoad {
 
     fn file_learned(&mut self, library: &Path, pid: u32) {
         let file = std::fs::File::open(library).unwrap();
-        let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+        let stamp = crate::fanotify::file_generation(&file).unwrap();
         let candidate = crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path: library.to_string_lossy().into_owned(),
             loader_exe: None,
             loader_unknown_reason: None,
@@ -119,7 +118,7 @@ impl LearnedLoad {
             proving_retained: false,
             loader_pid: None,
         };
-        self.file_opened_by((dev, ino), pid);
+        self.file_opened_by(stamp, pid);
         self.learner.send(crate::fanotify::LearnMsg::Candidate(candidate)).unwrap();
         for _ in 0..2 {
             self.engine.service_learned_files();
@@ -365,7 +364,7 @@ fn many_unread_tables_share_the_scans_of_a_tick() {
     for library in &libraries {
         load.file_learned(library, programs[0].pid());
         let file = std::fs::File::open(library).unwrap();
-        let identity = crate::fanotify::file_identity(&file).unwrap();
+        let identity = crate::fanotify::file_generation(&file).unwrap();
         for program in &programs {
             load.file_opened_by(identity, program.pid());
         }

@@ -343,19 +343,18 @@ fn learned_candidate_stages_through_prearm_and_marks_first_run_gap() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
     let file = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     let (tx, rx) = std::sync::mpsc::sync_channel(8);
     // Two opens by one loader plus one by another: the note counts
     // distinct loaders (dupes collapse), like the drain's Load tally.
     for pid in [4242, 4242, 4243] {
-        tx.send(crate::fanotify::LearnMsg::Load { dev, ino, pid })
+        tx.send(crate::fanotify::LearnMsg::Load { stamp, pid })
             .unwrap();
     }
     tx.send(crate::fanotify::LearnMsg::Candidate(
         crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path: library.to_string_lossy().into_owned(),
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
@@ -422,13 +421,12 @@ fn learned_candidate_with_loader_pid_stages_through_the_observer_table() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
     let file = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::System;
     engine.stage_learned_candidate(crate::fanotify::LearnedCandidate {
         file,
-        dev,
-        ino,
+        stamp,
         display_path: library.to_string_lossy().into_owned(),
         loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
         loader_unknown_reason: None,
@@ -463,13 +461,12 @@ fn learned_candidate_with_dead_loader_pid_stages_through_the_observer_table() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
     let file = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::System;
     engine.stage_learned_candidate(crate::fanotify::LearnedCandidate {
         file,
-        dev,
-        ino,
+        stamp,
         display_path: library.to_string_lossy().into_owned(),
         loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
         loader_unknown_reason: None,
@@ -507,12 +504,11 @@ fn learned_terminal_flush_under_an_exhausted_budget_refuses_everything_loudly() 
         }
         let display = copy.to_string_lossy().into_owned();
         let file = std::fs::File::open(&copy).unwrap();
-        let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+        let stamp = crate::fanotify::file_generation(&file).unwrap();
         tx.send(crate::fanotify::LearnMsg::Candidate(
             crate::fanotify::LearnedCandidate {
                 file,
-                dev,
-                ino,
+                stamp,
                 display_path: display.clone(),
                 loader_exe: None,
                 loader_unknown_reason: None,
@@ -751,13 +747,12 @@ fn learned_scan_covered_file_stays_unstaged_and_silent() {
     let (fixture, _view, _module, pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
     let file = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     let (tx, rx) = std::sync::mpsc::sync_channel(8);
     tx.send(crate::fanotify::LearnMsg::Candidate(
         crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path: library.to_string_lossy().into_owned(),
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
@@ -802,13 +797,12 @@ fn learned_pin_failure_retries_before_filing() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
     let file = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     let (tx, rx) = std::sync::mpsc::sync_channel(8);
     tx.send(crate::fanotify::LearnMsg::Candidate(
         crate::fanotify::LearnedCandidate {
             file,
-            dev,
-            ino,
+            stamp,
             display_path: library.to_string_lossy().into_owned(),
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
@@ -830,7 +824,7 @@ fn learned_pin_failure_retries_before_filing() {
         engine.publish.counters.object_skips
     );
     assert!(
-        !engine.learn.learned_settled.contains(&(dev, ino)),
+        !engine.learn.learned_settled.contains_key(&stamp.numbers()),
         "a retried pin settles nothing yet"
     );
     assert!(
@@ -844,7 +838,7 @@ fn learned_pin_failure_retries_before_filing() {
         1,
         "the retry stages once the file settles"
     );
-    assert!(engine.learn.learned_settled.contains(&(dev, ino)));
+    assert!(engine.learn.learned_settled.contains_key(&stamp.numbers()));
     let public: Vec<_> = engine
         .publish.counters
         .object_skips

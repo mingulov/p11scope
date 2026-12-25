@@ -36,6 +36,7 @@ use pkcs11_module::{
 };
 use scopekit_elf::{ElfAbi, ElfSnapshot, SymbolFact};
 use scopekit_heldfile::open_object;
+use scopekit_identity::Stamp;
 use scopekit_identity::file::change::Pin;
 use scopekit_identity::file::change::pin_of;
 use scopekit_identity::file::guard::GuardOutcome;

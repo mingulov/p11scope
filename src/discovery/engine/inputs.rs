@@ -193,18 +193,22 @@ impl CaptureInputs {
         self.prearm_input = Some(input);
     }
 
-    /// Objects and bytes the manifests and the watched files pin.
-    pub(in crate::discovery::engine) fn pinned_totals(&self) -> (usize, u64) {
+    /// The pins of the manifests and of the watched and learned files.
+    pub(in crate::discovery::engine) fn pin_sets(&self) -> impl Iterator<Item = &PinnedObjects> {
         self.manifest_inputs
             .iter()
             .map(|input| &input.pins)
             .chain(self.prearm_input.iter().map(|input| &input.pins))
-            .fold((0, 0), |(objects, bytes), pins| {
-                (
-                    objects.saturating_add(pins.pinned().count()),
-                    bytes.saturating_add(pins.pinned_object_bytes()),
-                )
-            })
+    }
+
+    /// Objects and bytes the manifests and the watched files pin.
+    pub(in crate::discovery::engine) fn pinned_totals(&self) -> (usize, u64) {
+        self.pin_sets().fold((0, 0), |(objects, bytes), pins| {
+            (
+                objects.saturating_add(pins.pinned().count()),
+                bytes.saturating_add(pins.pinned_object_bytes()),
+            )
+        })
     }
 
     /// Joins the pins of files learned while the capture runs, returning the

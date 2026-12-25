@@ -40,6 +40,19 @@ fn finish(engine: &mut Engine, session: &ScriptedSession, owned_run: bool) {
     );
 }
 
+/// The stamp of `pin`'s size and change time under other numbers.
+fn moved(
+    dev: u64,
+    ino: u64,
+    pin: scopekit_identity::file::change::Pin,
+) -> scopekit_identity::Stamp {
+    let (_, size, ctime) = pin.parts();
+    scopekit_identity::Stamp::joined(
+        dev,
+        scopekit_identity::file::change::Pin::from_parts(ino, size, ctime),
+    )
+}
+
 /// A clean proof input for `object` with the pin's held-fd identity
 /// mirrored (the condition-4 join domain), the witness active before the
 /// scope start and the walk after attach.
@@ -62,13 +75,14 @@ fn clean_proof(
         active_ns: scope_start - 10,
         scope_start_ns: Some(scope_start),
         walk_started_ns: attached_at + 1,
-        fd_dev: meta.dev(),
-        fd_ino: meta.ino(),
-        pin: engine
-            .publish
-            .pinned
-            .pin_for(object)
-            .expect("pin holds a baseline"),
+        stamp: scopekit_identity::Stamp::joined(
+            meta.dev(),
+            engine
+                .publish
+                .pinned
+                .pin_for(object)
+                .expect("pin holds a baseline"),
+        ),
     }
 }
 
@@ -309,8 +323,8 @@ fn witness_pin_identity_mismatch_keeps_window() {
     let (_fixture, mut engine, session, _declared) = prearm_mapped_engine_with_declared_stamps(900);
     let object = watched_object(&engine);
     let mut proof = clean_proof(&engine, object, 50, 900);
-    proof.fd_ino ^= 0x9e37;
-    proof.fd_dev ^= 0x79b9;
+    let (dev, ino) = proof.stamp.numbers();
+    proof.stamp = moved(dev ^ 0x79b9, ino ^ 0x9e37, proof.stamp.pin());
     plant(&mut engine, object, proof);
     finish(&mut engine, &session, false);
     let record = watched_prearm_record(&engine);
@@ -503,16 +517,12 @@ fn witness_verdict_slots_key_to_objects_by_pin_identity() {
         slots: vec![
             WitnessSlot {
                 verdict: FileVerdict::Clear,
-                fd_dev: dev,
-                fd_ino: ino,
-                pin: baseline,
+                stamp: moved(dev, ino, baseline),
             },
             // An identity no object pins: dropped, never attributed.
             WitnessSlot {
                 verdict: FileVerdict::Clear,
-                fd_dev: dev ^ 0x79b9,
-                fd_ino: ino ^ 0x9e37,
-                pin: baseline,
+                stamp: moved(dev ^ 0x79b9, ino ^ 0x9e37, baseline),
             },
         ],
     };
@@ -527,8 +537,7 @@ fn witness_verdict_slots_key_to_objects_by_pin_identity() {
     assert_eq!(proof.active_ns, 40);
     assert_eq!(proof.scope_start_ns, Some(50));
     assert_eq!(proof.walk_started_ns, 1000);
-    assert_eq!(proof.fd_dev, dev);
-    assert_eq!(proof.fd_ino, ino);
+    assert_eq!(proof.stamp.numbers(), (dev, ino));
 }
 
 #[test]
@@ -555,9 +564,7 @@ fn witness_slot_with_stale_open_pin_keys_to_no_object() {
         walk_started_ns: 1000,
         slots: vec![WitnessSlot {
             verdict: FileVerdict::Clear,
-            fd_dev: dev,
-            fd_ino: ino,
-            pin: stale,
+            stamp: moved(dev, ino, stale),
         }],
     };
     let map = Engine::map_verdict_slots_to_objects(
@@ -576,7 +583,8 @@ fn witness_stale_open_pin_with_matching_fd_identity_keeps_window() {
     let (_fixture, mut engine, session, _declared) = prearm_mapped_engine_with_declared_stamps(900);
     let object = watched_object(&engine);
     let mut proof = clean_proof(&engine, object, 50, 900);
-    proof.pin = stale_open_pin(&engine, object);
+    proof.stamp =
+        scopekit_identity::Stamp::joined(proof.stamp.dev(), stale_open_pin(&engine, object));
     plant(&mut engine, object, proof);
     finish(&mut engine, &session, false);
     let record = watched_prearm_record(&engine);
@@ -651,9 +659,7 @@ fn witness_slot_with_ctime_only_stale_open_pin_keys_to_no_object() {
         walk_started_ns: 1000,
         slots: vec![WitnessSlot {
             verdict: FileVerdict::Clear,
-            fd_dev: dev,
-            fd_ino: ino,
-            pin: stale,
+            stamp: moved(dev, ino, stale),
         }],
     };
     let map = Engine::map_verdict_slots_to_objects(

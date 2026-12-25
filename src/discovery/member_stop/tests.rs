@@ -167,6 +167,14 @@ fn staged_keys_rerecord_in_a_full_map_without_overflow() {
     );
 }
 
+/// The stamp of one refused file.
+fn refused_file(number: u64) -> scopekit_identity::Stamp {
+    scopekit_identity::Stamp::joined(
+        0,
+        scopekit_identity::file::change::Pin::from_parts(number, 0, (0, 0)),
+    )
+}
+
 /// A refused staging past the refused cap stays unretained and
 /// counted: its hold keeps the bound backstop (counted there as
 /// timed-out), and the dropped refusal is visible instead of
@@ -175,16 +183,18 @@ fn staged_keys_rerecord_in_a_full_map_without_overflow() {
 fn refused_overflow_counts_past_cap_identities() {
     let mut state = MemberStopState::default();
     for index in 0..(MEMBER_STOP_REFUSED_CAP as u64) {
-        state.note_refused((0, index));
+        state.note_refused(refused_file(index));
     }
     assert_eq!(state.refused.len(), MEMBER_STOP_REFUSED_CAP);
-    state.note_refused((0, MEMBER_STOP_REFUSED_CAP as u64));
+    state.note_refused(refused_file(MEMBER_STOP_REFUSED_CAP as u64));
     assert_eq!(state.stats.refused_overflow, 1, "the excess refusal counts");
     assert!(
-        !state.refused.contains(&(0, MEMBER_STOP_REFUSED_CAP as u64)),
+        !state
+            .refused
+            .contains(&refused_file(MEMBER_STOP_REFUSED_CAP as u64)),
         "the excess refusal stays unretained"
     );
-    state.note_refused((0, 0));
+    state.note_refused(refused_file(0));
     assert_eq!(
         state.stats.refused_overflow, 1,
         "re-recording a retained identity never counts"

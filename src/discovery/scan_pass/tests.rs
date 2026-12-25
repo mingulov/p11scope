@@ -420,8 +420,7 @@ fn admission_owner2c_hash_resume_carries_offsets() {
         InspectedFileKey {
             device: Device { major: 0, minor: 1 },
             inode,
-            pin,
-            fd_dev: 7,
+            stamp: scopekit_identity::Stamp::joined(7, pin),
         }
     }
     let mut pass = detailed(u64::MAX, u64::MAX);
@@ -441,7 +440,7 @@ fn admission_owner2c_hash_resume_carries_offsets() {
     assert_eq!(pass.hash_resume_offset(&key), 0);
     // A changed file carries a new pin, hence a new key: miss.
     let changed = key_for((101, 0), 11);
-    assert_ne!(key.pin.parts(), changed.pin.parts());
+    assert_ne!(key.stamp, changed.stamp);
     pass.note_hash_resume(key, 100);
     assert_eq!(pass.hash_resume_offset(&changed), 0);
     // Past the cap the stalest entry evicts (bounded memory).
@@ -718,8 +717,7 @@ fn decode_cursor_key_debug_redacts_exec_bytes() {
         file: InspectedFileKey {
             device: Device { major: 8, minor: 1 },
             inode: 11,
-            pin,
-            fd_dev: 7,
+            stamp: scopekit_identity::Stamp::joined(7, pin),
         },
         exec: Some(secret.to_vec()),
     };

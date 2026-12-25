@@ -92,7 +92,6 @@ use p11scope_manifest::manifest::{
 };
 use pkcs11_module::{LinuxLayout, read_function_pointer};
 use scopekit_elf::{ElfAbi, ElfSnapshot, read_bounded_interpreter};
-use scopekit_identity::file::change::Pin;
 use scopekit_identity::file::change::pin_of;
 use scopekit_identity::file::probe::{
     KernelSelfMappingProbe, SelfMappedFallback, SelfMappingProbe,

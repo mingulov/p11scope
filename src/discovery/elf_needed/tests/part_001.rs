@@ -653,11 +653,10 @@ fn elf_needed_changed_exe_snapshot_voids_publication() {
             key,
             VerdictEntry {
                 hint: StaticHint::NoStaticLinkWithinScope,
-                size: 0,
-                mtime_sec: 0,
-                mtime_nsec: 0,
-                ctime_sec: 0,
-                ctime_nsec: 0,
+                state: FileState {
+                    stamp: Stamp::joined(0, scopekit_identity::file::change::Pin::from_parts(0, 0, (0, 0))),
+                    mtime: (0, 0),
+                },
                 deps: Vec::new(),
                 resolutions: Vec::new(),
                 watched_names: Vec::new(),

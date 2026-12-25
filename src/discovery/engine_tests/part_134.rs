@@ -744,8 +744,7 @@ fn member_stop_refused_provider_is_no_attached_resume() {
             .learn.pending_learned
             .push(crate::fanotify::LearnedCandidate {
                 file: std::fs::File::open("/dev/null").unwrap(),
-                dev: u64::MAX,
-                ino: index,
+                stamp: scopekit_identity::Stamp::joined(u64::MAX, scopekit_identity::file::change::Pin::from_parts(index, 0, (0, 0))),
                 display_path: format!("/filler-{index}"),
                 loader_exe: None,
                 loader_unknown_reason: None,
@@ -832,11 +831,10 @@ fn member_stop_rejected_staging_key_refuses_the_hold() {
     // drain would skip the settled identity, so the twin drives the real
     // staging path directly for the new generation.
     let file = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
     engine.stage_learned_candidate(crate::fanotify::LearnedCandidate {
         file,
-        dev,
-        ino,
+        stamp,
         display_path: library.to_string_lossy().into_owned(),
         loader_exe: None,
         loader_unknown_reason: None,

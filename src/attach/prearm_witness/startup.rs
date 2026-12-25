@@ -3,6 +3,7 @@
 //! split-from: src/attach/prearm_witness.rs
 
 use super::*;
+use scopekit_identity::Stamp;
 
 /// Startup gates: file count, PID namespace, ftrace, LTO (addendum §8.1).
 pub(crate) fn gate_startup(
@@ -46,21 +47,16 @@ pub(crate) trait WitnessBackend {
     fn insert_watched(&mut self, key: &PwWatchedKey, slot: u32) -> Result<(), Self::Error>;
 }
 
-/// One calibrated pre-arm file: held fd, fstat identity, kernel key.
+/// One calibrated pre-arm file: held fd, stamp, kernel key.
 pub(crate) struct WitnessFile {
     #[allow(dead_code)]
     pub fd: std::os::fd::OwnedFd,
-    /// fstat identity for the P2-6 pin comparison (kernel key above is for BPF).
-    #[allow(dead_code)]
-    pub dev: u64,
-    #[allow(dead_code)]
-    pub ino: u64,
-    /// The witness fd's open-time `(ino, size, ctime)`: condition 4
-    /// requires it to equal the pre-arm pin's held baseline (a copy-up
+    /// The witness fd's open-time stamp: condition 4 requires it to name the
+    /// pre-arm pin's held file in the state the pin holds it (a copy-up
     /// between the witness start and the pin rewrites ctime — size is
     /// preserved — while the overlay `(dev, ino)` stays stable, so the
     /// proof relies on ctime), and finalize re-checks it.
-    pub pin: scopekit_identity::file::change::Pin,
+    pub stamp: Stamp,
     pub key: PwWatchedKey,
 }
 
@@ -96,16 +92,14 @@ impl<B: FinalizeBackend> StartupWitness<B> {
                 // keeps its window even when the walk was clean.
                 use std::os::unix::io::AsFd as _;
                 let unchanged = scopekit_identity::file::change::pin_of_fd(file.fd.as_fd())
-                    .is_ok_and(|current| current == file.pin);
+                    .is_ok_and(|current| current == file.stamp.pin());
                 WitnessSlot {
                     verdict: if unchanged {
                         verdict
                     } else {
                         FileVerdict::Keep(KeepReason::Calibration)
                     },
-                    fd_dev: file.dev,
-                    fd_ino: file.ino,
-                    pin: file.pin,
+                    stamp: file.stamp,
                 }
             })
             .collect();
@@ -124,7 +118,9 @@ impl<B: FinalizeBackend> StartupWitness<B> {
             for slot in &verdict.slots {
                 eprintln!(
                     "p11scope: pre-arm witness: watched file (dev {} ino {}): {:?}",
-                    slot.fd_dev, slot.fd_ino, slot.verdict
+                    slot.stamp.numbers().0,
+                    slot.stamp.numbers().1,
+                    slot.verdict
                 );
             }
         }
@@ -288,28 +284,21 @@ pub(crate) fn start_with<B: WitnessBackend>(
     if paths.is_empty() || paths.len() > 64 {
         return Err(Unavailable::TooManyFiles);
     }
-    // Open each path, require a regular file, keep fd + fstat.
+    // Open each path, require a regular file, keep fd + stamp.
     use std::os::unix::fs::OpenOptionsExt as _;
-    let mut opened: Vec<(
-        std::path::PathBuf,
-        std::os::fd::OwnedFd,
-        u64,
-        u64,
-        scopekit_identity::file::change::Pin,
-    )> = Vec::new();
+    let mut opened: Vec<(std::path::PathBuf, std::os::fd::OwnedFd, Stamp)> = Vec::new();
     for path in paths {
-        // The pre-open pin: a copy-up landing between open() and the
-        // open-time pin below would leave the calibration mmap on the
+        // The pre-open stamp: a copy-up landing between open() and the
+        // open-time stamp below would leave the calibration mmap on the
         // lower file while the recorded pin reads post-copy-up state.
         // Copy-up is one-way and sets ctime to the copy-up time, so
-        // equal pins across the stat→fstat span mean the held fd has
+        // equal stamps across the stat→fstat span mean the held fd has
         // the recorded state — unless the lower's ctime falls in the
         // same timestamp tick (the granularity limit the known
         // limitations name).
-        let pre =
-            scopekit_identity::file::change::pin_from_metadata(&std::fs::metadata(path).map_err(
-                |_| Unavailable::Calibration(format!("witness cannot stat {}", path.display())),
-            )?);
+        let pre = Stamp::of(&std::fs::metadata(path).map_err(|_| {
+            Unavailable::Calibration(format!("witness cannot stat {}", path.display()))
+        })?);
         let file = std::fs::OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC)
@@ -328,23 +317,20 @@ pub(crate) fn start_with<B: WitnessBackend>(
                 path.display()
             )));
         }
-        // The open-time pin condition 4 joins against the pre-arm pin's
+        // The open-time stamp condition 4 joins against the pre-arm pin's
         // held baseline: recorded here, and required to equal the
-        // pre-open pin, so a copy-up inside the open window refuses.
-        let open_pin = scopekit_identity::file::change::pin_of(&file)
-            .map_err(|_| Unavailable::Calibration("witness fstat failed".into()))?;
-        if open_pin != pre {
+        // pre-open stamp, so a copy-up inside the open window refuses.
+        let stamp = Stamp::of(&meta);
+        if stamp != pre {
             return Err(Unavailable::Calibration(
                 "witness file changed while opening".into(),
             ));
         }
-        use std::os::unix::fs::MetadataExt as _;
         use std::os::unix::io::{FromRawFd as _, IntoRawFd as _};
-        let (dev, ino) = (meta.dev(), meta.ino());
         let raw = file.into_raw_fd();
         // SAFETY: owned fd from an open File.
         let fd = unsafe { std::os::fd::OwnedFd::from_raw_fd(raw) };
-        opened.push((path.clone(), fd, dev, ino, open_pin));
+        opened.push((path.clone(), fd, stamp));
     }
     // Inactive cfg, then attach.
     let mut cfg = PwCfg {
@@ -371,7 +357,8 @@ pub(crate) fn start_with<B: WitnessBackend>(
     // closed) without retrying per file.
     let mut mountinfo_cache: Option<Option<String>> = None;
     let mut files: Vec<WitnessFile> = Vec::new();
-    for (index, (path, fd, dev, ino, open_pin)) in opened.into_iter().enumerate() {
+    for (index, (path, fd, stamp)) in opened.into_iter().enumerate() {
+        let (dev, ino) = stamp.numbers();
         cfg.calib_tid = tid;
         cfg.calib_index = index as u32;
         backend
@@ -435,9 +422,7 @@ pub(crate) fn start_with<B: WitnessBackend>(
         }
         files.push(WitnessFile {
             fd,
-            dev,
-            ino,
-            pin: open_pin,
+            stamp,
             key: PwWatchedKey {
                 s_dev: slot.s_dev,
                 i_ino: slot.i_ino,

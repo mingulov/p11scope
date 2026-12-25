@@ -3,26 +3,56 @@
 //! split-from: src/discovery/engine/learn.rs
 
 use super::*;
+use scopekit_identity::Stamp;
 
 impl Engine {
-    /// Records one settled learned identity under a hard bound: past
-    /// the cap the identity is not retained (a re-sent candidate then
+    /// Whether the file of `stamp` was staged or refused already.
+    ///
+    /// The stamp tells a file from a successor under its numbers: once nothing
+    /// holds a file, another can get them. A file that a pin holds keeps them,
+    /// so it is the same file whatever changed about it, and it must not be
+    /// staged again: the pin table takes a second staging of a held file under
+    /// another change time for a contradiction and drops the library.
+    pub(in crate::discovery) fn learned_is_settled(&mut self, stamp: Stamp) -> bool {
+        match self.learn.learned_settled.get(&stamp.numbers()) {
+            None => false,
+            Some(settled) if *settled == stamp => true,
+            Some(_) => {
+                let held = self
+                    .inputs
+                    .pin_sets()
+                    .chain([self.publish.pinned()])
+                    .any(|pins| holds_file(pins, stamp.numbers()));
+                if held {
+                    self.learn.learned_settled.insert(stamp.numbers(), stamp);
+                }
+                held
+            }
+        }
+    }
+
+    /// Settled, or waiting in the staging queue.
+    pub(in crate::discovery) fn learned_is_known(&mut self, stamp: Stamp) -> bool {
+        self.learn.is_queued(stamp.numbers()) || self.learned_is_settled(stamp)
+    }
+
+    /// Records one settled learned file under a hard bound: past
+    /// the cap its numbers are not retained (a re-sent candidate then
     /// dedupes by pinned identity at staging, and a re-refused one
     /// re-files the deduped cap row), so bookkeeping never grows with
     /// the number of distinct files a storm opens.
-    pub(in crate::discovery::engine) fn note_learned_settled(&mut self, identity: (u64, u64)) {
+    pub(in crate::discovery::engine) fn note_learned_settled(&mut self, stamp: Stamp) {
         const LEARNED_SETTLED_CAP: usize = 8192;
         if self.learn.learned_settled.len() < LEARNED_SETTLED_CAP
-            || self.learn.learned_settled.contains(&identity)
+            || self.learn.learned_settled.contains_key(&stamp.numbers())
         {
-            self.learn.learned_settled.insert(identity);
+            self.learn.learned_settled.insert(stamp.numbers(), stamp);
         }
         // A settled wait is over: the retry pre-check below must not
         // treat a later staging of this identity as a deferral retry.
-        self.learn.learned_waited.remove(&identity);
-        // A settled pin retry is over too: its count must not leak
-        // into a later candidate for a recycled identity.
-        self.learn.learned_pin_retries.remove(&identity);
+        self.learn.learned_waited.remove(&stamp.numbers());
+        // A settled pin retry is over too.
+        self.learn.learned_pin_retries.remove(&stamp.numbers());
     }
 
     /// Re-queues one candidate into `pending_learned` under the staging
@@ -50,12 +80,11 @@ impl Engine {
         &mut self,
         candidate: crate::fanotify::LearnedCandidate,
     ) {
-        self.note_learned_settled((candidate.dev, candidate.ino));
-        self.member_stops
-            .note_refused((candidate.dev, candidate.ino));
+        self.note_learned_settled(candidate.stamp);
+        self.member_stops.note_refused(candidate.stamp);
         self.learn
             .learned_load_tally
-            .remove(&(candidate.dev, candidate.ino));
+            .remove(&candidate.stamp.numbers());
         self.learn.learned_cap_skipped = self.learn.learned_cap_skipped.saturating_add(1);
         self.mark_partial(
             crate::render::LEARNED_SKIP_SUBJECT,
@@ -75,9 +104,7 @@ impl Engine {
         let gone = candidate
             .file
             .metadata()
-            .map(|meta| {
-                meta.nlink() == 0 || meta.dev() != candidate.dev || meta.ino() != candidate.ino
-            })
+            .map(|meta| meta.nlink() == 0 || (meta.dev(), meta.ino()) != candidate.stamp.numbers())
             .unwrap_or(true);
         gone || Self::learned_held_dentry_unlinked(candidate)
     }
@@ -105,7 +132,7 @@ impl Engine {
         };
         let stripped = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(stripped));
         std::fs::metadata(&stripped)
-            .map(|meta| meta.dev() != candidate.dev || meta.ino() != candidate.ino)
+            .map(|meta| (meta.dev(), meta.ino()) != candidate.stamp.numbers())
             .unwrap_or(true)
     }
 
@@ -114,12 +141,12 @@ impl Engine {
     /// pathname names anymore.
     pub(in crate::discovery::engine) fn refuse_learned_gone_file(
         &mut self,
-        identity: (u64, u64),
+        identity: Stamp,
         display_path: &str,
     ) {
         self.note_learned_settled(identity);
         self.member_stops.note_refused(identity);
-        self.learn.learned_load_tally.remove(&identity);
+        self.learn.learned_load_tally.remove(&identity.numbers());
         self.mark_partial(
             crate::render::LEARNED_SKIP_SUBJECT,
             crate::render::LEARNED_REPLACED_DELETED_REASON,
@@ -141,7 +168,7 @@ impl Engine {
         candidate: crate::fanotify::LearnedCandidate,
     ) {
         use std::os::unix::io::AsRawFd;
-        let identity = (candidate.dev, candidate.ino);
+        let identity = candidate.stamp;
         if Self::learned_held_file_gone(&candidate) {
             self.refuse_learned_gone_file(identity, &candidate.display_path);
             return;
@@ -160,7 +187,7 @@ impl Engine {
         // room the wait lifts and the candidate proves below. First
         // stagings always prove: the wait row comes from the prove
         // path, and a shareable file stages at once.
-        if let Some(maps) = self.learn.learned_waited.get(&identity).copied()
+        if let Some(maps) = self.learn.learned_waited.get(&identity.numbers()).copied()
             && self.handles.learned_retry_waits(&maps)
         {
             self.requeue_learned_candidate(candidate);
@@ -195,7 +222,10 @@ impl Engine {
         // identify batch allowance, with each retry recorded on the
         // operator channel. First attempts keep the capture budget
         // (normal accounting).
-        let retrying = self.learn.learned_pin_retries.contains_key(&identity);
+        let retrying = self
+            .learn
+            .learned_pin_retries
+            .contains_key(&identity.numbers());
         let mut retry_budget;
         let budget = if retrying {
             retry_budget = CaptureWorkBudget::new(ScanLimits {
@@ -240,7 +270,7 @@ impl Engine {
                 self.publish.append_skip(skip);
                 self.note_learned_settled(identity);
                 self.member_stops.note_refused(identity);
-                self.learn.learned_load_tally.remove(&identity);
+                self.learn.learned_load_tally.remove(&identity.numbers());
                 return;
             }
         };
@@ -275,11 +305,11 @@ impl Engine {
                 // bound's loud refusal) clears the entry.
                 let maps = crate::discovery::identity::learned_retry_maps_key(
                     &candidate.file,
-                    candidate.dev,
-                    candidate.ino,
+                    candidate.stamp.numbers().0,
+                    candidate.stamp.numbers().1,
                     &mut self.budget,
                 );
-                self.learn.learned_waited.insert(identity, maps);
+                self.learn.learned_waited.insert(identity.numbers(), maps);
                 self.requeue_learned_candidate(candidate);
                 return;
             }
@@ -313,16 +343,21 @@ impl Engine {
             let retries = self
                 .learn
                 .learned_pin_retries
-                .get(&identity)
+                .get(&identity.numbers())
                 .copied()
                 .unwrap_or(0);
             let retry = transient
                 && !self.learn.learned_finalize
                 && retries < LEARNED_PIN_RETRIES
-                && (self.learn.learned_pin_retries.contains_key(&identity)
+                && (self
+                    .learn
+                    .learned_pin_retries
+                    .contains_key(&identity.numbers())
                     || self.learn.learned_pin_retries.len() < LEARNED_PIN_RETRY_CAP);
             if retry {
-                self.learn.learned_pin_retries.insert(identity, retries + 1);
+                self.learn
+                    .learned_pin_retries
+                    .insert(identity.numbers(), retries + 1);
                 // The transient race, requeued unfiled: name it so a
                 // host cell that recovers still shows the race fired
                 // (a silent staging leaves no other trace of it).
@@ -341,7 +376,7 @@ impl Engine {
                 self.requeue_learned_candidate(candidate);
                 return;
             }
-            self.learn.learned_pin_retries.remove(&identity);
+            self.learn.learned_pin_retries.remove(&identity.numbers());
             // Name each filed prearm refusal like the whole-budget arm
             // above; rows from other families keep their own channels.
             for skip in &pinning.skipped {
@@ -356,14 +391,14 @@ impl Engine {
             self.note_object_skips(std::mem::take(&mut pinning.skipped));
             self.note_learned_settled(identity);
             self.member_stops.note_refused(identity);
-            self.learn.learned_load_tally.remove(&identity);
+            self.learn.learned_load_tally.remove(&identity.numbers());
             return;
         }
         self.note_object_skips(std::mem::take(&mut pinning.skipped));
         let openers = self
             .learn
             .learned_load_tally
-            .remove(&identity)
+            .remove(&identity.numbers())
             .unwrap_or_default();
         let loads = (openers.len() as u64).max(1);
         let note = render::FirstLoadedBy {
@@ -401,7 +436,8 @@ impl Engine {
                 // The staged identity's key, so a later key rejection
                 // refuses the holds on it (attach impossible, never at the
                 // bound). Recorded for every proved input, held or not.
-                self.member_stops.note_staged_key(identity, input.key);
+                self.member_stops
+                    .note_staged_key(identity.numbers(), input.key);
                 // Dedupe by file identity (key), never by path spelling
                 // for run-learned proofs: the operator's `--prearm-module`
                 // spelling may differ lexically from the scan's display
@@ -458,7 +494,7 @@ impl Engine {
                 if !(candidate.run_learned
                     && candidate.proving_retained
                     && scan_covered.contains_key(&input.key))
-                    && !self.member_stops.staged_by_stop(&identity)
+                    && !self.member_stops.staged_by_stop(&identity.numbers())
                 {
                     row_owed = true;
                 }
@@ -471,7 +507,7 @@ impl Engine {
                 if self.inputs.is_staged(input, false) {
                     self.search_file(input.key, &input.path);
                 }
-                self.owe_table(input.key, identity, &openers);
+                self.owe_table(input.key, identity.numbers(), &openers);
             }
         }
         if fresh == 0 {
@@ -612,4 +648,17 @@ impl Engine {
             }
         }
     }
+}
+
+/// Whether `pins` holds the file with these numbers open. Only a pin with the
+/// same inode number is asked for its device.
+fn holds_file(pins: &PinnedObjects, numbers: (u64, u64)) -> bool {
+    pins.pinned().any(|object| {
+        pins.pin_for(object.id)
+            .is_some_and(|pin| pin.parts().0 == numbers.1)
+            && pins
+                .file_for(object.id)
+                .and_then(|file| file.metadata().ok())
+                .is_some_and(|meta| Stamp::of(&meta).numbers() == numbers)
+    })
 }

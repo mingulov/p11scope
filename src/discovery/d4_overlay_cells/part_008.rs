@@ -402,7 +402,7 @@ fn privileged_witness_calibration_accepts_xino_overlay_files() {
                     "{tag}: the calibration key must be the layer file's (kdev, ino)"
                 );
                 assert_eq!(
-                    witness.files[0].ino,
+                    witness.files[0].stamp.numbers().1,
                     merged_meta.ino(),
                     "{tag}: the witness fd ino must equal the merged stat ino"
                 );
@@ -465,7 +465,7 @@ fn privileged_witness_copyup_between_start_and_pin_refuses_proof() {
         )
         .expect("the witness starts on the lower-backed file");
         assert_eq!(witness.files.len(), 1, "mode {mode:?}: one calibrated file");
-        let (witness_dev, witness_ino) = (witness.files[0].dev, witness.files[0].ino);
+        let (witness_dev, witness_ino) = witness.files[0].stamp.numbers();
         // The copy-up lands between the witness start and the pre-arm pin.
         trigger_copy_up(
             &merged,
@@ -489,9 +489,7 @@ fn privileged_witness_copyup_between_start_and_pin_refuses_proof() {
             .metadata()
             .expect("fstat the pin fd");
         let matched = crate::discovery::engine::Engine::witness_pin_matches(
-            witness_dev,
-            witness_ino,
-            witness.files[0].pin,
+            witness.files[0].stamp,
             object,
             &pins,
         );
@@ -505,7 +503,7 @@ fn privileged_witness_copyup_between_start_and_pin_refuses_proof() {
             post.ino(),
             pin_meta.dev(),
             pin_meta.ino(),
-            witness.files[0].pin,
+            witness.files[0].stamp.pin(),
             pins.pin_for(object),
         );
         // The race shape, pinned: the copy-up keeps the overlay
@@ -518,10 +516,10 @@ fn privileged_witness_copyup_between_start_and_pin_refuses_proof() {
         );
         let baseline = pins.pin_for(object).expect("pin holds a baseline");
         assert_ne!(
-            witness.files[0].pin, baseline,
+            witness.files[0].stamp.pin(), baseline,
             "mode {mode:?}: the copy-up rotates the pin"
         );
-        let (_, witness_size, witness_ctime) = witness.files[0].pin.parts();
+        let (_, witness_size, witness_ctime) = witness.files[0].stamp.pin().parts();
         let (_, baseline_size, baseline_ctime) = baseline.parts();
         assert_eq!(
             witness_size, baseline_size,
@@ -580,7 +578,7 @@ fn privileged_witness_pin_without_copyup_keeps_proof() {
         )
         .expect("the witness starts on the lower-backed file");
         assert_eq!(witness.files.len(), 1, "mode {mode:?}: one calibrated file");
-        let (witness_dev, witness_ino) = (witness.files[0].dev, witness.files[0].ino);
+        let (witness_dev, witness_ino) = witness.files[0].stamp.numbers();
         // No copy-up: the pre-arm pin opens the same file state.
         let bytes = std::fs::read(&merged).expect("merged read for the pin");
         let digest = {
@@ -591,15 +589,13 @@ fn privileged_witness_pin_without_copyup_keeps_proof() {
             crate::discovery::identity::test_fixture::real_scan_pin(&merged, None, 0, &digest);
         let object = pins.pinned().next().expect("held-file pin").id;
         let matched = crate::discovery::engine::Engine::witness_pin_matches(
-            witness_dev,
-            witness_ino,
-            witness.files[0].pin,
+            witness.files[0].stamp,
             object,
             &pins,
         );
         eprintln!(
             "WITNESS_STEADY mode={mode:?} witness=({witness_dev},{witness_ino}) matched={matched} witness_pin={:?} baseline={:?}",
-            witness.files[0].pin,
+            witness.files[0].stamp.pin(),
             pins.pin_for(object),
         );
         if !matched {

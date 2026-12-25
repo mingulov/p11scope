@@ -344,10 +344,7 @@ impl OwnedChild {
         }
         let metadata = std::fs::metadata(format!("/proc/{}/exe", self.pid))?;
         // The program may have started another one in its place since then.
-        Ok(
-            FileIdentity::of(&metadata) == prepared.identity
-                && self.runs_the_confirmed_program()?,
-        )
+        Ok(Stamp::of(&metadata) == prepared.identity && self.runs_the_confirmed_program()?)
     }
 
     pub(crate) fn wait_for(

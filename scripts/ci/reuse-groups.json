@@ -1,0 +1,386 @@
+{
+ "sets": {
+  "rust": [
+   "src/**",
+   "crates/**",
+   "build.rs",
+   "build_support/**",
+   "Cargo.toml",
+   "Cargo.lock",
+   ".release-rust-version",
+   "mise.toml",
+   "third-party/**",
+   "examples/**",
+   ".cargo/**",
+   "spike/**"
+  ],
+  "test_only": [
+   "src/**/*tests/**",
+   "crates/*/tests/**"
+  ],
+  "tooling": [
+   "scripts/bench-*",
+   "scripts/lane-bench-*",
+   "scripts/lane-capability-tier-oracle.py",
+   "scripts/lane-induced-gaps-oracle-*.py",
+   "scripts/lane-inspect-doctor-oracle.py",
+   "scripts/lane-receipt-*",
+   "scripts/lane02-inputs.py",
+   "scripts/lane13-input-ledger.py",
+   "scripts/verify-capability-tier.sh",
+   "scripts/verify-induced-gaps.sh",
+   "scripts/verify-inspect-doctor.sh",
+   "scripts/verify-p11kit-remote.sh",
+   "scripts/verify-provider-matrix.sh",
+   "scripts/verify-receipt-lane02.sh",
+   "scripts/verify-receipt-lane16.sh",
+   "scripts/verify-unidentified-exe-name.sh",
+   "scripts/run-python-suites.py",
+   "scripts/python-suite-skips.json",
+   "scripts/gates.sh",
+   "scripts/release-gate.sh",
+   "scripts/check-package-preview-ci.py",
+   "scripts/download-runtime-observer.py",
+   "scripts/check-bpf-noninterference.py",
+   "scripts/bpf-noninterference-allowed.json",
+   "scripts/ci-test-partition.py",
+   "scripts/ci-rest-weights.json",
+   "scripts/ci-test-weights.json",
+   "scripts/strict-selftest.py",
+   "scripts/lint_fetch_placement.py",
+   "scripts/lint-fetch-placement.sh",
+   "scripts/run-flake-quarantine.sh",
+   "scripts/demo.sh",
+   "scripts/demo/*",
+   "scripts/tsprobe.sh",
+   "scripts/ci/assemble-package-diag.sh"
+  ],
+  "tooling_but_suite_runner": [
+   "scripts/bench-*",
+   "scripts/lane-bench-*",
+   "scripts/lane-capability-tier-oracle.py",
+   "scripts/lane-induced-gaps-oracle-*.py",
+   "scripts/lane-inspect-doctor-oracle.py",
+   "scripts/lane-receipt-*",
+   "scripts/lane02-inputs.py",
+   "scripts/lane13-input-ledger.py",
+   "scripts/verify-capability-tier.sh",
+   "scripts/verify-induced-gaps.sh",
+   "scripts/verify-inspect-doctor.sh",
+   "scripts/verify-p11kit-remote.sh",
+   "scripts/verify-provider-matrix.sh",
+   "scripts/verify-receipt-lane02.sh",
+   "scripts/verify-receipt-lane16.sh",
+   "scripts/verify-unidentified-exe-name.sh",
+   "scripts/gates.sh",
+   "scripts/release-gate.sh",
+   "scripts/check-package-preview-ci.py",
+   "scripts/download-runtime-observer.py",
+   "scripts/check-bpf-noninterference.py",
+   "scripts/bpf-noninterference-allowed.json",
+   "scripts/ci-test-partition.py",
+   "scripts/ci-rest-weights.json",
+   "scripts/ci-test-weights.json",
+   "scripts/strict-selftest.py",
+   "scripts/lint_fetch_placement.py",
+   "scripts/lint-fetch-placement.sh",
+   "scripts/run-flake-quarantine.sh",
+   "scripts/demo.sh",
+   "scripts/demo/*",
+   "scripts/tsprobe.sh",
+   "scripts/ci/assemble-package-diag.sh"
+  ],
+  "known": [
+   "docs/**",
+   "*.md",
+   "LICENSES/**",
+   "REUSE.toml",
+   ".gitignore",
+   ".gitattributes",
+   ".editorconfig",
+   "architecture/**",
+   ".github/workflows/*.yml",
+   "clippy.toml",
+   "ruff.toml",
+   "deny*.toml",
+   ".coverage-floor",
+   "deploy/**",
+   "COPYRIGHT",
+   "LICENSE",
+   "tests/*.rs",
+   "tests/python/**",
+   "tests/artifact_contracts/**",
+   "tests/architecture_guards/**",
+   "tests/artifact_contract_exec_stub/**",
+   "tests/bpf_atomic_scrub_contracts/**",
+   "tests/bpf_load_feasibility/**",
+   "tests/catalog_reader/**",
+   "tests/discovery_scan/**",
+   "tests/identity_guards/**",
+   "tests/identity_iter_standalone/**",
+   "tests/inventory_bpf_contracts/**",
+   "tests/inventory_command/**",
+   "tests/inventory_identity/**",
+   "tests/inventory_scale/**",
+   "tests/loader_gate_standalone/**",
+   "tests/manifest_pinning/**",
+   "tests/native_journal_roots/**",
+   "tests/object_journal_contracts/**",
+   "tests/object_producer_activation/**",
+   "tests/object_producer_adapters/**",
+   "tests/object_producer_owner_store/**",
+   "tests/object_producer_strip_lexer/**",
+   "tests/prearm_watch_harness/**",
+   "tests/shell/**"
+  ],
+  "privileged": [
+   "@rust",
+   "scripts/**",
+   "tests/*.json",
+   "tests/*.toml",
+   "tests/fixtures/**",
+   "tests/support/**",
+   "docs/schema/**",
+   "docs/privacy/**",
+   ".github/workflows/privileged-tests.yml"
+  ]
+ },
+ "workflows": {
+  "ci": {
+   "gates": {
+    "gate": [
+     "lint",
+     "tests",
+     "bpf_noninterference",
+     "scripts",
+     "privileged_e2e",
+     "release_preview"
+    ]
+   },
+   "groups": {
+    "lint": {
+     "jobs": [
+      "lint"
+     ],
+     "include": [
+      "**"
+     ]
+    },
+    "tests": {
+     "jobs": [
+      "tests",
+      "contracts"
+     ],
+     "include": [
+      "**"
+     ]
+    },
+    "bpf_noninterference": {
+     "jobs": [
+      "bpf-noninterference"
+     ],
+     "include": [
+      "@rust",
+      "scripts/check-bpf-noninterference.py",
+      "scripts/bpf-noninterference-allowed.json",
+      "scripts/prepare-dependencies.py",
+      "scripts/cargo.sh",
+      "scripts/ci/apt-disable-ms-source.sh",
+      "scripts/ci/reuse_*.py",
+      "scripts/ci/reuse-groups.json",
+      ".github/workflows/ci.yml",
+      ".github/workflows/ci-bpf-noninterference.yml"
+     ],
+     "exclude": [
+      "@test_only"
+     ]
+    },
+    "scripts": {
+     "jobs": [
+      "scripts"
+     ],
+     "include": [
+      "**"
+     ]
+    },
+    "privileged_e2e": {
+     "jobs": [
+      "privileged-e2e"
+     ],
+     "include": [
+      "**"
+     ],
+     "optional": true,
+     "on_request": true,
+     "reuse": false
+    },
+    "release_preview": {
+     "jobs": [
+      "release-preview"
+     ],
+     "include": [
+      "**"
+     ],
+     "optional": true,
+     "on_request": true,
+     "reuse": false
+    }
+   },
+   "support": {},
+   "exempt": {
+    "quarantine": "reruns the failures of an already red run",
+    "package-delivery": "manual delivery route with its own verdict",
+    "docker-delivery": "manual delivery route with its own verdict",
+    "kubernetes-delivery": "manual delivery route with its own verdict"
+   }
+  },
+  "privileged-tests": {
+   "gates": {
+    "gate": [
+     "lib",
+     "kernels",
+     "installed"
+    ],
+    "gate-full": [
+     "full"
+    ]
+   },
+   "groups": {
+    "lib": {
+     "jobs": [
+      "lib"
+     ],
+     "variant": [
+      "campaign"
+     ],
+     "include": [
+      "@privileged",
+      ".github/workflows/privileged-lib.yml",
+      "docs/usage.md",
+      "deploy/README.md"
+     ],
+     "exclude": [
+      "@tooling"
+     ]
+    },
+    "kernels": {
+     "jobs": [
+      "kernels"
+     ],
+     "variant": [
+      "campaign"
+     ],
+     "include": [
+      "@privileged",
+      ".github/workflows/privileged-kernels.yml",
+      "tests/run_tree.rs",
+      "tests/run_tree/**",
+      "tests/module_only_cli.rs",
+      "tests/module_only/**",
+      "tests/prearm_witness_cli.rs",
+      "tests/prearm_witness_cli/**"
+     ],
+     "exclude": [
+      "@tooling",
+      "@test_only"
+     ]
+    },
+    "installed": {
+     "jobs": [
+      "installed"
+     ],
+     "include": [
+      "@privileged",
+      ".github/workflows/privileged-installed.yml",
+      "deploy/**",
+      "tests/output_owner.rs",
+      "tests/output_recovery_process.rs",
+      "tests/pause.rs",
+      "tests/run_abandon_report.rs",
+      "tests/run_lifecycle.rs",
+      "tests/t2_cold_start.rs",
+      "tests/ux_journeys.rs",
+      "tests/ux_journeys/**",
+      "tests/browser/**",
+      "tests/python/test_openssl_pkcs11_cells.py",
+      "tests/python/test_browser_cells.py",
+      "docs/notes/**"
+     ],
+     "exclude": [
+      "@tooling_but_suite_runner",
+      "@test_only"
+     ]
+    },
+    "full": {
+     "jobs": [
+      "full"
+     ],
+     "optional": false,
+     "on_request": true,
+     "include": [
+      "@privileged",
+      ".github/workflows/privileged-full.yml",
+      "docs/notes/**"
+     ],
+     "exclude": [
+      "@tooling",
+      "@test_only"
+     ]
+    }
+   },
+   "support": {
+    "privileged-build": [
+     "lib",
+     "kernels"
+    ],
+    "release-build": [
+     "kernels",
+     "installed",
+     "full"
+    ],
+    "privileged-build-journal": [
+     "lib"
+    ],
+    "gate1-build-check": [
+     "kernels"
+    ]
+   },
+   "exempt": {}
+  },
+  "upgrade-cells": {
+   "gates": {
+    "gate": [
+     "upgrade"
+    ]
+   },
+   "groups": {
+    "upgrade": {
+     "jobs": [
+      "package-v072",
+      "upgrade-checks"
+     ],
+     "include": [
+      "@rust",
+      "scripts/**",
+      "tests/fixtures/**",
+      "tests/python/test_release_timeout_budget.py",
+      "deploy/**",
+      "docs/install.md",
+      "docs/schema/**",
+      "docs/releases/**",
+      "docs/privacy/**",
+      "LICENSES/**",
+      "README.md",
+      ".github/workflows/upgrade-cells.yml"
+     ],
+     "exclude": [
+      "@tooling",
+      "@test_only"
+     ]
+    }
+   },
+   "support": {},
+   "exempt": {}
+  }
+ }
+}

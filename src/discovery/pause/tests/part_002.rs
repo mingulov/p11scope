@@ -1,3 +1,54 @@
+    /// Drives the real `arm` (not `arm_for_test`) so the hold snapshots
+    /// the arm clock, then points the scripted authorization at the won
+    /// REQUESTED the service cycle consumes. `arm_now` is consumed first.
+    fn armed_hold_coordinator(io: &mut FakeIo, arm_now: Result<u64, String>) -> PauseCoordinator {
+        io.now.push_front(arm_now);
+        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+        assert_eq!(coordinator.arm(&mut *io).unwrap(), ArmResult::Armed);
+        io.authorization = Some(PAUSE_REQUESTED);
+        coordinator
+    }
+
+    /// The first completed pause cycle freezes the from-start hold: the
+    /// arm lower bound plus the last stopped sample before the resume. A
+    /// re-arm and a second completed cycle neither move the frozen end nor
+    /// replace the first arm's start.
+    #[test]
+    fn pause_hold_freezes_first_hold_at_resume() {
+        let mut io = successful_io(vec![record(10, 0, false)]);
+        io.resume_authorization = Some(None);
+        let mut coordinator = armed_hold_coordinator(&mut io, Ok(5));
+        coordinator.successors_left = 0;
+
+        coordinator.service(&mut io).unwrap();
+
+        assert_eq!(coordinator.counters(), PauseCounters::confirmed(1));
+        let frozen = PauseGateHold {
+            start_ns: Some(5),
+            end_ns: Some(2_000_016),
+            continuous: true,
+        };
+        assert_eq!(coordinator.pause_hold(), Some(frozen));
+
+        // Re-arm after the freeze: the live arm moves, the snapshot stays.
+        io.now.push_front(Ok(20));
+        assert_eq!(coordinator.arm(&mut io).unwrap(), ArmResult::Armed);
+        io.authorization = Some(PAUSE_REQUESTED);
+        io.resume_authorization = Some(Some(PAUSE_REQUESTED));
+        io.queue = VecDeque::from([
+            Ok(Some(DiscoveryItem::Record(record(25, 0, false)))),
+            Ok(None),
+            Ok(None),
+        ]);
+        io.now.push_back(Ok(26));
+        io.now.push_back(Ok(27));
+        io.states = VecDeque::from([Ok(stopped()), Ok(stopped()), Ok(stopped())]);
+
+        coordinator.service(&mut io).unwrap();
+
+        assert_eq!(coordinator.counters(), PauseCounters::confirmed(2));
+        assert_eq!(coordinator.pause_hold(), Some(frozen));
+    }
 
     /// A cycle that fails after stopping voids the from-start claim and
     /// publishes no end: without a completing resume nothing freezes.

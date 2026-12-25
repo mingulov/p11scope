@@ -87,7 +87,7 @@ impl ExeIdentity {
     /// A `/proc/<pid>/exe` link text without the marker the kernel appends
     /// once the file has no name left.
     pub(crate) fn display_path(mut link: String) -> String {
-        if let Some(name) = link.strip_suffix(" (deleted)") {
+        if let Some(name) = scopekit_procfs::maps::deleted_name_str(&link) {
             link.truncate(name.len());
         }
         link

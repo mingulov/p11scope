@@ -10,9 +10,7 @@ use super::*;
 /// own row.
 /// The kernel word of one rendered device pair.
 fn kdev(major: u64, minor: u64) -> u64 {
-    scopekit_identity::MapsDev { major, minor }
-        .to_kernel()
-        .word()
+    scopekit_identity::KernelDev::of_pair(scopekit_procfs::maps::Device { major, minor }).word()
 }
 
 #[test]

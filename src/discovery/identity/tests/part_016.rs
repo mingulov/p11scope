@@ -587,7 +587,7 @@
         // itself (reflexivity the join's member check assumes) and
         // merges with the observer-side pin of the same file.
         let key = ObjectKey {
-            device: shared_dev.into(),
+            device: shared_dev,
             inode: observer.metadata().expect("stat").ino(),
         };
         let spelling = file_path.to_str().expect("utf8 file").to_owned();

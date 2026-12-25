@@ -118,7 +118,7 @@ pub(in crate::discovery::scan) fn plain_rule(key: ObjectKey, held: &MappedFile) 
         .is_some_and(|magic| IMAGE_FILESYSTEMS.contains(&magic))
     {
         Plain::No
-    } else if held.key_is_identity(p11scope_manifest::identity::maps_file_key(key)) {
+    } else if held.key_is_identity(key) {
         Plain::ByKey
     } else if held.fs_magic == Some(scopekit_identity::file::allowlist::BTRFS_SUPER_MAGIC) {
         Plain::ByEveryRange

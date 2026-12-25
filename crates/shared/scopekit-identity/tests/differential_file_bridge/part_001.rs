@@ -7,10 +7,12 @@ use scopekit_identity::file::guard::{
     original_file_witness_required, path_is_deleted_marker, pin_proof_assembly, pin_proof_outcome,
     range_path_is_deleted_marker, range_proof_verdict,
 };
-use scopekit_identity::file::keys::{MapsFileKey, StatFileId};
+use scopekit_identity::file::keys::StatFileId;
+use scopekit_identity::file::rows::row_hint;
+use scopekit_procfs::maps::ObjectKey;
 use scopekit_identity::file::map_files::{
     MAP_FILES_NAME_LEN, MapFilesDir, MapFilesRefusal, map_files_entry_file,
-    map_files_entry_identity, map_files_fallback_triggered, map_files_identity, restated_fd_key,
+    map_files_entry_identity, map_files_fallback_triggered, map_files_identity,
     self_mapped_file, write_map_files_name,
 };
 use scopekit_identity::file::mapped::{MappedFile, check_same_scanned_file};
@@ -63,9 +65,7 @@ mod oracle {
     }
 
     /// Copy of `FileIdentity` (`src/discovery/identity/file_proofs_keys.rs:54`).
-    /// Supporting shape for the bridge signatures; the `of`
-    /// constructor's frozen copy lives in `differential_file_keys.rs`
-    /// (the `MIRRORS.toml` row points there, not here).
+    /// Supporting shape for the bridge signatures.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
     pub struct FileIdentity {
         pub dev: u64,
@@ -687,7 +687,7 @@ fn bridge_matrix_matches_oracle_and_expectation() {
             identity: StatFileId::from_word(dev, sino),
             fs_magic: magic,
         };
-        let key = MapsFileKey::from_row(kmajor, kminor, kino);
+        let key = ObjectKey::from_row(kmajor, kminor, kino);
         let oracle_held = oracle::MappedFile {
             identity: oracle::FileIdentity { dev, ino: sino },
             fs_magic: magic,

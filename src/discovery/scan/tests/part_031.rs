@@ -25,7 +25,7 @@ impl PlainFileFixture {
             identity: Self::identity(&fixture.mapped.metadata().unwrap()),
             fs_magic: Some(fixture.fs_magic),
         };
-        if !named.key_is_identity(p11scope_manifest::identity::maps_file_key(fixture.key())) {
+        if !named.key_is_identity(fixture.key()) {
             fixture.fs_magic = scopekit_identity::file::allowlist::BTRFS_SUPER_MAGIC;
         }
         fixture

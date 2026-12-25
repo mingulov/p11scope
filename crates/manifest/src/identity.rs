@@ -42,9 +42,7 @@ use scopekit_heldfile::{
     CappedRead, hex, read_object_bytes_capped_with_digest, read_object_bytes_with_digest,
 };
 #[cfg(feature = "identify")]
-use scopekit_identity::file::keys::MapsFileKey;
-#[cfg(feature = "identify")]
-use scopekit_procfs::maps::{Device, ObjectKey};
+use scopekit_procfs::maps::ObjectKey;
 
 #[cfg(feature = "identify")]
 mod proof_gaps;
@@ -344,23 +342,17 @@ fn unavailable(note: String) -> ObjectIdentity {
     }
 }
 
-/// The identity owner's form of a parsed maps row key: the split-identity
-/// proofs in `scopekit_identity::file::probe` take and return it.
+/// Returns its argument. The pin and handle tables still call it from the
+/// time when a maps row had two key types; it goes with their next change.
 #[cfg(feature = "identify")]
-pub fn maps_file_key(key: ObjectKey) -> MapsFileKey {
-    MapsFileKey::from_row(key.device.major, key.device.minor, key.inode)
+pub fn maps_file_key(key: ObjectKey) -> ObjectKey {
+    key
 }
 
-/// The maps row key for a probed kernel rendering.
+/// Returns its argument, like [`maps_file_key`].
 #[cfg(feature = "identify")]
-pub fn maps_object_key(key: MapsFileKey) -> ObjectKey {
-    ObjectKey {
-        device: Device {
-            major: key.dev.major,
-            minor: key.dev.minor,
-        },
-        inode: key.ino,
-    }
+pub fn maps_object_key(key: ObjectKey) -> ObjectKey {
+    key
 }
 
 #[cfg(feature = "identify")]

@@ -1,13 +1,13 @@
 
 use probe_fixtures::{ErrProbe, FakeProbe};
 
-fn to_oracle(key: MapsFileKey) -> oracle::ObjectKey {
+fn to_oracle(key: ObjectKey) -> oracle::ObjectKey {
     oracle::ObjectKey {
         device: oracle::Device {
-            major: key.dev.major,
-            minor: key.dev.minor,
+            major: key.device.major,
+            minor: key.device.minor,
         },
-        inode: key.ino,
+        inode: key.inode,
     }
 }
 
@@ -229,11 +229,11 @@ fn kernel_render_matches_oracle() {
     let got = got.expect("a mapped temp file must render");
     let want = want.expect("the oracle must render the same file");
     assert_eq!(
-        (got.dev.major, got.dev.minor, got.ino),
+        (got.device.major, got.device.minor, got.inode),
         (want.device.major, want.device.minor, want.inode)
     );
     use std::os::unix::fs::MetadataExt as _;
-    assert_eq!(got.ino, file.metadata().unwrap().ino());
+    assert_eq!(got.inode, file.metadata().unwrap().ino());
     // The probe mapping does not linger on any side. Match the full
     // temp path: parallel tests map same-named files in their own dirs.
     let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
@@ -326,12 +326,12 @@ fn self_maps_reader_matrix_matches_oracle() {
         let want =
             oracle::read_self_maps_key_for_reader(*addr, &mut oracle_budget, &mut oracle_reader);
         assert_eq!(
-            got.map(|key| (key.dev.major, key.dev.minor, key.ino)),
+            got.map(|key| (key.device.major, key.device.minor, key.inode)),
             want.map(|key| (key.device.major, key.device.minor, key.inode)),
             "{why}: crate vs oracle"
         );
         assert_eq!(
-            got.map(|key| (key.dev.major, key.dev.minor, key.ino)),
+            got.map(|key| (key.device.major, key.device.minor, key.inode)),
             *expected,
             "{why}: expected"
         );
@@ -355,7 +355,7 @@ fn self_maps_reader_matrix_matches_oracle() {
     let got = read_self_maps_key_for(base as u64, &mut budget).unwrap();
     let want = oracle::read_self_maps_key_for(base as u64, &mut oracle_budget).unwrap();
     assert_eq!(
-        (got.dev.major, got.dev.minor, got.ino),
+        (got.device.major, got.device.minor, got.inode),
         (want.device.major, want.device.minor, want.inode)
     );
     unsafe {
@@ -541,12 +541,12 @@ fn scattered_interrupts_reset_the_bound_on_both_sides() {
     let want =
         oracle::read_self_maps_key_for_reader(0x1500, &mut oracle_budget, &mut oracle_reader);
     assert_eq!(
-        got.map(|key| (key.dev.major, key.dev.minor, key.ino)),
+        got.map(|key| (key.device.major, key.device.minor, key.inode)),
         want.map(|key| (key.device.major, key.device.minor, key.inode)),
         "crate vs oracle"
     );
     assert_eq!(
-        got.map(|key| (key.dev.major, key.dev.minor, key.ino)),
+        got.map(|key| (key.device.major, key.device.minor, key.inode)),
         Some((0, 0x23, 45598)),
         "expected"
     );
@@ -595,12 +595,12 @@ fn over_reported_reads_are_clamped_on_both_sides() {
     let want =
         oracle::read_self_maps_key_for_reader(0x1500, &mut oracle_budget, &mut oracle_reader);
     assert_eq!(
-        got.map(|key| (key.dev.major, key.dev.minor, key.ino)),
+        got.map(|key| (key.device.major, key.device.minor, key.inode)),
         want.map(|key| (key.device.major, key.device.minor, key.inode)),
         "crate vs oracle"
     );
     assert_eq!(
-        got.map(|key| (key.dev.major, key.dev.minor, key.ino)),
+        got.map(|key| (key.device.major, key.device.minor, key.inode)),
         Some((0, 0x23, 45598)),
         "expected"
     );
@@ -641,10 +641,10 @@ fn reader_charges_match_oracle_exactly() {
 }
 
 #[test]
-fn opened_matches_matrix_and_consultation_match_oracle() {
+fn row_means_matrix_and_consultation() {
     let (path, file) = probe_tempfile("opened");
-    let fd = MapsFileKey::from_row(0, 41, 100);
-    let maps = MapsFileKey::from_row(0, 21, 100);
+    let fd = ObjectKey::from_row(0, 41, 100);
+    let maps = ObjectKey::from_row(0, 21, 100);
     // Each case: (overlay, btrfs, answer, fd, maps, expected, fs-calls, render-calls).
     let cases = [
         // Equal keys accept without consulting the probe at all.
@@ -710,28 +710,13 @@ fn opened_matches_matrix_and_consultation_match_oracle() {
     ];
     for (overlay, btrfs, answer, fd, maps, expected, fs_calls, render_calls, why) in cases {
         let probe = FakeProbe::new(overlay, btrfs, answer);
-        let oracle_probe = FakeProbe::new(overlay, btrfs, answer);
         let mut budget = UnboundedProbeBudget;
-        let mut oracle_budget = oracle::UnboundedProbeBudget;
-        let got = opened_file_matches_maps(&file, fd, maps, &mut budget, &probe);
-        let want = oracle::opened_file_matches_maps(
-            &file,
-            to_oracle(fd),
-            to_oracle(maps),
-            &mut oracle_budget,
-            &oracle_probe,
-        );
-        assert_eq!(got, want, "{why}: crate vs oracle");
+        let got = row_means(maps, fd, &file, &mut budget, &probe);
         assert_eq!(got, expected, "{why}: expected");
         assert_eq!(
             probe.counts(),
             (fs_calls, render_calls),
             "{why}: consultation"
-        );
-        assert_eq!(
-            oracle_probe.counts(),
-            (fs_calls, render_calls),
-            "{why}: oracle consultation"
         );
     }
     // An empty file on overlay refuses without rendering.
@@ -739,23 +724,8 @@ fn opened_matches_matrix_and_consultation_match_oracle() {
     std::fs::write(&empty_path, b"").unwrap();
     let empty = std::fs::File::open(&empty_path).unwrap();
     let probe = FakeProbe::new(true, false, Some(maps));
-    let oracle_probe = FakeProbe::new(true, false, Some(maps));
     let mut budget = UnboundedProbeBudget;
-    let mut oracle_budget = oracle::UnboundedProbeBudget;
-    assert!(!opened_file_matches_maps(
-        &empty,
-        fd,
-        maps,
-        &mut budget,
-        &probe
-    ));
-    assert!(!oracle::opened_file_matches_maps(
-        &empty,
-        to_oracle(fd),
-        to_oracle(maps),
-        &mut oracle_budget,
-        &oracle_probe
-    ));
+    assert!(!row_means(maps, fd, &empty, &mut budget, &probe));
     assert_eq!(probe.counts(), (1, 0));
     std::fs::remove_file(&path).ok();
     std::fs::remove_file(&empty_path).ok();
@@ -764,8 +734,8 @@ fn opened_matches_matrix_and_consultation_match_oracle() {
 #[test]
 fn fallback_matrix_matches_oracle() {
     let (path, file) = probe_tempfile("fallback");
-    let fd = MapsFileKey::from_row(0, 41, 100);
-    let rendered = MapsFileKey::from_row(0, 21, 100);
+    let fd = ObjectKey::from_row(0, 41, 100);
+    let rendered = ObjectKey::from_row(0, 21, 100);
     // Each case: (overlay, btrfs, answer, expected detailed).
     let cases = [
         (
@@ -818,7 +788,7 @@ fn fallback_matrix_matches_oracle() {
         );
         let want = match want {
             oracle::SelfMappedFallback::Split(key) => SelfMappedFallback::Split(
-                MapsFileKey::from_row(key.device.major, key.device.minor, key.inode),
+                ObjectKey::from_row(key.device.major, key.device.minor, key.inode),
             ),
             oracle::SelfMappedFallback::Agrees => SelfMappedFallback::Agrees,
             oracle::SelfMappedFallback::Inconclusive => SelfMappedFallback::Inconclusive,
@@ -847,7 +817,7 @@ fn fallback_matrix_matches_oracle() {
                 &oracle_probe
             )
             .map(|key| (key.device.major, key.device.minor, key.inode)),
-            expected_key.map(|key| (key.dev.major, key.dev.minor, key.ino)),
+            expected_key.map(|key| (key.device.major, key.device.minor, key.inode)),
             "{why}: oracle key form"
         );
     }
@@ -871,7 +841,7 @@ fn stat_failure_is_inconclusive_on_both_sides() {
         "the chosen fd must not be open"
     );
     let file = std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_fd(NEVER_OPEN_FD) });
-    let fd = MapsFileKey::from_row(0, 41, 100);
+    let fd = ObjectKey::from_row(0, 41, 100);
     let probe = FakeProbe::new(true, false, None);
     let oracle_probe = FakeProbe::new(true, false, None);
     let mut budget = UnboundedProbeBudget;

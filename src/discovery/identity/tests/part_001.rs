@@ -564,8 +564,26 @@
             }
         }
         assert_ne!(split_fd_key, maps_key);
+        /// Asks the kernel also on a file system whose rows are known to
+        /// show what fstat does, so that this runs everywhere.
+        struct AskAlways;
+        impl SelfMappingProbe for AskAlways {
+            fn fd_is_on_overlayfs(&self, _file: &std::fs::File) -> bool {
+                true
+            }
+            fn fd_is_on_btrfs(&self, _file: &std::fs::File) -> bool {
+                false
+            }
+            fn kernel_maps_key(
+                &self,
+                file: &std::fs::File,
+                budget: &mut dyn scopekit_heldfile::ProbeBudget,
+            ) -> Option<ObjectKey> {
+                KernelSelfMappingProbe.kernel_maps_key(file, budget)
+            }
+        }
         assert!(
-            check_unresolved_key(&file, split_fd_key, maps_key, &mut budget).is_ok(),
+            opened_file_matches_maps(&file, split_fd_key, maps_key, &mut budget, &AskAlways),
             "the kernel rendering bridges the split identity"
         );
         // Negative: a foreign fd never stands for this maps key.
@@ -573,7 +591,7 @@
         let foreign_path = second_owned_object(&foreign_dir);
         let foreign = scopekit_heldfile::open_object(&foreign_path).unwrap();
         assert!(
-            !check_unresolved_key(&foreign, split_fd_key, maps_key, &mut budget).is_ok(),
+            !opened_file_matches_maps(&foreign, split_fd_key, maps_key, &mut budget, &AskAlways),
             "a foreign fd must refuse"
         );
     }

@@ -14,16 +14,17 @@
 //! so no arm passes vacuously.
 
 use scopekit_heldfile::{ProbeBudget, UnboundedProbeBudget};
-use scopekit_identity::dev::{MapsDev, StatDev};
+use scopekit_identity::dev::StatDev;
 use scopekit_identity::file::allowlist::{BTRFS_SUPER_MAGIC, KEY_IS_IDENTITY_FILESYSTEMS};
 use scopekit_identity::file::change::pin_of;
 use scopekit_identity::file::guard::{
     RangeProofVerdict, path_is_deleted_marker, range_proof_verdict,
 };
-use scopekit_identity::file::keys::{MapsFileKey, StatFileId};
+use scopekit_identity::file::keys::StatFileId;
 use scopekit_identity::file::map_files::MapFilesDir;
 use scopekit_identity::file::mapped::MappedFile;
 use scopekit_identity::file::probe::{has_mappable_bytes, read_self_maps_key_for_reader};
+use scopekit_procfs::maps::{Device, ObjectKey};
 use std::io::Read as _;
 use std::os::unix::fs::MetadataExt as _;
 
@@ -285,7 +286,7 @@ fn scopebase_rename_keeps_the_mapped_object() {
     let mut reader = &maps[..];
     let key = read_self_maps_key_for_reader(addr, &mut budget, &mut reader)
         .expect("renamed row resolves");
-    assert_eq!(key.ino, before);
+    assert_eq!(key.inode, before);
     unmap(addr as *mut libc::c_void);
     std::fs::remove_file(&renamed).ok();
     std::fs::remove_dir(&dir).ok();
@@ -332,7 +333,7 @@ fn scopebase_stat_vs_maps_renders_like_for_like() {
     let (_, _, major, minor, ino, _) = own_maps_row(addr);
     let stat = file.metadata().unwrap();
     let decoded = StatDev::from_word(stat.dev()).decode();
-    let rendered = MapsDev { major, minor };
+    let rendered = Device { major, minor };
     if decoded == rendered {
         eprintln!(
             "stat-vs-maps agrees here (dev {} ino {})",
@@ -361,10 +362,7 @@ fn scopebase_stat_vs_maps_renders_like_for_like() {
     let mut reader = &maps[..];
     let key =
         read_self_maps_key_for_reader(addr, &mut budget, &mut reader).expect("live row resolves");
-    assert_eq!((key.dev.major, key.dev.minor, key.ino), (major, minor, ino));
-    // And the maps key of this row equals a maps key built from the
-    // same row, never a stat word.
-    assert_eq!(key, MapsFileKey::from_row(major, minor, ino));
+    assert_eq!(key, ObjectKey::from_row(major, minor, ino));
     unmap(addr as *mut libc::c_void);
     std::fs::remove_file(&path).ok();
     std::fs::remove_dir(&dir).ok();

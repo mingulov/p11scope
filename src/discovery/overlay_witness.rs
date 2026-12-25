@@ -750,7 +750,7 @@ fn prove_original_file_inner(
     let examined = ExaminedObject {
         key,
         identity: held.identity,
-        key_is_identity: held.key_is_identity(p11scope_manifest::identity::maps_file_key(key)),
+        key_is_identity: held.key_is_identity(key),
     };
     if !custody.offer(scan, examined, anchor) {
         return unavailable(offer_failure_stage(custody.deny_for(scan, examined.key)));

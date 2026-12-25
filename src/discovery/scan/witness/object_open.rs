@@ -5,8 +5,7 @@
 //! Opening a mapped object and guarding its identity.
 
 use super::*;
-use crate::discovery::identity::{check_opened_key, check_unresolved_key, note_map_files_lacking};
-use p11scope_manifest::identity::maps_file_key;
+use crate::discovery::identity::{check_opened_key, note_map_files_lacking};
 use scopekit_identity::file::guard::{GuardRange, mapped_guard_outcome};
 use scopekit_identity::file::map_files::MapFilesRefusal;
 
@@ -218,7 +217,7 @@ pub(in crate::discovery::scan) fn map_files_open_proven(
                         )));
                     }
                 };
-                if let Err(reason) = check_unresolved_key(&file, fd_key, key, budget) {
+                if let Err(reason) = check_opened_key(&file, fd_key, key, budget) {
                     return Err(MapFilesRefusal::Refused(reason));
                 }
             }
@@ -435,15 +434,9 @@ pub(in crate::discovery::scan) fn opened_file_identity_guard(
         // instead — a stranger still refuses. (Target-root opens always
         // resolve above; only a join reaches this arm.)
         Err(error) if p11scope_manifest::identity::is_missing_mount_id_error(&error) => {
-            let metadata = file.metadata().map_err(|error| error.to_string())?;
-            let fd_key = ObjectKey {
-                device: Device {
-                    major: u64::from(libc::major(metadata.dev())),
-                    minor: u64::from(libc::minor(metadata.dev())),
-                },
-                inode: metadata.ino(),
-            };
-            check_unresolved_key(file, fd_key, expected, budget)
+            let hint =
+                scopekit_identity::file::rows::row_hint(file).map_err(|error| error.to_string())?;
+            check_opened_key(file, hint, expected, budget)
         }
         Err(error) => Err(error),
     }
@@ -507,10 +500,5 @@ pub(crate) fn mapped_file_guard(
             identity,
         })
         .collect();
-    mapped_guard_outcome(
-        Some(held),
-        maps_file_key(key),
-        &ranges,
-        &mut note_map_files_lacking,
-    )
+    mapped_guard_outcome(Some(held), key, &ranges, &mut note_map_files_lacking)
 }

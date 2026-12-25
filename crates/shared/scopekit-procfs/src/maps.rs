@@ -12,7 +12,12 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::path::PathBuf;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// The rendered `major:minor` pair of a maps row or a mount-table row.
+///
+/// Never one of the two number layouts a device also has: the kernel's word
+/// and the `st_dev` of `fstat` are types of `scopekit-identity`, which
+/// converts them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Device {
     pub major: u64,
     pub minor: u64,
@@ -29,13 +34,24 @@ pub struct Device {
 ///  - two files, one key — an inode number is unique only within a filesystem. On
 ///    btrfs it is not even unique within one: subvolumes number inodes independently
 ///    while maps renders the one filesystem-wide `s_dev`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+///
+/// Good only inside the listing it was read from: two keys of different
+/// listings may be equal and name two files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ObjectKey {
     pub device: Device,
     pub inode: u64,
 }
 
 impl ObjectKey {
+    /// The key a row with these numbers has.
+    pub const fn from_row(major: u64, minor: u64, inode: u64) -> Self {
+        Self {
+            device: Device { major, minor },
+            inode,
+        }
+    }
+
     pub fn of(entry: &MapEntry) -> Self {
         Self {
             device: entry.device,
@@ -335,10 +351,24 @@ impl<'a> MapIndex<'a> {
     }
 }
 
+/// What the kernel appends to the name of a file that has no name left.
+pub const DELETED_MARK: &str = " (deleted)";
+
+/// The name before the kernel's [`DELETED_MARK`]; `None` without the mark.
+/// A file may be called that itself: the text cannot tell.
+pub fn deleted_name(raw: &[u8]) -> Option<&[u8]> {
+    raw.strip_suffix(DELETED_MARK.as_bytes())
+}
+
+/// [`deleted_name`] of a text.
+pub fn deleted_name_str(raw: &str) -> Option<&str> {
+    deleted_name(raw.as_bytes()).map(|name| &raw[..name.len()])
+}
+
 pub fn mapped_path(raw: &[u8]) -> MappedPath {
     let unusable = if raw.windows(4).any(|window| window == b"\\012") {
         Some("ambiguous \\012 pathname")
-    } else if raw.ends_with(b" (deleted)") {
+    } else if deleted_name(raw).is_some() {
         Some("deleted mapping")
     } else {
         None
@@ -394,6 +424,24 @@ mod tests {
 7f2b40000000-7f2b40021000 r-xp 00021000 08:01 999 /opt/with space/lib.so
 7f2b50000000-7f2b50001000 r--p 00002000 08:01 998 /usr/lib/gone.so (deleted)
 ";
+
+    #[test]
+    fn the_deleted_mark_comes_off_the_end_only() {
+        assert_eq!(
+            deleted_name(b"/lib/x.so (deleted)"),
+            Some(&b"/lib/x.so"[..])
+        );
+        assert_eq!(deleted_name(b"/lib/x.so"), None);
+        assert_eq!(deleted_name(b"/lib/x.so (deleted) "), None);
+        assert_eq!(
+            deleted_name(b"/lib/\xff (deleted)"),
+            Some(&b"/lib/\xff"[..])
+        );
+        // One mark: the file itself was called so.
+        let twice = "/opt/\u{5de5} (deleted) (deleted)";
+        assert_eq!(deleted_name_str(twice), Some("/opt/\u{5de5} (deleted)"));
+        assert_eq!(deleted_name_str("/opt/app"), None);
+    }
 
     #[test]
     fn parses_entries_and_preserves_path_bytes() {

@@ -46,7 +46,7 @@ fn unified_cgroup_path(cgroup: &str) -> Option<&str> {
         return None;
     }
     let path = cgroup_v2_path(cgroup)?;
-    let path = path.strip_suffix(" (deleted)").unwrap_or(path);
+    let path = scopekit_procfs::maps::deleted_name_str(path).unwrap_or(path);
     if path.starts_with("/../") {
         return None;
     }

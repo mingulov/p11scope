@@ -7,7 +7,7 @@ authors = ["Denis Mingulov <denis@mingulov.com>"]
 edition = "2024"
 rust-version = "1.99"
 license = "GPL-3.0-or-later"
-description = "Linux identity types and proofs: device domains, file keys, process pins, mount and executable identity (build-beside port; no callers yet)"
+description = "Linux identity types and proofs: device domains, file keys, a maps row against an opened file"
 publish = false
 
 [lib]
@@ -23,10 +23,3 @@ libc = "0.2"
 scopekit-credit = { version = "0.0.0", path = "../scopekit-credit", optional = true }
 scopekit-heldfile = { version = "0.0.0", path = "../scopekit-heldfile" }
 scopekit-procfs = { version = "0.0.0", path = "../scopekit-procfs" }
-
-[dev-dependencies]
-# Temporary differential-test oracle for the kernel-word conversions
-# (plan 2.8 rule 3): removed at the crate's switch packet, when the
-# differential tests become recorded corpora. Needs its row in
-# architecture/crates.toml (baseline lane) naming that packet.
-p11scope-manifest = { version = "0.0.0", path = "../../manifest", features = ["identify"] }

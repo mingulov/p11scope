@@ -240,7 +240,7 @@ pub(in crate::inventory_present) fn admitted_provider_file_names(
 /// yields itself and never matches a provider name.
 pub(in crate::inventory_present) fn replaced_subject_file_name(subject: &str) -> &str {
     let base = subject.rsplit('/').next().unwrap_or(subject);
-    base.strip_suffix(" (deleted)").unwrap_or(base)
+    scopekit_procfs::maps::deleted_name_str(base).unwrap_or(base)
 }
 
 /// One replaced-files family's concise display: exact distinct-file

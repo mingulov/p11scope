@@ -256,11 +256,10 @@ fn exec_pair(mapped: (u64, u64), overlay: Option<OverlayFile>, by_path: bool) ->
         return mapped;
     };
     let (major, minor) = file.mount_dev;
-    let device = scopekit_identity::dev::MapsDev::from(scopekit_procfs::maps::Device {
+    let device = scopekit_identity::dev::KernelDev::of_pair(scopekit_procfs::maps::Device {
         major: u64::from(major),
         minor: u64::from(minor),
     })
-    .to_kernel()
     .word();
     if mapped.0 == device || file.stat_dev != file.mount_dev {
         return mapped;
@@ -273,7 +272,7 @@ fn exec_pair(mapped: (u64, u64), overlay: Option<OverlayFile>, by_path: bool) ->
 
 /// Parse our own maps for the mapping covering `addr`: `(dev, ino)`
 /// with the device reconstructed from the hex major:minor pair
-/// through the one shared kernel encode ([`scopekit_identity::dev::MapsDev::to_kernel`]), so the
+/// through the one shared kernel encode ([`scopekit_identity::dev::KernelDev::of_pair`]), so the
 /// pair compares like for like with the kernel's raw `s_dev` word.
 /// `libc::makedev` builds the userspace `st_dev` layout instead and
 /// must never meet a maps pair. Malformed lines are skipped, never fatal.
@@ -283,9 +282,7 @@ fn maps_identity_at(maps: &[u8], addr: u64) -> Option<(u64, u64)> {
         .find(|entry| (entry.start..entry.end).contains(&addr))
         .map(|entry| {
             (
-                scopekit_identity::dev::MapsDev::from(entry.device)
-                    .to_kernel()
-                    .word(),
+                scopekit_identity::dev::KernelDev::of_pair(entry.device).word(),
                 entry.inode,
             )
         })

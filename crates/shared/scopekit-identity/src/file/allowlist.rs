@@ -27,9 +27,9 @@ pub const OVERLAYFS_SUPER_MAGIC: u64 = 0x794c_7630;
 /// the overlay split, so the same self-mapping proof applies.
 pub const BTRFS_SUPER_MAGIC: u64 = 0x9123_683e;
 
-/// Tmpfs `f_type`: pinned here only because the bridge corpus asserts
-/// it is *absent* from [`KEY_IS_IDENTITY_FILESYSTEMS`] (wrapping
-/// 32-bit inode numbers without `inode64`).
+/// Tmpfs `f_type`: absent from [`KEY_IS_IDENTITY_FILESYSTEMS`] (wrapping
+/// 32-bit inode numbers without `inode64`), while its maps rows do show the
+/// numbers of `fstat` ([`row_shows_fstat_numbers`]).
 pub const TMPFS_SUPER_MAGIC: u64 = 0x0102_1994;
 
 /// Filesystems on which a maps key is one file: one superblock renders
@@ -78,6 +78,14 @@ pub fn maps_key_is_identity(fs_magic: u64) -> bool {
         .any(|(allowed, _)| *allowed == fs_magic)
 }
 
+/// Whether a maps row shows the numbers `fstat` gives for the same file:
+/// ext2/3/4, XFS, squashfs, EROFS and tmpfs. There a row with other numbers
+/// is another file, and the kernel need not be asked. Btrfs and overlayfs
+/// show others; what a file system not named here does is not known.
+pub fn row_shows_fstat_numbers(fs_magic: u64) -> bool {
+    fs_magic == TMPFS_SUPER_MAGIC || maps_key_is_identity(fs_magic)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -87,6 +95,17 @@ mod tests {
         assert_eq!(KEY_IS_IDENTITY_FILESYSTEMS.len(), 4);
         for magic in [0xef53, 0x5846_5342, 0x7371_7368, 0xe0f5_e1e2] {
             assert!(maps_key_is_identity(magic), "{magic:#x}");
+        }
+    }
+
+    #[test]
+    fn rows_show_fstat_numbers_only_where_that_is_known() {
+        for magic in [0xef53, 0x5846_5342, TMPFS_SUPER_MAGIC] {
+            assert!(row_shows_fstat_numbers(magic), "{magic:#x}");
+        }
+        // The last one is bcachefs, which this table does not know.
+        for magic in [BTRFS_SUPER_MAGIC, OVERLAYFS_SUPER_MAGIC, 0xca45_1a4e] {
+            assert!(!row_shows_fstat_numbers(magic), "{magic:#x}");
         }
     }
 

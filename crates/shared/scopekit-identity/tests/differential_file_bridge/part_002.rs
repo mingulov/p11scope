@@ -216,7 +216,7 @@ fn pin_proof_outcome_matches_oracle_case_by_case() {
         identity: oracle::FileIdentity { dev: 37, ino: 9 },
         fs_magic: Some(0xef53),
     };
-    let key = MapsFileKey::from_row(8, 1, 42);
+    let key = ObjectKey::from_row(8, 1, 42);
     let oracle_key = oracle::ObjectKey {
         device: oracle::Device { major: 8, minor: 1 },
         inode: 42,
@@ -618,7 +618,7 @@ fn guard_outcomes_cover_none_stranger_and_witness() {
         identity: StatFileId::from_word(37, 9),
         fs_magic: Some(0xef53),
     };
-    let key = MapsFileKey::from_row(8, 1, 42);
+    let key = ObjectKey::from_row(8, 1, 42);
     let mut notes = 0;
     // No held proof proves vacuously.
     assert_eq!(
@@ -688,23 +688,17 @@ fn guard_outcomes_cover_none_stranger_and_witness() {
 }
 
 #[test]
-fn restated_fd_key_matches_the_manual_construction() {
+fn row_hint_is_the_decoded_fstat_pair() {
     let (path, file) = bridge_tempfile("restated");
-    let got = restated_fd_key(&file).unwrap();
     let md = file.metadata().unwrap();
     use std::os::unix::fs::MetadataExt as _;
-    // The transcribed body: major/minor decode plus the inode.
     assert_eq!(
-        (got.dev.major, got.dev.minor, got.ino),
-        (
+        row_hint(&file).unwrap(),
+        ObjectKey::from_row(
             u64::from(libc::major(md.dev())),
             u64::from(libc::minor(md.dev())),
             md.ino()
         )
-    );
-    assert_eq!(
-        got,
-        MapsFileKey::from_stat(StatDev::from_word(md.dev()), md.ino())
     );
     std::fs::remove_file(&path).ok();
 }

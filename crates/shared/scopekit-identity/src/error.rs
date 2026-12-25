@@ -9,10 +9,8 @@ use std::fmt;
 
 /// A rendered pair that does not fit the userspace `st_dev` word.
 ///
-/// `libc::makedev` takes `(u32, u32)`; a pair carried from a maps row or
-/// a stat decode can hold wider values (`parse_hex` accepts the full
-/// `u64` range, and [`crate::dev::MapsDev`] carries it like the in-tree
-/// `Device` does). The in-tree bridge answers "not this file" there
+/// `libc::makedev` takes `(u32, u32)`; a pair carried from a maps row can
+/// hold wider values (its parser accepts the full `u64` range). The bridge answers "not this file" there
 /// (`key_is_identity`); this error is that refusal, typed, naming the
 /// offending component. Major is checked before minor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

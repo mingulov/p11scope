@@ -1,10 +1,8 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! Shared scan machinery for the identity guard targets: comment/string
+//! Shared scan machinery for the identity guard target: comment/string
 //! blanking, test-span detection, enclosing-`fn` attribution, and the
-//! production-hit scanner. Moved byte-identical out of
-//! `tests/identity_guards.rs` (which owns the ratchet row) so the
-//! makedev-verdict block can live in its own target.
+//! production-hit scanner.
 use std::path::{Path, PathBuf};
 
 #[path = "../../src/test_support/split_sources.rs"]

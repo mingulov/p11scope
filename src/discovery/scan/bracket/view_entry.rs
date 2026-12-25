@@ -102,7 +102,7 @@ pub(in crate::discovery::scan) fn stripped_deleted_hint_matches(
     raw_path: &[u8],
     hints: &[PathBuf],
 ) -> Vec<usize> {
-    let Some(prefix) = raw_path.strip_suffix(b" (deleted)".as_slice()) else {
+    let Some(prefix) = scopekit_procfs::maps::deleted_name(raw_path) else {
         return Vec::new();
     };
     let stripped = std::ffi::OsStr::from_bytes(prefix);

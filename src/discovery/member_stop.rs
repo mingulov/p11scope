@@ -343,7 +343,7 @@ fn open_exec_row(
     if let Ok(file) = proc.open_mapped_file(row.start, row.end, deadline) {
         return opened_row_file(file, row, true);
     }
-    let path = row.path.strip_suffix(b" (deleted)").unwrap_or(&row.path);
+    let path = scopekit_procfs::maps::deleted_name(&row.path).unwrap_or(&row.path);
     let mut rooted = std::ffi::OsString::from(format!("/proc/{pid}/root"));
     rooted.push(std::ffi::OsStr::from_bytes(path));
     let file =

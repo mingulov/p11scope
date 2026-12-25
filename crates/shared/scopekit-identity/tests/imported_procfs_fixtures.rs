@@ -20,8 +20,8 @@
 //! `(dev, ino)` only).
 
 use scopekit_heldfile::UnboundedProbeBudget;
-use scopekit_identity::file::keys::MapsFileKey;
 use scopekit_identity::file::probe::read_self_maps_key_for_reader;
+use scopekit_procfs::maps::ObjectKey;
 
 /// `maps_valid.bin` (207 bytes): six rows, mixed devices, an
 /// anonymous row, a `[stack]` row, and a row whose path carries a
@@ -40,14 +40,14 @@ const MAPS_A3_VALID: &[u8] = b"1000-1800 r--p 0000 0b:02 91 /fixtures/alpha\n180
 /// `maps_a3_invalid.bin` (142 bytes): the a3 rows plus a `broken` line.
 const MAPS_A3_INVALID: &[u8] = b"1000-1800 r--p 0000 0b:02 91 /fixtures/alpha\n1800-2400 r-xp 0800 0b:02 91 /fixtures/alpha\n2400-2800 rw-p 1400 0b:02 91 /fixtures/alpha\nbroken\n";
 
-fn query(bytes: &[u8], addr: u64) -> Option<MapsFileKey> {
+fn query(bytes: &[u8], addr: u64) -> Option<ObjectKey> {
     let mut budget = UnboundedProbeBudget;
     let mut reader = bytes;
     read_self_maps_key_for_reader(addr, &mut budget, &mut reader)
 }
 
-fn triple(key: &MapsFileKey) -> (u64, u64, u64) {
-    (key.dev.major, key.dev.minor, key.ino)
+fn triple(key: &ObjectKey) -> (u64, u64, u64) {
+    (key.device.major, key.device.minor, key.inode)
 }
 
 #[test]

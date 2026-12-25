@@ -1,27 +1,27 @@
 use scopekit_heldfile::{MAX_CONSECUTIVE_INTERRUPTED_READS, UnboundedProbeBudget};
 use scopekit_identity::file::probe::{
     SelfMappedFallback, fd_is_on_btrfs,
-    fd_is_on_overlayfs, has_mappable_bytes, kernel_maps_key_for, opened_file_matches_maps,
+    fd_is_on_overlayfs, has_mappable_bytes, kernel_maps_key_for,
     read_self_maps_key_for, read_self_maps_key_for_reader, self_mapped_fallback_detailed,
-    self_mapped_fallback_key, unresolved_fd_matches_maps,
+    self_mapped_fallback_key,
 };
 
 /// Frozen copies of the ported probe items (see `MIRRORS.toml`).
 /// Verbatim: token-identical to the old items ignoring visibility,
 /// comments and whitespace. The mapped guard and the fallback enum
-/// are supporting shapes (not mirror rows); the probe traits, kernel
-/// probe and budget adapter live in the fixtures module (see the
+/// are supporting shapes (not mirror rows); the probe traits and the
+/// kernel probe live in the fixtures module (see the
 /// re-export note below).
 mod oracle {
     use scopekit_identity::file::allowlist::{BTRFS_SUPER_MAGIC, OVERLAYFS_SUPER_MAGIC};
-    // The probe traits, kernel probe and budget adapter live in the
+    // The probe traits and the kernel probe live in the
     // fixtures module: redeclaring them here would collide with the
     // free-function copies in file-wide whole-item resolution (the
     // trait, its impls and the copy each spell `fn fd_is_on_*`).
     // Re-exported so tests keep the `oracle::` paths; imports sit
     // outside the compared bodies and keep them token-identical.
     pub use crate::probe_fixtures::{
-        BudgetAdapter, CaptureWorkBudget, KernelSelfMappingProbe, ProbeBudget, SelfMappingProbe,
+        KernelSelfMappingProbe, ProbeBudget, SelfMappingProbe,
         UnboundedProbeBudget,
     };
     use std::os::fd::AsRawFd as _;
@@ -195,28 +195,6 @@ mod oracle {
         }
     }
 
-    /// Copy of `opened_file_matches_maps` (`crates/manifest/src/identity/mapping.rs:197`).
-    pub fn opened_file_matches_maps(
-        file: &std::fs::File,
-        fd_key: ObjectKey,
-        maps_key: ObjectKey,
-        budget: &mut dyn ProbeBudget,
-        probe: &impl SelfMappingProbe,
-    ) -> bool {
-        if fd_key == maps_key {
-            return true;
-        }
-        if !probe.fd_is_on_overlayfs(file) && !probe.fd_is_on_btrfs(file) {
-            return false;
-        }
-        if !has_mappable_bytes(file) {
-            return false;
-        }
-        probe
-            .kernel_maps_key(file, budget)
-            .is_some_and(|probed| probed == maps_key)
-    }
-
     /// Copy of `SelfMappedFallback` (`crates/manifest/src/identity/mapping.rs:224`). Supporting shape.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum SelfMappedFallback {
@@ -324,35 +302,6 @@ mod oracle {
         } else {
             Ok(None)
         }
-    }
-
-    /// Copy of `unresolved_fd_matches_maps`
-    /// (`src/discovery/identity/file_proofs_identity.rs:349`).
-    pub fn unresolved_fd_matches_maps(
-        file: &std::fs::File,
-        fd_key: ObjectKey,
-        maps_key: ObjectKey,
-        budget: &mut CaptureWorkBudget,
-    ) -> bool {
-        if fd_key == maps_key {
-            return true;
-        }
-        KernelSelfMappingProbe
-            .kernel_maps_key(file, &mut BudgetAdapter(budget))
-            .is_some_and(|probed| probed == maps_key)
-    }
-
-    /// Copy of `opened_key_mismatch` (`src/discovery/scan/witness.rs:832`).
-    pub fn opened_key_mismatch(actual: ObjectKey, expected: ObjectKey) -> String {
-        format!(
-            "opened object identity {}:{} inode {} does not match mapped object {}:{} inode {}",
-            actual.device.major,
-            actual.device.minor,
-            actual.inode,
-            expected.device.major,
-            expected.device.minor,
-            expected.inode
-        )
     }
 }
 

@@ -23,11 +23,10 @@
 //! the selected group.
 
 use crate::file::allowlist::OVERLAYFS_SUPER_MAGIC;
-use crate::file::keys::{MapsFileKey, StatFileId};
+use crate::file::keys::StatFileId;
 use crate::file::map_files::MapFilesRefusal;
 use crate::file::mapped::MappedFile;
-use crate::file::probe::SelfMappingProbe;
-use scopekit_heldfile::ProbeBudget;
+use scopekit_procfs::maps::{ObjectKey, deleted_name};
 
 /// What one range's `map_files` identity proves against the held
 /// file: the per-range verdict shared by the scan-side guard and the
@@ -134,7 +133,7 @@ pub struct GuardRange {
 /// stranger refuses with the in-tree message naming `key`.
 pub fn mapped_guard_outcome(
     held: Option<MappedFile>,
-    key: MapsFileKey,
+    key: ObjectKey,
     ranges: &[GuardRange],
     note_caps: &mut dyn FnMut(),
 ) -> Result<GuardOutcome, String> {
@@ -161,9 +160,9 @@ pub fn mapped_guard_outcome(
                     identity.ino,
                     expected.dev.word(),
                     expected.ino,
-                    key.dev.major,
-                    key.dev.minor,
-                    key.ino
+                    key.device.major,
+                    key.device.minor,
+                    key.inode
                 ));
             }
         }
@@ -178,14 +177,14 @@ pub fn mapped_guard_outcome(
 /// scan-produced deleted path names an unlinked file, never a live
 /// pathname to open.
 pub fn path_is_deleted_marker(path: &str) -> bool {
-    path.ends_with(" (deleted)")
+    deleted_name(path.as_bytes()).is_some()
 }
 
 /// Whether a maps entry's kernel-rendered pathname bytes carry the
 /// replaced-file marker: the byte predicate behind the in-tree
 /// `entry_is_deleted_marker` (which reads `entry.raw_path`).
 pub fn range_path_is_deleted_marker(raw_path: Option<&[u8]>) -> bool {
-    raw_path.is_some_and(|path| path.ends_with(b" (deleted)".as_slice()))
+    raw_path.and_then(deleted_name).is_some()
 }
 
 /// One pin-proof range: a same-key group member with its fresh
@@ -209,7 +208,7 @@ pub struct PinRaw {
     /// The caller's [`path_is_deleted_marker`] answer for the raw path.
     pub path_deleted: bool,
     /// The maps key under proof.
-    pub key: MapsFileKey,
+    pub key: ObjectKey,
 }
 
 /// The pin-side proof over the complete same-key group: the opened
@@ -258,9 +257,9 @@ pub fn pin_proof_outcome(
             ranged.ino,
             held_file.identity.dev.word(),
             held_file.identity.ino,
-            raw.key.dev.major,
-            raw.key.dev.minor,
-            raw.key.ino
+            raw.key.device.major,
+            raw.key.device.minor,
+            raw.key.inode
         )));
     }
     for range in proof {
@@ -282,67 +281,14 @@ pub fn pin_proof_outcome(
                     identity.ino,
                     held_file.identity.dev.word(),
                     held_file.identity.ino,
-                    raw.key.dev.major,
-                    raw.key.dev.minor,
-                    raw.key.ino
+                    raw.key.device.major,
+                    raw.key.device.minor,
+                    raw.key.inode
                 )));
             }
         }
     }
     Ok(())
-}
-
-/// The shared accept/refuse comparison for one opened fd against its maps
-/// key: equal keys accept; a split identity accepts only when the kernel
-/// renders this exact fd at the maps key.
-///
-/// Ports `check_opened_key` (`src/discovery/scan/witness.rs`) over the crate's
-/// probe seam: the probe arrives as a parameter (the in-tree code
-/// hardcodes `KernelSelfMappingProbe`; the switch passes it), so tests
-/// script both arms. On pre-6.8 kernels an overlayfs fd and its mappings
-/// legitimately carry different keys; the probe asks the kernel how it
-/// renders this exact fd before refusing.
-pub fn check_opened_key(
-    file: &std::fs::File,
-    actual: MapsFileKey,
-    expected: MapsFileKey,
-    budget: &mut dyn ProbeBudget,
-    probe: &impl SelfMappingProbe,
-) -> Result<(), String> {
-    if crate::file::probe::opened_file_matches_maps(file, actual, expected, budget, probe) {
-        return Ok(());
-    }
-    Err(opened_key_mismatch(actual, expected))
-}
-
-/// The resolution-impossible comparison: the fd's own key against the
-/// maps key, with the kernel's rendering deciding splits on any
-/// filesystem. Ports `check_unresolved_key` (`src/discovery/scan/witness.rs`);
-/// same refusal wording as [`check_opened_key`].
-pub fn check_unresolved_key(
-    file: &std::fs::File,
-    actual: MapsFileKey,
-    expected: MapsFileKey,
-    budget: &mut dyn ProbeBudget,
-) -> Result<(), String> {
-    if crate::file::probe::unresolved_fd_matches_maps(file, actual, expected, budget) {
-        return Ok(());
-    }
-    Err(opened_key_mismatch(actual, expected))
-}
-
-/// The opened-vs-mapped identity mismatch text both key checks refuse
-/// with. Ports `opened_key_mismatch` (`src/discovery/scan/witness.rs`) exactly.
-pub fn opened_key_mismatch(actual: MapsFileKey, expected: MapsFileKey) -> String {
-    format!(
-        "opened object identity {}:{} inode {} does not match mapped object {}:{} inode {}",
-        actual.dev.major,
-        actual.dev.minor,
-        actual.ino,
-        expected.dev.major,
-        expected.dev.minor,
-        expected.ino
-    )
 }
 
 /// Splice the opened range's already-read identity into its maps-order

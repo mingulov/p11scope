@@ -8,13 +8,15 @@
 //! (`src/discovery/identity/file_proofs_keys.rs`): the identity plus filesystem magic
 //! of the same `map_files` entry, and the proof that a maps key names
 //! this file (the `makedev` bridge via
-//! [`MapsDev::to_stat`](crate::dev::MapsDev::to_stat), visibly gated on
+//! [`StatDev::of_pair`], visibly gated on
 //! the [`allowlist`](crate::file::allowlist)).
 
+use crate::dev::StatDev;
 use crate::file::allowlist::{
     BTRFS_SUPER_MAGIC, KEY_IS_IDENTITY_FILESYSTEMS, OVERLAYFS_SUPER_MAGIC, maps_key_is_identity,
 };
-use crate::file::keys::{MapsFileKey, StatFileId};
+use crate::file::keys::StatFileId;
+use scopekit_procfs::maps::ObjectKey;
 
 /// A held fd's self-mapped `vm_file`: its identity and the filesystem
 /// magic of the same `map_files` entry (`statfs`, `None` if unreadable).
@@ -61,14 +63,18 @@ impl MappedFile {
     /// per-range `map_files` proof.
     ///
     /// The `makedev` direction runs through
-    /// [`MapsDev::to_stat`](crate::dev::MapsDev::to_stat): a pair too
+    /// [`StatDev::of_pair`]: a pair too
     /// wide for `u32` refuses here (major checked first), exactly as
     /// the in-tree narrowing arms do.
-    pub fn key_is_identity(&self, key: MapsFileKey) -> bool {
-        let Ok(dev) = key.dev.to_stat() else {
+    pub fn key_is_identity(&self, key: ObjectKey) -> bool {
+        let Ok(dev) = StatDev::of_pair(key.device) else {
             return false;
         };
-        self.identity == (StatFileId { dev, ino: key.ino })
+        self.identity
+            == (StatFileId {
+                dev,
+                ino: key.inode,
+            })
             && self.fs_magic.is_some_and(maps_key_is_identity)
     }
 }
@@ -126,8 +132,8 @@ mod tests {
     #[test]
     fn a_wide_pair_never_bridges() {
         let held = mapped(libc::makedev(8, 1), 42, Some(0xef53));
-        assert!(!held.key_is_identity(MapsFileKey::from_row(1 << 32, 1, 42)));
-        assert!(!held.key_is_identity(MapsFileKey::from_row(8, 1 << 32, 42)));
-        assert!(!held.key_is_identity(MapsFileKey::from_row(u64::MAX, u64::MAX, 42)));
+        assert!(!held.key_is_identity(ObjectKey::from_row(1 << 32, 1, 42)));
+        assert!(!held.key_is_identity(ObjectKey::from_row(8, 1 << 32, 42)));
+        assert!(!held.key_is_identity(ObjectKey::from_row(u64::MAX, u64::MAX, 42)));
     }
 }

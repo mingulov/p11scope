@@ -14,8 +14,8 @@ use crate::oracle::{
     ObjectKey, fd_fstatfs_type, fd_is_on_btrfs, fd_is_on_overlayfs, kernel_maps_key_for,
 };
 use scopekit_identity::file::allowlist::{BTRFS_SUPER_MAGIC, OVERLAYFS_SUPER_MAGIC};
-use scopekit_identity::file::keys::MapsFileKey;
 use scopekit_identity::file::probe::SelfMappingProbe as CrateProbe;
+use scopekit_procfs::maps::ObjectKey as RowKey;
 
 /// Copy of `ProbeBudget` (`crates/shared/scopekit-credit/src/probe.rs:19`).
 /// Supporting shape (trait declarations have no bodies to mirror).
@@ -96,31 +96,6 @@ impl SelfMappingProbe for KernelSelfMappingProbe {
     }
 }
 
-/// Test-seam budget carrier for the `unresolved_fd_matches_maps`
-/// copy: the real `BudgetAdapter` delegates to the observer's
-/// `CaptureWorkBudget` (an app type), so the oracle adapts an
-/// unbounded budget instead. Supporting shape, not verbatim.
-pub struct CaptureWorkBudget;
-
-/// Test-seam adapter with unbounded answers. Supporting shape.
-/// The field exists so the verbatim `unresolved_fd_matches_maps`
-/// copy compiles; the stub answers never read it.
-#[allow(dead_code)]
-pub struct BudgetAdapter<'a>(pub &'a mut CaptureWorkBudget);
-
-impl ProbeBudget for BudgetAdapter<'_> {
-    fn probe_expired(&mut self) -> bool {
-        false
-    }
-    fn probe_allowed_io(&mut self, _operation_bytes: u64, wanted: usize) -> usize {
-        wanted
-    }
-    fn probe_spend(&mut self) -> bool {
-        true
-    }
-    fn probe_record_io(&mut self, _bytes: usize) {}
-}
-
 /// A scripted probe answering the filesystem questions and the render
 /// from fields, counting consultations. Implements both the crate
 /// trait and the oracle trait so each differential case drives both
@@ -128,14 +103,14 @@ impl ProbeBudget for BudgetAdapter<'_> {
 pub struct FakeProbe {
     overlay: bool,
     btrfs: bool,
-    key: Option<MapsFileKey>,
+    key: Option<RowKey>,
     fs_calls: std::cell::Cell<u32>,
     render_calls: std::cell::Cell<u32>,
 }
 
 impl FakeProbe {
     /// Script the filesystem answers and the rendered key.
-    pub fn new(overlay: bool, btrfs: bool, key: Option<MapsFileKey>) -> Self {
+    pub fn new(overlay: bool, btrfs: bool, key: Option<RowKey>) -> Self {
         Self {
             overlay,
             btrfs,
@@ -166,7 +141,7 @@ impl CrateProbe for FakeProbe {
         &self,
         _file: &std::fs::File,
         _budget: &mut dyn scopekit_heldfile::ProbeBudget,
-    ) -> Option<MapsFileKey> {
+    ) -> Option<RowKey> {
         self.render_calls.set(self.render_calls.get() + 1);
         self.key
     }
@@ -191,10 +166,10 @@ impl SelfMappingProbe for FakeProbe {
         self.render_calls.set(self.render_calls.get() + 1);
         self.key.map(|key| ObjectKey {
             device: crate::oracle::Device {
-                major: key.dev.major,
-                minor: key.dev.minor,
+                major: key.device.major,
+                minor: key.device.minor,
             },
-            inode: key.ino,
+            inode: key.inode,
         })
     }
 }
@@ -222,7 +197,7 @@ impl CrateProbe for ErrProbe {
         &self,
         _file: &std::fs::File,
         _budget: &mut dyn scopekit_heldfile::ProbeBudget,
-    ) -> Option<MapsFileKey> {
+    ) -> Option<RowKey> {
         None
     }
 }

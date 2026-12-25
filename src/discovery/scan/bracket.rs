@@ -352,8 +352,7 @@ pub(super) fn scan_view_examined_mode(
         // memory, never a replaced disk file: it keeps the
         // replaced-file gap below, with no `map_files` attempt.
         let memfd = named.as_ref().is_some_and(|(_, raw_path)| {
-            raw_path
-                .strip_suffix(b" (deleted)".as_slice())
+            scopekit_procfs::maps::deleted_name(raw_path)
                 .is_some_and(|prefix| prefix.starts_with(b"/memfd:"))
         });
         if usable.is_none()
@@ -365,7 +364,7 @@ pub(super) fn scan_view_examined_mode(
         {
             match map_files_open_proven(io, view, key, &group, budget, &mut mounts) {
                 Ok(opened) => {
-                    if let Some(prefix) = raw_path.strip_suffix(b" (deleted)".as_slice()) {
+                    if let Some(prefix) = scopekit_procfs::maps::deleted_name(raw_path) {
                         deleted_published = Some(subject.clone());
                         usable = Some(PathBuf::from(std::ffi::OsStr::from_bytes(prefix)));
                         deleted_open = Some(opened);
@@ -453,8 +452,7 @@ pub(super) fn scan_view_examined_mode(
                         examined.push(ExaminedObject {
                             key,
                             identity: mapped.identity,
-                            key_is_identity: mapped
-                                .key_is_identity(p11scope_manifest::identity::maps_file_key(key)),
+                            key_is_identity: mapped.key_is_identity(key),
                         });
                         continue;
                     }
@@ -763,9 +761,7 @@ pub(super) fn scan_view_examined_mode(
             table_decode_attempted: false,
             // Fix5 F1: key-global proof for shape credit — without it a
             // same-key different file (Btrfs subvolumes) must not credit.
-            key_is_identity: module_mapped.is_some_and(|mapped| {
-                mapped.key_is_identity(p11scope_manifest::identity::maps_file_key(key))
-            }),
+            key_is_identity: module_mapped.is_some_and(|mapped| mapped.key_is_identity(key)),
             module_hint,
             mapped_identity: scanned_identity,
             view: view.id(),

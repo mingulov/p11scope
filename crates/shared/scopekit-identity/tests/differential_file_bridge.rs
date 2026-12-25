@@ -16,6 +16,5 @@
 //! agreeing in-tree witnesses, plus re-exports of the oracle proof
 //! items the pin oracle names by its in-tree paths).
 
-use scopekit_identity::dev::StatDev;
 include!("differential_file_bridge/part_001.rs");
 include!("differential_file_bridge/part_002.rs");

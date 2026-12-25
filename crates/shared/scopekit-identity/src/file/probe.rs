@@ -25,9 +25,9 @@
 //! The read charges the shared [`ProbeBudget`]; the observer adapts its
 //! capture budget to it, the discover helper passes the unbounded one.
 
-use crate::file::allowlist::{BTRFS_SUPER_MAGIC, OVERLAYFS_SUPER_MAGIC};
-use crate::file::keys::MapsFileKey;
+use crate::file::allowlist::{BTRFS_SUPER_MAGIC, OVERLAYFS_SUPER_MAGIC, row_shows_fstat_numbers};
 use scopekit_heldfile::{MAX_CONSECUTIVE_INTERRUPTED_READS, ProbeBudget};
+use scopekit_procfs::maps::ObjectKey;
 use std::os::fd::AsRawFd as _;
 
 /// How the kernel renders one held fd in `/proc` maps.
@@ -39,6 +39,11 @@ pub trait SelfMappingProbe {
     /// mount-table device can differ from the maps rendering, so the same
     /// proof applies.
     fn fd_is_on_btrfs(&self, file: &std::fs::File) -> bool;
+    /// Whether maps rows show the numbers `fstat` gives for `file`, so that a
+    /// row with other numbers is another file and rendering would add nothing.
+    fn row_shows_fstat_numbers(&self, file: &std::fs::File) -> bool {
+        !self.fd_is_on_overlayfs(file) && !self.fd_is_on_btrfs(file)
+    }
     /// The checked overlay answer: `Err` when the membership could
     /// not be asked, so callers that must not mistake "could not
     /// ask" for "not overlay" fail closed. Defaults to the plain
@@ -58,7 +63,7 @@ pub trait SelfMappingProbe {
         &self,
         file: &std::fs::File,
         budget: &mut dyn ProbeBudget,
-    ) -> Option<MapsFileKey>;
+    ) -> Option<ObjectKey>;
 }
 
 /// [`SelfMappingProbe`] against the live kernel.
@@ -73,6 +78,10 @@ impl SelfMappingProbe for KernelSelfMappingProbe {
         fd_is_on_btrfs(file)
     }
 
+    fn row_shows_fstat_numbers(&self, file: &std::fs::File) -> bool {
+        fd_fstatfs_type(file).is_ok_and(|magic| row_shows_fstat_numbers(magic & 0xffff_ffff))
+    }
+
     fn fd_is_on_overlayfs_checked(&self, file: &std::fs::File) -> Result<bool, String> {
         fd_fstatfs_type(file).map(|magic| magic == OVERLAYFS_SUPER_MAGIC)
     }
@@ -85,7 +94,7 @@ impl SelfMappingProbe for KernelSelfMappingProbe {
         &self,
         file: &std::fs::File,
         budget: &mut dyn ProbeBudget,
-    ) -> Option<MapsFileKey> {
+    ) -> Option<ObjectKey> {
         kernel_maps_key_for(file, budget)
     }
 }
@@ -139,7 +148,7 @@ pub fn has_mappable_bytes(file: &std::fs::File) -> bool {
 pub fn kernel_maps_key_for(
     file: &std::fs::File,
     budget: &mut dyn ProbeBudget,
-) -> Option<MapsFileKey> {
+) -> Option<ObjectKey> {
     if !has_mappable_bytes(file) {
         return None;
     }
@@ -167,7 +176,7 @@ pub fn kernel_maps_key_for(
 /// The kernel-rendered key for the mapping containing `addr` in this
 /// process's own maps. Charged through `budget` (one unit per chunk and per
 /// line, bytes recorded) and stops at the mapping's line.
-pub fn read_self_maps_key_for(addr: u64, budget: &mut dyn ProbeBudget) -> Option<MapsFileKey> {
+pub fn read_self_maps_key_for(addr: u64, budget: &mut dyn ProbeBudget) -> Option<ObjectKey> {
     let mut reader = std::fs::File::open("/proc/self/maps").ok()?;
     read_self_maps_key_for_reader(addr, budget, &mut reader)
 }
@@ -180,7 +189,7 @@ pub fn read_self_maps_key_for_reader(
     addr: u64,
     budget: &mut dyn ProbeBudget,
     reader: &mut dyn std::io::Read,
-) -> Option<MapsFileKey> {
+) -> Option<ObjectKey> {
     let mut operation_bytes = 0u64;
     let mut pending = Vec::new();
     let mut chunk = vec![0u8; 4096];
@@ -242,55 +251,6 @@ pub fn read_self_maps_key_for_reader(
     }
 }
 
-/// Whether one opened fd may stand for a maps identity: equal keys accept
-/// without consulting the probe; a split identity accepts only when the
-/// kernel renders this exact fd at the maps key.
-pub fn opened_file_matches_maps(
-    file: &std::fs::File,
-    fd_key: MapsFileKey,
-    maps_key: MapsFileKey,
-    budget: &mut dyn ProbeBudget,
-    probe: &impl SelfMappingProbe,
-) -> bool {
-    if fd_key == maps_key {
-        return true;
-    }
-    if !probe.fd_is_on_overlayfs(file) && !probe.fd_is_on_btrfs(file) {
-        return false;
-    }
-    if !has_mappable_bytes(file) {
-        return false;
-    }
-    probe
-        .kernel_maps_key(file, budget)
-        .is_some_and(|probed| probed == maps_key)
-}
-
-/// Whether one opened fd may stand for a maps identity when mount
-/// resolution is impossible (neither the target nor the observer table
-/// names the fd's mount): equal keys accept; otherwise the kernel's own
-/// rendering of this exact fd decides. Unlike
-/// [`opened_file_matches_maps`] this consults the probe beyond
-/// overlayfs: a btrfs subvolume file renders its filesystem device in
-/// maps while `fstat` reports the subvolume's anonymous device, and
-/// only the kernel can bridge the two. The caller must have proven the
-/// fd is the VMA's file first (the held-vs-range proof) — this compares
-/// renderings against the maps key, it does not identify files across
-/// subvolumes. An inconclusive probe always refuses.
-pub fn unresolved_fd_matches_maps(
-    file: &std::fs::File,
-    fd_key: MapsFileKey,
-    maps_key: MapsFileKey,
-    budget: &mut dyn ProbeBudget,
-) -> bool {
-    if fd_key == maps_key {
-        return true;
-    }
-    KernelSelfMappingProbe
-        .kernel_maps_key(file, budget)
-        .is_some_and(|probed| probed == maps_key)
-}
-
 /// What the self-mapping probe decided about one held fd: how the kernel
 /// renders this exact fd in maps against the fd's own key. The pin-time
 /// drain needs the full answer — a bare `None` cannot tell "the rendering
@@ -299,7 +259,7 @@ pub fn unresolved_fd_matches_maps(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelfMappedFallback {
     /// The kernel renders this exact fd at a different key: retry there.
-    Split(MapsFileKey),
+    Split(ObjectKey),
     /// The rendering agrees with the fd key, or no split is possible (neither
     /// overlayfs nor btrfs, or no mappable bytes to render): no retry, nothing
     /// to disclose.
@@ -330,7 +290,7 @@ fn fstatfs_failed(file: &std::fs::File) -> bool {
 /// [`SelfMappedFallback::Agrees`].
 pub fn self_mapped_fallback_detailed(
     file: &std::fs::File,
-    fd_key: MapsFileKey,
+    fd_key: ObjectKey,
     budget: &mut dyn ProbeBudget,
     probe: &impl SelfMappingProbe,
 ) -> SelfMappedFallback {
@@ -355,10 +315,10 @@ pub fn self_mapped_fallback_detailed(
 /// *different* key, so a pointless same-key retry never runs.
 pub fn self_mapped_fallback_key(
     file: &std::fs::File,
-    fd_key: MapsFileKey,
+    fd_key: ObjectKey,
     budget: &mut dyn ProbeBudget,
     probe: &impl SelfMappingProbe,
-) -> Option<MapsFileKey> {
+) -> Option<ObjectKey> {
     match self_mapped_fallback_detailed(file, fd_key, budget, probe) {
         SelfMappedFallback::Split(probed) => Some(probed),
         SelfMappedFallback::Agrees | SelfMappedFallback::Inconclusive => None,
@@ -394,7 +354,7 @@ fn parse_decimal_field(field: &[u8]) -> Option<u64> {
 /// well-formed line, `Err(())` when the line is malformed. Malformed fails
 /// closed — an unparseable line could be the mapping's own. Private: only
 /// the probe's own reader consults it.
-fn parse_probed_maps_line(line: &[u8], addr: u64) -> Result<Option<MapsFileKey>, ()> {
+fn parse_probed_maps_line(line: &[u8], addr: u64) -> Result<Option<ObjectKey>, ()> {
     // <start>-<end> <perms> <offset> <major:minor hex> <inode decimal> [path]
     let mut fields = line
         .split(u8::is_ascii_whitespace)
@@ -415,7 +375,7 @@ fn parse_probed_maps_line(line: &[u8], addr: u64) -> Result<Option<MapsFileKey>,
     let minor = parse_hex_field(minor).ok_or(())?;
     let inode = parse_decimal_field(inode).ok_or(())?;
     if start <= addr && addr < end {
-        Ok(Some(MapsFileKey::from_row(major, minor, inode)))
+        Ok(Some(ObjectKey::from_row(major, minor, inode)))
     } else {
         Ok(None)
     }
@@ -432,7 +392,7 @@ mod tests {
 
     #[test]
     fn fallback_key_maps_only_the_split() {
-        struct Fixed(Option<MapsFileKey>);
+        struct Fixed(Option<ObjectKey>);
         impl SelfMappingProbe for Fixed {
             fn fd_is_on_overlayfs(&self, _file: &std::fs::File) -> bool {
                 true
@@ -444,7 +404,7 @@ mod tests {
                 &self,
                 _file: &std::fs::File,
                 _budget: &mut dyn ProbeBudget,
-            ) -> Option<MapsFileKey> {
+            ) -> Option<ObjectKey> {
                 self.0
             }
         }
@@ -453,7 +413,7 @@ mod tests {
         let path = dir.join("f.so");
         std::fs::write(&path, "x").unwrap();
         let file = std::fs::File::open(&path).unwrap();
-        let fd = MapsFileKey::from_row(0, 41, 7);
+        let fd = ObjectKey::from_row(0, 41, 7);
         let mut budget = UnboundedProbeBudget;
         // Same key: agrees, no retry.
         assert_eq!(
@@ -461,7 +421,7 @@ mod tests {
             None
         );
         // Split: retry at the rendered key.
-        let rendered = MapsFileKey::from_row(0, 21, 7);
+        let rendered = ObjectKey::from_row(0, 21, 7);
         assert_eq!(
             self_mapped_fallback_key(&file, fd, &mut budget, &Fixed(Some(rendered))),
             Some(rendered)

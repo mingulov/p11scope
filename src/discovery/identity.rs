@@ -279,7 +279,7 @@ impl SelfMappingProbe for PaddedOverlayProbe {
         &self,
         file: &std::fs::File,
         budget: &mut dyn scopekit_heldfile::ProbeBudget,
-    ) -> Option<scopekit_identity::file::keys::MapsFileKey> {
+    ) -> Option<ObjectKey> {
         use std::io::Read as _;
         use std::os::fd::AsRawFd as _;
         if !scopekit_identity::file::probe::has_mappable_bytes(file) {

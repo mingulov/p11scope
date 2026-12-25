@@ -1,8 +1,9 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //!
-//! Device domains: the three encodings of a file's device, as three
-//! types with no equality across them, plus the named conversions.
+//! Device domains: the two number layouts of a file's device, as two
+//! types with no equality across them, plus the named conversions from
+//! and to the rendered pair ([`Device`], owned by the maps parser).
 //!
 //! - [`KernelDev`]: the raw kernel `dev_t` word (`s_dev` as the kernel
 //!   stores it: 12-bit major at bits 20-31, 20-bit minor). From BPF
@@ -11,9 +12,6 @@
 //! - [`StatDev`]: the userspace `st_dev` word (fstat; the glibc layout,
 //!   the exact inverse of `libc::makedev`). Also the `makedev`
 //!   direction of the `key_is_identity` bridge.
-//! - [`MapsDev`]: the rendered `(major, minor)` pair (`/proc/<pid>/maps`
-//!   and mountinfo text). Same value range as the in-tree `Device`
-//!   (`u64` components: `parse_hex` accepts the full range).
 //!
 //! The two word layouts agree numerically only for major 0 with minor
 //! below 256, which is why a `makedev` comparison silently passed on
@@ -46,39 +44,6 @@ pub struct KernelDev(u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct StatDev(u64);
 
-/// A rendered `(major, minor)` device pair.
-///
-/// From maps/mountinfo text or from decoding either word. Plain data
-/// with the in-tree `Device` value range (`u64` components). A pair
-/// alone identifies a mapping, never a physical file (one file can
-/// render under two pairs on overlayfs; two files can share one pair
-/// on btrfs); only the `file` module turns pairs into identities.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct MapsDev {
-    /// The major number as rendered.
-    pub major: u64,
-    /// The minor number as rendered.
-    pub minor: u64,
-}
-
-impl From<Device> for MapsDev {
-    fn from(device: Device) -> Self {
-        Self {
-            major: device.major,
-            minor: device.minor,
-        }
-    }
-}
-
-impl From<MapsDev> for Device {
-    fn from(dev: MapsDev) -> Self {
-        Self {
-            major: dev.major,
-            minor: dev.minor,
-        }
-    }
-}
-
 impl KernelDev {
     /// Wrap a kernel-recorded device word (BPF records, `s_dev`).
     ///
@@ -88,6 +53,16 @@ impl KernelDev {
     /// kernel's 12+20 bits.
     pub fn from_word(word: u64) -> Self {
         Self(word)
+    }
+
+    /// Encode a rendered pair into the kernel word.
+    ///
+    /// The one encode: `(major << 20) | minor` with no masks, the exact
+    /// inverse of [`KernelDev::decode`] for every pair the kernel's
+    /// `new_encode_dev` can hold (major < 4096, minor < 2^20).
+    /// Wider pairs are carried through the shift; they do not round-trip.
+    pub const fn of_pair(pair: Device) -> Self {
+        Self((pair.major << 20) | pair.minor)
     }
 
     /// The wrapped kernel word, for carriers and record comparisons.
@@ -102,8 +77,8 @@ impl KernelDev {
     /// kernel layout only:
     /// a userspace `st_dev` word must go through [`StatDev::decode`]
     /// instead (past minor 255 the two decoders disagree).
-    pub fn decode(self) -> MapsDev {
-        MapsDev {
+    pub fn decode(self) -> Device {
+        Device {
             major: (self.0 >> 20) & 0xfff,
             minor: self.0 & 0xfffff,
         }
@@ -114,6 +89,21 @@ impl StatDev {
     /// Wrap an fstat device word (the glibc `st_dev` layout).
     pub const fn from_word(word: u64) -> Self {
         Self(word)
+    }
+
+    /// Encode a rendered pair into the userspace `st_dev` word.
+    ///
+    /// Both components must fit `u32` (major checked first), then
+    /// `libc::makedev`. This builds a word for same-domain
+    /// comparison only; comparing it across domains, or treating the
+    /// comparison as an identity proof without the filesystem gate,
+    /// is the `file` module's decision, never this function's.
+    pub fn of_pair(pair: Device) -> Result<Self, DevError> {
+        let major = u32::try_from(pair.major)
+            .map_err(|_| DevError::MajorOutOfRange { value: pair.major })?;
+        let minor = u32::try_from(pair.minor)
+            .map_err(|_| DevError::MinorOutOfRange { value: pair.minor })?;
+        Ok(Self(libc::makedev(major, minor)))
     }
 
     /// The wrapped `st_dev` word, for carriers and record comparisons.
@@ -127,40 +117,11 @@ impl StatDev {
     /// `libc::major`/`libc::minor`, the exact inverse of
     /// `libc::makedev`. NEVER [`KernelDev::decode`] here: the
     /// layouts agree only for major 0 with minor below 256.
-    pub fn decode(self) -> MapsDev {
-        MapsDev {
+    pub fn decode(self) -> Device {
+        Device {
             major: u64::from(libc::major(self.0)),
             minor: u64::from(libc::minor(self.0)),
         }
-    }
-}
-
-impl MapsDev {
-    /// Encode the pair into the raw kernel word.
-    ///
-    /// The one encode: `(major << 20) | minor` with no masks, the exact
-    /// inverse of [`KernelDev::decode`] for every pair the kernel's
-    /// `new_encode_dev` can hold (major < 4096, minor < 2^20).
-    /// Wider pairs are carried through the shift like the in-tree
-    /// encode; they do not round-trip, also like the in-tree encode.
-    pub fn to_kernel(self) -> KernelDev {
-        KernelDev((self.major << 20) | self.minor)
-    }
-
-    /// Encode the pair into the userspace `st_dev` word.
-    ///
-    /// Ports the `makedev` direction of the `key_is_identity` bridge:
-    /// both components must fit `u32` (major checked first), then
-    /// `libc::makedev`. This builds a word for same-domain
-    /// comparison only; comparing it across domains, or treating the
-    /// comparison as an identity proof without the filesystem gate,
-    /// is the `file` module's decision, never this function's.
-    pub fn to_stat(self) -> Result<StatDev, DevError> {
-        let major = u32::try_from(self.major)
-            .map_err(|_| DevError::MajorOutOfRange { value: self.major })?;
-        let minor = u32::try_from(self.minor)
-            .map_err(|_| DevError::MinorOutOfRange { value: self.minor })?;
-        Ok(StatDev(libc::makedev(major, minor)))
     }
 }
 
@@ -190,7 +151,9 @@ mod tests {
                 "makedev({major}, {minor}) must round-trip, got {decoded:?} from {word:#x}",
             );
             assert_eq!(
-                decoded.to_stat().expect("in-range pair encodes").word(),
+                StatDev::of_pair(decoded)
+                    .expect("in-range pair encodes")
+                    .word(),
                 word,
                 "the pair must encode back to the same st_dev word",
             );
@@ -232,16 +195,16 @@ mod tests {
         ] {
             let decoded = KernelDev::from_word(raw).decode();
             assert_eq!((decoded.major, decoded.minor), (major, minor));
-            assert_eq!(decoded.to_kernel().word(), raw);
+            assert_eq!(KernelDev::of_pair(decoded).word(), raw);
             assert_eq!(
-                MapsDev { major, minor }.to_kernel().word(),
+                KernelDev::of_pair(Device { major, minor }).word(),
                 raw,
                 "maps {major:x}:{minor:x} encodes the kernel word"
             );
         }
         assert_eq!(
             KernelDev::from_word(0).decode(),
-            MapsDev { major: 0, minor: 0 }
+            Device { major: 0, minor: 0 }
         );
     }
 
@@ -261,7 +224,7 @@ mod tests {
                 (u64::from(fstat_major), u64::from(fstat_minor)),
                 "the recorded userspace decode is faithful",
             );
-            let maps = MapsDev {
+            let maps = Device {
                 major: maps_major,
                 minor: maps_minor,
             };
@@ -271,7 +234,7 @@ mod tests {
                 "maps and fstat render different pairs on btrfs",
             );
             assert_ne!(
-                maps.to_kernel().word(),
+                KernelDev::of_pair(maps).word(),
                 st_dev.word(),
                 "the kernel word and the fstat word differ across domains",
             );
@@ -284,20 +247,18 @@ mod tests {
     #[test]
     fn major_zero_layout_coincidence_is_pinned() {
         assert_eq!(
-            MapsDev {
+            KernelDev::of_pair(Device {
                 major: 0,
                 minor: 35
-            }
-            .to_kernel()
+            })
             .word(),
             35
         );
         assert_eq!(
-            MapsDev {
+            StatDev::of_pair(Device {
                 major: 0,
                 minor: 35
-            }
-            .to_stat()
+            })
             .expect("in-range pair encodes")
             .word(),
             35
@@ -315,11 +276,11 @@ mod tests {
         let decoded = st_dev.decode();
         assert_eq!((decoded.major, decoded.minor), (8, 1));
         assert_eq!(
-            MapsDev { major: 8, minor: 1 }.to_kernel().word(),
+            KernelDev::of_pair(Device { major: 8, minor: 1 }).word(),
             (8 << 20) | 1
         );
         assert_ne!(
-            MapsDev { major: 8, minor: 1 }.to_kernel().word(),
+            KernelDev::of_pair(Device { major: 8, minor: 1 }).word(),
             st_dev.word(),
             "raw words differ even where the pairs agree",
         );
@@ -331,38 +292,34 @@ mod tests {
     #[test]
     fn stat_encode_refuses_out_of_range_components() {
         assert_eq!(
-            MapsDev {
+            StatDev::of_pair(Device {
                 major: u64::from(u32::MAX) + 1,
                 minor: 1,
-            }
-            .to_stat(),
+            }),
             Err(DevError::MajorOutOfRange {
                 value: u64::from(u32::MAX) + 1
             })
         );
         assert_eq!(
-            MapsDev {
+            StatDev::of_pair(Device {
                 major: 8,
                 minor: u64::MAX,
-            }
-            .to_stat(),
+            }),
             Err(DevError::MinorOutOfRange { value: u64::MAX })
         );
         assert_eq!(
-            MapsDev {
+            StatDev::of_pair(Device {
                 major: u64::MAX,
                 minor: u64::MAX,
-            }
-            .to_stat(),
+            }),
             Err(DevError::MajorOutOfRange { value: u64::MAX }),
             "major is checked before minor"
         );
         assert!(
-            MapsDev {
+            StatDev::of_pair(Device {
                 major: u64::from(u32::MAX),
                 minor: u64::from(u32::MAX),
-            }
-            .to_stat()
+            })
             .is_ok(),
             "the u32 boundary itself encodes"
         );
@@ -384,14 +341,14 @@ mod tests {
     fn kernel_decode_masks_to_12_plus_20_bits() {
         assert_eq!(
             KernelDev::from_word(u64::MAX).decode(),
-            MapsDev {
+            Device {
                 major: 0xfff,
                 minor: 0xfffff
             }
         );
         assert_eq!(
             KernelDev::from_word(0x1_0000_0000).decode(),
-            MapsDev { major: 0, minor: 0 },
+            Device { major: 0, minor: 0 },
             "bit 32 is above the kernel word and decodes to zero"
         );
     }
@@ -400,11 +357,11 @@ mod tests {
     /// masking (the kernel encode's arithmetic); they do not round-trip.
     #[test]
     fn kernel_encode_carries_wide_pairs_without_round_trip() {
-        let wide = MapsDev {
+        let wide = Device {
             major: 0x1fff,
             minor: 0x1f_ffff,
         };
-        let word = wide.to_kernel().word();
+        let word = KernelDev::of_pair(wide).word();
         assert_eq!(word, (0x1fff << 20) | 0x1f_ffff);
         assert_ne!(
             KernelDev::from_word(word).decode(),

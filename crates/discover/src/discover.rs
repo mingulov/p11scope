@@ -5,13 +5,14 @@
 //! C_GetInterface compatibility matrix.
 
 use libloading::Library;
-use p11scope_manifest::identity::{self, ObjectIdentity, maps_file_key};
+use p11scope_manifest::identity::{self, ObjectIdentity};
 use p11scope_manifest::manifest::*;
 use pkcs11_module::{RawInterface, Surface, TableSet, function_list, interface_list, tables_for};
 use scopekit_heldfile::{ProbeBudget, UnboundedProbeBudget};
 use scopekit_identity::file::probe::{
-    KernelSelfMappingProbe, SelfMappingProbe, opened_file_matches_maps, self_mapped_fallback_key,
+    KernelSelfMappingProbe, SelfMappingProbe, self_mapped_fallback_key,
 };
+use scopekit_identity::file::rows::row_means;
 use scopekit_procfs::maps::{self, Device, MappedPath, ObjectKey};
 use scopekit_procfs::maps_read::{read_maps_bytes, read_settled_maps};
 use std::cell::{Cell, RefCell};

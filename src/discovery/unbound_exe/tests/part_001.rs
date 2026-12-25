@@ -5,10 +5,8 @@ const TICK_NS: u64 = 10_000_000;
 /// shared encode, so staged EXEC pairs live in the mapped domain
 /// like every real EXEC pair.
 fn kdev_of(meta: &std::fs::Metadata) -> u64 {
-    scopekit_identity::dev::StatDev::from_word(meta.dev())
-        .decode()
-        .to_kernel()
-        .word()
+    let device = scopekit_identity::dev::StatDev::from_word(meta.dev()).decode();
+    scopekit_identity::dev::KernelDev::of_pair(device).word()
 }
 
 struct ScriptedProc {
@@ -982,11 +980,10 @@ malformed line without fields
 7f00-7g00 r--p 00000000 00:00 0
 7fab0000-7fab1000 r--p 00000000 00:2f 4242 /lib/y
 ";
-    let expect = scopekit_identity::dev::MapsDev {
+    let expect = scopekit_identity::dev::KernelDev::of_pair(scopekit_procfs::maps::Device {
         major: 0x103,
         minor: 0x04,
-    }
-    .to_kernel()
+    })
     .word();
     assert_eq!(maps_identity_at(maps.as_bytes(), 0x0040_0000), Some((expect, 99)));
     assert_eq!(maps_identity_at(maps.as_bytes(), 0x0040_0fff), Some((expect, 99)));

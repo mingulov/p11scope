@@ -162,8 +162,7 @@ pub(crate) trait ScanIo {
     /// read, never a reused identity). The default stats the live fd;
     /// scripted IOs override it to script the racing-VMA shape.
     fn restated_fd_key(&mut self, file: &File) -> std::io::Result<ObjectKey> {
-        scopekit_identity::file::map_files::restated_fd_key(file)
-            .map(p11scope_manifest::identity::maps_object_key)
+        scopekit_identity::file::rows::row_hint(file)
     }
     /// Stash a cold-minted survivor for this scan: later `open_maps`
     /// and `range_identity` calls route to it. The default drops the

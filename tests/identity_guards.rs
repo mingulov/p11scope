@@ -1,9 +1,7 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! Identity guard rails: held-descriptor hashing, device-domain separation,
-//! and file learning never arming outside system scope. Tests only; this
-//! packet touches no product file. The `makedev` verdict pins live in
-//! `tests/identity_makedev.rs`; both targets share `identity_guards/scan`.
+//! Identity guard rails: held-descriptor hashing, and file learning never
+//! arming outside system scope.
 //!
 //! Each guard pins its production function and carries an executed negative
 //! control proving it can fail:
@@ -13,16 +11,12 @@
 //!   `scripts/mapped-provider-pin.py` (hash and privately map the same
 //!   held fd, never reopen by pathname). Control: the swapped pathname
 //!   pins a different digest, so a path-reopening implementation fails.
-//! - `device_domains_*` pins [`scopekit_identity::dev::MapsDev::to_kernel`] over recorded live btrfs
-//!   pairs (maps device vs fstat device). Controls: the major-0 layout
-//!   coincidence and the ext4 same-pairs control.
 //! - `non_system_scopes_never_arm_file_learning` pins the scope gate in
 //!   `Engine::start_file_learning` (first, before any arming step) and
 //!   its single production call site. Control: the gate predicate fails
 //!   a gate-less sample.
 use scopekit_heldfile::UnboundedProbeBudget;
 use scopekit_identity::file::probe::{KernelSelfMappingProbe, SelfMappingProbe};
-use scopekit_procfs::maps::Device;
 use std::os::unix::fs::MetadataExt as _;
 use std::os::unix::io::AsRawFd as _;
 use std::os::unix::process::CommandExt as _;
@@ -415,7 +409,6 @@ fn held_fd_pin_survives_ancestor_swap() {
     let mut budget = UnboundedProbeBudget;
     let key = probe
         .kernel_maps_key(&held, &mut budget)
-        .map(p11scope_manifest::identity::maps_object_key)
         .expect("the probe maps the held fd");
     assert_eq!(
         (key.device.major, key.device.minor, key.inode),
@@ -446,9 +439,7 @@ fn held_fd_pin_survives_ancestor_swap() {
         "held-fd maps anchor is swap-immune",
     );
     assert_eq!(
-        probe
-            .kernel_maps_key(&held, &mut budget)
-            .map(p11scope_manifest::identity::maps_object_key),
+        probe.kernel_maps_key(&held, &mut budget),
         Some(key),
         "held-fd probe key is swap-immune",
     );
@@ -463,96 +454,6 @@ fn held_fd_pin_survives_ancestor_swap() {
         swapped_pin.ino,
         swapped_meta.ino(),
         "control: the path pin follows the pathname to the decoy",
-    );
-}
-
-/// Recorded live device pairs `(maps_major, maps_minor, fstat_major,
-/// fstat_minor)`, captured 2026-11-14 on host `lu26` (kernel
-/// 7.0.0-43-generic) via `scripts/mapped-provider-pin.py`: the `mapping`
-/// device is what `/proc/self/maps` renders for a private mapping of the
-/// file, the `file_identity` device is its fstat `st_dev` decoded with
-/// `os.major`/`os.minor`. Full outputs are filed with the packet evidence
-/// (`device-pairs-provenance.log`). Both rows are btrfs (subvolumes `@`
-/// and `@home`); no overlay mount was obtainable from this unprivileged
-/// lane (user namespaces are AppArmor-restricted, no container access),
-/// and the anonymous `0:N` shape below is exactly the overlay/btrfs
-/// shape: the maps device is filesystem-level (same `0:35` on both
-/// subvolumes) while fstat carries the per-subvolume anonymous device.
-const BTRFS_RECORDED: [(u64, u64, u32, u32); 2] = [(0, 35, 0, 37), (0, 35, 0, 47)];
-
-/// Maps identity and fstat identity are separate device domains: on the
-/// recorded btrfs pairs the rendered pairs differ, so the kernel word
-/// and the fstat word differ too. A domain-mixing comparison (treating
-/// one as the other) fails here.
-///
-/// Pins `MapsDev::to_kernel` (`crates/shared/scopekit-identity/src/dev.rs`).
-#[test]
-fn device_domains_recorded_btrfs_pairs_differ() {
-    for (maps_major, maps_minor, fstat_major, fstat_minor) in BTRFS_RECORDED {
-        let st_dev = libc::makedev(fstat_major, fstat_minor);
-        assert_eq!(
-            (libc::major(st_dev), libc::minor(st_dev)),
-            (fstat_major, fstat_minor),
-            "the recorded userspace decode is faithful",
-        );
-        let maps = Device {
-            major: maps_major,
-            minor: maps_minor,
-        };
-        assert_ne!(
-            (maps.major, maps.minor),
-            (u64::from(fstat_major), u64::from(fstat_minor)),
-            "maps and fstat render different pairs on btrfs",
-        );
-        assert_ne!(
-            scopekit_identity::dev::MapsDev::from(maps)
-                .to_kernel()
-                .word(),
-            st_dev,
-            "the kernel word and the fstat word differ across domains",
-        );
-    }
-}
-
-/// Why the btrfs trap is silent: on major-0/minor<256 devices the two
-/// layouts agree numerically (see the `KernelDev::decode` docs), so a
-/// domain-mixing comparison passes on btrfs-shaped devices and fails
-/// everywhere else. Pin the coincidence so the row above is read as
-/// structure (different minors), never as layout.
-#[test]
-fn device_domains_major_zero_layout_coincidence_is_pinned() {
-    assert_eq!(
-        scopekit_identity::dev::MapsDev {
-            major: 0,
-            minor: 35
-        }
-        .to_kernel()
-        .word(),
-        35
-    );
-    assert_eq!(libc::makedev(0, 35), 35);
-}
-
-/// Same-shape control on an identity-filesystem device: the rendered
-/// pairs agree (which is why `key_is_identity` may compare them there),
-/// but the raw words still differ (kernel word vs userspace word), so a
-/// raw-word comparison is wrong even where pairs agree.
-#[test]
-fn device_domains_ext4_control_agrees_pairs_only() {
-    let st_dev = libc::makedev(8, 1);
-    assert_eq!((libc::major(st_dev), libc::minor(st_dev)), (8, 1));
-    assert_eq!(
-        scopekit_identity::dev::MapsDev { major: 8, minor: 1 }
-            .to_kernel()
-            .word(),
-        (8 << 20) | 1
-    );
-    assert_ne!(
-        scopekit_identity::dev::MapsDev { major: 8, minor: 1 }
-            .to_kernel()
-            .word(),
-        st_dev,
-        "raw words differ even where the pairs agree",
     );
 }
 

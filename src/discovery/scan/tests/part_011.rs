@@ -130,7 +130,7 @@ fn opened_file_identity_rejects_same_size_inode_before_hint_matching() {
         "let before = pin_of(file)?;",
         "check_pin_after_read(pin_of(file), &before)?;",
         "identity: mapped.identity,",
-        "key_is_identity: mapped.key_is_identity(p11scope_manifest::identity::maps_file_key(key)),",
+        "key_is_identity: mapped.key_is_identity(key),",
     ] {
         crate::test_support::split_sources::read("src/discovery/scan.rs")
             .lines()

@@ -74,9 +74,10 @@ pub(in crate::inventory_present) fn retained_path_label(
     let Some(path) = path else {
         return unknown.into();
     };
-    let (path, deleted) = path
-        .strip_suffix(" (deleted)")
-        .map_or((path, ""), |path| (path, " (deleted)"));
+    let (path, deleted) = scopekit_procfs::maps::deleted_name_str(path)
+        .map_or((path, ""), |name| {
+            (name, scopekit_procfs::maps::DELETED_MARK)
+        });
     let Some(basename) = path.rsplit('/').find(|part| !part.is_empty()) else {
         return unknown.into();
     };
@@ -110,9 +111,10 @@ pub(in crate::inventory_present) fn retained_full_path_label(
     let Some(path) = path else {
         return unknown.into();
     };
-    let (path, deleted) = path
-        .strip_suffix(" (deleted)")
-        .map_or((path, ""), |path| (path, " (deleted)"));
+    let (path, deleted) = scopekit_procfs::maps::deleted_name_str(path)
+        .map_or((path, ""), |name| {
+            (name, scopekit_procfs::maps::DELETED_MARK)
+        });
     if path.is_empty() {
         return unknown.into();
     }

@@ -63,7 +63,6 @@ pub(crate) fn match_module_inputs<Id>(
     hints: &[std::path::PathBuf],
     modules: &[(Id, String, (u64, u64), u64)],
 ) -> Vec<String> {
-    const DELETED_SUFFIX: &str = " (deleted)";
     let mut unmatched: Vec<String> = Vec::new();
     for input in hints {
         let input_string = input.display().to_string();
@@ -72,7 +71,7 @@ pub(crate) fn match_module_inputs<Id>(
             meta.ino()
         });
         let hit = modules.iter().any(|(_, path, _, ino)| {
-            let stripped = path.strip_suffix(DELETED_SUFFIX).unwrap_or(path);
+            let stripped = scopekit_procfs::maps::deleted_name_str(path).unwrap_or(path);
             crate::discovery::identity::target_paths_equal(&input_string, path)
                 || crate::discovery::identity::target_paths_equal(&input_string, stripped)
                 || inode.is_some_and(|file_ino| *ino == file_ino)

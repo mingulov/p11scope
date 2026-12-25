@@ -360,7 +360,7 @@ fn native_target_files(
         let slot = row["slot"].as_u64().context("target slot")?;
         let path = dir.join(format!("libdemotion-common-{:02}.so", slot - 4));
         let file = std::fs::File::open(&path)?;
-        let key = kernel_maps_key_for(&file, &mut UnboundedProbeBudget).map(p11scope_manifest::identity::maps_object_key)
+        let key = kernel_maps_key_for(&file, &mut UnboundedProbeBudget)
             .context("target file kernel maps key")?;
         let length = file.metadata()?.len();
         ensure!(
@@ -419,7 +419,7 @@ fn operator_diagnostics_native_target_mapping_uses_kernel_maps_key() -> Result<(
     let mut file = tempfile::tempfile()?;
     file.write_all(&[0u8; 64])?;
     let metadata = file.metadata()?;
-    let expected = kernel_maps_key_for(&file, &mut UnboundedProbeBudget).map(p11scope_manifest::identity::maps_object_key)
+    let expected = kernel_maps_key_for(&file, &mut UnboundedProbeBudget)
         .context("actual held-FD kernel maps key")?;
     let rows: Vec<_> = (0..32)
         .map(|offset| {

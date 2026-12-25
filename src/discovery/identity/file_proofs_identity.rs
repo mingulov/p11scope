@@ -332,10 +332,10 @@ pub(crate) fn opened_file_matches_maps(
     budget: &mut CaptureWorkBudget,
     probe: &impl SelfMappingProbe,
 ) -> bool {
-    scopekit_identity::file::probe::opened_file_matches_maps(
+    scopekit_identity::file::rows::row_means(
+        maps_key,
+        fd_key,
         file,
-        maps_file_key(fd_key),
-        maps_file_key(maps_key),
         &mut BudgetAdapter(budget),
         probe,
     )
@@ -378,36 +378,31 @@ pub(crate) fn self_mapped_fallback_detailed(
 
 /// The scan's accept/refuse comparison for one opened fd against its maps
 /// key, under the capture budget (see
-/// [`scopekit_identity::file::guard::check_opened_key`]).
+/// [`scopekit_identity::file::rows::check_row_means`]).
 pub(crate) fn check_opened_key(
     file: &std::fs::File,
     actual: ObjectKey,
     expected: ObjectKey,
     budget: &mut CaptureWorkBudget,
 ) -> Result<(), String> {
-    scopekit_identity::file::guard::check_opened_key(
+    scopekit_identity::file::rows::check_row_means(
+        expected,
+        actual,
         file,
-        maps_file_key(actual),
-        maps_file_key(expected),
         &mut BudgetAdapter(budget),
         &KernelSelfMappingProbe,
     )
 }
 
-/// The same comparison where mount resolution is impossible: the kernel's
-/// rendering decides splits on any filesystem.
+/// The same comparison where mount resolution is impossible: `actual` is the
+/// file's [`scopekit_identity::file::rows::row_hint`].
 pub(crate) fn check_unresolved_key(
     file: &std::fs::File,
     actual: ObjectKey,
     expected: ObjectKey,
     budget: &mut CaptureWorkBudget,
 ) -> Result<(), String> {
-    scopekit_identity::file::guard::check_unresolved_key(
-        file,
-        maps_file_key(actual),
-        maps_file_key(expected),
-        &mut BudgetAdapter(budget),
-    )
+    check_opened_key(file, actual, expected, budget)
 }
 
 /// Whether `mapped` may be reused for a held, pin-unchanged `file`

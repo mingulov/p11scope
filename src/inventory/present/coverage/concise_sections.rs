@@ -18,7 +18,7 @@ pub(in crate::inventory_present) fn gap_plain_reason<'a>(
     // replaced cause with the uncounted consequence; verbose keeps the
     // machine error beside the plain words, JSON verbatim. Only a full
     // ` (deleted)` subject with the retained-root prefix matches.
-    if subject.ends_with(" (deleted)")
+    if scopekit_procfs::maps::deleted_name_str(subject).is_some()
         && reason.starts_with("opening object within retained target root:")
     {
         return "replaced file unavailable for pinning; calls not counted";

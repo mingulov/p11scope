@@ -1,79 +1,63 @@
 
+/// Asks the kernel on every file system, also where rows are known to show
+/// what `fstat` does.
+struct AskAlways;
+
+impl SelfMappingProbe for AskAlways {
+    fn fd_is_on_overlayfs(&self, _file: &std::fs::File) -> bool {
+        true
+    }
+    fn fd_is_on_btrfs(&self, _file: &std::fs::File) -> bool {
+        false
+    }
+    fn kernel_maps_key(
+        &self,
+        file: &std::fs::File,
+        budget: &mut dyn scopekit_heldfile::ProbeBudget,
+    ) -> Option<ObjectKey> {
+        kernel_maps_key_for(file, budget)
+    }
+}
+
+/// The row the kernel renders for a file means that file, whatever `fstat`
+/// calls it, and no other row does.
 #[test]
-fn unresolved_matches_live_probe_on_both_sides() {
-    let (path, file) = probe_tempfile("unresolved");
+fn the_rendered_row_means_the_file_and_no_other_row_does() {
+    let (path, file) = probe_tempfile("rendered");
     let mut budget = UnboundedProbeBudget;
-    let mut stub_budget = oracle::CaptureWorkBudget;
-    // Equal keys accept without probing.
-    let fd = MapsFileKey::from_row(0, 37, 9);
-    assert!(unresolved_fd_matches_maps(&file, fd, fd, &mut budget));
-    assert!(oracle::unresolved_fd_matches_maps(
-        &file,
-        to_oracle(fd),
-        to_oracle(fd),
-        &mut stub_budget
-    ));
-    // A wrong maps key refuses through the live render, both sides.
-    let wrong = MapsFileKey::from_row(9, 9, 9);
-    assert!(!unresolved_fd_matches_maps(&file, fd, wrong, &mut budget));
-    assert!(!oracle::unresolved_fd_matches_maps(
-        &file,
-        to_oracle(fd),
-        to_oracle(wrong),
-        &mut stub_budget
-    ));
-    // The rendered key accepts: the probe bridges fstat to maps even
-    // where the two disagree (btrfs), with no filesystem gate.
     let rendered = kernel_maps_key_for(&file, &mut budget).expect("live render");
-    assert!(unresolved_fd_matches_maps(&file, fd, rendered, &mut budget));
-    assert!(oracle::unresolved_fd_matches_maps(
-        &file,
-        to_oracle(fd),
-        to_oracle(rendered),
-        &mut stub_budget
-    ));
+    let hint = row_hint(&file).unwrap();
+    let live = &KernelSelfMappingProbe;
+    assert!(row_means(rendered, hint, &file, &mut budget, live));
+    let wrong = ObjectKey::from_row(9, 9, 9);
+    assert!(!row_means(wrong, hint, &file, &mut budget, live));
+    let unlike = ObjectKey::from_row(0, 37, 9);
+    assert!(row_means(rendered, unlike, &file, &mut budget, &AskAlways));
+    assert!(!row_means(wrong, unlike, &file, &mut budget, &AskAlways));
     std::fs::remove_file(&path).ok();
 }
 
 #[test]
-fn check_seams_accept_match_and_name_mismatch() {
+fn a_refused_row_is_named_with_both_keys() {
     let (path, file) = probe_tempfile("check");
-    let fd = MapsFileKey::from_row(0, 41, 100);
-    let maps = MapsFileKey::from_row(0, 21, 100);
-    // Equal keys: Ok without consulting.
-    let probe = FakeProbe::new(false, false, None);
+    let fd = ObjectKey::from_row(0, 41, 100);
+    let maps = ObjectKey::from_row(0, 21, 100);
     let mut budget = UnboundedProbeBudget;
-    assert_eq!(check_opened_key(&file, fd, fd, &mut budget, &probe), Ok(()));
+    let probe = FakeProbe::new(false, false, None);
+    assert_eq!(
+        check_row_means(fd, fd, &file, &mut budget, &probe),
+        Ok(())
+    );
     assert_eq!(probe.counts(), (0, 0));
-    // Rendered match: Ok.
     let probe = FakeProbe::new(true, false, Some(maps));
     assert_eq!(
-        check_opened_key(&file, fd, maps, &mut budget, &probe),
+        check_row_means(maps, fd, &file, &mut budget, &probe),
         Ok(())
     );
-    // Anything else: the exact mismatch text, matching the oracle.
     let probe = FakeProbe::new(true, false, Some(fd));
-    let got = check_opened_key(&file, fd, maps, &mut budget, &probe).unwrap_err();
     assert_eq!(
-        got,
-        oracle::opened_key_mismatch(to_oracle(fd), to_oracle(maps))
-    );
-    assert_eq!(got, opened_key_mismatch(fd, maps));
-    assert_eq!(
-        got,
+        check_row_means(maps, fd, &file, &mut budget, &probe).unwrap_err(),
         "opened object identity 0:41 inode 100 does not match mapped object 0:21 inode 100"
-    );
-    // The unresolved seam: equal accepts, live render decides splits.
-    assert_eq!(check_unresolved_key(&file, fd, fd, &mut budget), Ok(()));
-    let rendered = kernel_maps_key_for(&file, &mut budget).expect("live render");
-    assert_eq!(
-        check_unresolved_key(&file, fd, rendered, &mut budget),
-        Ok(())
-    );
-    let wrong = MapsFileKey::from_row(9, 9, 9);
-    assert_eq!(
-        check_unresolved_key(&file, fd, wrong, &mut budget).unwrap_err(),
-        opened_key_mismatch(fd, wrong)
     );
     std::fs::remove_file(&path).ok();
 }

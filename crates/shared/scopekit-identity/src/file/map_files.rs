@@ -29,7 +29,6 @@
 use crate::file::keys::StatFileId;
 use crate::file::mapped::MappedFile;
 use std::os::fd::AsRawFd as _;
-use std::os::unix::fs::MetadataExt as _;
 
 /// How the pin-side `map_files` open-and-prove failed, before the caller
 /// maps it to its own gap vocabulary: an attempt that never produced
@@ -258,19 +257,6 @@ pub fn self_mapped_file(
             Err(format!("map_files of the held object: {error}"))
         }
     }
-}
-
-/// The served file's own key, re-stated for the exempt-path maps-key
-/// check (the exemption skips the mount-table guard, so the proven file
-/// is bound to the maps key here instead — a fresh read, never a reused
-/// identity). The `ScanIo::restated_fd_key` default calls this.
-pub fn restated_fd_key(file: &std::fs::File) -> std::io::Result<crate::file::keys::MapsFileKey> {
-    file.metadata().map(|metadata| {
-        crate::file::keys::MapsFileKey::from_stat(
-            crate::dev::StatDev::from_word(metadata.dev()),
-            metadata.ino(),
-        )
-    })
 }
 
 /// One private read-only page of a held fd, unmapped on drop.

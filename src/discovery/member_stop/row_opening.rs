@@ -3,7 +3,8 @@
 //! split-from: src/discovery/member_stop.rs
 
 use super::*;
-use scopekit_identity::MapsDev;
+use scopekit_identity::KernelDev;
+use scopekit_procfs::maps::Device;
 
 /// One executable file row of a member's maps.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,11 +31,10 @@ pub(super) fn mount_types(mountinfo: &[u8]) -> impl Iterator<Item = (&[u8], u64)
         let (major, minor) = device.split_once(':')?;
         Some((
             row.fstype,
-            MapsDev {
+            KernelDev::of_pair(Device {
                 major: major.parse::<u64>().ok()?,
                 minor: minor.parse::<u64>().ok()?,
-            }
-            .to_kernel()
+            })
             .word(),
         ))
     })
@@ -154,7 +154,7 @@ pub(super) fn exec_rows(maps: &[u8]) -> Vec<ExecRow> {
         else {
             continue;
         };
-        let dev = MapsDev { major, minor }.to_kernel().word();
+        let dev = KernelDev::of_pair(Device { major, minor }).word();
         rows.push(ExecRow {
             start,
             end,

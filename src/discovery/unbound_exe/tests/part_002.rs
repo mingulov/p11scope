@@ -262,7 +262,7 @@ fn privileged_shortlived_tool_run_names_its_executable() {
         .find(|path| std::path::Path::new(path).is_file())
         .expect("a SoftHSM2 provider must be installed for the cell");
     let (kdev, ino) = real_maps_identity(tool).expect("the tool maps");
-    let device = scopekit_identity::dev::KernelDev::from_word(kdev).decode().into();
+    let device = scopekit_identity::dev::KernelDev::from_word(kdev).decode();
     let dir = tempfile::tempdir().expect("cell dir");
     let tokens = dir.path().join("tokens");
     std::fs::create_dir_all(&tokens).expect("token dir");
@@ -674,11 +674,10 @@ fn privileged_broken_overlay_hard_link_takes_no_other_name() {
 
         // What the kernel's EXEC record holds, and what `stat` shows.
         let overlay = std::fs::metadata(&merged).unwrap().dev();
-        let overlay = scopekit_identity::dev::MapsDev::from(Device {
+        let overlay = scopekit_identity::dev::KernelDev::of_pair(Device {
             major: u64::from(libc::major(overlay)),
             minor: u64::from(libc::minor(overlay)),
         })
-        .to_kernel()
         .word();
         let kernel_ino = |path: &Path| {
             use std::os::fd::AsRawFd as _;
@@ -760,8 +759,7 @@ fn privileged_broken_overlay_hard_link_takes_no_other_name() {
 #[test]
 fn an_overlay_file_is_named_by_the_pair_the_kernel_records_only_when_proven() {
     let word = |major, minor| {
-        scopekit_identity::dev::MapsDev::from(Device { major, minor })
-            .to_kernel()
+        scopekit_identity::dev::KernelDev::of_pair(Device { major, minor })
             .word()
     };
     let kernel = (word(0, 42), 149_700);

@@ -1,6 +1,7 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 use super::*;
+use crate::file::rows::row_means;
 use scopekit_heldfile::UnboundedProbeBudget;
 use std::cell::Cell;
 
@@ -11,14 +12,14 @@ use std::cell::Cell;
 struct FakeSelfMappingProbe {
     overlay: bool,
     btrfs: bool,
-    key: Option<MapsFileKey>,
+    key: Option<ObjectKey>,
     overlay_checks: Cell<usize>,
     btrfs_checks: Cell<usize>,
     probes: Cell<usize>,
 }
 
 impl FakeSelfMappingProbe {
-    fn new(overlay: bool, key: Option<MapsFileKey>) -> Self {
+    fn new(overlay: bool, key: Option<ObjectKey>) -> Self {
         Self {
             overlay,
             btrfs: false,
@@ -29,7 +30,7 @@ impl FakeSelfMappingProbe {
         }
     }
 
-    fn new_btrfs(key: Option<MapsFileKey>) -> Self {
+    fn new_btrfs(key: Option<ObjectKey>) -> Self {
         Self {
             overlay: false,
             btrfs: true,
@@ -56,7 +57,7 @@ impl SelfMappingProbe for FakeSelfMappingProbe {
         &self,
         _file: &std::fs::File,
         _budget: &mut dyn ProbeBudget,
-    ) -> Option<MapsFileKey> {
+    ) -> Option<ObjectKey> {
         self.probes.set(self.probes.get() + 1);
         self.key
     }
@@ -66,14 +67,14 @@ impl SelfMappingProbe for FakeSelfMappingProbe {
 /// image-layer object.
 const INODE: u64 = 56_317_450;
 
-fn overlay(minor: u64) -> MapsFileKey {
-    MapsFileKey::from_row(0, minor, INODE)
+fn overlay(minor: u64) -> ObjectKey {
+    ObjectKey::from_row(0, minor, INODE)
 }
 
 /// The backing identity a pre-6.8 kernel prints for an overlay mapping:
 /// `00:15` is 0:21, the measured 6.1 rendering of the `overlay(41)` fd.
-fn backing_key() -> MapsFileKey {
-    MapsFileKey::from_row(0, 21, INODE)
+fn backing_key() -> ObjectKey {
+    ObjectKey::from_row(0, 21, INODE)
 }
 
 /// A real file on a real filesystem for probe fixtures. Uses the process
@@ -137,12 +138,12 @@ fn equal_fd_and_maps_keys_accept_without_consulting_the_probe() {
     let (_dir, file) = probe_tempfile("equal");
     let probe = FakeSelfMappingProbe::new(true, None);
     let mut budget = UnboundedProbeBudget;
-    assert!(opened_file_matches_maps(
+    assert!(row_means(
+        overlay(41),
+        overlay(41),
         &file,
-        overlay(41),
-        overlay(41),
         &mut budget,
-        &probe,
+        &probe
     ));
     assert_eq!(probe.overlay_checks.get(), 0);
     assert_eq!(probe.probes.get(), 0);
@@ -153,12 +154,12 @@ fn overlay_probe_match_accepts_a_split_identity() {
     let (_dir, file) = probe_tempfile("match");
     let probe = FakeSelfMappingProbe::new(true, Some(backing_key()));
     let mut budget = UnboundedProbeBudget;
-    assert!(opened_file_matches_maps(
-        &file,
-        overlay(41),
+    assert!(row_means(
         backing_key(),
+        overlay(41),
+        &file,
         &mut budget,
-        &probe,
+        &probe
     ));
     assert_eq!(probe.probes.get(), 1);
 }
@@ -168,12 +169,12 @@ fn overlay_probe_mismatch_refuses() {
     let (_dir, file) = probe_tempfile("mismatch");
     let probe = FakeSelfMappingProbe::new(true, Some(overlay(43)));
     let mut budget = UnboundedProbeBudget;
-    assert!(!opened_file_matches_maps(
-        &file,
-        overlay(41),
+    assert!(!row_means(
         backing_key(),
+        overlay(41),
+        &file,
         &mut budget,
-        &probe,
+        &probe
     ));
 }
 
@@ -182,12 +183,12 @@ fn non_overlay_mismatch_refuses_without_probing() {
     let (_dir, file) = probe_tempfile("non-overlay");
     let probe = FakeSelfMappingProbe::new(false, Some(backing_key()));
     let mut budget = UnboundedProbeBudget;
-    assert!(!opened_file_matches_maps(
-        &file,
-        overlay(41),
+    assert!(!row_means(
         backing_key(),
+        overlay(41),
+        &file,
         &mut budget,
-        &probe,
+        &probe
     ));
     assert_eq!(probe.overlay_checks.get(), 1);
     assert_eq!(probe.probes.get(), 0);
@@ -198,12 +199,12 @@ fn inconclusive_probe_refuses() {
     let (_dir, file) = probe_tempfile("inconclusive");
     let probe = FakeSelfMappingProbe::new(true, None);
     let mut budget = UnboundedProbeBudget;
-    assert!(!opened_file_matches_maps(
-        &file,
-        overlay(41),
+    assert!(!row_means(
         backing_key(),
+        overlay(41),
+        &file,
         &mut budget,
-        &probe,
+        &probe
     ));
 }
 
@@ -219,12 +220,12 @@ fn overlay_probe_skips_unmappable_files_without_probing() {
     let file = std::fs::File::open(&path).unwrap();
     let probe = FakeSelfMappingProbe::new(true, Some(backing_key()));
     let mut budget = UnboundedProbeBudget;
-    assert!(!opened_file_matches_maps(
-        &file,
-        overlay(41),
+    assert!(!row_means(
         backing_key(),
+        overlay(41),
+        &file,
         &mut budget,
-        &probe,
+        &probe
     ));
     assert_eq!(probe.probes.get(), 0);
 }
@@ -318,19 +319,19 @@ fn probed_maps_line_parses_hex_devices_and_decimal_inodes() {
                  /usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so";
     assert_eq!(
         parse_probed_maps_line(line, 0x7fb053667000),
-        Ok(Some(MapsFileKey::from_row(0, 21, 712355)))
+        Ok(Some(ObjectKey::from_row(0, 21, 712355)))
     );
     let upper = b"1000-2000 r--p 00000000 0A:fF 42 /lib/x.so";
     assert_eq!(
         parse_probed_maps_line(upper, 0x1000),
-        Ok(Some(MapsFileKey::from_row(10, 255, 42)))
+        Ok(Some(ObjectKey::from_row(10, 255, 42)))
     );
 }
 
 #[test]
 fn probed_maps_line_matches_only_its_own_range() {
     let line = b"1000-2000 r--p 00000000 00:15 7 /lib/x.so";
-    let key = MapsFileKey::from_row(0, 21, 7);
+    let key = ObjectKey::from_row(0, 21, 7);
     assert_eq!(parse_probed_maps_line(line, 0x1000), Ok(Some(key)));
     assert_eq!(parse_probed_maps_line(line, 0x1fff), Ok(Some(key)));
     assert_eq!(parse_probed_maps_line(line, 0x2000), Ok(None));
@@ -367,7 +368,7 @@ fn malformed_probed_maps_lines_fail_closed() {
 /// st_dev (anonymous subvolume device, observed 0:37) differs from its
 /// maps s_dev (observed 00:23) — the reason retained identity resolves
 /// through mountinfo.
-fn maps_key_for_fresh_mapping(file: &std::fs::File) -> MapsFileKey {
+fn maps_key_for_fresh_mapping(file: &std::fs::File) -> ObjectKey {
     use std::os::fd::AsRawFd as _;
 
     let addr = unsafe {
@@ -396,7 +397,7 @@ fn maps_key_for_fresh_mapping(file: &std::fs::File) -> MapsFileKey {
             let device = fields.nth(2).unwrap();
             let inode: u64 = fields.next().unwrap().parse().unwrap();
             let (major, minor) = device.split_once(':').unwrap();
-            found = Some(MapsFileKey::from_row(
+            found = Some(ObjectKey::from_row(
                 u64::from_str_radix(major, 16).unwrap(),
                 u64::from_str_radix(minor, 16).unwrap(),
                 inode,
@@ -424,7 +425,7 @@ fn real_probe_reports_the_key_maps_shows_for_a_plain_mapping() {
     );
     assert_eq!(probed, maps_key_for_fresh_mapping(&file));
     assert_eq!(
-        probed.ino,
+        probed.inode,
         {
             use std::os::unix::fs::MetadataExt as _;
             file.metadata().unwrap().ino()
@@ -481,14 +482,14 @@ fn real_probe_refuses_when_the_budget_is_exhausted() {
 
 /// Btrfs mount-table identity for one file: the measured `0:35`
 /// rendering of a provider copy whose maps line reads `00:23`.
-fn btrfs_fd_key() -> MapsFileKey {
-    MapsFileKey::from_row(0, 35, INODE)
+fn btrfs_fd_key() -> ObjectKey {
+    ObjectKey::from_row(0, 35, INODE)
 }
 
 /// Btrfs maps-rendered identity for the same file: the measured
 /// `00:23` rendering of the `btrfs_fd_key` mount-table identity.
-fn btrfs_maps_key() -> MapsFileKey {
-    MapsFileKey::from_row(0, 23, INODE)
+fn btrfs_maps_key() -> ObjectKey {
+    ObjectKey::from_row(0, 23, INODE)
 }
 
 /// Btrfs splits file identity like pre-6.8 overlayfs (the
@@ -517,7 +518,7 @@ fn btrfs_split_identity_consults_the_kernel_probe_like_overlay() {
     ] {
         let probe = FakeSelfMappingProbe::new_btrfs(key);
         assert_eq!(
-            opened_file_matches_maps(&file, btrfs_fd_key(), btrfs_maps_key(), &mut budget, &probe),
+            row_means(btrfs_maps_key(), btrfs_fd_key(), &file, &mut budget, &probe),
             matches,
             "match verdict for rendering {key:?}"
         );
@@ -535,12 +536,12 @@ fn btrfs_split_identity_consults_the_kernel_probe_like_overlay() {
     }
     // Neither filesystem splits: no consultation at all.
     let probe = FakeSelfMappingProbe::new(false, Some(btrfs_maps_key()));
-    assert!(!opened_file_matches_maps(
-        &file,
-        btrfs_fd_key(),
+    assert!(!row_means(
         btrfs_maps_key(),
+        btrfs_fd_key(),
+        &file,
         &mut budget,
-        &probe,
+        &probe
     ));
     assert_eq!(probe.probes.get(), 0);
     assert_eq!(
@@ -659,7 +660,7 @@ fn self_mapped_fallback_reports_inconclusive_on_stat_errors() {
     // only stat-like calls touch it.
     let bad = std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_fd(987_654) });
     assert!(bad.metadata().is_err(), "the bad fd must fail metadata");
-    let key = MapsFileKey::from_row(0, 0, 0);
+    let key = ObjectKey::from_row(0, 0, 0);
     let mut budget = UnboundedProbeBudget;
     assert_eq!(
         self_mapped_fallback_detailed(&bad, key, &mut budget, &KernelSelfMappingProbe),

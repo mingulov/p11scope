@@ -16,7 +16,7 @@ cryptoki-sys = "0.5"
 libloading = "0.9"
 libc = "0.2"
 p11scope-manifest = { version = "0.0.0", path = "../manifest", features = ["identify"] }
-pkcs11-module = "0.2.3"
+pkcs11-module = "0.2.4"
 scopekit-elf = { version = "0.0.0", path = "../shared/scopekit-elf" }
 scopekit-heldfile = { version = "0.0.0", path = "../shared/scopekit-heldfile" }
 scopekit-identity = { version = "0.0.0", path = "../shared/scopekit-identity" }

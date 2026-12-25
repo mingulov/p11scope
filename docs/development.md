@@ -151,7 +151,7 @@ container/image/process and BPF link/program/map cleanup, and never prunes the d
 There is no Git dependency. The
 [pkcs11-components](https://github.com/mingulov/pkcs11-components) crates
 (`pkcs11-module` and `pkcs11-types` and their `pkcs11-abi` dependency) come
-from crates.io, pinned to version `0.2.3` in every manifest that names them
+from crates.io, pinned to version `0.2.4` in every manifest that names them
 and in both lockfiles (`Cargo.lock`, `crates/ebpf/Cargo.lock`), with registry
 checksums. An ordinary networked fetch resolves them; no Git configuration
 or local mirror is needed:

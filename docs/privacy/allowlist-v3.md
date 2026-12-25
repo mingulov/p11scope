@@ -296,7 +296,7 @@ describe SSL3/TLS12/WTLS key-material or PRF results outside `phKey`;
 that cell can be ignored.
 [Primary mechanism specification](https://docs.oasis-open.org/pkcs11/pkcs11-curr/v3.0/os/pkcs11-curr-v3.0-os.html).
 Numeric IDs are pinned by the
-[pkcs11-types mechanism catalog](https://github.com/mingulov/pkcs11-components/blob/v0.2.3/crates/types/src/mechanism_official.rs).
+[pkcs11-types mechanism catalog](https://github.com/mingulov/pkcs11-components/blob/v0.2.4/crates/types/src/mechanism_official.rs).
 
 Before reading/retaining arg 5 or reading the requested template, classify
 one target-width `CK_MECHANISM.mechanism` word at arg 1's pointer by exact
@@ -386,7 +386,7 @@ pkcs11-types is not a source for this vocabulary (its `CkKeyType` table
 misnumbered values from 0x27 upward before v0.2.3; the closed sets below
 stay the authority). The selected attribute
 selectors are a deliberately small subset of the pinned [pkcs11-types
-attribute definitions](https://github.com/mingulov/pkcs11-components/blob/v0.2.3/crates/types/src/attribute.rs).
+attribute definitions](https://github.com/mingulov/pkcs11-components/blob/v0.2.4/crates/types/src/attribute.rs).
 These sets are closed; support for another standard or vendor value requires
 a reviewed policy change, not numeric passthrough.
 

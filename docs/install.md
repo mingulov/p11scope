@@ -330,7 +330,7 @@ ordinary fresh checkout therefore needs archive access. A plain Git checkout
 or GitHub's automatic source archive excludes the generated trees, receipts
 and local archive cache. All locked registry packages (including the
 [pkcs11-components](https://github.com/mingulov/pkcs11-components/) crates
-`pkcs11-types`/`pkcs11-module` 0.2.3) are separate Cargo inputs and
+`pkcs11-types`/`pkcs11-module` 0.2.4) are separate Cargo inputs and
 must already be cached for an offline build from that checkout. The published
 source export embeds the two exact pinned Aya archives, but fetching the
 remaining locked Cargo dependencies requires network access or a populated

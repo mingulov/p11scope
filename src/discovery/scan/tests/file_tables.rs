@@ -73,6 +73,8 @@ fn the_file_tells_the_same_tables_as_a_process_that_loaded_it() {
         let living = scanned(&files);
         let module = read(&files.provider).unwrap();
         assert_eq!(module.tables.len(), tables);
+        // Without the mark a module that yields no table is never named.
+        assert!(living.table_decode_attempted && module.table_decode_attempted);
         assert!(module.tables.iter().all(|table| table.entries.len() == 68));
         let paths = module.tables.iter().flat_map(|table| &table.entries);
         assert!(

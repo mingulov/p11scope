@@ -16,7 +16,7 @@
   ],
   "test_only": [
    "src/**/*tests/**",
-   "crates/*/tests/**"
+   "crates/*/tests/**/*.rs"
   ],
   "tooling": [
    "scripts/bench-*",
@@ -54,6 +54,12 @@
    "scripts/demo/*",
    "scripts/tsprobe.sh",
    "scripts/ci/assemble-package-diag.sh"
+  ],
+  "canary": [
+   "tests/python/test_*canary*.py",
+   "tests/python/json_signal_lifetime_probe.py",
+   "scripts/verify-induced-gaps.sh",
+   "scripts/lane-induced-gaps-oracle-*.py"
   ],
   "tooling_but_suite_runner": [
    "scripts/bench-*",
@@ -212,6 +218,9 @@
       "scripts/ci/reuse_*.py",
       "scripts/ci/reuse-groups.json",
       ".github/workflows/ci.yml",
+      "scripts/_loader.py",
+      "scripts/offline-dependencies.py",
+      "scripts/check-prepared-dependencies.py",
       ".github/workflows/ci-bpf-noninterference.yml"
      ],
      "exclude": [
@@ -317,12 +326,18 @@
      "include": [
       "@privileged",
       ".github/workflows/privileged-kernels.yml",
+      "deploy/README.md",
+      "@canary",
       "tests/run_tree.rs",
       "tests/run_tree/**",
       "tests/module_only_cli.rs",
       "tests/module_only/**",
       "tests/prearm_witness_cli.rs",
       "tests/prearm_witness_cli/**"
+     ],
+     "keep": [
+      "src/test_support/**",
+      "@canary"
      ],
      "exclude": [
       "@tooling",
@@ -358,7 +373,22 @@
       "tests/browser/**",
       "tests/python/test_openssl_pkcs11_cells.py",
       "tests/python/test_browser_cells.py",
+      "tests/trace_pid_target.rs",
+      "tests/identity_iter_standalone.rs",
+      "tests/identity_iter_standalone/**",
+      "tests/exec_task_continuity.rs",
+      "tests/object_producer_activation.rs",
+      "tests/object_producer_activation/**",
+      "tests/inventory_identity.rs",
+      "tests/inventory_identity/**",
+      "tests/object_producer_strip_lexer/**",
+      "tests/python/test_bpf_map_defs.py",
+      "@canary",
       "docs/notes/**"
+     ],
+     "keep": [
+      "src/test_support/**",
+      "@canary"
      ],
      "exclude": [
       "@tooling_but_suite_runner",
@@ -382,6 +412,9 @@
       "@privileged",
       ".github/workflows/privileged-full.yml",
       "docs/notes/**"
+     ],
+     "keep": [
+      "src/test_support/**"
      ],
      "exclude": [
       "@tooling",
@@ -430,6 +463,7 @@
       "scripts/**",
       "tests/fixtures/**",
       "tests/python/test_release_timeout_budget.py",
+      "@canary",
       "deploy/**",
       "docs/install.md",
       "docs/schema/**",
@@ -438,6 +472,9 @@
       "LICENSES/**",
       "README.md",
       ".github/workflows/upgrade-cells.yml"
+     ],
+     "keep": [
+      "@canary"
      ],
      "exclude": [
       "@tooling",

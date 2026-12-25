@@ -10,6 +10,7 @@ commit takes and what a job is allowed to do.
     python3 -I tests/python/test_ci_reuse.py -v
 """
 
+import ast
 import importlib.util
 import itertools
 import json
@@ -133,6 +134,11 @@ class Plan(unittest.TestCase):
 
     def test_a_path_that_no_group_names_changes_every_key(self):
         self.assertEqual(self.keys_after("new-folder/file"), {"code", "all", "full"})
+
+    def test_a_kept_path_is_an_input_although_a_set_excludes_it(self):
+        group = {"include": ["src/**"], "exclude": ["@test_only"], "keep": ["src/x/tests/**"]}
+        self.assertEqual(PLAN.group_paths(self.TABLE, group, ["src/x/tests/t.rs", "src/y/tests/u.rs"]),
+                         ["src/x/tests/t.rs"])
 
     def test_a_variant_changes_the_key(self):
         default = self.plan(variants={"campaign": "default"})["keys"]
@@ -308,50 +314,118 @@ class Gate(unittest.TestCase):
             self.assertTrue(Path(folder, "m", "upgrade.txt").is_file())
 
 
+TRACKED_SET = set(TRACKED)
+TARGETS = {Path(path).stem: path for path in TRACKED if re.fullmatch(r"tests/[^/]+\.rs", path)}
+# Files that name tests and tools without running them. Nothing is followed
+# from the list of release contents, the suite registry or the known failures;
+# from the lib runner, which lists the cells it leaves to other jobs, only
+# scripts are.
+DATA_LISTS = {"scripts/runner_inputs.py", "scripts/run-python-suites.py",
+              "scripts/check-known-failing.py"}
+LABEL_LISTS = {"scripts/run-privileged-lib-tests.sh"}
+ONLY_FOR = re.compile(r"(?:fromJSON\(needs\.plan\.outputs\.state\)\.\w+ == 'run'(?: \|\| )?)+")
+
+
+def code_of(text, source):
+    """The parts of a file that act: no comments and no docstrings."""
+    if source.endswith(".py"):
+        tree = ast.parse(text)
+        docstrings = {id(node.value) for node in ast.walk(tree)
+                      if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)}
+        parts = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                parts += [f"import {alias.name}" for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                parts.append(f"import {node.module}")
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str) \
+                    and id(node) not in docstrings:
+                parts.append(node.value)
+        return "\n".join(parts)
+    if source.endswith(".c"):
+        text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+    comment = "//" if source.endswith((".rs", ".c")) else "#"
+    return "\n".join(line for line in text.splitlines()
+                     if not line.lstrip().startswith(comment))
+
+
+def named_in(text, source=""):
+    """The tracked files that a step or a source file names, by any route."""
+    text = code_of(text, source)
+    wanted = [ref.rstrip("./") for ref in
+              re.findall(r"(?:scripts|tests|crates|deploy)/[A-Za-z0-9_./-]+", text)]
+    # cargo test targets: `--test NAME` and `NAME:test` lists.
+    for name in re.findall(r"--test[= ]+[\"']?([a-z0-9_]+)", text) + \
+            re.findall(r"(?<![\w./:-])([a-z0-9_]+)::?[a-z0-9_]+", text):
+        wanted += [TARGETS.get(name, "")]
+    here = os.path.dirname(source)
+    if source.endswith((".py", ".sh")):
+        beside = [here, "scripts", "scripts/ci"]
+        files = re.findall(r"([A-Za-z0-9_.-]+\.(?:py|sh))\b", text)
+        files += [f"{module}.py" for module in
+                  re.findall(r"(?m)^\s*(?:from|import) ([A-Za-z0-9_]+)", text)]
+        wanted += [f"{folder}/{file}" for file in files for folder in beside]
+    if source.endswith((".rs", ".c")):
+        relative = re.findall(r'(?:#\[path = |include(?:_str|_bytes)?!\(\s*|#include )"([^"]+)"', text)
+        for module in re.findall(r"(?m)^\s*(?:pub(?:\([a-z]+\))? )?mod ([a-z0-9_]+);", text):
+            stem = source[:-3]
+            relative += [f"{module}.rs", f"{module}/mod.rs",
+                         f"{os.path.basename(stem)}/{module}.rs"]
+        wanted += [os.path.normpath(os.path.join(here, ref)) for ref in relative]
+    return {path for path in wanted if path in TRACKED_SET}
+
+
+def inputs_of(workflow, spec, group):
+    """Everything the jobs of one group, and the jobs that build for it, read."""
+    jobs = list(spec["groups"][group]["jobs"])
+    jobs += [job for job, users in spec["support"].items() if group in users]
+    found = set()
+    for job in jobs:
+        for _file, step in steps_of(workflow, job):
+            condition = step.get("if", "")
+            if ONLY_FOR.fullmatch(condition) and f".{group} ==" not in condition:
+                continue  # the step runs only when other groups do
+            found |= named_in(step.get("run", ""))
+            found |= named_in(json.dumps([step.get("with", {}), step.get("env", {})]))
+    queue = sorted(found)
+    while queue:
+        path = queue.pop()
+        if path in DATA_LISTS or not path.endswith((".sh", ".py", ".rs", ".c")):
+            continue
+        more_found = named_in((ROOT / path).read_text(errors="replace"), path)
+        if path in LABEL_LISTS:
+            more_found = {more for more in more_found if more.startswith("scripts/")}
+        for more in more_found - found:
+            found.add(more)
+            queue.append(more)
+    return found
+
+
 class Table(unittest.TestCase):
     def test_every_tracked_file_is_named_by_a_group_or_known(self):
         self.assertEqual(PLAN.unnamed(TABLE, TRACKED), [])
 
-    def test_every_group_holds_the_scripts_and_tests_its_workflows_name(self):
+    def test_every_group_holds_what_its_jobs_really_use(self):
         """A key that misses an input would call a changed job covered."""
-        registries = {"scripts/runner_inputs.py"}
-        tracked = set(TRACKED)
-        reference = re.compile(r"(?:scripts|tests)/[A-Za-z0-9_./-]+")
-
-        def named(text):
-            return {found.rstrip(".") for found in reference.findall(text)} & tracked
-
         for workflow, spec in TABLE["workflows"].items():
             for name, group in spec["groups"].items():
                 if "**" in group["include"]:
                     continue
-                jobs = list(group["jobs"])
-                jobs += [job for job, users in spec["support"].items() if name in users]
-                found = set()
-                for job in jobs:
-                    for _file, step in steps_of(workflow, job):
-                        found |= named(json.dumps(step))
-                queue = [path for path in found if path.startswith("scripts/")]
-                while queue:
-                    path = queue.pop()
-                    if path in registries or not path.endswith((".sh", ".py")):
-                        continue
-                    for more in named((ROOT / path).read_text(errors="replace")) - found:
-                        if more.startswith("scripts/"):
-                            found.add(more)
-                            queue.append(more)
-                wanted = PLAN.matcher(PLAN.expand(TABLE, group["include"]))
                 with self.subTest(workflow=workflow, group=name):
-                    self.assertEqual(sorted(path for path in found if not wanted(path)), [])
-                    unwanted = PLAN.matcher(PLAN.expand(TABLE, group.get("exclude", [])))
-                    direct = {path for path in found if path.startswith("scripts/") and unwanted(path)}
-                    # A comment or a self-test list may name an excluded tool;
-                    # a step must not run one.
-                    run = " ".join(step.get("run", "") for job in jobs
-                                   for _file, step in steps_of(workflow, job))
-                    executed = [path for path in direct
-                                if re.search(rf"^[^#\n]*\b{re.escape(path)}\b", run, re.M)]
-                    self.assertEqual(executed, [])
+                    used = inputs_of(workflow, spec, name)
+                    self.assertEqual(sorted(used - set(PLAN.group_paths(TABLE, group, TRACKED))), [])
+
+    def test_the_input_search_follows_every_route_a_job_uses(self):
+        """Without this the check above could pass by finding nothing."""
+        specs = TABLE["workflows"]
+        for workflow, group, path in (
+                ("privileged-tests", "installed", "tests/inventory_identity.rs"),  # target:test list
+                ("privileged-tests", "kernels", "tests/run_tree.rs"),  # --test
+                ("privileged-tests", "installed", "crates/discover/tests/fixture/version_matrix.c"),
+                ("ci", "bpf_noninterference", "scripts/_loader.py"),  # import
+                ("ci", "bpf_noninterference", "scripts/offline-dependencies.py")):  # file name
+            with self.subTest(path=path):
+                self.assertIn(path, inputs_of(workflow, specs[workflow], group))
 
     def test_every_group_holds_its_own_workflow_files(self):
         for workflow, spec in TABLE["workflows"].items():

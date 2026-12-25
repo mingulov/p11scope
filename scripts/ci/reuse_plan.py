@@ -84,7 +84,8 @@ def unnamed(table: dict, paths: list[str]) -> list[str]:
 def group_paths(table: dict, group: dict, paths: list[str]) -> list[str]:
     wanted = matcher(expand(table, group.get("include", [])))
     unwanted = matcher(expand(table, group.get("exclude", [])))
-    chosen = {path for path in paths if wanted(path) and not unwanted(path)}
+    kept = matcher(expand(table, group.get("keep", [])))  # inputs despite an exclude
+    chosen = {path for path in paths if wanted(path) and (kept(path) or not unwanted(path))}
     return sorted(chosen.union(unnamed(table, paths)))
 
 

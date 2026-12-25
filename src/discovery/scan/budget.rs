@@ -275,7 +275,7 @@ impl CaptureWorkBudget {
     }
 
     pub(crate) fn module_sightings(&self) -> &crate::discovery::module_input::Sightings {
-        &self.module_sightings
+        self.module_sightings.get_or_init(Default::default)
     }
 
     /// Adds this budget's sightings to another's record.
@@ -283,7 +283,7 @@ impl CaptureWorkBudget {
         mut self,
         sightings: &crate::discovery::module_input::Sightings,
     ) -> Self {
-        self.module_sightings = sightings.clone();
+        self.module_sightings = std::sync::OnceLock::from(sightings.clone());
         self
     }
 

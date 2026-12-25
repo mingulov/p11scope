@@ -272,8 +272,9 @@ pub struct CaptureWorkBudget {
     /// file identity for process counts after all scans complete.
     excluded: Vec<ExcludedRecord>,
     /// What the scans saw of the `--module` inputs. The collector budgets
-    /// of an inventory share the capture's record.
-    module_sightings: crate::discovery::module_input::Sightings,
+    /// of an inventory share the capture's record. Made at first use: a
+    /// budget by itself allocates nothing for it.
+    module_sightings: std::sync::OnceLock<crate::discovery::module_input::Sightings>,
     /// File identities (`st_dev`, `st_ino`) of the program objects named
     /// by accepted manifests that hook table getters. Unlike `--module`
     /// they narrow nothing: a mapped file with one of these identities is

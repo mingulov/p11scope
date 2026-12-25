@@ -182,5 +182,5 @@ pub(crate) fn write_elf(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
 /// The numbers the kernel would record for an executable at `path`.
 pub(crate) fn record_identity_of(path: &Path) -> KernelExeId {
     let file = std::fs::File::open(path).expect("open ELF fixture");
-    crate::discovery::unbound_exe::kernel_id_of_path_file(&file).expect("map ELF fixture")
+    crate::discovery::unbound_exe::kernel_id_of_open_file(&file).expect("map ELF fixture")
 }

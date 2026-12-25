@@ -152,10 +152,11 @@ pub(crate) fn real_maps_identity_proc_exe_link(path: &str) -> Option<KernelExeId
     KernelExeId::of(&file, || pass_tables::table(&mounts))
 }
 
-/// The same for a file somebody opened by its path, with a mount table read
-/// now: for callers that ask once per file and have no passes.
-pub(crate) fn kernel_id_of_path_file(file: &std::fs::File) -> Option<KernelExeId> {
-    KernelExeId::of_path(file, || {
+/// The numbers of the opened file itself, hard links on overlayfs included,
+/// with a mount table read now: for callers that ask once per file, have no
+/// passes, and refuse a pair two files share.
+pub(crate) fn kernel_id_of_open_file(file: &std::fs::File) -> Option<KernelExeId> {
+    KernelExeId::of(file, || {
         read_table(std::fs::File::open("/proc/thread-self/mountinfo").ok()?)
     })
 }

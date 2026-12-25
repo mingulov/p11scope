@@ -252,6 +252,9 @@ pub(crate) struct ExtensiveState {
     /// The kernel's numbers of each opened file, asked once per state of the
     /// file: asking maps a page of it.
     kernel_ids: BTreeMap<(StatFileId, Pin), KernelExeId>,
+    /// The one file each pair of kernel numbers was seen for, `None` once a
+    /// second file had the same pair.
+    kernel_id_files: BTreeMap<KernelExeId, Option<StatFileId>>,
     verdicts: BTreeMap<KernelExeId, VerdictEntry>,
     watched: Vec<WatchedProvider>,
     hints: GapExeHints,
@@ -324,17 +327,38 @@ impl ExtensiveState {
 
     /// The kernel's numbers of a file opened by its path. Comparing them with
     /// the recorded pair is the same-file proof; the path alone never is.
+    /// Files of two btrfs subvolumes can share a pair, and a record of it does
+    /// not say which of them ran: from the second file on it is `None` for both.
     pub(crate) fn kernel_id(&mut self, file: &File) -> Option<KernelExeId> {
         let meta = file.metadata().ok()?;
         let state = (StatFileId::from_metadata(&meta), pin_from_metadata(&meta));
-        if let Some(known) = self.kernel_ids.get(&state) {
-            return Some(*known);
+        let id = match self.kernel_ids.get(&state) {
+            Some(known) => *known,
+            None => {
+                let id = crate::discovery::unbound_exe::kernel_id_of_open_file(file)?;
+                if self.kernel_ids.len() < HINT_MAX_PATH_CACHE_ENTRIES {
+                    self.kernel_ids.insert(state, id);
+                }
+                id
+            }
+        };
+        self.only_file_of(id, state.0).then_some(id)
+    }
+
+    /// Whether `file` is the only one seen with these kernel numbers. A full
+    /// table cannot tell and answers no.
+    fn only_file_of(&mut self, id: KernelExeId, file: StatFileId) -> bool {
+        if let Some(seen) = self.kernel_id_files.get_mut(&id) {
+            if *seen != Some(file) {
+                *seen = None;
+            }
+            return seen.is_some();
         }
-        let id = crate::discovery::unbound_exe::kernel_id_of_path_file(file)?;
-        if self.kernel_ids.len() < HINT_MAX_PATH_CACHE_ENTRIES {
-            self.kernel_ids.insert(state, id);
+        let room = self.kernel_id_files.len() < HINT_MAX_PATH_CACHE_ENTRIES;
+        if room {
+            self.kernel_id_files.insert(id, Some(file));
         }
-        Some(id)
+        room
     }
 
     /// Row A: learn one `(dev, ino)` → path pair from a live scan. First

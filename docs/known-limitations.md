@@ -2518,6 +2518,17 @@ splits; `--pid` and owned-`run` captures publish `target_exec_hints`
 gap splits absent there. Hints never
 move call or attribution shares; exit records still settle no birth,
 admission, absence, or call (R57).
+The kernel records a started program as device and inode number of its
+file system. Two btrfs subvolumes or snapshots (two containers of one image
+on btrfs storage, too) can hold different files under one such pair. Once
+both were seen, every hint for that pair reads `unknown`; if only one of
+them was ever seen, the hint of the other can be that of the one seen. The
+same holds for a changed hard link on overlayfs.
+On the kernels of openSUSE (Tumbleweed, Leap 16.0) and SUSE, which show the
+device of the subvolume in the memory map where others show that of the file
+system, the record of a program on btrfs meets no known file: hints read
+`unknown` there, and `inventory` names no path for an executable it knows
+from such a record only.
 
 The same opt-in publishes a `gap_exit_mappings` split beside
 `pid_descendant_gaps`: at exit the kernel reports the
@@ -3612,8 +3623,9 @@ The old bounds are measurements, not a product startup SLA.
   `path_unknown` (deleted file, container overlay, or a binary
   outside the system index). On an overlay whose layers lie in several
   btrfs subvolumes, two programs can have one `(dev, ino)`; if only one
-  of them is found, the other's calls can get its name. A re-exec keeps
-  its ticket with the
+  of them is found, the other's calls can get its name. The hints of
+  `--track-short-lived` have the same limit, on plain btrfs too. A re-exec
+  keeps its ticket with the
   latest EXEC winning the pair. An exec-chain image that was never admitted
   (a thread exec inside one pass) likewise binds nothing: the
   retired caller's edge reads `unknown`/`use_before_admission` and

@@ -34,8 +34,9 @@ impl KernelExeId {
         }
     }
 
-    /// The numbers the record of `file` holds, opened through the link of the
-    /// process that runs it (`/proc/<pid>/exe`). `mounts` reads the mount
+    /// The numbers the record of `file` holds. `file` is the one a process
+    /// runs, opened through its `/proc/<pid>/exe`, or the caller refuses
+    /// numbers that two files share. `mounts` reads the mount
     /// table of the namespace it was opened in, asked for only on overlayfs.
     /// `None` for what cannot be mapped: no regular file, an empty one.
     pub fn of<T: AsRef<str>>(
@@ -194,8 +195,9 @@ mod tests {
         assert_eq!(pair(unread, false), mapped);
         // A path with a second name, or a changed hard link, may share its
         // number with another file; the process's own file is the kernel's.
-        let linked = OverlayFile { links: 2, ..own() };
-        assert_eq!(pair(linked, true), mapped);
+        let linked = || OverlayFile { links: 2, ..own() };
+        assert_eq!(pair(linked(), true), mapped);
+        assert_eq!(pair(linked(), false), kernel);
         let broken = || OverlayFile {
             stat_ino: 149_701,
             ..own()

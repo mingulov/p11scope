@@ -184,6 +184,46 @@ fn detailed_ticketless_exec_still_refuses_the_stash() {
     assert_eq!(state.analyses_run_for_test(), 0);
 }
 
+/// Files of two btrfs subvolumes can have one pair of kernel numbers. A record
+/// of that pair then names neither: also not the one learned first, and also
+/// not when its hint is already known.
+#[test]
+fn a_pair_that_two_files_share_reads_unknown() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = write_elf(
+        dir.path(),
+        "libprov.so.1",
+        &build_elf(&ElfSpec::lib(b"libprov.so.1", &[])),
+    );
+    let linked = write_elf(
+        dir.path(),
+        "linked",
+        &build_elf(&ElfSpec::exe(&[b"libprov.so.1"])),
+    );
+    let other = write_elf(dir.path(), "other", &build_elf(&ElfSpec::exe(&[])));
+    let (first, second) = (File::open(&linked).unwrap(), File::open(&other).unwrap());
+    let shared = record_identity_of(&linked);
+    let mut state = ExtensiveState::new();
+    state.set_enabled(true);
+    state.set_watched_for_test(vec![watched(&provider, b"libprov.so.1")]);
+    // The kernel's answer for the second file, as for a second subvolume.
+    let meta = second.metadata().unwrap();
+    let seen = (StatFileId::from_metadata(&meta), pin_from_metadata(&meta));
+    state.kernel_ids.insert(seen, shared);
+
+    assert_eq!(state.kernel_id(&first), Some(shared));
+    state.learn_scan_path(shared, &linked);
+    assert_eq!(state.analyze_executable(shared), StaticHint::LinksProvider);
+    // The same file again changes nothing.
+    assert_eq!(state.kernel_id(&first), Some(shared));
+    assert_eq!(state.analyze_executable(shared), StaticHint::LinksProvider);
+
+    assert_eq!(state.kernel_id(&second), None);
+    assert_eq!(state.analyze_executable(shared), StaticHint::Unknown);
+    assert_eq!(state.kernel_id(&first), None);
+    assert_eq!(state.analyze_executable(shared), StaticHint::Unknown);
+}
+
 /// A started program is recorded under the numbers the kernel has for its
 /// file, which are those of a maps row. On btrfs `fstat` shows another device.
 #[test]

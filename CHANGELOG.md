@@ -10,9 +10,13 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
-- `--track-short-lived` on btrfs (the default of Fedora and openSUSE) showed
+- `--track-short-lived` on btrfs (the default of Fedora) showed
   every program that ended early as `unknown`; it now says what the program
-  links to there as on other file systems.
+  links to there as on other file systems. Kernels of openSUSE show other
+  device numbers and still read `unknown` (docs/known-limitations.md).
+- A library on FUSE, NFS, 9p or bcachefs that p11scope refused because it did
+  not know the file system is now accepted when the kernel shows exactly this
+  file in the memory map.
 - `inventory --event-log` with a bare file name such as `events.jsonl`, in a
   directory where an earlier run had left rotated files, lost the event log
   at the first rotation: the run numbered its rotations from 1 again, found

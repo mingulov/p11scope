@@ -564,6 +564,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.registry
             .name_lost_calls(|caller| adapter.record(caller).map(|record| record.pid));
         let later_calls = self.name_calls_after_refusal(|_| true)
+            | self.name_calls_of_changed_files(|_| true)
             | self.name_open_calls()
             | self.name_calls_after_end();
         let staged = later_calls | self.registry.stage_settled_aggregates();

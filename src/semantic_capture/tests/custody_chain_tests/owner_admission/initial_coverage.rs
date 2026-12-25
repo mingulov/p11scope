@@ -144,6 +144,7 @@ fn physical_read(
         rows_read_ns: at_ns + 1,
         counts_read_ns: at_ns + 1,
         changed_objects: Vec::new(),
+        files: Default::default(),
         // AdmissionScene owns the real retained Cgroup root and has already
         // completed collection for these members. No PID/System authority is
         // substituted for that scope. Quiet membership remains unproved.

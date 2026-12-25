@@ -115,7 +115,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     recovery.caller(),
                     recovery.watermark(),
                     held.count,
-                    withheld_why(reason),
+                    self.withheld_why_of(key, reason),
                 );
                 recovery.tell(held.count);
             }

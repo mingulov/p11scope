@@ -129,7 +129,7 @@ impl PinnedObjects {
             entry.raw == other_entry.raw
                 && entry.mapping == other_entry.mapping
                 && entry.fd_dev == other_entry.fd_dev
-                && entry.pin == other_entry.pin
+                && entry.proof.same_reading(&other_entry.proof)
                 && entry.path == other_entry.path
                 && entry.sha256 == other_entry.sha256
                 && entry.build_id == other_entry.build_id
@@ -454,7 +454,7 @@ impl PinnedObjects {
             if !old.file.ptr_eq(&new.file)
                 || old.raw != new.raw
                 || old.mapping != new.mapping
-                || old.pin != new.pin
+                || !old.proof.same_reading(&new.proof)
                 || old.path != new.path
                 || old.sha256 != new.sha256
                 || old.build_id != new.build_id

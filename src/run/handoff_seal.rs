@@ -89,7 +89,7 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
     // A held-fd fstat failure is a provider-changed gap (fail closed on
     // identity), never an aborted seal; a changed provider is already an
     // `Ok(false)` the evidence reports through its latch.
-    if let Err(error) = context.engine.pinned().check_unchanged() {
+    if let Err(error) = context.engine.pinned().check_unchanged_at_end() {
         emit_capture_diagnostic(&format!(
             "p11scope: provider identity recheck failed; sealing the report from partial state: {}",
             crate::render::escape_controls(&error),

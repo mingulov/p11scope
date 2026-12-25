@@ -314,7 +314,7 @@ impl PinnedObjects {
                         (
                             entry.mapping,
                             entry.fd_dev,
-                            entry.pin,
+                            entry.proof.accepted(),
                             entry.sha256.clone(),
                             *offset,
                         )

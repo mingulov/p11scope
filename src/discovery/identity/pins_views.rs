@@ -63,7 +63,7 @@ impl PinnedObjects {
     /// The pin's held `(ino, size, ctime)` baseline: the condition-4
     /// join domain for the pre-arm witness's open-time pin.
     pub(crate) fn pin_for(&self, id: PinnedObjectId) -> Option<Pin> {
-        self.by_id.get(&id).map(|entry| entry.pin)
+        self.by_id.get(&id).map(|entry| entry.proof.accepted())
     }
 
     /// Every maps-visible key this capture-local object is retained under
@@ -165,10 +165,7 @@ impl PinnedObjects {
     /// pinned here or carries no digest (never comparable).
     pub(crate) fn content_key(&self, id: PinnedObjectId) -> Option<PinnedContentKey> {
         let entry = self.by_id.get(&id)?;
-        (!entry.sha256.is_empty()).then(|| PinnedContentKey {
-            pin: entry.pin,
-            sha256: entry.sha256.clone(),
-        })
+        (!entry.sha256.is_empty()).then(|| PinnedContentKey::of(entry))
     }
 
     /// Custody of one pinned object, judged on that object's pin as it is
@@ -187,10 +184,11 @@ impl PinnedObjects {
             entry,
             changed: std::cell::Cell::new(false),
         };
-        if !retained.check_unchanged()? {
-            return Err(format!("Inventory object {id:?} changed before retention"));
+        match retained.file_answer_soon()? {
+            FileAnswer::Proven => Ok(retained),
+            FileAnswer::Reading => Err(format!("Inventory object {id:?} is being read again")),
+            FileAnswer::Changed => Err(format!("Inventory object {id:?} changed before retention")),
         }
-        Ok(retained)
     }
 
     /// Read-only bound before the first retained-target clone. The same

@@ -28,6 +28,8 @@ mod pruned_pairs;
 pub(crate) use self::pruned_pairs::PrunedPairs;
 #[path = "counts/after_end.rs"]
 mod after_end;
+#[path = "counts/changed_files.rs"]
+mod changed_files;
 #[path = "counts/recovery.rs"]
 mod recovery;
 #[path = "counts/refused_pairs.rs"]
@@ -61,6 +63,8 @@ owned_state! {
         refused_pairs: HashMap<PairKey, refused_pairs::RefusedPair>,
         /// Counts that were read after the counting ended, until their gaps.
         after_end: HashMap<PairKey, after_end::CallsAfterEnd>,
+        /// Calls through the hooks of a changed library file, until their gaps.
+        changed_files: HashMap<PairKey, changed_files::CallsOfChangedFile>,
         count_ownership: CountOwnership,
     }
 }
@@ -72,6 +76,7 @@ impl PairCounts {
             pair_targets: HashMap::new(),
             refused_pairs: HashMap::new(),
             after_end: HashMap::new(),
+            changed_files: HashMap::new(),
             count_ownership: CountOwnership::new(registry_limits),
         }
     }
@@ -110,15 +115,20 @@ impl PairCounts {
             size_of::<(PairKey, after_end::CallsAfterEnd)>(),
             HEAP_MAP_ENTRY,
         );
+        let changed_files = counter_row(
+            self.changed_files.len(),
+            size_of::<(PairKey, changed_files::CallsOfChangedFile)>(),
+            HEAP_MAP_ENTRY,
+        );
         [
             counter_row(
                 self.pair_targets.len(),
                 size_of::<(PairKey, PairTarget)>(),
                 HEAP_MAP_ENTRY,
             ),
-            // One entry of the line for the held counts, the refused ones and
-            // those read after the end.
-            held.with(refused).with(after_end),
+            // One entry of the line for the held counts, the refused ones,
+            // those read after the end and those of changed files.
+            held.with(refused).with(after_end).with(changed_files),
         ]
     }
 }
@@ -215,6 +225,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// that never publishes. Runs after the end of the counting too,
     /// but then a row takes no calls that were not read before it.
     pub(super) fn absorb_pair_counts(&mut self, batch: &WitnessBatch) {
+        self.pairs
+            .note_calls_after_change(batch.domain, &batch.files);
         let ended_ns = self.ended_before(batch);
         for row in &batch.rows {
             let key = PairKey::of(row);
@@ -633,8 +645,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }) if *caller == recovery.caller()
             && self.registry.module_id_for(module) == Some(recovery.carrier())
             && *endpoint == recovery.endpoint()
-            && self.attach_set.endpoint(*endpoint).is_some_and(|entry| entry.object.index() == key.object
-                && !capture.changed_objects.contains(&entry.object)))
+            && self.attach_set.endpoint(*endpoint)
+                .is_some_and(|entry| entry.object.index() == key.object))
     }
 
     /// Stages one pair's count to its edge (C7 C4): the (base-rebased,

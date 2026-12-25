@@ -98,6 +98,12 @@ pub(super) struct CaptureBook {
     /// Held objects whose pin changed or could not be rechecked (sticky),
     /// and the round-robin recheck cursor.
     pub(super) changed_objects: BTreeSet<AttachObjectId>,
+    /// Changed files whose new bytes have their own hooks, with the last
+    /// refresh round in which the old hooks are heard.
+    pub(super) replaced: BTreeMap<AttachObjectId, u64>,
+    /// When the end of the capture stops waiting for files that are being
+    /// read again.
+    pub(super) last_reading_until: Option<Instant>,
     pub(super) recheck_after: Option<PinnedObjectId>,
     pub(super) stopping: bool,
     /// Keymeta Task 7 (spec §17.4): the retained info-return
@@ -272,6 +278,8 @@ impl CaptureBook {
             // Preparation proved every counter fresh (zero).
             baseline: Some(WatchCounters::default()),
             changed_objects: BTreeSet::new(),
+            replaced: BTreeMap::new(),
+            last_reading_until: None,
             recheck_after: None,
             stopping: false,
             return_probe_admission: None,

@@ -151,6 +151,7 @@ pub(super) fn witness_batch() -> WitnessBatch {
         rows_read_ns: 151,
         counts_read_ns: 151,
         changed_objects: Vec::new(),
+        files: Default::default(),
         custody: ScopeCustody::PidHeld,
         custody_proven_ns: None,
         lifecycle_proven_ns: u64::MAX,

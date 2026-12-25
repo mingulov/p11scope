@@ -743,7 +743,7 @@ fn the_same_object_proof_needs_the_same_kernel_file() {
 }
 
 #[test]
-fn an_in_place_change_seen_only_through_a_proven_view_is_never_fresh() {
+fn an_in_place_change_seen_only_through_a_proven_view_is_a_new_file() {
     let dir = tempfile::tempdir().unwrap();
     let a = provider(&dir, "a.so", "provider-a-v1");
     let mut set = InventoryAttachSet::new(budget(4096));
@@ -766,8 +766,8 @@ fn an_in_place_change_seen_only_through_a_proven_view_is_never_fresh() {
     let view = view_pins(&a, 4242, 2, "sha-v2");
     let modules = [module(&view, &a, &offsets(3))];
     let outcome = set.absorb(&lower(&modules, &view, policy), &view);
-    assert!(outcome.delta.is_empty(), "{:?}", outcome.delta);
-    assert_eq!(set.len(), 3, "no second endpoint set on the same inode");
+    assert_eq!(outcome.delta.endpoints.len(), 3, "{:?}", outcome.delta);
+    assert_eq!(set.len(), 3 + 3);
     assert!(
         outcome
             .gaps
@@ -823,11 +823,16 @@ fn an_object_changed_later_in_the_same_pass_is_not_extended() {
     let plan = lower_named(&modules, &pins, policy);
     assert_eq!(plan.slots[0].object, id_of(&pins, &a), "a resolves first");
     let outcome = set.absorb(&plan, &pins);
-    assert!(outcome.delta.is_empty(), "{:?}", outcome.delta);
-    assert_eq!(set.len(), 3);
+    let mut new = outcome.delta.endpoints.iter();
+    assert!(
+        new.all(|endpoint| endpoint.object.index() == 1),
+        "{:?}",
+        outcome.delta
+    );
+    assert_eq!(set.len(), 3 + 3);
     assert!(matches!(
         outcome.verdicts.get(&key_in(&pins, &a)),
-        Some(AttachVerdict::Refused { reason }) if reason.contains("changed identity")
+        Some(AttachVerdict::Refused { .. })
     ));
     assert_eq!(
         outcome

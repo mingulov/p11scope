@@ -51,7 +51,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .keys()
             .map(|id| {
                 let check = prearm.map_or(IdentityRecheck::Unproven, |prearm| {
-                    IdentityRecheck::of(prearm.pins.check_object_unchanged(*id))
+                    IdentityRecheck::of(prearm.pins.named_provider_answer(*id))
                 });
                 (*id, check)
             })

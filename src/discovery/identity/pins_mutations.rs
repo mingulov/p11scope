@@ -4,6 +4,9 @@
 
 use super::*;
 
+/// How long the end of a capture waits for files that are read again.
+const LAST_READING_TIME: std::time::Duration = std::time::Duration::from_secs(2);
+
 impl PinnedObjects {
     pub fn summary(&self, id: PinnedObjectId) -> Option<PinnedSummary<'_>> {
         let entry = self.by_id.get(&id)?;
@@ -21,10 +24,11 @@ impl PinnedObjects {
         })
     }
 
-    /// `Ok(true)` when every object pinned now still has its pin's
-    /// `(ino, size, ctime)`; `Ok(false)` when any differs; `Err` only when
-    /// `fstat` itself fails. The live identity gate: it judges the pins as
-    /// they are now on every call, never the sticky history. A detected
+    /// `Ok(true)` when every object pinned now is proven to be the file that
+    /// was read ([`FileProof`]); `Ok(false)` when any is changed or is still
+    /// being read again; `Err` only when a look at the file itself fails.
+    /// The live identity gate: it judges the pins as they are now on every
+    /// call, never the sticky history. A detected
     /// change latches the history ([`Self::provider_changed`]) and the
     /// object's bracket, but an in-place rotation that re-proves a touched
     /// file's same bytes under its fresh ctime passes again, and a changed
@@ -48,19 +52,76 @@ impl PinnedObjects {
     }
 
     fn entry_unchanged_now(&self, entry: &Entry) -> Result<bool, String> {
+        Ok(self.answer_now(entry)? == FileAnswer::Proven)
+    }
+
+    /// Asks the file's own proof and keeps what it says as evidence. Clock
+    /// reads bracket the question: last-ok can only understate the proven-ok
+    /// instant, detection can only overstate the change.
+    fn answer_now(&self, entry: &Entry) -> Result<FileAnswer, String> {
         let before = crate::attach::monotonic_ns();
-        if pin_of(&entry.file).map_err(|e| format!("{}: {e}", entry.path))? != entry.pin {
-            if !entry.changed.get() {
-                entry.changed.set(true);
-                entry.detected_ns.set(crate::attach::monotonic_ns());
-            }
-            self.changed.set(true);
-            return Ok(false);
+        let answer = entry
+            .ask()
+            .map_err(|error| format!("{}: {error}", entry.path))?;
+        match answer {
+            FileAnswer::Proven if !entry.changed.get() => entry.last_ok_ns.set(before),
+            FileAnswer::Proven | FileAnswer::Reading => {}
+            FileAnswer::Changed => self.note_changed(entry),
         }
+        Ok(answer)
+    }
+
+    fn note_changed(&self, entry: &Entry) {
         if !entry.changed.get() {
-            entry.last_ok_ns.set(before);
+            entry.changed.set(true);
+            entry.detected_ns.set(crate::attach::monotonic_ns());
         }
-        Ok(true)
+        self.changed.set(true);
+    }
+
+    /// The answer for a provider that was named by its path and is watched
+    /// before its first use. Programs load what the path names: once that is
+    /// another file, the watch has ended, whatever the old file still is.
+    pub(crate) fn named_provider_answer(&self, id: PinnedObjectId) -> Result<FileAnswer, String> {
+        let answer = self.object_answer(id)?;
+        let Some(entry) = self
+            .by_id
+            .get(&id)
+            .filter(|_| answer != FileAnswer::Changed)
+        else {
+            return Ok(answer);
+        };
+        let held = entry
+            .file
+            .metadata()
+            .map_err(|error| format!("{}: {error}", entry.path))?;
+        let names_it = self
+            .raw_to_id
+            .iter()
+            .filter(|(raw, named)| raw.prearm && **named == id)
+            .all(|(raw, _)| {
+                std::fs::metadata(&raw.path).is_ok_and(|now| {
+                    StatFileId::from_metadata(&now) == StatFileId::from_metadata(&held)
+                })
+            });
+        if names_it {
+            return Ok(answer);
+        }
+        self.note_changed(entry);
+        Ok(FileAnswer::Changed)
+    }
+
+    /// [`Self::check_unchanged`] for the end of a capture. It waits for files
+    /// that are being read again; one without an answer in time stands as
+    /// changed in the report.
+    pub fn check_unchanged_at_end(&self) -> Result<bool, String> {
+        let deadline = std::time::Instant::now() + LAST_READING_TIME;
+        for entry in self.by_id.values() {
+            if entry.ask_until(deadline) == Ok(FileAnswer::Reading) {
+                self.changed.set(true);
+            }
+        }
+        self.check_unchanged()
     }
 
     /// Those of `ids` that [`Self::check_unchanged`] would refuse now.
@@ -105,31 +166,25 @@ impl PinnedObjects {
     /// re-proof follows). Success advances that object's `last_ok_ns`; detection latches
     /// sticky per-object evidence (and the global flag, so changed-byte
     /// refusal keeps precedence whatever checked first).
+    /// False also while the file is read again.
     pub fn check_object_unchanged(&self, id: PinnedObjectId) -> Result<bool, String> {
+        Ok(self.object_answer(id)? == FileAnswer::Proven)
+    }
+
+    /// The same question, told apart: changed, or not known yet.
+    pub(crate) fn object_answer(&self, id: PinnedObjectId) -> Result<FileAnswer, String> {
         let entry = self
             .by_id
             .get(&id)
             .ok_or_else(|| format!("object {id:?} is not pinned"))?;
         if entry.changed.get() {
-            return Ok(false);
+            return Ok(FileAnswer::Changed);
         }
         #[cfg(test)]
         if let Some(fault) = super::pin_check_fault_test::take(id) {
             return Err(format!("{}: {fault}", entry.path));
         }
-        // Clock reads bracket the verification: last-ok can only understate
-        // the proven-ok instant, detection can only overstate the change.
-        let before = crate::attach::monotonic_ns();
-        let unchanged =
-            pin_of(&entry.file).map_err(|e| format!("{}: {e}", entry.path))? == entry.pin;
-        if unchanged {
-            entry.last_ok_ns.set(before);
-            return Ok(true);
-        }
-        entry.changed.set(true);
-        entry.detected_ns.set(crate::attach::monotonic_ns());
-        self.changed.set(true);
-        Ok(false)
+        self.answer_now(entry)
     }
 
     /// The `pinned_object_changed` uncertainty bracket for one object, when a
@@ -551,6 +606,11 @@ impl PinnedObjects {
         // Membership is unchanged (same ids), so the revision fence
         // stands still; the copy-version fence bumped at insert entry.
         if let Some(kept) = self.by_id.get_mut(&kept_id) {
+            // The other holders of this file follow, unless a change was
+            // seen already: what they hold ended there.
+            if !kept.takes_second_reading(&entry) {
+                kept.proof = entry.proof.clone();
+            }
             kept.pin = entry.pin;
             // `last_ok_ns` is the last instant a held-fd check proved the
             // pin, never the absorb time: the incoming observation's own

@@ -34,6 +34,15 @@ pub(super) enum Resolution {
     },
 }
 
+/// What a pinned file is to a retained object of the same key that is not the
+/// same any more.
+enum NewBytes {
+    Proven,
+    /// One of the two is being read again.
+    Unknown,
+    OtherFile,
+}
+
 pub(super) const POLICY_MISMATCH: &str = "the inventory attach set absorbs only a plan lowered under its \
      own Inventory policy and endpoint budget; this module was not added";
 
@@ -195,23 +204,36 @@ impl InventoryAttachSet {
                 }
             }
             if live.len() == 1 {
+                let member_pre = self.objects[live[0].0 as usize].target.pre_copy_up();
+                if !member_pre && !summary.pre_copy_up {
+                    match self.new_bytes_of(live[0], pins, id, gaps) {
+                        NewBytes::Unknown => {
+                            return Resolution::Blocked {
+                                reason: "a library file is changing; it is hooked again once it \
+                                         is read"
+                                    .into(),
+                                recorded: false,
+                            };
+                        }
+                        NewBytes::Proven => {
+                            self.drop_raw_member(&summary.key, live[0]);
+                            return self.resolve_by_content(pins, id, prepared, notes, pair_keys);
+                        }
+                        NewBytes::OtherFile => {}
+                    }
+                }
                 if let Some(reason) = &self.objects[live[0].0 as usize].changed {
                     return Resolution::Blocked {
                         reason: reason.clone(),
                         recorded: true,
                     };
                 }
-                let member_pre = self.objects[live[0].0 as usize].target.pre_copy_up();
                 if !member_pre && !summary.pre_copy_up {
                     let retained = &mut self.objects[live[0].0 as usize];
                     let reason = format!(
-                        "{} (device {}:{}, inode {}) changed identity since its endpoints were \
-                         retained: its digest or (inode, size, ctime) pin differs, and the attach \
-                         set never extends a changed object",
-                        summary.path,
-                        summary.key.device.major,
-                        summary.key.device.minor,
-                        summary.key.inode
+                        "the file with device {}:{}, inode {} changed identity since its endpoints \
+                         were retained, and the attach set never extends a changed object",
+                        summary.key.device.major, summary.key.device.minor, summary.key.inode
                     );
                     retained.changed = Some(reason.clone());
                     self.invalidate_count_memberships();
@@ -270,6 +292,42 @@ impl InventoryAttachSet {
             };
         }
         self.resolve_by_content(pins, id, prepared, notes, pair_keys)
+    }
+
+    /// The library file `retained` was written over: is `id` the same file
+    /// with its new bytes? Then it is hooked like a new file. The hooks in the
+    /// old bytes stay with what they counted, and the report says so once.
+    fn new_bytes_of(
+        &mut self,
+        retained: AttachObjectId,
+        pins: &PinnedObjects,
+        id: PinnedObjectId,
+        gaps: &mut Vec<AttachGap>,
+    ) -> NewBytes {
+        let object = &mut self.objects[retained.0 as usize];
+        if !object.target.readable_again() || !object.target.same_kernel_file_as(pins, id) {
+            return NewBytes::OtherFile;
+        }
+        match object.target.file_answer_soon() {
+            Ok(FileAnswer::Changed) => {}
+            Ok(FileAnswer::Proven | FileAnswer::Reading) => return NewBytes::Unknown,
+            Err(_) => return NewBytes::OtherFile,
+        }
+        if pins.object_unchanged(id) != Ok(true) {
+            return NewBytes::Unknown;
+        }
+        if object.changed.is_none() {
+            let reason = "the library file was changed while it was watched; its calls until then \
+                          stay with the old file, and its new content is a new file from then on";
+            object.changed = Some(reason.into());
+            self.invalidate_count_memberships();
+            gaps.push(AttachGap {
+                subject: CHANGED_SUBJECT.into(),
+                reason: reason.into(),
+                budget: None,
+            });
+        }
+        NewBytes::Proven
     }
 
     /// Drops one member from a raw key's routing list, removing the key

@@ -562,8 +562,9 @@ pub(super) struct CallerRowsRead {
 #[derive(Debug, Default)]
 pub(super) struct CallerCountsRead {
     /// Tracked rows whose saturated entry count advanced, with the re-read
-    /// value. Lower bounds while producers run; final after stop.
-    pub(super) updates: Vec<(CallerObjectKey, CallerObjectUse)>,
+    /// value and the count read before. Lower bounds while producers run;
+    /// final after stop.
+    pub(super) updates: Vec<(CallerObjectKey, CallerObjectUse, u64)>,
     /// Tracked rows whose re-read is integrity evidence (a vanished row, a
     /// count that decreased): each reported once per row, never published.
     pub(super) gaps: Vec<(CallerObjectKey, Option<CallerObjectUse>, CallerRowFault)>,
@@ -771,6 +772,22 @@ impl CallerUseCursor {
         read
     }
 
+    /// As if this new row had not been read: the next sweep reports it.
+    /// `completed` when its sweep has ended and tells of its gaps itself.
+    pub(super) fn put_back_row(&mut self, key: &CallerObjectKey, completed: bool) {
+        let row = row_key(key);
+        self.seen.remove(&row);
+        self.counts.remove(&row);
+        self.sweep_gaps |= !completed;
+    }
+
+    /// As if this advance had not been read: the next sweep reports it.
+    pub(super) fn put_back_count(&mut self, key: &CallerObjectKey, before: u64) {
+        if let Some(tracked) = self.counts.get_mut(&row_key(key)) {
+            tracked.last = before;
+        }
+    }
+
     /// Folds one batch step into the tracked counts, retaining the
     /// kernel's continuation token for the next step.
     fn absorb_step(&mut self, step: CallerBatchStep, max_rows: usize, read: &mut CallerCountsRead) {
@@ -874,8 +891,8 @@ impl CallerUseCursor {
                 ));
             }
         } else if count > tracked.last {
-            tracked.last = count;
-            read.updates.push((key, value));
+            let before = std::mem::replace(&mut tracked.last, count);
+            read.updates.push((key, value, before));
         }
     }
 }

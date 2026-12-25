@@ -699,8 +699,8 @@ fn cnt1_pid_exit_custody_is_revoked_by_later_uncertainty() {
 }
 
 #[test]
-fn cnt1_pid_exit_custody_does_not_survive_lifecycle_loss_object_drift_or_stop() {
-    for cause in 0..3 {
+fn cnt1_pid_exit_custody_does_not_survive_lifecycle_loss_or_stop() {
+    for cause in 0..2 {
         let mut scene = pid_tail_scene();
         scene.native.scene.source.kill(7);
         let custody = original_exit_custody(&scene);
@@ -712,19 +712,7 @@ fn cnt1_pid_exit_custody_does_not_survive_lifecycle_loss_object_drift_or_stop() 
                     reason: "lifecycle loss arrived after the exit poll".into(),
                 },
             ),
-            1 => scene.native.scene.coordinator.end_capture_coverage(240),
-            _ => {
-                let NativeBatch::Witness(mut batch) =
-                    scene.native.stamps.read(scene.native.domain, Vec::new())
-                else {
-                    unreachable!()
-                };
-                batch.custody = custody.clone();
-                batch
-                    .changed_objects
-                    .push(scene.native.scene.delta.endpoints[0].object);
-                scene.native.stage(NativeBatch::Witness(batch));
-            }
+            _ => scene.native.scene.coordinator.end_capture_coverage(240),
         }
         classify_exit_and_read_tail(&mut scene, custody);
         assert_eq!(scene.edge_count(), 1894);
@@ -746,6 +734,51 @@ fn cnt1_pid_exit_custody_does_not_survive_lifecycle_loss_object_drift_or_stop() 
         }
         assert_eq!(scene.owner_unproven_gaps().len(), 1);
     }
+}
+
+/// A count that was read while the file was proven stays with the program when
+/// the file changes afterwards. The calls after the change go to one gap that
+/// names the program and says why.
+#[test]
+fn calls_before_a_file_change_stay_and_those_after_it_are_named_in_a_gap() {
+    let mut scene = pid_tail_scene();
+    let endpoint = scene.native.scene.delta.endpoints[0].clone();
+    for count in [1950, 2002] {
+        let NativeBatch::Witness(mut batch) =
+            scene.native.stamps.read(scene.native.domain, Vec::new())
+        else {
+            unreachable!()
+        };
+        batch.changed_objects.push(endpoint.object);
+        batch
+            .files
+            .after_change
+            .push(crate::attach::capture::CallsAfterChange {
+                image: p11scope_ebpf_common::ImageIdentity {
+                    task_cookie: 41,
+                    exec_id: 1,
+                },
+                object: endpoint.object,
+                endpoint: endpoint.id,
+                host_tgid: 7,
+                proven: 1894,
+                count,
+            });
+        scene.native.stage(NativeBatch::Witness(batch));
+    }
+    let before = scene.edge_count();
+    scene.native.scene.coordinator.end_capture_coverage(240);
+    let coordinator = &mut scene.native.scene.coordinator;
+    coordinator.disclose_settled_aggregates_for_final();
+    scene.commit();
+    assert_eq!(scene.edge_count(), before);
+    let gaps = scene.native.scene.coordinator.registry().gaps();
+    let named: Vec<_> = gaps
+        .iter()
+        .filter(|gap| gap.reason.contains("library file was changed"))
+        .map(|gap| (gap.caller.is_some(), gap.pid, gap.units))
+        .collect();
+    assert_eq!(named, [(true, Some(7), Some(2002 - 1894))]);
 }
 
 #[test]

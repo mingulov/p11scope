@@ -20,8 +20,10 @@
 //! - One physical object is one retained object, whatever path or raw maps
 //!   key a pass saw it under. Identical bytes at another inode are another
 //!   object with their own endpoints.
-//! - An object whose identity changed under a retained raw key (digest or
-//!   `(inode, size, ctime)` pin) is never extended again, and a gap names it.
+//! - An object whose bytes changed is never extended again, and a gap says so.
+//!   Whether they changed is answered by the object's own proof
+//!   (`identity::file_proof`), never by its metadata alone. The new bytes of
+//!   the same kernel file are a new object with their own endpoints.
 //!   Under an alias key (a view proven through the content fallback) that
 //!   holds only while the retained fd is still the same kernel file: an
 //!   alias key recycled for another file is dropped, never a changed object.
@@ -45,7 +47,7 @@ use crate::attach::AttachBackend;
 use crate::attach::capture::MapperEstimate;
 use crate::capacity::InventoryBudget;
 use crate::discovery::identity::{
-    PinnedContentKey, PinnedObjectId, PinnedObjects, RetainedInventoryTarget,
+    FileAnswer, PinnedContentKey, PinnedObjectId, PinnedObjects, RetainedInventoryTarget,
 };
 use crate::plan::{AdmissionPolicy, AttachPlan, ModuleId};
 use scopekit_elf::ElfAbi;

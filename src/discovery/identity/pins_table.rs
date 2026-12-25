@@ -110,13 +110,26 @@ pub(super) fn retained_entry_copy_allocation_charge(entry: &Entry) -> Option<usi
     })
 }
 
-/// The content half of one opened identity — the pin taken at open plus the
-/// whole-file digest. Two openings of one physical file agree on it, so it
-/// narrows a cross-store lookup; it never proves sameness on its own.
+/// The content half of one opened identity: inode, size and the digest of the
+/// whole file. Two openings of one physical file agree on it, also when its
+/// metadata changed between them, so it narrows a cross-store lookup; it never
+/// proves sameness on its own.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct PinnedContentKey {
-    pub(super) pin: Pin,
+    pub(super) ino: u64,
+    pub(super) size: u64,
     pub(super) sha256: String,
+}
+
+impl PinnedContentKey {
+    pub(super) fn of(entry: &Entry) -> Self {
+        let (ino, size, _) = entry.pin.parts();
+        Self {
+            ino,
+            size,
+            sha256: entry.sha256.clone(),
+        }
+    }
 }
 
 /// Capture-private ownership key for causal timing. Numeric pin/module IDs and

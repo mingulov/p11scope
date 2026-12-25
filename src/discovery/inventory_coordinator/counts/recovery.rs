@@ -47,10 +47,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 || self
                     .attach_set
                     .endpoint(recovery.endpoint())
-                    .is_none_or(|endpoint| {
-                        endpoint.object.index() != key.object
-                            || capture.changed_objects.contains(&endpoint.object)
-                    })
+                    .is_none_or(|endpoint| endpoint.object.index() != key.object)
         }) {
             return false;
         }

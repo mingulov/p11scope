@@ -41,6 +41,7 @@ pub(super) fn read_witnesses_from(
         rows_read_ns: 0,
         counts_read_ns: 0,
         changed_objects: Vec::new(),
+        files: UnprovenFiles::default(),
         custody: book.custody(),
         custody_proven_ns: book.incarnation().map(|_| book.held_ns),
         lifecycle_proven_ns: book.drained_ns,
@@ -69,10 +70,21 @@ pub(super) fn read_witnesses_from(
         book.health_ns = health_at;
     }
     apply_health(&mut batch, assessed);
+    book.begin_last_readings();
     batch.changed_objects = recheck_pins(state, book);
     let capacity = state.endpoint_capacity();
     let mut io: &Ebpf = state.ebpf();
-    read_rows_from_with(&mut io, book, &mut batch, window, capacity);
+    let last_reading = book.last_reading_until;
+    let ask = |object| file_answer(state, last_reading, object);
+    read_rows_asking(
+        &mut io,
+        book,
+        &mut batch,
+        window,
+        capacity,
+        &mut monotonic_ns,
+        &ask,
+    );
     batch.custody = book.custody();
     batch.custody_proven_ns = book.incarnation().map(|_| book.held_ns);
     batch.lifecycle_proven_ns = book.drained_ns;
@@ -119,8 +131,8 @@ pub(super) fn recheck_pins(
     let (checked, next) = state.recheck_pins(book.recheck_after, PIN_RECHECK_PER_READ);
     book.recheck_after = next;
     let mut changed = Vec::new();
-    for (object, unchanged) in checked {
-        if unchanged.unwrap_or(false) {
+    for (object, answer) in checked {
+        if !matches!(answer, Ok(FileAnswer::Changed) | Err(_)) {
             continue;
         }
         let Some(object) = book
@@ -142,6 +154,7 @@ pub(super) fn recheck_pins(
 /// in production, scripted rows in tests): the witness quantum first — new
 /// rows seed their count baselines as they report — then the count-refresh
 /// quantum over the witnessed rows within the same window bounds.
+#[cfg(test)]
 pub(super) fn read_rows_from_with<I: CallerUseIo>(
     io: &mut I,
     book: &mut CaptureBook,
@@ -152,6 +165,7 @@ pub(super) fn read_rows_from_with<I: CallerUseIo>(
     read_rows_from_with_clock(io, book, batch, window, capacity, &mut monotonic_ns);
 }
 
+#[cfg(test)]
 pub(super) fn read_rows_from_with_clock<I: CallerUseIo>(
     io: &mut I,
     book: &mut CaptureBook,
@@ -160,11 +174,26 @@ pub(super) fn read_rows_from_with_clock<I: CallerUseIo>(
     capacity: u32,
     clock: &mut impl FnMut() -> u64,
 ) {
+    let proven = |_| FileAnswer::Proven;
+    read_rows_asking(io, book, batch, window, capacity, clock, &proven);
+}
+
+/// `ask` says whether the file of an object is proven, after its rows were
+/// read.
+pub(super) fn read_rows_asking<I: CallerUseIo>(
+    io: &mut I,
+    book: &mut CaptureBook,
+    batch: &mut WitnessBatch,
+    window: ReadWindow,
+    capacity: u32,
+    clock: &mut impl FnMut() -> u64,
+    ask: &dyn Fn(u32) -> FileAnswer,
+) {
     let published = &book.published;
     let failed = &book.failed;
     let scope_pid = book.scope_pid();
     batch.rows_anchor_ns = clock();
-    let read = book.cursor.read_with(
+    let mut read = book.cursor.read_with(
         io,
         window.max_rows,
         window.deadline,
@@ -178,10 +207,11 @@ pub(super) fn read_rows_from_with_clock<I: CallerUseIo>(
     // The batch stamp stays after the quantum — binding horizons
     // prove their starts strictly after the rows' read finished.
     batch.counts_read_ns = clock();
-    let refreshed = book
+    let mut refreshed = book
         .cursor
         .refresh_with(io, window.max_rows, window.deadline);
     batch.rows_read_ns = clock();
+    book.keep_proven(batch, &mut read, &mut refreshed, &mut FileAnswers::new(ask));
     absorb_rows(book, batch, read);
     absorb_counts(book, batch, refreshed);
 }
@@ -271,7 +301,7 @@ pub(super) fn absorb_counts(
     refreshed: super::super::callers::CallerCountsRead,
 ) {
     let integrity_before = batch.integrity.len();
-    for (key, value) in refreshed.updates {
+    for (key, value, _) in refreshed.updates {
         match refreshed_object(book, &key, &value) {
             Ok(object) => batch.counts.push(CallerCountUpdate {
                 image: key.image,

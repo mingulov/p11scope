@@ -297,6 +297,7 @@ impl CaptureLane<Pin> for ScriptedLane {
             rows_read_ns,
             counts_read_ns: rows_read_ns,
             changed_objects: Vec::new(),
+            files: Default::default(),
             custody: self.custody(),
             custody_proven_ns: None,
             unsettled: self.stopping,

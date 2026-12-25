@@ -167,7 +167,7 @@ fn a_stale_alias_of_a_changed_object_is_dropped_not_blocked() {
     );
 
     // Then another file answers under `a`'s recycled alias key: it is
-    // its own object, never blocked by `a`'s changed mark.
+    // its own object, beside the old and the new `a`.
     let mut impostor = PinnedObjects::empty();
     assert!(
         impostor
@@ -185,7 +185,7 @@ fn a_stale_alias_of_a_changed_object_is_dropped_not_blocked() {
         "{:?}",
         outcome.gaps
     );
-    assert_eq!(set.len(), 5);
+    assert_eq!(set.len(), 3 + 3 + 2);
 }
 
 #[test]

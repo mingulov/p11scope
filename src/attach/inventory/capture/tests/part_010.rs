@@ -48,3 +48,68 @@ fn no_witness_integrity_reason_carries_a_process_number() {
         );
     }
 }
+
+/// What one read delivers of row `key(1, 0)`: the first-sight count, the later
+/// counts, and the calls told apart as those of a changed file.
+fn read_while(
+    book: &mut CaptureBook,
+    rows: &mut FakeRows,
+    answer: FileAnswer,
+) -> (Vec<u64>, Vec<u64>, Vec<(u64, u64)>, bool) {
+    let window = ReadWindow::new(16, Instant::now() + Duration::from_secs(5)).unwrap();
+    let mut batch = read_witnesses_from(None, book, CapturePhase::Active, window);
+    read_rows_asking(rows, book, &mut batch, window, 8, &mut monotonic_ns, &|_| {
+        answer
+    });
+    (
+        batch.rows.iter().map(|row| row.entry_count).collect(),
+        batch.counts.iter().map(|update| update.count).collect(),
+        batch
+            .files
+            .after_change
+            .iter()
+            .map(|calls| (calls.proven, calls.count))
+            .collect(),
+        batch.files.waiting,
+    )
+}
+
+fn book_with_one_row() -> (CaptureBook, FakeRows) {
+    let mut book = test_book(8, 8, None);
+    let mut fixture = SetFixture::new(8);
+    for endpoint in &fixture.pass("a.so", 2).endpoints {
+        book.published.insert(endpoint.id.0, endpoint.object);
+    }
+    let mut rows = FakeRows::default();
+    rows.insert(key(1, 0), Some(value(40, 0)));
+    (book, rows)
+}
+
+#[test]
+fn calls_made_while_a_file_is_read_again_are_reported_after_it() {
+    let (mut book, mut rows) = book_with_one_row();
+    let held = (vec![], vec![], vec![], true);
+    // Even the first sight of a program waits.
+    assert_eq!(read_while(&mut book, &mut rows, FileAnswer::Reading), held);
+    let proven = read_while(&mut book, &mut rows, FileAnswer::Proven);
+    assert_eq!(proven, (vec![1], vec![], vec![], false));
+    set_count(&mut rows, 1, 9);
+    assert_eq!(read_while(&mut book, &mut rows, FileAnswer::Reading), held);
+    set_count(&mut rows, 1, 12);
+    assert_eq!(read_while(&mut book, &mut rows, FileAnswer::Reading), held);
+    let proven = read_while(&mut book, &mut rows, FileAnswer::Proven);
+    assert_eq!(proven, (vec![], vec![12], vec![], false));
+}
+
+#[test]
+fn calls_after_the_last_proof_of_a_changed_file_are_told_apart() {
+    let (mut book, mut rows) = book_with_one_row();
+    read_while(&mut book, &mut rows, FileAnswer::Proven);
+    set_count(&mut rows, 1, 5);
+    let proven = read_while(&mut book, &mut rows, FileAnswer::Proven);
+    assert_eq!(proven, (vec![], vec![5], vec![], false));
+    set_count(&mut rows, 1, 9);
+    read_while(&mut book, &mut rows, FileAnswer::Reading);
+    let changed = read_while(&mut book, &mut rows, FileAnswer::Changed);
+    assert_eq!(changed, (vec![], vec![], vec![(5, 9)], false));
+}

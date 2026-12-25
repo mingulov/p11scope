@@ -524,6 +524,20 @@ pub(super) fn extend_entries_with<I: InventoryLinkIo>(
     now: &mut dyn FnMut() -> u64,
     receipt: &mut ExtendReceipt,
 ) {
+    // A file that is being read again gets its hooks once it is proven.
+    let mut reading = BTreeMap::new();
+    let (waiting, ready) = delta
+        .endpoints
+        .into_iter()
+        .partition::<Vec<_>, _>(|endpoint| {
+            *reading.entry(endpoint.object).or_insert_with(|| {
+                source
+                    .target(endpoint.object)
+                    .is_some_and(|target| target.file_answer_soon() == Ok(FileAnswer::Reading))
+            })
+        });
+    delta.endpoints = ready;
+    defer_unknown(book, receipt, &waiting);
     // Keymeta Task 7 (spec §17.4): revocations first — a revoked
     // endpoint must not attach info state or retry a pending info
     // return in this same extend.

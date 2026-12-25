@@ -512,6 +512,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// counted aggregate, not per-pair revival state.
     fn finish_native_domain(&mut self, domain: NativeDomainId) {
         self.name_calls_after_refusal(|key| key.image.domain() == domain);
+        self.name_calls_of_changed_files(|key| key.image.domain() == domain);
         self.exec_stash.domain_finished(domain);
         self.pruned_pairs.domain_finished(domain);
         self.folded_pairs.domain_finished(domain);
@@ -826,7 +827,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             capture.counters_began_ns = None;
         } else if batch.refresh_sweep_completed {
             capture.counters_began_ns = None;
-            if !batch.refresh_sweep_gaps {
+            // Calls of a file that is being read again are still to come.
+            if !batch.refresh_sweep_gaps && !batch.files.waiting {
                 capture.counters_read_ns = Some(counters_began_ns);
             }
         }

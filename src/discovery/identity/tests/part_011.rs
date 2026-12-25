@@ -22,12 +22,11 @@
             let kept = acc.pinned().next().unwrap().id;
             if stale {
                 // The kept pin is the newer one: the scan is a stale look.
-                acc.by_id.get_mut(&kept).unwrap().pin = scan.by_id.values().next().unwrap().pin;
-                let mut older = plain_prearm_pin(key, "aaaaaaaa", 0);
-                std::mem::swap(
-                    &mut scan.by_id.values_mut().next().unwrap().pin,
-                    &mut older.by_id.values_mut().next().unwrap().pin,
-                );
+                let newer = scan.by_id.values().next().unwrap().pin;
+                acc.by_id.get_mut(&kept).unwrap().set_pin(newer);
+                let older = plain_prearm_pin(key, "aaaaaaaa", 0);
+                let older = older.by_id.values().next().unwrap().pin;
+                scan.by_id.values_mut().next().unwrap().set_pin(older);
             }
             for entry in scan.by_id.values_mut() {
                 entry.collapsed = true;

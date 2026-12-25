@@ -56,14 +56,14 @@ impl Change {
     }
 }
 
-/// Another build of a library that behaves the same: the compiler's note in
-/// it differs, which nothing loads.
+/// Another build of a library that behaves the same: one section has another
+/// name, which nothing loads.
 fn other_build(bytes: &mut [u8]) {
-    let note = b"GCC: (";
+    let name = b"shstrtab\0";
     let at = bytes
-        .windows(note.len())
-        .position(|window| window == note)
-        .expect("the library carries its compiler's note");
+        .windows(name.len())
+        .rposition(|window| window == name)
+        .expect("the library names its sections");
     bytes[at] = b'X';
 }
 

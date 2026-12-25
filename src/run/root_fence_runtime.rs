@@ -206,7 +206,7 @@ fn document(
     ensure!(
         engine
             .pinned()
-            .check_unchanged()
+            .check_unchanged_at_end()
             .map_err(anyhow::Error::msg)?,
         "provider changed"
     );

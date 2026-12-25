@@ -7,7 +7,9 @@
 
 use super::{AttachBackend, InventoryBudget, InventoryFlavor, PreparedInventory, Scope, callers};
 use crate::bpf_maps::Ebpf;
-use crate::discovery::identity::{PinnedObjectId, PinnedObjects, RetainedInventoryTarget};
+use crate::discovery::identity::{
+    FileAnswer, PinnedObjectId, PinnedObjects, RetainedInventoryTarget,
+};
 use crate::events::{DiscoveryItem, OwnedDiscoveryDrain};
 use crate::plan::{AdmissionPolicy, AttachPlan};
 use crate::process::PidPin;
@@ -192,11 +194,14 @@ impl InventoryTargets {
 
     fn check_pin(&self, id: PinnedObjectId) -> Result<()> {
         let pin = self.pins.get(&id).context("missing Inventory target pin")?;
-        if !pin.check_unchanged().map_err(anyhow::Error::msg)? {
-            self.changed.set(true);
-            bail!("Inventory provider {id:?} changed");
+        match pin.file_answer_soon().map_err(anyhow::Error::msg)? {
+            FileAnswer::Proven => Ok(()),
+            FileAnswer::Reading => bail!("Inventory provider {id:?} is still being read again"),
+            FileAnswer::Changed => {
+                self.changed.set(true);
+                bail!("Inventory provider {id:?} changed")
+            }
         }
-        Ok(())
     }
 
     fn provider_changed(&self) -> bool {

@@ -14,7 +14,10 @@ pub(super) struct Entry {
     /// mapping, pin and digest but never this.
     pub(super) fd_dev: u64,
     pub(super) file: TableHandle,
+    /// The metadata the bytes were read under. Whether the file is still
+    /// that one is for `proof` to say.
     pub(super) pin: Pin,
+    pub(super) proof: FileProof,
     /// Last `CLOCK_MONOTONIC` instant a held-fd check proved this object
     /// unchanged, starting at the pin-time bracket verification. Feeds the
     /// `pinned_object_changed` bracket's `last_ok_ns` (packet 6.13).
@@ -295,7 +298,7 @@ impl RetainedMappedIdentities {
                 .entry(StatFileId::from_metadata(&metadata))
                 .or_insert_with(|| RetainedMappedIdentity {
                     file: entry.file.clone(),
-                    pin: entry.pin,
+                    pin: entry.proof.accepted(),
                     mapped,
                 });
         }
@@ -313,6 +316,8 @@ impl RetainedMappedIdentities {
         .then_some(held.mapped)
     }
 }
+
+const SOON: std::time::Duration = std::time::Duration::from_millis(100);
 
 impl RetainedInventoryTarget {
     /// Extra owned allocations made by `share`, without performing the copy
@@ -348,17 +353,43 @@ impl RetainedInventoryTarget {
         PathBuf::from(format!("/proc/self/fd/{}", self.entry.file.as_raw_fd()))
     }
 
-    /// Same best-effort metadata check as `PinnedObjects`, with independent
-    /// sticky evidence after the discovery owner has released its copy.
-    pub(crate) fn check_unchanged(&self) -> Result<bool, String> {
+    /// The shared answer of `FileProof`, with independent sticky evidence of
+    /// a change after the discovery owner has released its copy.
+    pub(crate) fn file_answer(&self) -> Result<FileAnswer, String> {
+        self.latched(self.entry.ask())
+    }
+
+    /// The same, waiting for a file that is being read again until `deadline`.
+    pub(crate) fn file_answer_until(
+        &self,
+        deadline: std::time::Instant,
+    ) -> Result<FileAnswer, String> {
+        self.latched(self.entry.ask_until(deadline))
+    }
+
+    /// Whether reading the held file again can answer. On overlayfs it cannot:
+    /// the open file may read the upper file while the hooked one is below.
+    pub(crate) fn readable_again(&self) -> bool {
+        self.entry.readable_again()
+    }
+
+    /// The same with a short wait, enough for a file of usual size: for a hook
+    /// that is to be placed now.
+    pub(crate) fn file_answer_soon(&self) -> Result<FileAnswer, String> {
+        self.file_answer_until(std::time::Instant::now() + SOON)
+    }
+
+    fn latched(&self, answer: Result<FileAnswer, String>) -> Result<FileAnswer, String> {
         if self.changed.get() {
-            return Ok(false);
+            return Ok(FileAnswer::Changed);
         }
-        let unchanged = pin_of(&self.entry.file)? == self.entry.pin;
-        if !unchanged {
-            self.changed.set(true);
-        }
-        Ok(unchanged)
+        self.changed.set(answer == Ok(FileAnswer::Changed));
+        answer
+    }
+
+    /// Whether the file is proven now: false also while it is read again.
+    pub(crate) fn check_unchanged(&self) -> Result<bool, String> {
+        Ok(self.file_answer()? == FileAnswer::Proven)
     }
 
     /// Borrow the original opened file and canonical digest without copying
@@ -397,25 +428,31 @@ impl RetainedInventoryTarget {
     }
 
     pub(crate) fn content_key(&self) -> PinnedContentKey {
-        PinnedContentKey {
-            pin: self.entry.pin,
-            sha256: self.entry.sha256.clone(),
-        }
+        PinnedContentKey::of(&self.entry)
     }
 
     /// Whether `id` in a later, separately built pin store is this retained
-    /// object: equal non-empty digest, equal pin, and either the same opened
-    /// mapping or the same kernel file behind both fds. Numeric IDs and raw
-    /// keys are never compared; an fstat pair runs only when the mappings
-    /// differ (one file seen through two mounts).
+    /// object: equal non-empty digest, equal metadata, and either the same
+    /// opened mapping or the same kernel file behind both fds. Where only the
+    /// ctime differs, the same kernel file was read twice with one result.
+    /// Numeric IDs and raw keys are never compared.
     pub(crate) fn same_object_as(&self, pins: &PinnedObjects, id: PinnedObjectId) -> bool {
         pins.by_id.get(&id).is_some_and(|current| {
-            !self.entry.sha256.is_empty()
-                && self.entry.sha256 == current.sha256
-                && self.entry.pin == current.pin
-                && ((self.entry.mapping == current.mapping && self.entry.fd_dev == current.fd_dev)
-                    || same_kernel_file(&self.entry.file, &current.file))
+            if self.entry.sha256.is_empty() || self.entry.sha256 != current.sha256 {
+                return false;
+            }
+            if self.entry.proof.same_reading(&current.proof) {
+                return (self.entry.mapping == current.mapping
+                    && self.entry.fd_dev == current.fd_dev)
+                    || same_kernel_file(&self.entry.file, &current.file);
+            }
+            !self.changed.get() && self.entry.takes_second_reading(current)
         })
+    }
+
+    /// Whether both hold one kernel file, whatever its bytes.
+    pub(crate) fn same_kernel_file(&self, other: &Self) -> bool {
+        same_kernel_file(&self.entry.file, &other.entry.file)
     }
 
     /// Whether `id`'s opened file is the kernel file this object retains

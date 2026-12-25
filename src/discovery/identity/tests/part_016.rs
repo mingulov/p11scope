@@ -608,6 +608,7 @@
                 raw,
                 fd_dev: metadata.dev(),
                 pin: pin_of(&file).expect("pin"),
+                proof: FileProof::new(pin_of(&file).expect("pin")),
                 file: TableHandle::for_test(std::sync::Arc::new(file)),
                 mapped: None,
                 path: spelling.clone(),

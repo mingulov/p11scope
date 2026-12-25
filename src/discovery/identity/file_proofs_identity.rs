@@ -216,7 +216,7 @@ pub(super) fn ambiguous_identity_skip() -> Skipped {
 pub(super) fn ordinary_identity_equal(left: &Entry, right: &Entry) -> bool {
     if left.mapping == right.mapping
         && left.fd_dev == right.fd_dev
-        && left.pin == right.pin
+        && left.proof.same_reading(&right.proof)
         && !left.sha256.is_empty()
         && left.sha256 == right.sha256
         // Equal mapping, pin and digest prove one file only where inode
@@ -241,7 +241,7 @@ pub(super) fn ordinary_identity_equal(left: &Entry, right: &Entry) -> bool {
 /// not consulted here; anything unproven fails closed.
 pub(super) fn same_open_file(left: &Entry, right: &Entry) -> bool {
     left.raw.key == right.raw.key
-        && left.pin == right.pin
+        && left.proof.same_reading(&right.proof)
         && !left.sha256.is_empty()
         && left.sha256 == right.sha256
         && same_kernel_file(&left.file, &right.file)
@@ -268,7 +268,7 @@ pub(super) fn same_kernel_file(left: &std::fs::File, right: &std::fs::File) -> b
 pub(super) fn overlay_identity_equal(left: &Entry, right: &Entry) -> bool {
     left.overlay
         && right.overlay
-        && left.pin == right.pin
+        && left.proof.same_reading(&right.proof)
         && !left.sha256.is_empty()
         && left.sha256 == right.sha256
 }

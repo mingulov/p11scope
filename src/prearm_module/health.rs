@@ -3,6 +3,7 @@
 //! Terminal health gate for a pre-arm watch: which evidence voids a quiet
 //! claim, and which end cause a voided claim takes.
 
+use crate::discovery::identity::FileAnswer;
 use crate::render::PrearmWatchEnd;
 
 /// Terminal health for a quiet claim. An unread count or health cell
@@ -37,11 +38,11 @@ pub(crate) enum IdentityRecheck {
 }
 
 impl IdentityRecheck {
-    pub(crate) fn of(check: Result<bool, String>) -> Self {
+    pub(crate) fn of(check: Result<FileAnswer, String>) -> Self {
         match check {
-            Ok(true) => Self::Unchanged,
-            Ok(false) => Self::Changed,
-            Err(_) => Self::Unproven,
+            Ok(FileAnswer::Proven) => Self::Unchanged,
+            Ok(FileAnswer::Changed) => Self::Changed,
+            Ok(FileAnswer::Reading) | Err(_) => Self::Unproven,
         }
     }
 
@@ -146,8 +147,9 @@ mod tests {
     #[test]
     fn identity_recheck_proves_only_an_unchanged_object() {
         let table = [
-            (Ok(true), IdentityRecheck::Unchanged, true),
-            (Ok(false), IdentityRecheck::Changed, false),
+            (Ok(FileAnswer::Proven), IdentityRecheck::Unchanged, true),
+            (Ok(FileAnswer::Changed), IdentityRecheck::Changed, false),
+            (Ok(FileAnswer::Reading), IdentityRecheck::Unproven, false),
             (Err("fstat".to_string()), IdentityRecheck::Unproven, false),
         ];
         for (check, want, proven) in table {

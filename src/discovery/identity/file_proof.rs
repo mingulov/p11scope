@@ -1,0 +1,269 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! Is this still the file whose bytes were read? One owner answers for every
+//! copy of an opened object.
+//!
+//! The kernel gives a file a new ctime for new bytes, but also for a new
+//! mode, owner, name or timestamp. A new ctime alone therefore decides
+//! nothing: the bytes are read again, in steps, and their digest decides.
+//! Until then the answer is [`FileAnswer::Reading`], and nobody may count a
+//! call as one of the proven file.
+
+use std::os::unix::fs::FileExt as _;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use scopekit_heldfile::hash::RunningDigest;
+use scopekit_identity::file::change::{Pin, pin_of};
+
+/// One step reads this much at a time, and starts no further read after
+/// `STEP_TIME`.
+const CHUNK_BYTES: usize = 256 * 1024;
+const STEP_TIME: Duration = Duration::from_millis(10);
+
+/// Two changes within one tick of the kernel's coarse clock can carry one
+/// ctime. The reading starts this long after the ctime was first seen, so
+/// that a change during the reading shows.
+const TICK: Duration = Duration::from_millis(20);
+/// The same for a filesystem that keeps whole seconds.
+const WHOLE_SECONDS_TICK: Duration = Duration::from_secs(2);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FileAnswer {
+    /// The bytes are the ones that were read.
+    Proven,
+    /// Only the ctime differs. The bytes are being read again.
+    Reading,
+    /// Other bytes, for good.
+    Changed,
+}
+
+/// Shared by all copies of one opened object: they get one answer, and the
+/// file is read again once.
+#[derive(Debug, Clone)]
+pub(crate) struct FileProof(Arc<Mutex<Standing>>);
+
+#[derive(Debug)]
+struct Standing {
+    /// The metadata under which the bytes were last known to be the same.
+    accepted: Pin,
+    changed: bool,
+    reading: Option<Reading>,
+}
+
+#[derive(Debug)]
+struct Reading {
+    pin: Pin,
+    since: Instant,
+    at: u64,
+    digest: RunningDigest,
+}
+
+impl Reading {
+    fn of(pin: Pin) -> Self {
+        Self {
+            pin,
+            since: Instant::now(),
+            at: 0,
+            digest: RunningDigest::default(),
+        }
+    }
+
+    fn may_start(&self) -> bool {
+        let (_, _, (_, nanoseconds)) = self.pin.parts();
+        let tick = if nanoseconds == 0 {
+            WHOLE_SECONDS_TICK
+        } else {
+            TICK
+        };
+        self.at > 0 || self.since.elapsed() >= tick
+    }
+
+    /// One step. `Some` is the digest of all bytes there were.
+    fn step(&mut self, file: &std::fs::File) -> std::io::Result<Option<String>> {
+        let (_, size, _) = self.pin.parts();
+        let started = Instant::now();
+        let mut buffer = vec![0; CHUNK_BYTES];
+        while self.at < size {
+            let read = match file.read_at(&mut buffer, self.at) {
+                Ok(read) => read,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            };
+            // It got shorter: its metadata shows that, too.
+            if read == 0 {
+                break;
+            }
+            self.digest.update(&buffer[..read]);
+            self.at += read as u64;
+            if started.elapsed() >= STEP_TIME && self.at < size {
+                return Ok(None);
+            }
+        }
+        Ok(Some(std::mem::take(&mut self.digest).finish()))
+    }
+}
+
+impl super::Entry {
+    /// Whether this is still the file whose bytes were read. Overlayfs shows
+    /// the same metadata for the lower and the upper file, so reading the
+    /// open one again says nothing about the other.
+    pub(super) fn ask(&self) -> Result<FileAnswer, String> {
+        self.proof
+            .ask(&self.file, &self.sha256, self.readable_again())
+    }
+
+    pub(super) fn ask_until(&self, deadline: Instant) -> Result<FileAnswer, String> {
+        self.proof
+            .ask_until(&self.file, &self.sha256, self.readable_again(), deadline)
+    }
+
+    /// As if the bytes had been read under this metadata.
+    #[cfg(test)]
+    pub(super) fn set_pin(&mut self, pin: Pin) {
+        self.pin = pin;
+        self.proof = FileProof::new(pin);
+    }
+
+    #[cfg(test)]
+    pub(super) fn repin(&mut self) {
+        self.set_pin(pin_of(&self.file).unwrap());
+    }
+
+    /// Whether `other` is this same file, read a second time with the same
+    /// result. Its reading then counts for this one, too.
+    pub(super) fn takes_second_reading(&self, other: &Self) -> bool {
+        let (ino, size, _) = self.proof.accepted().parts();
+        let (other_ino, other_size, _) = other.proof.accepted().parts();
+        let same = self.readable_again()
+            && other.readable_again()
+            && (ino, size) == (other_ino, other_size)
+            && !self.sha256.is_empty()
+            && self.sha256 == other.sha256
+            && super::same_kernel_file(&self.file, &other.file);
+        if same {
+            self.proof.read_elsewhere(other.proof.accepted());
+        }
+        same && !self.proof.standing().changed
+    }
+
+    pub(super) fn readable_again(&self) -> bool {
+        !self.overlay && !self.pre_copy_up
+    }
+}
+
+impl FileProof {
+    pub(super) fn new(read_under: Pin) -> Self {
+        Self(Arc::new(Mutex::new(Standing {
+            accepted: read_under,
+            changed: false,
+            reading: None,
+        })))
+    }
+
+    fn standing(&self) -> MutexGuard<'_, Standing> {
+        // Every state between two statements is a safe one.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn accepted(&self) -> Pin {
+        self.standing().accepted
+    }
+
+    /// Whether two openings stand on the same metadata.
+    pub(super) fn same_reading(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || self.accepted() == other.accepted()
+    }
+
+    /// Whether `file` is unchanged at this moment, without reading it again.
+    pub(super) fn stands(&self, file: &std::fs::File) -> bool {
+        let standing = self.standing();
+        !standing.changed && pin_of(file).is_ok_and(|now| now == standing.accepted)
+    }
+
+    /// The answer now. While the file has to be read again, each call does
+    /// one step of it. `digest` is the proven one; without one, or where the
+    /// metadata cannot name one file (`readable_again` is false), a new ctime
+    /// is a changed file.
+    pub(super) fn ask(
+        &self,
+        file: &std::fs::File,
+        digest: &str,
+        readable_again: bool,
+    ) -> Result<FileAnswer, String> {
+        let mut standing = self.standing();
+        if standing.changed {
+            return Ok(FileAnswer::Changed);
+        }
+        let now = pin_of(file)?;
+        if now == standing.accepted {
+            standing.reading = None;
+            return Ok(FileAnswer::Proven);
+        }
+        let (ino, size, _) = now.parts();
+        let (proven_ino, proven_size, _) = standing.accepted.parts();
+        if (ino, size) != (proven_ino, proven_size) || digest.is_empty() || !readable_again {
+            standing.changed = true;
+            standing.reading = None;
+            return Ok(FileAnswer::Changed);
+        }
+        if standing.reading.as_ref().is_none_or(|old| old.pin != now) {
+            standing.reading = Some(Reading::of(now));
+        }
+        let Some(reading) = standing.reading.as_mut().filter(|one| one.may_start()) else {
+            return Ok(FileAnswer::Reading);
+        };
+        let read = match reading.step(file) {
+            Ok(Some(read)) => Some(read),
+            Ok(None) => return Ok(FileAnswer::Reading),
+            // A file that cannot be read is not proven any more.
+            Err(_) => None,
+        };
+        standing.reading = None;
+        // The digest is of one state only if nothing changed meanwhile.
+        if pin_of(file)? != now {
+            return Ok(FileAnswer::Reading);
+        }
+        if read.as_deref() == Some(digest) {
+            standing.accepted = now;
+            return Ok(FileAnswer::Proven);
+        }
+        standing.changed = true;
+        Ok(FileAnswer::Changed)
+    }
+
+    /// Asks until the file is read, at most until `deadline`.
+    pub(super) fn ask_until(
+        &self,
+        file: &std::fs::File,
+        digest: &str,
+        readable_again: bool,
+        deadline: Instant,
+    ) -> Result<FileAnswer, String> {
+        loop {
+            let answer = self.ask(file, digest, readable_again)?;
+            if answer != FileAnswer::Reading || Instant::now() >= deadline {
+                return Ok(answer);
+            }
+            let starts = self.standing().reading.as_ref().map(Reading::may_start);
+            if starts != Some(true) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+    }
+
+    /// Another opening of this same file read the same bytes under `newer`.
+    /// That was the second reading.
+    pub(super) fn read_elsewhere(&self, newer: Pin) {
+        let mut standing = self.standing();
+        let (ino, size, ctime) = newer.parts();
+        let (proven_ino, proven_size, proven_ctime) = standing.accepted.parts();
+        if !standing.changed && (ino, size) == (proven_ino, proven_size) && ctime > proven_ctime {
+            standing.accepted = newer;
+            standing.reading = None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

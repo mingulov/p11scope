@@ -3,6 +3,7 @@
 //! split-from: src/discovery/inventory_coordinator/counts.rs
 
 use super::*;
+use crate::attach::capture::CallsAfterChange;
 
 /// One CALLER_USE pair (C7 C4): the image that owns the row plus the
 /// object it names. A row and its refresh counts join on this: the
@@ -36,6 +37,14 @@ impl PairKey {
             image: DomainCookie::new(domain, update.image.task_cookie),
             exec: update.image.exec_id,
             object: update.object.index(),
+        }
+    }
+
+    pub(super) fn of_changed(domain: NativeDomainId, calls: &CallsAfterChange) -> Self {
+        Self {
+            image: DomainCookie::new(domain, calls.image.task_cookie),
+            exec: calls.image.exec_id,
+            object: calls.object.index(),
         }
     }
 

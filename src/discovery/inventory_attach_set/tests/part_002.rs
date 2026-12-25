@@ -90,7 +90,7 @@ fn a_relowered_plan_with_reordered_slots_does_not_renumber() {
 }
 
 #[test]
-fn a_changed_pin_identity_is_never_extended() {
+fn a_rewritten_file_is_hooked_as_a_new_one_and_the_old_one_is_not_extended() {
     let dir = tempfile::tempdir().unwrap();
     let a = provider(&dir, "a.so", "provider-a-v1");
     let mut set = InventoryAttachSet::new(budget(4096));
@@ -110,21 +110,21 @@ fn a_changed_pin_identity_is_never_extended() {
         let pins = pass_pins(&[(&a, "sha-v2")]);
         let modules = [module(&pins, &a, &offsets(4))];
         let outcome = set.absorb(&lower(&modules, &pins, policy), &pins);
-        assert!(outcome.delta.is_empty(), "{:?}", outcome.delta);
-        assert_eq!(set.len(), 3);
-        let Some(AttachVerdict::Refused { reason }) =
-            outcome.verdicts.get(&module_key(&a, "sha-v2"))
-        else {
-            panic!("the changed object must be refused: {:?}", outcome.verdicts);
-        };
-        assert!(reason.contains("changed identity"), "{reason}");
-        assert!(reason.contains(a.to_str().unwrap()), "{reason}");
+        let new = outcome.delta.endpoints.iter();
+        assert!(new.clone().all(|endpoint| endpoint.object.index() == 1));
+        assert_eq!(new.count(), if pass == 0 { 4 } else { 0 });
+        assert_eq!(set.len(), 3 + 4);
+        assert!(matches!(
+            outcome.verdicts.get(&module_key(&a, "sha-v2")),
+            Some(AttachVerdict::Admitted { endpoints: 4, .. })
+        ));
         let changed: Vec<&AttachGap> = outcome
             .gaps
             .iter()
             .filter(|gap| gap.subject == CHANGED_SUBJECT)
             .collect();
         assert_eq!(changed.len(), usize::from(pass == 0), "{:?}", outcome.gaps);
+        assert!(changed.iter().all(|gap| !gap.reason.contains("a.so")));
     }
 }
 

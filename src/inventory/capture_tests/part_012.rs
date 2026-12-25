@@ -173,6 +173,7 @@ impl CaptureLane<Pin> for DrainLane {
             rows_read_ns,
             counts_read_ns: rows_read_ns,
             changed_objects: Vec::new(),
+            files: Default::default(),
             custody: ScopeCustody::System,
             custody_proven_ns: None,
             unsettled: self.stopping,

@@ -284,8 +284,8 @@ impl InventoryState {
     }
 
     /// Rechecks at most `max` held object pins after `after`, in object
-    /// order (`fstat` of each retained fd, no reopen): `Ok(true)`
-    /// unchanged, `Ok(false)` modified in place, `Err` unreadable. Returns
+    /// order. Each asks its file's proof, so a file that is being read
+    /// again gets one step further; `Err` means unreadable. Returns
     /// the cursor for the next call (`None` once the end was reached).
     #[allow(clippy::type_complexity)]
     pub(in crate::attach::inventory) fn recheck_pins(
@@ -293,17 +293,17 @@ impl InventoryState {
         after: Option<PinnedObjectId>,
         max: usize,
     ) -> (
-        Vec<(PinnedObjectId, std::result::Result<bool, String>)>,
+        Vec<(PinnedObjectId, std::result::Result<FileAnswer, String>)>,
         Option<PinnedObjectId>,
     ) {
         use std::ops::Bound;
         let lower = after.map_or(Bound::Unbounded, Bound::Excluded);
         let mut checked = Vec::new();
         for (object, pin) in self.targets.pins.range((lower, Bound::Unbounded)).take(max) {
-            let verdict = pin.check_unchanged();
+            let verdict = pin.file_answer();
             match verdict {
-                Ok(true) => {}
-                Ok(false) => self.targets.changed.set(true),
+                Ok(FileAnswer::Proven | FileAnswer::Reading) => {}
+                Ok(FileAnswer::Changed) => self.targets.changed.set(true),
                 Err(_) => self.pin_check_failures = self.pin_check_failures.saturating_add(1),
             }
             checked.push((*object, verdict));
@@ -312,6 +312,39 @@ impl InventoryState {
             .then(|| checked.last().map(|(object, _)| *object))
             .flatten();
         (checked, next)
+    }
+
+    /// Whether the hooked file is proven now, waiting for a file that is being
+    /// read again until `until`.
+    pub(in crate::attach::inventory) fn file_answer(
+        &self,
+        object: PinnedObjectId,
+        until: Option<Instant>,
+    ) -> std::result::Result<FileAnswer, String> {
+        let pin = self
+            .targets
+            .pins
+            .get(&object)
+            .ok_or("missing Inventory target pin")?;
+        // The hooks are in the file that was there when they were placed. On
+        // overlayfs a later change goes to another file.
+        if !pin.readable_again() {
+            return Ok(FileAnswer::Proven);
+        }
+        until.map_or_else(|| pin.file_answer(), |until| pin.file_answer_until(until))
+    }
+
+    /// Whether two held objects are one kernel file, whatever its bytes.
+    pub(in crate::attach::inventory) fn same_file(
+        &self,
+        one: PinnedObjectId,
+        other: PinnedObjectId,
+    ) -> bool {
+        self.targets
+            .pins
+            .get(&one)
+            .zip(self.targets.pins.get(&other))
+            .is_some_and(|(one, other)| one.same_kernel_file(other))
     }
 
     /// The INFO lane's start failure, when requested but degraded.

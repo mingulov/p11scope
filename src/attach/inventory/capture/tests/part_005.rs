@@ -120,7 +120,7 @@ fn set_count(rows: &mut FakeRows, cookie: u64, count: u64) {
 fn updates_of(read: &super::super::callers::CallerCountsRead) -> Vec<(u64, u64)> {
     read.updates
         .iter()
-        .map(|(key, value)| (key.image.task_cookie, value.entry_count))
+        .map(|(key, value, _)| (key.image.task_cookie, value.entry_count))
         .collect()
 }
 

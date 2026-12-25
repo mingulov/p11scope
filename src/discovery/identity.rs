@@ -41,7 +41,10 @@ use super::handle_table::{
     AcquireOutcome, DeferredReason, Filing, HandleTable, Held, RowFiler, TableHandle,
 };
 use super::refresh_queue::RetirementProof;
+pub(crate) use file_proof::FileAnswer;
+use file_proof::FileProof;
 
+mod file_proof;
 mod file_proofs_identity;
 mod file_proofs_keys;
 mod file_proofs_mounts;
@@ -358,7 +361,8 @@ impl PinnedContentKey {
     #[cfg(test)]
     pub(crate) fn for_test(ino: u64, sha256: &str) -> Self {
         Self {
-            pin: Pin::from_parts(ino, 0, (0, 0)),
+            ino,
+            size: 0,
             sha256: sha256.into(),
         }
     }

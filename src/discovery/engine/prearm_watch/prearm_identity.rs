@@ -13,9 +13,9 @@ use crate::plan;
 use crate::prearm_module::{IdentityRecheck, PrearmHealth};
 
 impl Engine {
-    /// One held-fd `(ino, size, ctime)` recheck per watched object. A
-    /// change latches sticky per object in the pin table; a failed `fstat`
-    /// (or an object no longer pinned) is `Unproven`, never success.
+    /// One recheck per watched object. A change latches sticky per object in
+    /// the pin table; a file that is still being read again, a failed look at
+    /// it or an object no longer pinned is `Unproven`, never success.
     pub(in crate::discovery::engine) fn recheck_prearm_identity(
         &self,
     ) -> BTreeMap<PinnedObjectId, IdentityRecheck> {
@@ -26,7 +26,7 @@ impl Engine {
             .map(|id| {
                 (
                     *id,
-                    IdentityRecheck::of(self.publish.pinned().check_object_unchanged(*id)),
+                    IdentityRecheck::of(self.publish.pinned().named_provider_answer(*id)),
                 )
             })
             .collect()

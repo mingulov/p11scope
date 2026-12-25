@@ -60,7 +60,7 @@ impl Entry {
             !self.overlay
                 && !self.collapsed
                 && retainable_for(mapped, &self.file)
-                && pin_of(&self.file).is_ok_and(|current| current == self.pin)
+                && self.proof.stands(&self.file)
         })
     }
 
@@ -74,6 +74,7 @@ impl Entry {
             fd_dev: meta.fd_dev,
             file: held.handle,
             pin: meta.pin,
+            proof: FileProof::new(meta.pin),
             last_ok_ns: std::cell::Cell::new(meta.verified_ns),
             changed: std::cell::Cell::new(false),
             detected_ns: std::cell::Cell::new(None),

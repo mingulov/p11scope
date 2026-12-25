@@ -487,6 +487,8 @@ pub(crate) struct WitnessBatch {
     /// place) or could not be rechecked, first reported in this batch:
     /// their modules' coverage is unknown from now on.
     pub changed_objects: Vec<AttachObjectId>,
+    /// What this read could not give to a proven file.
+    pub files: UnprovenFiles,
     /// Scope custody after this read.
     pub custody: ScopeCustody,
     /// PID scope: the last custody poll that proved the pidfd and leader

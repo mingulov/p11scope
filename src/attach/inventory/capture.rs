@@ -92,7 +92,7 @@ pub(crate) use crate::attach::selected_detailed::baseline::{
 };
 use crate::bpf_maps::Ebpf;
 use crate::capacity::{CallerBudget, InventoryBudget};
-use crate::discovery::identity::{PinnedObjectId, RetainedInventoryTarget};
+use crate::discovery::identity::{FileAnswer, PinnedObjectId, RetainedInventoryTarget};
 use crate::discovery::inventory_attach_set::{
     AttachEndpoint, AttachObjectId, EndpointId, InventoryAttachSet, TargetDelta,
 };
@@ -111,6 +111,7 @@ use std::time::{Duration, Instant};
 pub(crate) use self::book::*;
 pub(crate) use self::budgets::*;
 use self::custody_poll::*;
+pub(crate) use self::file_changes::*;
 use self::group_extend::*;
 use self::info_extend::*;
 pub(crate) use self::live::*;
@@ -123,6 +124,7 @@ use self::witness_reads::*;
 mod book;
 mod budgets;
 mod custody_poll;
+mod file_changes;
 mod group_extend;
 mod info_extend;
 mod live;

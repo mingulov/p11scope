@@ -122,8 +122,9 @@ impl PinnedObjects {
             .by_id
             .get(&id)
             .ok_or_else(|| format!("object {id:?} was not pinned"))?;
-        pin_of(&entry.file)
-            .map(|pin| pin == entry.pin)
+        entry
+            .ask()
+            .map(|answer| answer == FileAnswer::Proven)
             .map_err(|error| format!("{}: {error}", entry.path))
     }
 
@@ -557,7 +558,7 @@ impl PinnedObjects {
                 if super::pin_check_fault_test::take(*_id).is_some() {
                     return false;
                 }
-                pin_of(&entry.file).is_ok_and(|pin| pin == entry.pin)
+                entry.ask() == Ok(FileAnswer::Proven)
             })
     }
 

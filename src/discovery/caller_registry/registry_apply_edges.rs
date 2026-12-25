@@ -360,6 +360,30 @@ impl CallerRegistry {
         ));
     }
 
+    /// Calls through the hooks of a library file after its bytes were changed.
+    pub(crate) fn note_calls_of_changed_file(
+        &mut self,
+        caller: Option<CallerId>,
+        pid: u32,
+        calls: u64,
+    ) {
+        if calls == 0 {
+            return;
+        }
+        self.record_gap(RegistryGap {
+            caller,
+            module: None,
+            pid: Some(pid),
+            subject: DEMOTED_COUNT_REJECTED.into(),
+            reason: format!(
+                "the library file was changed while the program used it; up to {calls} calls made \
+                 after that are not in the row of the old file"
+            ),
+            budget: None,
+            units: Some(calls),
+        });
+    }
+
     /// A revival past a counted fold is uncertainty, never a witness
     /// or a count: the folded base lives only in the class
     /// aggregate, so the current absolute cannot rebase past it.

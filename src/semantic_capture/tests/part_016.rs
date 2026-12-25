@@ -146,6 +146,7 @@
                 rows_read_ns: at_ns + 1,
                 counts_read_ns: at_ns + 1,
                 changed_objects: Vec::new(),
+                files: Default::default(),
                 custody: ScopeCustody::System,
                 custody_proven_ns: None,
                 lifecycle_proven_ns: u64::MAX,

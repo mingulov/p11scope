@@ -119,7 +119,7 @@ pub(super) fn run_terminal(
     consumers
         .scheduling
         .add_phase(SchedulingPhase::Maps, crate::clock::elapsed(&maps_start));
-    let identity_check = context.0.pinned().check_unchanged();
+    let identity_check = context.0.pinned().check_unchanged_at_end();
     let pinned_error = terminal_identity_or_gap(
         || context.0.note_terminal_identity_check_failed(),
         identity_check,

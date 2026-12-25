@@ -637,7 +637,7 @@
             reback(&mut pins, &file);
             if is_now {
                 let entry = pins.by_id.values_mut().next().unwrap();
-                entry.pin = pin_of(&entry.file).unwrap();
+                entry.repin();
             }
             pins
         };
@@ -734,7 +734,7 @@
     /// pins never match a real file).
     fn repin_to_backing_file(pins: &mut PinnedObjects) {
         for entry in pins.by_id.values_mut() {
-            entry.pin = pin_of(&entry.file).unwrap();
+            entry.repin();
         }
     }
 
@@ -777,11 +777,68 @@
         scan
     }
 
+    /// Other bytes: the size shows it at once.
+    fn grow(path: &std::path::Path) {
+        use std::io::Write as _;
+        let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+        file.write_all(b"x").unwrap();
+    }
+
+    /// New metadata alone is not a change: the check does not pass, but no
+    /// history is kept, and a scan that read the same bytes again proves the
+    /// file for every holder.
+    #[test]
+    fn new_metadata_is_no_change_once_a_scan_read_the_same_bytes() {
+        let key = ObjectKey {
+            device: Device { major: 8, minor: 1 },
+            inode: INODE,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let (staged, path, file) = staged_real_pin(&dir, "provider.so", key);
+        let mut acc = PinnedObjects::empty();
+        assert!(acc.absorb(staged).is_empty());
+        let kept = acc.pinned().next().unwrap().id;
+        let held = acc.retain_inventory_target(kept).unwrap();
+        step_mtime(&path, 1_000_000);
+        assert_eq!(acc.check_unchanged(), Ok(false));
+        assert_eq!(acc.object_answer(kept), Ok(FileAnswer::Reading));
+        let scan = rotating_scan_for(&acc, key, &file);
+        assert!(acc.absorb(scan).is_empty());
+        assert_eq!(acc.check_unchanged(), Ok(true));
+        assert_eq!(held.check_unchanged(), Ok(true), "the hooks' copy follows");
+        assert!(!acc.provider_changed());
+        assert!(acc.change_bracket(kept).is_none());
+    }
+
+    /// Hooks for a named provider are for what its path names.
+    #[test]
+    fn a_named_provider_ends_when_its_path_names_another_file() {
+        let key = ObjectKey {
+            device: Device { major: 8, minor: 1 },
+            inode: INODE,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let (staged, path, _file) = staged_real_pin(&dir, "provider.so", key);
+        let id = staged.pinned().next().unwrap().id;
+        let mut staged = staged;
+        let (mut raw, _) = staged.raw_to_id.map.pop_first().unwrap();
+        raw.path = path.to_str().unwrap().into();
+        staged.raw_to_id.insert(raw, id);
+        assert_eq!(staged.named_provider_answer(id), Ok(FileAnswer::Proven));
+        let second = dir.path().join("second.so");
+        std::fs::hard_link(&path, &second).unwrap();
+        std::fs::remove_file(&second).unwrap();
+        assert_eq!(staged.named_provider_answer(id), Ok(FileAnswer::Reading));
+        std::fs::write(&second, b"another file").unwrap();
+        std::fs::rename(&second, &path).unwrap();
+        assert_eq!(staged.named_provider_answer(id), Ok(FileAnswer::Changed));
+        assert!(staged.change_bracket(id).is_some());
+    }
+
     /// The churn freeze, at its seam: a detected change latches the
     /// history (the report's provider-changed flag and the per-object
     /// bracket), but the live-attach gate judges the pins as they are now.
-    /// Once an in-place rotation re-proves the same bytes under the fresh
-    /// ctime, the check passes again on the set and on the candidate
+    /// Once an in-place rotation re-proves the file, the check passes again on the set and on the candidate
     /// clones built from it; the history stays latched on both.
     #[test]
     fn check_unchanged_passes_again_once_a_rotation_reproves_the_pin() {
@@ -799,11 +856,11 @@
             "the fresh staging validates"
         );
         assert!(!acc.provider_changed());
-        step_mtime(&path, 1_000_000);
+        grow(&path);
         assert_eq!(
             acc.check_unchanged(),
             Ok(false),
-            "the touched file fails the held-fd check"
+            "the changed file fails the held-fd check"
         );
         assert!(acc.provider_changed(), "the detection latches the history");
         let kept = acc.pinned().next().unwrap().id;
@@ -852,7 +909,7 @@
         let mut acc = PinnedObjects::empty();
         assert!(acc.absorb(staged).is_empty());
         assert_eq!(acc.check_unchanged(), Ok(true));
-        step_mtime(&path, 1_000_000);
+        grow(&path);
         assert_eq!(acc.check_unchanged(), Ok(false));
         let kept = acc.pinned().next().unwrap().id;
         let first = acc
@@ -896,7 +953,7 @@
             acc.retain_inventory_target(kept).is_ok(),
             "a fresh pin retains"
         );
-        step_mtime(&path, 1_000_000);
+        grow(&path);
         assert_eq!(acc.check_unchanged(), Ok(false));
         assert!(
             acc.retain_inventory_target(kept).is_err(),
@@ -932,7 +989,7 @@
         assert!(acc.absorb(stale).is_empty());
         assert!(acc.absorb(other).is_empty());
         assert_eq!(acc.pinned().count(), 2);
-        step_mtime(&stale_path, 1_000_000);
+        grow(&stale_path);
         assert_eq!(acc.check_unchanged(), Ok(false));
         let mut rewrite = image_pins(&[(stale_key, "bbbbbbbb", 2)]);
         reback(&mut rewrite, &stale_file);

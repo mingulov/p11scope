@@ -290,6 +290,7 @@ impl CaptureLane<F9Pin> for F9Lane {
             rows_read_ns: stamp,
             counts_read_ns: stamp,
             changed_objects: Vec::new(),
+            files: Default::default(),
             custody: ScopeCustody::System,
             custody_proven_ns: None,
             unsettled: false,

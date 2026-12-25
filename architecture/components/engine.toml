@@ -613,18 +613,3 @@ reason = "test-only field, absent from the shipped build; both drops stay field-
 file = "src/run/tests/part_025.rs"
 line = 602
 action = "keep"
-
-[[guard]]
-file = "tests/identity_guards.rs"
-line = 672
-action = "keep"
-
-[[guard]]
-file = "tests/identity_guards.rs"
-line = 683
-action = "keep"
-
-[[guard]]
-file = "tests/identity_guards.rs"
-line = 686
-action = "keep"

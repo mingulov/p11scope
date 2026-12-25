@@ -464,6 +464,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 && self.nothing_mapped_before(caller, catalog.collection_start_ns)
             {
                 self.pairs.observe_unread(caller);
+                if let Some(started_ns) = catalog.collection_start_ns
+                    && self.adapter.scanned_ns(caller).is_some()
+                {
+                    self.adapter.note_scanned(caller, started_ns);
+                }
                 continue;
             }
             if !process.status.attributable() {
@@ -584,6 +589,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // unloaded. The receipt is the absence-authority token, and
             // it gates absence only.
             let complete = scanned && process.complete_scan.is_some();
+            if let Some(receipt) = process.complete_scan.as_ref().filter(|_| complete) {
+                self.adapter.note_scanned(caller, receipt.started_ns());
+            }
             // Member proof is separate from absence authority: a hinted
             // deep scan that ran to completion still proves the member,
             // so its edges never read "not scanned". A member cut short

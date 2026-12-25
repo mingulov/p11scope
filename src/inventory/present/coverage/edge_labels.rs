@@ -50,10 +50,14 @@ pub(crate) fn coverage_label_at(coverage: &UseCoverage, now_ns: u64) -> String {
     }
 }
 
-/// The calls missed before the watch, for one edge: `None` when nothing
-/// shows that the library was mapped earlier.
+/// The calls before the watch, for one edge: `None` when none can be missing.
 pub(crate) fn early_window_label(edge: &EdgeView) -> Option<String> {
-    let watch_ns = edge.uncounted_before_ns()?;
+    let watch_ns = match edge.earlier_calls()? {
+        EarlierCalls::Missing { before_ns } => before_ns,
+        EarlierCalls::MayBeMissing { .. } => {
+            return Some("calls before the watch started may be missing".into());
+        }
+    };
     let before = crate::render::fmt_ns(Some(watch_ns - edge.mapping_first_seen_ns));
     // Probes set one after the other: the first ones counted already.
     let some = if edge.entry_first_seen_ns.is_some_and(|at| at < watch_ns) {
@@ -66,11 +70,30 @@ pub(crate) fn early_window_label(edge: &EdgeView) -> Option<String> {
     ))
 }
 
-/// The same for several edges together: how many of them.
-pub(crate) fn early_windows_label(early: u64, edges: u64) -> Option<String> {
-    (early > 0).then(|| {
-        format!("{early} of {edges} mappings predate the watch, earlier calls are not counted")
-    })
+/// The same for the edges of one library together: for how many of them calls
+/// are missing, and for how many more they may be.
+pub(crate) fn early_windows_label(missing: u64, maybe: u64, edges: u64) -> Option<String> {
+    let predate =
+        format!("{missing} of {edges} mappings predate the watch, earlier calls are not counted");
+    match (missing, maybe) {
+        (0, 0) => None,
+        (_, 0) => Some(predate),
+        (0, _) => Some(format!(
+            "calls before the watch started may be missing for {maybe} of {edges} programs"
+        )),
+        _ => Some(format!("{predate}, and may be missing for {maybe} more")),
+    }
+}
+
+/// The same for the ended programs of one library.
+pub(crate) fn departed_early_label(
+    departed: &crate::discovery::caller_registry::DepartedUse,
+) -> Option<String> {
+    early_windows_label(
+        departed.coverage_early,
+        departed.coverage_maybe_early,
+        departed.edges,
+    )
 }
 
 /// One edge's coverage with its pre-watch window: neither "no use" nor

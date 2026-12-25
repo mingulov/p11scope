@@ -25,11 +25,11 @@
 use crate::discovery::caller_registry::instance_input::{InstanceLifecycle, RegistryInstanceId};
 use crate::discovery::caller_registry::{
     AdmissionChange, AdmissionState, BudgetRefusal, CallerId, CallerLifecycle, CallerRecord,
-    CallerRegistry, ExeIdentity, ExeResolution, ImageAuthority, JointPublicationPending,
-    LauncherAncestor, LauncherGap, LauncherOrigin, LibraryProbes, MappingState, ModuleId,
-    ModuleLifecycle, ModuleRecord, NO_MAPPING_EDGE, ProcessSource, SEMANTIC_UNKNOWN, UnboundExe,
-    UnboundExeGroup, UnboundExeGroupKey, UnboundPid, UnknownReason, UseCoverage,
-    collapse_launcher_chain, module_init,
+    CallerRegistry, EarlierCalls, ExeIdentity, ExeResolution, ImageAuthority,
+    JointPublicationPending, LauncherAncestor, LauncherGap, LauncherOrigin, LibraryProbes,
+    MappingState, ModuleId, ModuleLifecycle, ModuleRecord, NO_MAPPING_EDGE, ProcessSource,
+    SEMANTIC_UNKNOWN, UnboundExe, UnboundExeGroup, UnboundExeGroupKey, UnboundPid, UnknownReason,
+    UseCoverage, collapse_launcher_chain, module_init,
 };
 use crate::discovery::engine::inventory_coordinator::semantics::InventoryReloadDisclosure;
 use crate::discovery::engine::inventory_coordinator::{InventoryCoordinator, PrearmReportRow};

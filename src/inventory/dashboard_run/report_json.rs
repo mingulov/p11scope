@@ -325,6 +325,8 @@ pub(in crate::inventory) fn departed_use_json(
                 "first_min_ns": departed.coverage_first_min_ns,
                 "mapped_before_watch": departed.coverage_early,
                 "uncounted_before_max_ns": departed.coverage_uncounted_before_max_ns,
+                "maybe_mapped_before_watch": departed.coverage_maybe_early,
+                "maybe_uncounted_before_max_ns": departed.coverage_maybe_uncounted_before_max_ns,
             },
         },
         "mapping": {
@@ -446,7 +448,13 @@ fn edge_coverage_json(edge: &crate::inventory_present::EdgeView) -> serde_json::
     if let Some(until_ns) = edge.counted_until_ns {
         coverage["until_ns"] = until_ns.into();
     }
-    coverage["uncounted_before_ns"] = edge.uncounted_before_ns().into();
+    let earlier = edge.earlier_calls();
+    coverage["uncounted_before_ns"] = earlier
+        .and_then(crate::discovery::caller_registry::EarlierCalls::missing_before_ns)
+        .into();
+    coverage["maybe_uncounted_before_ns"] = earlier
+        .and_then(crate::discovery::caller_registry::EarlierCalls::may_be_missing_before_ns)
+        .into();
     coverage
 }
 

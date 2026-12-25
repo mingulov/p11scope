@@ -502,8 +502,9 @@ when first-use coverage matters.
 
 In `inventory`, a program that loads the library in the short time between
 the scan and the moment the probes are set is first seen by the next scan.
-Its row then cannot say that earlier calls are missing:
-`uncounted_before_ns` is `null`.
+Nothing records when it loaded the library, so its row says that calls
+before the watch started may be missing (`maybe_uncounted_before_ns`), also
+when none are.
 
 Since: v0.7.0. Fix: planned with the rework of discovery.
 

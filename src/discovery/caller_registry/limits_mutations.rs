@@ -180,6 +180,11 @@ pub(super) enum Mutation {
         caller: CallerId,
         module: ModuleKey,
     },
+    NoteNotMappedAt {
+        caller: CallerId,
+        module: ModuleKey,
+        at_ns: u64,
+    },
     NoteWitness {
         caller: CallerId,
         module: ModuleKey,

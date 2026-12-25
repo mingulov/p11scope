@@ -178,6 +178,7 @@ fn privileged_forced_skipped_program_change_hook_does_not_end_the_recording() {
         assert!(
             counting
                 .uncounted_before_ns
+                .or(counting.maybe_uncounted_before_ns)
                 .is_some_and(|before| last_early < before),
             "{early} calls before the first counted one are missing and not named: {counting:?}"
         );

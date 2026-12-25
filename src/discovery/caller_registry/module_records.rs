@@ -242,31 +242,66 @@ impl UseCoverage {
         matches!(self, Self::Witnessed { .. })
     }
 
-    /// Before when calls of this edge are not counted: the start of the
-    /// watch, when the library was seen mapped earlier than that. The one
-    /// place that decides it, for every text and the JSON.
+    /// What is known of the calls made before the watch of this edge started.
+    /// The one place that decides it, for every text and the JSON; `None` when
+    /// none can be missing.
     ///
     /// `mapped_first_seen_ns` is the start of the pass that saw the mapping,
     /// which can be before the program loaded the library. So a time before
-    /// the probes were set is no proof by itself: `probes` says whether the
-    /// mapping was seen first. A watch that began again later needs no such
-    /// proof.
-    pub(crate) fn uncounted_before_ns(
+    /// the probes were set is no proof by itself: `probes` says which came
+    /// first. A watch that began again later needs no such proof.
+    pub(crate) fn earlier_calls(
         &self,
         mapped_first_seen_ns: u64,
         probes: Option<LibraryProbes>,
-    ) -> Option<u64> {
-        let seen_mapped_first = probes.is_some_and(|probes| probes.after_mapping);
-        let watch_ns = match self {
-            Self::WatchedNoUse { since_ns, .. } => (seen_mapped_first
-                || probes.is_none_or(|probes| probes.set_ns < *since_ns))
-            .then_some(*since_ns)?,
+    ) -> Option<EarlierCalls> {
+        let loaded = probes.map(|probes| probes.loaded);
+        let (watch_ns, missing) = match self {
+            Self::WatchedNoUse { since_ns, .. } => (
+                *since_ns,
+                loaded == Some(Loaded::BeforeProbes)
+                    || probes.is_none_or(|probes| probes.set_ns < *since_ns),
+            ),
             // Its own `since_ns` is only the first counted call.
-            Self::Counted { .. } => probes.filter(|_| seen_mapped_first)?.set_ns,
+            Self::Counted { .. } => (probes?.set_ns, loaded == Some(Loaded::BeforeProbes)),
             Self::Witnessed { .. } | Self::Unknown(_) => return None,
         };
         // Zero stands for a mapping whose time is unknown.
-        (mapped_first_seen_ns > 0 && mapped_first_seen_ns < watch_ns).then_some(watch_ns)
+        if missing && mapped_first_seen_ns > 0 && mapped_first_seen_ns < watch_ns {
+            return Some(EarlierCalls::Missing {
+                before_ns: watch_ns,
+            });
+        }
+        (loaded == Some(Loaded::NotKnown)).then_some(EarlierCalls::MayBeMissing {
+            before_ns: watch_ns,
+        })
+    }
+}
+
+/// The calls of a program into a library before `before_ns`, when the watch
+/// started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EarlierCalls {
+    /// The library was mapped earlier: calls before that are not counted.
+    Missing { before_ns: u64 },
+    /// The program ran earlier, and nothing recorded shows when it loaded the
+    /// library: it may have called before that.
+    MayBeMissing { before_ns: u64 },
+}
+
+impl EarlierCalls {
+    pub(crate) fn missing_before_ns(self) -> Option<u64> {
+        match self {
+            Self::Missing { before_ns } => Some(before_ns),
+            Self::MayBeMissing { .. } => None,
+        }
+    }
+
+    pub(crate) fn may_be_missing_before_ns(self) -> Option<u64> {
+        match self {
+            Self::MayBeMissing { before_ns } => Some(before_ns),
+            Self::Missing { .. } => None,
+        }
     }
 }
 
@@ -275,8 +310,37 @@ impl UseCoverage {
 pub(crate) struct LibraryProbes {
     /// When the last of them was set.
     pub set_ns: u64,
-    /// The program was seen with the library before that.
-    pub after_mapping: bool,
+    pub loaded: Loaded,
+}
+
+/// When a program loaded a library, set against the library's probes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Loaded {
+    /// It was seen with the library before they were all set.
+    BeforeProbes,
+    /// It started after they were set, or a complete scan that began after
+    /// they were set did not show the library.
+    AfterProbes,
+    NotKnown,
+}
+
+impl LibraryProbes {
+    /// The probes set at `set_ns`, for the program of `edge` that started at
+    /// `start_tick`.
+    pub(crate) fn of(set_ns: u64, edge: &EdgeRecord, start_tick: Option<u64>) -> Self {
+        use crate::process::{At, There, there_at};
+        let started_later = || {
+            start_tick.is_some_and(|tick| there_at(tick, At::Record(set_ns)) == There::BornLater)
+        };
+        let loaded = if edge.mapped_before_probes {
+            Loaded::BeforeProbes
+        } else if edge.not_mapped_ns.is_some_and(|at| at >= set_ns) || started_later() {
+            Loaded::AfterProbes
+        } else {
+            Loaded::NotKnown
+        };
+        Self { set_ns, loaded }
+    }
 }
 
 pub(crate) use p11scope_model::CoverageNote;
@@ -382,6 +446,9 @@ pub(crate) struct EdgeRecord {
     /// The mapping was seen while a probe of the library was still to be set,
     /// so calls made before that are missing from the count.
     pub(super) mapped_before_probes: bool,
+    /// The start of the last complete scan of the program before the mapping
+    /// was seen: the library was not there yet.
+    pub(super) not_mapped_ns: Option<u64>,
     pub entry_count: u64,
     pub entry_saturated: bool,
     /// The call this caller was admitted on, before it is counted.
@@ -416,11 +483,6 @@ pub(crate) struct EdgeRecord {
 }
 
 impl EdgeRecord {
-    /// The library was seen mapped before its probes were all set.
-    pub(crate) fn mapped_before_probes(&self) -> bool {
-        self.mapped_before_probes
-    }
-
     /// The caller's first known call into this module, counted or not. A
     /// scan that started before it may have looked before the module was
     /// loaded, so it proves no absence.

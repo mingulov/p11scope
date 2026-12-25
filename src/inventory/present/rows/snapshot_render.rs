@@ -610,7 +610,7 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
                     departed.mechs_overflow
                 ));
             }
-            if let Some(early) = early_windows_label(departed.coverage_early, departed.edges) {
+            if let Some(early) = departed_early_label(departed) {
                 tail.push_str("; ");
                 tail.push_str(&early);
             }

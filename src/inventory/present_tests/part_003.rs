@@ -155,19 +155,24 @@ fn concise_module_status_counts_pre_watch_mappings_across_edges() {
 /// set: a time before them is no proof, because it is when the pass began.
 #[test]
 fn counted_rows_name_the_calls_missed_before_the_watch() {
-    use crate::discovery::caller_registry::LibraryProbes;
-    let probes = |after_mapping| {
+    use crate::discovery::caller_registry::{LibraryProbes, Loaded};
+    const MISSING: &str =
+        "mapped at least 60ns before the watch started, earlier calls are not counted";
+    const MAYBE: &str = "calls before the watch started may be missing";
+    let probes = |loaded| {
         Some(LibraryProbes {
             set_ns: 100,
-            after_mapping,
+            loaded,
         })
     };
     for (first_seen, probes, named) in [
-        (40u64, probes(true), true),
-        (40, probes(false), false),
-        (100, probes(true), false),
-        (0, probes(true), false),
-        (40, None, false),
+        (40u64, probes(Loaded::BeforeProbes), Some(MISSING)),
+        (40, probes(Loaded::AfterProbes), None),
+        (40, probes(Loaded::NotKnown), Some(MAYBE)),
+        (150, probes(Loaded::NotKnown), Some(MAYBE)),
+        (100, probes(Loaded::BeforeProbes), None),
+        (0, probes(Loaded::BeforeProbes), None),
+        (40, None, None),
     ] {
         let harness = varied_harness();
         let mut presentation = capture_for(&harness, &harness.render());
@@ -183,8 +188,6 @@ fn counted_rows_name_the_calls_missed_before_the_watch() {
         edge.mapping_first_seen_ns = first_seen;
         edge.probes = probes;
         let edge = &presentation.edges[0];
-        let sentence =
-            "mapped at least 60ns before the watch started, earlier calls are not counted";
         let line_of = |verbosity, start: &str| {
             let text = render_snapshot_with_verbosity(&presentation, verbosity);
             text.lines()
@@ -202,21 +205,28 @@ fn counted_rows_name_the_calls_missed_before_the_watch() {
             line_of(crate::cli::TextVerbosity::Verbose, "application "),
             line_of(crate::cli::TextVerbosity::Verbose, "edge "),
         ] {
-            assert_eq!(
-                told.matches(sentence).count(),
-                usize::from(named),
-                "first seen {first_seen}, {probes:?}: {told}"
-            );
-            assert_eq!(told.contains("before the watch"), named, "{told}");
+            for sentence in [MISSING, MAYBE] {
+                assert_eq!(
+                    told.matches(sentence).count(),
+                    usize::from(named == Some(sentence)),
+                    "first seen {first_seen}, {probes:?}: {told}"
+                );
+            }
+            assert_eq!(told.contains("before the watch"), named.is_some(), "{told}");
         }
-        assert_eq!(
-            crate::inventory::edge_json(edge)["entries"]["coverage"]["uncounted_before_ns"]
-                .as_u64(),
-            named.then_some(100)
-        );
+        let coverage = &crate::inventory::edge_json(edge)["entries"]["coverage"];
+        for (field, sentence) in [
+            ("uncounted_before_ns", MISSING),
+            ("maybe_uncounted_before_ns", MAYBE),
+        ] {
+            assert_eq!(
+                coverage[field].as_u64(),
+                (named == Some(sentence)).then_some(100),
+                "{field}: {coverage}"
+            );
+        }
     }
 }
-
 #[test]
 fn snapshot_and_json_agree_on_identities_states_totals_and_gaps() {
     let harness = varied_harness();

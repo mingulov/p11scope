@@ -269,6 +269,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
                 leader_exit_pending: None,
                 leader_alive_ns: None,
                 rechecked_ns: None,
+                scanned_ns: None,
                 record: CallerRecord {
                     id,
                     pid,
@@ -446,6 +447,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
                 leader_exit_pending: None,
                 leader_alive_ns: None,
                 rechecked_ns: None,
+                scanned_ns: None,
                 record: CallerRecord {
                     id,
                     pid: prepared.pid,
@@ -567,6 +569,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
                 leader_exit_pending: None,
                 leader_alive_ns: None,
                 rechecked_ns: None,
+                scanned_ns: None,
                 record: CallerRecord {
                     id,
                     pid,
@@ -796,7 +799,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
             tracked.record.exe = Some(exe);
             tracked.record.exec_observed = true;
         }
-        tracked.leader_alive_ns = proven.then_some(admitted_ns);
+        tracked.leader_alive_ns = std::num::NonZeroU64::new(admitted_ns).filter(|_| proven);
         if proven {
             self.proven_by_pid.entry(pid).or_default().push(id);
         }

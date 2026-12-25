@@ -368,6 +368,9 @@ pub(crate) struct DepartedUse {
     /// instant before which some were.
     pub coverage_early: u64,
     pub coverage_uncounted_before_max_ns: Option<u64>,
+    /// The same for the folded edges where such calls may be missing.
+    pub coverage_maybe_early: u64,
+    pub coverage_maybe_uncounted_before_max_ns: Option<u64>,
     pub mapping_mapped: u64,
     pub mapping_ended: u64,
     pub mapping_uncertain: u64,
@@ -424,7 +427,7 @@ pub(crate) struct DepartedUse {
 /// removes the row first, so the derivation cannot run after.
 pub(crate) struct EdgeFoldFacts {
     pub coverage: UseCoverage,
-    pub uncounted_before_ns: Option<u64>,
+    pub earlier_calls: Option<EarlierCalls>,
     pub observation: EntryObservation,
     pub semantic_label: &'static str,
 }

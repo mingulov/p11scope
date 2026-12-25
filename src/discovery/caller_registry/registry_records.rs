@@ -271,6 +271,7 @@ impl RegistryRecords {
                 mapping_last_seen_ns: at_ns,
                 mapping_interruptions: 0,
                 mapped_before_probes: false,
+                not_mapped_ns: None,
                 entry_count: 0,
                 entry_saturated: false,
                 called_first_ns: None,

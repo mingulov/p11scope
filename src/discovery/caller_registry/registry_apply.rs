@@ -260,6 +260,20 @@ impl CallerRegistry {
                     edge.mapped_before_probes = true;
                 }
             }
+            Mutation::NoteNotMappedAt {
+                caller,
+                module,
+                at_ns,
+            } => {
+                // A scan of the pass that saw the mapping is no scan before it.
+                if let Some(edge) = self
+                    .module_id_for(&module)
+                    .and_then(|module| self.records.edge_mut(caller, module))
+                    && at_ns < edge.mapping_first_seen_ns
+                {
+                    edge.not_mapped_ns = edge.not_mapped_ns.max(Some(at_ns));
+                }
+            }
             Mutation::NoteCountedUntil {
                 caller,
                 module,

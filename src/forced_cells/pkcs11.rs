@@ -384,6 +384,8 @@ pub(super) struct Counting {
     pub(super) since_ns: u64,
     /// Calls before this are named as not counted.
     pub(super) uncounted_before_ns: Option<u64>,
+    /// Calls before this are told as perhaps missing.
+    pub(super) maybe_uncounted_before_ns: Option<u64>,
 }
 
 /// For a file that one program uses: from its row, or from the total of ended
@@ -394,17 +396,22 @@ pub(super) fn counting(report: &serde_json::Value, inode: u64) -> Counting {
         .iter()
         .find(|edge| edge["module"] == module["id"])
         .map(|edge| &edge["entries"]["coverage"]);
-    let (coverage, since, before) = match row {
-        Some(coverage) => (coverage, "since_ns", "uncounted_before_ns"),
+    let (coverage, since, [before, maybe_before]) = match row {
+        Some(coverage) => (
+            coverage,
+            "since_ns",
+            ["uncounted_before_ns", "maybe_uncounted_before_ns"],
+        ),
         None => (
             &module["departed_use"]["entries"]["coverage"],
             "since_min_ns",
-            "uncounted_before_max_ns",
+            ["uncounted_before_max_ns", "maybe_uncounted_before_max_ns"],
         ),
     };
     Counting {
         since_ns: number(&coverage[since], since),
         uncounted_before_ns: coverage[before].as_u64(),
+        maybe_uncounted_before_ns: coverage[maybe_before].as_u64(),
     }
 }
 

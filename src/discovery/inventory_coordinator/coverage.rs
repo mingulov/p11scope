@@ -684,6 +684,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
         if self.probes_set_ns(attach_key).is_none() {
             self.registry.note_mapped_before_probes(caller, key);
+        } else if let Some(scanned_ns) = self.adapter.scanned_ns(caller)
+            && !self.registry.edges_of(caller).any(|edge| {
+                self.registry
+                    .module(edge.module)
+                    .is_some_and(|m| m.key == *key)
+            })
+        {
+            self.registry.note_not_mapped_at(caller, key, scanned_ns);
         }
         // The stop replays this projection with the final receipt state.
         self.coverage.stop_reprojection.insert(
@@ -769,10 +777,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             },
             sha256: sha256.clone(),
         };
-        Some(LibraryProbes {
-            set_ns: self.probes_set_ns(&key)?,
-            after_mapping: edge.mapped_before_probes(),
-        })
+        let started = self.adapter.record(edge.caller)?.start_time;
+        Some(LibraryProbes::of(self.probes_set_ns(&key)?, edge, started))
     }
 
     /// Whether `caller` (at `pid`) is the capture's scope incarnation.

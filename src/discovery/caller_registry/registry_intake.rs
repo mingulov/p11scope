@@ -590,6 +590,16 @@ impl CallerRegistry {
         });
     }
 
+    /// Stage that a complete scan of the program, begun at `at_ns`, did not
+    /// show the library.
+    pub(crate) fn note_not_mapped_at(&mut self, caller: CallerId, module: &ModuleKey, at_ns: u64) {
+        self.intake.staged.push(Mutation::NoteNotMappedAt {
+            caller,
+            module: module.clone(),
+            at_ns,
+        });
+    }
+
     /// Stage until when a row's calls were counted, once the counting ended.
     pub(crate) fn note_counted_until(
         &mut self,

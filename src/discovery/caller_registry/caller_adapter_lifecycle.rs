@@ -12,7 +12,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
             .get(&pid)
             .into_iter()
             .flatten()
-            .filter_map(|id| Some((*id, self.callers.get(id)?.leader_alive_ns?)))
+            .filter_map(|id| Some((*id, self.callers.get(id)?.leader_alive_ns?.get())))
     }
 
     /// How many proven holders `pid` retains: the O(1) pre-count a
@@ -29,13 +29,29 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
     /// admission proves nothing.
     #[cfg(test)]
     pub(crate) fn leader_alive_ns(&self, id: CallerId) -> Option<u64> {
-        self.callers.get(&id)?.leader_alive_ns
+        Some(self.callers.get(&id)?.leader_alive_ns?.get())
     }
 
     /// An instant after every read of the admission of `id`; `None` until a
     /// later pass found it unchanged.
     pub(crate) fn rechecked_ns(&self, id: CallerId) -> Option<u64> {
         Some(self.callers.get(&id)?.rechecked_ns?.get())
+    }
+
+    /// When the latest complete scan of `id` began: a library it did not show
+    /// was loaded after that.
+    pub(crate) fn scanned_ns(&self, id: CallerId) -> Option<u64> {
+        Some(self.callers.get(&id)?.scanned_ns?.get())
+    }
+
+    /// A complete scan of `id`, or a look that found its mappings the same as
+    /// at the last one, began at `started_ns`.
+    pub(crate) fn note_scanned(&mut self, id: CallerId, started_ns: u64) {
+        if let Some(tracked) = self.callers.get_mut(&id) {
+            tracked.scanned_ns = tracked
+                .scanned_ns
+                .max(std::num::NonZeroU64::new(started_ns));
+        }
     }
 
     pub(super) fn retire(
@@ -329,6 +345,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
                 leader_exit_pending: None,
                 leader_alive_ns: None,
                 rechecked_ns: None,
+                scanned_ns: None,
                 record: CallerRecord {
                     id,
                     pid,

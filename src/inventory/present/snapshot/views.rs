@@ -387,11 +387,11 @@ pub(crate) struct EdgeView {
 }
 
 impl EdgeView {
-    /// Before when calls of this program into this library are not counted;
-    /// see [`UseCoverage::uncounted_before_ns`].
-    pub(crate) fn uncounted_before_ns(&self) -> Option<u64> {
+    /// What is known of the calls of this program into this library before the
+    /// watch started; see [`UseCoverage::earlier_calls`].
+    pub(crate) fn earlier_calls(&self) -> Option<EarlierCalls> {
         self.coverage
-            .uncounted_before_ns(self.mapping_first_seen_ns, self.probes)
+            .earlier_calls(self.mapping_first_seen_ns, self.probes)
     }
 }
 

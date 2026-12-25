@@ -22,7 +22,11 @@ versioned separately and are opaque, exact dispatch keys.
   not counted, as it already did for a program without counted calls. In the
   JSON, `edges[].entries.coverage.uncounted_before_ns` gives the instant, and
   the total of ended programs has `mapped_before_watch` and
-  `uncounted_before_max_ns` (all new). `profile` and `trace` name the
+  `uncounted_before_max_ns` (all new). Where nothing recorded shows whether a
+  running program loaded the library before that instant, the row says that
+  calls before the watch started may be missing: `maybe_uncounted_before_ns`,
+  and `maybe_mapped_before_watch` and `maybe_uncounted_before_max_ns` for
+  ended programs (all new). `profile` and `trace` name the
   libraries that were mapped before the watch started in one line.
 - A record that arrives after its process has ended is no longer read in a
   new process that got the same pid: the call it reports is named as lost

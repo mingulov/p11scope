@@ -144,6 +144,8 @@ fn departed_nulls(
         coverage_first_min_ns: None,
         coverage_early: 0,
         coverage_uncounted_before_max_ns: None,
+        coverage_maybe_early: 0,
+        coverage_maybe_uncounted_before_max_ns: None,
         mapping_mapped: 1,
         mapping_ended: 0,
         mapping_uncertain: 0,

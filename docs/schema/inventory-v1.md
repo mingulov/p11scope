@@ -487,7 +487,9 @@ and never proves an app identity. See the app identity rows of
   could not be added have a gap with their number; `mapped_before_watch`
   (additive within v1) is the number of folded edges with an
   `uncounted_before_ns`, see `edges[].entries.coverage`, and
-  `uncounted_before_max_ns` the latest of those instants), `mapping` the
+  `uncounted_before_max_ns` the latest of those instants;
+  `maybe_mapped_before_watch` and `maybe_uncounted_before_max_ns` are the
+  same for `maybe_uncounted_before_ns`), `mapping` the
   state/evidence distributions with interruptions, instant bounds and
   the bounded distinct-reason set (`reasons_overflow` past 32),
   `semantics.labels` the per-label counts over folded edge rows and
@@ -645,8 +647,8 @@ and never proves an app identity. See the app identity rows of
   never per function, per thread, or per call time.
 - `edges[].entries.coverage` (additive within v1): what this edge's
   usage columns can claim, per edge — never a run-wide flag. Always
-  the eight keys `{state, since_ns, until_ns, first_ns, lossy, reason, detail,
-  uncounted_before_ns}` (`null` where a key does not apply: `lossy` is a
+  the nine keys `{state, since_ns, until_ns, first_ns, lossy, reason, detail,
+  uncounted_before_ns, maybe_uncounted_before_ns}` (`null` where a key does not apply: `lossy` is a
   boolean only for `counted`). `uncounted_before_ns` (additive within v1) is
   set for `counted` and `watched_no_use` when the library was seen mapped
   (`mapping.first_seen_ns`) before the watch started: calls made before this
@@ -654,10 +656,14 @@ and never proves an app identity. See the app identity rows of
   is when the last probe of the library was set, so a few calls into
   functions whose probe was set earlier may be counted all the same. For
   `counted` it differs from `since_ns`, which is the first counted call.
-  `null` says that nothing shows an earlier mapping; a library that was
-  mapped before the probes were set, but first seen after, has `null` too.
-  The text says the same as "mapped at least ... before the watch started,
-  earlier calls are not counted". In v0.2.0 the producer emits `witnessed`, `watched_no_use`
+  `maybe_uncounted_before_ns` (additive within v1) is that instant when it is
+  not known whether calls are missing: the program was already running then
+  (or its start time is not known), it was seen with the library only later,
+  and nothing recorded shows when it loaded it. At most one of the two is
+  set. Both are `null` when the program started later, or when a complete
+  scan of it that began later did not show the library yet. The text says
+  "mapped at least ... before the watch started, earlier calls are not
+  counted" and "calls before the watch started may be missing". In v0.2.0 the producer emits `witnessed`, `watched_no_use`
   and `unknown` only; since v0.3.0 the native lane also emits `counted`
   (C7). `state` is:
   - `counted`: a counting feed (actual call observations) covers the

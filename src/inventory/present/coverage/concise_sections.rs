@@ -275,13 +275,19 @@ pub(in crate::inventory_present) fn concise_module_status(
     let with_early_calls = |status: String| {
         let early = match edges {
             [edge] => early_window_label(edge),
-            _ => early_windows_label(
-                edges
-                    .iter()
-                    .filter(|edge| edge.uncounted_before_ns().is_some())
-                    .count() as u64,
-                edges.len() as u64,
-            ),
+            _ => {
+                let count = |before: fn(EarlierCalls) -> Option<u64>| {
+                    edges
+                        .iter()
+                        .filter(|edge| edge.earlier_calls().and_then(before).is_some())
+                        .count() as u64
+                };
+                early_windows_label(
+                    count(EarlierCalls::missing_before_ns),
+                    count(EarlierCalls::may_be_missing_before_ns),
+                    edges.len() as u64,
+                )
+            }
         };
         match early {
             Some(early) => format!("{status}; {early}"),
@@ -380,7 +386,7 @@ pub(in crate::inventory_present) fn render_verbose_departed(
         if departed.coverage_lossy > 0 {
             label.push_str(" (capture incomplete)");
         }
-        if let Some(early) = early_windows_label(departed.coverage_early, departed.edges) {
+        if let Some(early) = departed_early_label(departed) {
             label.push_str("; ");
             label.push_str(&early);
         }
@@ -457,7 +463,7 @@ pub(in crate::inventory_present) fn render_concise_departed(
                 departed.mechs_overflow
             ));
         }
-        if let Some(early) = early_windows_label(departed.coverage_early, departed.edges) {
+        if let Some(early) = departed_early_label(departed) {
             tail.push_str("; ");
             tail.push_str(&early);
         }

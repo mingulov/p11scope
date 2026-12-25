@@ -73,6 +73,12 @@ versioned separately and are opaque, exact dispatch keys.
   mostly missing and only the provider behind them was counted. See
   [KI-01](docs/known-limitations.md#ki-01) and
   [KI-02](docs/known-limitations.md#ki-02).
+- `inventory --key-operations` no longer splits the key rows of a program that
+  runs all the time when a short tool beside it ends before p11scope could
+  follow it. The lost calls of the tool are still reported, and they no longer
+  end the key tracking of other processes. They could also stop all key
+  tracking for 6 seconds (`joint audit made no progress`) when the kernel had
+  just skipped a hook.
 
 ## [0.8.2] - 2026-12-25
 

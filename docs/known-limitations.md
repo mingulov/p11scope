@@ -2244,25 +2244,31 @@ while their caller is still waiting to be admitted, and are reported in
 the same gap (`pending_capacity=N`). Every other
 `semantic admission refused` reason still marks a loss.
 
-Under `--key-operations`, such a shed call ends a caller's key-operation
-tracking (`joint_seal_h3_loss_history_loss`) only when p11scope cannot prove
-it came from a different process. A call whose kernel-assigned process
-identity differs from every caller being tracked is reported under the
-lane-wide `semantic calls unrouted from other callers` gap (repeated
-drains sum into one counted row per bindings count) and still counts in
-the stop line's shed count, but it no longer ends tracking for the other
-callers. A call
-without that identity, or from a tracked caller (including after its exec),
-still ends tracking as before. Calls shed before any caller is tracked are
+Under `--key-operations`, such a shed call ends the key-operation tracking of
+every process (`joint_seal_h3_loss_history_loss`) only when it can leave a hole
+in a key history: when the process that made it already has one (also one from
+before its last exec), or when the call carries no process identity. A call of
+a process that is known but has no key history yet is reported under
+`semantic calls unrouted` and ends nobody's tracking. Neither does a call whose
+kernel-assigned process identity differs from every caller being tracked: it is
+reported under the lane-wide `semantic calls unrouted from other callers` gap
+(repeated drains sum into one counted row per bindings count). Both still count
+in the stop line's shed count. Calls shed before any caller is tracked are
 reported at once in the `semantic calls unrouted` gap (`with 0 bindings`),
 and their effect is held (up to 1,024 distinct processes) until the first
 caller is tracked. If every one of them came from another process, a
 `pre-binding unrouted calls resolved to other callers` note says so and
 tracking continues; one from the tracked caller itself, one without an
 identity, a full hold, or a stop before any caller is tracked still counts
-as the loss that ends tracking. A process whose calls were reported as
-another caller's is excluded from key-operation tracking for the rest of
-the run: if it later becomes a tracked caller, it keeps the plain
+as the loss that ends tracking. A known process that lost calls
+this way may enter key-operation tracking with its next calls. Two cases keep
+it out longer: a call that was already counted meanwhile keeps it on the plain
+per-call view until the histories of all processes start again
+(`joint_birth_after_calls`), and a call that creates, changes or removes keys
+or sessions and was still running when the other call was lost keeps it out for
+16 discovery passes when it ends. A process whose calls were reported as
+another caller's may still enter when it is identified within three discovery
+passes. Later it is excluded for the rest of the run: it keeps the plain
 per-call view and a `Joint birth unavailable; retained S1` gap names
 `joint_image_refused`. A call from an untracked process that is still in
 progress when key operations are sealed cannot be accounted for; tracking

@@ -119,6 +119,12 @@ pub(crate) trait PauseIo {
         false
     }
 
+    /// How many provider files and function tables of the owned child are
+    /// known now.
+    fn providers_known(&mut self) -> usize {
+        0
+    }
+
     /// The owned pause chain ended while `publication_pending` held.
     fn note_unpaused_publication(&mut self) {}
 

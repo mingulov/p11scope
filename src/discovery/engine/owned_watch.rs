@@ -170,6 +170,24 @@ impl OwnedWatchState {
 }
 
 impl Engine {
+    /// How many provider files and function tables of the owned child `pid`
+    /// are known now.
+    pub(crate) fn owned_providers_known(&self, pid: u32) -> usize {
+        let views: BTreeSet<_> = self
+            .view_table
+            .views()
+            .iter()
+            .filter(|view| view.pid() == pid)
+            .map(ProcessView::id)
+            .collect();
+        self.publish
+            .modules()
+            .iter()
+            .filter(|module| views.contains(&module.scanned.view))
+            .map(|module| 1 + module.scanned.tables.len())
+            .sum()
+    }
+
     /// Whether the owned child `pid` still has a provider whose function
     /// table is not published (GT-4): a loader memory scan deferred at an
     /// RT_ADD hit, or a live count-only `C_GetFunctionList` seed for an

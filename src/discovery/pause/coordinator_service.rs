@@ -480,6 +480,11 @@ impl PauseCoordinator {
             }
         }
 
+        let providers = io.providers_known();
+        if providers > self.providers_seen {
+            self.providers_seen = providers;
+            self.successors_left = MAX_SUCCESSORS_PER_ARM;
+        }
         let install_successor =
             record_count == 1 && self.successors_left > 0 && self.rearming_enabled;
         let mut successor_baseline = None;

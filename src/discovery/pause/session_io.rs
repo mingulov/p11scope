@@ -446,6 +446,10 @@ impl PauseIo for SessionPauseIo<'_> {
         self.engine.owned_publication_pending(self.child.pid())
     }
 
+    fn providers_known(&mut self) -> usize {
+        self.engine.owned_providers_known(self.child.pid())
+    }
+
     fn note_unpaused_publication(&mut self) {
         self.engine.note_owned_pause_gap(MSG_UNPAUSED_PUBLICATION);
         self.engine.note_unprotected_owned(self.child.pid());

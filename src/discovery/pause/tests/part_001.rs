@@ -90,6 +90,7 @@
         terminal_cleanup_results: VecDeque<Result<(), String>>,
         terminal_authority_pending: bool,
         publication_pending: bool,
+        providers_known: usize,
         unpaused_publications: u64,
         arm_failed_notes: u64,
         unconfirmed_notes: u64,
@@ -168,6 +169,7 @@
                 terminal_cleanup_results: VecDeque::new(),
                 terminal_authority_pending: false,
                 publication_pending: false,
+                providers_known: 0,
                 unpaused_publications: 0,
                 arm_failed_notes: 0,
                 unconfirmed_notes: 0,
@@ -511,6 +513,10 @@
             self.revalidation_consumes_winner = false;
             self.retirement_stop_candidate_seen = false;
             seen
+        }
+
+        fn providers_known(&mut self) -> usize {
+            self.providers_known
         }
 
         fn publication_pending(&mut self) -> bool {

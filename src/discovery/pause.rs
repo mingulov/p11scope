@@ -53,17 +53,21 @@ const SAMPLE_NS: u64 = 1_000_000;
 /// Upper bound on the first sample's settling re-samples: one per sample
 /// interval of a cycle. The cycle deadline normally ends it first.
 const MAX_SETTLE_SAMPLES: u64 = CYCLE_NS / SAMPLE_NS;
-/// Stops one arm may chain after its first (GT-4). A confirmed stop installs
-/// a successor while the child is still stopped, so the owned child's next
-/// pause-eligible event — a loader hit, a `C_GetFunctionList` /
-/// `C_GetInterface` return — is stopped too and its discovery is applied
-/// before the child runs on. An owned child that `dlopen`s one provider needs
-/// about five: two startup loader hits, the `dlopen`'s RT_ADD and
-/// RT_CONSISTENT, and the table-publishing return. Sixteen leaves room for the
-/// provider's own dependencies and still bounds the cost (a few milliseconds
-/// per stop) for a child that loads libraries continuously: after the budget
-/// the child runs unpaused until the next frame re-arms, and a table still
-/// unpublished then is reported as a gap (`PauseIo::note_unpaused_publication`).
+/// Stops in a row that may show no new provider before the chain ends (GT-4).
+/// A confirmed stop installs a successor while the child is still stopped, so
+/// the owned child's next pause-eligible event (a loader hit, a
+/// `C_GetFunctionList` / `C_GetInterface` return) is stopped too and its
+/// discovery is applied before the child runs on.
+///
+/// A stop that shows a provider file or a function table the run had not seen
+/// gives the whole budget back. p11-kit's proxy loads every configured module
+/// inside one getter call, at about three stops each, and only the return of
+/// that call hands out the table the program uses next: a fixed total would be
+/// gone before it, however large. What the run has seen is a highest count
+/// that never falls, so a child that loads ordinary libraries, loads and
+/// unloads one provider or calls a getter again and again still runs unpaused
+/// after sixteen stops until the next frame re-arms. A table still unpublished
+/// then is reported as a gap (`PauseIo::note_unpaused_publication`).
 pub(crate) const MAX_SUCCESSORS_PER_ARM: u8 = 16;
 /// Consecutive engine-incomplete re-arms before the chain retires with a
 /// counted named gap. The run continues (never-stop); only the pause chain
@@ -173,6 +177,8 @@ pub(crate) struct PauseCoordinator {
     diagnostic_emit_counts: BTreeMap<PauseDiagnostic, u64>,
     /// Successors this arm may still install (`MAX_SUCCESSORS_PER_ARM`).
     successors_left: u8,
+    /// The most provider files and tables of the child known at any stop.
+    providers_seen: usize,
     cleaning: bool,
     cleaned: bool,
     /// An arm-failure disarm is still unproven: the kernel may hold a
@@ -372,6 +378,7 @@ impl PauseCoordinator {
             engine_incomplete_retirements: 0,
             diagnostic_emit_counts: BTreeMap::new(),
             successors_left: MAX_SUCCESSORS_PER_ARM,
+            providers_seen: 0,
             cleaning: false,
             cleaned: false,
             disarm_owed: false,

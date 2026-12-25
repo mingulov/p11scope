@@ -88,7 +88,7 @@ impl Engine {
             // its pins stay retained, the refresh pends with its counted
             // gap, and the commit below never sees it — never a
             // downgrade to unknown.
-            let waited_for_handles = pins_waited_for_handles_budget(&counters.object_skips);
+            let mut waited_for_handles = pins_waited_for_handles_budget(&counters.object_skips);
             let hollow_ending_scan = counters.ending_suppressed_skips > 0;
             let skips_before = skipped.len();
             skipped.extend(self.absorb_scan_counters(counters));
@@ -114,7 +114,22 @@ impl Engine {
                 // holds replaces the old, and the rotation classifier
                 // re-reads the outcome — a refreshed view with modules is
                 // owned, an empty never-dirty one stays exploratory.
-                Ok((modules, pins, complete)) => {
+                Ok((mut modules, mut pins, complete)) => {
+                    // The same program still calls through the tables that its
+                    // getters returned. After an exec they are gone.
+                    if !waited_for_handles
+                        && !self.view_table.exec_rearm_views().contains_key(view_id)
+                    {
+                        let mut pin_skips = Vec::new();
+                        self.keep_returned_tables(
+                            position,
+                            &mut modules,
+                            &mut pins,
+                            &mut pin_skips,
+                        );
+                        waited_for_handles = pins_waited_for_handles_budget(&pin_skips);
+                        skipped.extend(pin_skips);
+                    }
                     if waited_for_handles {
                         drop(pins);
                         let pid = self.view_table.views()[position].pid();

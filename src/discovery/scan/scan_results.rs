@@ -89,7 +89,20 @@ impl PartialEq for ScannedTable {
 
 impl Eq for ScannedTable {}
 
+/// Why a part of a returned table lacks the functions of the other files.
+pub(crate) const SPLIT_TABLE_REASON: &str =
+    "target belongs to another observed code object; provider ownership is uncertain";
+
 impl ScannedTable {
+    /// Whether this is the part that one file has of a table whose functions
+    /// belong to several. Which provider the table is of stays unknown, so its
+    /// return proves no function names.
+    pub(crate) fn is_split(&self) -> bool {
+        self.unpinned
+            .iter()
+            .any(|missing| missing.reason == SPLIT_TABLE_REASON)
+    }
+
     /// Slots this table decoded: entries plus NULL holes plus records
     /// reconciliation moved aside. Stable across reconciliation, which
     /// moves entries to `unpinned` without changing the sum — so every

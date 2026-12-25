@@ -736,12 +736,21 @@ impl Engine {
         for (key, path) in targets {
             let mut observed = table.clone();
             observed.entries.retain(|entry| entry.object == key);
-            observed.unpinned.extend(table.entries.iter().filter(|entry| entry.object != key).map(|entry| Skipped {
-                subject: entry.name.to_string(),
-                reason: "target belongs to another observed code object; provider ownership is uncertain".to_string(),
-            }));
+            observed.unpinned.extend(
+                table
+                    .entries
+                    .iter()
+                    .filter(|entry| entry.object != key)
+                    .map(|entry| Skipped {
+                        subject: entry.name.to_string(),
+                        reason: crate::discovery::scan::SPLIT_TABLE_REASON.to_string(),
+                    }),
+            );
             observed.file_offset = None;
-            observed.live_return = false;
+            // A getter returned each part, so a scan that cannot see it does not
+            // end it, and it is no rival of the file's own table. It names
+            // nothing all the same: see `ScannedTable::is_split`.
+            observed.live_return = true;
             observed.manifest_supported = false;
             observed.walk = "known_prefix";
             let view = &self.view_table.views()[position];

@@ -531,7 +531,7 @@ int main(int argc, char **argv) {
         .filter(|observed| observed.address == values[0])
         .collect();
     assert_eq!(observations.len(), 2);
-    assert!(observations.iter().all(|observed| !observed.live_return
+    assert!(observations.iter().all(|observed| observed.live_return
         && !observed.manifest_supported
         && observed.file_offset.is_none()));
     assert!(

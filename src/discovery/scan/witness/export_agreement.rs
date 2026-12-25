@@ -257,8 +257,10 @@ pub(crate) fn table_evidence_score(
             interface.table == Some(index) && interface.name_class == "exact_standard"
         }),
         // An opaque interface return proves an observation, not the standard
-        // layout. Typed legacy and exact-standard returns keep their proof.
+        // layout. Typed legacy and exact-standard returns keep their proof, but
+        // not for a table of several files.
         live_return: !opaque_only
+            && !table.is_split()
             && (table.live_return || live_return_addresses.contains(&table.address)),
         // Either a bound fallback proof recorded manifest agreement, or a
         // caller-held manifest table offset matches this table instance.

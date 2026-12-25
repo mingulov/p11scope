@@ -53,42 +53,32 @@ fn module(tables: Vec<ScannedTable>, linked: Option<usize>) -> ScannedModule {
     }
 }
 
-fn lost(known: ScannedModule, found: &[ScannedModule], skipped: &[Skipped]) -> Vec<ScannedModule> {
-    returned_tables_not_scanned([&known], found, skipped, ProcessViewId::for_test(0))
+fn lost(known: ScannedModule, found: &[ScannedModule]) -> Vec<ScannedModule> {
+    returned_tables_not_scanned([&known], found, ProcessViewId::for_test(0))
 }
 
-fn skip(reason: &str) -> Vec<Skipped> {
-    vec![Skipped {
-        subject: "/opt/p.so".into(),
-        reason: reason.into(),
-    }]
-}
-
-/// The scan names the file but cannot see its table: the table stays, with
-/// the interface that leads to it, and nothing the scan could have seen does.
+/// The scan cannot see the table: it stays, with the interface that leads to
+/// it, and nothing the scan could have seen does.
 #[test]
 fn a_returned_table_outlives_a_scan_that_cannot_see_it() {
     let known = module(vec![table(1, false), table(2, true)], Some(1));
-    let named = skip(crate::discovery::scan::NO_TABLE_FOUND_MARKER);
-    for (found, skipped) in [(vec![], named), (vec![module(vec![], None)], vec![])] {
-        let kept = lost(known.clone(), &found, &skipped);
+    for found in [vec![], vec![module(vec![], None)]] {
+        let kept = lost(known.clone(), &found);
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].tables, [table(2, true)]);
         assert_eq!(kept[0].interfaces[0].table, Some(0));
     }
 }
 
-/// An unloaded file, a table the scan found itself, one that only a scan ever
-/// showed, and a table of another process are not carried on.
+/// A table the scan found itself, one that only a scan ever showed, and a
+/// table of another process are not carried on.
 #[test]
 fn a_scan_still_ends_what_it_can_judge() {
     let returned = module(vec![table(2, true)], None);
-    assert!(lost(returned.clone(), &[], &[]).is_empty(), "unloaded");
-    assert!(lost(returned.clone(), &[], &skip("another reason")).is_empty());
-    assert!(lost(returned.clone(), std::slice::from_ref(&returned), &[]).is_empty());
+    assert!(lost(returned.clone(), std::slice::from_ref(&returned)).is_empty());
     let scanned = module(vec![table(1, false)], Some(0));
-    assert!(lost(scanned, &[module(vec![], None)], &[]).is_empty());
+    assert!(lost(scanned, &[module(vec![], None)]).is_empty());
     let mut other = returned;
     other.view = ProcessViewId::for_test(1);
-    assert!(lost(other, &[module(vec![], None)], &[]).is_empty());
+    assert!(lost(other, &[module(vec![], None)]).is_empty());
 }

@@ -284,34 +284,7 @@ impl Engine {
         if mode == LoaderScanMode::MetadataOnly {
             Self::restore_retained_decode_state(&mut found, self.publish.modules());
         } else if found_complete {
-            let view = self.view_table.views()[position].id();
-            let returned = super::returned_tables::returned_tables_not_scanned(
-                self.publish.modules().iter().map(|module| &module.scanned),
-                &found,
-                &skipped,
-                view,
-            );
-            if !returned.is_empty() {
-                // The scan pinned what it found; these files are opened and
-                // identified again, so a changed one is not carried on.
-                match pin_scanned_view_objects_with_table(
-                    &self.view_table.views()[position],
-                    &returned,
-                    &mut self.budget,
-                    None,
-                    self.handles.filer(),
-                    DeferredReason::Live,
-                ) {
-                    Ok((pins, pin_skips)) => {
-                        skipped.extend(pin_skips);
-                        skipped.extend(fresh_pins.absorb(pins));
-                        for module in returned {
-                            self.merge_tables_marked(&mut found, module);
-                        }
-                    }
-                    Err(error) => self.mark_partial("live export discovery", &error),
-                }
-            }
+            self.keep_returned_tables(position, &mut found, &mut fresh_pins, &mut skipped);
         }
         // Benign-hit accounting (W4-1): a record-driven scan classifies
         // exactly its own hit, before this view's retained modules are

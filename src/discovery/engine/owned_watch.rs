@@ -169,23 +169,69 @@ impl OwnedWatchState {
     }
 }
 
+fn different_function_lists(tables: &[ScannedTable]) -> usize {
+    let same = |one: &ScannedTable, other: &ScannedTable| {
+        one.version == other.version
+            && one.entries == other.entries
+            && one.null_entries == other.null_entries
+            && one.unpinned == other.unpinned
+    };
+    tables
+        .iter()
+        .enumerate()
+        .filter(|(index, table)| !tables[..*index].iter().any(|before| same(before, table)))
+        .count()
+}
+
+/// The providers of the owned child known at one moment.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct OwnedProviders {
+    /// The execs of the child so far: which program these belong to.
+    pub(crate) program: u64,
+    /// Provider files and different function lists.
+    pub(crate) known: usize,
+}
+
+impl OwnedProviders {
+    /// Whether these show a provider or a list that `seen` did not have.
+    pub(crate) fn adds_to(self, seen: Self) -> bool {
+        self.known
+            > if self.program == seen.program {
+                seen.known
+            } else {
+                0
+            }
+    }
+}
+
 impl Engine {
     /// How many provider files and function tables of the owned child `pid`
-    /// are known now.
-    pub(crate) fn owned_providers_known(&self, pid: u32) -> usize {
+    /// are known now. Hooks sit on the functions, so the same functions in a
+    /// table at another address are nothing new. After an exec nothing is
+    /// known until the new program has been scanned: the modules are still
+    /// those of the old one.
+    pub(crate) fn owned_providers_known(&self, pid: u32) -> OwnedProviders {
         let views: BTreeSet<_> = self
             .view_table
             .views()
             .iter()
-            .filter(|view| view.pid() == pid)
-            .map(ProcessView::id)
+            .map(|view| (view.pid(), view.id()))
+            .filter(|(owner, view)| {
+                *owner == pid && !self.view_table.exec_rearm_views().contains_key(view)
+            })
+            .map(|(_, view)| view)
             .collect();
-        self.publish
+        let known = self
+            .publish
             .modules()
             .iter()
             .filter(|module| views.contains(&module.scanned.view))
-            .map(|module| 1 + module.scanned.tables.len())
-            .sum()
+            .map(|module| 1 + different_function_lists(&module.scanned.tables))
+            .sum();
+        OwnedProviders {
+            program: self.owned_run.execs(),
+            known,
+        }
     }
 
     /// Whether the owned child `pid` still has a provider whose function

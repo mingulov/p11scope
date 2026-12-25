@@ -91,6 +91,8 @@
         terminal_authority_pending: bool,
         publication_pending: bool,
         providers_known: usize,
+        apply_takes_ns: u64,
+        program: u64,
         unpaused_publications: u64,
         arm_failed_notes: u64,
         unconfirmed_notes: u64,
@@ -170,6 +172,8 @@
                 terminal_authority_pending: false,
                 publication_pending: false,
                 providers_known: 0,
+                apply_takes_ns: 0,
+                program: 0,
                 unpaused_publications: 0,
                 arm_failed_notes: 0,
                 unconfirmed_notes: 0,
@@ -337,6 +341,7 @@
             pause_owned: bool,
             terminal_batch: &mut Option<TerminalBatch>,
         ) -> Result<PauseBatchOutcome, PauseBatchError> {
+            self.fallback_now += self.apply_takes_ns;
             self.events.push(if additions_allowed {
                 "apply"
             } else {
@@ -515,8 +520,8 @@
             seen
         }
 
-        fn providers_known(&mut self) -> usize {
-            self.providers_known
+        fn providers_known(&mut self) -> OwnedProviders {
+            OwnedProviders { program: self.program, known: self.providers_known }
         }
 
         fn publication_pending(&mut self) -> bool {
@@ -563,22 +568,6 @@
         assert!(!read_task_states(child.id()).unwrap().is_empty());
         child.kill().unwrap();
         child.wait().unwrap();
-    }
-
-    fn successful_io(records: Vec<DiscoveryRecord>) -> FakeIo {
-        let mut queue: VecDeque<_> = records
-            .into_iter()
-            .map(|record| Ok(Some(DiscoveryItem::Record(record))))
-            .collect();
-        queue.push_back(Ok(None));
-        queue.push_back(Ok(None));
-        FakeIo {
-            now: [10, 11].into_iter().map(Ok).collect(),
-            states: VecDeque::from([Ok(stopped()), Ok(stopped()), Ok(stopped())]),
-            queue,
-            authorization: Some(PAUSE_REQUESTED),
-            ..FakeIo::default()
-        }
     }
 
     fn collect_owned_retirement_for_test(

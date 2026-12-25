@@ -10,6 +10,22 @@
         }
     }
 
+    fn successful_io(records: Vec<DiscoveryRecord>) -> FakeIo {
+        let mut queue: VecDeque<_> = records
+            .into_iter()
+            .map(|record| Ok(Some(DiscoveryItem::Record(record))))
+            .collect();
+        queue.push_back(Ok(None));
+        queue.push_back(Ok(None));
+        FakeIo {
+            now: [10, 11].into_iter().map(Ok).collect(),
+            states: VecDeque::from([Ok(stopped()), Ok(stopped()), Ok(stopped())]),
+            queue,
+            authorization: Some(PAUSE_REQUESTED),
+            ..FakeIo::default()
+        }
+    }
+
     /// Looks owed after an arm run while the armed pause is idle, and wait
     /// while a hook has the child.
     #[test]
@@ -81,6 +97,82 @@
         }
         assert_eq!(stops, usize::from(MAX_SUCCESSORS_PER_ARM) + 1);
         assert_eq!(io.authorization, None, "no key is left behind");
+    }
+
+    /// The stops of a child that shows a new table at each of them, each held
+    /// for `held_ns`, until the chain ends; and the I/O after it.
+    fn stops_with_a_new_table_each(held_ns: u64) -> (u32, FakeIo) {
+        let mut io = successful_io(vec![record(10, 0, false)]);
+        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+        coordinator.arm_for_test();
+        coordinator.service(&mut io).unwrap();
+        io.apply_takes_ns = held_ns;
+        let mut stops = 1;
+        while coordinator.is_armed() {
+            io.providers_known += 1;
+            queue_next_stop(&mut io);
+            coordinator.service(&mut io).unwrap();
+            stops += 1;
+            assert!(stops < 1_000, "the holds have no end");
+        }
+        assert_eq!(coordinator.counters().partial, 0);
+        assert_eq!(io.authorization, None, "no key is left behind");
+        (stops, io)
+    }
+
+    /// Each new table gives the budget of stops back, but a run has a total,
+    /// in number and in time, and the report says when it was used up.
+    #[test]
+    fn a_child_that_always_shows_a_new_table_is_not_held_for_ever() {
+        let own = u32::from(MAX_SUCCESSORS_PER_ARM) + 1;
+        let (stops, io) = stops_with_a_new_table_each(0);
+        assert_eq!(stops, own + renewed_stops::MAX_RENEWED_STOPS);
+        assert_eq!(io.unpaused_publications, 1);
+
+        let held_ns = 100_000_000;
+        let (stops, io) = stops_with_a_new_table_each(held_ns);
+        let renewed = u64::from(stops - own);
+        assert!(renewed >= 40, "{renewed} stops of 100 ms fit in 5 s");
+        assert!(renewed * held_ns <= renewed_stops::MAX_RENEWED_HOLD_NS, "{renewed}");
+        assert_eq!(io.unpaused_publications, 1);
+    }
+
+    /// A new program has its own providers: fewer than the old one had are new
+    /// all the same.
+    #[test]
+    fn a_new_program_starts_with_nothing_seen() {
+        let mut io = successful_io(vec![record(10, 0, false)]);
+        io.providers_known = 9;
+        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+        coordinator.arm_for_test();
+        coordinator.service(&mut io).unwrap();
+        for _ in 1..MAX_SUCCESSORS_PER_ARM {
+            queue_next_stop(&mut io);
+            coordinator.service(&mut io).unwrap();
+        }
+        assert_eq!(coordinator.successors_left, 0);
+        io.program = 1;
+        io.providers_known = 1;
+        queue_next_stop(&mut io);
+        coordinator.service(&mut io).unwrap();
+        assert!(coordinator.is_armed());
+    }
+
+    /// `C_GetInterfaceList` writes one record for each interface it returns.
+    /// They are of one thread, which is held, so the chain goes on.
+    #[test]
+    fn several_records_of_one_thread_do_not_end_the_chain() {
+        let list = [
+            record(10, 0, false),
+            record(10, COALESCED_NO_HELPER_RC, true),
+            record(10, COALESCED_NO_HELPER_RC, true),
+        ];
+        let mut io = successful_io(list.to_vec());
+        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+        coordinator.arm_for_test();
+        coordinator.service(&mut io).unwrap();
+        assert_eq!(coordinator.counters(), PauseCounters::confirmed(1));
+        assert!(coordinator.is_armed());
     }
 
     /// A provider: a getter and a table of 68 functions. `MODULES` makes it a

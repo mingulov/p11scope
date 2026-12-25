@@ -427,7 +427,11 @@ impl PauseCoordinator {
         if marker_seen {
             return self.fail_cycle(io, "protected marker preceded attachment", false);
         }
-        let record_count = self.pending_records.len();
+        // One return can write several records, but only one thread writes them.
+        let one_thread = self
+            .pending_records
+            .iter()
+            .all(|record| record.pid_tgid == winner_record.pid_tgid);
         let outcome = match io.apply_batch(
             std::mem::take(&mut self.pending_records),
             Some(deadline),
@@ -481,12 +485,14 @@ impl PauseCoordinator {
         }
 
         let providers = io.providers_known();
-        if providers > self.providers_seen {
+        if providers.adds_to(self.providers_seen) {
             self.providers_seen = providers;
             self.successors_left = MAX_SUCCESSORS_PER_ARM;
         }
-        let install_successor =
-            record_count == 1 && self.successors_left > 0 && self.rearming_enabled;
+        let wants_successor = self.successors_left > 0 && self.rearming_enabled;
+        let renewed = self.unrenewed_left == 0;
+        let renewals_spent = wants_successor && renewed && !self.renewed.may_prepare();
+        let install_successor = wants_successor && one_thread && !renewals_spent;
         let mut successor_baseline = None;
         if install_successor {
             if let Err(error) = self.remove_and_account(io) {
@@ -514,6 +520,7 @@ impl PauseCoordinator {
                 Err(error) => return self.fail_cycle(io, error, true),
             };
             self.successors_left -= 1;
+            self.unrenewed_left = self.unrenewed_left.saturating_sub(1);
             if let Err(error) = io.wait_one_ms() {
                 return self.fail_cycle(io, error, true);
             }
@@ -572,7 +579,20 @@ impl PauseCoordinator {
             Err(ResumeFault::Key(error)) => return self.fail_key(io, error),
             Err(ResumeFault::Other(error)) => return self.fail_cycle(io, error, true),
         }
-        self.counters.confirmed = self.counters.confirmed.saturating_add(1);
+        if self.renewed.is_current()
+            && let Ok(now) = io.now_ns()
+        {
+            self.renewed
+                .settle(now.saturating_sub(winner_record.hook_ts_ns));
+        }
+        self.renewed.prepare(install_successor && renewed);
+        // The other threads' records say that the child was not held at their
+        // hooks, and no next stop is prepared: the pause held in part.
+        if wants_successor && !one_thread {
+            self.counters.partial = self.counters.partial.saturating_add(1);
+        } else {
+            self.counters.confirmed = self.counters.confirmed.saturating_add(1);
+        }
         self.consecutive_engine_incomplete = 0;
         self.attempt_open = false;
         self.active_deadline = None;
@@ -585,8 +605,9 @@ impl PauseCoordinator {
             // The chain ends here: the child runs unpaused until the next
             // frame re-arms. A provider whose table is still unpublished may
             // be called before its probes attach, and that is said, not
-            // silently absorbed.
-            if io.publication_pending() {
+            // silently absorbed. A child that used up the renewals goes on
+            // showing new tables, so the same holds for it.
+            if renewals_spent || io.publication_pending() {
                 io.note_unpaused_publication();
             }
         } else {

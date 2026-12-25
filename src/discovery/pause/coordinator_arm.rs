@@ -116,6 +116,8 @@ impl PauseCoordinator {
                     self.hold_start_ns = armed_at;
                 }
                 self.successors_left = MAX_SUCCESSORS_PER_ARM;
+                self.unrenewed_left = MAX_SUCCESSORS_PER_ARM;
+                self.renewed.prepare(false);
                 Ok(ArmResult::Armed)
             }
             ArmOutcome::Absent => {

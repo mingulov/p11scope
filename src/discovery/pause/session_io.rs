@@ -446,7 +446,7 @@ impl PauseIo for SessionPauseIo<'_> {
         self.engine.owned_publication_pending(self.child.pid())
     }
 
-    fn providers_known(&mut self) -> usize {
+    fn providers_known(&mut self) -> OwnedProviders {
         self.engine.owned_providers_known(self.child.pid())
     }
 

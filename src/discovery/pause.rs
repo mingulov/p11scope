@@ -6,7 +6,7 @@ use crate::{
     attach,
     discovery::engine::{
         DISCOVERY_HELD_CAP, DeferredDiscoveryItem, DiscoveryCapacityBlocked, Engine, EngineSession,
-        IncompleteTerminalDrain, TerminalBatch,
+        IncompleteTerminalDrain, OwnedProviders, TerminalBatch,
     },
 };
 use p11scope_ebpf_common::{
@@ -28,6 +28,7 @@ mod diagnostics;
 mod hook_clock;
 mod pause_io;
 mod release;
+mod renewed_stops;
 mod retirement;
 mod session_io;
 mod states;
@@ -36,6 +37,7 @@ pub(crate) use self::cell::*;
 pub(crate) use self::diagnostics::*;
 pub(crate) use self::hook_clock::*;
 pub(crate) use self::pause_io::*;
+use self::renewed_stops::RenewedStops;
 use self::retirement::*;
 pub(crate) use self::session_io::*;
 pub(crate) use self::states::*;
@@ -64,10 +66,12 @@ const MAX_SETTLE_SAMPLES: u64 = CYCLE_NS / SAMPLE_NS;
 /// inside one getter call, at about three stops each, and only the return of
 /// that call hands out the table the program uses next: a fixed total would be
 /// gone before it, however large. What the run has seen is a highest count
-/// that never falls, so a child that loads ordinary libraries, loads and
-/// unloads one provider or calls a getter again and again still runs unpaused
-/// after sixteen stops until the next frame re-arms. A table still unpublished
-/// then is reported as a gap (`PauseIo::note_unpaused_publication`).
+/// that never falls while one program runs, so a child that loads ordinary
+/// libraries, loads and unloads one provider or calls a getter again and again
+/// still runs unpaused after sixteen stops until the next frame re-arms. A
+/// child that always shows something new comes to the end of `RenewedStops`.
+/// Either end is reported as a gap when tables may still be unpublished
+/// (`PauseIo::note_unpaused_publication`).
 pub(crate) const MAX_SUCCESSORS_PER_ARM: u8 = 16;
 /// Consecutive engine-incomplete re-arms before the chain retires with a
 /// counted named gap. The run continues (never-stop); only the pause chain
@@ -82,7 +86,7 @@ const MAX_CONSECUTIVE_ENGINE_INCOMPLETE: u32 = 3;
 const MAX_RELEASE_FAILURES: u32 = 3;
 const MSG_RELEASE_FAILED_REPEATEDLY: &str =
     "owned child release failed repeatedly; ending the capture so the child is not left stopped";
-const MSG_UNPAUSED_PUBLICATION: &str = "the owned pause chain ended while a provider's function table was still unpublished; calls before its probes attach may be unobserved";
+const MSG_UNPAUSED_PUBLICATION: &str = "the owned pause chain ended before all function tables of the providers were published; calls before their probes attach may be unobserved";
 /// The owner's own right to arm, disarm and resume (see [`PauseAuthority`]).
 const AUTHORITY: PauseAuthority = PauseAuthority::new();
 const MAX_FAILURE_ITEMS: usize = 128;
@@ -177,8 +181,12 @@ pub(crate) struct PauseCoordinator {
     diagnostic_emit_counts: BTreeMap<PauseDiagnostic, u64>,
     /// Successors this arm may still install (`MAX_SUCCESSORS_PER_ARM`).
     successors_left: u8,
-    /// The most provider files and tables of the child known at any stop.
-    providers_seen: usize,
+    /// The most provider files and tables of the child's present program known
+    /// at any stop.
+    providers_seen: OwnedProviders,
+    /// Successors this arm may install without a renewal.
+    unrenewed_left: u8,
+    renewed: RenewedStops,
     cleaning: bool,
     cleaned: bool,
     /// An arm-failure disarm is still unproven: the kernel may hold a
@@ -378,7 +386,9 @@ impl PauseCoordinator {
             engine_incomplete_retirements: 0,
             diagnostic_emit_counts: BTreeMap::new(),
             successors_left: MAX_SUCCESSORS_PER_ARM,
-            providers_seen: 0,
+            providers_seen: OwnedProviders::default(),
+            unrenewed_left: MAX_SUCCESSORS_PER_ARM,
+            renewed: RenewedStops::default(),
             cleaning: false,
             cleaned: false,
             disarm_owed: false,

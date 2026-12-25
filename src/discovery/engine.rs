@@ -218,6 +218,7 @@ use self::leader_exit::*;
 use self::learn::*;
 use self::loader::*;
 
+pub(crate) use self::owned_watch::OwnedProviders;
 use self::owned_watch::*;
 use self::pressure::*;
 use self::records::*;

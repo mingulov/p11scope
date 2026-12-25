@@ -729,13 +729,13 @@
     #[test]
     fn coalesced_outcome_a_uses_one_deadline_one_owner_and_one_resume() {
         let winner = record(10, 0, false);
-        let sibling = record(5, COALESCED_NO_HELPER_RC, true);
+        let sibling = of_another_thread(record(5, COALESCED_NO_HELPER_RC, true));
         let mut io = successful_io(vec![winner, sibling]);
         let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
         coordinator.arm_for_test();
         coordinator.service(&mut io).unwrap();
         assert_eq!(io.applied.len(), 2);
-        assert_eq!(coordinator.counters(), PauseCounters::confirmed(1));
+        assert_eq!(coordinator.counters(), PauseCounters::partial(1));
         assert_eq!(
             io.events.iter().filter(|event| **event == "resume").count(),
             1
@@ -746,7 +746,7 @@
     #[test]
     fn coalesced_before_winner_keeps_the_winner_deadline() {
         let winner = record(10, 0, false);
-        let sibling = record(5, COALESCED_NO_HELPER_RC, true);
+        let sibling = of_another_thread(record(5, COALESCED_NO_HELPER_RC, true));
         let mut io = successful_io(vec![sibling, winner]);
         let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
         coordinator.arm_for_test();
@@ -754,11 +754,16 @@
         coordinator.service(&mut io).unwrap();
 
         assert_eq!(io.applied.len(), 2);
-        assert_eq!(coordinator.counters(), PauseCounters::confirmed(1));
+        assert_eq!(coordinator.counters(), PauseCounters::partial(1));
         assert_eq!(
             io.events.iter().filter(|event| **event == "resume").count(),
             1
         );
+    }
+
+    fn of_another_thread(mut record: DiscoveryRecord) -> DiscoveryRecord {
+        record.pid_tgid += 1;
+        record
     }
 
     /// Queues the next stop of an armed owned epoch: the kernel's REQUESTED

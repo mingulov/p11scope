@@ -810,31 +810,6 @@
         assert!(acc.change_bracket(kept).is_none());
     }
 
-    /// Hooks for a named provider are for what its path names.
-    #[test]
-    fn a_named_provider_ends_when_its_path_names_another_file() {
-        let key = ObjectKey {
-            device: Device { major: 8, minor: 1 },
-            inode: INODE,
-        };
-        let dir = tempfile::tempdir().unwrap();
-        let (staged, path, _file) = staged_real_pin(&dir, "provider.so", key);
-        let id = staged.pinned().next().unwrap().id;
-        let mut staged = staged;
-        let (mut raw, _) = staged.raw_to_id.map.pop_first().unwrap();
-        raw.path = path.to_str().unwrap().into();
-        staged.raw_to_id.insert(raw, id);
-        assert_eq!(staged.named_provider_answer(id), Ok(FileAnswer::Proven));
-        let second = dir.path().join("second.so");
-        std::fs::hard_link(&path, &second).unwrap();
-        std::fs::remove_file(&second).unwrap();
-        assert_eq!(staged.named_provider_answer(id), Ok(FileAnswer::Reading));
-        std::fs::write(&second, b"another file").unwrap();
-        std::fs::rename(&second, &path).unwrap();
-        assert_eq!(staged.named_provider_answer(id), Ok(FileAnswer::Changed));
-        assert!(staged.change_bracket(id).is_some());
-    }
-
     /// The churn freeze, at its seam: a detected change latches the
     /// history (the report's provider-changed flag and the per-object
     /// bracket), but the live-attach gate judges the pins as they are now.

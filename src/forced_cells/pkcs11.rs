@@ -471,6 +471,36 @@ pub(super) fn named_in_gaps(report: &serde_json::Value, processes: &[u32]) -> u6
         .sum()
 }
 
+/// The calls of one library file that the recorder of key operations has in
+/// its rows, and those of `process` it names in a gap because no scan proved
+/// which load of the library they used.
+pub(super) fn key_operation_calls(
+    report: &serde_json::Value,
+    inode: u64,
+    process: u32,
+) -> (u64, u64) {
+    use crate::discovery::caller_registry::UNROUTED_CALLER_SUBJECT;
+    let module = module(report, inode);
+    let rows = list(report, "semantic_edges")
+        .iter()
+        .filter(|edge| edge["module"] == module["id"])
+        .map(|edge| number(&edge["api_returns"]["count"], "api_returns.count"))
+        .sum();
+    let named = list(report, "gaps")
+        .iter()
+        .filter(|gap| gap["subject"] == UNROUTED_CALLER_SUBJECT && gap["pid"] == process)
+        .map(|gap| {
+            let reason = gap["reason"].as_str().expect("a gap has a reason");
+            let calls: u64 = reason
+                .split_once(" calls: ")
+                .and_then(|(calls, _)| calls.parse().ok())
+                .unwrap_or_else(|| panic!("lost calls without their number: {reason}"));
+            calls * number(&gap["repeats"], "repeats")
+        })
+        .sum();
+    (rows, named)
+}
+
 /// The processes the key-operation rows of one library file name, and when
 /// each last used a mechanism.
 pub(super) fn mechanism_use(report: &serde_json::Value, inode: u64) -> Vec<(u32, u64)> {

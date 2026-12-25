@@ -213,4 +213,20 @@ fn privileged_forced_skipped_program_change_hook_leaves_a_clean_stop() {
         recording.status,
         recording.said
     );
+    // What it called before the gate may have preceded the probes.
+    let made = recording.made.len() as u64;
+    let after_gate = recording
+        .made
+        .iter()
+        .filter(|made| **made >= recording.gate_ns)
+        .count() as u64;
+    let (rows, named) =
+        pkcs11::key_operation_calls(&recording.report, recording.inode, recording.signer);
+    eprintln!("made {made} of them {after_gate} after the gate: rows {rows} named {named}");
+    assert!(
+        after_gate <= rows + named && rows + named <= made,
+        "{after_gate} to {made} calls made, key operations tell of {rows} and name {named} as \
+         lost; it said:\n{}",
+        recording.said
+    );
 }

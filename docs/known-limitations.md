@@ -253,21 +253,37 @@ marked as code-review findings were not reproduced live. Older sections
 below retain their historical context.
 
 <a id="ki-01"></a>
-### KI-01: Calls into the p11-kit proxy itself can be missed under `run` (fixed in 0.8.3, except on a very busy machine)
+### KI-01: Calls into the p11-kit proxy itself can be missed under `run` (fixed in 0.8.3 for a short tool, with the cases below)
 
 Fixed in 0.8.3: `p11scope run` holds the started program until the function
 table that the proxy has just built is watched, so the calls of a short tool
 into `p11-kit-proxy.so` are counted, as are those into the providers behind it.
 
-One case is left. Each hold ends after half a second at the latest. When the
-machine is so busy that p11scope needs longer, the program goes on, and calls
-into the proxy can be missing from then on. The report then says
-`pause: partial`. To avoid it, point the tool at the real provider,
-for example `pkcs11-tool --module /usr/lib64/pkcs11/libsofthsm2.so`.
+Calls into the proxy can still be missing in these cases:
 
-The holds take time: about 30 ms for each new provider table. p11-kit makes a
-new table each time a program asks for one, so a program that asks many
-times is held at up to about 80 of them, some three seconds in all.
+- The machine is very busy. A hold ends after half a second at the latest,
+  also when p11scope needs longer. The report then says `pause: partial`.
+- Several threads ask providers for their tables at the same moment. The holds
+  end there, and the report says `pause: partial`.
+- The program asks for new tables again and again. The holds have a limit, see
+  below. The report then says that calls before the probes attach may be
+  missing.
+- The program closes a provider and opens it again. The new table can be taken
+  for one that p11scope knows, and the first calls through it can be missing
+  without a note.
+- The program starts another program that uses the proxy. `run` holds only the
+  program that it started itself, also after that one became another program by
+  `exec`. The programs it starts are watched but not held.
+
+To avoid them, point the tool at the real provider, for example
+`pkcs11-tool --module /usr/lib64/pkcs11/libsofthsm2.so`.
+
+The holds take time: about 30 ms each on an idle machine. p11scope holds the
+program up to 17 times when it begins to watch, and again up to 17 times
+when it later looks for new providers and the program asks for a table. New
+tables add to that at most 200 holds and at most five seconds in one run.
+p11-kit makes a new table each time a program asks for one, so a program that
+asks many times reaches this limit.
 
 Since: v0.7.1 in some runs. Fixed in: 0.8.3.
 
@@ -278,7 +294,7 @@ Fixed in 0.8.3: a wrapper such as `pkcs11-spy.so` builds its function table
 in memory. p11scope stopped watching that table when the program loaded one
 more library, often within `C_Initialize`. It now goes on watching it for as
 long as the wrapper is loaded, and `run` counts the wrapper's calls from the
-first one.
+first one. The cases listed in [KI-01](#ki-01) hold for a wrapper too.
 
 In the other modes a wrapper can still be attached after a short tool has
 made its calls. The wrapper then shows zero calls with a late-discovery note,
@@ -559,8 +575,8 @@ limit, not as evidence of an ia32 live-canary pass.
 <a id="ki-28"></a>
 ### KI-28: With the p11-kit proxy, some `run` captures can show zero calls (fixed in 0.8.3)
 
-Fixed in 0.8.3 together with [KI-01](#ki-01), which names the case that is
-left. Before, some `run` captures with the p11-kit proxy showed zero calls,
+Fixed in 0.8.3 together with [KI-01](#ki-01), which names the cases
+that are left. Before, some `run` captures with the p11-kit proxy showed zero calls,
 both at the proxy and in the total.
 
 Since: v0.7.1 behaves the same. Fixed in: 0.8.3.

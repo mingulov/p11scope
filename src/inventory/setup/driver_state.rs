@@ -155,7 +155,7 @@ impl TerminalPath {
         match self {
             TerminalPath::DirectStop
             | TerminalPath::RetainedEntry
-            | TerminalPath::RetainedDispose => "joint finish settle bound reached",
+            | TerminalPath::RetainedDispose => SETTLE_BOUND_REACHED,
             TerminalPath::RetainedStuck => "retained joint publication timed out",
             TerminalPath::FinalDispatch => "joint publication still standing at the final view",
             TerminalPath::Drop => "joint publication still standing at teardown",
@@ -224,13 +224,18 @@ pub(crate) fn take_terminal_records_for_test() -> Vec<TerminalPublicationRecord>
 /// One exit hold's run error and its typed cause: `overload` is set
 /// only when the held lane's terminal latch carries a typed overload
 /// cause (a staging or admission refusal, a re-arm-admittable audit-step
-/// latch, or either no-progress watchdog trip), the Joint stops the
-/// terminal fold may degrade.
+/// latch, or either no-progress watchdog trip) or the hold ends a finish
+/// that ran out of its time: the Joint stops the terminal fold may degrade.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::inventory) struct HeldJointError {
     pub(in crate::inventory) error: String,
     pub(in crate::inventory) overload: bool,
+    /// The held lane had recorded calls: its report has something to show.
+    pub(in crate::inventory) saw_calls: bool,
 }
+
+/// A finish that still made progress when its time was over.
+pub(in crate::inventory) const SETTLE_BOUND_REACHED: &str = "joint finish settle bound reached";
 
 /// What one finish step did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

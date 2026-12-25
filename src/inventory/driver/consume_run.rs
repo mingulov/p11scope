@@ -53,11 +53,12 @@ impl ClassicDriver<'_> {
     /// kept hold carries a typed overload cause (a staging or admission
     /// refusal, a re-arm-admittable audit-step latch, or either
     /// no-progress watchdog trip, recorded on the coordinator by the
-    /// hold) and has S1 data degrades to its already-staged counted gaps
-    /// with rc 0. Calls happened, so the report shows data; the gaps name
-    /// the loss. Any other `Unavailable` (an internal invariant refusal),
-    /// every other failure, and an overload with no observed S1 edge
-    /// still end the run.
+    /// hold) degrades to its already-staged counted gaps with rc 0 when
+    /// calls were counted by a probe or recorded by the lane. So does a
+    /// finish that ran out of its time. Calls happened, so the report
+    /// shows data; the gaps name the loss. Any other `Unavailable` (an
+    /// internal invariant refusal), every other failure, and an overload
+    /// without any call still end the run.
     pub(in crate::inventory) fn fold_retained_joint_error(
         &mut self,
         error: Option<anyhow::Error>,
@@ -65,12 +66,15 @@ impl ClassicDriver<'_> {
         if self.stop.suspended()
             || (self.stop.requested() && matches!(self.seat.finish(), JointFinishDriver::Abandoned))
         {
+            let saw_calls = self.joint_first_error.saw_calls();
             let first = self.joint_first_error.take();
             error.or_else(|| {
                 let first = first?;
-                if first == crate::inventory_semantics::SemanticRefusal::Unavailable.code()
+                let ran_out = first == SETTLE_BOUND_REACHED
+                    || first == crate::inventory_semantics::SemanticRefusal::Unavailable.code();
+                if ran_out
                     && self.coordinator.joint_first_overload()
-                    && self.coordinator.registry().counter_census().0 > 0
+                    && (saw_calls || self.coordinator.registry().counter_census().0 > 0)
                 {
                     return None;
                 }
@@ -260,14 +264,14 @@ impl ClassicDriver<'_> {
                         let (since, polls) = finish_since.get_or_insert((now, 0));
                         if now.duration_since(*since) >= settle_bound {
                             self.coordinator.note_scope_gap(
-                                "joint finish settle bound reached".to_string(),
+                                SETTLE_BOUND_REACHED.to_string(),
                                 format!(
                                     "finish did not complete within {}s across {} retained polls; abandoning the finish for exit",
                                     now.duration_since(*since).as_secs(),
                                     polls,
                                 ),
                             );
-                            self.escalate_joint_finish("joint finish settle bound reached");
+                            self.escalate_joint_finish(SETTLE_BOUND_REACHED);
                             finish_since = None;
                         } else {
                             *polls += 1;
@@ -415,14 +419,14 @@ impl ClassicDriver<'_> {
             }
             if crate::clock::elapsed(&start) >= bound {
                 self.coordinator.note_scope_gap(
-                    "joint finish settle bound reached".to_string(),
+                    SETTLE_BOUND_REACHED.to_string(),
                     format!(
                         "finish did not complete within {}s across {} settle polls; abandoning the finish for exit",
                         crate::clock::elapsed(&start).as_secs(),
                         polls,
                     ),
                 );
-                self.escalate_joint_finish("joint finish settle bound reached");
+                self.escalate_joint_finish(SETTLE_BOUND_REACHED);
                 return;
             }
             let started = crate::clock::now();

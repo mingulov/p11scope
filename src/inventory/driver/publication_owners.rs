@@ -417,14 +417,14 @@ impl ClassicDriver<'_> {
             }
             if crate::clock::elapsed(&start) >= bound {
                 self.coordinator.note_scope_gap(
-                    "joint finish settle bound reached".to_string(),
+                    SETTLE_BOUND_REACHED.to_string(),
                     format!(
                         "promotion wind-down finish did not complete within {}s across {} settle polls; abandoning it for exit",
                         crate::clock::elapsed(&start).as_secs(),
                         polls,
                     ),
                 );
-                self.hold_winding_finish_for_exit("joint finish settle bound reached");
+                self.hold_winding_finish_for_exit(SETTLE_BOUND_REACHED);
                 return;
             }
             let started = crate::clock::now();

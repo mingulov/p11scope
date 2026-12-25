@@ -10,7 +10,10 @@ use super::*;
 /// (§6.4): the abandon reason, the wound-down refusal, or the escalation
 /// note. A later one never replaces it.
 #[derive(Debug, Default)]
-pub(in crate::inventory) struct FirstJointError(Option<String>);
+pub(in crate::inventory) struct FirstJointError {
+    error: Option<String>,
+    saw_calls: bool,
+}
 
 impl FirstJointError {
     /// Keep a hold's error unless one is kept already, with its typed
@@ -20,24 +23,30 @@ impl FirstJointError {
         coordinator: &mut InventoryCoordinator<OsProcessSource>,
         held: HeldJointError,
     ) {
-        if self.0.is_none() {
+        if self.error.is_none() {
             coordinator.set_joint_first_overload(held.overload);
-            self.0 = Some(held.error);
+            self.error = Some(held.error);
+            self.saw_calls = held.saw_calls;
         }
     }
 
     pub(in crate::inventory) fn take(&mut self) -> Option<String> {
-        self.0.take()
+        self.error.take()
+    }
+
+    /// The lane of the kept error had recorded calls.
+    pub(in crate::inventory) fn saw_calls(&self) -> bool {
+        self.saw_calls
     }
 
     #[cfg(test)]
     pub(in crate::inventory) fn get(&self) -> Option<&str> {
-        self.0.as_deref()
+        self.error.as_deref()
     }
 
     /// An earlier error, posed by a test.
     #[cfg(test)]
     pub(in crate::inventory) fn pose(&mut self, error: &str) {
-        self.0 = Some(error.to_string());
+        self.error = Some(error.to_string());
     }
 }

@@ -659,6 +659,39 @@ fn joint_unavailable_fold_degrades_with_observed_s1() {
     );
 }
 
+/// The lane recorded calls while no probe counter was read yet, or the finish
+/// ran out of its time: the report shows the calls and names what is missing,
+/// so the run did not fail. Without any call it still does.
+#[test]
+fn a_held_lane_that_recorded_calls_does_not_fail_the_run() {
+    let unavailable = crate::inventory_semantics::SemanticRefusal::Unavailable.code();
+    for error in [unavailable, SETTLE_BOUND_REACHED] {
+        for saw_calls in [true, false] {
+            let mut coordinator = coordinator();
+            let mut held = FirstJointError::default();
+            held.keep(
+                &mut coordinator,
+                HeldJointError {
+                    error: error.to_string(),
+                    overload: true,
+                    saw_calls,
+                },
+            );
+            let headless = headless_display();
+            let mut driver = driver_with_display(&mut coordinator, headless.display);
+            driver.stop_mut().request();
+            driver.seat_mut().set_finish(JointFinishDriver::Abandoned);
+            *driver.joint_first_error_mut() = held;
+            let failed = driver.fold_retained_joint_error(None);
+            assert_eq!(
+                failed.map(|error| error.to_string()).as_deref(),
+                (!saw_calls).then_some(error),
+                "{error}, calls recorded: {saw_calls}"
+            );
+        }
+    }
+}
+
 #[test]
 fn joint_unavailable_fold_refuses_without_observed_s1() {
     // Failure twin: the same Unavailable finish with no observed S1

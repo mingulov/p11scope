@@ -62,7 +62,11 @@ impl ClassicDriver<'_> {
         // terminal fold may degrade: a staging or admission refusal, a
         // re-arm-admittable audit-step latch, or either no-progress
         // watchdog trip. Read it before anything consumes the lane.
-        let overload = lane.joint_overload_cause().is_some();
+        // A finish that ran out of its time is overload as well: what it left
+        // is named.
+        let overload = lane.joint_overload_cause().is_some() || cause == SETTLE_BOUND_REACHED;
+        let (_, joined, _, _) = lane.semantic_stop_call_counts();
+        let saw_calls = joined != 0;
         // Snapshot the retained-decoder total before anything
         // consumes the lane: the hold drops the live drain, and the
         // verbose tails print after it.
@@ -226,7 +230,14 @@ impl ClassicDriver<'_> {
         } else {
             cause.to_string()
         };
-        (HeldJointError { error, overload }, summary)
+        (
+            HeldJointError {
+                error,
+                overload,
+                saw_calls,
+            },
+            summary,
+        )
     }
 
     /// Direct-step entrypoint for the live privileged tests, which

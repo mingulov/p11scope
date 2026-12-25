@@ -88,9 +88,11 @@ versioned separately and are opaque, exact dispatch keys.
   that counted records, not images. The number is gone; the next line lists
   the processes.
 - Stopping `inventory --key-operations` when much work was still staged, for
-  example after many very short programs, is less likely to end with
-  `joint finish settle bound reached` and exit status 1: the last results are
-  now worked through without a pause between small pieces of work.
+  example after many very short programs or on a busy machine, could take many
+  seconds and end with `joint finish settle bound reached` or no message at
+  all, and exit status 1. The last results are now worked through without a
+  pause, and work that can no longer succeed is given up at once. What could
+  not be settled is named in the report, and the exit status is 0.
 - `inventory --event-log` with a bare file name such as `events.jsonl`, in a
   directory where an earlier run had left rotated files, lost the event log
   at the first rotation: the run numbered its rotations from 1 again, found

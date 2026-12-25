@@ -389,8 +389,7 @@ impl CallerRegistry {
                     | Mutation::NoteCountedLoss
                     | Mutation::NoteCountedPidExit
                     | Mutation::NoteCountedUntil { .. }
-                    | Mutation::NoteMappedBeforeProbes { .. }
-                    | Mutation::NoteNotMappedAt { .. }
+                    | Mutation::NoteProbesAtSight { .. }
                     | Mutation::NoteWitness { .. }
                     | Mutation::NoteBoundWitness { .. }
                     | Mutation::NoteUnboundWitness { .. }

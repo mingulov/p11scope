@@ -283,9 +283,8 @@ fn unmatched_module_inputs_are_serialized() {
 
 /// A library that the first scan found in a program was used before its
 /// probes were set, for all anyone knows: `profile` says so in one line. The
-/// twins say nothing: a library found later (`run` hooks it before its first
-/// call, with the same kind of window), a proof that nothing was missed, and
-/// a `--module` file, which is hooked whether or not a program maps it.
+/// twins say nothing: a proof that nothing was missed, and a library that the
+/// first scan did not find in a program, with the same window.
 #[test]
 fn a_library_mapped_before_its_probes_were_set_is_named_once() {
     let window = |reason| UnobservedWindow {
@@ -293,12 +292,12 @@ fn a_library_mapped_before_its_probes_were_set_is_named_once() {
         end_ns: 900,
         reason,
     };
-    let summary = |sources: &[&'static str], windows: &[UnobservedWindow], count: u32| {
+    let summary = |mapped_at_start: bool, windows: &[UnobservedWindow], count: u32| {
         let mut ev = evidence();
         ev.discovery.modules = (1..=count)
             .map(|id| {
                 let mut module = provider(id, "scan", &format!("/opt/lib{id}.so"));
-                module.sources = sources.to_vec();
+                module.mapped_at_start = mapped_at_start;
                 module.unobserved_windows = Some(windows.to_vec());
                 module
             })
@@ -313,30 +312,25 @@ fn a_library_mapped_before_its_probes_were_set_is_named_once() {
     };
     const LINE: &str = "Mapped before the watch started, earlier calls are not counted: ";
     let early = [window(UnobservedReason::PreAttach)];
-    let [concise, verbose, quiet] = summary(&["scan"], &early, 1);
+    let [concise, verbose, quiet] = summary(true, &early, 1);
     for text in [concise, verbose] {
         assert_eq!(text.matches(LINE).count(), 1, "{text}");
         assert!(text.contains(&format!("{LINE}/opt/lib1.so.\n")), "{text}");
     }
     assert!(!quiet.contains(LINE), "{quiet}");
-    let [several, ..] = summary(&["scan"], &early, 5);
+    let [several, ..] = summary(true, &early, 5);
     assert!(
         several.contains(&format!(
             "{LINE}/opt/lib1.so, /opt/lib2.so, /opt/lib3.so, and 2 more.\n"
         )),
         "{several}"
     );
-    for (sources, windows) in [
-        (
-            &["scan"][..],
-            &[window(UnobservedReason::LateDiscovery)][..],
-        ),
-        (&["scan"], &[]),
-        (&["prearm", "scan"], &early),
-        (&["manifest"], &early),
-    ] {
-        for text in summary(sources, windows, 1) {
-            assert!(!text.contains(LINE), "{sources:?} {windows:?}: {text}");
+    for (mapped_at_start, windows) in [(true, &[][..]), (false, &early)] {
+        for text in summary(mapped_at_start, windows, 1) {
+            assert!(
+                !text.contains(LINE),
+                "{mapped_at_start} {windows:?}: {text}"
+            );
         }
     }
 }

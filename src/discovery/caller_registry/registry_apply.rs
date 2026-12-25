@@ -252,26 +252,16 @@ impl CallerRegistry {
                     self.apply_counted_install(caller, &module, count, first_ns, last_ns);
                 }
             }
-            Mutation::NoteMappedBeforeProbes { caller, module } => {
-                if let Some(edge) = self
-                    .module_id_for(&module)
-                    .and_then(|module| self.records.edge_mut(caller, module))
-                {
-                    edge.mapped_before_probes = true;
-                }
-            }
-            Mutation::NoteNotMappedAt {
+            Mutation::NoteProbesAtSight {
                 caller,
                 module,
-                at_ns,
+                latest_ns,
             } => {
-                // A scan of the pass that saw the mapping is no scan before it.
                 if let Some(edge) = self
                     .module_id_for(&module)
                     .and_then(|module| self.records.edge_mut(caller, module))
-                    && at_ns < edge.mapping_first_seen_ns
                 {
-                    edge.not_mapped_ns = edge.not_mapped_ns.max(Some(at_ns));
+                    edge.probes_at_sight_ns.get_or_insert(latest_ns);
                 }
             }
             Mutation::NoteCountedUntil {
@@ -357,6 +347,11 @@ impl CallerRegistry {
                     {
                         edge.coverage.watch = Watch::Unknown(UnknownReason::Loss(reason.clone()));
                         edge.coverage.demoted = true;
+                        // A second pass saw the mapping: it is older than
+                        // that pass.
+                        edge.seen_before_new_watch = edge.mapping_first_seen_ns
+                            < edge.mapping_last_seen_ns
+                            && edge.mapping_last_seen_ns <= restart;
                         demoted += 1;
                     }
                 }

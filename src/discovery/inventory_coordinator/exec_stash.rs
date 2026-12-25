@@ -695,7 +695,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let authority = resolver.resolve(pid);
         let (native_failures, scan_pinned) = resolver.finish();
         self.record_authority_gaps(native_failures, scan_pinned);
-        self.commit_pending_successor(caller, authority, now_ns, detected)
+        let events = self.commit_pending_successor(caller, authority, now_ns, detected);
+        for event in &events {
+            if let CallerEvent::ExecRetired { new, .. } = event {
+                self.adapter.note_image_began(*new, hook_ts_ns);
+            }
+        }
+        events
     }
 
     /// The exec-coverage revalidation (C1 ruling): for every domain whose

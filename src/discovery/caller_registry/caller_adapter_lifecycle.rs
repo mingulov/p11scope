@@ -38,19 +38,15 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
         Some(self.callers.get(&id)?.rechecked_ns?.get())
     }
 
-    /// When the latest complete scan of `id` began: a library it did not show
-    /// was loaded after that.
-    pub(crate) fn scanned_ns(&self, id: CallerId) -> Option<u64> {
-        Some(self.callers.get(&id)?.scanned_ns?.get())
+    /// When the image of `id` replaced another one in its process, if a record
+    /// shows it: before that the process was another program.
+    pub(crate) fn image_began_ns(&self, id: CallerId) -> Option<u64> {
+        Some(self.callers.get(&id)?.image_began_ns?.get())
     }
 
-    /// A complete scan of `id`, or a look that found its mappings the same as
-    /// at the last one, began at `started_ns`.
-    pub(crate) fn note_scanned(&mut self, id: CallerId, started_ns: u64) {
+    pub(crate) fn note_image_began(&mut self, id: CallerId, hook_ns: u64) {
         if let Some(tracked) = self.callers.get_mut(&id) {
-            tracked.scanned_ns = tracked
-                .scanned_ns
-                .max(std::num::NonZeroU64::new(started_ns));
+            tracked.image_began_ns = std::num::NonZeroU64::new(hook_ns);
         }
     }
 
@@ -345,7 +341,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
                 leader_exit_pending: None,
                 leader_alive_ns: None,
                 rechecked_ns: None,
-                scanned_ns: None,
+                image_began_ns: None,
                 record: CallerRecord {
                     id,
                     pid,

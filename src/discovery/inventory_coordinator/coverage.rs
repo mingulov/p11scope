@@ -682,16 +682,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if self.coverage.capture.is_none() {
             return;
         }
-        if self.probes_set_ns(attach_key).is_none() {
-            self.registry.note_mapped_before_probes(caller, key);
-        } else if let Some(scanned_ns) = self.adapter.scanned_ns(caller)
-            && !self.registry.edges_of(caller).any(|edge| {
-                self.registry
+        if !self.registry.edges_of(caller).any(|edge| {
+            edge.has_probes_at_sight()
+                && self
+                    .registry
                     .module(edge.module)
-                    .is_some_and(|m| m.key == *key)
-            })
-        {
-            self.registry.note_not_mapped_at(caller, key, scanned_ns);
+                    .is_some_and(|module| module.key == *key)
+        }) {
+            let latest_ns = self.probes_set_ns(attach_key).unwrap_or(0);
+            self.registry.note_probes_at_sight(caller, key, latest_ns);
         }
         // The stop replays this projection with the final receipt state.
         self.coverage.stop_reprojection.insert(
@@ -739,35 +738,31 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
     }
 
-    /// When the last probe of a library was set; `None` while one that was not
-    /// refused is still to be set, and without native capture.
+    /// When the last probe of a library was set so far. A function that has
+    /// none is another gap's matter.
     fn probes_set_ns(&self, key: &AttachModuleKey) -> Option<u64> {
         let capture = self.coverage.capture.as_ref()?;
         let ModuleMembers::Known(members) = self.attach_set.module_members(key)? else {
             return None;
         };
-        let mut set_ns = None;
-        for member in members {
-            // A function whose probe failed is another gap's matter.
-            if !capture.failed.contains(member) {
-                set_ns = set_ns.max(Some(*capture.attached_at.get(member)?));
-            }
-        }
-        set_ns
+        members
+            .iter()
+            .filter_map(|member| capture.attached_at.get(member).copied())
+            .max()
     }
 
-    /// The probes of the edge's library, as its program meets them.
-    pub(crate) fn library_probes(&self, edge: &EdgeRecord) -> Option<LibraryProbes> {
+    /// When the last probe of a registry module was set.
+    fn module_probes_set_ns(&self, module: ModuleId) -> Option<u64> {
         let ModuleKey::Physical {
             dev_major,
             dev_minor,
             ino,
             sha256: Some(sha256),
-        } = &self.registry.module(edge.module)?.key
+        } = &self.registry.module(module)?.key
         else {
             return None;
         };
-        let key = AttachModuleKey {
+        self.probes_set_ns(&AttachModuleKey {
             object: scopekit_procfs::maps::ObjectKey {
                 device: scopekit_procfs::maps::Device {
                     major: *dev_major,
@@ -776,9 +771,33 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 inode: *ino,
             },
             sha256: sha256.clone(),
-        };
-        let started = self.adapter.record(edge.caller)?.start_time;
-        Some(LibraryProbes::of(self.probes_set_ns(&key)?, edge, started))
+        })
+    }
+
+    /// What is known of the calls of the edge's program before its watch.
+    pub(crate) fn earlier_calls(
+        &self,
+        edge: &EdgeRecord,
+        coverage: &UseCoverage,
+        times: &mut ProbeTimes,
+    ) -> Option<EarlierCalls> {
+        use crate::process::{There, record_there_at};
+        let set_ns = *times
+            .set_ns
+            .entry(edge.module)
+            .or_insert_with(|| self.module_probes_set_ns(edge.module));
+        EarlierCalls::of(coverage, edge, set_ns, |instant| {
+            let started = self
+                .adapter
+                .record(edge.caller)
+                .and_then(|record| record.start_time);
+            started.is_some_and(|tick| {
+                record_there_at(tick, instant, times.clocks) == There::BornLater
+            }) || self
+                .adapter
+                .image_began_ns(edge.caller)
+                .is_some_and(|began_ns| began_ns >= instant)
+        })
     }
 
     /// Whether `caller` (at `pid`) is the capture's scope incarnation.
@@ -813,6 +832,22 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // Same incarnation, later image: an exec the entries may not
             // follow (custody reports it too).
             Some(_) => ScopeVerdict::LaterImage,
+        }
+    }
+}
+
+/// What many rows share when they are told of their earlier calls: the clocks
+/// and, for each library, when its last probe was set.
+pub(crate) struct ProbeTimes {
+    clocks: Option<crate::process::RecordClocks>,
+    set_ns: BTreeMap<ModuleId, Option<u64>>,
+}
+
+impl ProbeTimes {
+    pub(crate) fn read() -> Self {
+        Self {
+            clocks: crate::process::RecordClocks::read(),
+            set_ns: BTreeMap::new(),
         }
     }
 }

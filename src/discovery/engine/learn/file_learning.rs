@@ -219,6 +219,7 @@ impl Engine {
             let id = plan::ModuleId(next_id);
             next_id = next_id.saturating_add(1);
             let row = render::DiscoveredModule {
+                mapped_at_start: false,
                 id,
                 admission_class: None,
                 dev: (key.device.major, key.device.minor),

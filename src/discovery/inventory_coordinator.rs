@@ -44,7 +44,7 @@ use crate::discovery::caller_registry::instance_input::RegistryInstanceId;
 use crate::discovery::caller_registry::{
     AdmissionState, AdmitFailure, BudgetRefusal, CallerAdapter, CallerEvent, CallerId,
     CallerLifecycle, CallerRegistry, CountPublication, CoverageNote, DepartedIdentity,
-    EdgeFoldFacts, EdgeRecord, ExeIdentity, ExeResolution, ImageAuthority, LibraryProbes,
+    EarlierCalls, EdgeFoldFacts, EdgeRecord, ExeIdentity, ExeResolution, ImageAuthority,
     MappingEvidence, MappingState, ModuleId, ModuleInfo, ModuleKey, PendingCountOutcome,
     PendingRejection, ProcessSource, RegistryGap, RegistryLimits, ScopedOwnerProof,
     TERMINAL_GAP_RESERVE, UnboundExe, UnboundImage, UnknownReason, UseCoverage,

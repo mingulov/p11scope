@@ -448,7 +448,7 @@ fn edge_coverage_json(edge: &crate::inventory_present::EdgeView) -> serde_json::
     if let Some(until_ns) = edge.counted_until_ns {
         coverage["until_ns"] = until_ns.into();
     }
-    let earlier = edge.earlier_calls();
+    let earlier = edge.earlier_calls;
     coverage["uncounted_before_ns"] = earlier
         .and_then(crate::discovery::caller_registry::EarlierCalls::missing_before_ns)
         .into();

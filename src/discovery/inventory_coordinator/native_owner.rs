@@ -381,9 +381,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             let verdict = verdicts.get(attach_key);
             self.stage_capture_coverage(caller, pid, key, Some(attach_key), verdict);
         }
-        if commit.complete {
-            self.adapter.note_scanned(caller, commit.scan_started_ns);
-        }
         // Absences are evaluated against the last published snapshot:
         // edges the commit no longer shows, for this caller only.
         let committed: BTreeSet<ModuleKey> =

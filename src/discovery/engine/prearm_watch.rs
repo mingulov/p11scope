@@ -45,6 +45,14 @@ impl EnginePrearmState {
         self.prearm.record_initial_modules(objects);
     }
 
+    /// The objects the first scan itself found mapped.
+    pub(in crate::discovery::engine) fn record_mapped_at_start(
+        &mut self,
+        objects: impl IntoIterator<Item = PinnedObjectId>,
+    ) {
+        self.prearm.record_mapped_at_start(objects);
+    }
+
     /// The plan is built again before the session starts.
     pub(in crate::discovery::engine) fn restart(&mut self) {
         self.prearm.restart();

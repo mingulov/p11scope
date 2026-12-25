@@ -789,6 +789,11 @@ pub struct DiscoveredModule {
     /// Absent from the schema.
     #[serde(skip)]
     pub admission_class: Option<&'static str>,
+    /// The first scan found a program that had the module mapped. Renderer
+    /// metadata like `id`: the texts say with it which modules may have been
+    /// called before their probes were set.
+    #[serde(skip)]
+    pub mapped_at_start: bool,
     pub dev: (u64, u64),
     pub ino: u64,
     /// `None` when nothing pinned the module object itself.

@@ -186,6 +186,7 @@ impl Presentation {
             .map(|row| (row.caller, row.module))
             .collect();
         let mut edges = Vec::with_capacity(edge_keys.len());
+        let mut probe_times = crate::discovery::engine::inventory_coordinator::ProbeTimes::read();
         for (caller_id, module_id) in &edge_keys {
             let edge = registry
                 .edge(*caller_id, *module_id)
@@ -242,7 +243,7 @@ impl Presentation {
                     op_active,
                     &coverage,
                 ),
-                probes: coordinator.library_probes(edge),
+                earlier_calls: coordinator.earlier_calls(edge, &coverage, &mut probe_times),
                 counted_until_ns: registry
                     .counted_until_ns(edge)
                     .filter(|_| counted && coordinator.counting_ended_ns().is_some()),

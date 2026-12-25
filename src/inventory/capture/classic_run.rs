@@ -484,7 +484,12 @@ where
                     driver.apply(collected, &mut ScanOnlyIdentity, now)?
                 } else {
                     match lane.as_mut() {
-                        Some(lane) => driver.apply(collected, lane.identity(), now)?,
+                        Some(lane) => {
+                            // Probes set since the last pass first: the scan
+                            // is set against them.
+                            lane.flush_tick_progress(driver.host());
+                            driver.apply(collected, lane.identity(), now)?
+                        }
                         None => driver.apply(collected, &mut ScanOnlyIdentity, now)?,
                     }
                 };

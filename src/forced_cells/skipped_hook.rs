@@ -175,12 +175,18 @@ fn privileged_forced_skipped_program_change_hook_does_not_end_the_recording() {
             "{early} calls are missing, but fewer were made before the first counted one: \
              {counting:?}"
         );
+        // No other program maps this library, so its probes are set because
+        // a scan saw it in the signer: the row knows that calls are missing.
         assert!(
             counting
                 .uncounted_before_ns
-                .or(counting.maybe_uncounted_before_ns)
                 .is_some_and(|before| last_early < before),
-            "{early} calls before the first counted one are missing and not named: {counting:?}"
+            "{early} calls before the first counted one are missing and not named as such: \
+             {counting:?}"
+        );
+        assert!(
+            counting.maybe_uncounted_before_ns.is_none(),
+            "the row is not sure of calls that are missing: {counting:?}"
         );
     }
     assert!(

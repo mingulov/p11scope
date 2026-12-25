@@ -24,6 +24,7 @@ fn ki46_native_wire_shape_reaches_the_committed_signature() {
     let module = DiscoveredModule {
         id: ModuleId(0),
         admission_class: None,
+        mapped_at_start: false,
         dev: (8, 1),
         ino: 11,
         sha256: Some("11".repeat(32)),

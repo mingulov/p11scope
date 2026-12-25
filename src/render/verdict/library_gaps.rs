@@ -37,15 +37,15 @@ pub(in crate::render) fn says_what_may_be_missing(reason: &str) -> bool {
 }
 
 /// The libraries a program had mapped before their probes were set: the first
-/// scan found them. `None` when there is none. An unobserved window alone does
-/// not say so, because it starts with the capture also for a library loaded
-/// later, and a `--module` file is hooked whether or not a program maps it.
+/// scan itself found them. `None` when there is none. An unobserved window
+/// alone does not say so, because it starts with the capture also for a file
+/// that an option names and a program loads later.
 pub(crate) fn early_calls_line(ev: &Evidence) -> Option<String> {
     let mut paths: Vec<&str> = ev
         .discovery
         .modules
         .iter()
-        .filter(|module| module.sources.contains(&"scan") && !module.sources.contains(&"prearm"))
+        .filter(|module| module.mapped_at_start)
         .filter(|module| {
             module.unobserved_windows.iter().flatten().any(|window| {
                 window.reason == UnobservedReason::PreAttach && window.end_ns > window.start_ns

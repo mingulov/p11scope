@@ -87,12 +87,12 @@ sudo p11scope inventory --system --duration 15s
 inventory system (2 passes, 428 callers, 6 provider files, 28 edges)
 coverage: partial - 4 gaps
 key operations: not recorded; add --key-operations
-/snap/snapd-desktop-integration/391/gnome-platform/usr/lib/x86_64-linux-gnu/libp11-kit.so.0.4.5: mapped by 1 application (snapd-desktop-integration (from user-session-helper)); no use in the covered interval; mapped at least 6.04s before the watch started, earlier calls are not counted
+/snap/snapd-desktop-integration/391/gnome-platform/usr/lib/x86_64-linux-gnu/libp11-kit.so.0.4.5: mapped by 1 application (snapd-desktop-integration (from user-session-helper)); no use in the covered interval; mapped before the watch started, earlier calls are not counted
 /usr/lib/x86_64-linux-gnu/libp11-kit.so.0.4.8 [dev 0:35 ino 38051]: mapped by 22 applications (NetworkManager (from NetworkManager.service), chronyd (from chronyd), chronyd (from dash), ...); no use in the covered interval; 22 of 22 mappings predate the watch, earlier calls are not counted
 /usr/lib/x86_64-linux-gnu/libp11-kit.so.0.4.8 [dev 7:6 ino 4521]: mapped by 2 applications (cups-proxyd (from dash), cupsd (from dash)); no use in the covered interval; 2 of 2 mappings predate the watch, earlier calls are not counted
-/usr/lib/x86_64-linux-gnu/opensc-pkcs11.so: mapped by 1 application (gsd-smartcard (from org.gnome.SettingsDaemon.Smartcard.service)); no use in the covered interval; mapped at least 5.99s before the watch started, earlier calls are not counted
-/usr/lib/x86_64-linux-gnu/pkcs11/p11-kit-trust.so: mapped by 1 application (gsd-smartcard (from org.gnome.SettingsDaemon.Smartcard.service)); no use in the covered interval; mapped at least 5.99s before the watch started, earlier calls are not counted
-/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so: mapped by 1 application (gsd-smartcard (from org.gnome.SettingsDaemon.Smartcard.service)); no use in the covered interval; mapped at least 5.99s before the watch started, earlier calls are not counted
+/usr/lib/x86_64-linux-gnu/opensc-pkcs11.so: mapped by 1 application (gsd-smartcard (from org.gnome.SettingsDaemon.Smartcard.service)); no use in the covered interval; mapped before the watch started, earlier calls are not counted
+/usr/lib/x86_64-linux-gnu/pkcs11/p11-kit-trust.so: mapped by 1 application (gsd-smartcard (from org.gnome.SettingsDaemon.Smartcard.service)); no use in the covered interval; mapped before the watch started, earlier calls are not counted
+/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so: mapped by 1 application (gsd-smartcard (from org.gnome.SettingsDaemon.Smartcard.service)); no use in the covered interval; mapped before the watch started, earlier calls are not counted
 limits: 428 callers, 6 provider files, 28 edges (0 refused); 19675 functions watched of 32768 (0 refused). Full budget detail: -v or --json.
 gaps: 4
   1 x caller admission failed - 2 pids could not be admitted this pass; first: pid 2673663:...

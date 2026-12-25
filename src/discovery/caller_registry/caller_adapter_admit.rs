@@ -269,7 +269,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
                 leader_exit_pending: None,
                 leader_alive_ns: None,
                 rechecked_ns: None,
-                scanned_ns: None,
+                image_began_ns: None,
                 record: CallerRecord {
                     id,
                     pid,
@@ -447,7 +447,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
                 leader_exit_pending: None,
                 leader_alive_ns: None,
                 rechecked_ns: None,
-                scanned_ns: None,
+                image_began_ns: None,
                 record: CallerRecord {
                     id,
                     pid: prepared.pid,
@@ -569,7 +569,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
                 leader_exit_pending: None,
                 leader_alive_ns: None,
                 rechecked_ns: None,
-                scanned_ns: None,
+                image_began_ns: None,
                 record: CallerRecord {
                     id,
                     pid,

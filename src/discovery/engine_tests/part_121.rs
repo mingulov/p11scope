@@ -427,6 +427,7 @@ fn split_terminal_state() -> (
 fn split_live_row(maps_key: scopekit_procfs::maps::ObjectKey) -> render::DiscoveredModule {
     use crate::discovery::identity::test_fixture::PATH;
     render::DiscoveredModule {
+        mapped_at_start: false,
         id: plan::ModuleId(0),
         admission_class: None,
         dev: (maps_key.device.major, maps_key.device.minor),

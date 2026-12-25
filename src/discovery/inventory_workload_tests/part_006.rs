@@ -220,9 +220,9 @@ mod c1b {
         };
         assert_eq!(evidence("deep_scan"), 1);
         assert_eq!(evidence("maps_match"), (CALLERS - 1) as usize);
-        // The usage coverage shape stays the seven keys.
+        // The usage coverage shape stays the nine keys.
         let coverage = edges[0]["entries"]["coverage"].as_object().unwrap();
-        assert_eq!(coverage.len(), 7);
+        assert_eq!(coverage.len(), 9);
     }
 
     /// The rescan where REP and REP + 5 no longer show the provider. An

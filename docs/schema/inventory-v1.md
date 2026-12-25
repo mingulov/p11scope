@@ -650,20 +650,21 @@ and never proves an app identity. See the app identity rows of
   the nine keys `{state, since_ns, until_ns, first_ns, lossy, reason, detail,
   uncounted_before_ns, maybe_uncounted_before_ns}` (`null` where a key does not apply: `lossy` is a
   boolean only for `counted`). `uncounted_before_ns` (additive within v1) is
-  set for `counted` and `watched_no_use` when the library was seen mapped
-  (`mapping.first_seen_ns`) before the watch started: calls made before this
-  instant are missing from `count`, and nothing says how many there were. It
-  is when the last probe of the library was set, so a few calls into
-  functions whose probe was set earlier may be counted all the same. For
-  `counted` it differs from `since_ns`, which is the first counted call.
+  set for `counted` and `watched_no_use` when a scan had shown the program
+  with the library before the last probe of the library was set, or before
+  the watch began again after a loss: calls made before this instant are
+  missing from `count`, and nothing says how many there were. A few calls
+  into functions whose probe was set earlier may be counted all the same.
+  For `counted` it differs from `since_ns`, which is the first counted call.
   `maybe_uncounted_before_ns` (additive within v1) is that instant when it is
   not known whether calls are missing: the program was already running then
-  (or its start time is not known), it was seen with the library only later,
-  and nothing recorded shows when it loaded it. At most one of the two is
-  set. Both are `null` when the program started later, or when a complete
-  scan of it that began later did not show the library yet. The text says
-  "mapped at least ... before the watch started, earlier calls are not
-  counted" and "calls before the watch started may be missing". In v0.2.0 the producer emits `witnessed`, `watched_no_use`
+  (or its start time is not known) and was seen with the library only later.
+  A scan that did not show the library changes nothing, because the program
+  may have used the library and unloaded it before. At most one of the two is
+  set. Both are `null` when the program started later, or replaced another
+  one in its process later. The text says "mapped before the watch started,
+  earlier calls are not counted" and "calls before the watch started may be
+  missing". In v0.2.0 the producer emits `witnessed`, `watched_no_use`
   and `unknown` only; since v0.3.0 the native lane also emits `counted`
   (C7). `state` is:
   - `counted`: a counting feed (actual call observations) covers the

@@ -504,7 +504,9 @@ In `inventory`, a program that loads the library in the short time between
 the scan and the moment the probes are set is first seen by the next scan.
 Nothing records when it loaded the library, so its row says that calls
 before the watch started may be missing (`maybe_uncounted_before_ns`), also
-when none are.
+when none are. The same holds for every program that was already running when
+the probes were set and loads the library later: a scan without the library
+does not prove that the program had not used it before.
 
 Since: v0.7.0. Fix: planned with the rework of discovery.
 

@@ -279,7 +279,7 @@ pub(in crate::inventory_present) fn concise_module_status(
                 let count = |before: fn(EarlierCalls) -> Option<u64>| {
                     edges
                         .iter()
-                        .filter(|edge| edge.earlier_calls().and_then(before).is_some())
+                        .filter(|edge| edge.earlier_calls.and_then(before).is_some())
                         .count() as u64
                 };
                 early_windows_label(

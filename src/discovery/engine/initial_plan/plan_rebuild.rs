@@ -606,6 +606,12 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
     discovered
         .prearm_watch
         .record_initial_modules(plan.modules.iter().map(|module| module.object));
+    discovered.prearm_watch.record_mapped_at_start(
+        modules
+            .iter()
+            .filter(|module| !module.scanned.is_read_from_file())
+            .map(|module| module.object),
+    );
     discovered.stage_timings.span(
         crate::timing::StageKind::Plan,
         "build_initial_plan",

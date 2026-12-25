@@ -377,22 +377,14 @@ pub(crate) struct EdgeView {
     pub entry_in_flight: bool,
     pub entry_observation: &'static str,
     pub coverage: UseCoverage,
-    pub probes: Option<LibraryProbes>,
+    /// What is known of its calls before the watch started.
+    pub earlier_calls: Option<EarlierCalls>,
     /// Through when a counted row is complete, once the counting has ended.
     pub counted_until_ns: Option<u64>,
     pub presence: Presence,
     pub capture: Capture,
     pub activity: Activity,
     pub semantics: EdgeSemanticsView,
-}
-
-impl EdgeView {
-    /// What is known of the calls of this program into this library before the
-    /// watch started; see [`UseCoverage::earlier_calls`].
-    pub(crate) fn earlier_calls(&self) -> Option<EarlierCalls> {
-        self.coverage
-            .earlier_calls(self.mapping_first_seen_ns, self.probes)
-    }
 }
 
 /// A public capture-local instance reference; private routing identity stays

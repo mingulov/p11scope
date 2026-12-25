@@ -207,6 +207,7 @@ include!("engine_tests/part_154.rs");
 include!("engine_tests/part_166.rs");
 include!("engine_tests/part_167.rs");
 include!("engine_tests/part_168.rs");
+include!("engine_tests/mapped_at_start.rs");
 include!("engine_tests/part_171.rs");
 include!("engine_tests/part_170.rs");
 include!("engine_tests/part_172.rs");

@@ -176,14 +176,10 @@ pub(super) enum Mutation {
         until_ns: u64,
     },
     /// The library was seen mapped before its probes were all set.
-    NoteMappedBeforeProbes {
+    NoteProbesAtSight {
         caller: CallerId,
         module: ModuleKey,
-    },
-    NoteNotMappedAt {
-        caller: CallerId,
-        module: ModuleKey,
-        at_ns: u64,
+        latest_ns: u64,
     },
     NoteWitness {
         caller: CallerId,

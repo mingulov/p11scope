@@ -582,21 +582,18 @@ impl CallerRegistry {
         self.intake.staged.push(Mutation::NoteCountedPidExit);
     }
 
-    /// Stage that a mapping was seen before the library's probes were all set.
-    pub(crate) fn note_mapped_before_probes(&mut self, caller: CallerId, module: &ModuleKey) {
-        self.intake.staged.push(Mutation::NoteMappedBeforeProbes {
+    /// Stage which probe of the library was the latest one set when a scan
+    /// showed the mapping; the first such note stays.
+    pub(crate) fn note_probes_at_sight(
+        &mut self,
+        caller: CallerId,
+        module: &ModuleKey,
+        latest_ns: u64,
+    ) {
+        self.intake.staged.push(Mutation::NoteProbesAtSight {
             caller,
             module: module.clone(),
-        });
-    }
-
-    /// Stage that a complete scan of the program, begun at `at_ns`, did not
-    /// show the library.
-    pub(crate) fn note_not_mapped_at(&mut self, caller: CallerId, module: &ModuleKey, at_ns: u64) {
-        self.intake.staged.push(Mutation::NoteNotMappedAt {
-            caller,
-            module: module.clone(),
-            at_ns,
+            latest_ns,
         });
     }
 

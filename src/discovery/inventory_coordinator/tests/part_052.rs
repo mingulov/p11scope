@@ -15,10 +15,10 @@ fn early_calls_told(scene: &CaptureScene) -> (serde_json::Value, String, String)
     )
 }
 
-/// A scene whose program 7 is known since 40.
-fn early_calls_scene() -> (CaptureScene, CallerId) {
+/// A scene whose program 7 began at a clock tick and is known since 40.
+fn early_calls_scene(start_tick: u64) -> (CaptureScene, CallerId) {
     let mut scene = CaptureScene::new(2);
-    scene.source.spawn(7, 500);
+    scene.source.spawn(7, start_tick);
     let caller = scene
         .coordinator
         .adapter
@@ -52,13 +52,13 @@ fn count_nine(scene: &mut CaptureScene, caller: CallerId) {
     registry.publish();
 }
 
-const EARLY_CALLS: &str = "before the watch started, earlier calls are not counted";
+const EARLY_CALLS: &str = "mapped before the watch started, earlier calls are not counted";
 
 /// The program was seen with the library at 50 and the probes were set at
 /// 100: its calls of the time between are in no row, so the row says so.
 #[test]
 fn a_counted_row_names_the_calls_made_before_the_probes_were_set() {
-    let (mut scene, caller) = early_calls_scene();
+    let (mut scene, caller) = early_calls_scene(STARTED_AFTER);
     scene.project(7, 50);
     scene.coordinator.registry.publish();
     scene.attach_all(100, ScopeCustody::System);
@@ -72,20 +72,17 @@ fn a_counted_row_names_the_calls_made_before_the_probes_were_set() {
         .lines()
         .find(|line| line.contains("9 entries observed"))
         .unwrap_or_else(|| panic!("no line for the row:\n{concise}"));
-    assert!(
-        line.contains(&format!("; mapped at least 50ns {EARLY_CALLS}")),
-        "{line}"
-    );
+    assert!(line.contains(&format!("; {EARLY_CALLS}")), "{line}");
     assert!(verbose.contains(EARLY_CALLS), "{verbose}");
 }
 
-/// The healthy twins: the program was seen with the library only after the
-/// probes were set. The pass that saw it may have begun before (50 < 100),
-/// which proves nothing.
+/// The healthy twins: the program began after the probes were set. The pass
+/// that saw it with the library may have begun before (50 < 100), which proves
+/// nothing.
 #[test]
 fn a_library_seen_only_after_its_probes_were_set_has_no_uncounted_time() {
     for pass_began_ns in [50, 100, 150] {
-        let (mut scene, caller) = early_calls_scene();
+        let (mut scene, caller) = early_calls_scene(STARTED_AFTER);
         scene.attach_all(100, ScopeCustody::System);
         scene.project(7, pass_began_ns);
         scene.coordinator.registry.publish();
@@ -109,7 +106,7 @@ fn a_library_seen_only_after_its_probes_were_set_has_no_uncounted_time() {
 /// the time ends with the last one, and only some calls are missing.
 #[test]
 fn a_library_with_a_probe_still_to_be_set_misses_some_calls() {
-    let (mut scene, caller) = early_calls_scene();
+    let (mut scene, caller) = early_calls_scene(STARTED_AFTER);
     let endpoints = scene.delta.endpoints.clone();
     scene.delta.endpoints.truncate(1);
     scene.attach_all(30, ScopeCustody::System);
@@ -121,7 +118,7 @@ fn a_library_with_a_probe_still_to_be_set_misses_some_calls() {
     let (coverage, concise, _) = early_calls_told(&scene);
     assert_eq!(coverage["uncounted_before_ns"], 300);
     assert!(
-        concise.contains("before the watch started, some earlier calls are not counted"),
+        concise.contains("mapped before the watch started, some earlier calls are not counted"),
         "{concise}"
     );
 }
@@ -131,7 +128,7 @@ fn a_library_with_a_probe_still_to_be_set_misses_some_calls() {
 #[test]
 fn the_total_of_ended_programs_keeps_the_uncounted_time() {
     for early in [true, false] {
-        let (mut scene, caller) = early_calls_scene();
+        let (mut scene, caller) = early_calls_scene(STARTED_AFTER);
         if early {
             scene.project(7, 50);
             scene.coordinator.registry.publish();
@@ -232,29 +229,21 @@ const STARTED_AFTER: u64 = 1 << 40;
 
 /// The program ran before the probes were set and was seen with the library
 /// only later: nothing says when it loaded it, so calls may be missing, and
-/// the row says that. A scan before the probes that did not show the library,
-/// or a later one that did, does not change it. The twins, where the row has
-/// nothing to add: the program started later, or a complete scan that began
-/// after the probes were set did not show the library yet.
+/// the row says that. A scan that did not show the library does not change it,
+/// also when it began after the probes were set: the program may have used the
+/// library and unloaded it before. The twin, where the row has nothing to add:
+/// the program started later.
 #[test]
 fn a_program_that_may_have_called_before_the_probes_says_so() {
     for (start_tick, empty_scan_ns, may_be_missing) in [
         (STARTED_BEFORE, None, true),
         (STARTED_BEFORE, Some(PROBES_SET_NS - 100), true),
         (STARTED_AFTER, None, false),
-        (STARTED_BEFORE, Some(PROBES_SET_NS + 100), false),
+        (STARTED_BEFORE, Some(PROBES_SET_NS + 100), true),
+        (STARTED_AFTER, Some(PROBES_SET_NS + 100), false),
     ] {
         let case = format!("started {start_tick}, scanned without it {empty_scan_ns:?}");
-        let mut scene = CaptureScene::new(2);
-        scene.source.spawn(7, start_tick);
-        let caller = scene
-            .coordinator
-            .adapter
-            .admit(7, ImageAuthority::ScanPinned, 40)
-            .unwrap();
-        scene
-            .coordinator
-            .begin_capture_coverage(CaptureScopeCoverage::System);
+        let (mut scene, caller) = early_calls_scene(start_tick);
         scene.attach_all(PROBES_SET_NS, ScopeCustody::System);
         if let Some(began_ns) = empty_scan_ns {
             scan_completely(&mut scene, false, began_ns);
@@ -338,4 +327,77 @@ fn missing_and_perhaps_missing_calls_share_one_line() {
         "2 of 4 mappings predate the watch, earlier calls are not counted, and may be missing \
          for 1 more"
     );
+}
+
+/// After a loss the watch begins again at 160. Two passes before it saw the
+/// program with the library: calls until then are not counted. One pass alone
+/// proves nothing, because it may have read the program after the loss.
+#[test]
+fn a_watch_that_began_again_misses_the_calls_before_it() {
+    for (seen_twice, missing) in [(true, true), (false, false)] {
+        let (mut scene, _) = early_calls_scene(0);
+        scene.attach_all(100, ScopeCustody::System);
+        scene.project(7, 110);
+        scene.coordinator.registry.publish();
+        if seen_twice {
+            scene.project(7, 120);
+            scene.coordinator.registry.publish();
+        }
+        let registry = &mut scene.coordinator.registry;
+        registry.note_health_regression("a scripted loss", 150, 160);
+        registry.publish();
+        scene.project(7, 200);
+        scene.coordinator.registry.publish();
+        let (coverage, ..) = early_calls_told(&scene);
+        assert_eq!(coverage["state"], "watched_no_use", "{coverage}");
+        let since_ns = coverage["since_ns"].as_u64().unwrap();
+        assert!(since_ns >= 160, "the watch began again: {coverage}");
+        assert_eq!(
+            coverage["uncounted_before_ns"].as_u64(),
+            missing.then_some(since_ns),
+            "seen twice: {seen_twice}"
+        );
+        assert_eq!(
+            coverage["maybe_uncounted_before_ns"].as_u64(),
+            (!missing).then_some(since_ns),
+            "seen twice: {seen_twice}"
+        );
+    }
+}
+
+/// A process that became another program after the probes were set cannot have
+/// called before them as that program, however old the process is. The twin
+/// became it before the probes.
+#[test]
+fn a_program_that_began_in_an_old_process_after_the_probes_misses_nothing() {
+    for (hook_ns, may_be_missing) in [(PROBES_SET_NS + 500, false), (PROBES_SET_NS - 500, true)] {
+        let (scene, before) = early_calls_scene(STARTED_BEFORE);
+        let mut native = NativeScene::over(scene, 0);
+        native.answer(7, STARTED_BEFORE, 41);
+        native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
+        native.scene.attach_all(PROBES_SET_NS, ScopeCustody::System);
+        let drain = exec_hook_drain(native.domain, PROBES_SET_NS + 600, hook_ns);
+        let receipt = native.scene.coordinator.stage_native(
+            NativeBatch::Lifecycle(drain),
+            &mut native.cookies,
+            PROBES_SET_NS + 700,
+        );
+        let [CallerEvent::ExecRetired { old, new }] = receipt.events.as_slice() else {
+            panic!(
+                "the program change gives a new caller: {:?}",
+                receipt.events
+            );
+        };
+        assert_eq!(*old, before);
+        native.scene.project(7, PROBES_SET_NS + 1_000);
+        native.scene.coordinator.commit_batch(false).unwrap();
+        let (coverage, ..) = told_of_a_later_count(&mut native.scene, *new, PROBES_SET_NS + 3_000);
+        assert_eq!(coverage["state"], "counted", "{coverage}");
+        assert!(coverage["uncounted_before_ns"].is_null(), "{coverage}");
+        assert_eq!(
+            coverage["maybe_uncounted_before_ns"].as_u64(),
+            may_be_missing.then_some(PROBES_SET_NS),
+            "hook at {hook_ns}"
+        );
+    }
 }

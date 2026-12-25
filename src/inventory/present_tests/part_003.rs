@@ -1,19 +1,22 @@
+use crate::discovery::caller_registry::EarlierCalls;
+
+/// Calls before 100 are not counted.
+const MISSED: EarlierCalls = EarlierCalls::Missing { before_ns: 100 };
+
 
 /// Item 38: a watched edge whose mapping predates the watch discloses
 /// the pre-watch window: calls before the watch started are not
-/// counted. A zero (unknown) or post-watch first sighting keeps the
-/// plain covered-interval line.
+/// counted. A program with nothing missing keeps the plain
+/// covered-interval line.
 #[test]
 fn watched_no_use_with_pre_watch_mapping_discloses_window() {
-    for (first_seen, expected) in [
+    for (missing, expected) in [
         (
-            40,
-            "No entries observed during the covered interval; mapped at least 60ns before the \
+            true,
+            "No entries observed during the covered interval; mapped before the \
              watch started, earlier calls are not counted",
         ),
-        (0, "No entries observed during the covered interval"),
-        (100, "No entries observed during the covered interval"),
-        (150, "No entries observed during the covered interval"),
+        (false, "No entries observed during the covered interval"),
     ] {
         let harness = varied_harness();
         let mut presentation = capture_for(&harness, &harness.render());
@@ -25,18 +28,18 @@ fn watched_no_use_with_pre_watch_mapping_discloses_window() {
             since_ns: 100,
             until_ns: None,
         };
-        edge.mapping_first_seen_ns = first_seen;
+        edge.earlier_calls = missing.then_some(MISSED);
         let label = observation_label_at(&presentation.edges[0], presentation.ended_ns);
-        assert_eq!(label, expected, "first_seen {first_seen}");
+        assert_eq!(label, expected, "missing {missing}");
     }
 }
 
 /// F4 (11b): the verbose edge names the pre-watch window once, in the
-/// observation: the coverage clause does not repeat it. Zero (unknown)
-/// or post-watch sightings keep the plain "no use" line.
+/// observation: the coverage clause does not repeat it. A program with
+/// nothing missing keeps the plain "no use" line.
 #[test]
 fn verbose_edge_names_pre_watch_window_once() {
-    for (first_seen, discloses) in [(40u64, true), (0, false), (100, false), (150, false)] {
+    for discloses in [true, false] {
         let harness = varied_harness();
         let mut presentation = capture_for(&harness, &harness.render());
         presentation.edges.truncate(1);
@@ -47,7 +50,7 @@ fn verbose_edge_names_pre_watch_window_once() {
             since_ns: 100,
             until_ns: None,
         };
-        edge.mapping_first_seen_ns = first_seen;
+        edge.earlier_calls = discloses.then_some(MISSED);
         let snapshot =
             render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Verbose);
         let overview = snapshot
@@ -59,10 +62,10 @@ fn verbose_edge_names_pre_watch_window_once() {
             .nth(1)
             .unwrap_or_else(|| panic!("missing coverage clause:\n{overview}"));
         assert!(
-            !coverage_part.contains("mapped at least"),
+            !coverage_part.contains("mapped before the watch"),
             "the coverage clause never repeats the window:\n{overview}"
         );
-        let mentions = overview.matches("mapped at least").count();
+        let mentions = overview.matches("mapped before the watch").count();
         assert_eq!(
             mentions,
             usize::from(discloses),
@@ -73,11 +76,11 @@ fn verbose_edge_names_pre_watch_window_once() {
 
 /// F4: concise module status names the pre-watch window, never a
 /// bare "no use in the covered interval" when calls before the
-/// watch were missed. Zero (unknown) or post-watch sightings keep
-/// the plain line.
+/// watch were missed. A program with nothing missing keeps the
+/// plain line.
 #[test]
 fn concise_module_status_names_pre_watch_window() {
-    for (first_seen, discloses) in [(40u64, true), (0, false), (100, false), (150, false)] {
+    for discloses in [true, false] {
         let harness = varied_harness();
         let mut presentation = capture_for(&harness, &harness.render());
         presentation.edges.truncate(1);
@@ -88,7 +91,7 @@ fn concise_module_status_names_pre_watch_window() {
             since_ns: 100,
             until_ns: None,
         };
-        edge.mapping_first_seen_ns = first_seen;
+        edge.earlier_calls = discloses.then_some(MISSED);
         let snapshot =
             render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Concise);
         let line = snapshot
@@ -97,7 +100,7 @@ fn concise_module_status_names_pre_watch_window() {
             .unwrap_or_else(|| panic!("missing concise module line:\n{snapshot}"));
         if discloses {
             assert!(
-                line.contains("mapped at least 60ns before the watch started"),
+                line.contains("mapped before the watch started"),
                 "concise names the window:\n{line}"
             );
             assert!(
@@ -106,7 +109,7 @@ fn concise_module_status_names_pre_watch_window() {
             );
         } else {
             assert!(
-                !line.contains("mapped at least"),
+                !line.contains("mapped before the watch"),
                 "no window without a pre-watch mapping:\n{line}"
             );
         }
@@ -132,8 +135,7 @@ fn concise_module_status_counts_pre_watch_mappings_across_edges() {
             until_ns: None,
         };
     }
-    presentation.edges[0].mapping_first_seen_ns = 40;
-    presentation.edges[1].mapping_first_seen_ns = 150;
+    presentation.edges[0].earlier_calls = Some(MISSED);
     let snapshot =
         render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Concise);
     let line = snapshot
@@ -155,24 +157,13 @@ fn concise_module_status_counts_pre_watch_mappings_across_edges() {
 /// set: a time before them is no proof, because it is when the pass began.
 #[test]
 fn counted_rows_name_the_calls_missed_before_the_watch() {
-    use crate::discovery::caller_registry::{LibraryProbes, Loaded};
     const MISSING: &str =
-        "mapped at least 60ns before the watch started, earlier calls are not counted";
+        "mapped before the watch started, earlier calls are not counted";
     const MAYBE: &str = "calls before the watch started may be missing";
-    let probes = |loaded| {
-        Some(LibraryProbes {
-            set_ns: 100,
-            loaded,
-        })
-    };
-    for (first_seen, probes, named) in [
-        (40u64, probes(Loaded::BeforeProbes), Some(MISSING)),
-        (40, probes(Loaded::AfterProbes), None),
-        (40, probes(Loaded::NotKnown), Some(MAYBE)),
-        (150, probes(Loaded::NotKnown), Some(MAYBE)),
-        (100, probes(Loaded::BeforeProbes), None),
-        (0, probes(Loaded::BeforeProbes), None),
-        (40, None, None),
+    for (earlier, named) in [
+        (Some(MISSED), Some(MISSING)),
+        (Some(EarlierCalls::MayBeMissing { before_ns: 100 }), Some(MAYBE)),
+        (None, None),
     ] {
         let harness = varied_harness();
         let mut presentation = capture_for(&harness, &harness.render());
@@ -185,8 +176,7 @@ fn counted_rows_name_the_calls_missed_before_the_watch() {
             lossy: false,
             pid_exit: false,
         };
-        edge.mapping_first_seen_ns = first_seen;
-        edge.probes = probes;
+        edge.earlier_calls = earlier;
         let edge = &presentation.edges[0];
         let line_of = |verbosity, start: &str| {
             let text = render_snapshot_with_verbosity(&presentation, verbosity);
@@ -209,7 +199,7 @@ fn counted_rows_name_the_calls_missed_before_the_watch() {
                 assert_eq!(
                     told.matches(sentence).count(),
                     usize::from(named == Some(sentence)),
-                    "first seen {first_seen}, {probes:?}: {told}"
+                    "{earlier:?}: {told}"
                 );
             }
             assert_eq!(told.contains("before the watch"), named.is_some(), "{told}");

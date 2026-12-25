@@ -1,0 +1,65 @@
+/// A file that an option names has its probes whether or not a program maps
+/// it. The summary says that earlier calls are missing only when the first
+/// scan found a program with the library, and not when one loaded it later.
+#[test]
+fn only_a_library_the_first_scan_found_mapped_was_there_before_the_watch() {
+    use crate::render::PrearmWatchEnd;
+
+    let mut wrong = Vec::new();
+    for by_manifest in [true, false] {
+        for mapped_first in [true, false] {
+            let mut fixture = DiscoveryLifecycleFixture::start();
+            if mapped_first {
+                fixture.load();
+            }
+            let pid = fixture.pid();
+            let mut args = system_args(Vec::new(), None);
+            args.scope = crate::cli::ScopeArg::Pid(pid);
+            if by_manifest {
+                args.manifests = vec![fixture.manifest.clone()];
+            } else {
+                args.prearm_modules = vec![fixture.provider.clone()];
+            }
+            let view = ProcessView::open(ProcessViewId::for_test(0), pid).unwrap();
+            let mut engine = Engine::discover(&args, &Scope::Pid(pid), Some(view)).unwrap();
+            engine.scheduler.set_quantum_ns_for_test(u64::MAX);
+            engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
+            if !mapped_first {
+                fixture.load();
+            }
+            engine.request_refresh(pid, None);
+            refresh_until_provider_mapped(&mut engine, pid);
+            engine.publish_current_capture_facts().unwrap();
+            let mut session = ScriptedSession::default();
+            for slot in engine.plan().slots.iter() {
+                session.scripted_links.insert(slot.index);
+                session.scripted_stamps.insert(slot.index, 900);
+            }
+            engine.set_scope_start_ns(Some(50));
+            engine.finish_prearm_capture(
+                &session,
+                PrearmWatchEnd::ScopeEnd,
+                Some(&BTreeSet::new()),
+                &[],
+                Some(5000),
+                &crate::metrics::KernelEvidence::default(),
+                0,
+                None,
+                false,
+                None,
+            );
+            let case = format!("by manifest {by_manifest}, mapped first {mapped_first}");
+            let [module] = engine.publish.discovery.modules.as_slice() else {
+                panic!("{case}: one library");
+            };
+            assert!(module.sources.contains(&"scan"), "{case}: {module:?}");
+            let mut told = crate::render::tests::evidence();
+            told.discovery = engine.publish.discovery.clone();
+            let line = crate::render::early_calls_line(&told);
+            if line.is_some() != mapped_first {
+                wrong.push(format!("{case}: {line:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

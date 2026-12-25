@@ -411,6 +411,9 @@ pub(crate) struct PrearmState {
     watches: BTreeMap<PinnedObjectId, PrearmWatch>,
     scope_start_ns: Option<u64>,
     initial_module_objects: BTreeSet<PinnedObjectId>,
+    /// The objects the first scan itself found mapped. A file that an option
+    /// names is in the plan whether or not a program maps it.
+    mapped_at_start: BTreeSet<PinnedObjectId>,
     /// Real attach-complete stamps of declared keys whose slot an ended
     /// `--pid` original's group retirement deactivated mid-capture (a kept
     /// group mate of slots that really retired). Deactivation unresolves
@@ -462,6 +465,15 @@ impl PrearmState {
     pub(crate) fn restart(&mut self) {
         self.watches.clear();
         self.initial_module_objects.clear();
+        self.mapped_at_start.clear();
+    }
+
+    /// Records the objects the first scan itself found mapped.
+    pub(crate) fn record_mapped_at_start(
+        &mut self,
+        objects: impl IntoIterator<Item = PinnedObjectId>,
+    ) {
+        self.mapped_at_start.extend(objects);
     }
 
     /// Records the initial build's module objects. A module absent here at
@@ -683,6 +695,8 @@ impl PrearmState {
                 && !proof_matches
                 && let Some(start) = self.scope_start_ns
             {
+                record.mapped_at_start =
+                    object.is_some_and(|object| self.mapped_at_start.contains(&object));
                 let reason =
                     if object.is_some_and(|object| self.initial_module_objects.contains(&object)) {
                         UnobservedReason::PreAttach

@@ -52,13 +52,12 @@ pub(crate) fn coverage_label_at(coverage: &UseCoverage, now_ns: u64) -> String {
 
 /// The calls before the watch, for one edge: `None` when none can be missing.
 pub(crate) fn early_window_label(edge: &EdgeView) -> Option<String> {
-    let watch_ns = match edge.earlier_calls()? {
+    let watch_ns = match edge.earlier_calls? {
         EarlierCalls::Missing { before_ns } => before_ns,
         EarlierCalls::MayBeMissing { .. } => {
             return Some("calls before the watch started may be missing".into());
         }
     };
-    let before = crate::render::fmt_ns(Some(watch_ns - edge.mapping_first_seen_ns));
     // Probes set one after the other: the first ones counted already.
     let some = if edge.entry_first_seen_ns.is_some_and(|at| at < watch_ns) {
         "some "
@@ -66,7 +65,7 @@ pub(crate) fn early_window_label(edge: &EdgeView) -> Option<String> {
         ""
     };
     Some(format!(
-        "mapped at least {before} before the watch started, {some}earlier calls are not counted"
+        "mapped before the watch started, {some}earlier calls are not counted"
     ))
 }
 

@@ -53,7 +53,7 @@ fn fixture_edge_json_schedule(
         entry_last_seen_ns: Some(180 + shift),
         entry_in_flight: false,
         entry_observation: "observed",
-        probes: None,
+        earlier_calls: None,
         counted_until_ns: None,
         coverage: if is_a {
             UseCoverage::Unknown(UnknownReason::NotAttached)
@@ -279,7 +279,7 @@ fn operator_diagnostics_wrap_fixture_edges_match_snapshot_renderer_shape() -> Re
         entry_last_seen_ns: Some(180),
         entry_in_flight: false,
         entry_observation: "observed",
-        probes: None,
+        earlier_calls: None,
         counted_until_ns: None,
         coverage: UseCoverage::Counted {
             since_ns: 110,

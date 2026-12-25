@@ -199,7 +199,7 @@ fn canary_presentation() -> crate::inventory_present::Presentation {
             entry_last_seen_ns: Some(1900),
             entry_in_flight: false,
             entry_observation: "observed",
-            probes: None,
+            earlier_calls: None,
             counted_until_ns: None,
             coverage: UseCoverage::Counted {
                 since_ns: 1000,

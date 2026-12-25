@@ -249,3 +249,38 @@ fn a_file_not_read_in_time_is_not_called_changed() {
     assert_eq!(told("could not be read again in time; up to 56 calls"), 1);
     assert_eq!(told("library file was changed"), 0);
 }
+
+/// A pair was dropped and is remembered only by how far its calls were told.
+/// Its calls read after the end go on from there, with its process.
+#[test]
+fn calls_after_the_end_go_on_from_a_pair_dropped_long_ago() {
+    let (mut native, _) = NativeScene::new();
+    let at = native.stamps.tick();
+    let key = PairKey {
+        image: DomainCookie::scripted(native.domain, 990),
+        exec: 1,
+        object: 0,
+    };
+    let base = PrunedPairBase {
+        base: 9,
+        base_since: at,
+        pruned_since: at,
+        pid: 99,
+        owner_start: None,
+    };
+    let coordinator = &mut native.scene.coordinator;
+    coordinator.pruned_pairs.pair_dropped_tombstones.insert(key, base);
+    coordinator.begin_capture_coverage(CaptureScopeCoverage::System);
+    let ended = native.stamps.tick();
+    native.scene.coordinator.end_capture_coverage(ended);
+    native.counts_read(Vec::new(), vec![(990, 1, 0, 20)]);
+    let coordinator = &mut native.scene.coordinator;
+    coordinator.name_calls_after_end();
+    coordinator.registry.publish();
+    let gaps = coordinator.registry.gaps().iter();
+    let told: Vec<_> = gaps
+        .filter(|gap| gap.reason.contains("unattributed calls"))
+        .map(|gap| (gap.pid, gap.units))
+        .collect();
+    assert_eq!(told, [(Some(99), Some(11))]);
+}

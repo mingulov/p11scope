@@ -234,6 +234,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             let count = self.pairs.through_end(
                 ended_ns,
                 (key, Some(row.host_tgid)),
+                self.pruned_pairs.base_of(&key),
                 row.entry_count,
                 first_ns,
             );
@@ -292,9 +293,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         for update in &batch.counts {
             let key = PairKey::of_update(batch.domain, update);
             let read_ns = batch.rows_read_ns;
-            let count = self
-                .pairs
-                .through_end(ended_ns, (key, None), update.count, read_ns);
+            let pruned = self.pruned_pairs.base_of(&key);
+            let count =
+                self.pairs
+                    .through_end(ended_ns, (key, None), pruned, update.count, read_ns);
             let dropped = self.is_dropped_pair(&key);
             // Keep the refresh PRE bound for future base coverage and
             // the common POST bound for this count's observation. Neither

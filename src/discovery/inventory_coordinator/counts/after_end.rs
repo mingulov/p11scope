@@ -27,11 +27,13 @@ impl PairCounts {
     /// What a row may take of a count. `ended_ns` is given when it was read
     /// after the end: then only the calls that were read before the end, or the
     /// first call when it was made before the end. The rest waits for its gap.
-    /// `pid` is the process of the pair, where the reading tells it.
+    /// `pid` is the process of the pair, where the reading tells it, and
+    /// `pruned` what is left of a pair that was dropped long ago.
     pub(super) fn through_end(
         &mut self,
         ended_ns: Option<u64>,
         (key, pid): (PairKey, Option<u32>),
+        pruned: Option<&PrunedPairBase>,
         read: u64,
         first_ns: u64,
     ) -> u64 {
@@ -39,7 +41,9 @@ impl PairCounts {
             return read;
         };
         let refused = self.refused_pairs.get(&key);
-        let pid = pid.or(refused.and_then(|pair| pair.pid()));
+        let pid = pid
+            .or(refused.and_then(|pair| pair.pid()))
+            .or(pruned.map(|pair| pair.pid));
         let refused = refused.map(|pair| pair.told_to());
         let caller = match self.pair_targets.get(&key) {
             Some(
@@ -63,6 +67,7 @@ impl PairCounts {
         let before = held
             .or(refused.map(|(_, told)| told))
             .or(told)
+            .or(pruned.map(|pair| pair.base))
             .unwrap_or(u64::from(first_ns <= ended_ns));
         let later = self.after_end.entry(key).or_insert(CallsAfterEnd {
             caller,

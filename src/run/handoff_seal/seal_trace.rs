@@ -119,7 +119,7 @@ pub(in crate::run) fn seal_owned_handoff_trace(context: &mut HandoffReportContex
             let mut root_write_error = None;
             #[cfg(feature = "h6-reexec-diagnostic")]
             let reexec_diagnostic = context.session.reexec_diagnostic();
-            match drain_original_root_events(
+            let root = drain_original_root_events(
                 &mut *context.session,
                 Some(&mut *context.owned),
                 context.signals,
@@ -141,7 +141,9 @@ pub(in crate::run) fn seal_owned_handoff_trace(context: &mut HandoffReportContex
                         event,
                     )
                 },
-            ) {
+            );
+            handoff_gaps.extend(root_tail_gap(&root));
+            match root {
                 Ok(OriginalRootDrain::Absent) => {}
                 Ok(OriginalRootDrain::Completed { malformed, tail }) => {
                     malformed_records = malformed_records.saturating_add(malformed);
@@ -167,10 +169,6 @@ pub(in crate::run) fn seal_owned_handoff_trace(context: &mut HandoffReportContex
                     let _ = crate::sink::try_stderr_line(&format!(
                         "p11scope: root_tail_incomplete: cancelled; remaining={remaining}"
                     ));
-                    handoff_gaps.push(render::SkippedOut {
-                        name: HANDOFF_GAP_ORIGINAL_ROOT_TAIL.to_string(),
-                        reason: HANDOFF_REASON_TAIL_CANCELLED.to_string(),
-                    });
                 }
                 // The root-tail deadline abandons the tail: the remaining records
                 // go to the ordinary terminal drain, and the unretired tail files
@@ -183,10 +181,6 @@ pub(in crate::run) fn seal_owned_handoff_trace(context: &mut HandoffReportContex
                     let _ = crate::sink::try_stderr_line(&format!(
                         "p11scope: root_tail_incomplete: deadline; remaining={remaining}"
                     ));
-                    handoff_gaps.push(render::SkippedOut {
-                        name: HANDOFF_GAP_ORIGINAL_ROOT_TAIL.to_string(),
-                        reason: HANDOFF_REASON_TAIL_DEADLINE.to_string(),
-                    });
                 }
                 Err(error) => {
                     emit_capture_diagnostic(&format!(
@@ -194,10 +188,6 @@ pub(in crate::run) fn seal_owned_handoff_trace(context: &mut HandoffReportContex
                  state: {}",
                         crate::render::escape_controls(&format!("{error:#}")),
                     ));
-                    handoff_gaps.push(render::SkippedOut {
-                        name: HANDOFF_GAP_ORIGINAL_ROOT_TAIL.to_string(),
-                        reason: HANDOFF_REASON_TAIL_DRAIN.to_string(),
-                    });
                 }
             }
             if let Some(error) = root_write_error {

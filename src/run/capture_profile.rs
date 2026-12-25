@@ -667,7 +667,7 @@ pub(super) fn capture_profile(
                 scheduling: &mut scheduling,
                 stop_quiescence,
             };
-            let sealed = drain_capture_terminal_with(
+            let sealed = drain_capture_terminal(
                 &mut terminal_context,
                 &mut consumers,
                 quiesced,
@@ -715,7 +715,6 @@ pub(super) fn capture_profile(
                         (Ok(OriginalRootDrain::Absent), None)
                     }
                 },
-                |context| context.0.note_terminal_original_root_drain_failure(),
                 |context, consumers| {
                     poll_terminal_cancellation();
                     context.3.begin_tick(crate::sink::SINK_TICK_BUDGET);
@@ -746,7 +745,7 @@ pub(super) fn capture_profile(
                     );
                     Ok(())
                 },
-                |context| context.0.note_terminal_events_drain_failure(),
+                |context| &mut *context.0,
                 |context, consumers| {
                     poll_terminal_cancellation();
                     // K0: the close boundary is clean only with proven

@@ -172,13 +172,23 @@ pub(super) fn emit_trace_terminal_accounted<W: Write + FinishReportStream>(
     stdout_is_file: bool,
     verbosity: crate::cli::TextVerbosity,
 ) -> Result<()> {
+    // A stdout that fails for good is closed and remembered: the `-o` file
+    // still gets every terminal record, and the failure is returned after.
+    let mut stdout_error = None;
+    let mut to_stdout = |result: Result<()>, open: &mut bool| {
+        if let Err(error) = result {
+            *open = false;
+            stdout_error.get_or_insert(error);
+        }
+    };
+    let written = (|| -> Result<()> {
     if evidence.trace_truncated {
-        emit_trace_line(
-            &trace::truncated_line(trace_limit, trace_limit_explicit),
-            stdout,
+        let line = trace::truncated_line(trace_limit, trace_limit_explicit);
+        to_stdout(
+            emit_trace_line(&line, stdout, stdout_open, &mut None::<std::io::Sink>),
             stdout_open,
-            out_file,
-        )?;
+        );
+        emit_trace_line(&line, &mut std::io::sink(), &mut true, out_file)?;
     }
     // The stdout terminal records (COUNT plus, under -v or -o -, the
     // pre-flush EVIDENCE copy) go through the shared terminal emitter,
@@ -195,7 +205,7 @@ pub(super) fn emit_trace_terminal_accounted<W: Write + FinishReportStream>(
     // Trailing newline included: a withheld line contributes zero bytes,
     // so the file record below counts the whole line as stdout-missing.
     let stdout_line_len = stdout_line.as_ref().map_or(0, |line| line.len() + 1);
-    match stdout_line.as_deref() {
+    let records = match stdout_line.as_deref() {
         Some(line) => emit_trace_terminal(
             reports,
             tracer,
@@ -203,14 +213,15 @@ pub(super) fn emit_trace_terminal_accounted<W: Write + FinishReportStream>(
             stdout,
             stdout_open,
             &mut None::<std::io::Sink>,
-        )?,
+        ),
         None => emit_trace_line(
             &terminal_trace_count_line(reports, tracer),
             stdout,
             stdout_open,
             &mut None::<std::io::Sink>,
-        )?,
-    }
+        ),
+    };
+    to_stdout(records, stdout_open);
     {
         let mut discard = std::io::sink();
         let mut discard_open = true;
@@ -225,7 +236,7 @@ pub(super) fn emit_trace_terminal_accounted<W: Write + FinishReportStream>(
     // have spent the tick's. Bounded like every flush (and prompt under
     // cancellation), so the records still get a delivery chance.
     stdout.begin_tick(crate::sink::SINK_TICK_BUDGET);
-    flush_stdout(stdout, stdout_open)?;
+    to_stdout(flush_stdout(stdout, stdout_open), stdout_open);
     collect_sink_drops(stdout, scheduling, &mut None, crate::clock::now());
     // Refresh from the accumulator — the profile terminal does the same.
     evidence.scheduling = scheduling.snapshot(crate::events::TERMINAL_DRAIN_BOUND as u64);
@@ -248,10 +259,11 @@ pub(super) fn emit_trace_terminal_accounted<W: Write + FinishReportStream>(
         tracer.caller_reasons(),
     );
     for line in &tail {
-        emit_trace_line(line, stdout, stdout_open, &mut None::<std::io::Sink>)?;
+        let written = emit_trace_line(line, stdout, stdout_open, &mut None::<std::io::Sink>);
+        to_stdout(written, stdout_open);
     }
     stdout.begin_tick(crate::sink::SINK_TICK_BUDGET);
-    flush_stdout(stdout, stdout_open)?;
+    to_stdout(flush_stdout(stdout, stdout_open), stdout_open);
     collect_sink_drops(stdout, scheduling, &mut None, crate::clock::now());
     // Refresh again — now including the tail's own drops — then resolve
     // the file record's exact total: counted drops plus any file/stdout
@@ -287,6 +299,12 @@ pub(super) fn emit_trace_terminal_accounted<W: Write + FinishReportStream>(
         file.finish().context("finishing trace output file")?;
     }
     Ok(())
+    })();
+    match (written, stdout_error) {
+        (written, None) => written,
+        (Ok(()), Some(stdout)) => Err(stdout),
+        (Err(file), Some(stdout)) => Err(also_failed(stdout, file, "trace output file")),
+    }
 }
 
 /// Prints (and, if given, appends to the `-o` file) every rendered line.

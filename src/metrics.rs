@@ -669,6 +669,26 @@ pub(crate) fn ring_loss_from_evidence(evidence: &KernelEvidence) -> Result<u64, 
     }
 }
 
+/// One evidence read fit for the loss count: an unread cell is a typed
+/// unknown, never a failed read. Only [`loss_read`] makes one, so the loss
+/// report cannot be handed a read that fails as a unit.
+pub(crate) struct LossRead(KernelEvidence);
+
+impl LossRead {
+    pub(crate) fn evidence(&self) -> &KernelEvidence {
+        &self.0
+    }
+
+    #[cfg(test)]
+    pub(crate) fn scripted(evidence: KernelEvidence) -> Self {
+        Self(evidence)
+    }
+}
+
+pub(crate) fn loss_read(session: &Session) -> Result<LossRead> {
+    kernel_evidence_with_gaps(session).map(LossRead)
+}
+
 /// Events the kernel side could not reserve ring buffer space for,
 /// summed across CPUs. A nonzero count means the capture dropped
 /// events — `STATS`/`RV_COUNTS` still saw them, but the per-call detail
@@ -676,8 +696,8 @@ pub(crate) fn ring_loss_from_evidence(evidence: &KernelEvidence) -> Result<u64, 
 /// unrelated cell reads 0 as unknown without failing the loss count;
 /// only a missing map or an unread ring cell itself fails.
 pub fn lost_events(session: &Session) -> Result<u64> {
-    let evidence = kernel_evidence_with_gaps(session)?;
-    ring_loss_from_evidence(&evidence).map_err(|unknown| {
+    let read = loss_read(session)?;
+    ring_loss_from_evidence(read.evidence()).map_err(|unknown| {
         anyhow::anyhow!("EVIDENCE ring_loss cell unread (unknown_cells={unknown:#x})")
     })
 }

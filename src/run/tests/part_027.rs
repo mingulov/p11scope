@@ -32,11 +32,11 @@ fn live_trace_tick_continues_past_an_unrelated_unread_cell() {
         |context, _| {
             report_trace_loss_with(
                 || {
-                    Ok(KernelEvidence {
+                    Ok(crate::metrics::LossRead::scripted(KernelEvidence {
                         ring_loss: 7,
                         unknown_cells: LEGACY_UNKNOWN_ABI_REFUSALS,
                         ..KernelEvidence::default()
-                    })
+                    }))
                 },
                 &mut context.1,
                 &mut context.2,

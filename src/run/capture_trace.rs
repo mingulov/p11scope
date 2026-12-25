@@ -310,9 +310,9 @@ pub(super) fn capture_trace(
                     // report. Best effort per tick: a failed tick keeps
                     // the last sample, while the loop-end helper records
                     // its own result.
-                    if let Ok(control) = metrics::kernel_control(context.1) {
-                        consumers.scheduling.sync_identity_health(&control);
-                    }
+                    consumers
+                        .scheduling
+                        .keep_identity_sample(metrics::kernel_control(context.1));
                     consumers
                         .scheduling
                         .add_phase(SchedulingPhase::Maps, crate::clock::elapsed(&phase_start));
@@ -567,7 +567,7 @@ pub(super) fn capture_trace(
                         scheduling: &mut scheduling,
                         stop_quiescence,
                     };
-                    let sealed = drain_capture_terminal_with(
+                    let sealed = drain_capture_terminal(
                         &mut terminal_context,
                         &mut consumers,
                         quiesced,
@@ -639,7 +639,6 @@ pub(super) fn capture_trace(
                             );
                             (root_result, root_write_error)
                         },
-                        |context| context.0.note_terminal_original_root_drain_failure(),
                         |context, consumers| {
                             poll_terminal_cancellation();
                             context.5.begin_tick(crate::sink::SINK_TICK_BUDGET);
@@ -680,7 +679,7 @@ pub(super) fn capture_trace(
                             );
                             Ok(())
                         },
-                        |context| context.0.note_terminal_events_drain_failure(),
+                        |context| &mut *context.0,
                         |context, consumers| {
                             seal_trace_terminal(
                                 context,

@@ -251,6 +251,17 @@ impl SchedulingAccumulator {
         );
     }
 
+    /// One trace tick's own control read. A failed read keeps the last
+    /// good sample; the loop end uses [`Self::sync_identity_health_result`].
+    pub(crate) fn keep_identity_sample<E>(
+        &mut self,
+        read: Result<crate::metrics::KernelControl, E>,
+    ) {
+        if let Ok(control) = read {
+            self.sync_identity_health(&control);
+        }
+    }
+
     /// Records one loop-end identity-health read result in the
     /// long-run detector: success refreshes the last-good sample,
     /// failure marks the tail unread while the counts stand, so a

@@ -589,10 +589,10 @@ fn terminal_trace_stdout_flush_failure_and_finish_failure_lose_nothing() {
     assert!(message.contains("capture saved to"), "{message}");
     assert!(message.contains("trace.jsonl"), "{message}");
     let handed = fault_seam::trace_handed();
-    assert_eq!(
-        handed,
-        count_line.as_bytes(),
-        "only COUNT was handed before the stdout failure"
+    let text = String::from_utf8_lossy(&handed);
+    assert!(
+        text.starts_with(&count_line) && text.lines().any(|line| line.starts_with("EVIDENCE ")),
+        "the file is handed its records although stdout failed: {text}"
     );
     let saved: Vec<std::path::PathBuf> = std::fs::read_dir(&recovered_base)
         .unwrap()

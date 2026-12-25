@@ -13,9 +13,8 @@ use super::terminal_caller::reconcile_terminal_caller;
 /// with quiescence unproven, never reusing Q positions it never reached.
 ///
 /// A failed read or check seals a named gap and fails the run after the
-/// report is written, so `?` is refused here except on the publication.
+/// report is written: see [`before_publication`].
 #[allow(clippy::too_many_arguments)]
-#[deny(clippy::question_mark_used)]
 pub(super) fn run_terminal(
     context: &mut ProfileTerminalContext<'_, '_, '_, '_, '_, '_, '_, '_>,
     consumers: &mut CaptureConsumers<'_>,
@@ -39,6 +38,14 @@ pub(super) fn run_terminal(
     seal_value_bytes: &mut Option<u64>,
     count_internal_calls: bool,
 ) -> Result<render::Evidence> {
+    let (snapshot, ev, frame_error, mut terminal_error, terminal_caller) = before_publication(
+        || -> (
+            metrics::CaptureSnapshot,
+            render::Evidence,
+            Option<anyhow::Error>,
+            Option<anyhow::Error>,
+            Option<render::CaptureCaller>,
+        ) {
     poll_terminal_cancellation();
     context.3.begin_tick(crate::sink::SINK_TICK_BUDGET);
     let maps_start = crate::clock::now();
@@ -242,7 +249,7 @@ pub(super) fn run_terminal(
         "terminal snapshot failed with no last good snapshot; report sealed with unknown aggregate counts"
     };
     let snapshot_error = snapshot_error.map(|error| error.context(snapshot_context));
-    let mut terminal_error = terminal_seal_errors(snapshot_error, &snapshot, pinned_error);
+    let terminal_error = terminal_seal_errors(snapshot_error, &snapshot, pinned_error);
     ev.apply_stop_quiescence(consumers.stop_quiescence);
     ev.settle_terminal(profile);
     render::apply_counter_snapshot(&mut ev, &snapshot);
@@ -315,6 +322,10 @@ pub(super) fn run_terminal(
     render::apply_legacy_gaps(&mut ev, &snapshot);
     render::apply_snapshot_failure(&mut ev, &snapshot);
     emit_seal_summaries(context.0, &ev, poll_terminal_cancellation);
+            (snapshot, ev, frame_error, terminal_error, terminal_caller)
+        },
+    );
+    let reports = snapshot.reports();
 
     poll_terminal_cancellation();
     if let Some(out_file) = context.5.take() {
@@ -367,7 +378,6 @@ pub(super) fn run_terminal(
             // can take the larger of the two passes.
             let rescue_largest = std::cell::Cell::new(0u64);
             // The publication itself.
-            #[allow(clippy::question_mark_used)]
             let published = publish_streamed_report_with_drop_accounting(
                 context.3,
                 context.4,
@@ -408,7 +418,6 @@ pub(super) fn run_terminal(
                 crate::memory_counters::json_value_bytes(&envelope)
                     .saturating_add(streamed.largest_section_bytes().max(rescue_largest.get()))
             });
-            #[allow(clippy::question_mark_used)]
             published.map_err(|error| terminal_publication_error(terminal_error.take(), error))?;
         } else {
             let envelope = render::evidence_envelope(
@@ -430,7 +439,6 @@ pub(super) fn run_terminal(
             );
             let rescue_largest = std::cell::Cell::new(0u64);
             // The publication itself.
-            #[allow(clippy::question_mark_used)]
             let published = publish_streamed_report_with_drop_accounting(
                 context.3,
                 context.4,
@@ -464,7 +472,6 @@ pub(super) fn run_terminal(
                 crate::memory_counters::json_value_bytes(&envelope)
                     .saturating_add(streamed.largest_section_bytes().max(rescue_largest.get()))
             });
-            #[allow(clippy::question_mark_used)]
             published.map_err(|error| terminal_publication_error(terminal_error.take(), error))?;
         }
     } else if let Some(error) = frame_error {

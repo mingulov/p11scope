@@ -681,11 +681,11 @@ fn trace_loss_report_survives_an_unrelated_unread_cell() {
         let mut out_file: Option<Vec<u8>> = Some(Vec::new());
         let unknown = report_trace_loss_with(
             || {
-                Ok(KernelEvidence {
+                Ok(crate::metrics::LossRead::scripted(KernelEvidence {
                     ring_loss: 7,
                     unknown_cells: *bit,
                     ..KernelEvidence::default()
-                })
+                }))
             },
             &mut last,
             &mut stdout,
@@ -718,10 +718,10 @@ fn trace_loss_report_healthy_and_missing_map_twins() {
     let mut out_file: Option<Vec<u8>> = Some(Vec::new());
     let unknown = report_trace_loss_with(
         || {
-            Ok(KernelEvidence {
+            Ok(crate::metrics::LossRead::scripted(KernelEvidence {
                 ring_loss: 7,
                 ..KernelEvidence::default()
-            })
+            }))
         },
         &mut last,
         &mut stdout,
@@ -737,10 +737,10 @@ fn trace_loss_report_healthy_and_missing_map_twins() {
     out_file.as_mut().unwrap().clear();
     let unknown = report_trace_loss_with(
         || {
-            Ok(KernelEvidence {
+            Ok(crate::metrics::LossRead::scripted(KernelEvidence {
                 ring_loss: 7,
                 ..KernelEvidence::default()
-            })
+            }))
         },
         &mut last,
         &mut stdout,
@@ -757,7 +757,7 @@ fn trace_loss_report_healthy_and_missing_map_twins() {
     let mut open = true;
     let mut out_file: Option<Vec<u8>> = None;
     let unknown = report_trace_loss_with(
-        || Ok(KernelEvidence::default()),
+        || Ok(crate::metrics::LossRead::scripted(KernelEvidence::default())),
         &mut last,
         &mut stdout,
         &mut open,
@@ -769,7 +769,7 @@ fn trace_loss_report_healthy_and_missing_map_twins() {
     assert!(stdout.is_empty());
     let before = last;
     let error = report_trace_loss_with(
-        || Err::<KernelEvidence, _>(anyhow::anyhow!("EVIDENCE map")),
+        || Err::<crate::metrics::LossRead, _>(anyhow::anyhow!("EVIDENCE map")),
         &mut last,
         &mut stdout,
         &mut open,

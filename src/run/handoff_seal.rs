@@ -108,6 +108,7 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
                 reduce_profile_event(domain, &mut tracker, &mut state, context.scope, event)
             },
         );
+        handoff_gaps.extend(root_tail_gap(&root));
         match root {
             Ok(OriginalRootDrain::Absent) => {}
             Ok(OriginalRootDrain::Completed { malformed, tail }) => {
@@ -133,10 +134,6 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
                 let _ = crate::sink::try_stderr_line(&format!(
                     "p11scope: root_tail_incomplete: cancelled; remaining={remaining}"
                 ));
-                handoff_gaps.push(render::SkippedOut {
-                    name: HANDOFF_GAP_ORIGINAL_ROOT_TAIL.to_string(),
-                    reason: HANDOFF_REASON_TAIL_CANCELLED.to_string(),
-                });
             }
             // The root-tail deadline abandons the tail: the remaining records
             // go to the ordinary terminal drain, and the unretired tail files
@@ -149,10 +146,6 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
                 let _ = crate::sink::try_stderr_line(&format!(
                     "p11scope: root_tail_incomplete: deadline; remaining={remaining}"
                 ));
-                handoff_gaps.push(render::SkippedOut {
-                    name: HANDOFF_GAP_ORIGINAL_ROOT_TAIL.to_string(),
-                    reason: HANDOFF_REASON_TAIL_DEADLINE.to_string(),
-                });
             }
             Err(error) => {
                 emit_capture_diagnostic(&format!(
@@ -160,10 +153,6 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
                      state: {}",
                     crate::render::escape_controls(&format!("{error:#}")),
                 ));
-                handoff_gaps.push(render::SkippedOut {
-                    name: HANDOFF_GAP_ORIGINAL_ROOT_TAIL.to_string(),
-                    reason: HANDOFF_REASON_TAIL_DRAIN.to_string(),
-                });
             }
         }
         match context.session.event_drain() {
@@ -535,6 +524,21 @@ pub(super) enum OriginalRootDrain {
         malformed: u64,
         remaining: usize,
     },
+}
+
+/// The named gap of a handoff whose root-tail drain did not finish. `None`
+/// for the two outcomes that lose nothing.
+pub(super) fn root_tail_gap(outcome: &Result<OriginalRootDrain>) -> Option<render::SkippedOut> {
+    let reason = match outcome {
+        Ok(OriginalRootDrain::Absent | OriginalRootDrain::Completed { .. }) => return None,
+        Ok(OriginalRootDrain::Cancelled { .. }) => HANDOFF_REASON_TAIL_CANCELLED,
+        Ok(OriginalRootDrain::DeadlineAbandoned { .. }) => HANDOFF_REASON_TAIL_DEADLINE,
+        Err(_) => HANDOFF_REASON_TAIL_DRAIN,
+    };
+    Some(render::SkippedOut {
+        name: HANDOFF_GAP_ORIGINAL_ROOT_TAIL.to_string(),
+        reason: reason.to_string(),
+    })
 }
 
 impl OriginalRootDrain {

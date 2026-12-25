@@ -207,9 +207,80 @@ pub(super) struct TerminalDiscoveryOutcome<'a> {
     pub(super) fatal: Option<ObserverFatal>,
 }
 
-// Explicit phase callbacks keep the terminal sequence visible at each caller.
+/// The terminal drains of a capture. A drain that fails files its named gap on
+/// the engine `engine_of` hands back; a caller cannot leave that out.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn drain_capture_terminal<'state, C, T>(
+    context: &mut C,
+    consumers: &mut CaptureConsumers<'state>,
+    quiesced: Option<TerminalQuiescence>,
+    diagnostics: &mut dyn Write,
+    discovery: impl for<'phase> FnOnce(
+        &'phase mut C,
+        &mut CaptureConsumers<'state>,
+        Option<TerminalQuiescence>,
+    ) -> Result<TerminalDiscoveryOutcome<'phase>>,
+    root: impl FnOnce(
+        &mut C,
+        &mut CaptureConsumers<'state>,
+    ) -> (Result<OriginalRootDrain>, Option<anyhow::Error>),
+    drain: impl FnOnce(&mut C, &mut CaptureConsumers<'state>) -> Result<()>,
+    engine_of: impl for<'context> Fn(&'context mut C) -> &'context mut Engine,
+    snapshot_and_publish: impl FnOnce(&mut C, &mut CaptureConsumers<'state>) -> Result<T>,
+) -> Result<T> {
+    drain_capture_terminal_steps(
+        context,
+        consumers,
+        quiesced,
+        diagnostics,
+        discovery,
+        root,
+        |context| engine_of(context).note_terminal_original_root_drain_failure(),
+        drain,
+        |context| engine_of(context).note_terminal_events_drain_failure(),
+        snapshot_and_publish,
+    )
+}
+
+/// The sequence with gap recorders of the test's own.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn drain_capture_terminal_with<'state, C, T>(
+    context: &mut C,
+    consumers: &mut CaptureConsumers<'state>,
+    quiesced: Option<TerminalQuiescence>,
+    diagnostics: &mut dyn Write,
+    discovery: impl for<'phase> FnOnce(
+        &'phase mut C,
+        &mut CaptureConsumers<'state>,
+        Option<TerminalQuiescence>,
+    ) -> Result<TerminalDiscoveryOutcome<'phase>>,
+    root: impl FnOnce(
+        &mut C,
+        &mut CaptureConsumers<'state>,
+    ) -> (Result<OriginalRootDrain>, Option<anyhow::Error>),
+    root_gap: impl FnOnce(&mut C),
+    drain: impl FnOnce(&mut C, &mut CaptureConsumers<'state>) -> Result<()>,
+    drain_gap: impl FnOnce(&mut C),
+    snapshot_and_publish: impl FnOnce(&mut C, &mut CaptureConsumers<'state>) -> Result<T>,
+) -> Result<T> {
+    drain_capture_terminal_steps(
+        context,
+        consumers,
+        quiesced,
+        diagnostics,
+        discovery,
+        root,
+        root_gap,
+        drain,
+        drain_gap,
+        snapshot_and_publish,
+    )
+}
+
+// Explicit phase callbacks keep the terminal sequence visible at each caller.
+#[allow(clippy::too_many_arguments)]
+fn drain_capture_terminal_steps<'state, C, T>(
     context: &mut C,
     consumers: &mut CaptureConsumers<'state>,
     quiesced: Option<TerminalQuiescence>,

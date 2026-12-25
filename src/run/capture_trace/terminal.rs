@@ -5,11 +5,9 @@
 use super::super::*;
 
 /// Seals the terminal trace evidence after the drains and publishes the
-/// trace's closing lines. Every failed step is named in the returned error;
-/// the evidence still publishes: `?` is refused here, so no step can return
-/// before the closing lines unnoticed.
+/// trace's closing lines. Every failed step is named in the returned error,
+/// and no step can return before the closing lines: see [`before_publication`].
 #[allow(clippy::too_many_arguments)]
-#[deny(clippy::question_mark_used)]
 pub(super) fn seal_trace_terminal(
     context: &mut TraceTickContext<'_, '_, '_, '_, '_, '_, '_, '_, '_, '_>,
     consumers: &mut CaptureConsumers<'_>,
@@ -22,6 +20,12 @@ pub(super) fn seal_trace_terminal(
     uretprobe_override: &Option<render::UretprobeOverride>,
     poll_terminal_cancellation: &impl Fn(),
 ) -> Result<render::Evidence> {
+    let (mut evidence, reports, mut terminal_error) = before_publication(
+        || -> (
+            render::Evidence,
+            Vec<metrics::SlotReport>,
+            Option<anyhow::Error>,
+        ) {
     poll_terminal_cancellation();
     context.5.begin_tick(crate::sink::SINK_TICK_BUDGET);
     let files_until = crate::clock::now() + crate::discovery::identity::LAST_READING_TIME;
@@ -143,10 +147,12 @@ pub(super) fn seal_trace_terminal(
     // the terminal records account all drops so far (F3:
     // snapshotting first stranded the terminal flush's drops
     // outside the emitted EVIDENCE).
-    // A hard stdout error (not a closed pipe) still returns here, before the
-    // evidence is sealed.
-    #[allow(clippy::question_mark_used)]
-    flush_stdout(context.5, context.6)?;
+    // A stdout that fails for good is closed here: the `-o` file is still
+    // sealed below, and the run fails afterwards.
+    let stdout_error = flush_stdout(context.5, context.6).err();
+    if stdout_error.is_some() {
+        *context.6 = false;
+    }
     collect_sink_drops(
         context.5,
         consumers.scheduling,
@@ -259,16 +265,23 @@ pub(super) fn seal_trace_terminal(
             "terminal trace-loss report failed; trace report sealed with unknown loss accounting",
         )
     });
-    let mut terminal_error =
-        combine_terminal_errors([snapshot_error, pinned_error, watch_error, loss_error]);
+    let terminal_error = combine_terminal_errors([
+        snapshot_error,
+        pinned_error,
+        watch_error,
+        loss_error,
+        stdout_error,
+    ]);
     if *consumers.malformed_records > 0 {
         let _ = crate::sink::try_stderr_line(&format!(
             "p11scope: {} malformed ring-buffer records discarded this capture",
             *consumers.malformed_records
         ));
     }
+            (evidence, reports, terminal_error)
+        },
+    );
     // The publication itself.
-    #[allow(clippy::question_mark_used)]
     emit_trace_terminal_accounted(
         &mut evidence,
         policy,

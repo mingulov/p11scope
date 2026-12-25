@@ -160,6 +160,14 @@ pub(super) fn counted_until(stopped_ns: Option<u64>, read_started_ns: Option<u64
     Some(stopped_ns?.min(read_started_ns?))
 }
 
+/// Runs the steps of a terminal seal that come before the report is written.
+/// The closure returns plain values, so neither `?` nor `return Err` compiles
+/// in it: a failed step is carried out as a value and the report is published
+/// before the run fails.
+pub(super) fn before_publication<T>(gather: impl FnOnce() -> T) -> T {
+    gather()
+}
+
 /// Both trace health samples and the owned handoff use strict reads.
 /// Keep the error for the gap and mark all cells unknown on failure.
 pub(super) fn seal_trace_kernel(
@@ -283,7 +291,7 @@ pub(super) fn report_trace_loss<W: Write>(
     out_file: &mut Option<W>,
 ) -> Result<()> {
     report_trace_loss_with(
-        || metrics::kernel_evidence_with_gaps(session),
+        || metrics::loss_read(session),
         last_reported_loss,
         stdout,
         stdout_open,
@@ -298,15 +306,15 @@ pub(super) fn report_trace_loss<W: Write>(
 /// the last report instead of failing — the next exact tick self-heals —
 /// so only a missing map or a sink error ends the capture.
 pub(super) fn report_trace_loss_with<W: Write>(
-    read: impl FnOnce() -> Result<metrics::KernelEvidence>,
+    read: impl FnOnce() -> Result<metrics::LossRead>,
     last_reported_loss: &mut u64,
     stdout: &mut dyn Write,
     stdout_open: &mut bool,
     out_file: &mut Option<W>,
 ) -> Result<u64> {
-    let evidence = read()?;
-    let unknown = evidence.unknown_cells;
-    if let Ok(lost) = metrics::ring_loss_from_evidence(&evidence)
+    let read = read()?;
+    let unknown = read.evidence().unknown_cells;
+    if let Ok(lost) = metrics::ring_loss_from_evidence(read.evidence())
         && lost > *last_reported_loss
     {
         if let Some(line) = trace::lost_line(lost) {

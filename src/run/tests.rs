@@ -41,3 +41,4 @@ include!("tests/part_024.rs");
 include!("tests/part_025.rs");
 include!("tests/part_026.rs");
 include!("tests/part_027.rs");
+include!("tests/part_028.rs");

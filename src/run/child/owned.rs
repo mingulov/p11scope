@@ -117,13 +117,23 @@ impl Drop for Owned {
         // failed before its handoff committed) leaves a started command
         // running: `OwnedChild`'s drop resumes it and lets it live, so the
         // operator must still learn its PID.
-        if let Some(note) = self.child.as_ref().and_then(unsettled_child_note) {
+        for note in self.notes_left() {
             emit_capture_diagnostic(&note);
         }
     }
 }
 
 impl Owned {
+    /// What the operator has not been told yet when the run's state ends:
+    /// a committed handoff's note that no path printed, and a child left
+    /// running without any settlement.
+    pub(in crate::run) fn notes_left(&mut self) -> Vec<String> {
+        take_committed_handoff_note(&self.pending_handoff, &mut self.handoff_note)
+            .into_iter()
+            .chain(self.child.as_ref().and_then(unsettled_child_note))
+            .collect()
+    }
+
     /// Ends the run-member stops: the hook switches off and detaches,
     /// every held or pending member resumes, and the watchdog ends in
     /// order. Runs at the capture loop's end, before the terminal

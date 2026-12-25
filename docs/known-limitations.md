@@ -2601,14 +2601,16 @@ coverage, and the program's calls are not counted. The same gap names
 any other replaced executable file, not only providers. Restart the
 program so it maps the on-disk file.
 
-If the file is replaced during a running inventory capture instead,
-inventory keeps the program's collected edge as uncertain at the next
-pass ("absent from an incomplete scan") with the gap named, instead of
-ending the edge and reporting the module "unloaded"; coverage stays
-PARTIAL. Calls made after the replacement stay unattributed
-(`rejected demoted count` ranges) until the program is restarted and
-a new capture starts. Other programs in the same scope keep their
-edges. `profile` counts through the same replacement with
+If the file is replaced during a running `inventory`, programs that run on
+with the old file stay counted and named: p11scope still holds the file it
+had read, and the kernel says that the program maps this one. Programs
+started afterwards are counted with the new file. This does not work on an
+overlay file system (a container's own layer), on file systems whose inode
+numbers can repeat (FUSE, network file systems, 9p), or without the right to
+read `/proc/<pid>/map_files`. There inventory keeps what it had counted, marks
+the use as uncertain at the next pass ("absent from an incomplete scan"), and
+later calls stay in gaps (`rejected demoted count`) until the program is
+restarted and a new capture starts. `profile` counts through the same replacement with
 PARTIAL coverage and a "provider file changed during capture" gap.
 After the upgrade settles, restart the program and re-run an inventory
 capture.

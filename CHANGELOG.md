@@ -24,6 +24,9 @@ versioned separately and are opaque, exact dispatch keys.
   file is now read again in small steps. With the same content everything goes
   on, and no gap is reported. Calls made while it is read are reported a
   moment later, under the program that made them.
+- After a package update during `inventory`, a running program that goes on
+  with the old library file lost its name at the next scan. It now keeps it,
+  and programs started afterwards are counted with the new file.
 - When the content of a provider library does change during `inventory`, the
   calls made before stay with the old file, the new content is counted as a
   new file, and the calls that belong to neither for certain are in one gap

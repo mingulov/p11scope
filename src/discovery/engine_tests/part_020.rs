@@ -546,7 +546,7 @@ fn slot_sizing_summary_speaks_only_when_downsized() {
     assert_eq!(
         format_slot_sizing_summary(&sizing),
         Some(
-            "p11scope: attach slots sized to 662 of 2112 (STATS budget 64 MiB at 256 possible CPUs, 2 GiB RAM)"
+            "p11scope: attach slots sized to 662 of 2112 (STATS budget 64 MiB at 256 possible CPUs)"
                 .to_string()
         )
     );

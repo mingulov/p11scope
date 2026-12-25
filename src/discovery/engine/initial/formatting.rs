@@ -51,13 +51,11 @@ pub(crate) fn format_slot_sizing_summary(sizing: &crate::capacity::SlotSizing) -
         return None;
     }
     const MIB: u64 = 1024 * 1024;
-    const GIB: u64 = 1024 * 1024 * 1024;
     Some(format!(
-        "p11scope: attach slots sized to {} of {} (STATS budget {} MiB at {} possible CPUs, {} GiB RAM)",
+        "p11scope: attach slots sized to {} of {} (STATS budget {} MiB at {} possible CPUs)",
         sizing.effective_slots,
         sizing.requested_slots,
         sizing.budget_bytes / MIB,
         sizing.possible_cpus,
-        sizing.mem_total_bytes / GIB,
     ))
 }

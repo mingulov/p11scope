@@ -57,6 +57,9 @@ versioned separately and are opaque, exact dispatch keys.
 - `scripts/getter-manifest.py` took the first of several functions with the
   same getter name without a word, so the calls of a second provider in the
   program were not counted. It now refuses such a name.
+- `inventory -v` gave a number of caller images behind "unidentified use"
+  that counted records, not images. The number is gone; the next line lists
+  the processes.
 - `inventory --event-log` with a bare file name such as `events.jsonl`, in a
   directory where an earlier run had left rotated files, lost the event log
   at the first rotation: the run numbered its rotations from 1 again, found

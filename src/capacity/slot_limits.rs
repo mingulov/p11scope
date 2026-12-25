@@ -151,10 +151,10 @@ pub fn mem_total_bytes() -> Result<u64, String> {
 }
 
 /// Size the Detailed ceiling for this host. Possible CPUs are required (a
-/// per-CPU table cannot be sized blind), while an unreadable MemTotal falls
-/// back to exactly the 64 MiB floor budget rather than refusing the capture.
+/// per-CPU table cannot be sized blind), while an unreadable MemTotal is
+/// reported as 0 and gives the 64 MiB floor budget rather than a refusal.
 pub fn sizing_for_host() -> Result<SlotSizing, String> {
     let cpus = host_possible_cpus()?;
-    let mem = mem_total_bytes().unwrap_or(STATS_BUDGET_FLOOR_BYTES * 100);
+    let mem = mem_total_bytes().unwrap_or(0);
     Ok(size_detailed_slots(cpus, mem))
 }

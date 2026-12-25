@@ -164,7 +164,7 @@ object. Captures whose default ceiling loads unchanged omit it
 (absent, never null). Its keys are `requested_slots` (the compiled
 ceiling), `effective_slots` (the loaded ceiling, never below 512),
 `possible_cpus` (Linux possible CPUs, the per-CPU multiplier),
-`mem_total_bytes` (host RAM), `budget_bytes`
+`mem_total_bytes` (host RAM; 0: not measured), `budget_bytes`
 (`max(64 MiB, 1% of MemTotal)`), and `stats_bytes` (STATS plus RV
 bytes at the effective count). The key is informational only: it
 never feeds shares, verdicts, `gap_classes` or `completeness`, and

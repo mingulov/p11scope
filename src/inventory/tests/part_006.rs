@@ -406,7 +406,7 @@ fn text_module_detail_states_unbound_entry_lower_bound() {
         crate::cli::TextVerbosity::Verbose,
     );
     assert!(
-        text.contains("unidentified use: at least 744 entries observed (1 caller image)"),
+        text.contains("unidentified use: at least 744 entries observed\n"),
         "module detail states the unbound lower bound:\n{text}"
     );
 }

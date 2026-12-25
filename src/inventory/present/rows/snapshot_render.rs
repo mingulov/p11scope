@@ -493,10 +493,8 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
             if unidentified && unbound.entries > 0 {
                 let _ = writeln!(
                     out,
-                    "  unidentified use: at least {} entries observed ({} caller image{})",
-                    unbound.entries,
-                    unbound.rows,
-                    if unbound.rows == 1 { "" } else { "s" }
+                    "  unidentified use: at least {} entries observed",
+                    unbound.entries
                 );
                 // Part C: every collected host pid with its first-call
                 // time, oldest first. Historical host numbers, never

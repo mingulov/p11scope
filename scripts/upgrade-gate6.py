@@ -602,7 +602,7 @@ OBSERVED_LABEL = "observed"
 # Canonical exact counted-edge shape (allowlist, not a checklist): the
 # entries keys the producer always emits (src/inventory/mod.rs
 # edge_json/coverage_json) with the value/type rule each carries on an
-# exact edge. The key sets equal the shipped schema's required sets
+# exact edge. The key sets equal the shipped schema's key sets
 # (docs/schema/inventory-v1.schema.json, additionalProperties false at
 # both levels; pinned by test_exact_shape_matches_shipped_schema). A
 # count is exact only when the whole edge object matches this shape
@@ -615,7 +615,11 @@ EXACT_ENTRIES_KEYS = frozenset({
 })
 EXACT_COVERAGE_KEYS = frozenset({
     "detail", "first_ns", "lossy", "reason", "since_ns", "state",
-    "until_ns",
+    "until_ns", "uncounted_before_ns", "maybe_uncounted_before_ns",
+})
+# Not written before v0.8.3: a report of an older build has none of them.
+ADDED_COVERAGE_KEYS = frozenset({
+    "uncounted_before_ns", "maybe_uncounted_before_ns",
 })
 
 BEFORE_ADMISSION_WINDOW_S = 5.0
@@ -862,7 +866,9 @@ def child_usage(document: dict, pid: int, tier: str,
     cap exactly EXACT_EDGE_CAP; saturated/in_flight/lossy False;
     first/last-seen integer nanoseconds, ordered; observation
     observed; coverage counted with integer since_ns and null
-    until/first/reason/detail), read post-stop. reason is None when
+    until/first/reason/detail; the two before-the-watch instants of
+    v0.8.3 null or an integer, at most one, and both absent in a
+    report of an older build), read post-stop. reason is None when
     measured, else the typed first mismatch (entries.<key>,
     entries.coverage.<key>, post_stop, edges, or tier:<tier>).
     Folds carry no per-child usage record (folded identities and
@@ -922,6 +928,8 @@ def child_usage(document: dict, pid: int, tier: str,
         coverage = entries.get("coverage")
         if not isinstance(coverage, dict):
             return False, None, "entries.coverage"
+        if not ADDED_COVERAGE_KEYS & set(coverage):
+            coverage = {**dict.fromkeys(ADDED_COVERAGE_KEYS), **coverage}
         if set(coverage) != EXACT_COVERAGE_KEYS:
             return False, None, _shape_reason(
                 "entries.coverage", coverage, EXACT_COVERAGE_KEYS)
@@ -946,6 +954,15 @@ def child_usage(document: dict, pid: int, tier: str,
         detail = coverage.get("detail")
         if detail is not None:
             return False, None, "entries.coverage.detail"
+        # Calls before this instant are in neither build's count. An older
+        # build does not say so, so it cannot make the newer one unmeasured.
+        missing = coverage.get("uncounted_before_ns")
+        if missing is not None and not (_exact_int(missing) and missing > 0):
+            return False, None, "entries.coverage.uncounted_before_ns"
+        may_be = coverage.get("maybe_uncounted_before_ns")
+        if may_be is not None and not (
+                _exact_int(may_be) and may_be > 0 and missing is None):
+            return False, None, "entries.coverage.maybe_uncounted_before_ns"
         return True, count, None
     # No per-child fold record exists in the product; a shared
     # aggregate (counted, witnessed or watched) never proves an

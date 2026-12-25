@@ -71,10 +71,13 @@ EXIT = {"qualified": 0, "failed": 1, "nonqualifying": 2, "usage": 64}
 
 # --- inventory-v1 snapshot ---------------------------------------------------
 # Seven keys since Task 6 C3: `until_ns` is null while capture runs and, after a
-# stop, the frozen end of a watched interval (`since_ns..until_ns`).
+# stop, the frozen end of a watched interval (`since_ns..until_ns`). Nine since
+# v0.8.3: calls before the instant in EARLIER_CALLS_KEYS are missing, or may be.
 # The last reading of the counters and what waits for it take at most this long.
 LAST_READING_NS = 1_000_000_000
-COVERAGE_KEYS = frozenset({"state", "since_ns", "until_ns", "first_ns", "lossy", "reason", "detail"})
+EARLIER_CALLS_KEYS = ("uncounted_before_ns", "maybe_uncounted_before_ns")
+COVERAGE_KEYS = frozenset({"state", "since_ns", "until_ns", "first_ns", "lossy", "reason", "detail",
+                           *EARLIER_CALLS_KEYS})
 COVERAGE_STATES = frozenset({"counted", "witnessed", "watched_no_use", "unknown"})
 WATCH_STATE = "watched_no_use"
 UNKNOWN_STATE = "unknown"
@@ -935,10 +938,11 @@ def coverage(edge):
 
 
 def coverage_ok(edge):
-    """The documented seven keys, a known state, and fields valid for the
+    """The documented nine keys, a known state, and fields valid for the
     state (O5, grounded in inventory/mod.rs coverage_json: until_ns on a
     watched interval or a counted row that ended, since_ns on counted and
-    watched, first_ns on witnessed, lossy on counted; anything else is
+    watched, first_ns on witnessed, lossy on counted, at most one of the
+    earlier-calls instants on counted and watched; anything else is
     an invented boundary). A counted feed whose sole loss cause is a clean
     PID-target exit carries that detail with lossy True; any other counted
     detail is malformed."""
@@ -949,6 +953,10 @@ def coverage_ok(edge):
     since, until = cov.get("since_ns"), cov.get("until_ns")
     first, lossy = cov.get("first_ns"), cov.get("lossy")
     reason, detail = cov.get("reason"), cov.get("detail")
+    earlier = [cov.get(key) for key in EARLIER_CALLS_KEYS if cov.get(key) is not None]
+    if earlier and not (len(earlier) == 1 and type(earlier[0]) is int and earlier[0] > 0
+                        and state in ("counted", WATCH_STATE)):
+        return False
     if state == "counted":
         if not (isinstance(since, int) and (until is None or (isinstance(until, int) and until >= since))
                 and first is None
@@ -4585,7 +4593,8 @@ class Synth:
                             "last_seen_ns": None, "in_flight": False,
                             "observation": "unknown (usage observation unavailable)",
                             "coverage": {"state": "unknown", "since_ns": None, "until_ns": None, "first_ns": None, "lossy": None,
-                                         "reason": "scan_only", "detail": None}},
+                                         "reason": "scan_only", "detail": None,
+                                         **dict.fromkeys(EARLIER_CALLS_KEYS)}},
                 "semantics": "unknown (semantic capture withheld)", "mechanisms": None, "operations": None}
 
     def caller(self, cid, pid, start, gen, exe, native, lifecycle, first, end, retired):
@@ -5239,6 +5248,16 @@ def self_test():
             cov["until_ns"] = cov["since_ns"]
         case("coverage-until-not-after-since", "COVERAGE-SHAPE", until_before_since)
 
+        def earlier_calls(**instants):
+            def put(s, d, dash):
+                _edge(d, cid(s, "P1"), s.mid["A"])["entries"]["coverage"].update(instants)
+            return put
+        case("coverage-calls-missing", None, earlier_calls(uncounted_before_ns=T0))
+        case("coverage-calls-may-be-missing", None, earlier_calls(maybe_uncounted_before_ns=T0))
+        case("coverage-calls-missing-and-may-be", "COVERAGE-SHAPE",
+             earlier_calls(uncounted_before_ns=T0, maybe_uncounted_before_ns=T0))
+        case("coverage-calls-missing-true", "COVERAGE-SHAPE", earlier_calls(uncounted_before_ns=True))
+
         # v0.7.0 PID exit: a counted feed whose sole loss cause is a clean
         # PID-target exit carries lossy True with detail "the PID target
         # exited" (src/inventory/mod.rs coverage_json). Any other counted
@@ -5761,7 +5780,8 @@ def self_test():
             return {"mapping": {"state": MAPPING_LIVE}, "operations": None,
                     "entries": {"count": 5, "last_seen_ns": last, "in_flight": False, "observation": "observed",
                                 "coverage": {"state": "counted", "since_ns": T0, "until_ns": None, "first_ns": None,
-                                             "lossy": False, "reason": None, "detail": None}}}
+                                             "lossy": False, "reason": None, "detail": None,
+                                             **dict.fromkeys(EARLIER_CALLS_KEYS)}}}
 
         # (Choice 3 re-ruled: activity is per-pass; the window survives
         # only in the dashboard display, which self-test frames cover.)

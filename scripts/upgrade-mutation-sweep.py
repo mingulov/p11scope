@@ -361,6 +361,20 @@ MUTATIONS = [
         "killer": "UpgradeGate6LedgerTests.test_exact_shape_table_from_live_edge",
     },
     {
+        "site": "measured missing-calls gate",
+        "file": "scripts/upgrade-gate6.py",
+        "old": "        if missing is not None and not (_exact_int(missing) and missing > 0):",
+        "new": "        if False:",
+        "killer": "UpgradeGate6LedgerTests.test_exact_shape_table_from_live_edge",
+    },
+    {
+        "site": "older build without the earlier-calls keys",
+        "file": "scripts/upgrade-gate6.py",
+        "old": "        if not ADDED_COVERAGE_KEYS & set(coverage):",
+        "new": "        if False:",
+        "killer": "UpgradeGate6LedgerTests.test_exact_shape_table_from_live_edge",
+    },
+    {
         "site": "measured reason gate",
         "file": "scripts/upgrade-gate6.py",
         "old": "        if reason is not None:",

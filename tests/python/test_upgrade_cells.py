@@ -240,6 +240,8 @@ def ledgered_doc(*, n_rows=LEDGER_CHILD_COUNT, first_pid=4242, measured=True,
                     "since_ns": 0,
                     "state": coverage_state,
                     "until_ns": None,
+                    "uncounted_before_ns": None,
+                    "maybe_uncounted_before_ns": None,
                 },
                 "first_seen_ns": 110,
                 "in_flight": False,
@@ -4110,6 +4112,12 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
         self.assertFalse(coverage_schema["additionalProperties"])
         self.assertEqual(
             set(self.gate6.EXACT_COVERAGE_KEYS),
+            set(coverage_schema["properties"]),
+        )
+        # An older report has none of the added keys and stays valid.
+        self.assertEqual(
+            set(self.gate6.EXACT_COVERAGE_KEYS)
+            - set(self.gate6.ADDED_COVERAGE_KEYS),
             set(coverage_schema["required"]),
         )
         self.assertEqual(self.gate6.EXACT_EDGE_CAP, 18446744073709551615)
@@ -4194,6 +4202,13 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
                 for key in path[:-1]:
                     node = node[key]
                 node[path[-1]] = value
+            return apply
+
+        def earlier_calls(missing, may_be):
+            def apply(entries):
+                entries["coverage"].update(
+                    uncounted_before_ns=missing,
+                    maybe_uncounted_before_ns=may_be)
             return apply
 
         cases = [
@@ -4321,8 +4336,33 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
             ("coverage extra key",
              set_value(("coverage", "bogus"), 1),
              "entries.coverage.bogus"),
+            ("missing calls alone",
+             set_value(("coverage", "uncounted_before_ns"), 5),
+             "entries.coverage.maybe_uncounted_before_ns"),
+            ("missing calls true",
+             earlier_calls(True, None),
+             "entries.coverage.uncounted_before_ns"),
+            ("missing calls zero",
+             earlier_calls(0, None),
+             "entries.coverage.uncounted_before_ns"),
+            ("missing and may be",
+             earlier_calls(5, 5),
+             "entries.coverage.maybe_uncounted_before_ns"),
+            ("may be missing str",
+             earlier_calls(None, "5"),
+             "entries.coverage.maybe_uncounted_before_ns"),
         ]
-        self.assertEqual(len(cases), 64)
+        self.assertEqual(len(cases), 69)
+        # A report since v0.8.3 has the two instants, and they do not
+        # change the count.
+        for missing, may_be in [(None, None), (5, None), (None, 5)]:
+            entries = copy.deepcopy(clean)
+            earlier_calls(missing, may_be)(entries)
+            self.assertEqual(
+                self.gate6.child_usage(
+                    exact_shape_doc(entries), LIVE_EXACT_PID, "row",
+                    post_stop=True),
+                (True, LIVE_EXACT_COUNT, None))
         for name, mutate, expected in cases:
             with self.subTest(name=name):
                 entries = copy.deepcopy(clean)

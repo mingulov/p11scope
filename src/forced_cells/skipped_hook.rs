@@ -26,6 +26,7 @@ struct Recording {
     made: Vec<u64>,
     gate_ns: u64,
     skipped_by: u64,
+    _kept: pkcs11::KeptWhenRed,
 }
 
 /// A program signs while bursts of program starts make the kernel skip the
@@ -96,18 +97,32 @@ fn record_skips() -> Recording {
         .map(|call| call.ns)
         .collect();
     made.sort_unstable();
+    let said = observer.said();
+    let kept = pkcs11::KeptWhenRed::new(&folder, &said);
     let Some(skipped_by) = skipped_by else {
         disturb::not_run("the kernel ran the program-change hook at every start");
     };
+    let report = pkcs11::report(&out);
+    let stop_line = said.lines().find(|line| line.contains("semantic calls: "));
+    eprintln!("{}", stop_line.unwrap_or("no stop line"));
+    if let (Some(first), Some(last)) = (made.first(), made.last()) {
+        pkcs11::print_times(
+            &report,
+            inode,
+            *first,
+            &[("gate", gate_ns), ("last call", *last)],
+        );
+    }
     Recording {
         status,
-        said: observer.said(),
-        report: pkcs11::report(&out),
+        said,
+        report,
         inode,
         signer: signer.pid(),
         made,
         gate_ns,
         skipped_by,
+        _kept: kept,
     }
 }
 
@@ -127,6 +142,7 @@ fn privileged_forced_skipped_program_change_hook_does_not_end_the_recording() {
         made,
         gate_ns,
         skipped_by,
+        _kept,
     } = record_skips();
     assert!(
         status.success(),

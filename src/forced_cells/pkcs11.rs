@@ -472,8 +472,9 @@ pub(super) fn named_in_gaps(report: &serde_json::Value, processes: &[u32]) -> u6
 }
 
 /// The calls of one library file that the recorder of key operations has in
-/// its rows, and those of `process` it names in a gap because they got none. Prints both one by one, so that a
-/// failed comparison shows where the calls went.
+/// its rows, and those of `process` it names in a gap because they got none.
+/// Prints both one by one, so that a failed comparison shows where the calls
+/// went.
 pub(super) fn key_operation_calls(
     report: &serde_json::Value,
     inode: u64,
@@ -524,6 +525,82 @@ pub(super) fn key_operation_calls(
         })
         .sum();
     (rows, named)
+}
+
+/// What a cell saw, put into a folder that stays when the cell fails: the
+/// report, the observer's lines and the calls that were really made.
+pub(super) struct KeptWhenRed {
+    files: Vec<(&'static str, String)>,
+}
+
+impl KeptWhenRed {
+    pub(super) fn new(folder: &Path, said: &str) -> Self {
+        let mut files = vec![("observer.stderr", said.to_string())];
+        for name in ["report.json", "truth.txt"] {
+            if let Ok(text) = std::fs::read_to_string(folder.join(name)) {
+                files.push((name, text));
+            }
+        }
+        Self { files }
+    }
+}
+
+impl Drop for KeptWhenRed {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            return;
+        }
+        let Ok(folder) = tempfile::Builder::new().prefix("red-cell.").tempdir() else {
+            return eprintln!("nothing kept: no folder for it");
+        };
+        let folder = folder.keep();
+        // The cell runs as root; whoever started it reads what it left.
+        let open = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        let _ = std::fs::set_permissions(&folder, open);
+        for (name, text) in &self.files {
+            if let Err(error) = std::fs::write(folder.join(name), text) {
+                eprintln!("not kept: {name}: {error}");
+            }
+        }
+        eprintln!("kept in {}", folder.display());
+    }
+}
+
+/// Print when things happened, in seconds after the first call: `others`,
+/// then what the report says of the library. The report has no time for a
+/// hook, only for the first and the last moment a program was counted.
+pub(super) fn print_times(
+    report: &serde_json::Value,
+    inode: u64,
+    first_call: u64,
+    others: &[(&str, u64)],
+) {
+    let print = |what: &str, ns: Option<u64>| match ns {
+        Some(ns) => eprintln!("{what}: {:+.3} s", (ns as f64 - first_call as f64) / 1e9),
+        None => eprintln!("{what}: not told"),
+    };
+    for (what, ns) in others {
+        print(what, Some(*ns));
+    }
+    for name in ["started_ns", "ended_ns"] {
+        print(name, report["observation"][name].as_u64());
+    }
+    let module = module(report, inode);
+    for edge in list(report, "edges") {
+        if edge["module"] == module["id"] {
+            let coverage = &edge["entries"]["coverage"];
+            let count = &edge["entries"]["count"];
+            eprintln!(
+                "counted for {}: {count}",
+                process_of(report, &edge["caller"])
+            );
+            print("  mapping seen", edge["mapping"]["first_seen_ns"].as_u64());
+            print("  first count", edge["entries"]["first_seen_ns"].as_u64());
+            print("  last count", edge["entries"]["last_seen_ns"].as_u64());
+            print("  counted since", coverage["since_ns"].as_u64());
+            print("  counted until", coverage["until_ns"].as_u64());
+        }
+    }
 }
 
 /// Print each wait of the key history that its watchdog had to end.

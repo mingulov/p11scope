@@ -7,6 +7,8 @@ mod watch_close;
 pub(super) use watch_close::prearm_stop_ns;
 
 mod handoff_error;
+#[cfg(test)]
+pub(crate) use handoff_error::HANDOFF_REASONS;
 mod settle;
 pub(in crate::run) use handoff_error::{
     HANDOFF_GAP_COUNTER_COLLECTION, HANDOFF_GAP_EVENTS_DRAIN, HANDOFF_GAP_KERNEL_EVIDENCE,

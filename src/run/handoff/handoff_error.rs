@@ -12,46 +12,46 @@ pub(in crate::run) const HANDOFF_STEP_EXEC: &str = "exec handoff";
 
 pub(in crate::run) const HANDOFF_STEP_POST_RELEASE: &str = "post-release pause revalidation";
 
-/// Finite owned-handoff gap vocabulary (schema v3): every reason the
-/// handoff seals file in `evidence.skipped[]`, so a handoff `-o` JSON
-/// validates against the published closed enum. The failed step rides
-/// in `name` (one of `HANDOFF_STEP_*`); drain and read failures ride
-/// under their own gap subjects below.
-pub(in crate::run) const HANDOFF_REASON_STEP_PROFILE: &str = "the owned startup step failed before the capture loop; the report holds what was captured up to the failure";
+/// Declares the reasons, and for the schema test the list of all of them.
+macro_rules! handoff_reasons {
+    ($($(#[$doc:meta])* $name:ident = $text:expr;)*) => {
+        $($(#[$doc])* pub(in crate::run) const $name: &str = $text;)*
+        #[cfg(test)]
+        pub(crate) const HANDOFF_REASONS: &[&str] = &[$($name),*];
+    };
+}
 
-pub(in crate::run) const HANDOFF_REASON_STEP_TRACE: &str = "the owned startup step failed before the capture loop; the trace holds what was captured up to the failure";
-
-pub(in crate::run) const HANDOFF_REASON_IDENTITY: &str =
-    "the terminal identity recheck failed; provider sameness is unproven";
-
-pub(in crate::run) const HANDOFF_REASON_TAIL_RETIRE: &str =
-    "the reaped child's tail could not be retired; its events may be missing or double-counted";
-
-pub(in crate::run) const HANDOFF_REASON_TAIL_CANCELLED: &str =
-    "the reaped child's tail drain was cancelled; its events are unproven";
-
-/// The root-tail drain deadline passed (never a cancellation: a deadline
-/// is never relabeled as one).
-pub(in crate::run) const HANDOFF_REASON_TAIL_DEADLINE: &str =
-    "the reaped child's tail drain reached its deadline; its events are unproven";
-
-pub(in crate::run) const HANDOFF_REASON_TAIL_DRAIN: &str =
-    "the reaped child's tail drain failed; its events are unproven";
-
-pub(in crate::run) const HANDOFF_REASON_EVENTS_DRAIN: &str =
-    "the terminal event drain failed; calls past the failure are unproven";
-
-pub(in crate::run) const HANDOFF_REASON_EVENTS_OPEN: &str =
-    "the EVENTS reader could not be opened; calls are unproven";
-
-pub(in crate::run) const HANDOFF_REASON_COUNTER: &str =
-    "the terminal counter read failed; counts are unproven";
-
-pub(in crate::run) const HANDOFF_REASON_RING_LOSS: &str =
-    "the ring-loss line could not be emitted; loss is unproven";
-
-pub(in crate::run) const HANDOFF_REASON_KERNEL: &str =
-    "the terminal kernel evidence read failed; loss is unproven";
+// Finite owned-handoff gap vocabulary (schema v3): every reason the
+// handoff seals file in `evidence.skipped[]`, so a handoff `-o` JSON
+// validates against the published closed enum. The failed step rides
+// in `name` (one of `HANDOFF_STEP_*`); drain and read failures ride
+// under their own gap subjects below.
+handoff_reasons! {
+    HANDOFF_REASON_STEP_PROFILE = "the owned startup step failed before the capture loop; the report holds what was captured up to the failure";
+    HANDOFF_REASON_STEP_TRACE = "the owned startup step failed before the capture loop; the trace holds what was captured up to the failure";
+    HANDOFF_REASON_IDENTITY =
+        "the terminal identity recheck failed; provider sameness is unproven";
+    HANDOFF_REASON_TAIL_RETIRE =
+        "the reaped child's tail could not be retired; its events may be missing or double-counted";
+    HANDOFF_REASON_TAIL_CANCELLED =
+        "the reaped child's tail drain was cancelled; its events are unproven";
+    /// The root-tail drain deadline passed (never a cancellation: a deadline
+    /// is never relabeled as one).
+    HANDOFF_REASON_TAIL_DEADLINE =
+        "the reaped child's tail drain reached its deadline; its events are unproven";
+    HANDOFF_REASON_TAIL_DRAIN =
+        "the reaped child's tail drain failed; its events are unproven";
+    HANDOFF_REASON_EVENTS_DRAIN =
+        "the terminal event drain failed; calls past the failure are unproven";
+    HANDOFF_REASON_EVENTS_OPEN =
+        "the EVENTS reader could not be opened; calls are unproven";
+    HANDOFF_REASON_COUNTER =
+        "the terminal counter read failed; counts are unproven";
+    HANDOFF_REASON_RING_LOSS =
+        "the ring-loss line could not be emitted; loss is unproven";
+    HANDOFF_REASON_KERNEL =
+        "the terminal kernel evidence read failed; loss is unproven";
+}
 
 /// Gap subjects the handoff seals file under (the oracle bounds these
 /// beside `discovery subject`; the failed step itself rides in `name`

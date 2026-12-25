@@ -207,27 +207,6 @@ fn every_gap_counter_files_its_cause_in_its_class() {
     assert_eq!(classes.open_calls, 1);
 }
 
-/// The words the owned-handoff seals file straight into `skipped[]`, read
-/// where they are declared (the lint gate refuses an unused constant).
-fn handoff_reasons() -> Vec<String> {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/src/run/handoff/handoff_error.rs"
-    );
-    let source = std::fs::read_to_string(path).unwrap();
-    source
-        .split("const HANDOFF_REASON_")
-        .skip(1)
-        .map(|declaration| {
-            declaration
-                .split('"')
-                .nth(1)
-                .expect("a quoted reason")
-                .to_owned()
-        })
-        .collect()
-}
-
 /// Every internal skip publishes the reason named here, only a function row
 /// keeps a caller-supplied name, and what these rows and the handoff seals
 /// publish is the v3 schema's closed enum, no more and no less.
@@ -584,7 +563,10 @@ fn every_internal_skip_publishes_a_documented_reason() {
         NULL_POINTER_REASON,
     );
 
-    let mut published: std::collections::BTreeSet<String> = handoff_reasons().into_iter().collect();
+    let mut published: std::collections::BTreeSet<String> = crate::run::HANDOFF_REASONS
+        .iter()
+        .map(|reason| (*reason).to_owned())
+        .collect();
     for (subject, reason, public) in rows {
         let out = capture_skipped_out(&Skipped {
             subject: subject.into(),

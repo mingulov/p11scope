@@ -8,8 +8,6 @@
 //! it records nothing and local behavior is unchanged.
 
 #[cfg(test)]
-pub(crate) mod capture_text;
-#[cfg(test)]
 pub(crate) mod fn_prefix;
 #[cfg(test)]
 pub(crate) mod half_loaded;

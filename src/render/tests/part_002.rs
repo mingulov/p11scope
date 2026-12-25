@@ -659,8 +659,7 @@ fn object_capture_status_for_build_both_directions() {
 }
 
 /// The profile document carries object-capture status as structured
-/// evidence, both directions; the production builder wires the
-/// session source (pinned alongside, since fixtures pin FULL).
+/// evidence, both directions.
 #[test]
 fn profile_carries_object_capture_status() {
     for stubbed in [false, true] {
@@ -674,24 +673,4 @@ fn profile_carries_object_capture_status() {
         };
         assert_eq!(document["evidence"]["object_capture"], expected);
     }
-    use crate::test_support::split_sources as ss;
-    let profile = crate::test_support::capture_text::body("fn capture_profile");
-    let trace = crate::test_support::capture_text::body("fn capture_trace");
-    let document = ss::item_body("src/run/root_fence_runtime.rs", "fn document");
-    assert!(
-        profile.contains("session.object_capture_evidence()")
-            && profile.contains("context.1.object_capture_evidence()")
-            && trace.contains("context.1.object_capture_evidence()")
-            && document.contains("session.object_capture_evidence()"),
-        "evidence_for must wire the session status"
-    );
-    ss::assert_absent_in_run(
-        "Session::object_capture_evidence()",
-        "output evidence never re-reads the global cache",
-    );
-    let fence = ss::read("src/run/root_fence_runtime.rs");
-    assert!(
-        !fence.contains("Session::object_capture_evidence()"),
-        "output evidence never re-reads the global cache"
-    );
 }

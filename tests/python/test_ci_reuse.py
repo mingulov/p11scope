@@ -1,0 +1,608 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+"""The rules of the CI workflows, and the plan and gate scripts behind them.
+
+The rules are checked on the parsed workflows, never on their wording: what
+runs, what is asked by a gate, what a stored key claims, how many runners one
+commit takes and what a job is allowed to do.
+
+    python3 -I tests/python/test_ci_reuse.py -v
+"""
+
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOWS = ROOT / ".github" / "workflows"
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, ROOT / path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+PLAN = load("reuse_plan", "scripts/ci/reuse_plan.py")
+GATE = load("reuse_gate", "scripts/ci/reuse_gate.py")
+SHARDS = load("privileged_shards", "scripts/ci/privileged_shards.py")
+TABLE = json.loads((ROOT / "scripts/ci/reuse-groups.json").read_text())
+
+
+def parse(name):
+    document = yaml.safe_load((WORKFLOWS / name).read_text())
+    # YAML reads the key `on` as true.
+    document["on"] = document.pop(True, document.get("on"))
+    return document
+
+
+ALL = {path.name: parse(path.name) for path in sorted(WORKFLOWS.glob("*.yml"))}
+# The workflows that test a commit and reuse earlier results.
+REUSING = {name: ALL[f"{name}.yml"] for name in TABLE["workflows"]}
+TRACKED = sorted(subprocess.run(["git", "-C", str(ROOT), "ls-files"], check=True,
+                                capture_output=True, text=True).stdout.splitlines())
+
+
+def called(job):
+    """The local workflow a job calls, or None."""
+    uses = job.get("uses", "")
+    return uses.rsplit("/", 1)[1] if uses.startswith("./.github/workflows/") else None
+
+
+def needs(job):
+    wanted = job.get("needs", [])
+    return [wanted] if isinstance(wanted, str) else list(wanted)
+
+
+def files_of(workflow, job_id):
+    """(workflow file, job) pairs behind one job, a called workflow expanded."""
+    job = ALL[f"{workflow}.yml"]["jobs"][job_id]
+    name = called(job)
+    if name is None:
+        return [(f"{workflow}.yml", job)]
+    return [(name, inner) for inner in ALL[name]["jobs"].values()]
+
+
+def steps_of(workflow, job_id):
+    return [(name, step) for name, job in files_of(workflow, job_id)
+            for step in job.get("steps", [])]
+
+
+class Plan(unittest.TestCase):
+    TABLE = {
+        "sets": {"known": ["docs/**"], "test_only": ["src/**/*tests/**"]},
+        "workflows": {"w": {
+            "gates": {"gate": ["code", "all"], "gate-full": ["full"]},
+            "groups": {
+                "code": {"jobs": ["build"], "include": ["src/**"], "exclude": ["@test_only"],
+                         "variant": ["campaign"]},
+                "all": {"jobs": ["test"], "include": ["**"]},
+                "full": {"jobs": ["full"], "include": ["src/**"], "on_request": True},
+            }}},
+    }
+    ENTRIES = {"src/a.rs": "100644 aa", "src/x/tests/t.rs": "100644 bb", "docs/d.md": "100644 cc"}
+
+    def plan(self, entries=None, lookup=lambda name: None, **options):
+        return PLAN.plan(self.TABLE, "w", entries or self.ENTRIES, lookup, **options)
+
+    def keys_after(self, path, content="100644 ff"):
+        before = self.plan()["keys"]
+        after = self.plan({**self.ENTRIES, path: content})["keys"]
+        return {name for name in before if before[name] != after[name]}
+
+    def test_without_a_stored_key_every_requested_group_runs(self):
+        result = self.plan()
+        self.assertEqual(result["state"], {"code": "run", "all": "run", "full": "off"})
+        self.assertEqual(result["gates"], {"gate": "run", "gate-full": "off"})
+
+    def test_a_stored_key_covers_the_group_and_names_the_run(self):
+        result = self.plan(lookup=lambda name: 7)
+        self.assertEqual(result["state"], {"code": "covered", "all": "covered", "full": "off"})
+        self.assertEqual(result["covered_by"], {"code": 7, "all": 7})
+        self.assertEqual(result["gates"]["gate"], "covered")
+
+    def test_reuse_off_runs_although_a_key_is_stored(self):
+        result = self.plan(lookup=lambda name: 7, reuse=False)
+        self.assertEqual(result["state"]["code"], "run")
+
+    def test_only_enable_and_idle(self):
+        only = self.plan(only=["full"])
+        self.assertEqual(only["state"], {"code": "off", "all": "off", "full": "run"})
+        self.assertEqual(only["gates"], {"gate": "off", "gate-full": "run"})
+        self.assertEqual(self.plan(enable=["full"])["state"]["full"], "run")
+        self.assertEqual(set(self.plan(idle=True)["state"].values()), {"off"})
+        with self.assertRaises(ValueError):
+            self.plan(only=["nothing"])
+
+    def test_a_key_follows_the_paths_of_its_group_only(self):
+        self.assertEqual(self.keys_after("src/a.rs"), {"code", "all", "full"})
+        self.assertEqual(self.keys_after("src/x/tests/t.rs"), {"all", "full"})
+        self.assertEqual(self.keys_after("docs/d.md"), {"all"})
+        self.assertEqual(self.keys_after("src/a.rs", "100755 aa"), {"code", "all", "full"})
+
+    def test_a_path_that_no_group_names_changes_every_key(self):
+        self.assertEqual(self.keys_after("new-folder/file"), {"code", "all", "full"})
+
+    def test_a_variant_changes_the_key(self):
+        default = self.plan(variants={"campaign": "default"})["keys"]
+        long = self.plan(variants={"campaign": "long"})["keys"]
+        self.assertNotEqual(default["code"], long["code"])
+        self.assertEqual(default["all"], long["all"])
+
+    def artifact(self, **changes):
+        run = {"id": 11, "repository_id": 5, "head_repository_id": 5}
+        run.update(changes.pop("run", {}))
+        return {"name": "n", "expired": False, "workflow_run": run, **changes}
+
+    def lookup(self, *artifacts):
+        return PLAN.covering_run(lambda path: {"artifacts": list(artifacts)}, "o/r", "5", "n")
+
+    def test_an_artifact_of_this_repository_covers(self):
+        self.assertEqual(self.lookup(self.artifact()), 11)
+
+    def test_a_key_uploaded_by_a_fork_pull_request_does_not_cover(self):
+        self.assertIsNone(self.lookup(self.artifact(run={"head_repository_id": 6})))
+        self.assertIsNone(self.lookup(self.artifact(run={"repository_id": 6, "head_repository_id": 6})))
+
+    def test_expired_renamed_or_malformed_artifacts_do_not_cover(self):
+        self.assertIsNone(self.lookup(self.artifact(expired=True)))
+        self.assertIsNone(self.lookup(self.artifact(name="other")))
+        self.assertIsNone(self.lookup({"name": "n", "expired": False}))
+        self.assertIsNone(self.lookup())
+
+    def test_an_api_error_means_run(self):
+        def broken(path):
+            raise subprocess.CalledProcessError(1, "gh")
+        self.assertIsNone(PLAN.covering_run(broken, "o/r", "5", "n"))
+        self.assertIsNone(PLAN.covering_run(lambda path: {}, "o/r", "5", "n"))
+        self.assertIsNone(PLAN.covering_run(lambda path: {"artifacts": []}, "o/r", "", "n"))
+
+    def test_a_product_input_that_the_table_calls_test_only_is_found(self):
+        depinfo = (f"{ROOT}/target/p11scope: {ROOT}/src/main.rs {ROOT}/src/x/tests/t.rs /usr/lib/a\n"
+                   f"{ROOT}/src/main.rs:\n")
+        self.assertEqual(PLAN.test_only_inputs(TABLE, depinfo, ROOT), ["src/x/tests/t.rs"])
+
+
+class Gate(unittest.TestCase):
+    TABLE = {"workflows": {"w": {
+        "gates": {"gate": ["a", "b", "extra"]},
+        "groups": {"a": {"jobs": ["a1", "a2"]}, "b": {"jobs": ["b"]},
+                   "extra": {"jobs": ["x"], "optional": True}},
+        "support": {"build": ["a", "b"]},
+    }}}
+    RUN = {"a": "run", "b": "run", "extra": "off"}
+
+    def judge(self, state=None, **results):
+        everything = {"plan": "success", "build": "success", "a1": "success", "a2": "success",
+                      "b": "success", "x": "skipped"}
+        everything.update(results)
+        needed = {name: {"result": value} for name, value in everything.items() if value}
+        return GATE.judge(self.TABLE, "w", "gate", state or self.RUN, needed)
+
+    def test_all_green(self):
+        self.assertEqual(self.judge(), (["a", "b"], []))
+
+    def test_a_failed_cancelled_skipped_or_missing_job_is_red_and_stores_no_key(self):
+        for result in ("failure", "cancelled", "skipped", None):
+            with self.subTest(result=result):
+                green, problems = self.judge(a2=result)
+                self.assertEqual(green, ["b"])
+                self.assertTrue(problems)
+
+    def test_a_covered_group_is_green_without_running_and_stores_nothing(self):
+        state = {**self.RUN, "a": "covered"}
+        self.assertEqual(self.judge(state, a1="skipped", a2="skipped"), (["b"], []))
+        self.assertTrue(self.judge(state, a1="failure", a2="skipped")[1])
+
+    def test_a_required_group_that_was_not_requested_is_red(self):
+        self.assertTrue(self.judge({**self.RUN, "b": "off"}, b="skipped")[1])
+
+    def test_a_requested_optional_group_counts(self):
+        state = {**self.RUN, "extra": "run"}
+        self.assertEqual(self.judge(state, x="success"), (["a", "b", "extra"], []))
+        self.assertTrue(self.judge(state, x="skipped")[1])
+
+    def test_a_failed_plan_is_red(self):
+        self.assertEqual(self.judge(plan="failure"), ([], ["plan: failure"]))
+
+    def test_a_failed_build_is_red_and_stores_no_key(self):
+        green, problems = self.judge(build="failure")
+        self.assertEqual(green, [])
+        self.assertTrue(problems)
+
+    def test_a_job_the_table_does_not_know_is_red(self):
+        self.assertTrue(self.judge(newjob="success")[1])
+
+    def test_the_command_writes_one_marker_and_output_per_green_group(self):
+        with tempfile.TemporaryDirectory() as folder:
+            needed = {name: {"result": "success"} for name in ("plan", "package-v072", "upgrade-checks")}
+            output = Path(folder, "output")
+            environment = {**os.environ, "NEEDS": json.dumps(needed), "GITHUB_OUTPUT": str(output),
+                           "PLAN_STATE": json.dumps({"upgrade": "run"})}
+            done = subprocess.run(
+                [sys.executable, "-I", str(ROOT / "scripts/ci/reuse_gate.py"), "--workflow",
+                 "upgrade-cells", "--gate", "gate", "--markers", str(Path(folder, "m"))],
+                env=environment, capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertEqual(output.read_text(), "green_upgrade=true\n")
+            self.assertTrue(Path(folder, "m", "upgrade.txt").is_file())
+
+
+class Table(unittest.TestCase):
+    def test_every_tracked_file_is_named_by_a_group_or_known(self):
+        self.assertEqual(PLAN.unnamed(TABLE, TRACKED), [])
+
+    def test_every_group_holds_the_scripts_and_tests_its_workflows_name(self):
+        """A key that misses an input would call a changed job covered."""
+        registries = {"scripts/runner_inputs.py"}
+        tracked = set(TRACKED)
+        reference = re.compile(r"(?:scripts|tests)/[A-Za-z0-9_./-]+")
+
+        def named(text):
+            return {found.rstrip(".") for found in reference.findall(text)} & tracked
+
+        for workflow, spec in TABLE["workflows"].items():
+            for name, group in spec["groups"].items():
+                if "**" in group["include"]:
+                    continue
+                jobs = list(group["jobs"])
+                jobs += [job for job, users in spec["support"].items() if name in users]
+                found = set()
+                for job in jobs:
+                    for _file, step in steps_of(workflow, job):
+                        found |= named(json.dumps(step))
+                queue = [path for path in found if path.startswith("scripts/")]
+                while queue:
+                    path = queue.pop()
+                    if path in registries or not path.endswith((".sh", ".py")):
+                        continue
+                    for more in named((ROOT / path).read_text(errors="replace")) - found:
+                        if more.startswith("scripts/"):
+                            found.add(more)
+                            queue.append(more)
+                wanted = PLAN.matcher(PLAN.expand(TABLE, group["include"]))
+                with self.subTest(workflow=workflow, group=name):
+                    self.assertEqual(sorted(path for path in found if not wanted(path)), [])
+                    unwanted = PLAN.matcher(PLAN.expand(TABLE, group.get("exclude", [])))
+                    direct = {path for path in found if path.startswith("scripts/") and unwanted(path)}
+                    # A comment or a self-test list may name an excluded tool;
+                    # a step must not run one.
+                    run = " ".join(step.get("run", "") for job in jobs
+                                   for _file, step in steps_of(workflow, job))
+                    executed = [path for path in direct
+                                if re.search(rf"^[^#\n]*\b{re.escape(path)}\b", run, re.M)]
+                    self.assertEqual(executed, [])
+
+    def test_every_group_holds_its_own_workflow_files(self):
+        for workflow, spec in TABLE["workflows"].items():
+            for name, group in spec["groups"].items():
+                wanted = PLAN.matcher(PLAN.expand(TABLE, group["include"]))
+                files = {f"{workflow}.yml"}
+                for job in group["jobs"]:
+                    files |= {file for file, _job in files_of(workflow, job)}
+                with self.subTest(workflow=workflow, group=name):
+                    self.assertEqual([f for f in files if not wanted(f".github/workflows/{f}")], [])
+
+
+class Workflows(unittest.TestCase):
+    def test_every_job_is_the_plan_a_gate_in_a_group_a_build_or_named_as_exempt(self):
+        for workflow, spec in TABLE["workflows"].items():
+            grouped = [job for group in spec["groups"].values() for job in group["jobs"]]
+            self.assertEqual(len(grouped), len(set(grouped)), "a job in two groups")
+            expected = {"plan", *spec["gates"], *grouped, *spec["support"], *spec["exempt"]}
+            with self.subTest(workflow=workflow):
+                self.assertEqual(set(REUSING[workflow]["jobs"]), expected)
+
+    def test_each_gate_asks_every_job_of_its_groups(self):
+        for workflow, spec in TABLE["workflows"].items():
+            for gate, members in spec["gates"].items():
+                job = REUSING[workflow]["jobs"][gate]
+                wanted = {"plan"}
+                for name in members:
+                    wanted.update(spec["groups"][name]["jobs"])
+                wanted.update(job for job, users in spec["support"].items()
+                              if set(users) & set(members))
+                with self.subTest(workflow=workflow, gate=gate):
+                    self.assertEqual(set(needs(job)), wanted)
+                    self.assertIn(f"--workflow {workflow} --gate {gate} ",
+                                  " ".join(step.get("run", "") for step in job["steps"]))
+        in_gates = lambda spec: sorted(name for members in spec["gates"].values() for name in members)
+        for workflow, spec in TABLE["workflows"].items():
+            self.assertEqual(in_gates(spec), sorted(spec["groups"]), workflow)
+
+    def test_each_gate_stores_the_key_of_every_group_it_can_reuse(self):
+        for workflow, spec in TABLE["workflows"].items():
+            for gate, members in spec["gates"].items():
+                stored = {}
+                for step in REUSING[workflow]["jobs"][gate]["steps"]:
+                    if step.get("uses", "").startswith("actions/upload-artifact@"):
+                        name = step["with"]["name"]
+                        group = name.split("-" + "${{")[0].removeprefix(f"reuse-{workflow}-")
+                        stored[group] = step
+                reusable = [name for name in members if spec["groups"][name].get("reuse", True)]
+                with self.subTest(workflow=workflow, gate=gate):
+                    self.assertEqual(sorted(stored), sorted(reusable))
+                    for name, step in stored.items():
+                        self.assertEqual(
+                            step["with"]["name"],
+                            PLAN.artifact_name(workflow, name, f"${{{{ fromJSON(needs.plan.outputs.keys).{name} }}}}"))
+                        self.assertEqual(step["with"]["retention-days"], 30)
+                        self.assertIn(f"steps.judge.outputs.green_{name} == 'true'", step["if"])
+                        self.assertIn("!cancelled()", step["if"])
+
+    def test_a_job_is_skipped_only_when_the_plan_says_so(self):
+        for workflow, spec in TABLE["workflows"].items():
+            jobs = REUSING[workflow]["jobs"]
+            users = {job: [name] for name, group in spec["groups"].items() for job in group["jobs"]}
+            users.update(spec["support"])
+            for job_id, groups in users.items():
+                condition = " ".join(jobs[job_id]["if"].split())
+                with self.subTest(workflow=workflow, job=job_id):
+                    self.assertIn("!cancelled() && needs.plan.result == 'success'", condition)
+                    for name in groups:
+                        self.assertIn(f"fromJSON(needs.plan.outputs.state).{name} == 'run'", condition)
+                    self.assertNotRegex(condition, r"github\.(event_name|ref)")
+                    self.assertIn("plan", needs(jobs[job_id]))
+
+    def test_nothing_behind_a_stored_key_depends_on_the_event_or_the_ref(self):
+        """A step skipped on one event would be claimed covered on another."""
+        forbidden = re.compile(r"github\.(event_name|event\.|ref\b|ref_name|base_ref|head_ref)")
+        for workflow, spec in TABLE["workflows"].items():
+            for name, group in spec["groups"].items():
+                if not group.get("reuse", True):
+                    continue
+                for job_id in group["jobs"]:
+                    for file, job in files_of(workflow, job_id):
+                        conditions = [str(step.get("if", "")) for step in job.get("steps", [])]
+                        if called(REUSING[workflow]["jobs"][job_id]):
+                            conditions.append(str(job.get("if", "")))
+                        with self.subTest(file=file, group=name):
+                            self.assertEqual([c for c in conditions if forbidden.search(c)], [])
+
+    def test_the_plan_job_reports_a_covered_gate_in_a_step_of_that_name(self):
+        for workflow, spec in TABLE["workflows"].items():
+            job = REUSING[workflow]["jobs"]["plan"]
+            covered = {step["name"]: step["if"] for step in job["steps"]
+                       if step.get("name", "").startswith("covered: ")}
+            self.assertEqual(covered, {
+                f"covered: {gate}": f"steps.plan.outputs.{gate.replace('-', '_')} == 'covered'"
+                for gate in spec["gates"]})
+            self.assertIn(f"reuse_plan.py plan --workflow {workflow} ",
+                          " ".join(step.get("run", "") for step in job["steps"]))
+
+
+class Triggers(unittest.TestCase):
+    def test_a_newer_run_cancels_the_older_one_of_its_kind(self):
+        for name, document in ALL.items():
+            triggers = set(document["on"])
+            if not triggers & {"push", "pull_request"}:
+                continue
+            group = document.get("concurrency", {})
+            with self.subTest(workflow=name):
+                self.assertIn(group.get("cancel-in-progress"),
+                              (True, "${{ github.event_name == 'push' }}"))
+                self.assertIn("github.ref", group.get("group", ""))
+                if "pull_request" in triggers:
+                    self.assertIn("github.event.pull_request.number", group["group"])
+
+    def test_a_tag_starts_no_test_workflow(self):
+        for name, document in REUSING.items():
+            with self.subTest(workflow=name):
+                self.assertEqual(document["on"]["push"]["tags-ignore"], ["**"])
+
+    def test_release_packaging_and_publishing_are_never_cancelled(self):
+        for name in ("package-preview.yml", "container-publish.yml"):
+            self.assertIs(ALL[name]["concurrency"]["cancel-in-progress"], False, name)
+
+    def test_the_weekly_and_full_only_runs_have_their_own_group(self):
+        group = ALL["privileged-tests.yml"]["concurrency"]["group"]
+        for kind in ("'weekly'", "'pkcs11-full'", "'change'"):
+            self.assertIn(kind, group)
+
+    def test_test_workflows_start_on_test_branches_pull_requests_and_weekly(self):
+        for name, document in REUSING.items():
+            with self.subTest(workflow=name):
+                self.assertEqual(document["on"]["push"]["branches"], ["main", "dev/**", "test/**"])
+                self.assertIn("pull_request", document["on"])
+                [schedule] = document["on"]["schedule"]
+                day = schedule["cron"].split()[4]
+                self.assertNotEqual(day, "*", "no nightly runs")
+
+
+def width(workflow):
+    """The most runners one run of a workflow can hold at once."""
+    # A delivery route starts no test job: it does not run beside them.
+    jobs = {name: job for name, job in ALL[workflow]["jobs"].items()
+            if not name.endswith("-delivery")}
+    before = {name: set(needs(job)) for name, job in jobs.items()}
+    for _ in jobs:
+        for name in before:
+            before[name] |= {more for wanted in before[name] for more in before[wanted]}
+    weight = {}
+    for name, job in jobs.items():
+        if called(job):
+            weight[name] = width(called(job))
+            continue
+        matrix = job.get("strategy", {}).get("matrix")
+        weight[name] = job["strategy"]["max-parallel"] if matrix else 1
+    best = 0
+
+    def extend(chosen, rest, total):
+        nonlocal best
+        best = max(best, total)
+        for at, name in enumerate(rest):
+            free = [other for other in rest[at + 1:]
+                    if other not in before[name] and name not in before[other]]
+            extend(chosen + [name], free, total + weight[name])
+
+    extend([], list(jobs), 0)
+    return best
+
+
+class Runners(unittest.TestCase):
+    def test_every_matrix_that_a_commit_starts_is_bounded(self):
+        for name, document in ALL.items():
+            for job_id, job in document["jobs"].items():
+                if "matrix" not in job.get("strategy", {}):
+                    continue
+                if name in ("package-preview.yml", "docker-runtime.yml", "kubernetes-runtime.yml",
+                            "container-publish.yml", "split-proof.yml"):
+                    continue
+                with self.subTest(workflow=name, job=job_id):
+                    self.assertIn("max-parallel", job["strategy"])
+
+    def test_one_commit_takes_at_most_ten_runners(self):
+        widths = {name: width(f"{name}.yml") for name in TABLE["workflows"]}
+        self.assertLessEqual(sum(widths.values()), 10, widths)
+
+
+class Families(unittest.TestCase):
+    """No test family and no kernel may disappear."""
+
+    def commands(self):
+        """(workflow, job, script text) of every run step."""
+        for name, document in ALL.items():
+            for job_id, job in document["jobs"].items():
+                for step in job.get("steps", []):
+                    if "run" in step:
+                        yield name, job_id, step["run"]
+
+    def jobs_running(self, pattern):
+        return sorted({(name, job) for name, job, run in self.commands()
+                       if re.search(pattern, run, re.M)})
+
+    def test_each_family_runs_in_one_job(self):
+        families = {
+            "cargo tests but the contracts": (r"--partition rest\b", {"ci.yml"}),
+            "contract shards": (r"--partition \"contracts:", {"ci.yml"}),
+            "python suites": (r"^\s*python3 -I scripts/run-python-suites\.py\s*$", {"ci-scripts.yml"}),
+            "lib cell shards": (r"privileged_shards\.py", {"privileged-lib.yml"}),
+            "public CLI": (r"scripts/qualify-public-cli-vng\.sh", {"privileged-kernels.yml"}),
+            "run-tree": (r"run-run-tree\.sh \"\$RUNTREE_TESTBIN", {"privileged-kernels.yml"}),
+            "module-only CLI": (r"run-module-only-cli\.sh \"\$MODULE_ONLY_TESTBIN", {"privileged-kernels.yml"}),
+            "witness CLI": (r"run-witness-cli\.sh \"\$WITNESS_TESTBIN", {"privileged-kernels.yml"}),
+            "loader-gate journal load": (r"check-bpf-load-journal\.sh", {"privileged-kernels.yml"}),
+            "guest load checks": (r"scripts/ci/load-all-kernels\.sh", {"privileged-kernels.yml"}),
+            "old-kernel lib cells": (r"scripts/ci/lib-cells-vng\.sh", {"privileged-lib.yml"}),
+            "system scale": (r"scripts/system-scope-measure\.sh", None),
+            "privacy canaries": (r"scripts/verify-canaries\.sh\s*$|verify-canaries\.sh [^-]", None),
+            "browser cells": (r"run-python-suites\.py test_browser_cells\.py", {"privileged-installed.yml"}),
+        }
+        for family, (pattern, files) in families.items():
+            found = self.jobs_running(pattern)
+            with self.subTest(family=family):
+                self.assertTrue(found, "no job runs it")
+                if files is not None:
+                    self.assertEqual({name for name, _job in found}, files)
+
+    def test_every_integration_target_of_a_root_cell_is_built_by_one_job(self):
+        built = {}
+        for name, job, run in self.commands():
+            if name.startswith("privileged-"):
+                for target in re.findall(r"--test ([a-z0-9_]+)", run):
+                    built.setdefault(target, set()).add((name, job))
+        for target in ("run_tree", "module_only_cli", "prearm_witness_cli"):
+            self.assertEqual(built[target], {("privileged-tests.yml", "privileged-build")}, target)
+
+    def test_every_pinned_kernel_is_still_tested(self):
+        pinned = {path.stem for path in (ROOT / "tests/fixtures/vng-kernel-sha256sums").glob("*.sums")}
+        script = (ROOT / "scripts/ci/load-all-kernels.sh").read_text()
+        mainline = re.search(r'^MAINLINE="([^"]+)"', script, re.M)[1].split()
+        refusal = [entry.split(":")[0] for entry in
+                   re.search(r'^REFUSAL="([^"]+)"', script, re.M)[1].split()]
+        matrix = ALL["privileged-kernels.yml"]["jobs"]["kernel"]["strategy"]["matrix"]
+        self.assertEqual(set(matrix["kernel"]) - {"host"}, set(mainline))
+        self.assertLessEqual(pinned, set(mainline) | set(refusal))
+        [rocky] = matrix["include"]
+        self.assertIn(f"ROCKY={rocky['kernel']}\n", script)
+
+    def test_the_shards_split_the_lib_cells_without_loss_or_overlap(self):
+        cells = list(json.loads((ROOT / "scripts/ci/privileged-cell-seconds.json").read_text())) + ["new::cell"]
+        count = len(ALL["privileged-lib.yml"]["jobs"]["privileged-shard"]["strategy"]["matrix"]["shard"])
+        self.assertEqual(ALL["privileged-lib.yml"]["env"]["SHARDS"], str(count))
+        shards = SHARDS.split(cells, count, json.loads(SHARDS.DURATIONS.read_text()))
+        self.assertEqual(sorted(sum(shards, [])), sorted(cells))
+        self.assertTrue(all(shards))
+
+
+class Toolchains(unittest.TestCase):
+    def test_every_workflow_uses_the_same_tool_versions(self):
+        for tool in (r"CI_TOOL_BPF_LINKER: ([0-9.]+)", r"\b(nightly-\d{4}-\d\d-\d\d)\b",
+                     r"\b(clang-\d+)\b"):
+            used = {}
+            for name in ALL:
+                for version in re.findall(tool, (WORKFLOWS / name).read_text()):
+                    used.setdefault(version, set()).add(name)
+            with self.subTest(tool=tool):
+                self.assertEqual(len(used), 1, used)
+
+    def test_every_downloaded_kernel_has_a_checksum_of_its_own_files(self):
+        fixtures = ROOT / "tests/fixtures"
+        for folder in ("vng-kernel-sha256sums", "rocky-kernel-sha256sums"):
+            sums = sorted((fixtures / folder).glob("*.sums"))
+            self.assertTrue(sums, folder)
+            for path in sums:
+                version = path.stem.removeprefix("rocky-9.9-").removeprefix("v")
+                rows = path.read_text().splitlines()
+                with self.subTest(file=path.name):
+                    self.assertGreaterEqual(len(rows), 2)
+                    for row in rows:
+                        digest, name = row.split()
+                        self.assertRegex(digest, r"^[0-9a-f]{64}$")
+                        self.assertIn(version.split(".x86_64")[0], name)
+
+
+class Permissions(unittest.TestCase):
+    PINNED = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
+
+    def test_every_action_is_pinned_to_a_full_revision(self):
+        for name, document in ALL.items():
+            for job_id, job in document["jobs"].items():
+                used = [job["uses"]] if "uses" in job else []
+                used += [step["uses"] for step in job.get("steps", []) if "uses" in step]
+                for uses in used:
+                    if not uses.startswith("./"):
+                        with self.subTest(workflow=name, job=job_id):
+                            self.assertRegex(uses, self.PINNED)
+
+    def test_the_test_workflows_only_read(self):
+        files = {f"{name}.yml" for name in TABLE["workflows"]} | {"coverage.yml"}
+        files |= {called(job) for name in TABLE["workflows"]
+                  for job_id, job in REUSING[name]["jobs"].items()
+                  if called(job) and job_id not in TABLE["workflows"][name]["exempt"]}
+        for name in files:
+            document = ALL[name]
+            with self.subTest(workflow=name):
+                self.assertEqual(document["permissions"], {"contents": "read"})
+                for job_id, job in document["jobs"].items():
+                    if job_id.endswith("-delivery"):
+                        continue
+                    granted = job.get("permissions", {})
+                    self.assertLessEqual(set(granted), {"contents", "actions"}, job_id)
+                    self.assertLessEqual(set(granted.values()), {"read"}, job_id)
+                self.assertNotIn("secrets.", (WORKFLOWS / name).read_text())
+                self.assertNotIn("pull_request_target", document["on"])
+
+    def test_a_job_that_runs_a_repository_script_checks_it_out_first(self):
+        for name, document in ALL.items():
+            for job_id, job in document["jobs"].items():
+                checked_out = False
+                for step in job.get("steps", []):
+                    checked_out = checked_out or step.get("uses", "").startswith("actions/checkout@")
+                    if re.search(r"^[^#\n]*(?:^|\s|/)scripts/[\w./-]+\.(sh|py)", step.get("run", ""), re.M):
+                        with self.subTest(workflow=name, job=job_id):
+                            self.assertTrue(checked_out)
+
+
+if __name__ == "__main__":
+    unittest.main()

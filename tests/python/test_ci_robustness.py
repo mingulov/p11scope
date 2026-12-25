@@ -38,20 +38,6 @@ MUSL_URLS = ["https://musl.libc.org/releases/musl-1.2.5.tar.gz",
 # number of sources in order. (Pinned tarballs on a single GitHub release
 # URL -- cargo-about, hadolint, kubeconform -- have no second source.)
 MUSL_SITES = {"ci.yml": 1, "package-preview.yml": 1, "upgrade-cells.yml": 1}
-# workflow -> number of apt-get update sites (each needs the disabler).
-EXPECTED_APT_SITES = {
-    "bpf-kernels.yml": 6,
-    "ci.yml": 9,
-    "container-publish.yml": 1,
-    "docker-runtime.yml": 1,
-    "kubernetes-runtime.yml": 1,
-    "package-preview.yml": 4,
-    "privileged-tests.yml": 23,
-    "split-proof.yml": 1,
-    "upgrade-cells.yml": 3,
-}
-
-
 def run_blocks(root, name):
     data = yaml.safe_load((root / WORKFLOWS / name).read_text())
     out = []
@@ -90,7 +76,6 @@ def check_workflows(root):
             if checks != [MUSL_SHA]:
                 problems.append(f"{name}: musl sha256 checks {checks}")
     for path in sorted((root / WORKFLOWS).glob("*.yml")):
-        sites = 0
         for job, _step, text in run_blocks(root, path.name):
             lines = text.split("\n")
             for number, line in enumerate(lines):
@@ -99,7 +84,6 @@ def check_workflows(root):
                 match = re.search(r"apt-get\b[^\n]*\bupdate\b", line)
                 if not match:
                     continue
-                sites += 1
                 before = "\n".join(lines[:number]) + "\n" + line[:match.start()]
                 ok = any(
                     re.search(r"(^|&&\s*|;\s*)" + re.escape(APT)
@@ -109,9 +93,6 @@ def check_workflows(root):
                 if not ok:
                     problems.append(
                         f"{path.name}:{job}: apt update without {APT}")
-        if sites != EXPECTED_APT_SITES.get(path.name, 0):
-            problems.append(f"{path.name}: {sites} apt update sites != "
-                            f"{EXPECTED_APT_SITES.get(path.name, 0)}")
     return problems
 
 

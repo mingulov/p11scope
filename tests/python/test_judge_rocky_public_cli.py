@@ -6,7 +6,7 @@
 scripts/ci/judge-rocky-public-cli.py judges the Rocky vendor-kernel leg,
 where `system` and `mt-system` land expected-failure on the oracle's
 typed rocky-f1 record. These tests pin the judge's closed cell sets and
-uniform declaration against privileged-tests.yml, its F1 record against
+uniform declaration against privileged-kernels.yml, its F1 record against
 the oracle behaviorally, and both outcomes: one allowed leg (the exact
 F1 shape with run-bound records) and every declined shape (a missing
 or stale sidecar, a wrong record field, another failed cell, an
@@ -31,7 +31,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 JUDGE = ROOT / "scripts" / "ci" / "judge-rocky-public-cli.py"
-PRIV_YML = ROOT / ".github" / "workflows" / "privileged-tests.yml"
+PRIV_YML = ROOT / ".github" / "workflows" / "privileged-kernels.yml"
 ORACLE = ROOT / "scripts" / "public-cli-oracle.py"
 SHELL = ROOT / "scripts" / "qualify-public-cli.sh"
 VNG = ROOT / "scripts" / "qualify-public-cli-vng.sh"
@@ -47,10 +47,10 @@ def load_judge():
 
 
 def public_cli_job():
+    """The public-CLI part of the one job per kernel, up to its upload."""
     text = PRIV_YML.read_text(encoding="utf-8")
-    start = text.index("  public-cli:\n")
-    match = re.search(r"\n  [a-z0-9-]+:\n", text[start + 1:])
-    return text[start:start + 1 + match.start()] if match else text[start:]
+    start = text.index("\n  kernel:\n") + 1
+    return text[start:text.index("      - name: Upload the CLI results\n", start)]
 
 
 def yml_set(job, name):

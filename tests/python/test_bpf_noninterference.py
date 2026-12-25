@@ -1453,9 +1453,9 @@ if os.environ.get("CI_FIXTURE_MISSING_RECEIPT") != "true":
         self.tag_commit = self.git("rev-parse", "v0.6.0^{commit}")
         self.env = dict(os.environ, RUNNER_TEMP=str(self.root), GITHUB_WORKSPACE=str(repo),
                         GITHUB_SHA="b" * 40, CI_FIXTURE_LOG=str(self.root / "calls.jsonl"))
-        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        ci = (ROOT / ".github/workflows/ci-bpf-noninterference.yml").read_text()
         self.assertTrue("\n  bpf-noninterference:\n" in ci, "required comparison job is absent")
-        job = ci.split("\n  bpf-noninterference:\n", 1)[1].split("\n  contracts:\n", 1)[0]
+        job = ci.split("\n  bpf-noninterference:\n", 1)[1]
         step = job.split("      - name: Compare complete default objects\n", 1)[1]
         body = step.split("        run: |\n", 1)[1].split("\n      - ", 1)[0]
         self.command = "\n".join(line[10:] for line in body.splitlines() if line.startswith("          "))

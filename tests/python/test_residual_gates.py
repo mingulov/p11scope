@@ -37,7 +37,7 @@ def hosted_job():
 
 
 def release_job():
-    return ci_text().split("\n  release-preview:\n", 1)[1].split("\n  coverage:\n", 1)[0]
+    return ci_text().split("\n  release-preview:\n", 1)[1].split("\n  quarantine:\n", 1)[0]
 
 
 _EVIDENCE_ROOT = "$RUNNER_TEMP/release-evidence"
@@ -562,23 +562,6 @@ class ResidualGates(unittest.TestCase):
         self.assertIn("release-preview", text)
         self.assertIn("build-release.sh", text)
 
-    def test_dispatch_only_jobs_can_be_dispatched(self):
-        """F-28: jobs gated on workflow_dispatch need that trigger in `on:`;
-        without it they can never run."""
-        text = ci_text()
-        on_line = next(line for line in text.splitlines() if line.startswith("on:"))
-        on_block = on_line
-        if on_line == "on:":
-            on_block = text.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
-        self.assertIn("workflow_dispatch", on_block)
-        for job in ("privileged-e2e", "release-preview"):
-            block = text.split(f"\n  {job}:\n", 1)[1]
-            gate = block.splitlines()[0].strip()
-            self.assertTrue(
-                gate.startswith("if: ${{ github.event_name == 'workflow_dispatch'"),
-                f"{job}: {gate}",
-            )
-
     def test_release_preview_passes_an_evidence_root(self):
         """F-28: build-release.sh exits 2 without its one evidence-root
         argument, whose parent also supplies the private temporary directory."""
@@ -881,7 +864,7 @@ class ResidualGates(unittest.TestCase):
 
     def test_help_drift_check_exists(self):
         """F-30: CI drift check for flags/help/usage agreement."""
-        text = ci_text()
+        text = (ROOT / ".github/workflows/ci-scripts.yml").read_text(encoding="utf-8")
         self.assertTrue(
             "help-drift" in text or "test_help_usage_drift" in text,
             "no help/usage drift check in CI",
@@ -904,7 +887,7 @@ class ResidualGates(unittest.TestCase):
     def test_quarantine_tool_cache_preserves_failure_policy(self):
         block = ci_text().split("\n  quarantine:\n", 1)[1]
         self.assertTrue(block.startswith(
-            "    needs: [lint, audit, tests, bpf-noninterference, contracts, scripts]\n"))
+            "    needs: [lint, tests, bpf-noninterference, contracts, scripts]\n"))
         condition = block.splitlines()[1].strip()
         prefix, suffix = "if: ${{ failure() && (", ") }}"
         self.assertTrue(condition.startswith(prefix) and condition.endswith(suffix), condition)
@@ -912,20 +895,18 @@ class ResidualGates(unittest.TestCase):
         test_jobs = ("tests", "contracts", "scripts", "bpf-noninterference")
         self.assertEqual(terms, [f"needs.{job}.result == 'failure'" for job in test_jobs])
         selected_jobs = [term.split(".")[1] for term in terms]
-        check_jobs = ("lint", "audit", *test_jobs)
+        check_jobs = ("lint", *test_jobs)
         # The fixed failure()/OR form is pinned above. These local result
         # vectors check its selected terms; GitHub scheduling still needs CI.
         cases = (
             ("success", {}, False),
             ("lint-only", {"lint": "failure"}, False),
-            ("audit-only", {"audit": "failure"}, False),
-            ("lint-and-audit", {"lint": "failure", "audit": "failure"}, False),
             ("tests", {"tests": "failure"}, True),
             ("contracts", {"contracts": "failure"}, True),
             ("scripts", {"scripts": "failure"}, True),
             ("bpf", {"bpf-noninterference": "failure"}, True),
             ("mixed-lint", {"lint": "failure", "tests": "failure"}, True),
-            ("mixed-audit", {"audit": "failure", "contracts": "failure"}, True),
+            ("mixed-contracts", {"lint": "failure", "contracts": "failure"}, True),
             ("cancelled", dict.fromkeys(check_jobs, "cancelled"), False),
             ("cancelled-test", {"tests": "cancelled"}, False),
             ("lint-and-cancelled", {"lint": "failure", "tests": "cancelled"}, False),

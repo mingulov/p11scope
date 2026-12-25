@@ -102,7 +102,6 @@ RUN = [
     ("test_bench_invsum_lossy.py", []),
     ("test_bench_marker_cost.py", []),
     ("test_benign_loader_evidence.py", []),
-    ("test_bpf_kernels_contract.py", []),
     ("test_bpf_ia32_callee.py", []),
     ("test_bpf_kernels_omission.py", []),
     ("test_bpf_marker_callee.py", []),
@@ -258,8 +257,7 @@ RUN = [
     ("test_vng_wrapper_exits.py", []),
     ("test_module_only_cli_vng.py", []),
     ("test_witness_cli_vng.py", []),
-    ("test_last_green.py", []),
-    ("test_workflow_fast_lane.py", []),
+    ("test_ci_reuse.py", []),
     ("test_workflow_fetch_shapes.py", []),
     ("test_workflow_shell_contract.py", []),
 ]

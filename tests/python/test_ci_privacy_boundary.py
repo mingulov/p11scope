@@ -49,8 +49,9 @@ FIXED_PASS = "privacy canary passed"
 _CANARY_JOBS = {
     "upgrade-cells.yml": ("package-v072",),
     "package-preview.yml": ("package",),
-    "ci.yml": ("scripts", "privileged-e2e", "release-preview"),
-    "privileged-tests.yml": ("privacy-canaries",),
+    "ci.yml": ("privileged-e2e", "release-preview"),
+    "ci-scripts.yml": ("scripts",),
+    "privileged-installed.yml": ("privacy-canaries",),
 }
 
 # Lane scripts whose (non-self-test) invocation in a run step proves the
@@ -246,10 +247,10 @@ def _parse_workflow(name):
 _PINNED_RUN_COUNTS = {
     ("upgrade-cells.yml", "package-v072"): 13,
     ("package-preview.yml", "package"): 14,
-    ("ci.yml", "scripts"): 105,
+    ("ci-scripts.yml", "scripts"): 105,
     ("ci.yml", "privileged-e2e"): 13,
     ("ci.yml", "release-preview"): 23,
-    ("privileged-tests.yml", "privacy-canaries"): 8,
+    ("privileged-installed.yml", "privacy-canaries"): 8,
 }
 _PINNED_NAMED_STEPS = {
     ("upgrade-cells.yml", "package-v072"): frozenset({
@@ -270,10 +271,10 @@ _PINNED_NAMED_STEPS = {
         "Build and assemble public package",
         "Assemble package failure diagnostics",
     }),
-    ("ci.yml", "scripts"): frozenset({
+    ("ci-scripts.yml", "scripts"): frozenset({
         "Cache keys",
         "Check pinned offline inputs and release runner inputs",
-        "Check CI routing, check names and exact-SHA deduplication",
+        "Check the workflow rules, the reuse plan and the delivery routes",
         "Install packaged bpftool",
         "Reconstruct pinned dependency sources",
         "tests/python suites (help-drift, schema, residual gates, "
@@ -297,7 +298,7 @@ _PINNED_NAMED_STEPS = {
         "Validate Kubernetes and Knative manifests",
     }),
 }
-_PINNED_NAMED_STEPS[("privileged-tests.yml", "privacy-canaries")] = frozenset({
+_PINNED_NAMED_STEPS[("privileged-installed.yml", "privacy-canaries")] = frozenset({
     "Install packaged bpftool",
     "Reconstruct pinned dependency sources",
     "Run the privacy canary matrix",
@@ -311,8 +312,8 @@ _PINNED_UPLOADS = {
         "${{ runner.temp }}/release-evidence/${{ matrix.public }}/",
         "${{ runner.temp }}/package-diag-${{ matrix.mode }}/",
     }),
-    ("ci.yml", "scripts"): frozenset(),
-    ("privileged-tests.yml", "privacy-canaries"): frozenset({
+    ("ci-scripts.yml", "scripts"): frozenset(),
+    ("privileged-installed.yml", "privacy-canaries"): frozenset({
         "${{ runner.temp }}/canary.summary",
     }),
     ("ci.yml", "privileged-e2e"): frozenset({
@@ -474,10 +475,10 @@ class BoundaryTests(unittest.TestCase):
                         claimed.append((workflow, job, step_name))
         # The one pure canary checker: the live matrix, never its
         # self-test (which sees nothing).
-        self.assertEqual(claimed, [("privileged-tests.yml",
+        self.assertEqual(claimed, [("privileged-installed.yml",
                                     "privacy-canaries",
                                     "Run the privacy canary matrix")])
-        body = dict(_parse_workflow("privileged-tests.yml")
+        body = dict(_parse_workflow("privileged-installed.yml")
                     ["privacy-canaries"]["run"])["Run the privacy canary matrix"]
         self.assertTrue(body.strip().endswith(" scripts/verify-canaries.sh"),
                         body)

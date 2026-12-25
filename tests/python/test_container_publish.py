@@ -61,10 +61,11 @@ class ContainerPublishTests(unittest.TestCase):
                          {"group": "container-publish", "cancel-in-progress": False},
                          "concurrent publishes must serialize, never cancel")
         self.assertEqual(set(document["jobs"]), {"build", "push"})
-        standard = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
-        pins = {item["uses"] for job in standard["jobs"].values()
+        pins = {item["uses"]
+                for path in (ROOT / ".github/workflows").glob("*.yml") if path != WORKFLOW
+                for job in yaml.safe_load(path.read_text())["jobs"].values()
                 for item in job.get("steps", ()) if "uses" in item}
-        # The provenance attestation is publish-only (ci.yml never
+        # The provenance attestation is publish-only (no check workflow
         # attests); its pin is allowlisted here, pinned by full commit
         # SHA, the same pin package-preview.yml attests files with.
         pins.add("actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8")

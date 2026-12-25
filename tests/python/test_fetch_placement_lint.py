@@ -325,7 +325,7 @@ class PlacementLintTests(unittest.TestCase):
         def edit(job):
             job["steps"].append({"run": "apt-get install -y evil"})
         content = self.mutate_workflow(
-            "upgrade-cells.yml", "upgrade-deb", edit)
+            "upgrade-cells.yml", "upgrade-checks", edit)
         root = self.overlay(".github/workflows/upgrade-cells.yml", content)
         code, output = self.run_checker(
             root, "--job",

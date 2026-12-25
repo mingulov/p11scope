@@ -488,7 +488,7 @@ class StaticValidationTests(unittest.TestCase):
     def test_python_suite_judge_host_pins_ci_typed_host(self):
         # The checker hardcodes github as the only python-suite judge host;
         # this pins the CI leg it must move with.
-        text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        text = (ROOT / ".github/workflows/ci-scripts.yml").read_text(encoding="utf-8")
         self.assertEqual(text.count("P11SCOPE_KNOWN_FAILING_HOST:"), 1)
         self.assertIn("P11SCOPE_KNOWN_FAILING_HOST: github", text)
 
@@ -2060,7 +2060,7 @@ class StaticWiringTests(unittest.TestCase):
 
     def scripts_run_steps(self):
         import yaml
-        document = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+        document = yaml.safe_load((ROOT / ".github/workflows/ci-scripts.yml").read_text(encoding="utf-8"))
         steps = document["jobs"]["scripts"]["steps"]
         return [step for step in steps
                 if isinstance(step, dict) and isinstance(step.get("run"), str)]
@@ -2081,7 +2081,7 @@ class StaticWiringTests(unittest.TestCase):
 
     def browser_cells_job(self, workflow_path=None):
         import yaml
-        path = workflow_path or ROOT / ".github/workflows/privileged-tests.yml"
+        path = workflow_path or ROOT / ".github/workflows/privileged-installed.yml"
         document = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
         return document["jobs"]["browser-cells"]
 
@@ -2117,7 +2117,7 @@ class StaticWiringTests(unittest.TestCase):
                       "browser-cells must archive the judged typed result document")
 
     def test_browser_cells_venv_carries_the_checker_dependency(self):
-        text = (ROOT / ".github/workflows/privileged-tests.yml").read_text(encoding="utf-8")
+        text = (ROOT / ".github/workflows/privileged-installed.yml").read_text(encoding="utf-8")
         self.assertIn('"pyyaml==$CI_PYYAML_VERSION"', text,
                       "browser venv must pin pyyaml: the typed judgment imports yaml")
         import yaml
@@ -3011,8 +3011,9 @@ class WorkflowScanTests(unittest.TestCase):
         # 18: the 14 known-failing-era invocations plus the package-preview
         # container-image cell (typed with the verify-container-image runner)
         # and the --module-only CLI cell (run-module-only-cli runner); 2 for
-        # the nested-call cell, its run and its results gate.
-        self.assertEqual(len(invocations), 18)
+        # the nested-call cell, its run and its results gate; 2 more because
+        # each pinned provider has its own step instead of one matrix step.
+        self.assertEqual(len(invocations), 20)
         self.assertEqual(
             sum(item["runner"] == "cell:scripts/ci/run-module-only-cli.sh"
                 for item in invocations), 1)
@@ -5742,9 +5743,12 @@ class ProducerMutationSweepTests(unittest.TestCase):
                 script.write_text(source, encoding="utf-8")
                 module = load_script(script, f"workflow_parser_{label}")
                 invocations, scan_problems = module.workflow_invocations(ROOT)
-                provider = [item for item in invocations if item["job"] == "pkcs11-check-providers"]
-                outcomes[label] = (not scan_problems and len(provider) == 1 and
-                                   ("array-expansion", "allow_extra") in provider[0]["option_sequence"])
+                provider = [item for item in invocations
+                            if item["runner"] == "cell:scripts/ci/provider-matrix-cell.sh"
+                            and item["job"] == "installed-cells"]
+                outcomes[label] = (not scan_problems and len(provider) == 3 and
+                                   sum(("array-expansion", "allow_extra") in item["option_sequence"]
+                                       for item in provider) == 1)
         self.record(results, "workflow-array-expansion-loss", outcomes["original"], outcomes["mutant"])
 
         # Dynamic require-file inventory is consumed into the typed
@@ -5782,7 +5786,7 @@ class ProducerMutationSweepTests(unittest.TestCase):
 
         # Both public-cli minimal checker sites must consume the dynamic
         # inventory file; dropping either one is caught by the workflow contract.
-        workflow_text = (ROOT / ".github/workflows/privileged-tests.yml").read_text(encoding="utf-8")
+        workflow_text = (ROOT / ".github/workflows/privileged-kernels.yml").read_text(encoding="utf-8")
         flag = '--require-file "$out/minimal-cells/dynamic-selection.txt"'
         workflow_mutant = workflow_text.replace(flag, "", 1)
         self.record(results, "workflow-dynamic-require-file",

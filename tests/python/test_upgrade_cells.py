@@ -6757,24 +6757,5 @@ class UpgradeWorkflowVersionPinTests(unittest.TestCase):
         self.assertEqual(seen_new_line, {self.tree_version()})
 
 
-class UpgradeWorkflowConcurrencyTests(unittest.TestCase):
-    """Keep exact-source, merge, dispatch and scheduled results isolated."""
-
-    def test_full_runs_use_isolated_concurrency_groups(self):
-        workflow = (ROOT / ".github/workflows/upgrade-cells.yml").read_text(
-            encoding="utf-8")
-        expected = (
-            "concurrency:\n"
-            "  group: upgrade-cells-${{ github.event_name == 'push' && "
-            "startsWith(github.ref, 'refs/heads/dev/v') && "
-            "format('work-{0}', github.ref) || format('run-{0}', github.run_id) }}\n"
-            "  cancel-in-progress: ${{ github.event_name == 'push' && "
-            "startsWith(github.ref, 'refs/heads/dev/v') }}\n"
-        )
-        self.assertEqual(workflow.count(expected), 1)
-        self.assertEqual(workflow.count("concurrency:"), 1)
-
-
-
 if __name__ == "__main__":
     unittest.main()

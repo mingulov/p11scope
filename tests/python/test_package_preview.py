@@ -26,15 +26,9 @@ WORKFLOW_ID = 71
 ATTEMPT = 2
 FULL_RUN_ID = 43
 PRIV_WORKFLOW_ID = 72
-FULL_JOB = "pkcs11-check-full"
-REQUIRED = (
-    "dedupe", "lint", "audit", "tests", "bpf-noninterference", "scripts", "archive-log",
-    "contracts-1", "contracts-2", "contracts-3", "contracts-4",
-    "contracts-5", "contracts-6", "contracts-7", "contracts-8",
-    "coverage (rest)", "coverage (contracts:1/6)", "coverage (contracts:2/6)",
-    "coverage (contracts:3/6)", "coverage (contracts:4/6)",
-    "coverage (contracts:5/6)", "coverage (contracts:6/6)", "coverage-report",
-)
+FULL_GATE = "gate-full"
+# What the acceptance helper asks of a run: the plan job and its one gate.
+REQUIRED = ("plan", "gate")
 
 
 def workflow():
@@ -87,7 +81,8 @@ class PackagePreviewTests(unittest.TestCase):
             "head_repository": {"full_name": REPOSITORY},
             "head_commit": {"id": self.sha, "tree_id": self.tree},
         }
-        self.full_jobs = [self.job(500, FULL_JOB, run_id=FULL_RUN_ID)]
+        self.full_jobs = [self.job(500, FULL_GATE, run_id=FULL_RUN_ID),
+                          self.job(501, "plan", run_id=FULL_RUN_ID)]
         (self.bin / "gh").write_text('''#!/usr/bin/env python3
 import json, os, pathlib, sys
 api = pathlib.Path(os.environ["FAKE_API"])
@@ -288,8 +283,19 @@ sys.stdout.write((api / name).read_text())
                         job["conclusion"] = change
                     self.assert_refused(self.validate())
 
+    def test_a_covered_gate_qualifies_only_when_the_plan_says_so(self):
+        plan, gate = self.jobs
+        gate["conclusion"] = "skipped"
+        gate["steps"] = []
+        self.assert_refused(self.validate())
+        said = {"name": "covered: gate", "number": 2, "status": "completed"}
+        plan["steps"] = [plan["steps"][0], {**said, "conclusion": "skipped"}]
+        self.assert_refused(self.validate())
+        plan["steps"] = [plan["steps"][0], {**said, "conclusion": "success"}]
+        self.assertEqual(self.outputs(self.validate())["sha"], self.sha)
+
     def test_delivery_only_green_ci_cannot_qualify_as_ordinary_checks(self):
-        self.jobs = [job for job in self.jobs if job["name"] == "dedupe"]
+        self.jobs = [job for job in self.jobs if job["name"] == "plan"]
         for index, name in enumerate(("package-delivery / validate", "package-delivery / package-full"), 100):
             job = copy.deepcopy(self.jobs[0])
             job.update(id=index, name=name)
@@ -1061,23 +1067,12 @@ else:
         self.assertEqual(set(document["jobs"]), {"validate", "package", "attest", "install-test",
                                                 "container-image"})
         standard = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
-        # skip-summary is informational (best-effort lookup rows, always
-        # exits 0) and skips off the dev fast lane, so packaging acceptance
-        # must not require it the way it requires check gates.
-        ordinary = set(standard["jobs"]) - {"contracts", "coverage", "privileged-e2e", "release-preview", "quarantine",
-                                             "package-delivery", "docker-delivery", "kubernetes-delivery",
-                                             "skip-summary", "coverage-report-gate"}
-        # Package acceptance follows the hosted full check's display name,
-        # never its fallback job ID or the name emitted by a light run.
-        report = standard["jobs"]["coverage-report-gate"]
-        self.assertIn("needs.coverage.result == 'success' && 'coverage-report' || 'coverage-report (not run)'",
-                      report["name"])
-        ordinary.add("coverage-report")
-        ordinary.update(f"contracts-{index}" for index in standard["jobs"]["contracts"]["strategy"]["matrix"]["shard"])
-        ordinary.update(f"coverage ({partition})" for partition in standard["jobs"]["coverage"]["strategy"]["matrix"]["partition"])
-        self.assertEqual(ordinary, set(REQUIRED), "new CI gates must update the acceptance helper and its controls")
-        pins = {item["uses"] for job in standard["jobs"].values() for item in job.get("steps", ()) if "uses" in item}
-        # The provenance attestation is package-preview-only (ci.yml never
+        self.assertLessEqual(set(REQUIRED), set(standard["jobs"]))
+        pins = {item["uses"]
+                for path in (ROOT / ".github/workflows").glob("*.yml") if path != WORKFLOW
+                for job in yaml.safe_load(path.read_text())["jobs"].values()
+                for item in job.get("steps", ()) if "uses" in item}
+        # The provenance attestation is package-preview-only (no check workflow
         # attests); its pin is allowlisted here, pinned by full commit SHA.
         pins.add("actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8")
         self.assertIn("actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2",

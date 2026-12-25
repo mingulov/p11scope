@@ -48,7 +48,8 @@ permissions:
 concurrency:
   group: >-
     ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{
-    (github.event_name == 'workflow_dispatch' && inputs.only == 'pkcs11-check-full') && 'pkcs11-full' ||
+    (github.event_name == 'workflow_dispatch' && inputs.only == 'pkcs11-check-full') && 'pkcs11-only' ||
+    (github.event_name == 'workflow_dispatch' && inputs.pkcs11_check_full) && 'pkcs11-full' ||
     (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.reuse)) && 'weekly' ||
     (github.event_name == 'workflow_dispatch' && inputs.campaign != 'default') && inputs.campaign || 'change' }}
   cancel-in-progress: true

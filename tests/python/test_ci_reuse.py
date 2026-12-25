@@ -628,10 +628,26 @@ class Triggers(unittest.TestCase):
         for name in ("package-preview.yml", "container-publish.yml"):
             self.assertIs(ALL[name]["concurrency"]["cancel-in-progress"], False, name)
 
-    def test_the_weekly_and_full_only_runs_have_their_own_group(self):
-        group = ALL["privileged-tests.yml"]["concurrency"]["group"]
-        for kind in ("'weekly'", "'pkcs11-full'", "'change'"):
-            self.assertIn(kind, group)
+    def test_a_push_never_cancels_a_weekly_or_release_run(self):
+        template = ALL["privileged-tests.yml"]["concurrency"]["group"]
+
+        def group(event="workflow_dispatch", only="all", full=False, reuse=True, campaign="default"):
+            if event != "workflow_dispatch":
+                only, full, reuse, campaign = "", "", "", ""
+            values = {"github.workflow": "p", "github.ref": "refs/heads/dev/x",
+                      "github.event.pull_request.number": "", "github.event_name": event,
+                      "inputs.only": only, "inputs.pkcs11_check_full": full,
+                      "inputs.reuse": reuse, "inputs.campaign": campaign}
+            return re.sub(r"\$\{\{(.*?)\}\}", lambda found: str(holds(found[1], values)),
+                          " ".join(template.split()))
+
+        push = group("push")
+        apart = [group("schedule"), group(only="pkcs11-check-full"), group(full=True),
+                 group(campaign="long")]
+        self.assertEqual(len({push, *apart}), 5, [push, *apart])
+        # A second start of the same kind does cancel the first.
+        self.assertEqual(group(), push)
+        self.assertEqual(group(full=True), group(full=True))
 
     def test_test_workflows_start_on_test_branches_pull_requests_and_weekly(self):
         for name, document in REUSING.items():
@@ -647,7 +663,7 @@ def holds(condition, values):
     """A job condition of GitHub's expression language for these values."""
     text = " ".join(str(condition).split()).removeprefix("${{").removesuffix("}}")
     text = text.replace("||", " or ").replace("&&", " and ").replace("!cancelled()", "True")
-    text = re.sub(r"!(?=\()", " not ", text)
+    text = re.sub(r"!(?!=)", " not ", text)
     for name in sorted(values, key=len, reverse=True):
         text = text.replace(name, repr(values[name]))
     return eval(text.strip(), {"__builtins__": {}},  # noqa: S307 - the repository's own workflow

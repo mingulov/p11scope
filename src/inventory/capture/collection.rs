@@ -89,37 +89,6 @@ pub(super) fn stall_window_or_default(default: Duration) -> Duration {
     }
 }
 
-/// Test hook: overrides the no-progress window the run loop passes to
-/// collection waits (cfg(test) like `worker_spawn_test`; production
-/// always reads the named constant). Scoped, so a set window cannot
-/// leak into another test on a reused thread.
-#[cfg(test)]
-pub(crate) mod collection_stall_window_test {
-    use std::cell::Cell;
-    use std::time::Duration;
-
-    thread_local! {
-        static WINDOW: Cell<Option<Duration>> = const { Cell::new(None) };
-    }
-
-    struct Restore(Option<Duration>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            WINDOW.with(|window| window.set(self.0));
-        }
-    }
-
-    pub(crate) fn with_window<R>(window: Duration, run: impl FnOnce() -> R) -> R {
-        let old = WINDOW.with(|w| w.replace(Some(window)));
-        let _restore = Restore(old);
-        run()
-    }
-
-    pub(crate) fn window_or(default: Duration) -> Duration {
-        WINDOW.with(|window| window.get().unwrap_or(default))
-    }
-}
-
 /// Why a collection wait abandoned its worker: an operator stop arrived
 /// (the worker was still running after [`COLLECTION_ABANDON_GRACE`]) or
 /// the run deadline passed (no progress for
@@ -757,5 +726,36 @@ pub(super) fn worker_spawn_test_failure() -> bool {
     #[cfg(not(test))]
     {
         false
+    }
+}
+
+/// Test hook: overrides the no-progress window the run loop passes to
+/// collection waits (cfg(test) like `worker_spawn_test`; production
+/// always reads the named constant). Scoped, so a set window cannot
+/// leak into another test on a reused thread.
+#[cfg(test)]
+pub(crate) mod collection_stall_window_test {
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    thread_local! {
+        static WINDOW: Cell<Option<Duration>> = const { Cell::new(None) };
+    }
+
+    struct Restore(Option<Duration>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            WINDOW.with(|window| window.set(self.0));
+        }
+    }
+
+    pub(crate) fn with_window<R>(window: Duration, run: impl FnOnce() -> R) -> R {
+        let old = WINDOW.with(|w| w.replace(Some(window)));
+        let _restore = Restore(old);
+        run()
+    }
+
+    pub(crate) fn window_or(default: Duration) -> Duration {
+        WINDOW.with(|window| window.get().unwrap_or(default))
     }
 }

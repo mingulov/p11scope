@@ -134,14 +134,12 @@ impl FakeTarget {
         self.log_len += 1;
         let index = self.word_read_count;
         self.word_read_count += 1;
-        for i in 0..self.script_len {
-            let (at, script_addr, value) = self.script[i];
+        for &(at, script_addr, value) in &self.script[..self.script_len] {
             if at == index && script_addr == addr {
                 return Ok(value);
             }
         }
-        for i in 0..self.fail_script_len {
-            let (at, script_addr) = self.fail_script[i];
+        for &(at, script_addr) in &self.fail_script[..self.fail_script_len] {
             if at == index && script_addr == addr {
                 return Err(());
             }

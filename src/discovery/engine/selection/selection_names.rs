@@ -125,8 +125,8 @@ pub(in crate::discovery::engine) fn private_selection_name(
 ) -> PrivateSelectionName {
     match interface.name_class {
         "exact_standard" => PrivateSelectionName::ExactStandard,
-        "other" => interface.name_private.clone().map_or_else(
-            || PrivateSelectionName::OtherUnmergeable(view, interface.index),
+        "other" => interface.name_private.clone().map_or(
+            PrivateSelectionName::OtherUnmergeable(view, interface.index),
             PrivateSelectionName::Other,
         ),
         "null" => PrivateSelectionName::Null,

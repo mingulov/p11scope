@@ -75,14 +75,11 @@ impl CoverageState {
     /// scoped-quantum flag, or the posed test seam (which, unlike
     /// the flag, stays set until the test clears it).
     pub(super) fn batch_shed(&self) -> bool {
-        if self.batch_failed {
-            return true;
-        }
         #[cfg(test)]
         if self.fail_batches_for_test {
             return true;
         }
-        false
+        self.batch_failed
     }
 
     /// Tests-only batch-shed pose (see the field): while set, the

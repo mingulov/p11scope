@@ -725,9 +725,9 @@ impl PairRecovery {
         work: &mut ReceiptWork,
     ) -> Option<TaggedCountRead> {
         let mut selected = None;
-        for index in 0..3 {
+        for (index, pending) in self.pending_reads.iter().enumerate() {
             work.visit();
-            if self.pending_reads[index]
+            if pending
                 .as_ref()
                 .is_some_and(|tag| tag.scan.equivalent(scan))
             {

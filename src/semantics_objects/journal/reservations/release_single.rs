@@ -198,14 +198,14 @@ impl<C> ReservationTable<C> {
         gate: &mut LeafBudget,
     ) -> FreePopOutcome {
         if !self.indexed() {
-            for at in *resume..self.slots.len() {
+            for (at, slot) in self.slots.iter().enumerate().skip(*resume) {
                 if !gate.try_charge() {
                     *resume = at;
                     return FreePopOutcome::Yield;
                 }
                 #[cfg(test)]
                 self.test_leaf_reads.set(self.test_leaf_reads.get() + 1);
-                if self.slots[at].operation.is_none() {
+                if slot.operation.is_none() {
                     *resume = at + 1;
                     return FreePopOutcome::Slot(at);
                 }

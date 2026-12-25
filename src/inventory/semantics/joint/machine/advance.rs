@@ -5,9 +5,9 @@
 use super::*;
 
 impl LiveJointMachine {
-    #[allow(clippy::too_many_arguments)] // Disjoint canonical owners plus one finite shared budget.
+    // Disjoint canonical owners, one finite shared budget and the acquisition handle.
+    #[allow(clippy::too_many_arguments)]
     #[allow(clippy::result_large_err)] // Native callbacks return the original proof/frame without allocating.
-    #[allow(clippy::too_many_arguments)] // The acquisition handle joins the existing borrowed authority set.
     pub(super) fn advance<I: JointMachineIo>(
         &mut self,
         phase: Phase,

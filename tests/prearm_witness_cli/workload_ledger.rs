@@ -79,10 +79,7 @@ impl WorkloadLedger {
         // with mechanisms; mechanism info runs at most once per slot.
         // (Saturating: absurd counts already fail the slot bounds above.)
         let mech_want = self.get_slot_info.saturating_add(self.get_mechanism_info);
-        if self.get_mechanism_list != mech_want || self.get_mechanism_info > self.get_slot_info {
-            return false;
-        }
-        true
+        self.get_mechanism_list == mech_want && self.get_mechanism_info <= self.get_slot_info
     }
 }
 

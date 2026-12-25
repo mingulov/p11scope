@@ -217,10 +217,7 @@ fn oracle_accepts(bytes: &[u8], expect: &Expect) -> bool {
         }
     }
     // Alias validation after all conflicts, mirroring `parse`.
-    if matches!(expect.run, RunKind::Anchor) && oracle_collapsed_anchors(&raw_anchor).is_none() {
-        return false;
-    }
-    true
+    !matches!(expect.run, RunKind::Anchor) || oracle_collapsed_anchors(&raw_anchor).is_some()
 }
 
 /// Test-side alias collapse + resolution (shared by the oracle and

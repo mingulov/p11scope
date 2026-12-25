@@ -586,14 +586,10 @@ impl<'a> Ctx<'a> {
             return true;
         }
         let prev = &tokens[star - 1];
-        if prev.kind == TokKind::Ident
+        !(prev.kind == TokKind::Ident
             || prev.kind == TokKind::Number
             || prev.is_punct(")")
-            || prev.is_punct("]")
-        {
-            return false;
-        }
-        true
+            || prev.is_punct("]"))
     }
 
     /// Base operand ending at `end` for an index trailer: walks back

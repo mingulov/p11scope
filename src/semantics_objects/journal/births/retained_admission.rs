@@ -383,7 +383,7 @@ impl JournalAdapter {
         // Identity, not enrichment, decides "the same invocation" here:
         // any same-identity BEGIN, refused BEGIN or claim refuses.
         let identity = fingerprint.identity();
-        if self.staged.open().contains_key(&resource.invocation())
+        let seen_before = self.staged.open().contains_key(&resource.invocation())
             || self.staged.open().values().any(|entry| {
                 entry.collected_origin == Some(origin)
                     || identity_of_begin(&entry.begin) == identity
@@ -406,10 +406,7 @@ impl JournalAdapter {
                                         .iter()
                                         .any(|claim| claim.admission == admitted.h0_ordinal())))
                     })
-                })
-        {
-            return false;
-        }
-        true
+                });
+        !seen_before
     }
 }

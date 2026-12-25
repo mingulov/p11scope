@@ -39,16 +39,12 @@ fn is_crate_root(path: &str) -> bool {
         return true;
     }
     let segments: Vec<&str> = path.split('/').collect();
-    if segments.len() >= 2
+    segments.len() >= 2
         && matches!(
             segments[segments.len() - 2],
             "tests" | "examples" | "benches" | "bin"
         )
         && file.ends_with(".rs")
-    {
-        return true;
-    }
-    false
 }
 
 /// Standard child candidates for plain `mod name;` (no `#[path]`) in

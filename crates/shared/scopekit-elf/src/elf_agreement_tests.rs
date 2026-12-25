@@ -604,8 +604,7 @@ fn resolution_parses_once_per_proof_not_per_name() {
     let calls = Cell::new(0u64);
     let read_at = |off: u64, len: usize| {
         calls.set(calls.get() + 1);
-        gnu.as_slice()
-            .get(off as usize..off as usize + len)
+        gnu.get(off as usize..off as usize + len)
             .map(<[u8]>::to_vec)
     };
     let loads = view(&[(0x400_000u64, 0u64, 0x10_000u64)]);
@@ -903,8 +902,7 @@ fn agreement_requires_the_dynsym_count_to_match_the_table() {
     .concat();
     let read_at = |off: u64, len: usize| {
         let base = off.checked_sub(0x3000)?;
-        sysv.as_slice()
-            .get(base as usize..base as usize + len)
+        sysv.get(base as usize..base as usize + len)
             .map(<[u8]>::to_vec)
     };
     let spans = |dynsym_len: u64| SymbolViewSpans {

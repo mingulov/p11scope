@@ -475,10 +475,7 @@ pub fn validate_object_tail(tail: &[u8], descriptor: &ObjectDescriptorWire) -> b
     } else if !valid_attribute_list(results) {
         return false;
     }
-    if tail_u32(tail, 236) != 0 {
-        return false;
-    }
-    true
+    tail_u32(tail, 236) == 0
 }
 
 /// A value status requires a nonzero word (a zero observation carries the

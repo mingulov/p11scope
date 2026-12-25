@@ -136,9 +136,10 @@ Stored keys last 30 days. A dispatch with `reuse` switched off, and the weekly
 scheduled run, ignore them.
 
 A gate also stores a red marker for a group that failed. A green of the same
-content counts only when it is newer than the newest red one, for the planner
-and for `package-preview`, so a later failure withdraws an earlier pass until
-the group passes again.
+content counts only when the group's jobs finished after the newest red one,
+for the planner and for `package-preview`, so a later failure withdraws an
+earlier pass until the group passes again. The lib campaigns nest (`default`,
+`long`, `all`): a failure of a wider campaign withdraws a narrower pass.
 
 `cargo audit` and the advisory check of `cargo deny` change their answer without
 a change of the code. They are the `advisories` job

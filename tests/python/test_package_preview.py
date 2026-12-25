@@ -163,7 +163,8 @@ sys.stdout.write((api / name).read_text())
             "head_sha": sha, "repository": {"id": 5}, "head_repository": {"id": 5}, **run}))
         names = table["workflows"][workflow]["groups"][group]["job_names"]
         (self.api / f"proof-jobs-{number}").write_text(json.dumps({"total_count": len(names), "jobs": [
-            {"name": job, "conclusion": "success"} for job in names]}))
+            {"name": job, "conclusion": "success", "completed_at": "2026-10-26T00:00:00Z"}
+            for job in names]}))
         (self.api / f"tree-{sha}").write_text(json.dumps({"truncated": False, "tree": [
             {"path": path, "mode": value.split()[0], "sha": value.split()[1], "type": "blob"}
             for path, value in (entries or here).items()]}))
@@ -380,7 +381,9 @@ sys.stdout.write((api / name).read_text())
         reuse, table = self.reuse(), json.loads(TABLE.read_text())
         for workflow, group, when, accepted in (
                 ("privileged-tests", "lib", "2026-10-30T00:00:00Z", False),
-                ("privileged-tests", "lib", "2026-10-27T00:00:00Z", True),
+                ("privileged-tests", "lib", "2026-10-25T00:00:00Z", True),
+                # The jobs finished on the 26th, the marker was stored on the 28th.
+                ("privileged-tests", "lib", "2026-10-27T00:00:00Z", False),
                 ("ci", "lint", "2026-10-30T00:00:00Z", False),
                 ("ci", "lint", "2026-10-28T00:00:00Z", True)):
             with self.subTest(group=group, failed=when):
@@ -397,6 +400,19 @@ sys.stdout.write((api / name).read_text())
                     self.assertEqual(self.outputs(result)["sha"], self.sha)
                 else:
                     self.assert_refused(result)
+
+    def test_a_failure_of_a_wider_campaign_withdraws_the_default_pass(self):
+        reuse, table = self.reuse(), json.loads(TABLE.read_text())
+        for campaign in ("long", "all"):
+            with self.subTest(campaign=campaign):
+                self.setUp()
+                name = reuse.red_name("privileged-tests", "lib", reuse.group_key(
+                    table, "privileged-tests", "lib", reuse.tree_entries(self.repo),
+                    {"campaign": campaign}))
+                (self.api / f"artifacts-{name}").write_text(json.dumps({"artifacts": [{
+                    "name": name, "expired": False, "created_at": "2026-10-30T00:00:00Z",
+                    "workflow_run": {"id": 950, "repository_id": 5, "head_repository_id": 5}}]}))
+                self.assert_refused(self.validate())
 
     def test_a_commit_whose_root_tests_never_ran_is_refused(self):
         """A green ci run and a green FULL run are not enough for a release."""

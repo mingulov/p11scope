@@ -123,9 +123,12 @@ def gh_api(path: str) -> object:
     return json.loads(done.stdout)
 
 
-def run_jobs(api, repository: str, run_id: int) -> dict[str, str]:
-    """name -> conclusion of every job of the newest attempt of a run."""
-    jobs: dict[str, str] = {}
+def run_jobs(api, repository: str, run_id: int) -> dict[str, dict]:
+    """name -> job of every job of the newest attempt of a run.
+
+    A job carried over from an earlier attempt keeps the time it finished then.
+    """
+    jobs: dict[str, dict] = {}
     page, total = 1, None
     while total is None or len(jobs) < total:
         answer = api(f"repos/{repository}/actions/runs/{run_id}/jobs"
@@ -136,7 +139,7 @@ def run_jobs(api, repository: str, run_id: int) -> dict[str, str]:
         for job in answer["jobs"]:
             if job["name"] in jobs:
                 raise ValueError(f"two jobs named {job['name']!r}")
-            jobs[job["name"]] = job["conclusion"]
+            jobs[job["name"]] = job
         page += 1
     return jobs
 
@@ -153,8 +156,11 @@ def commit_entries(api, repository: str, commit: str) -> dict[str, str]:
 
 
 def check_proof(api, repository: str, repository_id: int, table: dict, workflow: str,
-                group: str, key: str, run_id: int, variants: dict[str, str]) -> None:
-    """Raise unless run `run_id` really passed this group for this content."""
+                group: str, key: str, run_id: int, variants: dict[str, str]) -> str:
+    """Raise unless run `run_id` really passed this group for this content.
+
+    Answers when the last job of the group finished.
+    """
     def require(condition: bool, why: str) -> None:
         if not condition:
             raise ValueError(f"run {run_id}: {why}")
@@ -167,11 +173,14 @@ def check_proof(api, repository: str, repository_id: int, table: dict, workflow:
             and run["head_repository"]["id"] == repository_id, "another repository")
     jobs = run_jobs(api, repository, run_id)
     names = table["workflows"][workflow]["groups"][group]["job_names"]
-    red = [name for name in names if jobs.get(name) != "success"]
+    red = [name for name in names if jobs.get(name, {}).get("conclusion") != "success"]
     require(bool(names) and not red, f"not green: {', '.join(red)}")
     entries = commit_entries(api, repository, run["head_sha"])
     require(group_key(table, workflow, group, entries, variants) == key,
             "the key does not belong to its commit")
+    finished = [jobs[name].get("completed_at") for name in names]
+    require(all(isinstance(when, str) and when for when in finished), "a job without an end time")
+    return max(finished)
 
 
 def red_name(workflow: str, group: str, key: str) -> str:
@@ -196,35 +205,60 @@ def markers(api, repository: str, wanted: int, name: str, undated: str) -> dict[
     return found
 
 
-def newest_red(api, repository: str, wanted: int, workflow: str, group: str, key: str) -> str:
+def red_keys(table: dict, workflow: str, group: str, entries: dict[str, str],
+             variants: dict[str, str]) -> list[str]:
+    """The keys of this content under every variant whose run includes the asked one.
+
+    The table lists the values of a variant so that each runs what the ones
+    before it run: a failure of a later one is a failure of the asked one.
+    """
+    wider = [variants]
+    for item in table["workflows"][workflow]["groups"][group].get("variant", []):
+        order = table.get("variants", {}).get(item, [])
+        if variants.get(item) in order:
+            values = order[order.index(variants[item]):]
+            wider = [{**one, item: value} for one in wider for value in values]
+    return [group_key(table, workflow, group, entries, one) for one in wider]
+
+
+def newest_red(api, repository: str, wanted: int, workflow: str, group: str,
+               keys: list[str]) -> str:
     """When this content last failed, "" if never. A red without a date is the newest."""
-    name = red_name(workflow, group, key)
-    return max(markers(api, repository, wanted, name, "~").values(), default="")
+    return max((when for key in keys for when in
+                markers(api, repository, wanted, red_name(workflow, group, key), "~").values()),
+               default="")
 
 
 def covering_run(api, repository: str, repository_id: str, table: dict, workflow: str,
-                 group: str, key: str, variants: dict[str, str]) -> int | None:
-    """The newest run that proves this group for this key, or None.
+                 group: str, entries: dict[str, str], variants: dict[str, str]) -> int | None:
+    """The newest run that proves this group for this content, or None.
 
     A green that is not newer than the last failure of the same content is
     withdrawn. Any mismatch and any error answers None: the group runs.
     """
+    key = group_key(table, workflow, group, entries, variants)
     name = artifact_name(workflow, group, key)
     try:
         wanted = int(repository_id)
         green = markers(api, repository, wanted, name, "")
-        red = newest_red(api, repository, wanted, workflow, group, key) if green else ""
+        red = newest_red(api, repository, wanted, workflow, group, red_keys(
+            table, workflow, group, entries, variants)) if green else ""
     except Exception as error:  # noqa: BLE001 - every failure means "run"
         print(f"reuse: lookup of {name} failed ({type(error).__name__}); the group runs",
               file=sys.stderr)
         return None
+    # A marker is stored after its jobs, so an older marker needs no look. A
+    # newer one proves nothing: a partly repeated run stores it again.
     candidates = [run_id for run_id, when in green.items() if not red or when > red]
     if len(candidates) < len(green):
         print(f"reuse: {name} failed on {red}; a run not newer than that does not count",
               file=sys.stderr)
     for run_id in sorted(candidates, reverse=True)[:CANDIDATES]:
         try:
-            check_proof(api, repository, wanted, table, workflow, group, key, run_id, variants)
+            finished = check_proof(
+                api, repository, wanted, table, workflow, group, key, run_id, variants)
+            if red and finished <= red:
+                raise ValueError(f"run {run_id}: its jobs finished before the failure of {red}")
             return run_id
         except Exception as error:  # noqa: BLE001 - an unproved marker is ignored
             print(f"reuse: {name} is not proved ({type(error).__name__}: {error})",
@@ -345,10 +379,11 @@ def main(argv: list[str]) -> int:
     repository_id = os.environ.get("GITHUB_REPOSITORY_ID", "")
     variants = dict(item.split("=", 1) for item in arguments.variant)
     api = functools.lru_cache(maxsize=None)(gh_api)
+    entries = tree_entries(ROOT)
     result = plan(
-        table, arguments.workflow, tree_entries(ROOT),
-        lambda group, key: covering_run(api, repository, repository_id, table,
-                                        arguments.workflow, group, key, variants),
+        table, arguments.workflow, entries,
+        lambda group, _key: covering_run(api, repository, repository_id, table,
+                                         arguments.workflow, group, entries, variants),
         only=arguments.only, enable=arguments.enable, reuse=not arguments.no_reuse,
         variants=variants, idle=arguments.idle,
     )

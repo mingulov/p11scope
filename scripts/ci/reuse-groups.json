@@ -1,4 +1,11 @@
 {
+ "variants": {
+  "campaign": [
+   "default",
+   "long",
+   "all"
+  ]
+ },
  "sets": {
   "rust": [
    "src/**",
@@ -319,9 +326,6 @@
     "kernels": {
      "jobs": [
       "kernels"
-     ],
-     "variant": [
-      "campaign"
      ],
      "include": [
       "@privileged",

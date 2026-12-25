@@ -83,6 +83,7 @@ def steps_of(workflow, job_id):
 class Plan(unittest.TestCase):
     TABLE = {
         "sets": {"known": ["docs/**"], "test_only": ["src/**/*tests/**"]},
+        "variants": {"campaign": ["default", "long", "all"]},
         "workflows": {"w": {
             "gates": {"gate": ["code", "all"], "gate-full": ["full"]},
             "groups": {
@@ -162,12 +163,13 @@ class Proof(unittest.TestCase):
     NAME = PLAN.artifact_name("w", "code", KEY)
 
     def run_record(self, run_id=11, entries=None, **changes):
+        finished = f"2026-10-01T00:00:{run_id:02d}Z"
         record = {"id": run_id, "path": ".github/workflows/w.yml", "event": "push",
                   "repository": {"id": 5}, "head_repository": {"id": 5},
                   "head_sha": f"{run_id:040x}",
-                  "jobs": [{"name": "build", "conclusion": "success"},
-                           {"name": "check-1", "conclusion": "success"},
-                           {"name": "gate", "conclusion": "failure"}],
+                  "jobs": [{"name": "build", "conclusion": "success", "completed_at": finished},
+                           {"name": "check-1", "conclusion": "success", "completed_at": finished},
+                           {"name": "gate", "conclusion": "failure", "completed_at": finished}],
                   "entries": entries or self.ENTRIES}
         record.update(changes)
         return record
@@ -179,7 +181,7 @@ class Proof(unittest.TestCase):
                 "created_at": f"2026-10-01T00:00:{run_id:02d}Z", **changes}
 
     def red(self, run_id, **changes):
-        return self.artifact(run_id, name="red-" + self.NAME, **changes)
+        return self.artifact(run_id, **{"name": "red-" + self.NAME, **changes})
 
     def api(self, runs, artifacts=None, broken=None, truncated=False, page=100):
         records = {record["id"]: record for record in runs}
@@ -206,8 +208,9 @@ class Proof(unittest.TestCase):
             return {key: value for key, value in record.items() if key not in ("jobs", "entries")}
         return answer
 
-    def lookup(self, api, repository_id="5"):
-        return PLAN.covering_run(api, "o/r", repository_id, self.TABLE, "w", "code", self.KEY, {})
+    def lookup(self, api, repository_id="5", variants=None):
+        return PLAN.covering_run(api, "o/r", repository_id, self.TABLE, "w", "code",
+                                 self.ENTRIES, variants or {})
 
     def test_a_green_group_of_the_same_content_covers(self):
         # Another job of that run failed; this group did not.
@@ -239,6 +242,31 @@ class Proof(unittest.TestCase):
                 self.assertEqual(self.lookup(self.api([self.run_record()], [green, red])), covered)
         api = self.api([self.run_record()], [green], broken="name=red-")
         self.assertIsNone(self.lookup(api))
+
+    def test_a_marker_stored_again_does_not_make_old_jobs_newer_than_a_failure(self):
+        """A partly repeated run stores its markers anew for jobs that did not run again."""
+        green = self.artifact(11, created_at="2026-10-01T00:00:30Z")
+        red = self.red(9, created_at="2026-10-01T00:00:20Z")
+        record = self.run_record()
+        self.assertIsNone(self.lookup(self.api([record], [green, red])))
+        record["jobs"][1]["completed_at"] = "2026-10-01T00:00:25Z"
+        self.assertEqual(self.lookup(self.api([record], [green, red])), 11)
+        record["jobs"][1]["completed_at"] = None
+        self.assertIsNone(self.lookup(self.api([record], [green, red])))
+
+    def test_a_failure_of_a_run_with_more_cells_withdraws_the_green(self):
+        keys = {value: PLAN.group_key(self.TABLE, "w", "code", self.ENTRIES, {"campaign": value})
+                for value in ("default", "long", "all")}
+        for asked, failed, covered in (
+                ("default", "default", None), ("default", "long", None), ("default", "all", None),
+                ("long", "default", 11), ("long", "all", None), ("all", "long", 11)):
+            with self.subTest(asked=asked, failed=failed):
+                green = self.artifact(11, name=PLAN.artifact_name("w", "code", keys[asked]))
+                red = self.red(12, name=PLAN.red_name("w", "code", keys[failed]))
+                record = self.run_record()
+                api = self.api([record], [green, red])
+                # The proof recomputes the key of the asked campaign.
+                self.assertEqual(self.lookup(api, variants={"campaign": asked}), covered)
 
     def test_a_marker_whose_key_does_not_belong_to_its_commit_does_not_cover(self):
         self.assertIsNone(self.lookup(self.api([self.run_record(entries=self.OTHER)])))
@@ -454,6 +482,15 @@ class Table(unittest.TestCase):
                 ("ci", "bpf_noninterference", "scripts/offline-dependencies.py")):  # file name
             with self.subTest(path=path):
                 self.assertIn(path, inputs_of(workflow, specs[workflow], group))
+
+    def test_the_campaigns_of_the_table_are_those_of_the_workflow(self):
+        document = ALL["privileged-tests.yml"]
+        options = document["on"]["workflow_dispatch"]["inputs"]["campaign"]["options"]
+        self.assertEqual(TABLE["variants"]["campaign"], options)
+        for name, group in TABLE["workflows"]["privileged-tests"]["groups"].items():
+            passed = any("campaign" in document["jobs"][job].get("with", {}) for job in group["jobs"])
+            with self.subTest(group=name):
+                self.assertEqual("campaign" in group.get("variant", []), passed)
 
     def test_every_group_holds_its_own_workflow_files(self):
         for workflow, spec in TABLE["workflows"].items():

@@ -2617,6 +2617,12 @@
       "cell": "privileged"
     },
     {
+      "file": "src/forced_cells/file_change.rs",
+      "path": "forced_cells::file_change::privileged_forced_stop_after_a_file_change_counts_every_call",
+      "reason": "privileged: a stop right after a library file's mode changed (root, BPF, SoftHSM)",
+      "cell": "privileged"
+    },
+    {
       "file": "src/forced_cells/moving_mapping.rs",
       "path": "forced_cells::moving_mapping::privileged_forced_moving_mapping_is_hooked_soon_after_it_stops",
       "reason": "privileged: a mapping that moves while its program is scanned (root, BPF, SoftHSM, trace probes)",

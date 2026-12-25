@@ -149,19 +149,101 @@ fn privileged_forced_file_change_keeps_the_program_named() {
         let all: u64 = named.iter().sum();
         let right = if program.change == Some(Change::Rewrite) {
             // Hooks in the old bytes end and hooks in the new ones begin.
-            // What lies between is said to be missing from this program.
+            // What lies between is said to be missing from this program, and
+            // at least as many calls as really are.
             named.len() == 2
                 && !named.contains(&0)
                 && all <= program.made
-                && (all == program.made || pkcs11::named_in_gaps_of(&report, program.process))
+                && all + pkcs11::named_in_gaps_of(&report, program.process) >= program.made
         } else if program.later {
             all > 0 && all <= program.made
         } else {
             all == program.made
         };
         if !right {
-            wrong.push(format!("{who}: {named:?} of {}", program.made));
+            let gaps = pkcs11::named_in_gaps_of(&report, program.process);
+            wrong.push(format!(
+                "{who}: {named:?}, {gaps} in gaps, of {}",
+                program.made
+            ));
         }
     }
     assert!(wrong.is_empty(), "calls without their program: {wrong:#?}");
+}
+
+/// The capture is stopped right after a library file got another mode, so its
+/// last readings find a file they first have to read again. One program is in
+/// a row since long and still runs; the other one started a moment ago and has
+/// ended.
+#[test]
+#[ignore = "privileged: a stop right after a library file's mode changed (root, BPF, SoftHSM)"]
+fn privileged_forced_stop_after_a_file_change_counts_every_call() {
+    let folder = tempfile::tempdir().expect("tempdir");
+    let folder = folder.path().canonicalize().expect("the folder's own path");
+    let config = pkcs11::softhsm_config(&folder);
+    let client = pkcs11::client(&folder);
+    let [gate, stay, go_on] = ["go", "stay", "end"].map(|name| folder.join(name));
+    let out = folder.join("report.json");
+    let libraries = ["liblong.so", "libshort.so"].map(|name| pkcs11::softhsm_copy(&folder, name));
+    let start = |library: &Path, calls: &str, gate: &Path, stay: &Path| {
+        let arguments: [&std::ffi::OsStr; 7] = [
+            library.as_os_str(),
+            "ending".as_ref(),
+            calls.as_ref(),
+            "10000".as_ref(),
+            gate.as_os_str(),
+            "500".as_ref(),
+            stay.as_os_str(),
+        ];
+        pkcs11::call(&client, &config, &arguments)
+    };
+    let made = |program: &mut pkcs11::Lines| -> u64 {
+        let said = program.wait_for("made ", Duration::from_secs(60));
+        said.parse().expect("a count")
+    };
+    let mut long = start(&libraries[0], "400", &gate, &stay);
+    // It keeps the second library hooked until its other program starts.
+    let mut holder = start(&libraries[1], "0", &stay, &stay);
+    long.wait_for("ready ", Duration::from_secs(20));
+    holder.wait_for("ready ", Duration::from_secs(20));
+    let mut observer = pkcs11::observe(&[
+        "inventory".as_ref(),
+        "--system".as_ref(),
+        "--duration".as_ref(),
+        pkcs11::CAPTURE_LIMIT.as_ref(),
+        "-v".as_ref(),
+        "-o".as_ref(),
+        out.as_os_str(),
+    ]);
+    observer.wait_for("pass 0:", Duration::from_secs(90));
+    std::fs::write(&gate, []).expect("open the gate");
+    std::fs::write(&go_on, []).expect("nothing to wait for");
+    let long_made = made(&mut long);
+    let mut short = start(&libraries[1], "1", &go_on, &go_on);
+    let short_made = made(&mut short);
+    short.finish(Duration::from_secs(20));
+    for library in &libraries {
+        disturb::change(library, Change::Chmod);
+    }
+    observer.stop(Duration::from_secs(90));
+    let report = pkcs11::report(&out);
+    for (subject, reason) in pkcs11::gaps(&report) {
+        eprintln!("gap {subject}: {reason}");
+    }
+    let rows = pkcs11::rows(&report, inode(&libraries[0]));
+    let gaps = pkcs11::named_in_gaps_of(&report, long.pid());
+    eprintln!("long: made {long_made} named {:?} gaps {gaps}", rows.named);
+    let named = rows.named.get(&long.pid()).copied();
+    assert_eq!((named, gaps), (Some(long_made), 0), "the running program");
+    let rows = pkcs11::rows(&report, inode(&libraries[1]));
+    let gaps = pkcs11::named_in_gaps_of(&report, short.pid());
+    let all = rows.all();
+    eprintln!(
+        "short: made {short_made} named {:?} unnamed {} gaps {gaps}",
+        rows.named, rows.unnamed
+    );
+    std::fs::write(&stay, []).expect("let them end");
+    // Its library was hooked when it started, so the two calls it makes before
+    // it begins to count, C_GetFunctionList and C_Initialize, are told as well.
+    assert_eq!(all + gaps, short_made + 2, "the program that has ended");
 }

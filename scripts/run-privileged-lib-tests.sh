@@ -829,6 +829,7 @@ inventory_present::reload_disclosure_privileged_tests::privileged_inventory_relo
 forced_cells::moving_mapping::privileged_forced_moving_mapping_is_hooked_soon_after_it_stops
 forced_cells::skipped_hook::privileged_forced_skipped_program_change_hook_does_not_end_the_recording
 forced_cells::file_change::privileged_forced_file_change_keeps_the_program_named
+forced_cells::file_change::privileged_forced_stop_after_a_file_change_counts_every_call
 forced_cells::burst_at_end::privileged_forced_burst_at_the_end_is_counted_in_the_programs_row
 # Typed counter readers: real anonymous native maps, with no program load,
 # attach, external workload or opt-in object build required.

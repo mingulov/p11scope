@@ -372,7 +372,7 @@ fn rows_of(report: &serde_json::Value, module: &serde_json::Value) -> Rows {
         unnamed: if unbound.is_null() {
             0
         } else {
-            number(&unbound["entries"]["count"], "unbound_use count")
+            number(&unbound["entries"], "unbound_use entries")
         },
     }
 }
@@ -388,46 +388,43 @@ pub(super) fn gaps(report: &serde_json::Value) -> Vec<(&str, &str)> {
         .collect()
 }
 
-/// Whether a gap says of this very program that calls are in no row.
-pub(super) fn named_in_gaps_of(report: &serde_json::Value, process: u32) -> bool {
+/// The number in the text of a gap that refuses calls: "N unattributed calls",
+/// or "up to N calls made" after a library file changed.
+fn refused_calls(gap: &serde_json::Value) -> Option<u64> {
     use crate::discovery::caller_registry::REFUSED_COUNT_SUBJECTS;
-    list(report, "gaps").iter().any(|gap| {
-        gap["pid"] == process
-            && REFUSED_COUNT_SUBJECTS
-                .iter()
-                .any(|name| gap["subject"] == *name)
-    })
+    if !REFUSED_COUNT_SUBJECTS
+        .iter()
+        .any(|name| gap["subject"] == *name)
+    {
+        return None;
+    }
+    let reason = gap["reason"].as_str().expect("a gap has a reason");
+    let calls = [" unattributed calls", " calls made"]
+        .iter()
+        .find_map(|text| reason.split_once(text))
+        .and_then(|(before, _)| before.rsplit(|c: char| !c.is_ascii_digit()).next())
+        .and_then(|digits| digits.parse::<u64>().ok())
+        .unwrap_or_else(|| panic!("a refused count without its number: {reason}"));
+    Some(calls * number(&gap["repeats"], "repeats"))
 }
 
-/// Calls the report refuses to put in a row and names in a gap. The number
-/// stands in the gap's text, as "N unattributed calls".
+/// The calls that gaps name as those of this very program.
+pub(super) fn named_in_gaps_of(report: &serde_json::Value, process: u32) -> u64 {
+    let gaps = list(report, "gaps").iter();
+    gaps.filter(|gap| gap["pid"] == process)
+        .filter_map(refused_calls)
+        .sum()
+}
+
+/// Calls the report refuses to put in a row and names in a gap: those of
+/// `processes`, and those of no process it could tell.
 pub(super) fn named_in_gaps(report: &serde_json::Value, processes: &[u32]) -> u64 {
-    use crate::discovery::caller_registry::REFUSED_COUNT_SUBJECTS;
     list(report, "gaps")
         .iter()
         .filter(|gap| {
-            REFUSED_COUNT_SUBJECTS
-                .iter()
-                .any(|name| gap["subject"] == *name)
-        })
-        .filter(|gap| {
             gap["pid"].is_null() || processes.iter().any(|process| gap["pid"] == *process)
         })
-        .map(|gap| {
-            let reason = gap["reason"].as_str().expect("a gap has a reason");
-            let before = reason
-                .split_once(" unattributed calls")
-                .unwrap_or_else(|| panic!("a refused count without its number: {reason}"))
-                .0;
-            let digits = before
-                .rsplit(|c: char| !c.is_ascii_digit())
-                .next()
-                .unwrap_or_default();
-            let calls: u64 = digits
-                .parse()
-                .unwrap_or_else(|_| panic!("a refused count without its number: {reason}"));
-            calls * number(&gap["repeats"], "repeats")
-        })
+        .filter_map(refused_calls)
         .sum()
 }
 

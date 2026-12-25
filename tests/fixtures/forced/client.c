@@ -3,14 +3,15 @@
 /* The PKCS#11 program of the forced-fault cells.
  *
  *   client MODULE info|sign CALLS PERIOD_US GATE [MOVE_MS]
- *   client MODULE ending CALLS PERIOD_US GATE BURST
+ *   client MODULE ending CALLS PERIOD_US GATE BURST [STAY]
  *
  * Loads MODULE, initializes it, prints "ready", waits until the file GATE
  * exists ("-": no wait), then CALLS times C_GetInfo, or C_SignInit and
  * C_Sign, one round each PERIOD_US, then C_Finalize. "made N" counts what
  * it called after "ready". With MOVE_MS it keeps moving a mapping of MODULE
  * that long, from before MODULE is loaded. "ending" calls C_GetInfo like
- * "info", then BURST more times without a pause, and ends. */
+ * "info", then BURST more times without a pause, and ends; with STAY only
+ * when that file exists. */
 #define _GNU_SOURCE
 #include "move-mapping.h"
 #include <dlfcn.h>
@@ -24,16 +25,16 @@ typedef struct { CK_ULONG mechanism; void *parameter; CK_ULONG length; } CK_MECH
 int main(int argc, char **argv)
 {
     struct move_mapping mover;
-    if (argc != 6 && argc != 7) {
-        fprintf(stderr, "usage: client MODULE info|sign|ending CALLS PERIOD_US GATE [MOVE_MS|BURST]\n");
+    if (argc < 6 || argc > 8) {
+        fprintf(stderr, "usage: client MODULE info|sign|ending CALLS PERIOD_US GATE [MOVE_MS|BURST [STAY]]\n");
         return 2;
     }
     const char *module = argv[1], *gate = argv[5];
     int sign = strcmp(argv[2], "sign") == 0;
     long calls = atol(argv[3]), period = atol(argv[4]);
     int ending = strcmp(argv[2], "ending") == 0;
-    long burst = ending && argc == 7 ? atol(argv[6]) : 0;
-    int moving = !ending && argc == 7;
+    long burst = ending && argc >= 7 ? atol(argv[6]) : 0;
+    int moving = !ending && argc >= 7;
     if (moving)
         move_mapping_start(&mover, module, atol(argv[6]));
     void *handle = dlopen(module, RTLD_NOW | RTLD_LOCAL);
@@ -83,6 +84,9 @@ int main(int argc, char **argv)
     made += 1;
     printf("made %lu\n", made);
     fflush(stdout);
+    if (ending && argc == 8)
+        while (access(argv[7], F_OK) != 0)
+            usleep(5000);
     if (moving)
         pthread_join(mover.thread, 0);
     return failed ? 1 : 0;

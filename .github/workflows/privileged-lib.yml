@@ -567,6 +567,10 @@ jobs:
           sudo -n chown -R "$(id -un):$(id -gn)" "$out"
           cat "$out/run/results.txt"
           echo "runner rc=$rc"
+          if grep -E '^(FAIL|SKIP) ' "$out/run/results.txt"; then
+            echo "expected-failure campaign has failed or skipped cells" >&2
+            exit 1
+          fi
           test "$rc" -eq 0
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         name: Run the discover btrfs-subvolume cell as the runner user

@@ -949,13 +949,13 @@ def judge_cell(args, judge):
             append_typed_verdict(args.verdicts, args.name, "FAIL")
             outcome = "FAIL"
     elif verdict == "FAIL" and NOT_RUN_LINE in log_text.splitlines():
-        # A forced-fault cell that could not force its fault judged nothing:
-        # not run, which no job takes for a pass.
-        counters["skipped"] += 1
-        line = f"SKIP {head} (NOT RUN: the fault could not be forced)"
+        # A forced-fault cell that could not force its fault judged nothing.
+        # It fails the run: a skip would let the campaign end "passed".
+        counters["fail"] += 1
+        line = f"FAIL {head} (NOT RUN: the fault could not be forced)"
         judge.say(line)
-        append_typed_verdict(args.verdicts, args.name, "SKIP")
-        outcome = "SKIP"
+        append_typed_verdict(args.verdicts, args.name, "FAIL", typed_sidecar)
+        outcome = "FAIL"
     else:
         if verdict == "PASS":
             counters["pass"] += 1

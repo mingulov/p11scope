@@ -2208,6 +2208,12 @@ main() {
     # test-anchor: selector-validation-block-end (parsed by
     # selector_validation_block; keep attached to the loop above).
 
+    # A run that starts no test has checked nothing and must not say "passed".
+    if [ "${#selected_runnable[@]}" -eq 0 ]; then
+        echo "$PROG: nothing left to run, the selection is empty: the named tests are skipped by name, need an --include flag, are left out by --quick, or are not in this binary" >&2
+        exit 1
+    fi
+
     logdir=$outdir/logs
     eviddir=$outdir/evidence
     results=$outdir/results.txt

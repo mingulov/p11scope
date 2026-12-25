@@ -2180,6 +2180,23 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
                 self.assertNotIn("PASS ", outcome["run"].stdout)
                 self.assertNotIn("SUMMARY ", outcome["run"].stdout)
 
+    def test_run_refuses_a_selection_that_leaves_nothing_to_run(self):
+        cases = (
+            shell_array(self.source, "LONG_TESTS")[0],  # no --include-long
+            shell_array(self.source, "SKIP_TESTS")[0],  # skipped by name
+        )
+        for selector in cases:
+            with tempfile.TemporaryDirectory() as temporary:
+                outcome = run_privileged_runner_with_fake_binary(
+                    Path(temporary), self.source, selector, "pass",
+                    # A local run: no known-failing ledger that could refuse.
+                    extra_env={"P11SCOPE_KNOWN_FAILING_RESULTS": "",
+                               "P11SCOPE_KNOWN_FAILING_HOST": ""})
+                output = outcome["run"].stdout + outcome["run"].stderr
+                self.assertEqual(1, outcome["run"].returncode, output)
+                self.assertIn("nothing left to run", outcome["run"].stderr)
+                self.assertNotIn("campaign passed", output)
+
     def test_run_skips_counter_cells_when_fixtures_exit_77(self):
         counters = shell_array(self.source, "COUNTER_FIXTURE_TESTS")
         self.assertTrue(counters)

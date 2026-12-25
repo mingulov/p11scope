@@ -1,8 +1,8 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //!
-//! File-backed `mod` discovery shared by the cutscan binary and the
-//! split-sources test helper (which includes this file via `#[path]`).
+//! File-backed `mod` discovery for the split-sources test helper, which
+//! includes this file via `#[path]`.
 //! syn-based, so multi-line attributes resolve exactly as rustc sees
 //! them. Anything unresolvable fails closed. Deliberate pilot subset:
 //! positions needing module-path ownership state or macro expansion

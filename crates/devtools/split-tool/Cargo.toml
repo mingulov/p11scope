@@ -13,9 +13,8 @@ publish = false
 
 # Detached workspace: this tool crate must not touch the root Cargo.toml /
 # Cargo.lock. It carries its own Cargo.lock. Direct dependencies pin the
-# exact versions already in the root lock (same recipe as movecheck and
-# cutscan), so that a plain root `cargo fetch` primes everything this crate
-# needs offline. Re-check that alignment after any `cargo update` of this
+# exact versions already in the root lock, so that a plain root `cargo fetch`
+# primes everything this crate needs offline. Re-check that alignment after any `cargo update` of this
 # lockfile.
 #
 # Why a separate crate: a test target in the root

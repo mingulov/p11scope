@@ -82,3 +82,131 @@
         assert_eq!(stops, usize::from(MAX_SUCCESSORS_PER_ARM) + 1);
         assert_eq!(io.authorization, None, "no key is left behind");
     }
+
+    /// A provider: a getter and a table of 68 functions. `MODULES` makes it a
+    /// proxy like p11-kit's: its getter loads that many other providers, calls
+    /// their getters, and only then hands out a table it builds in memory.
+    const PROXY_AND_MODULES: &str = r#"
+#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#define F(n) static unsigned long f##n(void *a) { (void)a; return n * 0; }
+#define T(n) (void *)f##n,
+#define TEN(X, d) X(d##0) X(d##1) X(d##2) X(d##3) X(d##4) X(d##5) X(d##6) X(d##7) X(d##8) X(d##9)
+#define ALL(X) TEN(X, 1) TEN(X, 2) TEN(X, 3) TEN(X, 4) TEN(X, 5) TEN(X, 6) \
+    X(70) X(71) X(72) X(73) X(74) X(75) X(76) X(77)
+ALL(F)
+static void *const functions[68] = { ALL(T) };
+struct list { unsigned char version[2]; void *functions[68]; };
+unsigned long C_GetFunctionList(struct list **out) {
+#ifdef MODULES
+    for (int i = 0; i < MODULES; i++) {
+        char path[4096];
+        struct list *inner;
+        snprintf(path, sizeof path, "%s/module%d.so", DIR, i);
+        void *lib = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+        unsigned long (*get)(struct list **) = lib ? dlsym(lib, "C_GetFunctionList") : 0;
+        if (!get || get(&inner)) return 5;
+    }
+#endif
+    struct list *made = calloc(1, sizeof *made);
+    if (!made) return 2;
+    made->version[0] = 2;
+    made->version[1] = 40;
+    for (int i = 0; i < 68; i++) made->functions[i] = functions[i];
+    *out = made;
+    return 0;
+}
+"#;
+
+    /// A short program: it asks the proxy for its table once, makes 21 calls
+    /// at once and ends.
+    const SHORT_PROXY_USER: &str = r#"
+#include <dlfcn.h>
+struct list { unsigned char version[2]; unsigned long (*functions[68])(void *); };
+int main(void) {
+    struct list *table;
+    void *lib = dlopen(PROVIDER, RTLD_NOW);
+    unsigned long (*get)(struct list **) = lib ? dlsym(lib, "C_GetFunctionList") : 0;
+    if (!get || get(&table)) return 3;
+    for (int i = 0; i < 21; i++)
+        if (table->functions[i % 7](0)) return 4;
+    return 0;
+}
+"#;
+
+    /// Builds the proxy and its modules in `dir` and returns the proxy.
+    fn build_proxy(dir: &std::path::Path, modules: usize) -> std::path::PathBuf {
+        let source = dir.join("provider.c");
+        std::fs::write(&source, PROXY_AND_MODULES).unwrap();
+        let build = |name: String, defines: &[String]| {
+            let library = dir.join(name);
+            let built = std::process::Command::new("cc")
+                .args(["-O1", "-shared", "-fPIC", "-o"])
+                .arg(&library)
+                .args(defines)
+                .arg(&source)
+                .arg("-ldl")
+                .status()
+                .expect("cc runs");
+            assert!(built.success());
+            library
+        };
+        for module in 0..modules {
+            // The soname keeps the files apart.
+            build(
+                format!("module{module}.so"),
+                &[format!("-Wl,-soname,module{module}.so")],
+            );
+        }
+        build(
+            "proxy.so".into(),
+            &[
+                "-Wl,-soname,proxy.so".into(),
+                format!("-DMODULES={modules}"),
+                format!("-DDIR=\"{}\"", dir.display()),
+            ],
+        )
+    }
+
+    /// p11-kit's shape, used by a short program: the getter loads eight
+    /// modules, about 24 stops, and hands out a table that exists only in
+    /// memory. The program is still held when the getter returns, so each of
+    /// its calls is counted. It used to run on after 17 stops and end before
+    /// the table had a single hook.
+    #[test]
+    #[ignore = "privileged: a short program calls a proxy whose getter loads eight providers, and each call is counted (root, BPF, cc)"]
+    fn privileged_pause_short_proxy_calls_are_all_counted_lp64() {
+        let _signal_guard = crate::run::ActualSignalTestGuard::hold();
+        let dir = wrapper_work_dir("short-proxy");
+        let proxy = build_proxy(&dir, 8);
+        let program = build_child_of("short-proxy", &dir, SHORT_PROXY_USER, &proxy);
+        let (outcome, document) = run_built(&dir, program);
+        let modules = document["capture"]["modules"].as_array().expect("modules");
+        let digest = modules
+            .iter()
+            .find(|module| module["path"].as_str().is_some_and(|path| path.ends_with("/proxy.so")))
+            .map(|module| &module["sha256"])
+            .expect("the proxy's row");
+        let counted: u64 = document["functions"]
+            .as_array()
+            .expect("functions")
+            .iter()
+            .filter(|function| &function["module"]["sha256"] == digest)
+            .filter(|function| {
+                !function["names"]
+                    .as_array()
+                    .is_some_and(|names| names.iter().any(|name| name == "C_GetFunctionList"))
+            })
+            .map(|function| function["calls"].as_u64().unwrap())
+            .sum();
+        let evidence = &outcome.evidence;
+        assert_eq!(
+            (counted, evidence.pause_partial),
+            (21, 0),
+            "{} stops, {:?}",
+            evidence.pause_confirmed,
+            evidence.skipped
+        );
+        assert!(evidence.pause_confirmed > u64::from(MAX_SUCCESSORS_PER_ARM) + 1);
+    }

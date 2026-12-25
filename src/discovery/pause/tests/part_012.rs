@@ -145,6 +145,16 @@ int main(void) {
     }
 
     fn build_child(cell: &str, dir: &std::path::Path, source: &str) -> std::path::PathBuf {
+        build_child_of(cell, dir, source, wrapper_softhsm_lib().as_ref())
+    }
+
+    /// The child program of `source`, with `provider` as its PROVIDER.
+    fn build_child_of(
+        cell: &str,
+        dir: &std::path::Path,
+        source: &str,
+        provider: &std::path::Path,
+    ) -> std::path::PathBuf {
         let file = dir.join("child.c");
         let program = dir.join("child");
         std::fs::write(&file, source).unwrap();
@@ -155,7 +165,7 @@ int main(void) {
         let built = std::process::Command::new("cc")
             .args(["-O1", "-o"])
             .arg(&program)
-            .arg(format!("-DPROVIDER=\"{}\"", wrapper_softhsm_lib()))
+            .arg(format!("-DPROVIDER=\"{}\"", provider.display()))
             .arg(format!("-DLEDGER=\"{}\"", ledger.display()))
             .arg(&file)
             .arg("-ldl")
@@ -177,6 +187,23 @@ int main(void) {
         let _signal_guard = crate::run::ActualSignalTestGuard::hold();
         let dir = wrapper_work_dir(cell);
         let program = build_child(cell, &dir, source);
+        let mut prepared = None;
+        let (outcome, document) = run_prepared(&dir, program, || prepared = Some(prepare()));
+        (prepared.expect("prepared before the run"), outcome, document)
+    }
+
+    fn run_built(
+        dir: &std::path::Path,
+        program: std::path::PathBuf,
+    ) -> (crate::run::OwnedRunOutcome, serde_json::Value) {
+        run_prepared(dir, program, || ())
+    }
+
+    fn run_prepared(
+        dir: &std::path::Path,
+        program: std::path::PathBuf,
+        prepare: impl FnOnce(),
+    ) -> (crate::run::OwnedRunOutcome, serde_json::Value) {
         let report = dir.join("report.json");
         let argv: Vec<std::ffi::OsString> = vec![
             "run".into(),
@@ -192,7 +219,7 @@ int main(void) {
             panic!("expected an owned run");
         };
         assert_eq!(args.pause, PausePolicy::Auto);
-        let prepared = prepare();
+        prepare();
         let outcome = crate::run::run_owned(&args).expect("the race never ends the capture");
         assert_eq!(
             outcome.child_exit_code,
@@ -201,7 +228,7 @@ int main(void) {
         );
         let text = std::fs::read_to_string(&report).expect("report exists");
         let document = serde_json::from_str(&text).expect("valid JSON");
-        (prepared, outcome, document)
+        (outcome, document)
     }
 
     /// The loop with one map step raced by a real hook.

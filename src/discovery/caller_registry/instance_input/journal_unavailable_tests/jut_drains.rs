@@ -245,6 +245,35 @@ pub(super) fn dup_image_feeds_share_one_offer_and_retry() {
     );
 }
 
+/// A program whose reads failed more often than starts are queued at once for
+/// it is not given up: every later pass still offers it a new start.
+#[test]
+pub(super) fn a_program_past_its_immediate_starts_is_offered_one_every_pass() {
+    use crate::attach::BirthObservationRefusal::HooksMoved;
+    let mut scene = UnlinkedScene::with_limits(64);
+    let (key, _) = scene.register(500);
+    scene
+        .registry
+        .pose_fallback_feed_for_test(&key, true, birth_receipt());
+    let mut at_once = 0;
+    while scene
+        .registry
+        .maybe_queue_take_reseed(&key, key.image, Some(HooksMoved), false)
+    {
+        at_once += 1;
+        assert_eq!(scene.registry.drain_joint_reseed_queue().len(), 1);
+        assert!(at_once < 100, "the starts queued at once have a limit");
+    }
+    for pass in 1..=5 {
+        assert_eq!(
+            scene.registry.queue_reseed_for_awaiting_feeds(),
+            1,
+            "pass {pass} after {at_once} starts at once"
+        );
+        assert_eq!(scene.registry.drain_joint_reseed_queue().len(), 1);
+    }
+}
+
 /// D3 integration: all Births queues and indexes cohere in one
 /// flow — 70 feeds kindled eligible then dirtied (70 stale reseed
 /// entries), drained over bounded passes, then watchdog-tripped

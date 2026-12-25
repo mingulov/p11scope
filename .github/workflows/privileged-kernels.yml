@@ -860,6 +860,8 @@ jobs:
           path: |
             ${{ github.workspace }}/bpf-load-out/
             ${{ github.workspace }}/bpf-load-gate1-out/
+            !${{ github.workspace }}/bpf-load-*/**/guest-work.img
+            !${{ github.workspace }}/bpf-load-*/**/results-disk.qcow2
           if-no-files-found: warn
           retention-days: 7
       - if: ${{ !cancelled() }}

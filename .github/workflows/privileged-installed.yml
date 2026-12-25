@@ -301,9 +301,9 @@ jobs:
           # NSS softokn is a system library (libnss3 above), not a pinned
           # artifact: only the task dir needs creating for its cell.
           if [ "kryoptic" = "nss-softokn" ]; then
-            mkdir -p "$RUNNER_TEMP/prov"
+            mkdir -p "$RUNNER_TEMP/prov-kryoptic"
           else
-            scripts/ci/fetch-provider.sh "kryoptic" "$RUNNER_TEMP/prov"
+            scripts/ci/fetch-provider.sh "kryoptic" "$RUNNER_TEMP/prov-kryoptic"
           fi
       - if: ${{ !cancelled() && steps.ready.outcome == 'success' && steps.pkcs11_check.outcome == 'success' && steps.fetch_kry.outcome == 'success' }}
         name: Run the kryoptic provider cell
@@ -318,7 +318,7 @@ jobs:
           # Throwaway token PINs (same values as qualify-public-cli.sh).
           cell_rc=0
           sudo -n env RUNUID="$(id -u)" RUNGID="$(id -g)" P11TEST_PIN=1234 P11TEST_SO_PIN=5678 \
-            PROVIDER="kryoptic" TASK_DIR="$RUNNER_TEMP/prov" \
+            PROVIDER="kryoptic" TASK_DIR="$RUNNER_TEMP/prov-kryoptic" \
             P11CHECK_MODE=smoke P11CHECK_BIN="$RUNNER_TEMP/p11check/bin/pkcs11-check" \
             scripts/ci/run-cell-script.sh provider-matrix-cell "$in/p11scope" "$out_kry/cells" \
             --require "kryoptic-identical-results" \
@@ -349,9 +349,9 @@ jobs:
           # NSS softokn is a system library (libnss3 above), not a pinned
           # artifact: only the task dir needs creating for its cell.
           if [ "haskoki" = "nss-softokn" ]; then
-            mkdir -p "$RUNNER_TEMP/prov"
+            mkdir -p "$RUNNER_TEMP/prov-haskoki"
           else
-            scripts/ci/fetch-provider.sh "haskoki" "$RUNNER_TEMP/prov"
+            scripts/ci/fetch-provider.sh "haskoki" "$RUNNER_TEMP/prov-haskoki"
           fi
       - if: ${{ !cancelled() && steps.ready.outcome == 'success' && steps.pkcs11_check.outcome == 'success' && steps.fetch_has.outcome == 'success' }}
         name: Run the haskoki provider cell
@@ -366,7 +366,7 @@ jobs:
           # Throwaway token PINs (same values as qualify-public-cli.sh).
           cell_rc=0
           sudo -n env RUNUID="$(id -u)" RUNGID="$(id -g)" P11TEST_PIN=1234 P11TEST_SO_PIN=5678 \
-            PROVIDER="haskoki" TASK_DIR="$RUNNER_TEMP/prov" \
+            PROVIDER="haskoki" TASK_DIR="$RUNNER_TEMP/prov-haskoki" \
             P11CHECK_MODE=smoke P11CHECK_BIN="$RUNNER_TEMP/p11check/bin/pkcs11-check" \
             scripts/ci/run-cell-script.sh provider-matrix-cell "$in/p11scope" "$out_has/cells" \
             --require "haskoki-identical-results" \
@@ -397,9 +397,9 @@ jobs:
           # NSS softokn is a system library (libnss3 above), not a pinned
           # artifact: only the task dir needs creating for its cell.
           if [ "nss-softokn" = "nss-softokn" ]; then
-            mkdir -p "$RUNNER_TEMP/prov"
+            mkdir -p "$RUNNER_TEMP/prov-nss-softokn"
           else
-            scripts/ci/fetch-provider.sh "nss-softokn" "$RUNNER_TEMP/prov"
+            scripts/ci/fetch-provider.sh "nss-softokn" "$RUNNER_TEMP/prov-nss-softokn"
           fi
       - if: ${{ !cancelled() && steps.ready.outcome == 'success' && steps.pkcs11_check.outcome == 'success' && steps.fetch_nss.outcome == 'success' }}
         name: Run the nss-softokn provider cell
@@ -416,7 +416,7 @@ jobs:
           # Throwaway token PINs (same values as qualify-public-cli.sh).
           cell_rc=0
           sudo -n env RUNUID="$(id -u)" RUNGID="$(id -g)" P11TEST_PIN=1234 P11TEST_SO_PIN=5678 \
-            PROVIDER="nss-softokn" TASK_DIR="$RUNNER_TEMP/prov" \
+            PROVIDER="nss-softokn" TASK_DIR="$RUNNER_TEMP/prov-nss-softokn" \
             P11CHECK_MODE=smoke P11CHECK_BIN="$RUNNER_TEMP/p11check/bin/pkcs11-check" \
             scripts/ci/run-cell-script.sh provider-matrix-cell "$in/p11scope" "$out_nss/cells" \
             "${allow_extra[@]}" \

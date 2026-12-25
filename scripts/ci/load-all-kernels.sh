@@ -6,7 +6,8 @@
 # The BPF load checks that need no installed program, one kernel after the
 # other: every program load on each supported kernel, the refusal controls on
 # the pre-Multi kernels, and the loader-gate object. A kernel that fails does
-# not stop the others; the exit status names every failure.
+# not stop the others; the exit status names every failure. Every kernel writes
+# to its own directory, OUT/KERNEL: the drivers refuse a used one.
 #
 # Needs KVM and virtme-ng; BPF_EXPECT_COUNTER_OBJECTS from the workflow.
 # Run from the repository root.
@@ -46,11 +47,12 @@ load_check() {
     local kernel=$1
     local budgets=()
     if [ "$kernel" = "$ROCKY" ]; then budgets=(--budgets none --counter-budgets none); fi
+    mkdir "$OUT/$kernel" || return 1
     scripts/check-bpf-load-kernels.sh \
         --expect-counter-objects "$BPF_EXPECT_COUNTER_OBJECTS" "${budgets[@]}" \
-        "$IN/p11scope" "$IN/verifier-stats-probe.so" "$OUT" "$kernel" 2>&1 \
-        | tee "$OUT/table-$kernel.txt" || return 1
-    passed_table "$OUT/table-$kernel.txt"
+        "$IN/p11scope" "$IN/verifier-stats-probe.so" "$OUT/$kernel" "$kernel" 2>&1 \
+        | tee "$OUT/$kernel/table-$kernel.txt" || return 1
+    passed_table "$OUT/$kernel/table-$kernel.txt"
 }
 
 refusal_check() {
@@ -64,9 +66,10 @@ refusal_check() {
 
 gate1_check() {
     local kernel=$1
+    mkdir "$GATE1_OUT/$kernel" || return 1
     scripts/check-bpf-load-gate1.sh "$GATE1/p11scope" "$GATE1/verifier-stats-probe.so" \
-        "$GATE1_OUT" "$kernel" 2>&1 | tee "$GATE1_OUT/table-$kernel.txt" || return 1
-    passed_table "$GATE1_OUT/table-$kernel.txt"
+        "$GATE1_OUT/$kernel" "$kernel" 2>&1 | tee "$GATE1_OUT/$kernel/table-$kernel.txt" || return 1
+    passed_table "$GATE1_OUT/$kernel/table-$kernel.txt"
 }
 
 (cd "$IN" && sha256sum --check SHA256SUMS) || exit 1

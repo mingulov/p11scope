@@ -134,6 +134,35 @@ fn every_gate_script_self_tests_its_own_validator() {
     );
 }
 
+/// An affected kernel captures perfectly from every unconfined target, so the
+/// hazard is a property of the kernel/target pairing, not a capability this
+/// host lacks: a failing row is shown and leaves the tier where it was.
+#[test]
+fn the_uretprobe_hazard_row_does_not_lower_the_capability_tier() {
+    use p11scope::doctor::{Check, Status, render};
+    let mut checks = [
+        "BPF map create",
+        "uprobe attach (self)",
+        "host program preflight",
+        "target readability",
+        "lifecycle preflight",
+        "scope preflight",
+        "uprobe-multi attach (own libc)",
+    ]
+    .map(|name| Check {
+        name: name.into(),
+        status: Status::Ok("proven".into()),
+    })
+    .to_vec();
+    checks.push(Check {
+        name: "uretprobe vs seccomp".into(),
+        status: Status::Fail("affected kernel".into()),
+    });
+    let text = render(&checks);
+    assert!(text.contains("capability tier: T4 current full"), "{text}");
+    assert!(text.contains("uretprobe vs seccomp"), "{text}");
+}
+
 /// Host eligibility is independent of the selected static backend and version.
 #[test]
 fn the_multi_host_row_gates_capability_tier_and_exit() {

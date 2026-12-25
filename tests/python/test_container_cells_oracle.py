@@ -171,7 +171,7 @@ def pre_edges():
 def span_edges():
     """After the copy: the old file on its module, the new one on another."""
     return [edge(PID_A, "m7"), edge(PID_B_PRE, "m7"),
-            edge(PID_B3, "m7", count=6 * ITERS_B, cov="counted"),
+            edge(PID_B3, "m7", count=6 * ITERS_B + 5, cov="counted"),
             edge(PID_B_SPAN, "m8", count=6, cov="counted")]
 
 
@@ -462,6 +462,8 @@ class CopyUpTest(unittest.TestCase):
         for text, edges in (
                 ("wrong count", [edge(PID_B3, "m7", count=2 * ledger)]),
                 ("wrong count", [edge(PID_B3, "m7", count=ledger - 1)]),
+                # It started after the hooks: its set-up calls are missing.
+                ("wrong count", [edge(PID_B3, "m7", count=ledger)]),
                 ("one module", [edge(PID_B3, "m7", count=ledger),
                                 edge(PID_B3, "m8", count=ledger)]),
                 ("one module", []),

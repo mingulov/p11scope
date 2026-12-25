@@ -16,7 +16,7 @@ and counts each call once. Then the file is written in B with the same
 bytes, so B has a file of its own from then on. The processes that already
 used the old file stay on the first module; a process of B that starts later
 is on a second one. Every call is counted, at the right module. All this
-needs the kernel's answer: with --identity userspace the calls are not
+needs the kernel's answer: with --identity-backend userspace the calls are not
 assigned and each process has a gap that says so. No leg may lose an
 identity. facts.log proves the copy (another inode in B's upper layer, same
 sha256) and that B's mount stacks at least two lower layers. The profile of
@@ -396,11 +396,12 @@ def has_identity_loss(gaps):
 SETUP_CALLS = 5
 
 
-def require_edges(document, label, module_suffix, want):
+def require_edges(document, label, module_suffix, want, hooked=()):
     """Every process of `want` is on exactly one module with its exact count.
 
     `want` maps a pid to (module key, calls of its loop); a process that made
-    calls may also have all of its set-up calls. Answers {key: module id}.
+    calls may also have all of its set-up calls, and one of `hooked` must have
+    them: its file had hooks before it started. Answers {key: module id}.
     """
     pid_of, edges = inventory_maps(document, module_suffix)
     keys = module_keys(document, module_suffix)
@@ -418,6 +419,8 @@ def require_edges(document, label, module_suffix, want):
         assert mapping["evidence"] == "deep_scan", (label, pid, mapping)
         assert mapping["state"] == "mapped", (label, pid, mapping)
         exact = (calls, calls + SETUP_CALLS) if calls else (0,)
+        if pid in hooked:
+            exact = (calls + SETUP_CALLS,)
         assert record["entries"]["count"] in exact, \
             (label, "wrong count", pid, record["entries"], calls)
         assert used.setdefault(key, mid) == mid, \
@@ -498,7 +501,9 @@ def copy_up(pre_kernel, pre_userspace, span_kernel, span_userspace,
         span_kernel, "span-kernel", module_suffix,
         {pid_a: (key_a, 0), pid_b_pre: (key_a, 0),
          b_pre_round2_pid: (key_a, calls * iters_b),
-         pid_b_span: (key_b, calls * iters_b2)})
+         pid_b_span: (key_b, calls * iters_b2)},
+        # The other new process maps a file that nobody had before it.
+        hooked=(b_pre_round2_pid,))
     require_userspace_gap_only(
         span_userspace, "span-userspace",
         [pid_a, pid_b_pre, pid_b_span, b_pre_round2_pid], module_suffix)
@@ -995,7 +1000,7 @@ def st_unproven_gap(pid):
 
 def st_span_edges():
     return [st_edge(101, "m7"), st_edge(102, "m7"),
-            st_edge(105, "m7", count=1500, cov="counted"),
+            st_edge(105, "m7", count=1505, cov="counted"),
             st_edge(104, "m8", count=6, cov="counted")]
 
 

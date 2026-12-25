@@ -266,11 +266,12 @@ pub(crate) struct EdgeCoverage {
     pub(super) counted_since_ns: Option<u64>,
     /// Through when the count is complete, known once the counting ended.
     pub(super) counted_until_ns: Option<u64>,
-    pub(super) lossy: bool,
+    /// Set by the loss steps below, with `clean_exit`.
+    lossy: bool,
     /// The edge's counted loss is (so far) a clean PID-target exit
     /// only: no generic loss touched it. Implies `lossy`; any generic
     /// loss clears it.
-    pub(super) clean_exit: bool,
+    clean_exit: bool,
     pub(super) witnessed_first_ns: Option<u64>,
     pub(super) watch: Watch,
     /// The current watch state is a demotion (a health regression or an
@@ -281,6 +282,43 @@ pub(crate) struct EdgeCoverage {
     /// pid, so no watch of this edge can be a fact; it reads
     /// `use_before_admission` and no watch starts again.
     pub(super) use_before_admission: bool,
+}
+
+impl EdgeCoverage {
+    pub(super) fn lossy(&self) -> bool {
+        self.lossy
+    }
+
+    pub(super) fn clean_exit(&self) -> bool {
+        self.clean_exit
+    }
+
+    /// Records or counts were lost for a reason other than the target's
+    /// exit: the exit alone no longer explains this edge.
+    pub(super) fn generic_loss(&mut self) {
+        self.lossy = true;
+        self.clean_exit = false;
+    }
+
+    /// The counted process exited cleanly. An edge already lossy keeps its
+    /// earlier cause.
+    pub(super) fn loss_by_clean_exit(&mut self) {
+        if !self.lossy {
+            self.clean_exit = true;
+        }
+        self.lossy = true;
+    }
+
+    /// Counts that arrive after the capture lost its counts are lower
+    /// bounds. `by_clean_exit` says the exit alone is why; otherwise the
+    /// cause the edge already has stands.
+    pub(super) fn counted_after_loss(&mut self, by_clean_exit: bool) {
+        if by_clean_exit {
+            self.loss_by_clean_exit();
+        } else {
+            self.lossy = true;
+        }
+    }
 }
 
 /// One admission-state change of a retained module (`from` → `to`).
@@ -383,4 +421,41 @@ pub(crate) struct ModuleRecord {
     /// unioned, every folded caller named up to the shared identity
     /// bounds. `None` until the first fold.
     pub departed_use: Option<DepartedUse>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::EdgeCoverage;
+
+    fn pair(coverage: &EdgeCoverage) -> (bool, bool) {
+        (coverage.lossy(), coverage.clean_exit())
+    }
+
+    #[test]
+    fn a_generic_loss_outranks_a_clean_exit_in_either_order() {
+        let mut exit_first = EdgeCoverage::default();
+        assert_eq!(pair(&exit_first), (false, false));
+        exit_first.loss_by_clean_exit();
+        assert_eq!(pair(&exit_first), (true, true));
+        exit_first.generic_loss();
+        assert_eq!(pair(&exit_first), (true, false));
+
+        let mut generic_first = EdgeCoverage::default();
+        generic_first.generic_loss();
+        generic_first.loss_by_clean_exit();
+        assert_eq!(pair(&generic_first), (true, false));
+    }
+
+    #[test]
+    fn a_count_after_a_loss_names_the_exit_only_when_told() {
+        let mut fresh = EdgeCoverage::default();
+        fresh.counted_after_loss(false);
+        fresh.counted_after_loss(true);
+        assert_eq!(pair(&fresh), (true, false));
+
+        let mut exited = EdgeCoverage::default();
+        exited.counted_after_loss(true);
+        exited.counted_after_loss(false);
+        assert_eq!(pair(&exited), (true, true));
+    }
 }

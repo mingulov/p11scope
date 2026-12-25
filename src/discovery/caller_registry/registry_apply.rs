@@ -66,8 +66,7 @@ impl CallerRegistry {
                     // Lost call records make every counted column a
                     // lower bound: a counted zero is no longer a fact.
                     if edge.coverage.counted_since_ns.is_some() || edge.entry_count > 0 {
-                        edge.coverage.lossy = true;
-                        edge.coverage.clean_exit = false;
+                        edge.coverage.generic_loss();
                     }
                 }
                 self.push_gap(RegistryGap {
@@ -91,8 +90,7 @@ impl CallerRegistry {
                     // counted column a lower bound: observed counts
                     // stand, quiet claims do not.
                     if edge.coverage.counted_since_ns.is_some() || edge.entry_count > 0 {
-                        edge.coverage.lossy = true;
-                        edge.coverage.clean_exit = false;
+                        edge.coverage.generic_loss();
                     }
                 }
                 self.push_gap(RegistryGap {
@@ -119,8 +117,7 @@ impl CallerRegistry {
                     // is a lower bound. Observed counts stand; the
                     // lifecycle/custody gap discloses the cause.
                     if edge.coverage.counted_since_ns.is_some() || edge.entry_count > 0 {
-                        edge.coverage.lossy = true;
-                        edge.coverage.clean_exit = false;
+                        edge.coverage.generic_loss();
                     }
                 }
             }
@@ -138,10 +135,7 @@ impl CallerRegistry {
                     // already lossy keeps its earlier cause; a fresh
                     // edge names the exit.
                     if edge.coverage.counted_since_ns.is_some() || edge.entry_count > 0 {
-                        if !edge.coverage.lossy {
-                            edge.coverage.clean_exit = true;
-                        }
-                        edge.coverage.lossy = true;
+                        edge.coverage.loss_by_clean_exit();
                     }
                 }
             }

@@ -256,10 +256,7 @@ impl CallerRegistry {
                         .map_or(since_ns, |was| was.min(since_ns)),
                 );
                 if counted_loss {
-                    if !coverage.lossy {
-                        coverage.clean_exit = counted_clean_exit;
-                    }
-                    coverage.lossy = true;
+                    coverage.counted_after_loss(counted_clean_exit);
                 }
             }
             CoverageNote::Watched { since_ns } => {
@@ -411,10 +408,7 @@ impl CallerRegistry {
             return EntryOutcome::UnknownEdge;
         };
         if counted_loss {
-            if !edge.coverage.lossy {
-                edge.coverage.clean_exit = counted_clean_exit;
-            }
-            edge.coverage.lossy = true;
+            edge.coverage.counted_after_loss(counted_clean_exit);
         }
         let (count, overflowed) = edge.entry_count.overflowing_add(delta);
         if count > edge.entry_count {

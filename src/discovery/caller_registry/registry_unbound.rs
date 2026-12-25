@@ -391,10 +391,7 @@ impl CallerRegistry {
             return;
         };
         if counted_loss {
-            if !edge.coverage.lossy {
-                edge.coverage.clean_exit = counted_clean_exit;
-            }
-            edge.coverage.lossy = true;
+            edge.coverage.counted_after_loss(counted_clean_exit);
         }
         if count > edge.entry_count {
             edge.entry_rose_pass = pass;

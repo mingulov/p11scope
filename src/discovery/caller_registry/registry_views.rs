@@ -705,8 +705,8 @@ impl CallerRegistry {
                     .counted_since_ns
                     .or(edge.entry_first_seen_ns)
                     .unwrap_or(0),
-                lossy: coverage.lossy,
-                pid_exit: coverage.clean_exit,
+                lossy: coverage.lossy(),
+                pid_exit: coverage.clean_exit(),
             };
         }
         if let Some(first_ns) = coverage.witnessed_first_ns {
@@ -715,8 +715,8 @@ impl CallerRegistry {
         if let Some(since_ns) = coverage.counted_since_ns {
             return UseCoverage::Counted {
                 since_ns,
-                lossy: coverage.lossy,
-                pid_exit: coverage.clean_exit,
+                lossy: coverage.lossy(),
+                pid_exit: coverage.clean_exit(),
             };
         }
         let admitted = self

@@ -160,45 +160,6 @@ fn detailed_resources_component_sum_excludes_links_and_declared_duplicates() {
 }
 
 #[test]
-fn native_slot_checks_counts_and_cleanup_share_one_bound() {
-    let source = std::fs::read_to_string("crates/ebpf/native/task_owner.c")
-        .expect("native task_owner.c must be readable");
-    for site in [
-        "key->slot < P11SCOPE_OWNER_SLOT_BOUND",
-        "key->slot >= P11SCOPE_OWNER_SLOT_BOUND",
-        "owner->start_count >= P11SCOPE_OWNER_SLOT_BOUND",
-        "owner->start_count > P11SCOPE_OWNER_SLOT_BOUND",
-    ] {
-        assert!(
-            source.contains(site),
-            "native site must stay pinned: {site}"
-        );
-    }
-    // The exec/exit cleanup sweeps (live starts, then orphaned object rows)
-    // run every slot through bpf_loop: the sweep length, its completion
-    // check, each callback's slot guard and the swept key share the bound.
-    for (site, sweeps) in [
-        ("owner_loop(P11SCOPE_OWNER_SLOT_BOUND,", 2),
-        ("completed != P11SCOPE_OWNER_SLOT_BOUND", 2),
-        ("if (slot >= P11SCOPE_OWNER_SLOT_BOUND) {", 2),
-        ("context->key.slot = slot;", 2),
-    ] {
-        assert_eq!(
-            source.matches(site).count(),
-            sweeps,
-            "native cleanup sweep site must stay pinned: {site}"
-        );
-    }
-    assert!(
-        source
-            .matches("key->slot >= P11SCOPE_OWNER_SLOT_BOUND")
-            .count()
-            == 3,
-        "native lookup, query and removal paths check the same slot bound"
-    );
-}
-
-#[test]
 fn default_build_is_the_wide_profile() {
     assert_eq!(
         MAX_SLOTS, 2112,

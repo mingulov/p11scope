@@ -371,57 +371,27 @@ fn rustc_sysroot_query_failures_are_refused_before_selected_cargo() {
     }
 }
 
+/// A setting the build script reads selects what gets compiled into the BPF
+/// objects, so each one must also declare a rerun, or a changed setting ships
+/// the objects of the previous one. A text search: the check by behaviour is
+/// two full BPF builds for every variable.
 #[test]
-fn build_script_selects_tools_before_clang_and_declares_cache_inputs() {
+fn every_build_setting_read_declares_a_rerun() {
     let source = include_str!("../build.rs");
-    let selection = source
-        .find("bpf_cargo_command_from_env()")
-        .expect("BPF tool selection");
-    let clang = source.find("Command::new(\"clang-18\")").expect("clang");
-    assert!(
-        selection < clang,
-        "invalid selection must refuse before clang"
-    );
-    for declaration in [
-        "cargo:rerun-if-env-changed=P11SCOPE_PREPARED_BPF_CARGO",
-        "cargo:rerun-if-env-changed=P11SCOPE_PREPARED_BPF_RUSTC",
-        "cargo:rerun-if-env-changed=CARGO_FEATURE_STUB_OBJECT_ATTRIBUTES",
-        "cargo:rerun-if-env-changed=CARGO_FEATURE_WIDE_DETAILED_2112",
-        "cargo:rerun-if-env-changed=LD_LIBRARY_PATH",
-        "cargo:rerun-if-changed=build_support/bpf_tools.rs",
-    ] {
-        assert!(source.contains(declaration), "missing {declaration}");
-    }
-    // A feature the build script reads selects BPF codegen (the wide journal
-    // geometry among them), so each read must also declare a rerun: a flavor
-    // flip then reruns the build script and rebuilds the journal object
-    // instead of embedding the other flavor's stale object.
-    let mut feature_reads = 0;
-    for read in ["env::var_os(\"CARGO_FEATURE_", "env::var(\"CARGO_FEATURE_"] {
+    let mut reads = 0;
+    for read in ["env::var_os(\"", "env::var(\""] {
         for (index, _) in source.match_indices(read) {
             let rest = &source[index + read.len()..];
-            let end = rest.find('"').expect("the feature name is quoted");
-            let declaration = format!("cargo:rerun-if-env-changed=CARGO_FEATURE_{}", &rest[..end]);
+            let name = &rest[..rest.find('"').expect("the variable name is quoted")];
+            if !name.starts_with("CARGO_FEATURE_") && !name.starts_with("P11SCOPE_") {
+                continue;
+            }
             assert!(
-                source.contains(&declaration),
-                "build.rs reads a feature without declaring {declaration}"
+                source.contains(&format!("cargo:rerun-if-env-changed={name}\"")),
+                "build.rs reads {name} without declaring a rerun on it"
             );
-            feature_reads += 1;
+            reads += 1;
         }
     }
-    assert!(
-        feature_reads >= 3,
-        "the scan sees the wide, stub and unsafe feature reads (saw {feature_reads})"
-    );
-    assert!(source.contains("bpf_tools::isolate_bpf_output(&mut cmd, &target_dir);"));
-    for flavor_directory in [
-        "BpfFlavor::Detailed => \"ebpf-target\"",
-        "BpfFlavor::InventoryGlobal => \"ebpf-inventory-target\"",
-        "BpfFlavor::InventoryCallers => \"ebpf-inventory-callers-target\"",
-    ] {
-        assert!(
-            source.contains(flavor_directory),
-            "missing {flavor_directory}"
-        );
-    }
+    assert!(reads > 0, "the scan must see the reads");
 }

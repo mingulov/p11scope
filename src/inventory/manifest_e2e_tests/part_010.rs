@@ -17,13 +17,18 @@ fn privileged_inventory_system_short_tools_leave_the_signers_key_row_whole() -> 
     let signer = E2eWorkload::build_with(&module, &mt_sign_source(), "mt_sign", "signer")?;
     let tool = E2eWorkload::build(&module)?;
     let outcome = (|| {
+        let mut complete = 0;
         for run in 1..=SHORT_TOOLS_RUNS {
-            if short_tools_run(run, &signer, &tool, &module, &observer)? {
-                return Ok(());
+            match short_tools_run(run, &signer, &tool, &module, &observer)? {
+                ShortTools::Tested => return Ok(()),
+                ShortTools::NoToolHit => complete += 1,
+                ShortTools::HooksSkipped => {}
             }
         }
         anyhow::bail!(
-            "no tool lost calls while it was known, in {SHORT_TOOLS_RUNS} runs with every hook run"
+            "none of {SHORT_TOOLS_RUNS} runs tested the rule: the kernel skipped hooks in {}, and in \
+             {complete} no tool lost calls while it was known",
+            SHORT_TOOLS_RUNS - complete
         )
     })();
     keep_workload_on_failure(signer, outcome, "SHORT_TOOLS")
@@ -45,14 +50,20 @@ fn calls_lost_while_known(report: &serde_json::Value) -> Result<u64> {
         .sum()
 }
 
-/// Whether the run tested the rule. It failed when it broke it.
+/// What a run says about the rule, when nothing in it was wrong.
+enum ShortTools {
+    Tested,
+    NoToolHit,
+    HooksSkipped,
+}
+
 fn short_tools_run(
     run: usize,
     signer: &E2eWorkload,
     tool: &E2eWorkload,
     module: &str,
     observer: &Path,
-) -> Result<bool> {
+) -> Result<ShortTools> {
     let out = signer.path(&format!("inv-{run}.json"));
     let event_log = signer.path(&format!("events-{run}.jsonl"));
     let gate = signer.path(&format!("gate-{run}"));
@@ -142,7 +153,7 @@ fn short_tools_run(
             "SHORT_TOOLS {}",
             judge_mt_key_observations(observations, signed)?
         );
-        return Ok(false);
+        return Ok(ShortTools::HooksSkipped);
     }
     ensure!(
         rows.contains(&(signed, signed)),
@@ -154,5 +165,8 @@ fn short_tools_run(
         "key tracking lost something: {}",
         observations["gaps"]
     );
-    Ok(lost != 0)
+    Ok(match lost {
+        0 => ShortTools::NoToolHit,
+        _ => ShortTools::Tested,
+    })
 }

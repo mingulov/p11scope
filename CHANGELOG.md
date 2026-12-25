@@ -76,9 +76,12 @@ versioned separately and are opaque, exact dispatch keys.
 - `inventory --key-operations` no longer splits the key rows of a program that
   runs all the time when a short tool beside it ends before p11scope could
   follow it. The lost calls of the tool are still reported, and they no longer
-  end the key tracking of other processes. They could also stop all key
-  tracking for 6 seconds (`joint audit made no progress`) when the kernel had
-  just skipped a hook.
+  end the key tracking of other processes. When hooks that the kernel skipped
+  end all key histories, the rows are still split.
+- Lost calls of a short tool no longer stop all key tracking for 6 seconds
+  (`joint audit made no progress`) when they came right after all key histories
+  had ended. Other causes of such a stop remain, for example a call of an
+  unknown process that does not end (docs/known-limitations.md).
 
 ## [0.8.2] - 2026-12-25
 

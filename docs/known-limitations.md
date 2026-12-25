@@ -2262,15 +2262,16 @@ tracking continues; one from the tracked caller itself, one without an
 identity, a full hold, or a stop before any caller is tracked still counts
 as the loss that ends tracking. A known process that lost calls
 this way may enter key-operation tracking with its next calls. Two cases keep
-it out longer: a call that was already counted meanwhile keeps it on the plain
-per-call view until the histories of all processes start again
-(`joint_birth_after_calls`), and a call that creates, changes or removes keys
-or sessions and was still running when the other call was lost keeps it out for
-16 discovery passes when it ends. A process whose calls were reported as
-another caller's may still enter when it is identified within three discovery
-passes. Later it is excluded for the rest of the run: it keeps the plain
-per-call view and a `Joint birth unavailable; retained S1` gap names
-`joint_image_refused`. A call from an untracked process that is still in
+it out longer. When one of its calls was counted before its key history could
+begin, for example in the same moment as the loss, it keeps the plain per-call
+view until the histories of all processes start again, which may be never in
+that run (`joint_birth_after_calls`). When a call that creates, changes or
+removes keys or sessions was still running at the loss, its end keeps the
+process out for 16 discovery passes; calls counted in that time then have the
+effect just described. A process whose calls were reported as another caller's
+may still enter when it is identified within three discovery passes. Later it
+stays out until all histories start again: it keeps the plain per-call view and
+a `Joint birth unavailable; retained S1` gap names `joint_image_refused`. A call from an untracked process that is still in
 progress when key operations are sealed cannot be accounted for; tracking
 then trips after about 6 s with a `joint audit made no progress` gap
 naming the stuck frame instead of waiting for the run deadline. The

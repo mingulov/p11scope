@@ -122,6 +122,10 @@ pub(crate) struct ExaminedCustody {
     pub(super) census_held: usize,
     #[cfg(test)]
     pub(super) rank_evals: std::cell::Cell<usize>,
+    /// The census a test poses for every offer (see
+    /// [`ExaminedCustody::pose_census_for_test`]).
+    #[cfg(test)]
+    posed_census: Option<SegmentPolicy>,
 }
 
 impl ExaminedCustody {
@@ -142,6 +146,8 @@ impl ExaminedCustody {
             census_held: 0,
             #[cfg(test)]
             rank_evals: std::cell::Cell::new(0),
+            #[cfg(test)]
+            posed_census: None,
         }
     }
 
@@ -159,6 +165,10 @@ impl ExaminedCustody {
     }
 
     pub(crate) fn offer(&mut self, scan: u64, examined: ExaminedObject, file: File) -> bool {
+        #[cfg(test)]
+        if let Some(policy) = self.posed_census {
+            return self.offer_with_census(scan, examined, file, || Ok(policy));
+        }
         self.offer_with_census(scan, examined, file, || {
             SegmentPolicy::try_snapshot_typed(0, 0)
         })
@@ -336,6 +346,15 @@ impl ExaminedCustody {
             .iter()
             .find(|candidate| candidate.scan == scan)
             .map(|candidate| &candidate.file)
+    }
+
+    /// Poses the descriptor census for the offers a scan makes itself. The
+    /// real census has a wall-time budget and reads this process's own
+    /// descriptor table, so a test of what happens to an offered file must
+    /// not depend on either.
+    #[cfg(test)]
+    pub(crate) fn pose_census_for_test(&mut self, policy: SegmentPolicy) {
+        self.posed_census = Some(policy);
     }
 
     #[cfg(test)]

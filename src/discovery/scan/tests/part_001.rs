@@ -486,6 +486,9 @@ fn held_scan_transfers_opened_nonprovider_and_invalidates_failed_brackets() {
         let hooks = HookRegistry::builtin();
         let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(16, 0, 0), 2);
         let mut custody = ExaminedCustody::new(owner.clone(), BTreeMap::new());
+        // The offer's real census has a wall-time budget; what is tested
+        // here is what the scan does with the file it offered.
+        custody.pose_census_for_test(SegmentPolicy::from_headroom(16, 0, 0));
         let scan = custody.begin_scan();
         let mut budget = CaptureWorkBudget::default();
         let (outcome, examined, _, _) = scan_view_with_custody(

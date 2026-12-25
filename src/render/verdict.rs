@@ -9,9 +9,12 @@ use matchers::{
     ADMISSION_WINDOW_PENDING, TICK_QUANTUM_DEFERRED, is_newcomer_isolation_deferral,
     is_scan_cap_selection,
 };
+mod library_gaps;
 mod module_gaps;
 mod reasons;
 mod skip_rows;
+pub(crate) use library_gaps::add_library_gaps;
+pub(in crate::render) use library_gaps::{is_partly_watched, says_what_may_be_missing};
 pub(crate) use module_gaps::watched_late;
 pub(in crate::render) use module_gaps::{
     concise_module_gap_lines, excluded_lines, module_gap_lines, unmatched_module_lines,

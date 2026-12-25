@@ -861,3 +861,51 @@ fn pause_loader_backstop_fold_renders_one_row() {
     );
     assert!(!out.contains("member-stop backstop"), "{out}");
 }
+
+/// A file with no function hooked reads as not watched, one with some as
+/// partially covered, and the gap line says what may be lost in the row's own
+/// words, never "not attached" or a `--module` remedy.
+#[test]
+fn a_library_whose_calls_may_be_missing_reads_as_that() {
+    let mut ev = evidence();
+    for (name, reason) in [
+        (
+            "/opt/softokn.so",
+            "calls may be missing: --module-only does not read its function table, and only the \
+             functions that hand the table out are hooked",
+        ),
+        (
+            "/opt/softokn.so",
+            crate::discovery::engine::module_only::MODULE_ONLY_UNPROVEN_REASON,
+        ),
+        (
+            "/opt/hsm.so",
+            crate::discovery::engine::module_only::MODULE_ONLY_UNPROVEN_REASON,
+        ),
+    ] {
+        ev.discovery.modules_skipped.push(SkippedOut {
+            name: name.into(),
+            reason: reason.into(),
+        });
+    }
+    ev.verdict();
+    let out = scope_summary_with_verbosity(
+        "system",
+        &reports_fixture(),
+        &ev,
+        crate::cli::TextVerbosity::Verbose,
+    );
+    assert!(out.contains("1 provider file not watched"), "{out}");
+    assert!(out.contains("1 provider file partially covered"), "{out}");
+    assert!(
+        out.contains("  /opt/softokn.so: calls may be missing: --module-only does not read"),
+        "{out}"
+    );
+    assert!(
+        out.contains("  /opt/hsm.so: calls may be missing - module-only capture:"),
+        "{out}"
+    );
+    assert!(!out.contains("not attached"), "{out}");
+    assert!(!out.contains("same-path file"), "{out}");
+    assert!(!out.contains("capture it alone"), "{out}");
+}

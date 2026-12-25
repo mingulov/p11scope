@@ -551,6 +551,15 @@ pub(crate) fn evidence_for(
         p11scope_env: render::snapshot_process_env(),
         completeness: "UNKNOWN",
     };
+    // Libraries the plan has no row about, though their calls may be missing.
+    let backstop = engine.table_gap_backstop_skips();
+    render::add_library_gaps(
+        &mut ev.discovery,
+        plan,
+        engine.module_only_active(),
+        plan.skipped.iter().chain(&backstop),
+        attach_failures,
+    );
     // v0.7.2 metrics disclosure (controller ruling, option B): the
     // metrics lane never arms file learning, so providers mapped
     // only by short-lived processes that exited before any scan

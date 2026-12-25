@@ -1,0 +1,135 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! The rows that name a library whose calls may be missing because a function
+//! of it is not hooked. The plan's own rows are about libraries it refused or
+//! cut down; a library it never got the functions of has no other row by name.
+
+use super::*;
+use crate::plan;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// How each of these rows starts.
+const MAY_BE_MISSING: &str = "calls may be missing: ";
+/// No scan of the capture found a function table in the file.
+const TABLE_UNKNOWN: &str = "calls may be missing: its function table was not identified";
+/// `--module-only` hooks what the file exports, and here that is no PKCS#11
+/// function at all, only the ones a program asks for the table with.
+const ONLY_TABLE_GETTERS: &str = "calls may be missing: --module-only does not read its function \
+                                  table, and only the functions that hand the table out are hooked";
+
+/// The functions a program uses to ask for a table.
+const TABLE_GETTERS: [&str; 3] = ["C_GetFunctionList", "C_GetInterfaceList", "C_GetInterface"];
+
+/// Whether a `modules_skipped` row leaves some functions of its file watched.
+pub(in crate::render) fn is_partly_watched(reason: &str) -> bool {
+    crate::plan::is_partial_coverage(reason)
+        || reason == crate::discovery::engine::module_only::MODULE_ONLY_UNPROVEN_REASON
+        || (reason.starts_with(MAY_BE_MISSING)
+            && reason != TABLE_UNKNOWN
+            && reason != ONLY_TABLE_GETTERS)
+}
+
+/// Whether a row says what may be lost in its own words, about the file rather
+/// than one refused copy of it.
+pub(in crate::render) fn says_what_may_be_missing(reason: &str) -> bool {
+    reason.starts_with(MAY_BE_MISSING)
+        || reason == crate::discovery::engine::module_only::MODULE_ONLY_UNPROVEN_REASON
+}
+
+/// Appends to `discovery.modules_skipped` one row for each library of the
+/// capture that has functions nothing is hooked on. `skips` are the discovery
+/// losses, whose subject is a library's path where no table was found in it.
+pub(crate) fn add_library_gaps<'a>(
+    discovery: &mut DiscoveryEvidence,
+    plan: &plan::AttachPlan,
+    module_only: bool,
+    skips: impl IntoIterator<Item = &'a Skipped>,
+    attach_failures: &[(u32, String)],
+) {
+    let mut rows: BTreeSet<(String, String)> = BTreeSet::new();
+    let has_table = |path: &str| {
+        plan.modules
+            .iter()
+            .any(|module| module.path == path && module.tables.iter().any(|t| t.entries > 0))
+    };
+    for skip in skips {
+        if crate::discovery::scan::names_unknown_tables(&skip.reason) && !has_table(&skip.subject) {
+            rows.insert((skip.subject.clone(), TABLE_UNKNOWN.into()));
+        }
+    }
+    let mut hooked: BTreeMap<plan::ModuleId, BTreeSet<&str>> = BTreeMap::new();
+    let mut failed: BTreeMap<plan::ModuleId, BTreeSet<u32>> = BTreeMap::new();
+    for slot in &plan.slots {
+        let refused = attach_failures.iter().any(|(at, _)| *at == slot.index);
+        for &module in &slot.module_ids {
+            if refused {
+                failed.entry(module).or_default().insert(slot.index);
+            } else {
+                hooked
+                    .entry(module)
+                    .or_default()
+                    .extend(slot.names.iter().map(String::as_str));
+            }
+        }
+    }
+    for module in &plan.modules {
+        let names = hooked.remove(&module.id).unwrap_or_default();
+        // A table entry that no probe could reach, unless another entry
+        // brought a probe to the same function.
+        let unreachable = (module.skipped.iter())
+            .filter(|skip| skip.reason != "null pointer")
+            .filter(|skip| crate::kinds::function_id(&skip.subject).is_some())
+            .filter(|skip| !names.contains(skip.subject.as_str()))
+            .map(|skip| skip.subject.as_str())
+            .collect::<BTreeSet<_>>()
+            .len();
+        let lost = unreachable + failed.get(&module.id).map_or(0, BTreeSet::len);
+        if lost > 0 {
+            let what = if lost == 1 {
+                "1 function of it".to_string()
+            } else {
+                format!("{lost} of its functions")
+            };
+            rows.insert((
+                module.path.clone(),
+                format!("{MAY_BE_MISSING}{what} could not be hooked"),
+            ));
+        }
+        if module_only && module.source == "prearm" && module.tables.is_empty() {
+            let not_exported = standard_functions(&names)
+                .filter(|name| !names.contains(name))
+                .count();
+            if !names.is_empty() && names.iter().all(|name| TABLE_GETTERS.contains(name)) {
+                rows.insert((module.path.clone(), ONLY_TABLE_GETTERS.into()));
+            } else if not_exported > 0 {
+                rows.insert((
+                    module.path.clone(),
+                    format!(
+                        "{MAY_BE_MISSING}--module-only does not read its function table, and the \
+                         file does not export {not_exported} of the standard functions"
+                    ),
+                ));
+            }
+        }
+    }
+    for (name, reason) in rows {
+        let row = SkippedOut { name, reason };
+        if !discovery.modules_skipped.contains(&row) {
+            discovery.modules_skipped.push(row);
+        }
+    }
+}
+
+/// The functions every provider has, and those of 3.0 for a file that offers
+/// its interfaces.
+fn standard_functions<'a>(hooked: &BTreeSet<&str>) -> impl Iterator<Item = &'a str> {
+    let interfaces = hooked.contains("C_GetInterface");
+    pkcs11_module::FUNCTION_LIST_FIELDS
+        .iter()
+        .chain(
+            pkcs11_module::FUNCTION_LIST_3_0_EXTRA_FIELDS
+                .iter()
+                .filter(move |_| interfaces),
+        )
+        .map(|field| field.name)
+}

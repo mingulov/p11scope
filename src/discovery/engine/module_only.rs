@@ -268,4 +268,6 @@ pub(super) fn finish_discovered_plan(discovered: &mut Engine) -> Result<()> {
 }
 
 #[cfg(test)]
+mod library_gap_tests;
+#[cfg(test)]
 mod tests;

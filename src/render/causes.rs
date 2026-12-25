@@ -153,7 +153,7 @@ pub(super) fn cause_fragments(
                 let mut refused_files: std::collections::BTreeSet<&str> =
                     std::collections::BTreeSet::new();
                 for module in &ev.discovery.modules_skipped {
-                    if crate::plan::is_partial_coverage(&module.reason) {
+                    if is_partly_watched(&module.reason) {
                         partial_files.insert(module.name.as_str());
                     } else {
                         refused_files.insert(module.name.as_str());

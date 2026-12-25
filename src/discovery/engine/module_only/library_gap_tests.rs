@@ -1,0 +1,152 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! The report names a library whose calls may be missing.
+
+use super::*;
+use std::process::Command;
+
+/// A shared library exporting exactly `names`.
+fn library(dir: &std::path::Path, file: &str, names: &[&str]) -> PathBuf {
+    let source = dir.join(format!("{file}.c"));
+    let body: String = names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| format!("long {name}(void *p) {{ (void)p; return {index}; }}\n"))
+        .collect();
+    std::fs::write(&source, body).expect("write the fixture source");
+    let so = dir.join(file);
+    let built = Command::new("cc")
+        .args(["-shared", "-fPIC", "-o"])
+        .arg(&so)
+        .arg(&source)
+        .status()
+        .expect("run cc");
+    assert!(built.success(), "cc failed for {file}");
+    so
+}
+
+/// The engine a `profile --system --module-only` of these files starts with.
+fn module_only_capture(files: &[PathBuf]) -> Engine {
+    let args = crate::cli::CaptureArgs {
+        track_short_lived: false,
+        verbose: false,
+        quiet: false,
+        kind: crate::cli::Kind::Profile,
+        modules: Vec::new(),
+        exclude_modules: Vec::new(),
+        manifests: Vec::new(),
+        prearm_modules: Vec::new(),
+        module_only: files.to_vec(),
+        forwarding_modules: Vec::new(),
+        hooks: crate::discovery::hooks::HookRegistry::builtin(),
+        scope: crate::cli::ScopeArg::System,
+        metrics: false,
+        counter_mode: None,
+        select_endpoint: None,
+        duration: None,
+        out: None,
+        output_owner: None,
+        out_is_stdout: false,
+        max_events: None,
+        max_scan_pids: None,
+        ring_bytes: None,
+        drain_interval: None,
+        unsafe_requested: false,
+        allow_confined_uretprobe: false,
+        attach_backend: crate::attach::BackendSelection::default(),
+        count_internal_calls: false,
+    };
+    Engine::discover(&args, &crate::attach::Scope::System, None).expect("module-only discovery")
+}
+
+/// The `modules_skipped` rows about `path` in the profile, metrics and trace
+/// reports, which must agree.
+fn rows_about(engine: &Engine, path: &std::path::Path) -> Vec<String> {
+    let [profile, metrics, trace] =
+        crate::run::physical_gap_public_evidence_for_test(engine).map(|evidence| {
+            evidence["modules_skipped"]
+                .as_array()
+                .expect("modules_skipped")
+                .iter()
+                .filter(|row| row["name"].as_str() == path.to_str())
+                .map(|row| row["reason"].as_str().expect("reason").to_string())
+                .collect::<Vec<_>>()
+        });
+    assert_eq!(profile, metrics);
+    assert_eq!(profile, trace);
+    profile
+}
+
+/// NSS's softoken exports only the functions that hand out its table, so
+/// `--module-only` hooks none of the functions a program calls.
+#[test]
+fn a_listed_library_with_no_hooked_function_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let getters = library(
+        dir.path(),
+        "getters.so",
+        &["C_GetFunctionList", "C_GetInterface"],
+    );
+    let part = library(
+        dir.path(),
+        "part.so",
+        &["C_GetFunctionList", "C_Initialize"],
+    );
+    let names: Vec<&str> = pkcs11_module::FUNCTION_LIST_FIELDS
+        .iter()
+        .map(|field| field.name)
+        .collect();
+    let whole = library(dir.path(), "whole.so", &names);
+    let engine = module_only_capture(&[getters.clone(), part.clone(), whole.clone()]);
+
+    assert_eq!(
+        rows_about(&engine, &getters),
+        [
+            "calls may be missing: --module-only does not read its function table, and only the \
+             functions that hand the table out are hooked"
+        ]
+    );
+    assert_eq!(
+        rows_about(&engine, &part),
+        [format!(
+            "calls may be missing: --module-only does not read its function table, and the file \
+             does not export {} of the standard functions",
+            names.len() - 2
+        )]
+    );
+    assert_eq!(rows_about(&engine, &whole), Vec::<String>::new());
+}
+
+/// A scan that found no table in a library files a loss about a "discovery
+/// subject"; the library is named beside it. A function whose probe the kernel
+/// refused names its library too.
+#[test]
+fn a_found_library_without_a_table_or_a_probe_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let names: Vec<&str> = pkcs11_module::FUNCTION_LIST_FIELDS
+        .iter()
+        .map(|field| field.name)
+        .collect();
+    let whole = library(dir.path(), "whole.so", &names);
+    let mut engine = module_only_capture(std::slice::from_ref(&whole));
+    let unread = dir.path().join("unread.so");
+    engine.publish.plan.skipped.push(Skipped {
+        subject: unread.to_str().unwrap().into(),
+        reason: crate::discovery::scan::no_table_found_reason("/x/unread.so", false),
+    });
+    assert_eq!(
+        rows_about(&engine, &unread),
+        ["calls may be missing: its function table was not identified"]
+    );
+
+    let mut discovery = engine.publish.discovery().clone();
+    let failed = [(engine.publish.plan.slots[0].index, "refused".to_string())];
+    crate::render::add_library_gaps(&mut discovery, &engine.publish.plan, true, [], &failed);
+    assert_eq!(
+        discovery
+            .modules_skipped
+            .last()
+            .map(|row| row.reason.as_str()),
+        Some("calls may be missing: 1 function of it could not be hooked")
+    );
+}

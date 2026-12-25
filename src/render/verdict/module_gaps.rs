@@ -10,7 +10,7 @@ use super::*;
 /// watched), which reads before a refused proxy closure (its forwarded
 /// calls are counted at the attached providers below it).
 pub(in crate::render) fn skipped_severity_rank(reason: &str) -> u8 {
-    if crate::plan::is_partial_coverage(reason) {
+    if is_partly_watched(reason) {
         1
     } else if crate::plan::is_closure_array_refusal(reason) {
         2
@@ -37,13 +37,20 @@ pub(in crate::render) fn ordered_module_gaps(skipped: &[SkippedOut]) -> Vec<&Ski
 pub(in crate::render) fn display_module_gaps(skipped: &[SkippedOut]) -> Vec<(String, &SkippedOut)> {
     let ordered = ordered_module_gaps(skipped);
     let mut totals = std::collections::BTreeMap::<&str, usize>::new();
-    for row in &ordered {
+    // A row about the file itself is not a second file of its path.
+    for row in ordered
+        .iter()
+        .filter(|row| !says_what_may_be_missing(&row.reason))
+    {
         *totals.entry(row.name.as_str()).or_insert(0) += 1;
     }
     let mut seen = std::collections::BTreeMap::<&str, usize>::new();
     ordered
         .into_iter()
         .map(|row| {
+            if says_what_may_be_missing(&row.reason) {
+                return (row.name.clone(), row);
+            }
             let occurrence = seen.entry(row.name.as_str()).or_insert(0);
             *occurrence += 1;
             let total = totals.get(row.name.as_str()).copied().unwrap_or(1);
@@ -308,6 +315,14 @@ pub(in crate::render) fn excluded_lines(ev: &Evidence) -> String {
 /// other refused provider points at `--module` (unless the reason already
 /// carries that hint, as shared-scope refusals do).
 pub(in crate::render) fn gap_line_body(skipped: &SkippedOut, late: bool) -> String {
+    if says_what_may_be_missing(&skipped.reason) {
+        let reason = escape_controls(&skipped.reason);
+        return if skipped.reason.starts_with("calls may be missing") {
+            reason.into_owned()
+        } else {
+            format!("calls may be missing - {reason}")
+        };
+    }
     if late {
         return format!(
             "{HOOKS_SET_LATE} (at first: {})",

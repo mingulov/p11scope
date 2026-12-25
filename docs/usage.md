@@ -845,6 +845,12 @@ startup line names the mode (`discovery: module-only, N file(s); no
 process scan for discovery`) and the report carries
 `discovery_mode: "module-only"`.
 
+The function table of a listed file is not read, so only the functions the
+file exports are hooked. A file that exports only the functions that hand
+out its table, as NSS's `libsoftokn3.so` does, counts none of the calls made
+through it. The report names each such file under `modules_skipped` with
+`calls may be missing`; capture without `--module-only` to read the table.
+
 The boundary is the listed inode, nothing wider: a same-path copy
 under another mount or inode (an overlay copy-up, another mount
 namespace), functions resolved through a runtime-built table or getter

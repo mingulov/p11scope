@@ -2,4 +2,9 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 #
 # Member crates cannot reach the app's runtime owners, so the root list does not
-# apply to them: clippy stops at this file.
+# apply to them: clippy stops at this file. What a member crate owns for all of
+# them is listed here; the owner has a clippy.toml of its own.
+
+disallowed-methods = [
+    { path = "libc::makedev", reason = "owner: crates/shared/scopekit-identity (StatDev::of_pair)" },
+]

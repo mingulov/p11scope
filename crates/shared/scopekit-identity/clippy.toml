@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#
+# This crate owns the device numbers, so the list in crates/clippy.toml does not
+# apply to it: clippy stops at this file.

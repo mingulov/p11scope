@@ -1,12 +1,14 @@
-
 const SHORT_TOOLS: usize = 40;
 const SIGNER_SIGNS: u32 = 500;
+/// Runs until one had every hook run and a tool that hit the case.
+const SHORT_TOOLS_RUNS: usize = 3;
 
 /// A program signs all the time while short tools use the same provider. A
 /// tool ends some 10 ms after its first call, before its key history can
 /// begin: its lost calls are its own and must leave the signer's one key row
 /// whole. About one tool in ten is known but not yet followed when its calls
-/// are lost, so the cell runs forty.
+/// are lost, so the cell runs forty, and again when none was or when the
+/// kernel skipped some of our hooks: such a run does not test the rule.
 #[test]
 #[ignore = "privileged: short tools beside a signer that runs all the time, --system key rows"]
 fn privileged_inventory_system_short_tools_leave_the_signers_key_row_whole() -> Result<()> {
@@ -14,21 +16,48 @@ fn privileged_inventory_system_short_tools_leave_the_signers_key_row_whole() -> 
     let observer = observer_binary()?;
     let signer = E2eWorkload::build_with(&module, &mt_sign_source(), "mt_sign", "signer")?;
     let tool = E2eWorkload::build(&module)?;
-    let outcome = short_tools_inner(&signer, &tool, &module, &observer);
+    let outcome = (|| {
+        for run in 1..=SHORT_TOOLS_RUNS {
+            if short_tools_run(run, &signer, &tool, &module, &observer)? {
+                return Ok(());
+            }
+        }
+        anyhow::bail!(
+            "no tool lost calls while it was known, in {SHORT_TOOLS_RUNS} runs with every hook run"
+        )
+    })();
     keep_workload_on_failure(signer, outcome, "SHORT_TOOLS")
 }
 
-fn short_tools_inner(
+/// Calls of known processes that were lost: those of tools, as the signer's
+/// row is whole.
+fn calls_lost_while_known(report: &serde_json::Value) -> Result<u64> {
+    let gaps = report["gaps"].as_array().context("gaps")?;
+    gaps.iter()
+        .filter(|gap| gap["subject"] == "semantic calls unrouted")
+        .filter_map(|gap| gap["reason"].as_str())
+        .filter(|reason| !reason.ends_with("with 0 bindings"))
+        .map(|reason| {
+            let calls = reason.split(' ').next().unwrap_or_default();
+            let calls = calls.parse::<u64>();
+            calls.with_context(|| format!("lost calls in {reason:?}"))
+        })
+        .sum()
+}
+
+/// Whether the run tested the rule. It failed when it broke it.
+fn short_tools_run(
+    run: usize,
     signer: &E2eWorkload,
     tool: &E2eWorkload,
     module: &str,
     observer: &Path,
-) -> Result<()> {
-    let out = signer.path("inv.json");
-    let event_log = signer.path("events.jsonl");
-    let gate = signer.path("gate");
-    let signer_out = signer.path("mt_sign.out");
-    let observer_out = signer.path("observer.out");
+) -> Result<bool> {
+    let out = signer.path(&format!("inv-{run}.json"));
+    let event_log = signer.path(&format!("events-{run}.jsonl"));
+    let gate = signer.path(&format!("gate-{run}"));
+    let signer_out = signer.path(&format!("mt_sign-{run}.out"));
+    let observer_out = signer.path(&format!("observer-{run}.out"));
     let mut target = signer.spawn_paced_signer(&signer_out, module, &gate)?;
     target.wait_for("READY ", Duration::from_secs(30))?;
     let pid = target.child.id();
@@ -85,9 +114,7 @@ fn short_tools_inner(
         .as_array()
         .context("key rows")?
         .iter()
-        .filter(|row| {
-            row["category"] == "sign" && row["inferred_family"]["value"] == "rsa"
-        })
+        .filter(|row| row["category"] == "sign" && row["inferred_family"]["value"] == "rsa")
         .map(|row| {
             (
                 row["started"].as_u64().unwrap_or(0),
@@ -97,10 +124,16 @@ fn short_tools_inner(
         .collect();
     let log = std::fs::read_to_string(&observer_out)?;
     let hooks_ran = log.contains("hook misses 0, eras 0");
+    let lost = calls_lost_while_known(&report)?;
     println!(
-        "SHORT_TOOLS hooks_ran={hooks_ran} rows={rows:?} gaps={}",
+        "SHORT_TOOLS run={run} hooks_ran={hooks_ran} lost_while_known={lost} rows={rows:?} gaps={}",
         observations["gaps"]
     );
+    let gaps = report["gaps"].as_array().context("gaps")?;
+    let stall = gaps
+        .iter()
+        .find(|gap| gap["subject"] == "joint audit made no progress");
+    ensure!(stall.is_none(), "key tracking stood still: {stall:?}");
     if !hooks_ran {
         // The kernel skipped some of our hooks. That ends the histories of
         // every process, by design: each signature is still counted, with
@@ -109,7 +142,7 @@ fn short_tools_inner(
             "SHORT_TOOLS {}",
             judge_mt_key_observations(observations, signed)?
         );
-        return Ok(());
+        return Ok(false);
     }
     ensure!(
         rows.contains(&(signed, signed)),
@@ -121,5 +154,5 @@ fn short_tools_inner(
         "key tracking lost something: {}",
         observations["gaps"]
     );
-    Ok(())
+    Ok(lost != 0)
 }

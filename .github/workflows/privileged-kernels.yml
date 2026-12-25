@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
-      - run: scripts/ci/apt-disable-ms-source.sh && sudo -n apt-get update && sudo -n apt-get install -y gcc jq libcap2-bin libsofthsm2 procps python3 softhsm2 util-linux
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo -n apt-get update && sudo -n apt-get install -y gcc jq libcap2-bin libsofthsm2 opensc procps python3 softhsm2 util-linux
       - name: Enable KVM and install pinned virtme-ng
         if: matrix.kernel != 'host'
         shell: bash

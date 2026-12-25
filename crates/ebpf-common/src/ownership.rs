@@ -462,7 +462,7 @@ pub struct CallStart {
     pub flags: u64,
     /// `phSession` for C_OpenSession; 0 otherwise. Read only at return.
     pub out_ptr: u64,
-    pub user_type: u32,
+    pub user_type: LoginUserType,
     /// Parameter shape decoded at entry (Phase 3), or `shape::NONE`.
     /// Decode happens in `p11_entry` since `pMechanism` is only live then;
     /// these fields carry the result to the return probe that builds

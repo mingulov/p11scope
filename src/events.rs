@@ -39,6 +39,9 @@ pub(crate) use self::root_tail::*;
 pub(crate) use self::scripted::*;
 pub use self::staged::*;
 
+p11scope_ebpf_common::never_implements!(std::fmt::Debug: DecodedEventRecord);
+p11scope_ebpf_common::never_implements!(serde::Serialize: DecodedEventRecord);
+
 mod consumption_cut;
 mod decode;
 mod discovery_drain;

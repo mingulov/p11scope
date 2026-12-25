@@ -74,7 +74,7 @@ fn producer_agreement_pair(
         } else {
             4
         },
-        user_type: p11scope_ebpf_common::USER_TYPE_NONE,
+        user_type: p11scope_ebpf_common::LoginUserType::NONE,
         target_function: function,
         image: ImageIdentity {
             task_cookie: COOKIE,
@@ -127,7 +127,7 @@ fn producer_agreement_pair(
     put_u32(&mut begin, 120, start.capture);
     put_u64(&mut begin, 200, start.slot_id);
     put_u64(&mut begin, 208, start.flags);
-    put_u32(&mut begin, 216, start.user_type);
+    put_u32(&mut begin, 216, start.user_type.code());
 
     let mut base = EventRecord::default();
     // SAFETY: exclusively owned, aligned Event; the production helper

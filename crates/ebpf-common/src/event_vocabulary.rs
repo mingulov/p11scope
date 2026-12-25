@@ -102,14 +102,30 @@ pub const SESSION_NONE: u64 = u64::MAX;
 pub const USER_TYPE_NONE: u32 = u32::MAX;
 pub const FUNCTION_NONE: u32 = u32::MAX;
 
-/// Preserve only exact CKU_SO, CKU_USER and CKU_CONTEXT_SPECIFIC values.
-/// Validate the complete target word before narrowing so an unknown LP64
-/// value cannot alias a recognized login type or its semantic exemption.
-#[inline(always)]
-pub const fn finite_login_user_type(raw: u64) -> u32 {
-    match raw {
-        0..=2 => raw as u32,
-        _ => USER_TYPE_NONE,
+/// A login user type as a START row carries it: CKU_SO, CKU_USER,
+/// CKU_CONTEXT_SPECIFIC or `USER_TYPE_NONE`. It is made only from a complete
+/// target word, so a producer cannot store a narrowed one.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct LoginUserType(u32);
+
+impl LoginUserType {
+    pub const NONE: Self = Self(USER_TYPE_NONE);
+
+    /// Preserve only the three exact values. The whole word is compared
+    /// before narrowing so an unknown LP64 value cannot alias a recognized
+    /// login type or its semantic exemption.
+    #[inline(always)]
+    pub const fn from_word(raw: u64) -> Self {
+        match raw {
+            0..=2 => Self(raw as u32),
+            _ => Self::NONE,
+        }
+    }
+
+    #[inline(always)]
+    pub const fn code(self) -> u32 {
+        self.0
     }
 }
 

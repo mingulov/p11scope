@@ -590,7 +590,7 @@ fn snapshot_stop_gate_state(
             mechanism_ptr: start.mechanism_ptr,
             flags: start.flags,
             out_ptr: start.out_ptr,
-            user_type: start.user_type,
+            user_type: start.user_type.code(),
             shape: start.shape,
             p0: start.p0,
             p1: start.p1,

@@ -365,14 +365,18 @@ impl ConversionScene {
         slot_index: u32,
         event: Event,
     ) -> CallEvidence {
-        CallEvidence::scripted(
+        let evidence = CallEvidence::scripted(
             self.detailed(),
             self.image,
             token,
             router,
             Some(self.endpoint(slot_index)),
             event,
-        )
+        );
+        // The event holds a raw session handle: a log of the evidence says
+        // nothing of it.
+        assert_eq!(format!("{evidence:?}"), "CallEvidence(<private>)");
+        evidence
     }
 
     fn register(

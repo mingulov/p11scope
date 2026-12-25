@@ -215,7 +215,7 @@ fn p11_entry_impl<const TEMPLATE_MODE: u8, const ENTRY_ABI: u8, const JOURNAL: b
     let start = unsafe { &mut *start_pointer };
     start.session = SESSION_NONE;
     start.mechanism = MECH_NONE;
-    start.user_type = USER_TYPE_NONE;
+    start.user_type = LoginUserType::NONE;
     start.shape = shape::NONE;
     start.capture =
         capture::MECHANISM_NONE | capture::OUTPUT_NONE | capture::switched_flag(count_only);
@@ -243,7 +243,7 @@ fn p11_entry_impl<const TEMPLATE_MODE: u8, const ENTRY_ABI: u8, const JOURNAL: b
         }
     }
     if let Some(value) = capture_scalar(&ctx, semantics.user_type_arg, layout, start) {
-        start.user_type = finite_login_user_type(value);
+        start.user_type = LoginUserType::from_word(value);
     }
 
     if semantics.mechanism_arg != ARG_NONE {

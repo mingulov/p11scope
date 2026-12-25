@@ -615,6 +615,10 @@ pub(crate) struct CallEvidence {
     collected_origin: Option<crate::semantics_objects::journal::joint_driver::CollectedCallOrigin>,
 }
 
+p11scope_ebpf_common::never_implements!(
+    serde::Serialize: CallEvidence, AdmittedInstanceCall, crate::semantics_edge::SemanticCall
+);
+
 impl std::fmt::Debug for CallEvidence {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("CallEvidence(<private>)")

@@ -5,6 +5,24 @@
 //! policy types, including `object_policy`, are not map or event layouts.
 #![no_std]
 
+/// Raw target words (handles, pointers, lengths) must not reach a log or a
+/// report: implementing the trait for a listed type stops compiling, and so
+/// does deriving it on any envelope that holds one.
+#[macro_export]
+macro_rules! never_implements {
+    ($bound:path: $($type:ty),+ $(,)?) => {$(
+        const _: () = {
+            trait Unless<Marker> {
+                fn holds() {}
+            }
+            impl<T: ?Sized> Unless<()> for T {}
+            struct Implemented;
+            impl<T: ?Sized + $bound> Unless<Implemented> for T {}
+            let _ = <$type as Unless<_>>::holds;
+        };
+    )+};
+}
+
 pub mod counter_policy;
 pub mod evidence_table;
 pub mod inventory_callers;

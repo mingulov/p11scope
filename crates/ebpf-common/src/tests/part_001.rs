@@ -689,13 +689,13 @@ fn finite_login_user_type_checks_full_width_before_narrowing() {
         (u32::MAX as u64, USER_TYPE_NONE),
         (u64::MAX, USER_TYPE_NONE),
     ] {
-        assert_eq!(finite_login_user_type(raw), expected, "user type {raw:#x}");
+        assert_eq!(LoginUserType::from_word(raw).code(), expected, "user type {raw:#x}");
     }
     for bit in 32..64 {
         for user_type in [0, 1, 2] {
             let raw = (1u64 << bit) | user_type;
             assert_eq!(
-                finite_login_user_type(raw),
+                LoginUserType::from_word(raw).code(),
                 USER_TYPE_NONE,
                 "high-bit alias {raw:#x}"
             );

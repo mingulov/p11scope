@@ -99,7 +99,10 @@ pub unsafe fn fill_call_event(
             core::ptr::addr_of_mut!((*out).target_function),
             start.target_function,
         );
-        core::ptr::write(core::ptr::addr_of_mut!((*out).user_type), start.user_type);
+        core::ptr::write(
+            core::ptr::addr_of_mut!((*out).user_type),
+            start.user_type.code(),
+        );
         core::ptr::write(core::ptr::addr_of_mut!((*out).shape), start.shape);
         core::ptr::copy_nonoverlapping(
             core::ptr::addr_of!(start.attr_types),

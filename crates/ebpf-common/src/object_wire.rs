@@ -249,18 +249,21 @@ pub struct ValidatedObjectCall {
     tail: [u8; OBJECT_TAIL_BYTES],
 }
 
-/// Raw target words are never printed: implementing `Debug` for the validated
-/// call makes this ambiguous, so it stops compiling. That also keeps every
-/// envelope holding one from deriving it.
-const _: () = {
-    trait NotDebug<Marker> {
-        fn holds() {}
-    }
-    impl<T> NotDebug<()> for T {}
-    struct IsDebug;
-    impl<T: core::fmt::Debug> NotDebug<IsDebug> for T {}
-    let _ = <ValidatedObjectCall as NotDebug<_>>::holds;
-};
+crate::never_implements!(core::fmt::Debug:
+    ValidatedObjectCall,
+    ObjectAttributeSlot,
+    ObjectStart,
+    ObjectCallWire,
+    ObjectEventRecord,
+    crate::Event,
+    crate::EventRecord,
+    crate::CallStart,
+    crate::object_flow::InfoStart,
+    crate::object_flow::EvidenceStart,
+    crate::object_journal::JournalEndHeader,
+    crate::object_journal::JournalEndFull,
+    crate::object_journal::JournalEndLength,
+);
 
 impl ValidatedObjectCall {
     /// Validate one complete tail against its frozen descriptor row.

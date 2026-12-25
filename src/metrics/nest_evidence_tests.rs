@@ -2,15 +2,19 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! split-from: src/metrics.rs
 //!
-//! Nesting-evidence seam tests for the kernel-evidence readers.
-//! Lives outside the parent ratchet row; included via `mod`. The
-//! assertions here are the exact pins for the strict/gap-aware
-//! `nest_untracked` derivation and INTERNAL-absence promotion —
-//! kept at full strength outside the size-capped parent file.
+//! Tests of the kernel-evidence cells, the `nest_untracked` sum and the
+//! INTERNAL-absence promotion.
 
 use super::{
-    KernelEvidence, LEGACY_UNKNOWN_NEST_SUPPRESSED, LegacyReadGaps, LegacySlotGaps, Result,
-    derive_nest_untracked, strict_internal_calls,
+    KernelControl, KernelEvidence, LEGACY_UNKNOWN_NEST_SUPPRESSED, LEGACY_UNKNOWN_NEST_UNTRACKED,
+    LegacyReadGaps, LegacySlotGaps, Result, derive_nest_untracked, evidence_from_cells,
+    evidence_with_gaps_from_cells, strict_internal_calls,
+};
+use p11scope_ebpf_common::{
+    EVIDENCE_ABI_REFUSALS, EVIDENCE_CGROUP_SCOPE_FAILURES, EVIDENCE_NEST_SUPPRESSED,
+    EVIDENCE_NEST_UNTRACKED, EVIDENCE_RING_LOSS, EVIDENCE_RV_UPDATE_FAILURES,
+    EVIDENCE_SEMANTIC_CAPTURE_FAILURES, EVIDENCE_START_INSERT_FAILURES,
+    EVIDENCE_TEMPLATE_TAIL_FAILURES, EVIDENCE_UNMATCHED_RETURNS, EVIDENCE_UNREGISTERED_MECHANISMS,
 };
 
 #[test]
@@ -156,67 +160,54 @@ fn nest_untracked_derivation_keeps_interleaved_kernel_bumps() {
     assert_eq!(derive_nest_untracked(u64::MAX, recorded_failures), u64::MAX);
 }
 
-/// The kernel-evidence readers pin the nesting cells by field and
-/// index with their derivation arguments: strict and gap-aware
-/// reads must carry both cells and the retained publication
-/// failures, or the seal below reads a zero it never measured.
-/// Bodies are the production function bodies only (the test
-/// module's own literals cannot satisfy them), and each marker
-/// carries a removal negative control.
+/// Each field reads its own cell, the retained publication failures are
+/// added to the untracked count, and with gaps an unread cell marks only
+/// itself. A field that read nothing would report a clean zero.
 #[test]
-fn kernel_evidence_reads_both_nesting_cells() {
-    fn strict_contract(text: &str) -> bool {
-        text.contains("nest_suppressed: read(EVIDENCE_NEST_SUPPRESSED)?,")
-            && text.contains("derive_nest_untracked(")
-            && text.contains("read(EVIDENCE_NEST_UNTRACKED)?")
-            && text.contains("session.slot_object_failures(),")
-    }
-    fn gaps_contract(text: &str) -> bool {
-        text.contains(
-            "let (nest_suppressed, bit) = \
-             read(EVIDENCE_NEST_SUPPRESSED, LEGACY_UNKNOWN_NEST_SUPPRESSED);",
-        ) && text.contains(
-            "let (kernel_untracked, bit) = \
-             read(EVIDENCE_NEST_UNTRACKED, LEGACY_UNKNOWN_NEST_UNTRACKED);",
-        ) && text.contains(
-            "let nest_untracked = \
-             derive_nest_untracked(kernel_untracked, session.slot_object_failures());",
-        )
-    }
-    let strict =
-        crate::test_support::split_sources::item_body("src/metrics.rs", "fn kernel_evidence");
-    let gaps = crate::test_support::split_sources::item_body(
-        "src/metrics.rs",
-        "fn kernel_evidence_with_gaps",
+fn every_evidence_field_reads_its_own_cell() {
+    let cell = |index: u32| Ok::<u64, ()>(1000 + u64::from(index));
+    let at = |index: u32| 1000 + u64::from(index);
+    let expected = KernelEvidence {
+        ring_loss: at(EVIDENCE_RING_LOSS),
+        start_insert_failures: at(EVIDENCE_START_INSERT_FAILURES),
+        unmatched_returns: at(EVIDENCE_UNMATCHED_RETURNS),
+        rv_update_failures: at(EVIDENCE_RV_UPDATE_FAILURES),
+        cgroup_scope_failures: at(EVIDENCE_CGROUP_SCOPE_FAILURES),
+        semantic_capture_failures: at(EVIDENCE_SEMANTIC_CAPTURE_FAILURES),
+        template_tail_failures: at(EVIDENCE_TEMPLATE_TAIL_FAILURES),
+        unregistered_mechanisms: at(EVIDENCE_UNREGISTERED_MECHANISMS),
+        abi_refusals: at(EVIDENCE_ABI_REFUSALS),
+        nest_suppressed: at(EVIDENCE_NEST_SUPPRESSED),
+        nest_untracked: at(EVIDENCE_NEST_UNTRACKED) + 7,
+        control: KernelControl::default(),
+        unknown_cells: 0,
+    };
+    assert_eq!(
+        evidence_from_cells(cell, 7, KernelControl::default()),
+        Ok(expected)
     );
-    assert!(strict_contract(strict), "strict reader carries both cells");
-    assert!(gaps_contract(gaps), "gap-aware reader carries both cells");
-    for marker in [
-        "nest_suppressed: read(EVIDENCE_NEST_SUPPRESSED)?,",
-        "derive_nest_untracked(",
-        "read(EVIDENCE_NEST_UNTRACKED)?",
-        "session.slot_object_failures(),",
-    ] {
-        let mutated = strict.replace(marker, "REMOVED");
-        assert_ne!(
-            mutated, strict,
-            "the negative control mutates the strict body"
-        );
-        assert!(
-            !strict_contract(&mutated),
-            "removed strict marker {marker} must not satisfy the contract"
-        );
-    }
-    for marker in [
-        "LEGACY_UNKNOWN_NEST_SUPPRESSED",
-        "let (kernel_untracked, bit)",
-        "derive_nest_untracked(kernel_untracked, session.slot_object_failures())",
-    ] {
-        let mutated = gaps.replace(marker, "REMOVED");
-        assert_ne!(mutated, gaps, "the negative control mutates the gaps body");
-        assert!(
-            !gaps_contract(&mutated),
-            "removed gaps marker {marker} must not satisfy the contract"
-        );
-    }
+    assert_eq!(
+        evidence_with_gaps_from_cells(cell, 7, KernelControl::default(), 0),
+        expected
+    );
+
+    let torn = |index: u32| {
+        if index == EVIDENCE_NEST_UNTRACKED {
+            Err(())
+        } else {
+            cell(index)
+        }
+    };
+    assert_eq!(
+        evidence_from_cells(torn, 7, KernelControl::default()),
+        Err(())
+    );
+    assert_eq!(
+        evidence_with_gaps_from_cells(torn, 7, KernelControl::default(), 0),
+        KernelEvidence {
+            nest_untracked: 7,
+            unknown_cells: LEGACY_UNKNOWN_NEST_UNTRACKED,
+            ..expected
+        }
+    );
 }

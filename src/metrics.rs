@@ -349,6 +349,82 @@ pub(crate) fn derive_nest_untracked(kernel_total: u64, publication_failures: u64
     kernel_total.saturating_add(publication_failures)
 }
 
+/// Which EVIDENCE cell fills which field, for the strict readers: every
+/// cell must read. `publication_failures` are the userspace `SLOT_OBJECT`
+/// publication failures the session retained.
+pub(crate) fn evidence_from_cells<E>(
+    mut cell: impl FnMut(u32) -> Result<u64, E>,
+    publication_failures: u64,
+    control: KernelControl,
+) -> Result<KernelEvidence, E> {
+    Ok(KernelEvidence {
+        ring_loss: cell(EVIDENCE_RING_LOSS)?,
+        start_insert_failures: cell(EVIDENCE_START_INSERT_FAILURES)?,
+        unmatched_returns: cell(EVIDENCE_UNMATCHED_RETURNS)?,
+        rv_update_failures: cell(EVIDENCE_RV_UPDATE_FAILURES)?,
+        cgroup_scope_failures: cell(EVIDENCE_CGROUP_SCOPE_FAILURES)?,
+        semantic_capture_failures: cell(EVIDENCE_SEMANTIC_CAPTURE_FAILURES)?,
+        template_tail_failures: cell(EVIDENCE_TEMPLATE_TAIL_FAILURES)?,
+        unregistered_mechanisms: cell(EVIDENCE_UNREGISTERED_MECHANISMS)?,
+        abi_refusals: cell(EVIDENCE_ABI_REFUSALS)?,
+        nest_suppressed: cell(EVIDENCE_NEST_SUPPRESSED)?,
+        nest_untracked: derive_nest_untracked(cell(EVIDENCE_NEST_UNTRACKED)?, publication_failures),
+        control,
+        unknown_cells: 0,
+    })
+}
+
+/// The same fields when an unread cell must not fail the read: it reads 0
+/// and sets its bit in `unknown_cells`.
+pub(crate) fn evidence_with_gaps_from_cells(
+    cell: impl Fn(u32) -> Result<u64, ()>,
+    publication_failures: u64,
+    control: KernelControl,
+    control_unknown: u64,
+) -> KernelEvidence {
+    let mut unknown = control_unknown;
+    let mut read = |index: u32, bit: u64| {
+        let (value, missing) = read_legacy_evidence_cell(cell(index), bit);
+        unknown |= missing;
+        value
+    };
+    let ring_loss = read(EVIDENCE_RING_LOSS, LEGACY_UNKNOWN_RING_LOSS);
+    let start_insert_failures = read(EVIDENCE_START_INSERT_FAILURES, LEGACY_UNKNOWN_START_INSERT);
+    let unmatched_returns = read(EVIDENCE_UNMATCHED_RETURNS, LEGACY_UNKNOWN_UNMATCHED_RETURNS);
+    let rv_update_failures = read(EVIDENCE_RV_UPDATE_FAILURES, LEGACY_UNKNOWN_RV_UPDATES);
+    let cgroup_scope_failures = read(EVIDENCE_CGROUP_SCOPE_FAILURES, LEGACY_UNKNOWN_CGROUP_SCOPE);
+    let semantic_capture_failures = read(
+        EVIDENCE_SEMANTIC_CAPTURE_FAILURES,
+        LEGACY_UNKNOWN_SEMANTIC_CAPTURE,
+    );
+    let template_tail_failures = read(
+        EVIDENCE_TEMPLATE_TAIL_FAILURES,
+        LEGACY_UNKNOWN_TEMPLATE_TAIL,
+    );
+    let unregistered_mechanisms = read(
+        EVIDENCE_UNREGISTERED_MECHANISMS,
+        LEGACY_UNKNOWN_UNREGISTERED_MECHANISMS,
+    );
+    let abi_refusals = read(EVIDENCE_ABI_REFUSALS, LEGACY_UNKNOWN_ABI_REFUSALS);
+    let nest_suppressed = read(EVIDENCE_NEST_SUPPRESSED, LEGACY_UNKNOWN_NEST_SUPPRESSED);
+    let kernel_untracked = read(EVIDENCE_NEST_UNTRACKED, LEGACY_UNKNOWN_NEST_UNTRACKED);
+    KernelEvidence {
+        ring_loss,
+        start_insert_failures,
+        unmatched_returns,
+        rv_update_failures,
+        cgroup_scope_failures,
+        semantic_capture_failures,
+        template_tail_failures,
+        unregistered_mechanisms,
+        abi_refusals,
+        nest_suppressed,
+        nest_untracked: derive_nest_untracked(kernel_untracked, publication_failures),
+        control,
+        unknown_cells: unknown,
+    }
+}
+
 fn read_legacy_evidence_cell(value: Result<u64, ()>, bit: u64) -> (u64, u64) {
     match value {
         Ok(value) => (value, 0),
@@ -655,24 +731,7 @@ pub fn kernel_evidence(session: &Session) -> Result<KernelEvidence> {
     )?;
     let read =
         |index| -> Result<u64> { Ok(saturating_total(evidence.get(&index, 0)?.iter().copied())) };
-    Ok(KernelEvidence {
-        ring_loss: read(EVIDENCE_RING_LOSS)?,
-        start_insert_failures: read(EVIDENCE_START_INSERT_FAILURES)?,
-        unmatched_returns: read(EVIDENCE_UNMATCHED_RETURNS)?,
-        rv_update_failures: read(EVIDENCE_RV_UPDATE_FAILURES)?,
-        cgroup_scope_failures: read(EVIDENCE_CGROUP_SCOPE_FAILURES)?,
-        semantic_capture_failures: read(EVIDENCE_SEMANTIC_CAPTURE_FAILURES)?,
-        template_tail_failures: read(EVIDENCE_TEMPLATE_TAIL_FAILURES)?,
-        unregistered_mechanisms: read(EVIDENCE_UNREGISTERED_MECHANISMS)?,
-        abi_refusals: read(EVIDENCE_ABI_REFUSALS)?,
-        nest_suppressed: read(EVIDENCE_NEST_SUPPRESSED)?,
-        nest_untracked: derive_nest_untracked(
-            read(EVIDENCE_NEST_UNTRACKED)?,
-            session.slot_object_failures(),
-        ),
-        control,
-        unknown_cells: 0,
-    })
+    evidence_from_cells(read, session.slot_object_failures(), control)
 }
 
 /// Combined gaps from one legacy read: unread STATS slots, an RV-table
@@ -772,12 +831,11 @@ pub(crate) fn kernel_evidence_with_gaps(session: &Session) -> Result<KernelEvide
     let evidence: PerCpuArray<_, u64> = PerCpuArray::try_from(
         crate::bpf_maps::counters::evidence::map(&session.ebpf).context("EVIDENCE map")?,
     )?;
-    let read = |index: u32, bit: u64| -> (u64, u64) {
-        let value = evidence
+    let read = |index: u32| -> Result<u64, ()> {
+        evidence
             .get(&index, 0)
             .map(|per_cpu| saturating_total(per_cpu.iter().copied()))
-            .map_err(|_| ());
-        read_legacy_evidence_cell(value, bit)
+            .map_err(|_| ())
     };
     // Typed control reads with gaps: a control cell reads Ok(None) for map
     // absence (Inventory flavors, no gap bit) and Err for get failures (gap).
@@ -787,58 +845,13 @@ pub(crate) fn kernel_evidence_with_gaps(session: &Session) -> Result<KernelEvide
         crate::bpf_maps::identity_controls::cookie::report_cell(&session.ebpf).map_err(|_| ()),
         root_cell(session).map_err(|_| ()),
     );
-    let mut unknown = control_unknown;
     notice_kernel_control(&control);
-    let (ring_loss, bit) = read(EVIDENCE_RING_LOSS, LEGACY_UNKNOWN_RING_LOSS);
-    unknown |= bit;
-    let (start_insert_failures, bit) =
-        read(EVIDENCE_START_INSERT_FAILURES, LEGACY_UNKNOWN_START_INSERT);
-    unknown |= bit;
-    let (unmatched_returns, bit) =
-        read(EVIDENCE_UNMATCHED_RETURNS, LEGACY_UNKNOWN_UNMATCHED_RETURNS);
-    unknown |= bit;
-    let (rv_update_failures, bit) = read(EVIDENCE_RV_UPDATE_FAILURES, LEGACY_UNKNOWN_RV_UPDATES);
-    unknown |= bit;
-    let (cgroup_scope_failures, bit) =
-        read(EVIDENCE_CGROUP_SCOPE_FAILURES, LEGACY_UNKNOWN_CGROUP_SCOPE);
-    unknown |= bit;
-    let (semantic_capture_failures, bit) = read(
-        EVIDENCE_SEMANTIC_CAPTURE_FAILURES,
-        LEGACY_UNKNOWN_SEMANTIC_CAPTURE,
-    );
-    unknown |= bit;
-    let (template_tail_failures, bit) = read(
-        EVIDENCE_TEMPLATE_TAIL_FAILURES,
-        LEGACY_UNKNOWN_TEMPLATE_TAIL,
-    );
-    unknown |= bit;
-    let (unregistered_mechanisms, bit) = read(
-        EVIDENCE_UNREGISTERED_MECHANISMS,
-        LEGACY_UNKNOWN_UNREGISTERED_MECHANISMS,
-    );
-    unknown |= bit;
-    let (abi_refusals, bit) = read(EVIDENCE_ABI_REFUSALS, LEGACY_UNKNOWN_ABI_REFUSALS);
-    unknown |= bit;
-    let (nest_suppressed, bit) = read(EVIDENCE_NEST_SUPPRESSED, LEGACY_UNKNOWN_NEST_SUPPRESSED);
-    unknown |= bit;
-    let (kernel_untracked, bit) = read(EVIDENCE_NEST_UNTRACKED, LEGACY_UNKNOWN_NEST_UNTRACKED);
-    unknown |= bit;
-    let nest_untracked = derive_nest_untracked(kernel_untracked, session.slot_object_failures());
-    Ok(KernelEvidence {
-        ring_loss,
-        start_insert_failures,
-        unmatched_returns,
-        rv_update_failures,
-        cgroup_scope_failures,
-        semantic_capture_failures,
-        template_tail_failures,
-        unregistered_mechanisms,
-        abi_refusals,
-        nest_suppressed,
-        nest_untracked,
+    Ok(evidence_with_gaps_from_cells(
+        read,
+        session.slot_object_failures(),
         control,
-        unknown_cells: unknown,
-    })
+        control_unknown,
+    ))
 }
 
 /// L4b loader snapshot from a live session: the gate control cell mapped

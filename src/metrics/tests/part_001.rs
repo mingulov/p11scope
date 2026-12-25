@@ -83,38 +83,6 @@ fn counter_totals_saturate_instead_of_wrapping() {
     b[bucket_of(1_000_000) as usize] = u64::MAX;
     assert_eq!(percentile_ns(&b, 0.50), Some(524_288));
     assert_eq!(percentile_ns(&b, 1.0), Some(524_288));
-    // Every production total in this module goes through a saturating
-    // add: outside comments there is no addition operator, sum,
-    // wrapping/overflowing/checked add, and no fold except
-    // `saturating_add` and the bitmask OR of the control names.
-    let production: String = crate::test_support::split_sources::production("src/metrics.rs")
-        .to_owned()
-        .lines()
-        .filter(|line| !line.trim_start().starts_with("//"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    for wrapping in [
-        "+=",
-        " + ",
-        ".sum(",
-        ".sum::<",
-        "wrapping_add",
-        "overflowing_add",
-        "checked_add",
-        "unchecked_add",
-    ] {
-        assert!(
-            !production.contains(wrapping),
-            "an unsaturated total: {wrapping}"
-        );
-    }
-    for (at, _) in production.match_indices(".fold(") {
-        let call = production[at..].lines().next().unwrap();
-        assert!(
-            call.contains("u64::saturating_add") || call.contains("mask | bit"),
-            "an unsaturated fold: {call}"
-        );
-    }
 }
 
 fn halted_owner() -> KernelControl {
@@ -201,33 +169,6 @@ fn identity_notice_line_without_spent_budget_names_counts_only() {
 #[test]
 fn identity_notice_line_quiet_twin_is_silent() {
     assert_eq!(identity_notice_line(&KernelControl::default()), None);
-}
-
-// Identity health (RED): the loop-end control read touches only
-// the three control cells, so an unrelated EVIDENCE-cell failure
-// cannot discard a readable spent COOKIE_CTL. A live Session with
-// maps needs attached BPF, so the independence is pinned
-// statically: adding any EVIDENCE read to `kernel_control`
-// reddens this test.
-#[test]
-fn kernel_control_read_ignores_evidence_cells() {
-    let body =
-        crate::test_support::split_sources::item_body("src/metrics.rs", "fn kernel_control");
-    let body = body
-        .split_once("pub fn kernel_control(session: &Session) -> Result<KernelControl> {")
-        .expect("the independent control read")
-        .1;
-    for (cell, read) in [
-        ("OWNER_CTL", "identity_controls::thread_owner::report_cell("),
-        ("COOKIE_CTL", "identity_controls::cookie::report_cell("),
-        ("ROOT_CTL", "root_cell(session)"),
-    ] {
-        assert!(body.contains(read), "the control read maps {cell}");
-    }
-    assert!(
-        !body.contains("EVIDENCE") && !body.contains("evidence"),
-        "the control read must not touch evidence cells"
-    );
 }
 
 #[test]

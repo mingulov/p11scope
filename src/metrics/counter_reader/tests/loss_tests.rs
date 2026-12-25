@@ -3,6 +3,7 @@
 //! Per-item loss tests: fault table, health matrix, RV-pool live cells.
 
 use super::*;
+use p11scope_ebpf_common::{EVIDENCE_RV_UPDATE_FAILURES, EVIDENCE_START_INSERT_FAILURES};
 
 impl crate::metrics::ConsumerFixture {
     /// Exercise the reader's actual zero placeholder and error flags.

@@ -4194,8 +4194,10 @@ class StrictSelfTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as raw:
             root = self.make_root(raw, "import helper_secret\nclass T(unittest.TestCase):\n"
                                        "    def test_a(self):\n        pass\n")
+            # This run has to write the cache, whatever the caller's environment says.
+            writing = {k: v for k, v in os.environ.items() if k != "PYTHONDONTWRITEBYTECODE"}
             subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r); import helper_secret, suite"
-                            % str(root)], check=True, cwd=root)
+                            % str(root)], check=True, cwd=root, env=writing)
             self.assertTrue(list(root.glob("__pycache__/helper_secret*.pyc")))
             for run in ("first", "second"):
                 with self.subTest(run=run):

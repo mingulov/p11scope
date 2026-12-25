@@ -970,7 +970,11 @@
       "file": "src/discovery/identity/file_proof/tests.rs",
       "path": "discovery::identity::file_proof::tests::time_from_a_change_to_the_answer",
       "reason": "measurement: reads a 200 MB file",
-      "cell": "performance"
+      "cell": "performance",
+      "until": {
+        "item": "permanent: timing measurement run by hand, not a campaign cell",
+        "owner": "maintainer"
+      }
     },
     {
       "file": "src/discovery/engine_tests.rs",

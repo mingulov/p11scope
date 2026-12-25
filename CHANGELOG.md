@@ -61,7 +61,7 @@ versioned separately and are opaque, exact dispatch keys.
   makes while it runs can still be missing, and the report says so. Functions
   known only from the file can be shown without a name; `--manifest` names
   them. See [KI-57](docs/known-limitations.md#ki-57).
-- A `profile`, `trace` or `run` report now names each library whose calls may
+- The reports of `profile`, `trace` and `run` now name each library whose calls may
   be missing because its function table was not found or some of its functions
   could not be hooked, such as NSS's `libsoftokn3.so` under `--module-only`.
 - Reports now say up to when they counted (`counted_until_ns` in JSON, and in

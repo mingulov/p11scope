@@ -83,12 +83,11 @@ TASK3_PROGRAMS = {
 }
 PROGRAMS = {
     "default": {"p11_entry": ENTER, "p11_return": ENTER, **TASK3_PROGRAMS},
-    # The journal object. Its length return root is not listed: it gates the
-    # same way, but its leave ends in a shape this walk does not model.
     "journal": {
         "p11_entry_journal": ENTER,
         "p11_entry_journal_length": ENTER,
         "p11_return_journal": ENTER,
+        "p11_return_journal_length": ENTER,
         **TASK3_PROGRAMS,
     },
     "unsafe": {
@@ -110,8 +109,8 @@ PROGRAM_SECTIONS = (
     "tp_btf/task_newtask",
 )
 GATE_ADD = re.compile(r"lock \*\(u(32|64) \*\)\(r(\d+) ([+-]) 0x([0-9a-f]+)\) \+= (\S+)")
-GATE_NULL_EQ = re.compile(r"if r(\d+) == 0x0 goto \+0x([0-9a-f]+)")
-GATE_NULL_NE = re.compile(r"if r(\d+) != 0x0 goto \+0x([0-9a-f]+)")
+GATE_NULL_EQ = re.compile(r"if r(\d+) == 0x0 goto ([+-]0x[0-9a-f]+)")
+GATE_NULL_NE = re.compile(r"if r(\d+) != 0x0 goto ([+-]0x[0-9a-f]+)")
 GATE_CAS = re.compile(r"r(\d+) = cmpxchg_(32|64)\(r(\d+) ([+-]) 0x([0-9a-f]+), r(\d+), r(\d+)\)")
 GATE_REGISTER = re.compile(r"r(\d+)")
 # The raw bytes lead the entry text; the last byte is followed by a tab,
@@ -398,21 +397,19 @@ class GateAnalysis:
             dec = self.straight_dec(sibling)
             if dec is None:
                 continue
-            if null_is_taken:
-                if null_edge != dec + 1:
-                    continue
-            else:
-                current, rejoined = dec, False
-                for _ in range(2):
-                    successors = self.consumer.graph.get(current, ())
-                    if len(successors) != 1:
-                        break
-                    current = successors[0]
-                    if current == null_edge:
-                        rejoined = True
-                        break
-                if not rejoined:
-                    continue
+            # The decrement path rejoins the null edge, directly or through
+            # the jump that ends a shared epilogue.
+            current, rejoined = dec, False
+            for _ in range(2):
+                successors = self.consumer.graph.get(current, ())
+                if len(successors) != 1:
+                    break
+                current = successors[0]
+                if current == null_edge:
+                    rejoined = True
+                    break
+            if not rejoined:
+                continue
             self.leave_guards[pc] = null_edge
 
     def walk(self, initial, transition, violation):
@@ -545,7 +542,7 @@ CELL_ATOMIC = re.compile(r"lock \*\(u(32|64) \*\)\(r(\d+) ([+-]) 0x([0-9a-f]+)\)
 CELL_POINTER = re.compile(r"(?:\*\(u\d+ \*\)|cmpxchg_\d+|xchg_\d+|atomic_\w+\(\(u\d+ \*\))\(?r(\d+) [+-]")
 
 
-def counter_cell_facts(lines):
+def counter_cell_facts(lines, seed=None):
     """Must-facts: register -> ("map", name) | ("cell", name, offset|None).
 
     Like the live-discovery cell owners, but a cell pointer keeps its owner
@@ -564,7 +561,7 @@ def counter_cell_facts(lines):
         if match and relocs.get(index + 1, (None, None))[0] == "64":
             loads[pc] = (match.group(1), relocs[index + 1][1])
     texts = dict(insns)
-    incoming = {insns[0][0]: {}}
+    incoming = {insns[0][0]: dict(seed or {})}
     pending = [insns[0][0]]
     while pending:
         pc = pending.pop()

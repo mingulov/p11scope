@@ -1,21 +1,32 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! Counting rules of the BPF programs, read from the objects the product
-//! embeds: no count is added without an atomic, a lost record is counted,
-//! and no info row outlives its thread; and the structure of the discovery
-//! record paths. The retirement of the native start
-//! and side rows is run by the fixtures in tests/fixtures/task-owner and
+//! Rules of the BPF programs, read from the objects the product embeds: no
+//! count is added without an atomic, a lost record is counted in its own cell,
+//! no info row outlives its thread, a return retires its START, and an info
+//! entry reads only the arguments its kind names; and the structure of the
+//! discovery record paths. The retirement of the native start and side rows is
+//! run by the fixtures in tests/fixtures/task-owner and
 //! tests/fixtures/object-journal.
 
 use std::process::Command;
 
 #[test]
 fn embedded_objects_keep_the_counting_rules() {
+    check_embedded_objects("scripts/check-bpf-counting-object.py");
+}
+
+#[test]
+fn embedded_objects_keep_the_probe_rules() {
+    check_embedded_objects("scripts/check-bpf-probe-object.py");
+}
+
+/// Run `checker` on every object this build embeds.
+fn check_embedded_objects(checker: &str) {
     let directory = tempfile::tempdir().expect("objects to check");
     let mut command = Command::new("python3");
     command
         .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .args(["-I", "scripts/check-bpf-counting-object.py"]);
+        .args(["-I", checker]);
     let mut checked = 0;
     for (name, bytes) in [
         ("detailed", p11scope::EBPF_OBJECT),
@@ -38,7 +49,7 @@ fn embedded_objects_keep_the_counting_rules() {
         }
     }
     assert!(checked >= 3, "the unconditional objects are embedded");
-    let output = command.output().expect("run the counting checker");
+    let output = command.output().expect("run the object checker");
     let report = String::from_utf8_lossy(&output.stdout);
     println!("{report}");
     assert!(

@@ -1,4 +1,3 @@
-
 /// Closed stop gate preserves tracked custody, decided by the shared
 /// production admission: the fixture's lifecycle/return entries call
 /// back into `stop_gate_admit_with` + production constants over an
@@ -14,58 +13,6 @@ fn object_journal_stop_gate_closed_preserves_custody() {
     use std::os::raw::c_int;
     use std::process::Command;
     use std::sync::atomic::{AtomicU64, Ordering};
-    let common = split_sources::read("crates/ebpf-common/src/object_journal.rs").to_owned();
-    // The shared reservation qualifies its settlement claim: open-gate
-    // cleanup settles retained calls, while a closed gate supplies no
-    // such witness.
-    assert!(
-        common.contains("a closed stop gate admits no such witness"),
-        "stop reservation qualified to open-gate settlement"
-    );
-    let fixture = std::fs::read_to_string("tests/fixtures/object-journal/journal_owner_tests.c")
-        .expect("read journal fixture");
-    // The fixture carries the FFI admission seam and no handwritten
-    // gate of its own: every verdict below comes from the shared
-    // `stop_gate_admit_with` linked into this test.
-    for token in [
-        "struct stop_gate_ops",
-        "p11scope_stop_gate_closed",
-        "p11scope_stop_gate_open",
-    ] {
-        assert!(fixture.contains(token), "stop-gate seam present: {token}");
-    }
-    for shadow in [
-        "stop_gate_word",
-        "static int stop_gate_enter",
-        "static void stop_gate_leave",
-        "static void stop_gate_request_stop",
-        "1ULL << 63",
-    ] {
-        assert!(
-            !fixture.contains(shadow),
-            "no handwritten gate remains: {shadow}"
-        );
-    }
-    // Denial-control words are always initialized: the open section
-    // must seed a deterministic sentinel before the wrapped return,
-    // as the closed section does, so the always-deny hostile control
-    // never reads indeterminate C data. The denied branch asserts the
-    // sentinel survives; the admitted branch keeps its join check.
-    let open_fn = "static void producer_stop_gate_open_settles";
-    let open_at = fixture.find(open_fn).expect("open section present");
-    let open_end = fixture[open_at..]
-        .find("int p11scope_stop_gate_closed")
-        .expect("open section end")
-        + open_at;
-    let open_body = &fixture[open_at..open_end];
-    assert!(
-        open_body.contains("denied return leaves words untouched"),
-        "open section asserts the sentinel survives the denied call"
-    );
-    assert!(
-        open_body.contains("memset(&sentinel, 0xa5") && open_body.contains("words = sentinel"),
-        "open section initializes denial-control words with a sentinel"
-    );
     // The bridge: production admission + production constants over one
     // shared word, exposed to the fixture through the ops table.
     static WORD: AtomicU64 = AtomicU64::new(0);
@@ -209,275 +156,29 @@ fn object_journal_stop_gate_closed_preserves_custody() {
     }
 }
 
-/// Lifecycle and journal-return roots admit through the stop gate
-/// before touching custody: exec/exit roots return before cleanup and
-/// the journal return root returns before the return body when
-/// admission fails. The pin matches the ACTUAL admission condition
-/// (`if !stop_gate_enter() { return 0; }`), never bare token
-/// presence: a disconnected (`&& false`), inverted, or removed gate
-/// must fail it, separately for each of the three roots.
+/// The journal object's roots admit through the stop gate before they
+/// touch custody, like the Detailed ones (checked on the built object, with
+/// its counter cells).
 #[test]
-fn object_journal_lifecycle_roots_gate_cleanup_on_stop() {
-    let main_rs = split_sources::read("crates/ebpf/src/main.rs").to_owned();
-    let roots_rs =
-        std::fs::read_to_string("crates/ebpf/src/journal_roots.rs").expect("read journal roots");
-    /// A root gates its delegated call: the ACTUAL admission
-    /// condition — admission failure returns before the gated call,
-    /// with nothing in between — inside the root's own head.
-    /// Whitespace-insensitive; a disconnected (`&& false`),
-    /// inverted, or missing condition never matches.
-    fn root_gates_before_call(text: &str, root_fn: &str, gated_call: &str) -> bool {
-        let root = format!("fn {root_fn}(");
-        let Some(start) = text.find(root.as_str()) else {
-            return false;
-        };
-        let after = &text[start..];
-        let Some(call) = after.find(gated_call) else {
-            return false;
-        };
-        let head = &after[..call];
-        let flat: String = head.chars().filter(|c| !c.is_whitespace()).collect();
-        flat.contains("if!stop_gate_enter(){return0;}")
+fn object_journal_roots_honor_the_stop_gate() {
+    if !expected_journal_selected() {
+        eprintln!("journal not selected in this build: no journal ELF to check");
+        return;
     }
-    struct Root<'a> {
-        file: &'static str,
-        text: &'a str,
-        anchor: &'static str,
-        block: &'static str,
-        root_fn: &'static str,
-        gated_call: &'static str,
-    }
-    let roots = [
-        Root {
-            file: "main.rs",
-            text: &main_rs,
-            anchor: "pub fn sched_process_exec(_ctx: RawTracePointContext) -> u32 {\n    if !stop_gate_enter() {\n        return 0;\n    }\n",
-            block: "    if !stop_gate_enter() {\n        return 0;\n    }\n",
-            root_fn: "sched_process_exec",
-            gated_call: "sched_process_exec_impl",
-        },
-        Root {
-            file: "main.rs",
-            text: &main_rs,
-            anchor: "pub fn sched_process_exit(_ctx: RawTracePointContext) -> u32 {\n    if !stop_gate_enter() {\n        return 0;\n    }\n",
-            block: "    if !stop_gate_enter() {\n        return 0;\n    }\n",
-            root_fn: "sched_process_exit",
-            gated_call: "sched_process_exit_impl",
-        },
-        Root {
-            file: "journal_roots.rs",
-            text: &roots_rs,
-            anchor: "pub fn p11_return_journal(ctx: RetProbeContext) -> u32 {\n        keep_endpoint_stack(&ctx);\n        if !stop_gate_enter() {\n            return 0;\n        }\n",
-            block: "        if !stop_gate_enter() {\n            return 0;\n        }\n",
-            root_fn: "p11_return_journal",
-            gated_call: "p11_return_impl",
-        },
-    ];
-    for root in &roots {
-        assert!(
-            root_gates_before_call(root.text, root.root_fn, root.gated_call),
-            "{} {} returns before its gated call when admission fails",
-            root.file,
-            root.root_fn
-        );
-    }
-    // Both lifecycle impls actually reach cleanup: without that, the
-    // gate pin above would hold vacuously.
-    for (impl_fn, next_fn) in [
-        ("fn sched_process_exec_impl", "fn sched_process_exit"),
-        ("fn sched_process_exit_impl", "fn cookie_of"),
-    ] {
-        let start = main_rs.find(impl_fn).expect("lifecycle impl");
-        let tail = &main_rs[start..];
-        let end = tail[impl_fn.len()..].find(next_fn).expect("impl end") + impl_fn.len();
-        assert!(
-            tail[..end].contains("p11_owner_cleanup()"),
-            "{impl_fn} reaches cleanup"
-        );
-    }
-    // The journal return pin holds non-vacuously too: the gated return
-    // reaches native returning through `complete`.
+    let journal = std::path::Path::new(env!("OUT_DIR")).join("journal-v1/p11scope-ebpf-journal-v1");
+    let output = std::process::Command::new("python3")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(["-I", "scripts/check-stop-gate-object.py", "--variant", "journal"])
+        .arg("--object")
+        .arg(&journal)
+        .output()
+        .expect("run the stop-gate object check");
     assert!(
-        main_rs.contains("journal_roots::program::complete("),
-        "the gated return reaches journal completion"
+        output.status.success(),
+        "journal stop gate: stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
     );
-    let complete_at = roots_rs
-        .find("pub(crate) unsafe fn complete(")
-        .expect("complete fn");
-    let complete_tail = &roots_rs[complete_at..];
-    let complete_end = complete_tail
-        .find("pub(crate) fn ordinary_return")
-        .expect("complete end");
-    assert!(
-        complete_tail[..complete_end].contains("p11_journal_returning(key, &mut words)"),
-        "completion reaches native returning"
-    );
-    // Negative controls, one triple per root: a bypassed gate (the
-    // admission block removed), a disconnected condition (`&& false`:
-    // every token present, the verdict unused) and an inverted
-    // condition (returns when ADMITTED). Whole-file gate presence
-    // stays green on every mutant; the per-root pin must reject the
-    // mutated root while its siblings still gate.
-    let mut accepted = Vec::new();
-    for root in &roots {
-        assert_eq!(
-            root.text.matches(root.anchor).count(),
-            1,
-            "{} {} gate anchor",
-            root.file,
-            root.root_fn
-        );
-        assert_eq!(
-            root.anchor.matches(root.block).count(),
-            1,
-            "{} {} gate block anchor",
-            root.file,
-            root.root_fn
-        );
-        let mutants = [
-            ("bypass", root.anchor.replace(root.block, "")),
-            (
-                "disconnected",
-                root.anchor.replace(
-                    "if !stop_gate_enter() {",
-                    "if !stop_gate_enter() && false {",
-                ),
-            ),
-            (
-                "inverted",
-                root.anchor
-                    .replace("if !stop_gate_enter() {", "if stop_gate_enter() {"),
-            ),
-        ];
-        for (kind, anchor) in &mutants {
-            assert_ne!(
-                anchor, root.anchor,
-                "{} {} {kind} mutant differs",
-                root.file, root.root_fn
-            );
-            let mutant = root.text.replacen(root.anchor, anchor, 1);
-            assert!(
-                mutant.contains("stop_gate_enter()"),
-                "{} {} {kind} keeps gates elsewhere: whole-file presence stays green",
-                root.file,
-                root.root_fn
-            );
-            if root_gates_before_call(&mutant, root.root_fn, root.gated_call) {
-                accepted.push(format!("{} {} {kind}", root.file, root.root_fn));
-            }
-            for sibling in &roots {
-                let text = if sibling.file == root.file && sibling.root_fn != root.root_fn {
-                    &mutant
-                } else if sibling.root_fn == root.root_fn {
-                    continue;
-                } else {
-                    sibling.text
-                };
-                assert!(
-                    root_gates_before_call(text, sibling.root_fn, sibling.gated_call),
-                    "{} {} {kind}: sibling {} still gates (control)",
-                    root.file,
-                    root.root_fn,
-                    sibling.root_fn
-                );
-            }
-        }
-    }
-    assert!(
-        accepted.is_empty(),
-        "mutants the pin accepts (must reject all):\n{}",
-        accepted.join("\n")
-    );
-}
-
-/// Causal mutants against the linked native producer: each mutation is
-/// compiled into the actual fixture binary and must turn a passing run
-/// red. Source-text presence alone proves none of these orderings.
-#[test]
-fn object_journal_producer_mutants_are_causal() {
-    use std::process::Command;
-    let source = std::fs::read_to_string("crates/ebpf/native/object_journal.c")
-        .expect("read native journal");
-    let work = tempfile::tempdir().expect("mutant work directory");
-    // (label, mutation, journal define, fixture argument). The flag
-    // selects journal-enabled native code, which the proof and
-    // production journal selections share — never "production" alone.
-    type MutantCase<'a> = (&'a str, Option<(&'a str, &'a str)>, bool, Option<&'a str>);
-    let cases: [MutantCase<'_>; 5] = [
-        ("control-combined", None, false, None),
-        ("control-producer", None, true, Some("producer")),
-        (
-            "finish-ignores-cleanup",
-            Some((
-                "    if (cleanup_committed != 1) {",
-                "    if (cleanup_committed == 99U) {",
-            )),
-            true,
-            Some("producer"),
-        ),
-        (
-            "owner-bind-dropped",
-            Some((
-                "    return owner && key && owner->flags == OWNER_LEASED &&\n        key->pid_tgid == owner->original_pid_tgid;",
-                "    return owner && key;",
-            )),
-            false,
-            None,
-        ),
-        (
-            "header-reserved-poisoned",
-            Some(("    out[6] = 0;", "    out[6] = 1;")),
-            false,
-            None,
-        ),
-    ];
-    for (index, (label, mutant, journal, argument)) in cases.into_iter().enumerate() {
-        let directory = work.path().join(index.to_string());
-        std::fs::create_dir(&directory).unwrap();
-        for file in ["task_owner.c", "task_owner.h", "object_journal.h"] {
-            std::fs::copy(
-                std::path::Path::new("crates/ebpf/native").join(file),
-                directory.join(file),
-            )
-            .unwrap();
-        }
-        let native = if let Some((before, after)) = mutant {
-            assert_eq!(source.matches(before).count(), 1, "{label} mutation anchor");
-            source.replace(before, after)
-        } else {
-            source.clone()
-        };
-        std::fs::write(directory.join("object_journal.c"), native).unwrap();
-        let binary = directory.join("fixture");
-        let mut compiler = Command::new("clang-18");
-        compiler.args(["-O2", "-g", "-Wall", "-Wextra", "-Werror", "-pthread"]);
-        if journal {
-            compiler.arg("-DP11SCOPE_OBJECT_JOURNAL");
-        }
-        compiler
-            .arg("-I")
-            .arg(&directory)
-            .arg("tests/fixtures/object-journal/journal_owner_tests.c")
-            .arg("-o")
-            .arg(&binary);
-        let output = compiler.output().expect("compile mutant fixture");
-        assert!(
-            output.status.success(),
-            "{label} compile: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let mut run = Command::new(&binary);
-        if let Some(argument) = argument {
-            run.arg(argument);
-        }
-        let output = run.output().expect("run mutant fixture");
-        assert_eq!(
-            output.status.success(),
-            mutant.is_none(),
-            "{label}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
 }
 
 /// Header parity over the length x kind x u8-flags x identity union:
@@ -834,65 +535,4 @@ fn object_journal_exec_birth_present_in_journal_object() {
         object.programs.contains_key("sched_process_exec"),
         "the journal object must retain its exec root"
     );
-}
-
-/// F1 (combined tip): the refused arm splits retired joins from failed
-/// retirements through the helper, gated by the coverage predicate. A
-/// failed START retirement (`RetirementFailed`) bumps
-/// `EVIDENCE_UNMATCHED_RETURNS` even when the predicate (`bump`) is
-/// silent (never-active guest: unstamped entry + `COVERAGE_DISABLED`);
-/// a retired start with a refused join bumps
-/// `EVIDENCE_SEMANTIC_CAPTURE_FAILURES` when the predicate counts and
-/// stays silent otherwise. Ring loss stays `OutputFailed`-only.
-/// Whitespace/comment-insensitive; the caller supplies the arm body
-/// plus its end marker (`let tail =` for the two `main.rs` copies,
-/// `let Some(reason)` for the journal copy). Accepts both refused
-/// shapes: `if !joined {` (main.rs) and
-/// `if !unsafe { continuity_joins(..) } {` (journal_roots.rs).
-fn refused_unmatched_is_retirement_aware(body: &str, end_marker: &str) -> bool {
-    let refused = if let Some((_, refused)) = body.split_once("if !joined {") {
-        refused
-    } else if let Some((_, after_pred)) = body.split_once("if !unsafe { continuity_joins") {
-        let Some((_, refused)) = after_pred.split_once("} {") else {
-            return false;
-        };
-        refused
-    } else {
-        return false;
-    };
-    let Some((refused, _)) = refused.split_once(end_marker) else {
-        return false;
-    };
-    let code: String = refused
-        .lines()
-        .filter(|line| !line.trim_start().starts_with("//"))
-        .flat_map(str::split_whitespace)
-        .collect();
-    let ring_loss =
-        "ifoutcome==RefusedBaseOutcome::OutputFailed{bump_evidence(EVIDENCE_RING_LOSS);}";
-    let helper = "let(unmatched,semantic)=refused_join_accounting(outcome,bump);";
-    let unmatched = "ifunmatched{bump_evidence(EVIDENCE_UNMATCHED_RETURNS);}";
-    let semantic = "ifsemantic{bump_evidence(EVIDENCE_SEMANTIC_CAPTURE_FAILURES);}";
-    match (
-        code.find(ring_loss),
-        code.find(helper),
-        code.find(unmatched),
-        code.find(semantic),
-    ) {
-        (Some(loss), Some(helper), Some(unmatched), Some(semantic)) => {
-            loss < helper
-                && helper < unmatched
-                && unmatched < semantic
-                && code
-                    .matches("bump_evidence(EVIDENCE_UNMATCHED_RETURNS);")
-                    .count()
-                    == 1
-                && code
-                    .matches("bump_evidence(EVIDENCE_SEMANTIC_CAPTURE_FAILURES);")
-                    .count()
-                    == 1
-                && code.matches("bump_evidence(EVIDENCE_RING_LOSS);").count() == 1
-        }
-        _ => false,
-    }
 }

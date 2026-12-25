@@ -21,6 +21,12 @@ static u64 admit_controlled_cas(u64 *cell, u64 old, u64 replacement);
 #include <stdio.h>
 #include <string.h>
 
+/* The Rust side of the cap, passed by the test that compiles this. */
+#ifdef P11SCOPE_TEST_ADMIT_CAP
+_Static_assert(P11_JOURNAL_MARKER_ADMIT_CAP == P11SCOPE_TEST_ADMIT_CAP,
+               "marker admission cap differs from the Rust side");
+#endif
+
 static int failures;
 
 static u64 admit_controlled_cas(u64 *cell, u64 old, u64 replacement)

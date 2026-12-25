@@ -134,6 +134,11 @@ pub fn target_word_end(address: u64, layout: LinuxLayout) -> Option<u64> {
 
 pub const IA32_ARG_READ_FAILURE: u64 = 1u64 << 32;
 
+/// Owner cleanup outcome for a healthy settle that abandoned at least one
+/// live START: `P11_OWNER_CLEANUP_ABANDONED_START` in task_owner.h, which
+/// the native owner fixture asserts at compile time. Only 1 is failure.
+pub const OWNER_CLEANUP_ABANDONED_START: u32 = 2;
+
 /// Address of one ia32 argument after the four-byte return address.
 #[inline(always)]
 pub fn ia32_arg_address(stack_pointer: u64, index: u32) -> Option<u64> {

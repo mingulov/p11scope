@@ -410,12 +410,9 @@ pub fn sched_process_exit(_ctx: RawTracePointContext) -> u32 {
     rc
 }
 
-/// Cleanup outcome for a healthy settle that abandoned at least one live
-/// START (mirrors `P11_OWNER_CLEANUP_ABANDONED_START` in task_owner.h;
-/// pinned by test). Only 1 is failure.
 #[cfg(p11scope_birth_marker)]
 #[cfg(not(any(feature = "inventory-only", feature = "counter-broad")))]
-const OWNER_CLEANUP_ABANDONED_START: u32 = 2;
+use p11scope_ebpf_common::OWNER_CLEANUP_ABANDONED_START;
 
 #[inline(always)]
 fn sched_process_exit_impl(_ctx: RawTracePointContext) -> u32 {

@@ -23,6 +23,16 @@ static u64 controlled_cas(u64 *cell, u64 old, u64 replacement);
 #include <string.h>
 #include <unistd.h>
 
+/* The Rust side of these numbers, passed by the test that compiles this. */
+#ifdef P11SCOPE_TEST_ABANDONED_START
+_Static_assert(P11_OWNER_CLEANUP_ABANDONED_START == P11SCOPE_TEST_ABANDONED_START,
+               "abandoned-start cleanup code differs from the Rust side");
+_Static_assert(P11_OWNER_START_REASON_COLLISION == P11SCOPE_TEST_REASON_COLLISION,
+               "collision reason differs from the journal wire");
+_Static_assert(P11_OWNER_START_REASON_EXEC_EXIT == P11SCOPE_TEST_REASON_EXEC_EXIT,
+               "exec/exit reason differs from the journal wire");
+#endif
+
 #ifndef P11SCOPE_INVENTORY_ONLY
 unsigned char START, OBJECT_START, OBJECT_DESCRIPTORS, OBJECT_ZERO;
 unsigned char JOURNAL_START_MAP, JOURNAL_RING;

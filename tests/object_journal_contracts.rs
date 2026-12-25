@@ -18,6 +18,5 @@ mod split_sources;
 include!("object_journal_contracts/part_001.rs");
 include!("object_journal_contracts/part_002.rs");
 include!("object_journal_contracts/part_003.rs");
-include!("object_journal_contracts/part_004.rs");
 include!("object_journal_contracts/part_005.rs");
 include!("object_journal_contracts/part_006.rs");

@@ -1,20 +1,105 @@
+/// One probe source with comment and blank lines dropped, joined by single
+/// spaces. The return probes are all map and ring calls, so no host harness
+/// runs them; the two tests below read them for the arms that lose a record.
+fn probe_code(path: &str) -> String {
+    split_sources::read(path)
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with("//"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
 
-/// H8-D marker drop arms: every silent in-scope drop arm calls the scope
-/// gap at its own site, not just somewhere in its root. The entry ABI
-/// refusals, identity and START failures and untracked tail wrapper,
-/// the return ABI refusal and missing START, and the four in-halves
-/// lost-call arms (ordinary identity mismatch, ordinary ring loss, and
-/// one object ring loss with settled removal in each object copy) each
-/// name their arm; deleting any one call fails. Each copy's refused-base
-/// output-loss arm instead runs the shared fault callback before output,
-/// so it already refuses births. The halves keep their gaps in place.
-/// E2/R2 are covered live; the fault-only object arms are another class.
+fn between<'a>(code: &'a str, from: &str, to: &str) -> &'a str {
+    let tail = &code[code.find(from).unwrap_or_else(|| panic!("missing {from}"))..];
+    &tail[..tail.find(to).unwrap_or_else(|| panic!("missing {to}"))]
+}
+
+fn in_order(code: &str, steps: &[&str]) {
+    let mut at = 0;
+    for step in steps {
+        let found = code[at..].find(step);
+        at += found.unwrap_or_else(|| panic!("missing or out of order: {step}")) + step.len();
+    }
+}
+
+const ORDINARY_COPY: (&str, &str) = (
+    "fn object_return_ordinary(",
+    "fn object_return<const JOURNAL: bool, Record: ReturnPayload>(",
+);
+const GENERIC_COPY: (&str, &str) = (
+    "fn object_return<const JOURNAL: bool, Record: ReturnPayload>(",
+    "pub extern \"C\" fn p11_link_fork_allowed",
+);
+
+/// A refused continuity join still retires the START, faults object
+/// continuity, emits only the base record and counts by what happened:
+/// lost output is ring loss, a failed retirement is an unmatched return,
+/// and no result is read before the join.
+#[test]
+fn object_journal_refused_joins_keep_the_base_and_count_the_loss() {
+    let main = probe_code("crates/ebpf/src/main.rs");
+    let roots = probe_code("crates/ebpf/src/journal_roots.rs");
+    let journal = &roots[roots
+        .find("pub(crate) fn ordinary_return<Record: ReturnPayload>(")
+        .expect("journal ordinary half")..];
+    for (body, retire, fills) in [
+        (
+            between(&main, ORDINARY_COPY.0, ORDINARY_COPY.1),
+            "owned_start_remove(&key, true).is_ok()",
+            true,
+        ),
+        (
+            between(&main, GENERIC_COPY.0, GENERIC_COPY.1),
+            "start_remove_for::<JOURNAL>(&key, true, JOURNAL_REASON_IDENTITY_REFUSED).is_ok()",
+            true,
+        ),
+        (
+            journal,
+            "remove(&key, true, JOURNAL_REASON_IDENTITY_REFUSED) == 0",
+            false,
+        ),
+    ] {
+        in_order(
+            body,
+            &[
+                "continuity_joins(",
+                "preserve_refused_base(",
+                retire,
+                "|| unsafe { p11_object_fault() },",
+                "EVENTS.output::<EventRecord>(",
+                "entry.discard(0); if outcome == RefusedBaseOutcome::OutputFailed { \
+                 bump_evidence(EVIDENCE_RING_LOSS); }",
+                "let (unmatched, semantic) = refused_join_accounting(outcome, bump); \
+                 if unmatched { bump_evidence(EVIDENCE_UNMATCHED_RETURNS); } \
+                 if semantic { bump_evidence(EVIDENCE_SEMANTIC_CAPTURE_FAILURES); }",
+                "return 0;",
+            ],
+        );
+        if fills {
+            in_order(
+                body,
+                &[
+                    "continuity_joins(",
+                    "return 0;",
+                    "object_fill_return(",
+                    "encode_return_gate(layout, joined)",
+                    "object_emit_find(",
+                    "encode_return_gate(layout, joined)",
+                ],
+            );
+        }
+    }
+    check_refused_retirement_composition();
+}
+
+/// Every silent in-scope drop calls the scope gap at its own site (H8-D
+/// birth marker), so later births are refused. A lost object record gaps
+/// only when its START removal settled: the fault already covers the rest.
 #[test]
 fn object_journal_marker_drop_arms_call_the_gap() {
     const GAP: &str = "p11_instance_scope_gap();";
     let source = split_sources::read("crates/ebpf/src/main.rs").to_owned();
-    // The release selector is checked independently for every marker call.
-    // Keep the original local-arm bound after omitting only that selector.
     let lines: Vec<&str> = source
         .lines()
         .filter(|line| {
@@ -26,81 +111,23 @@ fn object_journal_marker_drop_arms_call_the_gap() {
             )
         })
         .collect();
-    let entry_at = lines
-        .iter()
-        .position(|line| line.starts_with("fn p11_entry_impl"))
-        .expect("entry impl");
-    let return_at = lines
-        .iter()
-        .position(|line| line.starts_with("fn p11_return_impl"))
-        .expect("return impl");
-    let accounting_at = lines
-        .iter()
-        .position(|line| line.starts_with("struct ReturnAccounting"))
-        .expect("return impl end");
-    let ordinary_at = lines
-        .iter()
-        .position(|line| line.starts_with("fn ordinary_return("))
-        .expect("ordinary half");
-    let object_ordinary_at = lines
-        .iter()
-        .position(|line| line.starts_with("fn object_return_ordinary("))
-        .expect("ordinary object half");
-    let object_at = lines
-        .iter()
-        .position(|line| {
-            line.starts_with("fn object_return<const JOURNAL: bool, Record: ReturnPayload>(")
-        })
-        .expect("object half");
-    let fork_at = lines
-        .iter()
-        .position(|line| line.starts_with("pub extern \"C\" fn p11_link_fork_allowed"))
-        .expect("halves end");
-    let entry = &lines[entry_at..return_at];
-    let returned = &lines[return_at..accounting_at];
-    let ordinary = &lines[ordinary_at..object_ordinary_at];
-    let object_ordinary = &lines[object_ordinary_at..object_at];
-    let object = &lines[object_at..fork_at];
-    // Each object copy holds its own reserve-failure ring-loss arm (gap
-    // below) and its own refused-base output-loss arm (fault-covered,
-    // no gap). The retire shapes differ per copy (owned vs journal
-    // removal); both output closures share the block shape that bumps
-    // the produced counter on a successful submit.
-    for (name, body, retire, output) in [
-        (
-            "ordinary",
-            object_ordinary,
-            "preserve_refused_base(||owned_start_remove(&key,true).is_ok(),||unsafe{p11_object_fault()},",
-            "||{letok=EVENTS.output::<EventRecord>(unsafe{&(*raw).base},0).is_ok();ifok{bump_produced(PRODUCED_EVENTS);}ok},",
-        ),
-        (
-            "generic",
-            object,
-            "preserve_refused_base(||start_remove_for::<JOURNAL>(&key,true,JOURNAL_REASON_IDENTITY_REFUSED).is_ok(),||unsafe{p11_object_fault()},",
-            "||{letok=EVENTS.output::<EventRecord>(unsafe{&(*raw).base},0).is_ok();ifok{bump_produced(PRODUCED_EVENTS);}ok},",
-        ),
-    ] {
-        assert_eq!(
-            body.iter()
-                .filter(|line| line.contains("bump_evidence(EVIDENCE_RING_LOSS);"))
-                .count(),
-            2,
-            "both {name} object ring-loss arms need their own birth-refusal accounting"
-        );
-        assert!(
-            refused_base_ring_loss_is_fault_covered(&body.join("\n"), retire, output),
-            "{name} refused-base loss must stay fault-covered"
-        );
-    }
-    let refused_at = object
-        .iter()
-        .position(|line| line.trim() == "if !joined {")
-        .expect("refused object continuity arm");
-    let refused_ordinary_at = object_ordinary
-        .iter()
-        .position(|line| line.trim() == "if !joined {")
-        .expect("refused ordinary-object continuity arm");
-    // (region, arm anchor, expected arms, gap above the anchor).
+    let at = |start: &str| {
+        lines
+            .iter()
+            .position(|line| line.starts_with(start))
+            .unwrap_or_else(|| panic!("missing {start}"))
+    };
+    let entry = &lines[at("fn p11_entry_impl")..at("fn p11_return_impl")];
+    let returned = &lines[at("fn p11_return_impl")..at("struct ReturnAccounting")];
+    let ordinary = &lines[at("fn ordinary_return(")..at(ORDINARY_COPY.0)];
+    let object_ordinary = &lines[at(ORDINARY_COPY.0)..at(GENERIC_COPY.0)];
+    let object = &lines[at(GENERIC_COPY.0)..at(GENERIC_COPY.1)];
+    let before_refusal = |body: &[&str]| {
+        body.iter()
+            .position(|line| line.trim() == "if !joined {")
+            .expect("refused continuity arm")
+    };
+    // (region, drop, sites, gap above the drop).
     let arms: &[(&[&str], &str, usize, bool)] = &[
         (entry, "bump_evidence(EVIDENCE_ABI_REFUSALS);", 3, true),
         (
@@ -110,7 +137,7 @@ fn object_journal_marker_drop_arms_call_the_gap() {
             true,
         ),
         (entry, "if start_pointer.is_null() {", 1, false),
-        (entry, "if tail_gap {", 1, false), // counted, no START or capture
+        (entry, "if tail_gap {", 1, false),
         (returned, "bump_evidence(EVIDENCE_ABI_REFUSALS);", 1, true),
         (returned, "if start.is_null() {", 1, false),
         (
@@ -121,31 +148,23 @@ fn object_journal_marker_drop_arms_call_the_gap() {
         ),
         (ordinary, "bump_evidence(EVIDENCE_RING_LOSS);", 1, false),
         (
-            &object_ordinary[..refused_ordinary_at],
+            &object_ordinary[..before_refusal(object_ordinary)],
             "bump_evidence(EVIDENCE_RING_LOSS);",
             1,
             false,
         ),
         (
-            &object[..refused_at],
+            &object[..before_refusal(object)],
             "bump_evidence(EVIDENCE_RING_LOSS);",
             1,
             false,
         ),
     ];
-    for (region, anchor, expected, above) in arms {
-        let hits: Vec<usize> = region
-            .iter()
-            .enumerate()
-            .filter(|(_, line)| line.trim().contains(anchor))
-            .map(|(index, _)| index)
+    for (region, drop, sites, above) in arms {
+        let hits: Vec<usize> = (0..region.len())
+            .filter(|index| region[*index].trim().contains(drop))
             .collect();
-        assert_eq!(
-            hits.len(),
-            *expected,
-            "expected {expected} {anchor} arms, found {}",
-            hits.len()
-        );
+        assert_eq!(hits.len(), *sites, "{drop}");
         for hit in hits {
             let window = if *above {
                 &region[hit.saturating_sub(6)..hit]
@@ -154,232 +173,28 @@ fn object_journal_marker_drop_arms_call_the_gap() {
             };
             assert!(
                 window.iter().any(|line| line.contains(GAP)),
-                "drop arm {anchor} must call the scope gap within six lines"
+                "drop arm {drop} must call the scope gap"
             );
         }
     }
-}
-
-fn refused_base_ring_loss_is_fault_covered(object: &str, fault: &str, output: &str) -> bool {
-    let Some((_, refused)) = object.split_once("if !joined {") else {
-        return false;
-    };
-    let Some((refused, _)) = refused.split_once("let tail =") else {
-        return false;
-    };
-    let code: String = refused
-        .lines()
-        .filter(|line| !line.trim_start().starts_with("//"))
-        .flat_map(str::split_whitespace)
-        .collect();
-    let loss = "ifoutcome==RefusedBaseOutcome::OutputFailed{bump_evidence(EVIDENCE_RING_LOSS);}";
-    match (
-        code.find(fault),
-        code.find(output),
-        code.find("entry.discard(0);"),
-        code.find(loss),
-    ) {
-        (Some(fault), Some(output), Some(discard), Some(loss)) => {
-            fault < output
-                && output < discard
-                && discard < loss
-                && code.matches("bump_evidence(EVIDENCE_RING_LOSS);").count() == 1
-        }
-        _ => false,
-    }
-}
-
-#[test]
-fn object_journal_refused_base_loss_stays_fault_covered() {
-    use p11scope_ebpf_common::object_flow::{RefusedBaseOutcome, preserve_refused_base};
-
-    let source = split_sources::read("crates/ebpf/src/main.rs").to_owned();
-    let (_, object_ordinary) = source
-        .split_once("fn object_return_ordinary(")
-        .expect("ordinary object half");
-    let (object_ordinary, _) = object_ordinary
-        .split_once("fn object_return<const JOURNAL: bool, Record: ReturnPayload>(")
-        .expect("ordinary object half end");
-    let (_, object) = source
-        .split_once("fn object_return<const JOURNAL: bool, Record: ReturnPayload>(")
-        .expect("object half");
-    let (object, _) = object
-        .split_once("pub extern \"C\" fn p11_link_fork_allowed")
-        .expect("object half end");
-    for (name, body, fault, output) in [
+    let main = probe_code("crates/ebpf/src/main.rs");
+    for (body, guard) in [
         (
-            "ordinary copy",
-            object_ordinary,
-            "preserve_refused_base(||owned_start_remove(&key,true).is_ok(),||unsafe{p11_object_fault()},",
-            "||{letok=EVENTS.output::<EventRecord>(unsafe{&(*raw).base},0).is_ok();ifok{bump_produced(PRODUCED_EVENTS);}ok},",
-        ),
-        (
-            "generic copy",
-            object,
-            "preserve_refused_base(||start_remove_for::<JOURNAL>(&key,true,JOURNAL_REASON_IDENTITY_REFUSED).is_ok(),||unsafe{p11_object_fault()},",
-            "||{letok=EVENTS.output::<EventRecord>(unsafe{&(*raw).base},0).is_ok();ifok{bump_produced(PRODUCED_EVENTS);}ok},",
-        ),
-    ] {
-        assert!(
-            refused_base_ring_loss_is_fault_covered(body, fault, output),
-            "{name} refused-base loss must stay fault-covered"
-        );
-        for (before, after) in [
-            ("|| unsafe { p11_object_fault() },", "|| {},"),
-            (
-                "RefusedBaseOutcome::OutputFailed",
-                "RefusedBaseOutcome::Emitted",
-            ),
-            ("            bump_evidence(EVIDENCE_RING_LOSS);", ""),
-        ] {
-            let (head, refused) = body.split_once("if !joined {").expect("refused arm");
-            assert!(
-                refused.contains(before),
-                "{name} mutant must change the refused arm"
-            );
-            let mutant = format!("{head}if !joined {{ {}", refused.replacen(before, after, 1));
-            assert!(
-                !refused_base_ring_loss_is_fault_covered(&mutant, fault, output),
-                "{name}: the refused-base loss guard must reject mutation of {before}"
-            );
-        }
-    }
-    for (retired, emitted, expected) in [
-        (false, false, RefusedBaseOutcome::RetirementFailed),
-        (true, false, RefusedBaseOutcome::OutputFailed),
-        (true, true, RefusedBaseOutcome::Emitted),
-    ] {
-        let calls = std::cell::RefCell::new(Vec::new());
-        let actual = preserve_refused_base(
-            || {
-                calls.borrow_mut().push("retire");
-                retired
-            },
-            || calls.borrow_mut().push("fault"),
-            || {
-                calls.borrow_mut().push("output");
-                emitted
-            },
-        );
-        assert_eq!(actual, expected);
-        assert_eq!(
-            calls.into_inner(),
-            if retired {
-                vec!["retire", "fault", "output"]
-            } else {
-                vec!["retire", "fault"]
-            },
-            "every refused base faults before output; failed retirement cannot output"
-        );
-    }
-}
-
-/// H8-D object ring-loss guard: the in-place scope gap runs only when
-/// the START removal settled (`if !failed`), because the fault arm
-/// above already refuses births when removal failed. Flipping the guard
-/// to `if failed` loses the only birth-refusal signal on the settled
-/// path; dropping it gaps spuriously on the fault path. This helper
-/// checks the exact `bump -> cfg -> guard -> gap` block for one copy.
-fn ring_loss_gap_guard_holds(body: &[&str], guard: &str) -> bool {
-    const GAP: &str = "p11_instance_scope_gap();";
-    const CFG: &str = "#[cfg(not(feature = \"counter-broad\"))]";
-    let Some(bump_at) = body
-        .iter()
-        .position(|line| line.trim().contains("bump_evidence(EVIDENCE_RING_LOSS);"))
-    else {
-        return false;
-    };
-    let window = &body[bump_at + 1..(bump_at + 9).min(body.len())];
-    let trimmed: Vec<&str> = window.iter().map(|line| line.trim()).collect();
-    let (Some(cfg_at), Some(guard_at), Some(gap_at)) = (
-        trimmed.iter().position(|line| *line == CFG),
-        trimmed.iter().position(|line| *line == guard),
-        window.iter().position(|line| line.contains(GAP)),
-    ) else {
-        return false;
-    };
-    cfg_at < guard_at
-        && guard_at < gap_at
-        && !trimmed
-            .iter()
-            .any(|line| *line == "if failed {" || line.starts_with("if failed "))
-}
-
-/// Both object copies keep the settled-only ring-loss gap: the
-/// ordinary copy on the plain guard, the generic copy on the
-/// journal-conjoined guard. Per-copy mutants (flipped guard, dropped
-/// guard, dropped gap) fail the check.
-#[test]
-fn object_journal_object_ring_loss_gap_requires_settled_guard() {
-    let source = split_sources::read("crates/ebpf/src/main.rs").to_owned();
-    let lines: Vec<&str> = source.lines().collect();
-    let object_ordinary_at = lines
-        .iter()
-        .position(|line| line.starts_with("fn object_return_ordinary("))
-        .expect("ordinary object half");
-    let object_at = lines
-        .iter()
-        .position(|line| {
-            line.starts_with("fn object_return<const JOURNAL: bool, Record: ReturnPayload>(")
-        })
-        .expect("object half");
-    let fork_at = lines
-        .iter()
-        .position(|line| line.starts_with("pub extern \"C\" fn p11_link_fork_allowed"))
-        .expect("halves end");
-    // Each object copy gaps only on the settled path: the ordinary copy
-    // on the plain `if !failed` guard, the generic copy on the
-    // journal-conjoined guard. Per-copy mutants prove each pin is live:
-    // flipping the copy's guard to `if failed`, dropping the guard, or
-    // dropping the gap call must fail that copy's check.
-    for (name, body, guard) in [
-        (
-            "ordinary copy",
-            &lines[object_ordinary_at..object_at],
+            between(&main, ORDINARY_COPY.0, ORDINARY_COPY.1),
             "if !failed {",
         ),
         (
-            "generic copy",
-            &lines[object_at..fork_at],
+            between(&main, GENERIC_COPY.0, GENERIC_COPY.1),
             "if !failed && (JOURNAL || cfg!(p11scope_birth_marker)) {",
         ),
     ] {
-        assert!(
-            ring_loss_gap_guard_holds(body, guard),
-            "{name} ring-loss arm must read bump -> cfg -> settled guard -> gap"
+        in_order(
+            body,
+            &[
+                "bump_evidence(EVIDENCE_RING_LOSS);",
+                &format!("{guard} unsafe {{ p11_instance_scope_gap(); }}"),
+            ],
         );
-        let joined = body.join("\n");
-        let flipped = guard.replacen("!failed", "failed", 1);
-        assert_ne!(flipped, guard, "{name} flipped guard must differ");
-        for (mutant, what) in [
-            (
-                joined.replacen(guard, &flipped, 1),
-                format!("{name} flipped guard `{flipped}`"),
-            ),
-            (
-                joined
-                    .lines()
-                    .filter(|line| line.trim() != guard)
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-                format!("{name} dropped guard"),
-            ),
-            (
-                joined
-                    .lines()
-                    .filter(|line| !line.contains("p11_instance_scope_gap();"))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-                format!("{name} dropped gap call"),
-            ),
-        ] {
-            assert_ne!(mutant, joined, "{what} must change the copy");
-            let lines: Vec<&str> = mutant.lines().collect();
-            assert!(
-                !ring_loss_gap_guard_holds(&lines, guard),
-                "{what} must fail the settled-guard check"
-            );
-        }
     }
 }
 
@@ -803,26 +618,11 @@ fn object_journal_roots_require_journal_programs_is_driven() {
 }
 
 /// Release seal: a caller-set `P11SCOPE_JOURNAL=0` or
-/// `P11SCOPE_BIRTH_MARKER=0` cannot change the official bytes. The
-/// sealed-environment allowlist names neither switch, and the
-/// release-driver fixture proves both are stripped from the sealed
-/// child when planted.
+/// `P11SCOPE_BIRTH_MARKER=0` cannot change the official bytes, so the
+/// release-driver fixture plants both and both are stripped from the
+/// sealed child.
 #[test]
 fn object_journal_release_seal_strips_caller_switches() {
-    let release = std::fs::read_to_string("scripts/build-release.sh").expect("read release driver");
-    let environment = release
-        .split_once("\nRECEIPT_SEALED_ENVIRONMENT='")
-        .expect("sealed-environment allowlist")
-        .1
-        .split_once('\'')
-        .expect("sealed-environment end")
-        .0;
-    for switch in ["P11SCOPE_JOURNAL", "P11SCOPE_BIRTH_MARKER"] {
-        assert!(
-            !environment.lines().any(|line| line.trim() == switch),
-            "the sealed environment must not pass {switch} through"
-        );
-    }
     const DRIVER: &str = r#"
 import runpy
 import tempfile

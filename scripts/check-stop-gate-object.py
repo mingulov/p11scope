@@ -83,6 +83,14 @@ TASK3_PROGRAMS = {
 }
 PROGRAMS = {
     "default": {"p11_entry": ENTER, "p11_return": ENTER, **TASK3_PROGRAMS},
+    # The journal object. Its length return root is not listed: it gates the
+    # same way, but its leave ends in a shape this walk does not model.
+    "journal": {
+        "p11_entry_journal": ENTER,
+        "p11_entry_journal_length": ENTER,
+        "p11_return_journal": ENTER,
+        **TASK3_PROGRAMS,
+    },
     "unsafe": {
         "p11_entry": ENTER,
         "p11_entry_ia32": ENTER,

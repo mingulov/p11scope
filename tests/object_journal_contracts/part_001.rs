@@ -760,6 +760,17 @@ fn object_journal_physical_thread_identity() {
             &["-DP11SCOPE_SMALL_STATE_MAPS", "-DP11SCOPE_INVENTORY_ONLY"],
         ),
     ];
+    let rust_numbers = [
+        format!(
+            "-DP11SCOPE_TEST_ABANDONED_START={}",
+            p11scope_ebpf_common::OWNER_CLEANUP_ABANDONED_START
+        ),
+        format!(
+            "-DP11SCOPE_TEST_REASON_COLLISION={}",
+            p11scope_ebpf_common::object_journal::JOURNAL_REASON_ENTRY_COLLISION
+        ),
+        format!("-DP11SCOPE_TEST_REASON_EXEC_EXIT={JOURNAL_REASON_EXEC_EXIT}"),
+    ];
     for (name, defines) in matrix {
         let binary = temporary.path().join(format!("journal-owner-{name}"));
         let mut compiler = Command::new("clang-18");
@@ -777,7 +788,8 @@ fn object_journal_physical_thread_identity() {
                 "-o",
             ])
             .arg(&binary)
-            .args(*defines);
+            .args(*defines)
+            .args(&rust_numbers);
         let output = compiler.output().expect("execute clang-18");
         assert!(
             output.status.success(),

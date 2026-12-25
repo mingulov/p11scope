@@ -60,12 +60,12 @@ impl CallerRegistry {
         *total = total.saturating_add(calls);
     }
 
-    /// The account above as it stands: caller, calls and why, without the
-    /// unrouted ones.
+    /// The account above as it stands: caller, calls and why, only of the
+    /// calls that have a row.
     #[cfg(test)]
     pub(crate) fn calls_without_details_for_test(&self) -> Vec<(CallerId, u64, &'static str)> {
         let lost = self.gap_log.lost_calls.iter();
-        lost.filter(|(why, _)| **why != CallLoss::Unrouted)
+        lost.filter(|(why, _)| why.subject() == CALLS_WITHOUT_DETAILS_SUBJECT)
             .flat_map(|(why, lost)| {
                 let rows = lost.named.iter();
                 rows.map(|((caller, _), (_, calls))| (*caller, *calls, why.reason()))

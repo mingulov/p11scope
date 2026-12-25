@@ -3,6 +3,7 @@
 //! split-from: src/discovery/caller_registry/instance_input/journal_unavailable_tests.rs
 
 use super::*;
+use crate::discovery::caller_registry::CALLS_WITHOUT_ROW_SUBJECT;
 
 pub(super) const PLAN_TEXT: &str =
     "per-key tracking is off; this capture keeps S1 mechanisms and API results";
@@ -191,6 +192,23 @@ pub(super) fn refused_instance_call_balances_q2_only_with_the_instance_term() {
         entered,
         api + shed + slot + inst,
         "every entered call is attributed, slot-refused, disclosed-shed or instance-refused"
+    );
+    // The report says so too, with the number and the caller.
+    scene.registry.stage_settled_aggregates();
+    scene.registry.publish();
+    let told: Vec<_> = scene
+        .registry
+        .gaps()
+        .iter()
+        .filter(|gap| gap.subject == CALLS_WITHOUT_ROW_SUBJECT)
+        .map(|gap| (gap.caller, gap.reason.as_str()))
+        .collect();
+    assert_eq!(
+        told,
+        [(
+            Some(caller),
+            "1 calls: the provider load they used could not be confirmed in time"
+        )]
     );
 }
 

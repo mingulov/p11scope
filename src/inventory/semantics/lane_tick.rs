@@ -216,7 +216,7 @@ impl AttestedSemanticLane {
         // this batch behind its own fresh evidence.
         let shed = merge_stash_into_report(&mut live.stashed_refresh, &mut report);
         live.scans.note_shed(shed);
-        let counted = unjoined_shed_counts(report.outcomes());
+        let dropped = DroppedCalls::of(report.outcomes());
         let oversized_births = crate::semantic_capture::count_birth_receipts(report.current());
         self.cadence.note_collection(saturated);
         match SemanticBatch::from_tick_report(domain, report, Vec::new(), now_ns()) {
@@ -225,24 +225,18 @@ impl AttestedSemanticLane {
                 // Defensive: the report exceeded batch caps (one tick
                 // holds at most records + pending resolutions, far below
                 // the caps). Its collected calls are already counted
-                // above, so its unjoined calls shed here with the
-                // oversized label; the next finalize discloses them.
-                self.stash_oversized_shed(counted, oversized_births);
+                // above; the next finalize counts and names them as lost.
+                self.stash_oversized_shed(dropped, oversized_births);
                 Err(SemanticRefusal::Unavailable)
             }
         }
     }
 
-    /// Count a refused report's unjoined calls into shed now and stash
-    /// their route labels for the next finalize's disclosure gap.
+    /// Keep a refused report's calls for the next finalize's account.
     /// Birth-bearing receipts in the dropped report count on the
     /// live funnel, so shed offers are named, never silent.
-    pub(super) fn stash_oversized_shed(
-        &mut self,
-        counted: BTreeMap<&'static str, u64>,
-        births: u64,
-    ) {
-        self.shed.stash_oversized(counted);
+    pub(super) fn stash_oversized_shed(&mut self, dropped: DroppedCalls, births: u64) {
+        self.shed.stash_oversized(dropped);
         if let Some(live) = self.live.as_deref_mut() {
             live.tally.note_oversized_births(births);
         }
@@ -334,12 +328,12 @@ impl AttestedSemanticLane {
         live.drain
             .note_continuity_cuts(live.capture.continuity_cuts());
         live.scans.note_shed(shed);
-        let counted = unjoined_shed_counts(report.outcomes());
+        let dropped = DroppedCalls::of(report.outcomes());
         let oversized_births = crate::semantic_capture::count_birth_receipts(report.current());
         match SemanticBatch::from_tick_report(self.domain, report, Vec::new(), now_ns()) {
             Ok(batch) => Ok(batch),
             Err(_) => {
-                self.stash_oversized_shed(counted, oversized_births);
+                self.stash_oversized_shed(dropped, oversized_births);
                 Err(SemanticRefusal::Unavailable)
             }
         }
@@ -382,12 +376,12 @@ impl AttestedSemanticLane {
             .map_err(|_| SemanticRefusal::Unavailable)?;
         live.drain
             .note_continuity_cuts(live.capture.continuity_cuts());
-        let counted = unjoined_shed_counts(report.outcomes());
+        let dropped = DroppedCalls::of(report.outcomes());
         let oversized_births = crate::semantic_capture::count_birth_receipts(report.current());
         match SemanticBatch::from_tick_report(self.domain, report, Vec::new(), now_ns()) {
             Ok(batch) => Ok(batch),
             Err(_) => {
-                self.stash_oversized_shed(counted, oversized_births);
+                self.stash_oversized_shed(dropped, oversized_births);
                 Err(SemanticRefusal::Unavailable)
             }
         }

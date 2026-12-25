@@ -448,6 +448,10 @@ impl PreparedSemanticBatch {
                             .shed_floor
                             .map_or(entry.token, |at| at.min(entry.token)),
                     );
+                    // One with no caller was named by its image before.
+                    if let Some(caller) = entry.caller {
+                        registry.count_lost_calls(caller, None, 1, CallLoss::RecordRefused);
+                    }
                 }
                 registry.record_gap(RegistryGap {
                     caller: entry.caller,

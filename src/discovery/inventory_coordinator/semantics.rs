@@ -42,8 +42,8 @@ use crate::inventory_semantics::{
 use crate::inventory_semantics::{AttestedSemanticLane, LaneNegative, SemanticRefusal};
 use crate::process::PidPin;
 use crate::semantic_capture::{
-    CurrentReceiptRefusal, Endpoint, InvalidationScope, PhysicalSemanticGap, TickOutcome,
-    unjoined_shed_counts,
+    CurrentReceiptRefusal, DroppedCalls, Endpoint, InvalidationScope, PhysicalSemanticGap,
+    TickOutcome,
 };
 use crate::semantics_edge::resources::{OWNED_ALLOCATION_PADDING, ResourceLease};
 pub(super) use finalizer::SessionFinalizerState;

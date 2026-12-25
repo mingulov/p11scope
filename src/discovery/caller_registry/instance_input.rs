@@ -57,9 +57,9 @@ owned_state! {
         /// (no ledger supplied, or the shared ledger refused): S1
         /// preserved, Joint evidence absent for those calls.
         joint_direct_fallback: u64,
-        /// Calls shed unrouted after S1 proved a caller other than every
-        /// bound one: counted as foreign not-attributed beside the bound
-        /// callers' key-operation rows.
+        /// Calls shed unrouted that hold up no key history: of a caller
+        /// other than every bound one, or of one whose key history is
+        /// refused. Counted as not attributed beside the key-operation rows.
         foreign_unrouted_calls: u64,
     }
 }
@@ -75,7 +75,7 @@ impl JointReduceState {
         }
     }
 
-    /// Calls shed unrouted from a provably other caller.
+    /// Calls shed unrouted that hold up no key history.
     pub(crate) fn note_foreign_unrouted_calls(&mut self, count: u64) {
         self.foreign_unrouted_calls = self.foreign_unrouted_calls.saturating_add(count);
     }

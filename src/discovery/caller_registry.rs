@@ -58,6 +58,8 @@ mod registry_basics;
 mod registry_coverage;
 mod registry_gaps;
 #[cfg(test)]
+#[cfg(test)]
+pub(crate) use registry_gaps::CALLS_WITHOUT_ROW_SUBJECT;
 pub(crate) use registry_gaps::UNROUTED_CALLER_SUBJECT;
 pub(crate) use registry_gaps::{CALLS_WITHOUT_DETAILS_SUBJECT, CallLoss};
 mod registry_intake;

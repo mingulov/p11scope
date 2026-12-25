@@ -414,9 +414,8 @@ impl AttestedSemanticLane {
     }
 
     /// Take stashed oversized-report shed for the next finalize's
-    /// disclosure gap. The stop-line count was already noted at the
-    /// drop; this drains the labels once.
-    pub(crate) fn take_oversized_drop_shed(&mut self) -> BTreeMap<&'static str, u64> {
+    /// account; this drains it once.
+    pub(crate) fn take_oversized_drop_shed(&mut self) -> DroppedCalls {
         self.shed.take_oversized()
     }
 

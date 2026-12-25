@@ -11,10 +11,9 @@ owned_state! {
         /// Calls shed without a route across finalizations (the aggregate
         /// unrouted gap's lifetime total), for the honest stop line.
         disclosed_calls_shed: u64,
-        /// Route-labeled shed from oversized tick reports (batch construction
-        /// refused): counted into the stop line at the drop, disclosed by the
-        /// next finalize's unrouted gap. At most one entry per route label.
-        oversized_drop_shed: BTreeMap<&'static str, u64>,
+        /// The calls of oversized tick reports (batch construction refused):
+        /// counted and disclosed together by the next finalize.
+        oversized_drop_shed: DroppedCalls,
     }
 }
 
@@ -23,22 +22,18 @@ impl CallShed {
         self.disclosed_calls_shed = self.disclosed_calls_shed.saturating_add(shed);
     }
 
-    /// Count a refused report's unjoined calls now and keep their labels
-    /// for the next finalize's gap.
-    pub(super) fn stash_oversized(&mut self, counted: BTreeMap<&'static str, u64>) {
-        for (label, count) in counted {
-            let slot = self.oversized_drop_shed.entry(label).or_default();
-            *slot = slot.saturating_add(count);
-            self.disclosed_calls_shed = self.disclosed_calls_shed.saturating_add(count);
-        }
+    /// Keep a refused report's calls for the next finalize, which counts and
+    /// names them in one step.
+    pub(super) fn stash_oversized(&mut self, dropped: DroppedCalls) {
+        self.oversized_drop_shed.add(dropped);
     }
 
     pub(super) fn disclosed(&self) -> u64 {
         self.disclosed_calls_shed
     }
 
-    /// Drain the labels once.
-    pub(super) fn take_oversized(&mut self) -> BTreeMap<&'static str, u64> {
+    /// Drain the stash once.
+    pub(super) fn take_oversized(&mut self) -> DroppedCalls {
         std::mem::take(&mut self.oversized_drop_shed)
     }
 }

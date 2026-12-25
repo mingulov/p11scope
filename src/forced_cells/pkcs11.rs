@@ -472,15 +472,14 @@ pub(super) fn named_in_gaps(report: &serde_json::Value, processes: &[u32]) -> u6
 }
 
 /// The calls of one library file that the recorder of key operations has in
-/// its rows, and those of `process` it names in a gap because no scan proved
-/// which load of the library they used. Prints both one by one, so that a
+/// its rows, and those of `process` it names in a gap because they got none. Prints both one by one, so that a
 /// failed comparison shows where the calls went.
 pub(super) fn key_operation_calls(
     report: &serde_json::Value,
     inode: u64,
     process: u32,
 ) -> (u64, u64) {
-    use crate::discovery::caller_registry::UNROUTED_CALLER_SUBJECT;
+    use crate::discovery::caller_registry::{CALLS_WITHOUT_ROW_SUBJECT, UNROUTED_CALLER_SUBJECT};
     let module = module(report, inode);
     let rows = list(report, "semantic_edges")
         .iter()
@@ -509,7 +508,11 @@ pub(super) fn key_operation_calls(
         .sum();
     let named = list(report, "gaps")
         .iter()
-        .filter(|gap| gap["subject"] == UNROUTED_CALLER_SUBJECT && gap["pid"] == process)
+        .filter(|gap| {
+            gap["pid"] == process
+                && (gap["subject"] == UNROUTED_CALLER_SUBJECT
+                    || gap["subject"] == CALLS_WITHOUT_ROW_SUBJECT)
+        })
         .map(|gap| {
             let reason = gap["reason"].as_str().expect("a gap has a reason");
             eprintln!("named, {} times: {reason}", gap["repeats"]);

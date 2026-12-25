@@ -450,8 +450,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         batch: &crate::inventory_semantics::SemanticBatch,
         drop: &'static str,
     ) {
-        let counted = unjoined_shed_counts(batch.outcomes());
-        if counted.is_empty() {
+        let dropped = DroppedCalls::of(batch.outcomes());
+        if dropped.is_empty() {
             return;
         }
         // Never recreate a namespace for a retired domain: without a
@@ -465,10 +465,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             return;
         };
         let slot = state.pending_drop_shed.entry(drop).or_default();
-        for (label, count) in counted {
-            let cell = slot.entry(label).or_default();
-            *cell = cell.saturating_add(count);
-        }
+        slot.add(dropped);
     }
 
     /// Disclose stashed drop shed: one unrouted gap per drop label plus
@@ -479,26 +476,58 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         &mut self,
         lane: &mut crate::inventory_semantics::AttestedSemanticLane,
     ) {
-        let stashed: BTreeMap<&'static str, BTreeMap<&'static str, u64>> = self
+        let domain = lane.domain();
+        let stashed = self
             .semantic_finalizer
             .as_mut()
             .map(|state| std::mem::take(&mut state.pending_drop_shed))
             .unwrap_or_default();
-        for (drop, counted) in stashed {
-            self.publish_drop_shed(lane, drop, counted);
+        for (drop, dropped) in stashed {
+            self.publish_drop_shed(lane, domain, drop, dropped);
         }
         let oversized = lane.take_oversized_drop_shed();
         if !oversized.is_empty() {
-            self.publish_drop_shed(lane, "oversized", oversized);
+            self.publish_drop_shed(lane, domain, "oversized", oversized);
         }
     }
 
+    /// THE account of calls shed without a route: the number of the stop
+    /// line, and the row of each process that is known by now. Every shed
+    /// goes through here, so the two cannot disagree.
+    pub(super) fn account_shed_calls(
+        &mut self,
+        lane: &mut crate::inventory_semantics::AttestedSemanticLane,
+        domain: NativeDomainId,
+        total: u64,
+        images: BTreeMap<(u64, u64), u64>,
+    ) {
+        lane.note_shed_calls(total);
+        self.name_lost_images(domain, images, CallLoss::Unrouted);
+    }
+
+    /// Name the process of each image with its lost calls.
+    pub(super) fn name_lost_images(
+        &mut self,
+        domain: NativeDomainId,
+        images: BTreeMap<(u64, u64), u64>,
+        why: CallLoss,
+    ) {
+        for (caller, calls) in self.semantic_bindings.callers_of_images(domain, images) {
+            self.registry.count_lost_calls(caller, None, calls, why);
+        }
+    }
+
+    /// Disclose the calls of one dropped batch: the shed ones, and the
+    /// joined ones that now never reach a row.
     pub(super) fn publish_drop_shed(
         &mut self,
         lane: &mut crate::inventory_semantics::AttestedSemanticLane,
+        domain: NativeDomainId,
         drop: &'static str,
-        counted: BTreeMap<&'static str, u64>,
+        dropped: DroppedCalls,
     ) {
+        self.name_lost_images(domain, dropped.joined_images, CallLoss::BatchDropped);
+        let counted = dropped.shed;
         let total: u64 = counted
             .values()
             .fold(0, |sum, count| sum.saturating_add(*count));
@@ -522,7 +551,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             budget: None,
             units: None,
         });
-        lane.note_shed_calls(total);
+        self.account_shed_calls(lane, domain, total, dropped.shed_images);
     }
 
     /// Resolve semantic batches a latched machine stranded behind
@@ -553,8 +582,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     .dropped_abandoned
                     .saturating_add(births);
                 self.record_semantic_drop(&batch);
-                let counted = crate::semantic_capture::unjoined_shed_counts(batch.outcomes());
-                self.publish_drop_shed(lane, "abandoned", counted);
+                let dropped = DroppedCalls::of(batch.outcomes());
+                self.publish_drop_shed(lane, batch.domain(), "abandoned", dropped);
             }
             Some(PendingSemanticBatch::Prepared(mut prepared)) => {
                 self.drain_prepared_s1(&mut prepared, joint::BirthDisposeCause::Abandoned);

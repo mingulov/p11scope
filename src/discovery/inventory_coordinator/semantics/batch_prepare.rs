@@ -24,9 +24,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 budget: None,
                 units: None,
             });
-            let counted = unjoined_shed_counts(batch.outcomes());
+            let dropped = DroppedCalls::of(batch.outcomes());
             self.publish_refused_batch_negatives(batch);
-            self.publish_drop_shed(lane, "ended_domain", counted);
+            self.publish_drop_shed(lane, domain, "ended_domain", dropped);
             return None;
         }
         if domain != lane.domain() {
@@ -218,6 +218,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
         let mut calls = Vec::new();
         let mut shed_calls = 0usize;
+        // The calls past that limit by the image that made them.
+        let mut past_limit: BTreeMap<(u64, u64), u64> = BTreeMap::new();
         // Unrouted sheds by finite reason label, for the aggregate gap
         // below. A Vec scan avoids new derives on the reason enums.
         let mut shed_reasons: Vec<(&'static str, u64)> = Vec::new();
@@ -225,6 +227,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // bound Joint caller: disclosed under their own subject,
         // aggregated lane-wide across drains.
         let mut other_shed_reasons: Vec<(&'static str, u64)> = Vec::new();
+        // The sheds that hold up no key history: those, and the calls of a
+        // bound process whose own key history is refused.
+        let mut disposed_sheds = 0u64;
         // The unrouted sheds by the image that made them.
         let mut shed_images: BTreeMap<(u64, u64), u64> = BTreeMap::new();
         // JK-18: before the namespace's first binding, unrouted calls with
@@ -279,14 +284,20 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     // journal it can never hold Joint history, so its
                     // later sheds are still not a Joint caller's loss. With
                     // a history of its own they are, also when an old
-                    // refusal of it is still marked.
-                    let other_caller = (shed_reason.is_some() && call.domain() == domain && {
+                    // refusal of it is still marked. That process is known
+                    // all the same: only an unbound one is told as another
+                    // caller.
+                    let sheds_here = shed_reason.is_some() && call.domain() == domain;
+                    let unbound = sheds_here
+                        && self
+                            .semantic_bindings
+                            .proves_unbound_caller(domain, call.image());
+                    let other_caller = (sheds_here && {
                         let adapter = self.joint_capture.adapter();
                         let refused = |image: ImageIdentity| {
                             adapter.image_refused((image.task_cookie, image.exec_id))
                         };
-                        self.semantic_bindings
-                            .proves_unbound_caller(domain, call.image())
+                        unbound
                             || (!adapter.has_history_of(call.image().task_cookie)
                                 && self.semantic_bindings.proves_refused_other_caller(
                                     domain,
@@ -315,6 +326,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                                 calls.push(evidence);
                             } else {
                                 shed_calls += 1;
+                                *past_limit.entry((cookie, call_image.exec_id)).or_insert(0) += 1;
                                 let at = evidence.token();
                                 shed_min = Some(shed_min.map_or(at, |floor| floor.min(at)));
                             }
@@ -364,22 +376,22 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                                     // Overflow: everything held barriers
                                     // now, and this call with it.
                                     let flushed = state.pre_binding.take();
+                                    for (image, calls) in &flushed.images {
+                                        *shed_images.entry(*image).or_insert(0) += calls;
+                                    }
                                     shed_min = Some(
                                         shed_min
                                             .map_or(flushed.min, |floor| floor.min(flushed.min)),
                                     );
                                 }
                             }
-                            let reasons = if other_caller.is_some() {
+                            disposed_sheds += u64::from(other_caller.is_some());
+                            let reasons = if unbound {
                                 &mut other_shed_reasons
                             } else {
                                 &mut shed_reasons
                             };
-                            if shed_reason.is_some()
-                                && other_caller.is_none()
-                                && cookie != 0
-                                && !held
-                            {
+                            if shed_reason.is_some() && !unbound && cookie != 0 && !held {
                                 *shed_images.entry((cookie, call_image.exec_id)).or_insert(0) += 1;
                             }
                             if let Some(label) = shed_reason {
@@ -580,7 +592,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 }),
                 units: None,
             });
+            self.name_lost_images(domain, past_limit, CallLoss::PastLimit);
         }
+        let mut shed_total = 0u64;
         if !shed_reasons.is_empty() {
             let total: u64 = shed_reasons.iter().map(|(_, count)| count).sum();
             let labels: Vec<(String, u64)> = shed_reasons
@@ -595,15 +609,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 labels,
                 self.semantic_bindings.len(),
             );
-            lane.note_shed_calls(total);
-        }
-        // The same calls once more, for each process that is known by now.
-        for (caller, calls) in self
-            .semantic_bindings
-            .callers_of_images(domain, shed_images)
-        {
-            self.registry
-                .count_lost_calls(caller, None, calls, CallLoss::Unrouted);
+            shed_total = total;
         }
         if !other_shed_reasons.is_empty() {
             let total: u64 = other_shed_reasons.iter().map(|(_, count)| count).sum();
@@ -611,7 +617,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 .iter()
                 .map(|(label, count)| (label.to_string(), *count))
                 .collect();
-            self.registry.note_foreign_unrouted_calls(total);
             // Aggregated lane-wide: the per-drain single-owner
             // attribution is transient; the summed row names no
             // caller so every drain lands in one row.
@@ -621,8 +626,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 labels,
                 self.semantic_bindings.len(),
             );
-            lane.note_shed_calls(total);
+            shed_total = shed_total.saturating_add(total);
         }
+        self.registry.note_foreign_unrouted_calls(disposed_sheds);
+        self.account_shed_calls(lane, domain, shed_total, shed_images);
         // Pre-binding sheds were disclosed (and counted) when shed; the
         // first binding proved them other callers', so their barrier is
         // released. Say so: a note, never a second count.
@@ -725,6 +732,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // found no binding for their image. Counted here, armed on
         // the lane's router after staging like the marks.
         let mut binding_misses: u64 = 0;
+        let mut without_binding: BTreeMap<(u64, u64), u64> = BTreeMap::new();
         let staged: Vec<(
             Option<CallerId>,
             u64,
@@ -747,6 +755,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 let (caller, converted) = match found {
                     None => {
                         binding_misses = binding_misses.saturating_add(1);
+                        let image = evidence.image();
+                        *without_binding
+                            .entry((image.task_cookie, image.exec_id))
+                            .or_insert(0) += 1;
                         (None, Err(ConversionRefusal::Custody))
                     }
                     Some(binding) => {
@@ -834,6 +846,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             lane.mark_admitted_for(image, file);
         }
         lane.note_admission_binding_misses_for(binding_misses);
+        self.name_lost_images(domain, without_binding, CallLoss::RecordRefused);
         Some(PreparedSemanticBatch::new(
             domain,
             staged.into_iter().map(PreparedAdmission::new).collect(),

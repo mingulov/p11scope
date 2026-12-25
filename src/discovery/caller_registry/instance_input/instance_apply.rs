@@ -463,6 +463,8 @@ impl CallerRegistry {
     ) {
         let Some(id) = self.instance_state.by_key.get(&input.key).copied() else {
             self.count_refused_instance_call(input.caller);
+            // It gets no row, so no other cause may stand for it.
+            input.details_lost = Some(CallLoss::InstanceRefused);
             self.instance_gap(
                 Some(input.caller),
                 self.records.module_id(&input.key.module),
@@ -475,6 +477,8 @@ impl CallerRegistry {
         let module = record.module;
         if record.caller != input.caller || input.position.domain != input.key.domain {
             self.count_refused_instance_call(input.caller);
+            // It gets no row, so no other cause may stand for it.
+            input.details_lost = Some(CallLoss::InstanceRefused);
             self.instance_gap(
                 Some(input.caller),
                 Some(module),

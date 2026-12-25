@@ -220,15 +220,17 @@ fn refused_other_caller_sheds_after_its_own_binding_keep_the_bound_history() {
         ),
         "a refused caller's later shed must not barrier the bound history: {second:?}"
     );
-    // Every shed is still shed and disclosed, under the
-    // other-callers subject; the totals do not move.
+    // Every shed is still shed and disclosed. The one made after its binding
+    // is no longer told as another caller's: the report names the process.
     assert_eq!(lane.shed_calls_disclosed(), 3);
     // Settle: accumulated sheds disclose before the row assertion.
     coordinator.registry_mut().stage_settled_aggregates();
     coordinator.registry_mut().publish();
     assert_eq!(unrouted_gap_calls(&coordinator), 3);
-    assert_eq!(unrouted_subject_calls(&coordinator, OTHER), 3);
-    assert_eq!(unrouted_subject_calls(&coordinator, BLOCKING), 0);
+    assert_eq!(unrouted_subject_calls(&coordinator, OTHER), 2);
+    assert_eq!(unrouted_subject_calls(&coordinator, BLOCKING), 1);
+    assert_eq!(unrouted_subject_calls(&coordinator, NAMED), 1);
+    assert_eq!(coordinator.registry().foreign_unrouted_calls(), 3);
 }
 
 /// A bound process loses a call. Its loss ends the key histories when the

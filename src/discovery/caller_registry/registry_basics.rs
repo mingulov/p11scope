@@ -212,12 +212,12 @@ impl CallerRegistry {
         }
     }
 
-    /// Count calls shed unrouted from a provably other caller.
+    /// Count calls shed unrouted that hold up no key history.
     pub(crate) fn note_foreign_unrouted_calls(&mut self, count: u64) {
         self.joint_reduce.note_foreign_unrouted_calls(count);
     }
 
-    /// Calls shed unrouted from provably other callers, lifetime.
+    /// Calls shed unrouted that hold up no key history, lifetime.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn foreign_unrouted_calls(&self) -> u64 {
         self.joint_reduce.foreign_unrouted_calls()

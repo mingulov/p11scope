@@ -383,6 +383,7 @@ fn invalidation_at(
 
 const BLOCKING: &str = "semantic calls unrouted";
 const NAMED: &str = crate::discovery::caller_registry::UNROUTED_CALLER_SUBJECT;
+const NO_ROW: &str = crate::discovery::caller_registry::CALLS_WITHOUT_ROW_SUBJECT;
 const OTHER: &str = "semantic calls unrouted from other callers";
 const NOTE: &str = PRE_BINDING_OTHER_CALLERS;
 
@@ -552,6 +553,141 @@ fn unrouted_calls_of_a_known_process_name_it_once() {
     assert_eq!(
         named[0].reason,
         "2 calls: no scan proved the provider load they used"
+    );
+}
+
+/// One call of `unrouted_call`'s program that found its provider load.
+fn joined_call(domain: NativeDomainId, cookie: u64, position: u64) -> TickOutcome {
+    let event = Event {
+        image: ImageIdentity {
+            task_cookie: cookie,
+            exec_id: 3,
+        },
+        ..Event::default()
+    };
+    TickOutcome::Call(RoutedCall::scripted(
+        domain,
+        crate::events::DecodedEventRecord {
+            joint_resource: None,
+            base: crate::semantic_capture::event_record_with_routing(
+                event,
+                InstanceStamp::default(),
+                0x2200,
+            ),
+            object: None,
+        },
+        Route::Joined(InstanceId::from_raw(1)),
+        None,
+        Some(position),
+    ))
+}
+
+/// What the report says of the calls of one process that have no row:
+/// subject and reason.
+fn missing_calls_of(
+    coordinator: &mut InventoryCoordinator<OsProcessSource>,
+    caller: CallerId,
+) -> Vec<(String, String)> {
+    coordinator.registry_mut().stage_settled_aggregates();
+    coordinator.registry_mut().publish();
+    let gaps = coordinator.registry().settled_gaps_for_test();
+    gaps.iter()
+        .filter(|gap| gap.caller == Some(caller) && (gap.subject == NAMED || gap.subject == NO_ROW))
+        .map(|gap| (gap.subject.clone(), gap.reason.clone()))
+        .collect()
+}
+
+/// A batch is dropped with calls in it. The report names their process with
+/// both kinds: those with no proven provider load, and those that had one.
+#[test]
+fn calls_of_a_dropped_batch_name_their_process() {
+    let expected = [
+        (NAMED, "2 calls: no scan proved the provider load they used"),
+        (NO_ROW, "1 calls: the batch that held them was dropped"),
+    ]
+    .map(|(subject, reason)| (subject.to_string(), reason.to_string()));
+    let image = ImageIdentity {
+        task_cookie: 41,
+        exec_id: 3,
+    };
+    let calls = |domain| {
+        let outcomes = vec![
+            unrouted_call(domain, 41, 2),
+            joined_call(domain, 41, 3),
+            unrouted_call(domain, 77, 4),
+            unrouted_call(domain, 41, 5),
+        ];
+        let report = TickReport::scripted_with_disposition(outcomes, Vec::new(), None, None, false);
+        SemanticBatch::from_tick_report(domain, report, Vec::new(), 130).unwrap()
+    };
+    // Given up with the publication that stood before it.
+    let (mut coordinator, mut lane, domain) = drop_test_lanes();
+    coordinator.semantic_finalizer = Some(SessionFinalizerState::new(domain));
+    bind_image(&mut coordinator, domain, 9, image);
+    coordinator.stage_semantic_batch(calls(domain));
+    coordinator.abandon_stranded_semantic_batches(&mut lane);
+    assert_eq!(lane.shed_calls_disclosed(), 3);
+    assert_eq!(missing_calls_of(&mut coordinator, CallerId(9)), expected);
+    // Refused when it came, and told by the next commit.
+    let (mut coordinator, mut lane, domain) = drop_test_lanes();
+    coordinator.semantic_finalizer = Some(SessionFinalizerState::new(domain));
+    bind_image(&mut coordinator, domain, 9, image);
+    coordinator.joint_domain.refused_semantic_domains.insert(domain);
+    coordinator.stage_semantic_batch(calls(domain));
+    coordinator
+        .commit_batch_with_semantics(false, Some(&mut lane))
+        .unwrap();
+    assert_eq!(lane.shed_calls_disclosed(), 3);
+    assert_eq!(missing_calls_of(&mut coordinator, CallerId(9)), expected);
+}
+
+/// The key history of the only process is refused, and a scan then misses the
+/// provider load of its calls. They hold up no key, and they are its own: the
+/// report names it and tells of no other caller.
+#[test]
+fn unrouted_calls_of_a_process_with_a_refused_key_history_are_its_own() {
+    let (mut coordinator, mut lane, domain) = drop_test_lanes();
+    coordinator.semantic_finalizer = Some(SessionFinalizerState::new(domain));
+    let image = ImageIdentity {
+        task_cookie: 41,
+        exec_id: 3,
+    };
+    bind_image(&mut coordinator, domain, 9, image);
+    coordinator.joint_capture.adapter_mut().taint_image_for_test((41, 3));
+    let calls = vec![unrouted_call(domain, 41, 2), unrouted_call(domain, 41, 3)];
+    commit_outcomes(&mut coordinator, &mut lane, domain, calls);
+    assert_eq!(
+        missing_calls_of(&mut coordinator, CallerId(9)),
+        [(
+            NAMED.to_string(),
+            "2 calls: no scan proved the provider load they used".to_string()
+        )]
+    );
+    assert_eq!(unrouted_subject_calls(&coordinator, BLOCKING), 2);
+    assert_eq!(unrouted_subject_calls(&coordinator, OTHER), 0);
+    // The key section still counts them as calls it could not attribute.
+    assert_eq!(coordinator.registry().foreign_unrouted_calls(), 2);
+}
+
+/// A call whose record does not fit its process and provider gets no row, so
+/// the report names the process with it.
+#[test]
+fn a_call_with_a_refused_record_names_its_process() {
+    let (mut coordinator, mut lane, domain) = drop_test_lanes();
+    coordinator.semantic_finalizer = Some(SessionFinalizerState::new(domain));
+    let image = ImageIdentity {
+        task_cookie: 41,
+        exec_id: 3,
+    };
+    bind_image(&mut coordinator, domain, 9, image);
+    let calls = vec![joined_call(domain, 41, 2), joined_call(domain, 41, 3)];
+    commit_outcomes(&mut coordinator, &mut lane, domain, calls);
+    assert_eq!(
+        missing_calls_of(&mut coordinator, CallerId(9)),
+        [(
+            NO_ROW.to_string(),
+            "2 calls: they could not be matched to the process and its provider".to_string()
+        )]
     );
 }
 

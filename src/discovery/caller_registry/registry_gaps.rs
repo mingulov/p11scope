@@ -13,11 +13,15 @@ pub(crate) const UNROUTED_CALLER_SUBJECT: &str = "calls without a proven provide
 /// for it, but whose key details are gone.
 pub(crate) const CALLS_WITHOUT_DETAILS_SUBJECT: &str = "calls counted without key details";
 
+/// Subject of the row that names one process and the calls that reached the
+/// recorder of key operations, but none of its rows.
+pub(crate) const CALLS_WITHOUT_ROW_SUBJECT: &str = "calls missing from the key operations";
+
 /// Processes that get a row of their own for one cause. The calls of the
 /// others share one row, so the rows of a stop always find room.
 const MAX_LOST_CALL_ROWS_PER_CAUSE: usize = 64;
 
-/// Why calls of a known process have no key details.
+/// Why calls of a known process have no key details, or no row at all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum CallLoss {
     /// Which load of the provider they used was not proven.
@@ -34,13 +38,29 @@ pub(crate) enum CallLoss {
     HistoryEnded,
     /// The commit that held them was given up.
     CommitGivenUp,
+    /// Their provider instance was never taken in.
+    InstanceRefused,
+    /// Their record could not be matched to the process and its provider.
+    RecordRefused,
+    /// The batch that held them was dropped before it was applied.
+    BatchDropped,
+    /// More calls came in one step than it takes.
+    PastLimit,
 }
 
 impl CallLoss {
     pub(crate) const fn subject(self) -> &'static str {
         match self {
             Self::Unrouted => UNROUTED_CALLER_SUBJECT,
-            _ => CALLS_WITHOUT_DETAILS_SUBJECT,
+            Self::InstanceRefused | Self::RecordRefused | Self::BatchDropped | Self::PastLimit => {
+                CALLS_WITHOUT_ROW_SUBJECT
+            }
+            Self::ReceiptCut
+            | Self::BirthNotChecked
+            | Self::InstanceRetired
+            | Self::ProofFailed
+            | Self::HistoryEnded
+            | Self::CommitGivenUp => CALLS_WITHOUT_DETAILS_SUBJECT,
         }
     }
 
@@ -56,6 +76,10 @@ impl CallLoss {
             Self::ProofFailed => "the proof of their key history failed",
             Self::HistoryEnded => "the key history of their process had already ended",
             Self::CommitGivenUp => "the commit that held them was given up",
+            Self::InstanceRefused => "the provider load they used could not be confirmed in time",
+            Self::RecordRefused => "they could not be matched to the process and its provider",
+            Self::BatchDropped => "the batch that held them was dropped",
+            Self::PastLimit => "more calls came at once than one step takes",
         }
     }
 }

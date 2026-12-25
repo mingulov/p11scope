@@ -96,6 +96,58 @@ pub(crate) fn unjoined_shed_counts(outcomes: &[TickOutcome]) -> BTreeMap<&'stati
     counts
 }
 
+/// The calls that go with a dropped batch or report: the shed ones by route
+/// label, and all of them by the program image that made them, so that the
+/// drop can still name the process.
+#[derive(Default)]
+pub(crate) struct DroppedCalls {
+    pub(crate) shed: BTreeMap<&'static str, u64>,
+    pub(crate) shed_images: BTreeMap<(u64, u64), u64>,
+    pub(crate) joined_images: BTreeMap<(u64, u64), u64>,
+}
+
+impl DroppedCalls {
+    pub(crate) fn of(outcomes: &[TickOutcome]) -> Self {
+        let mut dropped = Self {
+            shed: unjoined_shed_counts(outcomes),
+            ..Self::default()
+        };
+        for outcome in outcomes {
+            let TickOutcome::Call(call) = outcome else {
+                continue;
+            };
+            let image = call.image();
+            if image.task_cookie == 0 {
+                continue;
+            }
+            let images = match call.route() {
+                Route::Joined(_) => &mut dropped.joined_images,
+                Route::Unknown(_) | Route::Pending => &mut dropped.shed_images,
+            };
+            *images
+                .entry((image.task_cookie, image.exec_id))
+                .or_default() += 1;
+        }
+        dropped
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.shed.is_empty() && self.joined_images.is_empty()
+    }
+
+    pub(crate) fn add(&mut self, other: Self) {
+        fn sum<K: Ord>(into: &mut BTreeMap<K, u64>, from: BTreeMap<K, u64>) {
+            for (key, count) in from {
+                let cell = into.entry(key).or_default();
+                *cell = cell.saturating_add(count);
+            }
+        }
+        sum(&mut self.shed, other.shed);
+        sum(&mut self.shed_images, other.shed_images);
+        sum(&mut self.joined_images, other.joined_images);
+    }
+}
+
 impl fmt::Debug for RoutedCall {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RoutedCall")

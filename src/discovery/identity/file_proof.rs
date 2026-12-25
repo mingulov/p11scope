@@ -9,6 +9,7 @@
 //! Until then the answer is [`FileAnswer::Reading`], and nobody may count a
 //! call as one of the proven file.
 
+use std::collections::BTreeMap;
 use std::os::unix::fs::FileExt as _;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -25,6 +26,12 @@ const STEP_TIME: Duration = Duration::from_millis(10);
 /// ctime. The reading starts this long after the ctime was first seen, so
 /// that a change during the reading shows.
 const TICK: Duration = Duration::from_millis(20);
+/// How long work that needs an answer now waits for all its files together:
+/// enough for files of usual size.
+pub(crate) const SOON: Duration = Duration::from_millis(100);
+/// How long the end of a capture waits for all files that are read again.
+pub(crate) const LAST_READING_TIME: Duration = Duration::from_secs(2);
+
 /// The same for a filesystem that keeps whole seconds.
 const WHOLE_SECONDS_TICK: Duration = Duration::from_secs(2);
 
@@ -79,8 +86,8 @@ impl Reading {
         self.at > 0 || crate::clock::elapsed(&self.since) >= tick
     }
 
-    /// One step. `Some` is the digest of all bytes there were.
-    fn step(&mut self, file: &std::fs::File) -> std::io::Result<Option<String>> {
+    /// One step of about `time`. `Some` is the digest of all bytes there were.
+    fn step(&mut self, file: &std::fs::File, time: Duration) -> std::io::Result<Option<String>> {
         let (_, size, _) = self.pin.parts();
         let started = crate::clock::now();
         let mut buffer = vec![0; CHUNK_BYTES];
@@ -96,11 +103,43 @@ impl Reading {
             }
             self.digest.update(&buffer[..read]);
             self.at += read as u64;
-            if crate::clock::elapsed(&started) >= STEP_TIME && self.at < size {
+            if crate::clock::elapsed(&started) >= time && self.at < size {
                 return Ok(None);
             }
         }
         Ok(Some(std::mem::take(&mut self.digest).finish()))
+    }
+}
+
+/// Asks several files, which share the time until `deadline`. They take turns,
+/// one step each, so that no file uses up the time of the others. The first
+/// turn always reads a little; after the deadline a file is only looked at.
+/// `ask` gets the file and the time for its step.
+pub(crate) fn answers_by<File: Copy + Ord>(
+    files: impl IntoIterator<Item = File>,
+    deadline: Instant,
+    ask: impl Fn(File, Duration) -> Result<FileAnswer, String>,
+) -> BTreeMap<File, Result<FileAnswer, String>> {
+    const PAUSE: Duration = Duration::from_millis(2);
+    let mut given = BTreeMap::new();
+    let mut waiting: Vec<File> = files.into_iter().collect();
+    let mut least = Duration::from_millis(1);
+    loop {
+        let began = crate::clock::now();
+        waiting.retain(|&file| {
+            let left = deadline.saturating_duration_since(crate::clock::now());
+            let answer = ask(file, left.max(least));
+            least = Duration::ZERO;
+            let reading = answer == Ok(FileAnswer::Reading);
+            given.insert(file, answer);
+            reading
+        });
+        if waiting.is_empty() || crate::clock::now() >= deadline {
+            return given;
+        }
+        if crate::clock::elapsed(&began) < PAUSE {
+            crate::clock::sleep(PAUSE);
+        }
     }
 }
 
@@ -109,8 +148,13 @@ impl super::Entry {
     /// the same metadata for the lower and the upper file, so reading the
     /// open one again says nothing about the other.
     pub(super) fn ask(&self) -> Result<FileAnswer, String> {
+        self.ask_for(STEP_TIME)
+    }
+
+    /// The same with a step of at most `time`; none when that is zero.
+    pub(super) fn ask_for(&self, time: Duration) -> Result<FileAnswer, String> {
         self.proof
-            .ask(&self.file, &self.sha256, self.readable_again())
+            .ask_for(&self.file, &self.sha256, self.readable_again(), time)
     }
 
     pub(super) fn ask_until(&self, deadline: Instant) -> Result<FileAnswer, String> {
@@ -191,6 +235,16 @@ impl FileProof {
         digest: &str,
         readable_again: bool,
     ) -> Result<FileAnswer, String> {
+        self.ask_for(file, digest, readable_again, STEP_TIME)
+    }
+
+    fn ask_for(
+        &self,
+        file: &std::fs::File,
+        digest: &str,
+        readable_again: bool,
+        time: Duration,
+    ) -> Result<FileAnswer, String> {
         let mut standing = self.standing();
         if standing.changed {
             return Ok(FileAnswer::Changed);
@@ -210,10 +264,14 @@ impl FileProof {
         if standing.reading.as_ref().is_none_or(|old| old.pin != now) {
             standing.reading = Some(Reading::of(now));
         }
-        let Some(reading) = standing.reading.as_mut().filter(|one| one.may_start()) else {
+        let Some(reading) = standing
+            .reading
+            .as_mut()
+            .filter(|one| one.may_start() && !time.is_zero())
+        else {
             return Ok(FileAnswer::Reading);
         };
-        let read = match reading.step(file) {
+        let read = match reading.step(file, time.min(STEP_TIME)) {
             Ok(Some(read)) => Some(read),
             Ok(None) => return Ok(FileAnswer::Reading),
             // A file that cannot be read is not proven any more.

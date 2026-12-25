@@ -54,14 +54,14 @@ impl WitnessCounts {
 /// gives such a gap its number. It has the pid of its process, because a
 /// process without a row is in no list of callers.
 fn refused_count_gap(
-    (caller, pid): (CallerId, Option<u32>),
+    (caller, pid): (Option<CallerId>, Option<u32>),
     module: Option<ModuleId>,
     subject: &str,
     calls: u64,
     reason: String,
 ) -> RegistryGap {
     RegistryGap {
-        caller: Some(caller),
+        caller,
         module,
         pid,
         subject: subject.into(),
@@ -325,7 +325,7 @@ impl CallerRegistry {
             FIRST_COUNT_REJECTED
         };
         self.push_gap(refused_count_gap(
-            who,
+            (Some(who.0), who.1),
             module,
             subject,
             count,
@@ -338,7 +338,7 @@ impl CallerRegistry {
     /// `why` names the cause where one is known, or is empty.
     pub(crate) fn note_retirement_count_gap(
         &mut self,
-        who: (CallerId, Option<u32>),
+        who: (Option<CallerId>, Option<u32>),
         base: u64,
         absolute: u64,
         why: &str,
@@ -360,24 +360,32 @@ impl CallerRegistry {
         ));
     }
 
-    /// Calls through the hooks of a library file after its bytes were changed.
+    /// Calls through the hooks of a library file after its bytes were changed,
+    /// or, when `unread`, after a change of which p11scope could not tell
+    /// before the end whether it was one of the bytes.
     pub(crate) fn note_calls_of_changed_file(
         &mut self,
         caller: Option<CallerId>,
         pid: u32,
         calls: u64,
+        unread: bool,
     ) {
         if calls == 0 {
             return;
         }
+        let what = if unread {
+            "the library file was touched while the program used it and could not be read again \
+             in time"
+        } else {
+            "the library file was changed while the program used it"
+        };
         self.record_gap(RegistryGap {
             caller,
             module: None,
             pid: Some(pid),
             subject: DEMOTED_COUNT_REJECTED.into(),
             reason: format!(
-                "the library file was changed while the program used it; up to {calls} calls made \
-                 after that are not in the row of the old file"
+                "{what}; up to {calls} calls made after that are not in the row of the old file"
             ),
             budget: None,
             units: Some(calls),
@@ -398,7 +406,7 @@ impl CallerRegistry {
         }
         let calls = absolute - base;
         self.record_gap(refused_count_gap(
-            who,
+            (Some(who.0), who.1),
             None,
             REVIVED_FOLDED_COUNT,
             calls,

@@ -17,6 +17,7 @@ impl InventoryAttachSet {
         pins: &PinnedObjects,
         mut prepared: Option<&mut PreparedProviderFacts>,
     ) -> AbsorbOutcome {
+        self.second_readings_until = None;
         let mut outcome = AbsorbOutcome::default();
         let refused: BTreeMap<PinnedObjectId, String> = plan
             .refused_modules()

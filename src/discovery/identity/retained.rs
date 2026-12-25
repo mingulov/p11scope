@@ -343,8 +343,6 @@ impl RetainedMappedIdentities {
     }
 }
 
-const SOON: std::time::Duration = std::time::Duration::from_millis(100);
-
 impl RetainedInventoryTarget {
     /// Extra owned allocations made by `share`, without performing the copy
     /// or exposing identity words. Entry's raw path and display path are two
@@ -383,6 +381,11 @@ impl RetainedInventoryTarget {
     /// a change after the discovery owner has released its copy.
     pub(crate) fn file_answer(&self) -> Result<FileAnswer, String> {
         self.latched(self.entry.ask())
+    }
+
+    /// The same with a step of at most `time`; none when that is zero.
+    pub(crate) fn file_answer_for(&self, time: std::time::Duration) -> Result<FileAnswer, String> {
+        self.latched(self.entry.ask_for(time))
     }
 
     /// The same, waiting for a file that is being read again until `deadline`.

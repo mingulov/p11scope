@@ -4,9 +4,6 @@
 
 use super::*;
 
-/// How long the end of a capture waits for files that are read again.
-const LAST_READING_TIME: std::time::Duration = std::time::Duration::from_secs(2);
-
 impl PinnedObjects {
     pub fn summary(&self, id: PinnedObjectId) -> Option<PinnedSummary<'_>> {
         let entry = self.by_id.get(&id)?;
@@ -115,11 +112,16 @@ impl PinnedObjects {
     /// that are being read again; one without an answer in time stands as
     /// changed in the report.
     pub fn check_unchanged_at_end(&self) -> Result<bool, String> {
-        let deadline = crate::clock::now() + LAST_READING_TIME;
-        for entry in self.by_id.values() {
-            if entry.ask_until(deadline) == Ok(FileAnswer::Reading) {
-                self.changed.set(true);
-            }
+        self.check_unchanged_by(crate::clock::now() + LAST_READING_TIME)
+    }
+
+    /// The same for an end with more than one check: they share one deadline.
+    pub fn check_unchanged_by(&self, deadline: std::time::Instant) -> Result<bool, String> {
+        let answers = answers_by(self.by_id.keys().copied(), deadline, |id, time| {
+            self.by_id[&id].ask_for(time)
+        });
+        if answers.values().any(|one| *one == Ok(FileAnswer::Reading)) {
+            self.changed.set(true);
         }
         self.check_unchanged()
     }

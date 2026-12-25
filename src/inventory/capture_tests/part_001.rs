@@ -483,6 +483,10 @@ struct ScriptedLane {
     partial_refresh_reads: HashSet<usize>,
     /// Reads (1-based) whose count-refresh sweep completes with gaps.
     gappy_refresh_reads: HashSet<usize>,
+    /// Reads (1-based) that leave calls waiting for their library file.
+    waiting_reads: HashSet<usize>,
+    /// Whether each read was one of the last ones, in order.
+    last_reads: Vec<bool>,
     /// How long each read takes.
     read_delay: Duration,
     /// After this many reads, the next `.1` discovery quanta stop at their
@@ -611,6 +615,8 @@ impl ScriptedLane {
             gappy_reads: HashSet::new(),
             partial_refresh_reads: HashSet::new(),
             gappy_refresh_reads: HashSet::new(),
+            waiting_reads: HashSet::new(),
+            last_reads: Vec::new(),
             read_delay: Duration::ZERO,
             undrained_after_reads: None,
             undrained_until_reads: 0,

@@ -111,6 +111,9 @@ pub(crate) struct InventoryAttachSet {
     /// for a whole-system view whose counts estimate a link's cost, and
     /// `Some(false)` for a scope-limited one whose counts never do.
     mappers_system_view: Option<bool>,
+    /// Until when this absorb waits for files that are being read again, for
+    /// all of them together. `None` while no file made it wait.
+    second_readings_until: Option<std::time::Instant>,
     /// Keymeta Task 7 (spec §17.7): whether absorb recognizes info
     /// functions (`C_GetInfo`, `C_GetTokenInfo`,
     /// `C_GetMechanismInfo`) as info endpoints. Off unless the
@@ -141,6 +144,7 @@ impl InventoryAttachSet {
             module_record_refusals: 0,
             mappers: BTreeMap::new(),
             mappers_system_view: None,
+            second_readings_until: None,
             info_capture: false,
         }
     }

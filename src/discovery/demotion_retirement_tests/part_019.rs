@@ -1,4 +1,3 @@
-
 /// The kernel's record of a program start comes after the first look at the
 /// process, which already saw the new program. The record replaces the row by
 /// a second one. Each call is told once, whenever the library and the first
@@ -134,4 +133,119 @@ fn calls_are_told_once_after_a_late_record_of_the_program_start() {
         "{} of {ran} (first row, all rows, gaps, unidentified): {wrong:#?}",
         wrong.len()
     );
+}
+
+/// The calls of a program that had ended before p11scope could name it: how
+/// many the provider has as those of an unidentified program, and how many are
+/// in gaps with its pid.
+fn calls_of_an_ended_program(read_after_end: bool) -> (u64, u64) {
+    let mut orders = Orders::new(Start::Seen, 1);
+    let scene = &mut orders.scene;
+    let made_ns = scene.native.stamps.tick();
+    let end = |scene: &mut LiveOrder| {
+        let at = scene.native.stamps.tick();
+        scene.native.scene.coordinator.end_capture_coverage(at);
+    };
+    if read_after_end {
+        end(scene);
+    }
+    let mut row = scene.native.row(990, 1, 99, made_ns, 0);
+    row.entry_count = 40;
+    scene.read(vec![row], Vec::new());
+    if !read_after_end {
+        end(scene);
+    }
+    scene.drain();
+    let domain = scene.native.domain;
+    scene.native.stage(NativeBatch::Finish { domain });
+    scene.commit();
+    let coordinator = &mut scene.native.scene.coordinator;
+    coordinator.disclose_settled_aggregates_for_final();
+    coordinator.commit_batch(false).unwrap();
+    let registry = coordinator.registry();
+    let gaps = registry.gaps().iter().filter(|gap| gap.pid == Some(99));
+    let gaps = gaps.filter(|gap| gap.reason.contains("unattributed calls"));
+    (
+        registry
+            .modules()
+            .map(|module| module.unbound_use.as_ref().map_or(0, |used| used.entries))
+            .sum(),
+        gaps.map(|gap| gap.units.unwrap()).sum(),
+    )
+}
+
+/// Before the end all its calls are read; after it only the first one is known
+/// to be from before. The rest is named, too, though nobody knows the program.
+#[test]
+fn an_ended_program_without_a_name_has_all_its_calls_told() {
+    assert_eq!(calls_of_an_ended_program(false), (40, 0));
+    assert_eq!(calls_of_an_ended_program(true), (1, 39));
+}
+
+/// The counts are not called complete up to a reading that put calls back for
+/// a library file that is being read again.
+#[test]
+fn a_reading_with_calls_waiting_for_a_file_is_no_complete_one() {
+    let mut scene = pid_tail_scene();
+    let complete = |scene: &Cnt1Steady| {
+        let coverage = &scene.native.scene.coordinator.coverage;
+        coverage.capture().unwrap().counters_read_ns
+    };
+    let mut read = |waiting: bool| {
+        let before = complete(&scene);
+        let NativeBatch::Witness(mut batch) =
+            scene.native.stamps.read(scene.native.domain, Vec::new())
+        else {
+            unreachable!()
+        };
+        batch.files.waiting = waiting;
+        scene.native.stage(NativeBatch::Witness(batch));
+        complete(&scene) > before
+    };
+    assert!(read(false));
+    assert!(!read(true));
+    assert!(read(false));
+}
+
+/// The gap of a file that was not read in time does not say that it changed.
+#[test]
+fn a_file_not_read_in_time_is_not_called_changed() {
+    let mut scene = pid_tail_scene();
+    let endpoint = scene.native.scene.delta.endpoints[0];
+    let NativeBatch::Witness(mut batch) = scene.native.stamps.read(scene.native.domain, Vec::new())
+    else {
+        unreachable!()
+    };
+    batch.changed_objects.push(endpoint.object);
+    batch.files.unread.push(endpoint.object);
+    batch
+        .files
+        .after_change
+        .push(crate::attach::capture::CallsAfterChange {
+            image: p11scope_ebpf_common::ImageIdentity {
+                task_cookie: 41,
+                exec_id: 1,
+            },
+            object: endpoint.object,
+            endpoint: endpoint.id,
+            host_tgid: 7,
+            proven: 1894,
+            count: 1950,
+            unread: true,
+        });
+    scene.native.stage(NativeBatch::Witness(batch));
+    let coordinator = &mut scene.native.scene.coordinator;
+    let key = PairKey {
+        object: endpoint.object.index(),
+        ..*coordinator.pairs.pair_targets.keys().next().unwrap()
+    };
+    let why = coordinator.withheld_why_of(key, DiagnosticReason::IdentityChanged);
+    assert_eq!(why, "; the library file could not be read again in time");
+    coordinator.end_capture_coverage(240);
+    coordinator.disclose_settled_aggregates_for_final();
+    scene.commit();
+    let gaps = scene.native.scene.coordinator.registry().gaps();
+    let told = |text| gaps.iter().filter(|gap| gap.reason.contains(text)).count();
+    assert_eq!(told("could not be read again in time; up to 56 calls"), 1);
+    assert_eq!(told("library file was changed"), 0);
 }

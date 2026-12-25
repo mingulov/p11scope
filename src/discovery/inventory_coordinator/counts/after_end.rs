@@ -9,9 +9,11 @@ use super::*;
 /// calls above the last reading before the end go to a gap.
 #[derive(Debug, Clone, Copy)]
 pub(in crate::discovery::engine::inventory_coordinator) struct CallsAfterEnd {
-    /// Known once the pair has one. The pid is kept beside it when the
-    /// caller's record may be gone already.
-    caller: Option<(CallerId, Option<u32>)>,
+    /// Known once the pair has one.
+    caller: Option<CallerId>,
+    /// Kept because the caller's record may be gone already, and because a
+    /// program that is never identified has only this.
+    pid: Option<u32>,
     /// The calls up to here may stand in a row.
     before: u64,
     read: u64,
@@ -25,24 +27,27 @@ impl PairCounts {
     /// What a row may take of a count. `ended_ns` is given when it was read
     /// after the end: then only the calls that were read before the end, or the
     /// first call when it was made before the end. The rest waits for its gap.
+    /// `pid` is the process of the pair, where the reading tells it.
     pub(super) fn through_end(
         &mut self,
         ended_ns: Option<u64>,
-        key: PairKey,
+        (key, pid): (PairKey, Option<u32>),
         read: u64,
         first_ns: u64,
     ) -> u64 {
         let Some(ended_ns) = ended_ns else {
             return read;
         };
-        let refused = self.refused_pairs.get(&key).map(|pair| pair.told_to());
+        let refused = self.refused_pairs.get(&key);
+        let pid = pid.or(refused.and_then(|pair| pair.pid()));
+        let refused = refused.map(|pair| pair.told_to());
         let caller = match self.pair_targets.get(&key) {
             Some(
                 PairTarget::Bound { caller, .. }
                 | PairTarget::Pending { caller, .. }
                 | PairTarget::Suspended { caller, .. },
-            ) => Some((*caller, None)),
-            _ => refused.and_then(|(caller, _)| caller),
+            ) => Some(*caller),
+            _ => refused.and_then(|(caller, _)| caller).map(|(id, _)| id),
         };
         let held = self.pair_counts.get(&key).map(|held| held.count);
         // A pair that got its row again may have told calls and hold none.
@@ -61,10 +66,12 @@ impl PairCounts {
             .unwrap_or(u64::from(first_ns <= ended_ns));
         let later = self.after_end.entry(key).or_insert(CallsAfterEnd {
             caller,
+            pid,
             before,
             read: before,
         });
         later.caller = later.caller.or(caller);
+        later.pid = later.pid.or(pid);
         later.read = later.read.max(read);
         read.min(later.before)
     }
@@ -72,7 +79,7 @@ impl PairCounts {
     /// The pair got its caller only now.
     pub(super) fn note_caller_after_end(&mut self, key: &PairKey, caller: CallerId) {
         if let Some(later) = self.after_end.get_mut(key) {
-            later.caller.get_or_insert((caller, None));
+            later.caller.get_or_insert(caller);
         }
     }
 }
@@ -84,16 +91,16 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .filter(|ended_ns| batch.rows_read_ns > *ended_ns)
     }
 
-    /// Names the calls that were read after the end, once per pair.
+    /// Names the calls that were read after the end, once per pair, also those
+    /// of a program that was never identified: nothing else tells of them.
     pub(in crate::discovery::engine::inventory_coordinator) fn name_calls_after_end(
         &mut self,
     ) -> bool {
         let mut named = false;
         for (_, later) in std::mem::take(&mut self.pairs.after_end) {
-            if let Some((caller, pid)) = later.caller
-                && later.read > later.before
-            {
-                let who = (caller, pid.or(self.with_pid(caller).1));
+            if later.read > later.before {
+                let recorded = later.caller.and_then(|caller| self.with_pid(caller).1);
+                let who = (later.caller, later.pid.or(recorded));
                 self.registry
                     .note_retirement_count_gap(who, later.before, later.read, WHY);
                 named = true;

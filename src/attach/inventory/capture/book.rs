@@ -101,8 +101,13 @@ pub(super) struct CaptureBook {
     /// Changed files whose new bytes have their own hooks, with the last
     /// refresh round in which the old hooks are heard.
     pub(super) replaced: BTreeMap<AttachObjectId, u64>,
+    /// Those of `changed_objects` that were not found changed: the end of the
+    /// capture did not get them read in time.
+    pub(super) unread_objects: BTreeSet<AttachObjectId>,
+    /// Endpoints whose hooks are still to be set.
+    pub(super) deferred: BTreeMap<EndpointId, AttachObjectId>,
     /// When the end of the capture stops waiting for files that are being
-    /// read again.
+    /// read again. It begins with the first file that makes it wait.
     pub(super) last_reading_until: Option<Instant>,
     pub(super) recheck_after: Option<PinnedObjectId>,
     pub(super) stopping: bool,
@@ -279,6 +284,8 @@ impl CaptureBook {
             baseline: Some(WatchCounters::default()),
             changed_objects: BTreeSet::new(),
             replaced: BTreeMap::new(),
+            unread_objects: BTreeSet::new(),
+            deferred: BTreeMap::new(),
             last_reading_until: None,
             recheck_after: None,
             stopping: false,

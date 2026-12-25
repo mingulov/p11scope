@@ -54,16 +54,25 @@ fn no_witness_integrity_reason_carries_a_process_number() {
 /// wait.
 type OneRead = (Vec<u64>, Vec<u64>, Vec<(u64, u64)>, bool);
 
-fn read_while(
+fn read_batch(
     book: &mut CaptureBook,
     rows: &mut FakeRows,
     answer: FileAnswer,
-) -> OneRead {
-    let window = ReadWindow::new(16, Instant::now() + Duration::from_secs(5)).unwrap();
+    max_rows: usize,
+    last: bool,
+) -> WitnessBatch {
+    let mut window = ReadWindow::new(max_rows, Instant::now() + Duration::from_secs(5)).unwrap();
+    if last {
+        window = window.at_end();
+    }
     let mut batch = read_witnesses_from(None, book, CapturePhase::Active, window);
-    read_rows_asking(rows, book, &mut batch, window, 8, &mut monotonic_ns, &|_| {
-        answer
-    });
+    let ask = |objects: &BTreeSet<u32>, _| objects.iter().map(|one| (*one, answer)).collect();
+    read_rows_asking(rows, book, &mut batch, window, 8, &mut monotonic_ns, &ask);
+    batch
+}
+
+fn read_while(book: &mut CaptureBook, rows: &mut FakeRows, answer: FileAnswer) -> OneRead {
+    let batch = read_batch(book, rows, answer, 16, false);
     (
         batch.rows.iter().map(|row| row.entry_count).collect(),
         batch.counts.iter().map(|update| update.count).collect(),
@@ -126,4 +135,150 @@ fn a_file_once_found_changed_stays_changed() {
     set_count(&mut rows, 1, 9);
     let read = read_while(&mut book, &mut rows, FileAnswer::Proven);
     assert_eq!(read, (vec![], vec![], vec![(1, 9)], false));
+}
+
+/// The end waits a limited time for all files, from the first one that makes
+/// it wait. A file that is not read by then was not found changed, and the
+/// report does not say so. During the capture there is no such limit.
+#[test]
+fn only_the_last_readings_give_up_a_file_and_say_why() {
+    let (mut book, mut rows) = book_with_one_row();
+    read_while(&mut book, &mut rows, FileAnswer::Proven);
+    set_count(&mut rows, 1, 9);
+    read_batch(&mut book, &mut rows, FileAnswer::Reading, 16, false);
+    assert_eq!(book.last_reading_until, None, "a pass follows");
+    let began = Instant::now();
+    let batch = read_batch(&mut book, &mut rows, FileAnswer::Reading, 16, true);
+    assert!(batch.files.waiting && batch.files.after_change.is_empty());
+    let until = book.last_reading_until.expect("the end waits");
+    assert!(until >= began + LAST_READING_TIME && until <= Instant::now() + LAST_READING_TIME);
+    // The limit does not move with the next reading.
+    read_batch(&mut book, &mut rows, FileAnswer::Reading, 16, true);
+    assert_eq!(book.last_reading_until, Some(until));
+    book.last_reading_until = Some(Instant::now());
+    let batch = read_batch(&mut book, &mut rows, FileAnswer::Reading, 16, true);
+    let object = *book.published.values().next().unwrap();
+    assert_eq!(batch.changed_objects, [object]);
+    assert_eq!(batch.files.unread, [object]);
+    let [calls] = batch.files.after_change[..] else {
+        panic!("{:?}", batch.files)
+    };
+    assert_eq!((calls.proven, calls.count, calls.unread), (1, 9, true));
+    // What is put back once more would be read by nobody.
+    assert!(!batch.files.waiting);
+}
+
+/// A sweep of the counts can take several readings. When one of them put a
+/// count back, the one that completes the sweep says that calls still wait.
+#[test]
+fn a_sweep_that_put_a_count_back_is_not_complete() {
+    let (mut book, mut rows) = book_with_one_row();
+    rows.insert(key(2, 0), Some(value(41, 0)));
+    let sweep = |book: &mut CaptureBook, rows: &mut FakeRows, answers: [FileAnswer; 2]| {
+        let first = read_batch(book, rows, answers[0], 1, false);
+        assert!(!first.refresh_sweep_completed);
+        loop {
+            let batch = read_batch(book, rows, answers[1], 1, false);
+            if batch.refresh_sweep_completed {
+                assert!(!batch.refresh_sweep_gaps, "nothing failed");
+                return batch.files.waiting;
+            }
+        }
+    };
+    let proven = [FileAnswer::Proven; 2];
+    for _ in 0..3 {
+        sweep(&mut book, &mut rows, proven);
+    }
+    set_count(&mut rows, 1, 9);
+    let first_waits = [FileAnswer::Reading, FileAnswer::Proven];
+    assert!(
+        sweep(&mut book, &mut rows, first_waits),
+        "a count is to come"
+    );
+    assert!(!sweep(&mut book, &mut rows, proven), "it has come");
+}
+
+/// While hooks of the new bytes are still to be set, the old hooks alone count
+/// some functions: they are heard until one round after the last new hook.
+#[test]
+fn old_hooks_are_heard_until_every_new_one_is_set() {
+    let mut fixture = SetFixture::new(8);
+    let mut harness = Harness::new(8, None);
+    let old = fixture.pass("old.so", 2);
+    let new = fixture.pass("new.so", 2);
+    let same = |_, _| true;
+    let receipt = harness.extend(old.clone(), &fixture.set);
+    harness.book.note_replaced(&receipt, same);
+    let old = old.endpoints[0].object;
+    harness.book.changed_objects.insert(old);
+
+    let one = ExtendWindow::new(1, Instant::now() + Duration::from_secs(30)).unwrap();
+    let receipt = harness.extend_with_custody(new, &fixture.set, one, &mut || Ok(()));
+    assert_eq!(
+        (receipt.attached.len(), receipt.deferred.endpoints.len()),
+        (1, 1)
+    );
+    harness.book.note_replaced(&receipt, same);
+    assert!(harness.book.replaced.is_empty(), "a new hook is missing");
+
+    let receipt = harness.extend(receipt.deferred, &fixture.set);
+    assert_eq!(receipt.attached.len(), 1);
+    harness.book.note_replaced(&receipt, |_, _| false);
+    assert!(harness.book.replaced.is_empty(), "hooks of another file");
+    harness.book.note_replaced(&receipt, same);
+    assert_eq!(harness.book.replaced, BTreeMap::from([(old, 1)]));
+}
+
+/// The old hooks of a replaced file fall silent after one more whole round.
+#[test]
+fn a_replaced_file_is_heard_for_one_more_round() {
+    let (mut book, mut rows) = book_with_one_row();
+    read_while(&mut book, &mut rows, FileAnswer::Proven);
+    let object = *book.published.values().next().unwrap();
+    book.changed_objects.insert(object);
+    let rounds = book.cursor.refresh_sweeps_completed();
+    book.replaced.insert(object, rounds + 1);
+    set_count(&mut rows, 1, 9);
+    let heard = read_while(&mut book, &mut rows, FileAnswer::Changed);
+    assert_eq!(heard.2, [(1, 9)]);
+    set_count(&mut rows, 1, 12);
+    let silent = read_while(&mut book, &mut rows, FileAnswer::Changed);
+    assert_eq!(silent.2, []);
+}
+
+/// A reading asks for all its files at once and gives them one short wait,
+/// which never goes past the end of the capture's last wait.
+#[test]
+fn the_files_of_a_reading_share_one_short_wait() {
+    let (mut book, mut rows) = book_with_one_row();
+    rows.insert(key(2, 0), Some(value(41, 0)));
+    let asked = std::cell::RefCell::new(Vec::new());
+    let mut read = |book: &mut CaptureBook| {
+        let window = ReadWindow::new(16, Instant::now() + Duration::from_secs(5)).unwrap();
+        let mut batch = read_witnesses_from(None, book, CapturePhase::Active, window);
+        let ask = |objects: &BTreeSet<u32>, until| {
+            asked.borrow_mut().push(until);
+            let reading = |one: &u32| (*one, FileAnswer::Reading);
+            objects.iter().map(reading).collect()
+        };
+        let began = Instant::now();
+        read_rows_asking(
+            &mut rows,
+            book,
+            &mut batch,
+            window,
+            8,
+            &mut monotonic_ns,
+            &ask,
+        );
+        let [until] = asked.borrow_mut().drain(..).collect::<Vec<_>>()[..] else {
+            panic!("asked more than once")
+        };
+        (began, until)
+    };
+    let (began, until) = read(&mut book);
+    assert!(until >= began + SOON && until <= Instant::now() + SOON);
+    let end = Instant::now();
+    book.last_reading_until = Some(end);
+    assert_eq!(read(&mut book).1, end);
 }

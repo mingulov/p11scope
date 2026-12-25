@@ -59,7 +59,7 @@ use crate::discovery::engine::inventory::image_guard::ImageAcquisition;
 use crate::discovery::engine::inventory_coordinator::{
     InventoryCoordinator, NativeBatch, NativeReceipt, PassReport, ReceiptKind,
 };
-use crate::discovery::identity::RetainedInventoryTarget;
+use crate::discovery::identity::{LAST_READING_TIME, RetainedInventoryTarget};
 use crate::discovery::inventory_attach_set::{AttachEndpoint, AttachObjectId, TargetDelta};
 use crate::discovery::native_binding::{BoundImage, NativeIdentity, ScanOnlyIdentity};
 use crate::inspect_system::Catalog;

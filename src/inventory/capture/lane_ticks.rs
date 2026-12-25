@@ -165,7 +165,22 @@ impl<L> NativeLane<L> {
     where
         L: CaptureLane<Pin>,
     {
-        let batch = self.capture.read_witnesses(self.windows.witness());
+        self.read_in(self.windows.witness())
+    }
+
+    /// The same for the readings of a stop.
+    pub(super) fn read_at_end<Pin>(&mut self) -> WitnessBatch
+    where
+        L: CaptureLane<Pin>,
+    {
+        self.read_in(self.windows.witness().at_end())
+    }
+
+    fn read_in<Pin>(&mut self, window: ReadWindow) -> WitnessBatch
+    where
+        L: CaptureLane<Pin>,
+    {
+        let batch = self.capture.read_witnesses(window);
         self.loss_seen |= self.tally.note_health(&batch);
         batch
     }

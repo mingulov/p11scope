@@ -70,12 +70,13 @@ pub(super) fn read_witnesses_from(
         book.health_ns = health_at;
     }
     apply_health(&mut batch, assessed);
-    book.begin_last_readings();
-    batch.changed_objects = recheck_pins(state, book);
+    // The rows keep at least half of the time.
+    let now = crate::clock::now();
+    let recheck_until = now + window.deadline.saturating_duration_since(now) / 2;
+    batch.changed_objects = recheck_pins(state, book, recheck_until);
     let capacity = state.endpoint_capacity();
     let mut io: &Ebpf = state.ebpf();
-    let last_reading = book.last_reading_until;
-    let ask = |object| file_answer(state, last_reading, object);
+    let ask = |objects: &BTreeSet<u32>, until| file_answers(state, objects, until);
     read_rows_asking(
         &mut io,
         book,
@@ -122,13 +123,14 @@ pub(super) fn witness_rejection(
         .map(|_| "a CALLER_USE row is from a process outside the PID scope".into())
 }
 
-/// Rechecks at most `PIN_RECHECK_PER_READ` held pins, round-robin, and
+/// Rechecks at most `PIN_RECHECK_PER_READ` held pins until `deadline`, round-robin, and
 /// returns the objects newly found changed (or unreadable).
 pub(super) fn recheck_pins(
     state: &mut InventoryState,
     book: &mut CaptureBook,
+    deadline: Instant,
 ) -> Vec<AttachObjectId> {
-    let (checked, next) = state.recheck_pins(book.recheck_after, PIN_RECHECK_PER_READ);
+    let (checked, next) = state.recheck_pins(book.recheck_after, PIN_RECHECK_PER_READ, deadline);
     book.recheck_after = next;
     let mut changed = Vec::new();
     for (object, answer) in checked {
@@ -174,12 +176,14 @@ pub(super) fn read_rows_from_with_clock<I: CallerUseIo>(
     capacity: u32,
     clock: &mut impl FnMut() -> u64,
 ) {
-    let proven = |_| FileAnswer::Proven;
+    let proven = |objects: &BTreeSet<u32>, _| {
+        let proven = |object: &u32| (*object, FileAnswer::Proven);
+        objects.iter().map(proven).collect()
+    };
     read_rows_asking(io, book, batch, window, capacity, clock, &proven);
 }
 
-/// `ask` says whether the file of an object is proven, after its rows were
-/// read.
+/// `ask` says which files are proven, after their rows were read.
 pub(super) fn read_rows_asking<I: CallerUseIo>(
     io: &mut I,
     book: &mut CaptureBook,
@@ -187,7 +191,7 @@ pub(super) fn read_rows_asking<I: CallerUseIo>(
     window: ReadWindow,
     capacity: u32,
     clock: &mut impl FnMut() -> u64,
-    ask: &dyn Fn(u32) -> FileAnswer,
+    ask: AskFiles<'_>,
 ) {
     let published = &book.published;
     let failed = &book.failed;
@@ -211,7 +215,8 @@ pub(super) fn read_rows_asking<I: CallerUseIo>(
         .cursor
         .refresh_with(io, window.max_rows, window.deadline);
     batch.rows_read_ns = clock();
-    book.keep_proven(batch, &mut read, &mut refreshed, &mut FileAnswers::new(ask));
+    let last = window.last || book.stopping;
+    book.keep_proven(batch, &mut read, &mut refreshed, last, ask);
     absorb_rows(book, batch, read);
     absorb_counts(book, batch, refreshed);
 }

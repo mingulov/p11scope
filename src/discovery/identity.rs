@@ -41,8 +41,8 @@ use super::handle_table::{
     AcquireOutcome, DeferredReason, Filing, HandleTable, Held, RowFiler, TableHandle,
 };
 use super::refresh_queue::RetirementProof;
-pub(crate) use file_proof::FileAnswer;
 use file_proof::FileProof;
+pub(crate) use file_proof::{FileAnswer, LAST_READING_TIME, SOON, answers_by};
 
 mod file_proof;
 mod file_proofs_identity;

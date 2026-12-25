@@ -92,7 +92,9 @@ pub(crate) use crate::attach::selected_detailed::baseline::{
 };
 use crate::bpf_maps::Ebpf;
 use crate::capacity::{CallerBudget, InventoryBudget};
-use crate::discovery::identity::{FileAnswer, PinnedObjectId, RetainedInventoryTarget};
+use crate::discovery::identity::{
+    FileAnswer, LAST_READING_TIME, PinnedObjectId, RetainedInventoryTarget, SOON, answers_by,
+};
 use crate::discovery::inventory_attach_set::{
     AttachEndpoint, AttachObjectId, EndpointId, InventoryAttachSet, TargetDelta,
 };

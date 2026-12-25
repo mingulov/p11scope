@@ -8,7 +8,7 @@
 use super::{AttachBackend, InventoryBudget, InventoryFlavor, PreparedInventory, Scope, callers};
 use crate::bpf_maps::Ebpf;
 use crate::discovery::identity::{
-    FileAnswer, PinnedObjectId, PinnedObjects, RetainedInventoryTarget,
+    FileAnswer, PinnedObjectId, PinnedObjects, RetainedInventoryTarget, answers_by,
 };
 use crate::events::{DiscoveryItem, OwnedDiscoveryDrain};
 use crate::plan::{AdmissionPolicy, AttachPlan};

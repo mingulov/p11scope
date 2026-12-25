@@ -292,6 +292,7 @@ impl InventoryState {
         &mut self,
         after: Option<PinnedObjectId>,
         max: usize,
+        deadline: Instant,
     ) -> (
         Vec<(PinnedObjectId, std::result::Result<FileAnswer, String>)>,
         Option<PinnedObjectId>,
@@ -299,8 +300,15 @@ impl InventoryState {
         use std::ops::Bound;
         let lower = after.map_or(Bound::Unbounded, Bound::Excluded);
         let mut checked = Vec::new();
-        for (object, pin) in self.targets.pins.range((lower, Bound::Unbounded)).take(max) {
-            let verdict = pin.file_answer();
+        let mut later = false;
+        for (object, pin) in self.targets.pins.range((lower, Bound::Unbounded)) {
+            let left = deadline.saturating_duration_since(crate::clock::now());
+            // One each time, however late: every pin gets its turn.
+            later = checked.len() == max || (left.is_zero() && !checked.is_empty());
+            if later {
+                break;
+            }
+            let verdict = pin.file_answer_for(left);
             match verdict {
                 Ok(FileAnswer::Proven | FileAnswer::Reading) => {}
                 Ok(FileAnswer::Changed) => self.targets.changed.set(true),
@@ -308,29 +316,30 @@ impl InventoryState {
             }
             checked.push((*object, verdict));
         }
-        let next = (checked.len() == max)
+        let next = later
             .then(|| checked.last().map(|(object, _)| *object))
             .flatten();
         (checked, next)
     }
 
-    /// Whether the hooked file is proven now, waiting for a file that is being
-    /// read again until `until`.
-    pub(in crate::attach::inventory) fn file_answer(
+    /// Whether the hooked files are proven now. Files that are being read
+    /// again share the time until `deadline`.
+    pub(in crate::attach::inventory) fn file_answers(
         &self,
-        object: PinnedObjectId,
-        until: Option<Instant>,
-    ) -> std::result::Result<FileAnswer, String> {
-        let pin = self
-            .targets
-            .pins
-            .get(&object)
-            .ok_or("missing Inventory target pin")?;
+        objects: impl IntoIterator<Item = PinnedObjectId>,
+        deadline: Instant,
+    ) -> BTreeMap<PinnedObjectId, std::result::Result<FileAnswer, String>> {
         // Asked for a file on overlayfs, too. New metadata there means changed,
         // at once and for good: the hook may sit on the lower file, which a
         // copy-up leaves as it was, or on the upper one, whose bytes can
         // change in place, and the held file does not tell which.
-        until.map_or_else(|| pin.file_answer(), |until| pin.file_answer_until(until))
+        answers_by(objects, deadline, |object, time| {
+            self.targets
+                .pins
+                .get(&object)
+                .ok_or("missing Inventory target pin")?
+                .file_answer_for(time)
+        })
     }
 
     /// Whether two held objects are one kernel file, whatever its bytes.

@@ -96,6 +96,7 @@ pub(crate) struct NativeStop<L> {
     /// driver, and the loss phase names which sweep stayed inexact.
     /// `None` before the first terminal staging.
     pub(super) staged_post_witness: Option<(bool, bool)>,
+    pub(super) file_wait: FileWait,
 }
 
 /// What one terminal-refresh read decided: read on within the
@@ -128,7 +129,43 @@ pub(crate) fn terminal_batch_exact(batch: &WitnessBatch) -> bool {
     terminal_pair_exact(
         batch.sweep_completed && !batch.sweep_gaps,
         batch.refresh_sweep_completed && !batch.refresh_sweep_gaps,
-    )
+    ) && !batch.files.waiting
+}
+
+/// The readings before the end of the counting go on until both traversals
+/// have completed in one of them and no call waits for its library file.
+pub(crate) fn last_counts_read(batch: &WitnessBatch) -> bool {
+    batch.sweep_completed && batch.refresh_sweep_completed && !batch.files.waiting
+}
+
+/// The time the last readings give to library files that are being read again:
+/// one limit for all files and for both rounds of readings of a stop.
+#[derive(Debug, Default)]
+pub(crate) struct FileWait {
+    until: Option<Instant>,
+}
+
+impl FileWait {
+    /// When the round of readings that was to end at `end` ends now. A reading
+    /// that left calls waiting gets a whole further `budget`: once the files
+    /// are proven, the traversal has to come to those calls again.
+    pub(crate) fn extend(
+        &mut self,
+        end: Instant,
+        waiting: bool,
+        now: Instant,
+        budget: Duration,
+    ) -> Instant {
+        if !waiting {
+            return end;
+        }
+        let until = *self.until.get_or_insert(now + LAST_READING_TIME);
+        if now < until {
+            end.max(now + budget)
+        } else {
+            end
+        }
+    }
 }
 
 /// The subject of the gap for a retirement drain the stop deadline cut.
@@ -235,6 +272,7 @@ impl<L> NativeStop<L> {
             staged_resight_owed: false,
             staged_decision_owed: false,
             staged_post_witness: None,
+            file_wait: FileWait::default(),
         }
     }
 
@@ -286,6 +324,7 @@ impl<L> NativeStop<L> {
                 .min(now + self.lane.windows.witness_budget),
         )
         .expect("the retained witness row allowance is positive")
+        .at_end()
     }
 
     /// One cooperative action. The caller checks its allowance before this
@@ -446,8 +485,14 @@ impl<L> NativeStop<L> {
                     self.lane.loss_seen |= self.lane.tally.note_health(&batch);
                     self.witness_attempted = true;
                     self.after_stage = NativeAfterStage::PreWitness {
-                        complete: batch.sweep_completed && batch.refresh_sweep_completed,
+                        complete: last_counts_read(&batch),
                     };
+                    self.pre_witness_deadline = Some(self.file_wait.extend(
+                        end,
+                        batch.files.waiting,
+                        clock.now(),
+                        self.lane.windows.terminal_sweep_budget,
+                    ));
                     self.pending = Some(NativeBatch::Witness(Box::new(batch)));
                     self.phase = NativeStopPhase::Stage;
                 }
@@ -535,8 +580,16 @@ impl<L> NativeStop<L> {
                     self.refresh_attempted = true;
                     self.after_stage = NativeAfterStage::PostWitness {
                         witness_exact: batch.sweep_completed && !batch.sweep_gaps,
-                        refresh_exact: batch.refresh_sweep_completed && !batch.refresh_sweep_gaps,
+                        refresh_exact: batch.refresh_sweep_completed
+                            && !batch.refresh_sweep_gaps
+                            && !batch.files.waiting,
                     };
+                    self.refresh_deadline = Some(self.file_wait.extend(
+                        end,
+                        batch.files.waiting,
+                        clock.now(),
+                        self.lane.windows.terminal_sweep_budget,
+                    ));
                     self.pending = Some(NativeBatch::Witness(Box::new(batch)));
                     self.phase = NativeStopPhase::Stage;
                 }

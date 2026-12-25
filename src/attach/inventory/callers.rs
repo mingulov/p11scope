@@ -501,6 +501,9 @@ pub(super) struct CallerUseCursor {
     /// The refresh sweep in progress skipped a tracked row (a lookup
     /// failure): it completes "with gaps".
     refresh_sweep_gaps: bool,
+    /// The witness and the refresh sweep in progress put rows back: when they
+    /// complete, those rows are still to come. That is no gap: no read failed.
+    put_back: (bool, bool),
 }
 
 /// The last saturated count read for one witnessed row, and whether its
@@ -592,6 +595,7 @@ impl CallerUseCursor {
             batch: BatchProbe::Untried,
             refresh_sweeps_completed: 0,
             refresh_sweep_gaps: false,
+            put_back: (false, false),
         }
     }
 
@@ -616,6 +620,7 @@ impl CallerUseCursor {
     pub(super) fn restart_witness_traversal(&mut self) {
         self.after = None;
         self.sweep_gaps = false;
+        self.put_back.0 = false;
     }
 
     /// The retirement boundary for the count refresh: abandon the
@@ -627,6 +632,7 @@ impl CallerUseCursor {
         self.refresh_batch = None;
         self.refresh_after = None;
         self.refresh_sweep_gaps = false;
+        self.put_back.1 = false;
     }
 
     /// The retirement boundary for both traversals: the terminal pass
@@ -779,13 +785,24 @@ impl CallerUseCursor {
         self.seen.remove(&row);
         self.counts.remove(&row);
         self.sweep_gaps |= !completed;
+        self.put_back.0 |= !completed;
     }
 
     /// As if this advance had not been read: the next sweep reports it.
-    pub(super) fn put_back_count(&mut self, key: &CallerObjectKey, before: u64) {
+    /// `completed` as for [`Self::put_back_row`].
+    pub(super) fn put_back_count(&mut self, key: &CallerObjectKey, before: u64, completed: bool) {
         if let Some(tracked) = self.counts.get_mut(&row_key(key)) {
             tracked.last = before;
         }
+        self.put_back.1 |= !completed;
+    }
+
+    /// Whether a sweep that this reading completed had put rows back in an
+    /// earlier reading.
+    pub(super) fn completed_with_put_back(&mut self, witness: bool, refresh: bool) -> bool {
+        let rows = witness && std::mem::take(&mut self.put_back.0);
+        let counts = refresh && std::mem::take(&mut self.put_back.1);
+        rows || counts
     }
 
     /// Folds one batch step into the tracked counts, retaining the

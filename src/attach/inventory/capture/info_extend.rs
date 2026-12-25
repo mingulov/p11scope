@@ -524,17 +524,23 @@ pub(super) fn extend_entries_with<I: InventoryLinkIo>(
     now: &mut dyn FnMut() -> u64,
     receipt: &mut ExtendReceipt,
 ) {
-    // A file that is being read again gets its hooks once it is proven.
-    let mut reading = BTreeMap::new();
+    // A file that is being read again gets its hooks once it is proven. All
+    // these files share one wait, and it leaves time for the other hooks.
+    let began = crate::clock::now();
+    let left = window.deadline.saturating_duration_since(began);
+    let objects: BTreeSet<_> = delta.endpoints.iter().map(|one| one.object).collect();
+    let targets_of = objects
+        .into_iter()
+        .filter(|one| source.target(*one).is_some());
+    let answers = answers_by(targets_of, began + SOON.min(left / 2), |object, time| {
+        let target = source.target(object).ok_or("no target")?;
+        target.file_answer_for(time)
+    });
     let (waiting, ready) = delta
         .endpoints
         .into_iter()
         .partition::<Vec<_>, _>(|endpoint| {
-            *reading.entry(endpoint.object).or_insert_with(|| {
-                source
-                    .target(endpoint.object)
-                    .is_some_and(|target| target.file_answer_soon() == Ok(FileAnswer::Reading))
-            })
+            answers.get(&endpoint.object) == Some(&Ok(FileAnswer::Reading))
         });
     delta.endpoints = ready;
     defer_unknown(book, receipt, &waiting);

@@ -141,6 +141,8 @@ impl ExtendWindow {
 pub(crate) struct ReadWindow {
     pub(super) max_rows: usize,
     pub(super) deadline: Instant,
+    /// Set by [`Self::at_end`].
+    pub(super) last: bool,
 }
 
 impl ReadWindow {
@@ -148,7 +150,22 @@ impl ReadWindow {
         if max_rows == 0 {
             bail!("Inventory read window must permit a positive number of rows");
         }
-        Ok(Self { max_rows, deadline })
+        Ok(Self {
+            max_rows,
+            deadline,
+            last: false,
+        })
+    }
+
+    /// For the readings after the stop request: files that are read again
+    /// have a limited time now, because no pass follows.
+    pub(crate) fn at_end(self) -> Self {
+        Self { last: true, ..self }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_at_end(&self) -> bool {
+        self.last
     }
 
     /// The row bound (scripted facades honour it).

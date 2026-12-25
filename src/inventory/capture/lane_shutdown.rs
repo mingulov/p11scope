@@ -138,10 +138,15 @@ impl<L> NativeLane<L> {
         // The terminal read's coverage half counts only before the end, and
         // only a completed sweep proves it clean: read on (bounded) until
         // one completes.
-        let sweep_deadline = crate::clock::now() + self.windows.terminal_sweep_budget;
+        let sweep_budget = self.windows.terminal_sweep_budget;
+        let mut sweep_deadline = crate::clock::now() + sweep_budget;
+        let mut file_wait = FileWait::default();
         loop {
-            let terminal = self.read();
-            let swept = terminal.sweep_completed && terminal.refresh_sweep_completed;
+            let terminal = self.read_at_end();
+            let swept = last_counts_read(&terminal);
+            let now = crate::clock::now();
+            sweep_deadline =
+                file_wait.extend(sweep_deadline, terminal.files.waiting, now, sweep_budget);
             events.extend(
                 host.stage_native(
                     NativeBatch::Witness(Box::new(terminal)),
@@ -203,12 +208,21 @@ impl<L> NativeLane<L> {
         // to lower bounds (lossy, never a fresh terminal word) and is
         // reported, never silently exact.
         let refresh_budget = self.windows.terminal_sweep_budget;
-        let refresh_deadline = crate::clock::now() + refresh_budget;
+        let mut refresh_deadline = crate::clock::now() + refresh_budget;
         let (witness_exact, refresh_exact) = loop {
-            let terminal = self.read();
+            let terminal = self.read_at_end();
             let exact = terminal_batch_exact(&terminal);
+            let now = crate::clock::now();
+            refresh_deadline = file_wait.extend(
+                refresh_deadline,
+                terminal.files.waiting,
+                now,
+                refresh_budget,
+            );
             let witness_exact = terminal.sweep_completed && !terminal.sweep_gaps;
-            let refresh_exact = terminal.refresh_sweep_completed && !terminal.refresh_sweep_gaps;
+            let refresh_exact = terminal.refresh_sweep_completed
+                && !terminal.refresh_sweep_gaps
+                && !terminal.files.waiting;
             let receipt = host.stage_native(
                 NativeBatch::Witness(Box::new(terminal)),
                 &mut self.capture,

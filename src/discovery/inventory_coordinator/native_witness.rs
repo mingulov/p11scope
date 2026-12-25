@@ -805,6 +805,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         capture
             .changed_objects
             .extend(batch.changed_objects.iter().copied());
+        capture
+            .unread_objects
+            .extend(batch.files.unread.iter().copied());
         let custody_held = matches!(
             batch.custody,
             ScopeCustody::System | ScopeCustody::PidHeld | ScopeCustody::CgroupHeld

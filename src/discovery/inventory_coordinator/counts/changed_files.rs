@@ -14,6 +14,7 @@ pub(in crate::discovery::engine::inventory_coordinator) struct CallsOfChangedFil
     pid: u32,
     proven: u64,
     count: u64,
+    unread: bool,
 }
 
 impl PairCounts {
@@ -44,6 +45,7 @@ impl PairCounts {
                 host_tgid,
                 proven,
                 count,
+                unread,
                 ..
             } = *later;
             let calls = self.changed_files.entry(key).or_insert(CallsOfChangedFile {
@@ -51,6 +53,7 @@ impl PairCounts {
                 pid: host_tgid,
                 proven,
                 count,
+                unread,
             });
             calls.caller = calls.caller.or(caller);
             calls.count = calls.count.max(count);
@@ -78,6 +81,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     calls.caller,
                     calls.pid,
                     calls.count.saturating_sub(calls.proven),
+                    calls.unread,
                 );
             }
         }
@@ -90,14 +94,19 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         key: PairKey,
         reason: DiagnosticReason,
     ) -> &'static str {
-        let changed = reason == DiagnosticReason::IdentityChanged
-            && self.coverage.capture().is_some_and(|capture| {
-                capture
-                    .changed_objects
-                    .iter()
-                    .any(|object| object.index() == key.object)
-            });
-        if changed {
+        let Some(capture) = self
+            .coverage
+            .capture()
+            .filter(|_| reason == DiagnosticReason::IdentityChanged)
+        else {
+            return withheld_why(reason);
+        };
+        let holds = |objects: &BTreeSet<AttachObjectId>| {
+            objects.iter().any(|object| object.index() == key.object)
+        };
+        if holds(&capture.unread_objects) {
+            "; the library file could not be read again in time"
+        } else if holds(&capture.changed_objects) {
             "; the library file was changed"
         } else {
             withheld_why(reason)

@@ -359,7 +359,10 @@ impl InventoryCapture {
             book.custody_lost.is_some()
         });
         if let CaptureState::Active(active) = &self.state {
-            self.book.note_replaced(active.state(), &receipt);
+            let state = active.state();
+            self.book.note_replaced(&receipt, |one, other| {
+                state.same_file(PinnedObjectId(one.index()), PinnedObjectId(other.index()))
+            });
         }
         if lost {
             self.fail_with(

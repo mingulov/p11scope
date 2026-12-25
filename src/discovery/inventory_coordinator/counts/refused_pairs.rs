@@ -25,7 +25,7 @@ enum RefusedOwner {
     Caller { id: CallerId, pid: Option<u32> },
     /// No known process. The provider has them, as "at least" so many calls
     /// of a program that is not identified.
-    Unidentified { module: ModuleKey },
+    Unidentified { module: ModuleKey, pid: u32 },
 }
 
 impl RefusedPair {
@@ -43,6 +43,16 @@ impl RefusedPair {
             RefusedOwner::Unidentified { .. } => None,
         };
         (who, self.later.map_or(self.told, |later| later.count))
+    }
+}
+
+impl RefusedPair {
+    /// The process of the pair, also when it is not identified.
+    pub(super) fn pid(&self) -> Option<u32> {
+        match self.owner {
+            RefusedOwner::Caller { pid, .. } => pid,
+            RefusedOwner::Unidentified { pid, .. } => Some(pid),
+        }
     }
 }
 
@@ -124,7 +134,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let key = PairKey::of(row);
         let (_, told_ns) = self.pair_drop_base(&key);
         self.pairs.refused_pairs.entry(key).or_insert(RefusedPair {
-            owner: RefusedOwner::Unidentified { module },
+            owner: RefusedOwner::Unidentified {
+                module,
+                pid: row.host_tgid,
+            },
             told,
             told_ns,
             later: None,
@@ -145,7 +158,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         absolute: u64,
         why: &str,
     ) {
-        let who = self.with_pid(caller);
+        let (caller, pid) = self.with_pid(caller);
+        let who = (Some(caller), pid);
         self.registry
             .note_retirement_count_gap(who, base, absolute, why);
     }
@@ -172,12 +186,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             if let Some(later) = pair.later {
                 match pair.owner {
                     RefusedOwner::Caller { id, pid } => self.registry.note_retirement_count_gap(
-                        (id, pid),
+                        (Some(id), pid),
                         pair.told,
                         later.count,
                         "; the earlier calls were settled before and no row takes the rest",
                     ),
-                    RefusedOwner::Unidentified { module } => self
+                    RefusedOwner::Unidentified { module, .. } => self
                         .registry
                         .note_later_unidentified_calls(module, key.image, later.count - pair.told),
                 }

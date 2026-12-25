@@ -1,4 +1,3 @@
-
 /// Sol P2 residual: a scan-only zero-pass stop streams its diagnostic
 /// gap under a terminal `final` marker, so the consumer's
 /// AGREE-GAP-ACCOUNTING check (`sum(pass_committed.new_gaps)` equals the
@@ -376,4 +375,137 @@ mod promotion_baseline_lane_tests {
             "honest refusal: {error:#}"
         );
     }
+}
+
+/// Runs one pass and one of the two stops over a lane.
+fn stop_after_a_pass(lane: ScriptedLane, host: &mut ContinuationHost, phased: bool) -> Vec<bool> {
+    let short = LaneWindows {
+        terminal_sweep_budget: Duration::from_millis(50),
+        ..windows()
+    };
+    let mut started = NativeLane::start(lane, host, short, None)
+        .map_err(|(_, reason)| reason)
+        .unwrap();
+    started.after_pass(host);
+    if !phased {
+        return started.stop(host).capture.last_reads.clone();
+    }
+    let mut stop = started
+        .into_finite_stop(NativeStopDisposition::Completed, None)
+        .ok()
+        .expect("a completed pass admits the phased stop");
+    let clock = LoopClock {
+        deadline: None,
+        stop: &|| false,
+        now: &Instant::now,
+        interval: Duration::ZERO,
+        tick: Duration::from_millis(1),
+        collection_tick: Duration::ZERO,
+    };
+    loop {
+        let now = Instant::now();
+        match stop.step(host, now, now + Duration::from_secs(60), &clock) {
+            NativeStopProgress::Pending(next) => stop = next,
+            NativeStopProgress::Stopped(stopped) => return stopped.capture.last_reads.clone(),
+        }
+    }
+}
+
+/// Calls that wait for a library file being read again are read before the
+/// counting ends, also when that takes longer than a sweep may.
+#[test]
+fn both_stops_wait_for_files_before_the_counting_ends() {
+    for phased in [false, true] {
+        let log = Log::default();
+        let mut host = ContinuationHost::new(&log, Vec::new());
+        let mut lane = ScriptedLane::new(&log);
+        // Read 1 is the pass's. The next ones take more than twice the time of
+        // a sweep, and calls wait in all of them.
+        lane.waiting_reads.extend(2..=6);
+        lane.read_delay = Duration::from_millis(25);
+        let last = stop_after_a_pass(lane, &mut host, phased);
+        let log = entries(&log);
+        let ended = log.iter().position(|entry| entry == "begin_stop").unwrap();
+        let reads = log[..ended].iter().filter(|entry| *entry == "read").count();
+        assert_eq!(reads, 7, "phased {phased}: {log:?}");
+        assert_eq!(
+            host.last_counts, 0,
+            "phased {phased}: the counts are placed"
+        );
+        assert!(host.refresh_losses.is_empty(), "{:?}", host.refresh_losses);
+        assert!(!last[0], "a pass follows the first read");
+        assert!(
+            last[1..].iter().all(|last| *last),
+            "phased {phased}: {last:?}"
+        );
+    }
+}
+
+/// The same after the counting has ended: the last reading of all is not one
+/// that left calls waiting.
+#[test]
+fn both_stops_wait_for_files_after_the_counting_ended() {
+    for phased in [false, true] {
+        let log = Log::default();
+        let mut host = ContinuationHost::new(&log, Vec::new());
+        let mut lane = ScriptedLane::new(&log);
+        lane.waiting_reads.extend(3..=7);
+        lane.read_delay = Duration::from_millis(25);
+        let last = stop_after_a_pass(lane, &mut host, phased);
+        assert_eq!(last.len(), 8, "phased {phased}");
+        assert!(host.refresh_losses.is_empty(), "{:?}", host.refresh_losses);
+    }
+}
+
+/// All files and both rounds of readings share one limit.
+#[test]
+fn the_wait_for_files_is_limited_once_for_all() {
+    let budget = Duration::from_millis(500);
+    let began = Instant::now();
+    let end = began + budget;
+    let at = |ms| began + Duration::from_millis(ms);
+    let mut wait = FileWait::default();
+    assert_eq!(wait.extend(end, false, at(100), budget), end);
+    assert_eq!(wait.extend(end, true, at(100), budget), at(600));
+    assert_eq!(wait.extend(at(600), true, at(2_099), budget), at(2_599));
+    assert_eq!(wait.extend(at(2_599), true, at(2_100), budget), at(2_599));
+    let later = at(9_000);
+    assert_eq!(wait.extend(later, true, at(8_600), budget), later);
+}
+
+/// A count that waits for its file when the stop comes reaches the row of its
+/// program, and no gap speaks of calls after the end.
+#[test]
+fn a_count_that_waits_at_the_stop_reaches_its_row() {
+    let log = Log::default();
+    let mut scene = Scene::new(&log);
+    let mut lane = ScriptedLane::new(&log);
+    lane.reads.push_back(vec![RowSpec {
+        endpoint: 0,
+        tgid: PID,
+        ticket: TICKET,
+    }]);
+    lane.waiting_reads.extend([2, 3]);
+    let count = CountSpec {
+        endpoint: 0,
+        ticket: TICKET,
+        exec: 1,
+        count: 25,
+    };
+    lane.refreshes.extend([vec![], vec![], vec![], vec![count]]);
+    run(&mut scene, lane, 1);
+    scene.coordinator.disclose_settled_aggregates_for_final();
+    scene.coordinator.commit_batch(false).unwrap();
+    let registry = scene.coordinator.registry();
+    let edges = registry.edges_of(scene.caller(PID));
+    let calls: u64 = edges.map(|edge| edge.entry_count).sum();
+    assert_eq!(calls, 25);
+    assert!(
+        !registry
+            .gaps()
+            .iter()
+            .any(|gap| gap.reason.contains("unattributed calls")),
+        "{:?}",
+        registry.gaps()
+    );
 }

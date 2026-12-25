@@ -157,10 +157,10 @@ impl Orders {
         coordinator.disclose_settled_aggregates_for_final();
         coordinator.commit_batch(false).unwrap();
         let registry = coordinator.registry();
-        let told = |caller: CallerId| -> (u64, u64) {
+        let told = |pid: u32, caller: CallerId| -> (u64, u64) {
             let gaps = registry.gaps().iter().zip(registry.gap_repeats());
             let gaps = gaps.filter(|(gap, _)| {
-                gap.caller == Some(caller)
+                (gap.caller == Some(caller) || gap.caller.is_none() && gap.pid == Some(pid))
                     && crate::discovery::caller_registry::REFUSED_COUNT_SUBJECTS
                         .contains(&&*gap.subject)
             });
@@ -175,8 +175,8 @@ impl Orders {
         };
         self.processes
             .iter()
-            .map(|(_, caller, calls, ..)| {
-                let (rows, gaps) = told(*caller);
+            .map(|(pid, caller, calls, ..)| {
+                let (rows, gaps) = told(*pid, *caller);
                 (rows, gaps, *calls)
             })
             .collect()

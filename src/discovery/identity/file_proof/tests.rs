@@ -193,3 +193,47 @@ fn time_from_a_change_to_the_answer() {
         eprintln!("{megabytes} MB: {:?}", started.elapsed());
     }
 }
+
+/// Files that are never settled share the wait: a hundred of them take as
+/// long as one, and each is asked.
+#[test]
+fn many_files_share_one_wait() {
+    let asked = std::cell::RefCell::new(std::collections::BTreeSet::new());
+    let began = Instant::now();
+    let answers = answers_by(0..100, began + SOON, |file: i32, _| {
+        asked.borrow_mut().insert(file);
+        Ok(FileAnswer::Reading)
+    });
+    assert!(began.elapsed() < SOON * 10, "{:?}", began.elapsed());
+    assert_eq!((answers.len(), asked.borrow().len()), (100, 100));
+}
+
+/// A library that is touched again before every reading is proven in each of
+/// them, because a reading waits for it.
+#[test]
+fn a_file_touched_before_every_reading_is_proven_in_each() {
+    let library = library(&[7; 1 << 20]);
+    for mode in [0o700, 0o755, 0o711] {
+        library.chmod(mode);
+        let answers = answers_by([0], Instant::now() + LONG, |_, time| {
+            library
+                .proof
+                .ask_for(&library.file, &library.digest, true, time)
+        });
+        assert_eq!(answers[&0], Ok(FileAnswer::Proven));
+    }
+}
+
+#[test]
+fn a_look_without_time_reads_nothing() {
+    let library = library(b"the bytes");
+    library.chmod(0o700);
+    for _ in 0..3 {
+        let look = library
+            .proof
+            .ask_for(&library.file, &library.digest, true, Duration::ZERO);
+        assert_eq!(look, Ok(FileAnswer::Reading));
+        std::thread::sleep(TICK);
+    }
+    assert_eq!(library.ask(), FileAnswer::Proven);
+}

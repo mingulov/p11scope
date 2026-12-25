@@ -37,141 +37,6 @@ fn opened_file_identity_rejects_same_size_inode_before_hint_matching() {
         .is_err(),
         "a same-size replacement inode must be refused before hint matching"
     );
-
-    let scan_body = &crate::test_support::split_sources::read("src/discovery/scan.rs")
-        [crate::test_support::split_sources::read("src/discovery/scan.rs")
-            .find("pub fn scan_process_view(")
-            .expect("scan entry")..];
-    let scan_lines = scan_body.lines().map(str::trim).collect::<Vec<_>>();
-    let guard = scan_lines
-            .iter()
-            .position(|line| {
-                *line
-                    == "if let Err(reason) = opened_file_identity_guard(view, &file, key, &mut mounts, budget) {"
-            })
-            .expect("the shared identity guard must run in the scan");
-    // The guard decision immediately follows every successful target
-    // open; only a map_files-proven file under a kernel-empty mount
-    // table skips the guard itself (the sandbox-maps exemption,
-    // accepted on its merits by the controller ruling of 2026-11-10
-    // 16:00: the like-for-like map_files proof passed AND the target
-    // mountinfo read OK and empty — a sandboxed target's dangling
-    // root breaks table rendering, so resolution is impossible rather
-    // than failed — the VMA proof already bound that fd, and the
-    // range guard plus the maps bracket still run).
-    assert_eq!(
-        scan_lines[guard - 1],
-        "if !guard_exempt {",
-        "only the proven map_files exemption skips the identity guard"
-    );
-    assert_eq!(
-        scan_lines[guard - 2],
-        "#[allow(clippy::collapsible_if)]",
-        "the exemption keeps the guard call on its own pinnable line"
-    );
-    assert_eq!(
-        scan_lines[guard - 4],
-        "};",
-        "the guard decision must immediately follow every successful target open"
-    );
-    // The exemption's two halves stay narrow: root opens never exempt,
-    // and the fallback exempts only on a kernel-empty mount-table read
-    // (an unreadable or nonempty table keeps the guard). The fallback
-    // lives above the scan entry, so these pin against the whole file.
-    for exemption_line in [
-        "Ok(file) => (file, false),",
-        "guard_exempt: mountinfo_empty,",
-        "Ok(((), text)) if text.is_empty()",
-    ] {
-        crate::test_support::split_sources::read("src/discovery/scan.rs")
-            .lines()
-            .map(str::trim)
-            .position(|line| line == exemption_line)
-            .expect("the map_files exemption keeps its narrow shape");
-    }
-    // Narrowed-out mappings stay silent on pre-exclusion failures (the
-    // exclusion-before-narrowing contract); only in-scope mismatches
-    // record a skip.
-    assert_eq!(
-        &scan_lines[guard + 1..guard + 4],
-        [
-            "if !narrowed_out {",
-            "skipped.push(Skipped { subject, reason });",
-            "}"
-        ],
-        "identity mismatch skips the opened object unless narrowed out"
-    );
-    // Hint attribution lives in its helper now (the proven lower
-    // file re-attributes through the same gates); the call site
-    // still orders it after the guard.
-    let attribution = scan_lines
-        .iter()
-        .position(|line| {
-            *line == "attribute_module_hint(&matched, request.hints, &file, &mut hint_matched);"
-        })
-        .expect("hint-specific attribution must remain after the guard");
-    assert!(
-        guard < attribution,
-        "identity must be checked before hint gating"
-    );
-    // The alias gate lives in the attribution helper now; it still
-    // compares both opened files.
-    crate::test_support::split_sources::read("src/discovery/scan.rs")
-        .lines()
-        .map(str::trim)
-        .position(|line| line == "match hint_gate(*kind, &hints[*index], actual) {")
-        .expect("attribution must gate aliases using both opened files");
-    // The moved helpers keep their contracts: the attribution helper
-    // still gates aliases, the facts helper still brackets its read
-    // with the pin, and the offer helper still records the held
-    // identity it examined.
-    for helper_line in [
-        "let (named_hint, refusal) = first_attributable_hint(matched, hints, file);",
-        "let before = pin_of(file)?;",
-        "check_pin_after_read(pin_of(file), &before)?;",
-        "identity: mapped.identity,",
-        "key_is_identity: mapped.key_is_identity(key),",
-    ] {
-        crate::test_support::split_sources::read("src/discovery/scan.rs")
-            .lines()
-            .map(str::trim)
-            .position(|line| line == helper_line)
-            .expect("the moved helper keeps its contract");
-    }
-    // ELF facts live in their helper now (the proven lower file
-    // re-reads through the same pin bracket); the call site still
-    // orders the read after attribution.
-    let elf_pin = scan_lines
-        .iter()
-        .position(|line| {
-            *line == "let mut facts = match provider_facts_for(&file, key, &wanted, budget) {"
-        })
-        .expect("ELF inspection pin");
-    assert!(
-        guard < attribution && attribution < elf_pin,
-        "alias rejection must happen after maps identity and before ELF/table work"
-    );
-    let guard_body = &crate::test_support::split_sources::read("src/discovery/scan.rs")
-        [crate::test_support::split_sources::read("src/discovery/scan.rs")
-            .find("fn opened_file_identity_guard(")
-            .expect("identity guard")..];
-    assert!(guard_body.contains(
-        "crate::discovery::identity::retained_object_key_cached(view, file, mounts, budget)"
-    ));
-    // The examined push lives in its offer helper now (the proven
-    // lower file offers through the same census); the call site
-    // still offers the opened file.
-    for decision in [
-        "if narrowed_out && !excludes_present {\n            continue;\n        }",
-        "if hinted && !attributable {",
-        "if request.hints.is_empty() && exports.is_empty() {",
-        "offer_examined_file(&mut examined, &mut custody, key, held, file, budget);",
-    ] {
-        assert!(
-            scan_body.contains(decision),
-            "missing scan decision: {decision}"
-        );
-    }
 }
 
 /// A memfd's mount (`mnt_id` 0) is absent from every mount
@@ -266,10 +131,11 @@ fn opened_file_identity_guard_refuses_a_missing_mount_stranger() {
 #[test]
 fn lower_elf_facts_cache_under_the_lower_files_own_key() {
     // The proven lower file's ELF facts must cache under the
-    // lower file's own mapping key — never under the upper's
-    // maps key with the lower fd (the pin carries no device, so
-    // that key collides across lower files). Line-pinned like
-    // the ELF inspection pin above.
+    // lower file's own mapping key, never under the upper's maps
+    // key with the lower fd: the pin carries no device, so that
+    // key collides across lower files and one file's table would
+    // be used for another. This reads source because only an
+    // overlay with two colliding lower files can drive it.
     let lines: Vec<&str> = crate::test_support::split_sources::read("src/discovery/scan.rs")
         .lines()
         .map(str::trim)

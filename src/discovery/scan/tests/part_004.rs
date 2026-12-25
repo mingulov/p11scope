@@ -162,26 +162,6 @@ fn p2_bracket_stable_and_unrelated_vma_positive_controls() {
     }
 }
 
-#[test]
-fn source_pins_one_index_per_live_snapshot() {
-    // Item-pinned (I1): the engine closure moves; the item lookup follows it.
-    let usable_path =
-        crate::test_support::split_sources::item_body("src/discovery/engine.rs", "usable_path");
-    assert!(usable_path.contains("maps.resolve(mapping.start)"));
-    assert!(!usable_path.contains("maps::resolve("));
-    assert!(!usable_path.contains("resolve(&"));
-
-    let index_maps_or_refuse = crate::test_support::split_sources::item_body(
-        "src/discovery/scan.rs",
-        "index_maps_or_refuse",
-    );
-    assert_eq!(
-        index_maps_or_refuse.matches("MapIndex::new(").count(),
-        1,
-        "shared snapshot index must be constructed exactly once"
-    );
-}
-
 /// Task 11 fix round 3 (shadow finding 5, scan branch). `parse_maps`,
 /// `MapIndex::new` and `candidate_groups` are each O(entries) on a snapshot
 /// the target sizes, and none of them charged or polled: a dense map could

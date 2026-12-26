@@ -485,7 +485,7 @@ t7() {
   # The premap wrapper maps the owned copy RTLD_LOCAL into the server
   # parent (the per-connection children inherit it): --system arms no loader
   # hooks, and the parent never loads the provider itself, so without the
-  # premap the filtered module is "not mapped in the target" at scan time
+  # premap the filtered module is reported as not mapped at scan time
   # and never picked up (as in T3). Local, never global (see system_run).
   setpriv --reuid="$RUNUID" --regid="$RUNGID" --clear-groups \
     env HOME="$OUT/home" SOFTHSM2_CONF="$SOFTHSM2_CONF" PKCS11SPY="$OWNED_COPY" \
@@ -705,7 +705,7 @@ system_run() {
 # The owned copy is pre-mapped RTLD_LOCAL by the premap wrapper (same inode
 # the spy later dlopens; refcount only): --system arms no loader hooks, so
 # a filtered module that first appears after attach is never picked up
-# ("not mapped in the target"). The mapping must stay local: a globally
+# (reported as not mapped). The mapping must stay local: a globally
 # preloaded provider makes OpenSC 0.27.1's spy bypass its log (Fedora).
 # Pre-mapping keeps T3's property (system-scope counts equal the spy
 # ledger) while pid cells prove the late-load shape.

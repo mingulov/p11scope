@@ -351,7 +351,7 @@ fn facts_inject_pair1_rows(
     });
     engine.publish.counters.object_skips.push(Skipped {
         subject: "scan gap probe".into(),
-        reason: "not mapped in the target".into(),
+        reason: crate::discovery::scan::HINT_NOT_MAPPED_REASON.into(),
     });
     engine.publish.counters.object_skips.push(Skipped {
         subject: "old loss".into(),

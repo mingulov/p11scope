@@ -51,6 +51,29 @@ fn hint_misses_for_matched_hints_collapse_to_no_gap() {
     assert_eq!(collapsed[0].pid, Some(7));
 }
 
+/// A library that a scan found mapped is no longer "not mapped", though its
+/// users may have ended before the registry got a row for it.
+#[test]
+fn a_hint_a_scan_found_mapped_counts_as_seen() {
+    let coordinator = InventoryCoordinator::new(
+        Scope::Pid(std::process::id()),
+        HookRegistry::builtin(),
+        Vec::new(),
+        vec![],
+        OsProcessSource,
+        RegistryLimits::default_limits(),
+    )
+    .unwrap();
+    assert!(!coordinator.hint_was_seen("/opt/seen.so"));
+    coordinator
+        .engine
+        .budget
+        .module_sightings()
+        .used(std::path::Path::new("/opt/seen.so"));
+    assert!(coordinator.hint_was_seen("/opt/seen.so"));
+    assert!(!coordinator.hint_was_seen("/opt/typo.so"));
+}
+
 #[test]
 fn hint_matched_nowhere_collapses_to_one_scope_gap() {
     // A hint missed in every examining view is owed one scope-level

@@ -47,7 +47,7 @@ fn scan_skip_truncation_classifier_marks_only_verified_absence_benign() {
     let benign = [
         plain.as_str(),
         hinted.as_str(),
-        "not mapped in the target",
+        crate::discovery::scan::HINT_NOT_MAPPED_REASON,
         "no absolute pathname in /proc/<pid>/maps",
         "ambiguous \\012 pathname",
         "non-UTF-8 pathname",
@@ -120,7 +120,7 @@ impl ScanIo for DeletedHintFixture {
 
 /// A `--module` hint naming the replaced copy matches its still-mapped
 /// `<path> (deleted)` group: the scan names the replaced-file gap and
-/// never reports the hint as "not mapped in the target". The group is
+/// never reports the hint as not mapped. The group is
 /// still never opened or attached.
 #[test]
 fn module_hint_naming_a_replaced_copy_names_the_gap_not_a_miss() {

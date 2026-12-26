@@ -563,7 +563,7 @@ fn later_same_path_table_retires_pre_attachment_scan_losses() {
     let path = attached_modules[0].scanned.path.clone();
     let not_mapped = Skipped {
         subject: path.clone(),
-        reason: "not mapped in the target".into(),
+        reason: crate::discovery::scan::HINT_NOT_MAPPED_REASON.into(),
     };
     let empty_scan = Skipped {
         subject: path,
@@ -579,7 +579,7 @@ fn later_same_path_table_retires_pre_attachment_scan_losses() {
     };
     let unmatched = Skipped {
         subject: "/opt/other-p11.so".into(),
-        reason: "not mapped in the target".into(),
+        reason: crate::discovery::scan::HINT_NOT_MAPPED_REASON.into(),
     };
     engine.publish.counters.object_skips = vec![
         not_mapped.clone(),

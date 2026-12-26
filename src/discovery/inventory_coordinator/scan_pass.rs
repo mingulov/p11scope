@@ -194,6 +194,19 @@ pub(super) fn collapse_hint_misses(
 }
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
+    /// Whether the capture has seen the `--module` library `hint` since a
+    /// pass missed it: then that miss is no longer true to report.
+    pub(crate) fn hint_was_seen(&self, hint: &str) -> bool {
+        self.engine
+            .budget
+            .module_sightings()
+            .was_used(std::path::Path::new(hint))
+            || self
+                .registry
+                .modules()
+                .any(|module| module.paths.contains(hint))
+    }
+
     pub(crate) fn passes(&self) -> u64 {
         self.scan_pass.passes
     }

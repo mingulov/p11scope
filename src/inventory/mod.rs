@@ -417,6 +417,8 @@ pub(crate) use promotion_driver_tests::{
 };
 
 #[cfg(test)]
+mod hint_miss_render_tests;
+#[cfg(test)]
 mod module_init_render_tests;
 #[cfg(test)]
 mod pass_reclaim_tests;

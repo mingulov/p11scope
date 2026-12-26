@@ -14,7 +14,7 @@
  *
  * $P11KIT_PREMAPPED holds colon-separated absolute paths (at most 8).
  * A mapping failure is fatal (_exit 127): a silently unmapped provider
- * would fail the "not mapped in the target" check downstream.
+ * would fail the downstream check as not mapped.
  */
 #define _POSIX_C_SOURCE 200809L
 #include <dlfcn.h>

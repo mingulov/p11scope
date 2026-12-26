@@ -298,6 +298,11 @@ impl Presentation {
             .zip(registry.gap_repeats())
             .zip(registry.gap_classes())
         {
+            if gap.reason == crate::discovery::scan::HINT_NOT_MAPPED_REASON
+                && coordinator.hint_was_seen(&gap.subject)
+            {
+                continue;
+            }
             match class {
                 crate::discovery::caller_registry::GapClass::Loss => {
                     // Repeated-noise families project to their finite

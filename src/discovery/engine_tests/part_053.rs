@@ -407,7 +407,7 @@ fn publish_deferral_matches_full_publication_step_for_step() {
     for engine in [&mut deferred, &mut full] {
         engine.publish.counters.object_skips.push(Skipped {
             subject: "ghost.so".to_string(),
-            reason: "not mapped in the target".to_string(),
+            reason: crate::discovery::scan::HINT_NOT_MAPPED_REASON.to_string(),
         });
     }
     let mut deferred_counts = publish_operation_counts(&deferred);
@@ -493,7 +493,7 @@ fn publish_deferral_matches_full_publication_step_for_step() {
         );
         engine.publish.counters.object_skips.push(Skipped {
             subject,
-            reason: "not mapped in the target".to_string(),
+            reason: crate::discovery::scan::HINT_NOT_MAPPED_REASON.to_string(),
         });
         engine.note_facts_mutated();
     }

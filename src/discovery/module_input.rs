@@ -149,6 +149,11 @@ impl Sightings {
         self.seen().used.insert(input.to_path_buf());
     }
 
+    /// Whether a scan so far found the input mapped.
+    pub(crate) fn was_used(&self, input: &Path) -> bool {
+        self.seen().used.contains(input)
+    }
+
     /// `pid` has `mapped`, a file of the input's name that is not it.
     pub(crate) fn same_name(&self, input: &Path, mapped: &Path, pid: u32) {
         let mut seen = self.seen();

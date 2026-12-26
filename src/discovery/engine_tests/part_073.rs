@@ -407,7 +407,7 @@ fn scan_and_pin_reports_completeness_for_the_candidate_boundary() {
                 modules: Vec::new(),
                 skipped: vec![Skipped {
                     subject: "/lib/provider.so".into(),
-                    reason: "not mapped in the target".into(),
+                    reason: crate::discovery::scan::HINT_NOT_MAPPED_REASON.into(),
                 }],
                 scan_ms: 0,
             })

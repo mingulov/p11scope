@@ -64,7 +64,8 @@ pub(crate) fn no_table_found_reason(module_path: &str, hinted: bool) -> String {
     )
 }
 
-pub(crate) const HINT_NOT_MAPPED_REASON: &str = "not mapped in the target";
+pub(crate) const HINT_NOT_MAPPED_REASON: &str =
+    "no scan saw it mapped; short programs may have used it";
 
 pub(crate) const NO_ABSOLUTE_PATHNAME_REASON: &str = "no absolute pathname in /proc/<pid>/maps";
 

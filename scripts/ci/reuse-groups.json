@@ -441,51 +441,6 @@
     ]
    },
    "exempt": {}
-  },
-  "upgrade-cells": {
-   "gates": {
-    "gate": [
-     "upgrade"
-    ]
-   },
-   "groups": {
-    "upgrade": {
-     "jobs": [
-      "package-v072",
-      "upgrade-checks"
-     ],
-     "include": [
-      "@rust",
-      "scripts/**",
-      "tests/fixtures/**",
-      "tests/python/test_release_timeout_budget.py",
-      "@canary",
-      "deploy/**",
-      "docs/install.md",
-      "docs/schema/**",
-      "docs/releases/**",
-      "docs/privacy/**",
-      "LICENSES/**",
-      "LICENSE",
-      "COPYRIGHT",
-      "README.md",
-      ".github/workflows/upgrade-cells.yml"
-     ],
-     "keep": [
-      "@canary"
-     ],
-     "exclude": [
-      "@tooling",
-      "@test_only"
-     ],
-     "job_names": [
-      "package-v072",
-      "upgrade-checks"
-     ]
-    }
-   },
-   "support": {},
-   "exempt": {}
   }
  }
 }

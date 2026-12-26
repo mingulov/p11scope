@@ -37,7 +37,7 @@ MUSL_URLS = ["https://musl.libc.org/releases/musl-1.2.5.tar.gz",
 # Every place a workflow downloads musl: the run step's job, and the
 # number of sources in order. (Pinned tarballs on a single GitHub release
 # URL -- cargo-about, hadolint, kubeconform -- have no second source.)
-MUSL_SITES = {"ci.yml": 1, "package-preview.yml": 1, "upgrade-cells.yml": 1}
+MUSL_SITES = {"ci.yml": 1, "package-preview.yml": 1}
 def run_blocks(root, name):
     data = yaml.safe_load((root / WORKFLOWS / name).read_text())
     out = []
@@ -204,7 +204,7 @@ SCRIPT_MUTANTS = (
 WORKFLOW_MUTANTS = (
     ("apt disabler dropped (one-line site)", "split-proof.yml", "", "",
      "drop-apt-first"),
-    ("apt disabler dropped (retry_fetch site)", "upgrade-cells.yml",
+    ("apt disabler dropped (retry_fetch site)", "package-preview.yml",
      "          " + APT + "\n          retry_fetch setup:apt-update",
      "          retry_fetch setup:apt-update", None),
     ("apt disabler dropped (snapshot site)", "package-preview.yml",
@@ -217,7 +217,7 @@ WORKFLOW_MUTANTS = (
      " ||\n            curl -fsSL --retry 3 -o \"$tools/musl-1.2.5.tar.gz\" \\\n"
      "            " + MUSL_URLS[1], "", None),
     ("musl sha changed", "package-preview.yml", MUSL_SHA, "0" * 64, None),
-    ("musl sha check dropped", "upgrade-cells.yml",
+    ("musl sha check dropped", "package-preview.yml",
      "          echo \"" + MUSL_SHA + "  $tools/musl-1.2.5.tar.gz\" | sha256sum --check\n",
      "", None),
     ("musl sources reversed", "ci.yml", MUSL_URLS[0], "https://example.invalid/m", None),

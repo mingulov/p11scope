@@ -22,8 +22,8 @@
 # stage ends as a typed refusal instead of a silent job timeout.
 # Budgets in whole seconds: build 3600, export-source 600,
 # release-notices 900, package-release 900. The build budget is twice
-# the step-14 green total of the reference run (29m43s in
-# upgrade-cells 47240780467, almost all of it the build); per-stage
+# the step-14 green total of the reference run (29m43s, run
+# 47240780467, almost all of it the build); per-stage
 # green durations are unmeasurable because the wrapper withholds step
 # output by design, so the auxiliary budgets are hang-caps with
 # order-of-magnitude headroom over healthy cost rather than fitted

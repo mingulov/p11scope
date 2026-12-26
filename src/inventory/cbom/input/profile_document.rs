@@ -24,9 +24,6 @@ pub(super) fn add_dependency(dependencies: &mut Vec<(String, String)>, from: &st
 /// it: exactly schema v3 with `capture.scope` exactly one of the
 /// enum values. v2, absent, empty, wrong-case, non-string and
 /// foreign values are unknown, never copied through as provenance.
-/// Mirrors `declared_profile_scope` in
-/// `scripts/upgrade_artifact_validation.py`: one truth table on
-/// both sides, pinned by `cbom_tests` and the checker scope tests.
 pub(super) fn declared_profile_scope(schema: &str, capture: Option<&Value>) -> Option<String> {
     if schema != SCHEMA_PROFILE_V3 {
         return None;

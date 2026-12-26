@@ -187,11 +187,6 @@ LINTED_FILES = {
 # Package jobs whose run: bodies are linted. A renamed job fails loudly;
 # test-cell jobs keep their own loud step attribution and stay out.
 WORKFLOW_JOBS = (
-    {"workflow": ".github/workflows/upgrade-cells.yml",
-     "job": "package-v072",
-     "funcs": {},
-     "varcmds": set(),
-     "opaque_exec": set()},
     {"workflow": ".github/workflows/package-preview.yml",
      "job": "package",
      "funcs": {},

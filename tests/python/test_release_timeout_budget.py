@@ -19,7 +19,7 @@ Terms (all whole seconds):
     trigger per run; the test takes the max and the comment in the
     step script says the same.
   setup: healthy setup plus variance (1200). Green setup measured
-    110s (upgrade-cells 47240780467) and 165s (package-preview
+    110s (run 47240780467) and 165s (package-preview
     46185205462); every setup step also carries its own hang cap
     that fails the job loudly, so this allowance only covers setup
     that SUCCEEDS. Slow-but-healthy setup past it eats the margin
@@ -68,7 +68,6 @@ REPORT_ALLOWANCE = 60
 MIN_MARGIN = 600
 
 PACKAGE_JOBS = (
-    (ROOT / ".github/workflows/upgrade-cells.yml", "package-v072"),
     (ROOT / ".github/workflows/package-preview.yml", "package"),
 )
 
@@ -270,7 +269,7 @@ class TimeoutBudgetTests(unittest.TestCase):
                 "\n# SELFTEST_PRODUCTION_REMOVED\n"), 30)
 
     def test_mutant_missing_cap_refuses(self):
-        workflow, job = PACKAGE_JOBS[1]
+        workflow, job = PACKAGE_JOBS[0]
         document = yaml.safe_load(workflow.read_text())
         del document["jobs"][job]["timeout-minutes"]
         lowered = self.write_temp_workflow(document)

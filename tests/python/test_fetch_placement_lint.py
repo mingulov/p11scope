@@ -35,7 +35,6 @@ OVERLAY_FILES = (
     "scripts/fetch-retry.sh",
     "scripts/cleanup-traps.sh",
     "scripts/prepared-dependency-tools.sh",
-    ".github/workflows/upgrade-cells.yml",
     ".github/workflows/package-preview.yml",
 )
 # A stable production call; payloads append live lines after it.
@@ -303,11 +302,11 @@ class PlacementLintTests(unittest.TestCase):
         def edit(job):
             job["steps"].append({"run": "apt-get install -y evil"})
         content = self.mutate_workflow(
-            "upgrade-cells.yml", "package-v072", edit)
-        root = self.overlay(".github/workflows/upgrade-cells.yml", content)
+            "package-preview.yml", "package", edit)
+        root = self.overlay(".github/workflows/package-preview.yml", content)
         code, output = self.run_checker(
             root, "--job",
-            ".github/workflows/upgrade-cells.yml:package-v072")
+            ".github/workflows/package-preview.yml:package")
         self.assertNotEqual(code, 0, f"bare workflow apt survived:\n{output}")
         self.assertIn("apt-get install outside retry_fetch", output)
 
@@ -325,23 +324,23 @@ class PlacementLintTests(unittest.TestCase):
         def edit(job):
             job["steps"].append({"run": "apt-get install -y evil"})
         content = self.mutate_workflow(
-            "upgrade-cells.yml", "upgrade-checks", edit)
-        root = self.overlay(".github/workflows/upgrade-cells.yml", content)
+            "package-preview.yml", "install-test", edit)
+        root = self.overlay(".github/workflows/package-preview.yml", content)
         code, output = self.run_checker(
             root, "--job",
-            ".github/workflows/upgrade-cells.yml:package-v072")
+            ".github/workflows/package-preview.yml:package")
         self.assertEqual(code, 0, f"test-cell apt leaked:\n{output}")
 
     def test_renamed_job_fails_loudly(self):
         document = yaml.safe_load(
-            (ROOT / ".github/workflows/upgrade-cells.yml").read_text())
-        document["jobs"]["package-v072-renamed"] = \
-            document["jobs"].pop("package-v072")
-        root = self.overlay(".github/workflows/upgrade-cells.yml",
+            (ROOT / ".github/workflows/package-preview.yml").read_text())
+        document["jobs"]["package-renamed"] = \
+            document["jobs"].pop("package")
+        root = self.overlay(".github/workflows/package-preview.yml",
                              yaml.dump(document, sort_keys=False))
         code, output = self.run_checker(
             root, "--job",
-            ".github/workflows/upgrade-cells.yml:package-v072")
+            ".github/workflows/package-preview.yml:package")
         self.assertNotEqual(code, 0, "renamed job survived")
         self.assertIn("gone (renamed?)", output)
 
@@ -365,7 +364,7 @@ class PlacementLintTests(unittest.TestCase):
         # A silently emptied scope must not read as green.
         match = re.search(r"(\d+) units, (\d+) calls", output)
         self.assertIsNotNone(match, output)
-        self.assertGreaterEqual(int(match.group(1)), 30)
+        self.assertGreaterEqual(int(match.group(1)), 26)
         self.assertGreaterEqual(int(match.group(2)), 400)
 
     def test_driver_green(self):

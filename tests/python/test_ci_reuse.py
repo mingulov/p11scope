@@ -366,17 +366,17 @@ class Gate(unittest.TestCase):
 
     def test_the_command_writes_one_marker_and_output_per_green_group(self):
         with tempfile.TemporaryDirectory() as folder:
-            needed = {name: {"result": "success"} for name in ("plan", "package-v072", "upgrade-checks")}
+            needed = {name: {"result": "success"} for name in ("plan", "release-build", "full")}
             output = Path(folder, "output")
             environment = {**os.environ, "NEEDS": json.dumps(needed), "GITHUB_OUTPUT": str(output),
-                           "PLAN_STATE": json.dumps({"upgrade": "run"})}
+                           "PLAN_STATE": json.dumps({"full": "run"})}
             done = subprocess.run(
                 [sys.executable, "-I", str(ROOT / "scripts/ci/reuse_gate.py"), "--workflow",
-                 "upgrade-cells", "--gate", "gate", "--markers", str(Path(folder, "m"))],
+                 "privileged-tests", "--gate", "gate-full", "--markers", str(Path(folder, "m"))],
                 env=environment, capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-            self.assertEqual(output.read_text(), "green_upgrade=true\n")
-            self.assertTrue(Path(folder, "m", "upgrade.txt").is_file())
+            self.assertEqual(output.read_text(), "green_full=true\n")
+            self.assertTrue(Path(folder, "m", "full.txt").is_file())
 
 
 TRACKED_SET = set(TRACKED)

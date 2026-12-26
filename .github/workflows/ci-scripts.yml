@@ -135,7 +135,6 @@ jobs:
       - run: scripts/qualify-inventory-native.sh --self-test
         timeout-minutes: 10
       - run: scripts/qualify-stop-races.sh --self-test
-      - run: scripts/upgrade-gate5.sh --self-test
       - run: scripts/matrix/verify-fork-scope.sh --self-test
       - run: scripts/matrix/verify-ia32-compat.sh --self-test
       - run: scripts/matrix/verify-oracle.sh --self-test

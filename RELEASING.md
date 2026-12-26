@@ -114,9 +114,9 @@ full checks and qualification again.
 
 ## 3. Get a green hosted CI run on the exact commit
 
-Push the frozen commit to a `test/**` or `dev/**` branch. `ci`,
-`privileged-tests` and `upgrade-cells` start on it; each ends in one job named
-`gate`. A release needs all three green for its content, and for a tag also
+Push the frozen commit to a `test/**` or `dev/**` branch. `ci` and
+`privileged-tests` start on it; each ends in one job named
+`gate`. A release needs both green for its content, and for a tag also
 `gate-full` of `privileged-tests` (below). Keep that
 branch free of further pushes during qualification: a newer push to the same
 branch cancels the running one.
@@ -220,8 +220,8 @@ covered, as above) in that run's current attempt. It does not take a gate's
 word for a covered group: it proves each one again from the covering run, as
 above, and it runs `scripts/ci/advisories.sh` itself before anything is built.
 It also requires `gate` of `privileged-tests` (the root tests: lib, kernel and
-installed cells, default campaign) and of `upgrade-cells` for the same content.
-No run ID is named for these two: each group is proved from the runs that
+installed cells, default campaign) for the same content.
+No run ID is named for it: each group is proved from the runs that
 stored its key, so a commit whose root tests never ran or are still running is
 refused. Keys last 30 days. A missing, failed or unexecuted gate, an unproved
 group and API errors refuse; there is no automatic search for a different `ci`

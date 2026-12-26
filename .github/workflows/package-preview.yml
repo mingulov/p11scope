@@ -109,8 +109,8 @@ jobs:
     name: package-${{ matrix.mode }}
     needs: validate
     runs-on: ubuntu-26.04
-    # Same timeout guarantee as upgrade-cells package-v072 (the same
-    # release-build step runs here): 7680s accounted, 1320s margin.
+    # Timeout guarantee for the release-build step: 7680s accounted,
+    # 1320s margin.
     # tests/python/test_release_timeout_budget.py asserts the sum.
     timeout-minutes: 150
     strategy:
@@ -287,6 +287,7 @@ jobs:
           test "$#" -eq 1
           test -f "$1"
           sudo apt-get install -y ./"$1"
+          test -e /usr/share/doc/p11scope/copyright
           p11scope --version
           set +e
           sudo p11scope doctor >doctor.txt 2>&1
@@ -359,6 +360,7 @@ jobs:
           sudo apt-get remove -y p11scope
           test ! -e /usr/bin/p11scope
           test ! -e /usr/bin/p11scope-discover
+          test ! -e /usr/share/doc/p11scope
       - name: Install and smoke-test the RPM package in Fedora
         shell: bash
         run: |
@@ -370,7 +372,9 @@ jobs:
             set -- p11scope-*.rpm
             test "$#" -eq 1
             test -f "$1"
-            dnf install -y ./"$1"
+            # The image skips documentation by default; the package docs are checked.
+            dnf install -y --setopt=tsflags= ./"$1"
+            test -e /usr/share/doc/p11scope/copyright
             p11scope --version
             set +e
             p11scope doctor >/tmp/doctor.txt 2>&1
@@ -382,9 +386,17 @@ jobs:
             grep -q "missing CAP_BPF" /tmp/doctor.txt
             grep -q "setcap" /tmp/doctor.txt
             p11scope-discover --version
+            dnf install -y python3 softhsm
+            python3 -c "import ctypes, time; ctypes.CDLL(\"/usr/lib64/pkcs11/libsofthsm2.so\"); print(\"ready\", flush=True); time.sleep(60)" >/tmp/target.out &
+            target=$!
+            for _ in $(seq 100); do grep -q ready /tmp/target.out && break; sleep 0.1; done
+            grep -q ready /tmp/target.out
+            p11scope inventory --pid "$target" --capture scan --json >/tmp/inventory.json
+            python3 -I -c "import json; d = json.load(open(\"/tmp/inventory.json\")); assert d[\"edges\"] and any(p.endswith(\"libsofthsm2.so\") for m in d[\"modules\"] for p in m[\"paths\"])"
             dnf remove -y p11scope
             test ! -e /usr/bin/p11scope
             test ! -e /usr/bin/p11scope-discover
+            test ! -e /usr/share/doc/p11scope
           '
   # The observer image recipe, qualified here from the packaged FULL musl
   # tarball: the FULL public package is verified, the observer tarball is

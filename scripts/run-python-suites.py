@@ -248,8 +248,6 @@ RUN = [
     ("test_system_test_manifest.py", []),
     ("test_tls_server_resumption.py", []),
     ("test_typed_filing_e2e.py", []),
-    ("test_upgrade_cells.py", []),
-    ("test_upgrade_regenerate.py", []),
     ("test_vng_boot_watch.py", []),
     ("test_vng_disk_transport.py", []),
     ("test_vng_wrapper_exits.py", []),

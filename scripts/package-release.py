@@ -348,21 +348,17 @@ def commit_epoch(root: Path) -> int:
     return value
 
 
-def system_package_variant(capture_mode: str, test_build: bool = False) -> str:
+def system_package_variant(capture_mode: str) -> str:
     capture = ("object-attribute capture enabled"
                if capture_mode == "full" else
                "object-attribute capture disabled")
-    if test_build:
-        return (f"TEST build for upgrade mechanics with {capture}; "
-                "not an official release")
     return (f"FULL official build with {capture}"
             if capture_mode == "full" else
             f"P0 official build with {capture}")
 
 
-def system_package_description(capture_mode: str, version: str,
-                               test_build: bool = False) -> str:
-    variant = system_package_variant(capture_mode, test_build)
+def system_package_description(capture_mode: str, version: str) -> str:
+    variant = system_package_variant(capture_mode)
     return (f"{SYSTEM_PACKAGE_SUMMARY}.\n"
             f" This is the {variant} ({version}).\n"
             " .\n"
@@ -539,14 +535,12 @@ def package_tool_versions() -> dict:
 
 
 def build_deb(staging: Path, observer: bytes, helper: bytes, docs,
-              version: str, capture_mode: str, epoch: int,
-              test_build: bool = False) -> bytes:
+              version: str, capture_mode: str, epoch: int) -> bytes:
     dpkg_deb = shutil.which("dpkg-deb")
     if not dpkg_deb:
         raise ValueError("dpkg-deb is required to build the DEB package")
     root = staging / "deb"
-    description = system_package_description(capture_mode, version,
-                                             test_build=test_build)
+    description = system_package_description(capture_mode, version)
     control = (f"Package: p11scope\nVersion: {version}\nSection: utils\n"
                f"Priority: optional\nArchitecture: amd64\n"
                f"Maintainer: {SYSTEM_PACKAGE_MAINTAINER}\n"
@@ -577,7 +571,7 @@ def build_deb(staging: Path, observer: bytes, helper: bytes, docs,
 
 def build_rpm(staging: Path, observer: bytes, helper: bytes, docs,
               version: str, capture_mode: str, epoch: int,
-              license_expression: str, test_build: bool = False) -> bytes:
+              license_expression: str) -> bytes:
     rpmbuild = shutil.which("rpmbuild")
     if not rpmbuild:
         raise ValueError("rpmbuild is required to build the RPM package")
@@ -592,7 +586,7 @@ def build_rpm(staging: Path, observer: bytes, helper: bytes, docs,
     for name, (data, mode) in docs.items():
         files[f"usr/share/doc/p11scope/{name}"] = (data, mode)
     write_tree(buildroot, files, epoch)
-    variant = system_package_variant(capture_mode, test_build)
+    variant = system_package_variant(capture_mode)
     doc_entries = "\n".join(f"/usr/share/doc/p11scope/{name}"
                             for name in sorted(docs))
     # Every intermediate doc subdir must be owned, or rpm leaves an empty

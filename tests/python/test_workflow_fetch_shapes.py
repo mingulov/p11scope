@@ -26,7 +26,6 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import lint_fetch_placement  # noqa: E402
 
-UPGRADE = ".github/workflows/upgrade-cells.yml"
 PREVIEW = ".github/workflows/package-preview.yml"
 
 APT_FLAGS = ("-o", "Acquire::Retries=5", "-o", "Acquire::http::Timeout=300",
@@ -46,29 +45,6 @@ MUSL_MIRROR_URL = ("https://deb.debian.org/debian/pool/main/m/musl/"
 # variable word (the $tools output path, the snapshot selector value):
 # its position is pinned, its expansion is not shell.
 EXPECTED = {
-    (UPGRADE, "setup:apt-update"):
-        ("setup:apt-update", "1", "0", "600", "--",
-         "sudo", "apt-get", *APT_FLAGS, "update"),
-    (UPGRADE, "setup:apt-install"):
-        ("setup:apt-install", "1", "0", "600", "--",
-         "sudo", "apt-get", *APT_FLAGS, "install", "-y",
-         "clang-18", "gcc", "gcc-multilib", "jq", "libseccomp-dev",
-         "llvm", "musl-tools", "python3", "python3-yaml", "rpm",
-         "softhsm2"),
-    (UPGRADE, "setup:bpftool-apt"):
-        ("setup:bpftool-apt", "1", "0", "600", "--",
-         "sudo", "apt-get", *APT_FLAGS, "install", "-y",
-         "linux-tools-generic"),
-    (UPGRADE, "setup:cargo-about"):
-        ("setup:cargo-about", "1", "0", "660", "--",
-         "curl", *CURL_FLAGS, "-o", None, CARGO_ABOUT_URL),
-    (UPGRADE, "setup:musl"):
-        ("setup:musl", "1", "0", "660", "--",
-         "curl", *CURL_FLAGS, "--connect-timeout", "20", "-o", None,
-         MUSL_URL),
-    (UPGRADE, "setup:musl-mirror"):
-        ("setup:musl-mirror", "1", "0", "660", "--",
-         "curl", *CURL_FLAGS, "-o", None, MUSL_MIRROR_URL),
     (PREVIEW, "setup:apt-update"):
         ("setup:apt-update", "1", "0", "600", "--",
          "sudo", "apt-get", *APT_FLAGS, "update"),
@@ -104,27 +80,27 @@ EXPECTED = {
 # (label, workflow, job, old, new): textual mutant edits on the YAML;
 # every one must break the extracted shape multiset.
 MUTANTS = (
-    ("apt timeout dropped", UPGRADE, "package-v072",
+    ("apt timeout dropped", PREVIEW, "package",
      "retry_fetch setup:apt-update 1 0 600 --",
      "retry_fetch setup:apt-update 1 0 0 --"),
-    ("apt attempts raised", UPGRADE, "package-v072",
+    ("apt attempts raised", PREVIEW, "package",
      "retry_fetch setup:apt-install 1 0 600 --",
      "retry_fetch setup:apt-install 3 30 600 --"),
-    ("apt native retries dropped", UPGRADE, "package-v072",
+    ("apt native retries dropped", PREVIEW, "package",
      "retry_fetch setup:bpftool-apt 1 0 600 -- sudo apt-get "
      "-o Acquire::Retries=5",
      "retry_fetch setup:bpftool-apt 1 0 600 -- sudo apt-get"),
-    ("curl total bound dropped", UPGRADE, "package-v072",
+    ("curl total bound dropped", PREVIEW, "package",
      "retry_fetch setup:cargo-about 1 0 660 -- curl "
      "-fsSL --retry 3 --max-time 300 --retry-max-time 600",
      "retry_fetch setup:cargo-about 1 0 660 -- curl "
      "-fsSL --retry 3 --max-time 300"),
-    ("curl per-attempt bound dropped", UPGRADE, "package-v072",
+    ("curl per-attempt bound dropped", PREVIEW, "package",
      "retry_fetch setup:musl 1 0 660 -- curl "
      "-fsSL --retry 3 --max-time 300 --retry-max-time 600",
      "retry_fetch setup:musl 1 0 660 -- curl "
      "-fsSL --retry 3 --retry-max-time 600"),
-    ("quoted command, timeout dropped", UPGRADE, "package-v072",
+    ("quoted command, timeout dropped", PREVIEW, "package",
      "retry_fetch setup:apt-install 1 0 600 --",
      '"retry_fetch" setup:apt-install 1 0 0 --'),
     ("snapshot selector dropped", PREVIEW, "package",
@@ -197,36 +173,30 @@ class WorkflowFetchShapeTests(unittest.TestCase):
             target = root / "scripts" / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / "scripts" / name, target)
-        for name in ("upgrade-cells.yml", "package-preview.yml"):
-            target = root / ".github/workflows" / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            if f".github/workflows/{name}" == workflow:
-                target.write_text(content)
-            else:
-                shutil.copyfile(ROOT / ".github/workflows" / name, target)
+        assert workflow == PREVIEW
+        target = root / PREVIEW
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
         return root
 
     def test_workflow_shapes_match(self):
-        for workflow, job in ((UPGRADE, "package-v072"),
-                              (PREVIEW, "package")):
-            with self.subTest(workflow=workflow):
-                want = sorted(argv for (key, _), argv in EXPECTED.items()
-                              if key == workflow)
-                self.assertEqual(self.shapes(ROOT, workflow, job), want)
+        want = sorted(argv for (key, _), argv in EXPECTED.items()
+                      if key == PREVIEW)
+        self.assertEqual(self.shapes(ROOT, PREVIEW, "package"), want)
 
     def test_quoted_spelling_still_matches(self):
         # Quote removal happens in the parser, so an equivalent
         # spelling extracts the identical shape: the pin is on
         # semantics (argv), not on bytes.
-        source = (ROOT / UPGRADE).read_text()
+        source = (ROOT / PREVIEW).read_text()
         old = "retry_fetch setup:apt-update 1 0 600 --"
         self.assertEqual(source.count(old), 1, "anchor drifted")
         root = self.overlay(
-            UPGRADE, source.replace(
+            PREVIEW, source.replace(
                 old, '"retry_fetch" setup:apt-update 1 0 600 --', 1))
         want = sorted(argv for (key, _), argv in EXPECTED.items()
-                      if key == UPGRADE)
-        self.assertEqual(self.shapes(root, UPGRADE, "package-v072"), want)
+                      if key == PREVIEW)
+        self.assertEqual(self.shapes(root, PREVIEW, "package"), want)
 
     def test_shape_mutants_break_the_multiset(self):
         for label, workflow, job, old, new in MUTANTS:

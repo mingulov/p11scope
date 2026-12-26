@@ -3,10 +3,9 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 """Accept the clean package checkout for a release build.
 
-Four verdicts, each for this content: ci `gate` from one explicit, complete
-ci.yml run; privileged-tests `gate` and upgrade-cells `gate` from the runs that
-prove their groups; and, for a release tag, privileged-tests `gate-full` from
-one explicit FULL run.  A group counts when it ran green in the named run or
+Three verdicts, each for this content: ci `gate` from one explicit, complete
+ci.yml run; privileged-tests `gate` from the runs that prove its groups; and,
+for a release tag, privileged-tests `gate-full` from one explicit FULL run.  A group counts when it ran green in the named run or
 reuse_plan.covering_run proves it.
 """
 
@@ -30,7 +29,7 @@ CI_GATE = "gate"
 PRIV_WORKFLOW = ".github/workflows/privileged-tests.yml"
 PRIV_FULL_GATE = "gate-full"
 # Proved from earlier runs alone: no run ID is named for these.
-PROVED_GATES = (("privileged-tests", "gate"), ("upgrade-cells", "gate"))
+PROVED_GATES = (("privileged-tests", "gate"),)
 # The lib cells a release needs are those of the default campaign.
 RELEASE_VARIANTS = {"campaign": "default"}
 

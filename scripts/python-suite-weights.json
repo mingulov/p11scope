@@ -53,8 +53,6 @@
     "test_system_scope_measure_launch.py": 8,
     "test_system_scope_receipt.py": 22,
     "test_system_test_manifest.py": 6,
-    "test_upgrade_cells.py": 21,
-    "test_upgrade_regenerate.py": 256,
     "test_vng_boot_watch.py": 9,
     "test_vng_wrapper_exits.py": 28,
     "test_witness_cli_vng.py": 12

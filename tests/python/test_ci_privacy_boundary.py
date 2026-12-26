@@ -47,7 +47,6 @@ FIXED_PASS = "privacy canary passed"
 # Jobs containing lane steps (workflows that run build-release.sh,
 # verify-canaries.sh or verify-attach-e2e.sh on real captures).
 _CANARY_JOBS = {
-    "upgrade-cells.yml": ("package-v072",),
     "package-preview.yml": ("package",),
     "ci.yml": ("privileged-e2e", "release-preview"),
     "ci-scripts.yml": ("scripts",),
@@ -245,22 +244,13 @@ def _parse_workflow(name):
 # a silently misparsed job (dropped steps, lost uploads) fails here
 # instead of passing the boundary checks vacuously.
 _PINNED_RUN_COUNTS = {
-    ("upgrade-cells.yml", "package-v072"): 13,
     ("package-preview.yml", "package"): 14,
-    ("ci-scripts.yml", "scripts"): 87,
+    ("ci-scripts.yml", "scripts"): 86,
     ("ci.yml", "privileged-e2e"): 13,
     ("ci.yml", "release-preview"): 23,
     ("privileged-installed.yml", "privacy-canaries"): 8,
 }
 _PINNED_NAMED_STEPS = {
-    ("upgrade-cells.yml", "package-v072"): frozenset({
-        "Verify package checkout",
-        "Install packaged bpftool",
-        "Reconstruct pinned dependency sources",
-        "Download verified package tools",
-        "Build and assemble the official release package",
-        "Retain package digest list",
-    }),
     ("package-preview.yml", "package"): frozenset({
         "Verify package checkout",
         "Install build packages",
@@ -304,10 +294,6 @@ _PINNED_NAMED_STEPS[("privileged-installed.yml", "privacy-canaries")] = frozense
     "Run the privacy canary matrix",
 })
 _PINNED_UPLOADS = {
-    ("upgrade-cells.yml", "package-v072"): frozenset({
-        "${{ runner.temp }}/release-evidence/receipt/canary.summary",
-        "${{ runner.temp }}/release-evidence/public/",
-    }),
     ("package-preview.yml", "package"): frozenset({
         "${{ runner.temp }}/release-evidence/${{ matrix.public }}/",
         "${{ runner.temp }}/package-diag-${{ matrix.mode }}/",

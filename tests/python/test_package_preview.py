@@ -31,7 +31,7 @@ FULL_GATE = "gate-full"
 TABLE = ROOT / "scripts/ci/reuse-groups.json"
 # The groups a release proves from earlier runs.
 PROVED = (("privileged-tests", "lib"), ("privileged-tests", "kernels"),
-          ("privileged-tests", "installed"), ("upgrade-cells", "upgrade"))
+          ("privileged-tests", "installed"))
 
 
 def group_jobs(workflow, gate):
@@ -171,7 +171,7 @@ sys.stdout.write((api / name).read_text())
         return number
 
     def prove(self):
-        """The runs that passed the root and upgrade tests of this checkout."""
+        """The runs that passed the root tests of this checkout."""
         for workflow, group in self.proved:
             self.mark(group, workflow)
 

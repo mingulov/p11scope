@@ -43,6 +43,7 @@ fn left_out_cause(why: NotTracked, started: &str) -> String {
     match why {
         NotTracked::Changed => format!("changed before {started}"),
         NotTracked::NotChecked => format!("could not be checked in time before {started}"),
+        NotTracked::Unreadable => format!("could not be read again before {started}"),
         NotTracked::Unusable => format!("could not be used when {started}"),
     }
 }
@@ -87,6 +88,21 @@ pub(crate) fn scan_seal_ordinary_left_out_reason(path: &str, why: NotTracked) ->
     format!(
         "{path}: {cause} (no instance semantics for it in this run); broad inventory still \
          records its calls, mechanisms and API results where it covers them"
+    )
+}
+
+/// The reason for a library that was left out of a start that then failed or
+/// was stopped: nothing started, so nothing is "before" it.
+pub(crate) fn scan_seal_unstarted_left_out_reason(path: &str, why: NotTracked) -> String {
+    let cause = match why {
+        NotTracked::Changed => "changed",
+        NotTracked::NotChecked => "could not be checked in time",
+        NotTracked::Unreadable => "could not be read again",
+        NotTracked::Unusable => "could not be used",
+    };
+    format!(
+        "{path}: {cause} during the start of the semantic lane, which did not start; broad \
+         inventory still records its calls, mechanisms and API results where it covers them"
     )
 }
 
@@ -299,6 +315,8 @@ pub(super) struct LaneStart {
     until: Option<Instant>,
     /// The first try was made.
     tried: bool,
+    /// The one try after the deadline was used.
+    last_try: bool,
     /// The files of the lane that was started.
     pub(super) seated: Option<StartFiles>,
 }
@@ -319,8 +337,15 @@ impl LaneStart {
         }
     }
 
-    fn has_time(&mut self) -> bool {
-        crate::clock::now() < self.until()
+    /// Whether a refused try is made again. After the deadline only one more is,
+    /// and only without a library that the refused one still had: otherwise the
+    /// wait for that library, which used up the time, would cost all others
+    /// theirs. That last try waits for nobody, as the deadline is over.
+    fn tries_again(&mut self, left_out: bool, touched: bool) -> bool {
+        if crate::clock::now() < self.until() {
+            return left_out || touched;
+        }
+        left_out && !std::mem::replace(&mut self.last_try, true)
     }
 }
 
@@ -338,8 +363,9 @@ pub(super) enum StartOutcome {
 /// Mint and start one lane (journal, journal without sizes, or ordinary) over
 /// the providers whose files are proven. A file that changes, or is only
 /// touched, while the hooks are set refuses the start of all; it is then tried
-/// again until the time of `start` is over. A later kind of start goes on
-/// without the files that were left out before. The mint gaps are recorded once.
+/// again until the time of `start` is over, and once more after that when a
+/// library was left out. A later kind of start goes on without the files that
+/// were left out before. The mint gaps are recorded once.
 #[allow(clippy::too_many_arguments)] // The start's own inputs.
 pub(super) fn seal_start_unchanged(
     coordinator: &mut InventoryCoordinator<OsProcessSource>,
@@ -396,7 +422,7 @@ pub(super) fn seal_start_unchanged(
         if !stopped() {
             let left_out =
                 coordinator.leave_unproven_out(&files, scan_subset, start.until(), stopped);
-            if (left_out || files.touched()) && start.has_time() && !stopped() {
+            if start.tries_again(left_out, files.touched()) && !stopped() {
                 continue;
             }
         }

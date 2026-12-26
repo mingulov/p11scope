@@ -74,10 +74,11 @@ fn read_ns(clock: libc::clockid_t) -> Option<u64> {
 #[cfg(test)]
 pub(crate) mod posed {
     use super::*;
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
 
     thread_local! {
         static NOW: Cell<Option<Instant>> = const { Cell::new(None) };
+        static MEANWHILE: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
     }
 
     /// This thread's clock is posed while it lives.
@@ -88,8 +89,14 @@ pub(crate) mod posed {
         Posed(())
     }
 
+    /// Runs `action` in each sleep of this thread while its clock is posed.
+    pub(crate) fn meanwhile(action: impl Fn() + 'static) {
+        MEANWHILE.set(Some(Box::new(action)));
+    }
+
     impl Drop for Posed {
         fn drop(&mut self) {
+            MEANWHILE.set(None);
             NOW.set(None);
         }
     }
@@ -102,6 +109,9 @@ pub(crate) mod posed {
     pub(super) fn pass(duration: Duration) -> bool {
         let posed = NOW.get();
         NOW.set(posed.map(|now| now + duration));
+        if posed.is_some() {
+            MEANWHILE.with_borrow(|action| action.iter().for_each(|act| act()));
+        }
         posed.is_some()
     }
 }

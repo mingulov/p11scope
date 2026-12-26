@@ -252,10 +252,14 @@ before the run ends. After 256 named providers the report adds one row
 with the number of further scan sightings (a provider seen on several
 scans counts on each), not a count of providers.
 
-A provider file that changes in place just before tracking starts
-makes that start refuse, and the next scan retries. The changed file
-counts as a new provider: it is admitted once it has stayed for 8
-scans, or named as pending if tracking starts before that.
+A provider file that changes while tracking starts, or that cannot be
+checked in time, is left out for the rest of the run and named once; the
+other providers are tracked. If no provider is left, the next scans try
+again. On an overlay file system (in a container) a file that is only
+touched or deleted counts as changed. In the worst case, when files keep
+changing, a start takes 5 s plus the time to load its programs up to five
+times (four without `--key-sizes`), and one load can take 8 s or more on
+a slow machine.
 
 Start p11scope after the program has loaded its provider, and keep it
 running for a little while, to get its per-key rows.

@@ -123,11 +123,13 @@ impl SeatedLane {
         }
     }
 
-    /// The pending reason for a library the start went on without.
+    /// The pending reason for a library the start went on without; `Inert` when
+    /// no start succeeded.
     pub(crate) fn left_out_reason(self, path: &str, why: NotTracked) -> String {
         match self {
             Self::KeyTracking => scan_seal_left_out_reason(path, why),
-            Self::Ordinary | Self::Inert => scan_seal_ordinary_left_out_reason(path, why),
+            Self::Ordinary => scan_seal_ordinary_left_out_reason(path, why),
+            Self::Inert => scan_seal_unstarted_left_out_reason(path, why),
         }
     }
 

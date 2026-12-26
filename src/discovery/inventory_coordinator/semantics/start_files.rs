@@ -24,6 +24,8 @@ pub(crate) enum NotTracked {
     Changed,
     /// Nobody could say in time whether it has.
     NotChecked,
+    /// Reading it again failed.
+    Unreadable,
     /// Its file is the proven one; the start could not use it otherwise.
     Unusable,
 }
@@ -34,7 +36,8 @@ impl NotTracked {
         match answer {
             Ok(FileAnswer::Proven) => None,
             Ok(FileAnswer::Changed) => Some(Self::Changed),
-            Ok(FileAnswer::Reading | FileAnswer::Unreadable) | Err(_) => Some(Self::NotChecked),
+            Ok(FileAnswer::Reading) => Some(Self::NotChecked),
+            Ok(FileAnswer::Unreadable) | Err(_) => Some(Self::Unreadable),
         }
     }
 

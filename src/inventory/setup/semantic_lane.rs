@@ -435,6 +435,7 @@ pub(in crate::inventory) fn start_semantic_lane(
         &mut start,
     );
     let seated = match &lane {
+        _ if start.seated.is_none() => SeatedLane::Inert,
         Some(lane) if lane.is_live() && lane.key_tracking_linked() => SeatedLane::KeyTracking,
         _ => SeatedLane::Ordinary,
     };

@@ -20,7 +20,9 @@ versioned separately and are opaque, exact dispatch keys.
   scan and the setting of the hooks. A library with other bytes, or whose file
   could not be checked in time, is now left out alone and named in the report;
   the others are tracked in full. A deleted file with the same bytes is tracked
-  for the programs that still use it.
+  for the programs that still use it, except on an overlay file system (in a
+  container): there it cannot be checked again, so it is left out and named
+  as changed.
 - With `--module-only`, a function whose probe was refused is no longer also
   reported as one the file does not export.
 - A library line of `inventory` with a total now says for how many of its

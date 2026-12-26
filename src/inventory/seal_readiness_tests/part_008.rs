@@ -7,11 +7,18 @@ fn at_start(action: impl FnOnce() + 'static) {
     seal_startup_test::queue_start_hook(Box::new(action));
 }
 
-/// A new ctime, the same bytes.
+/// A new ctime, the same bytes. The kernel can give two quick changes one time.
 fn touch(path: &str) {
-    use std::os::unix::fs::PermissionsExt as _;
-    let mode = std::fs::metadata(path).unwrap().permissions().mode() ^ 0o100;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    let ctime = || {
+        let file = std::fs::metadata(path).unwrap();
+        (file.ctime(), file.ctime_nsec())
+    };
+    let before = ctime();
+    while ctime() == before {
+        let mode = std::fs::metadata(path).unwrap().permissions().mode() ^ 0o100;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
 }
 
 /// The rows of the libraries that the start went on without.
@@ -169,8 +176,8 @@ fn a_start_refused_for_a_file_that_is_proven_again_is_made_once_more() {
 }
 
 /// Libraries that change one after another, one with each try, do not hold the
-/// start: its time ends, and it goes on with those that are proven then. Each
-/// of the others is named once.
+/// start: its tries end soon after its time. When all of them were refused,
+/// there is no lane.
 #[test]
 fn libraries_that_change_one_after_another_do_not_hold_the_start() {
     let clock = crate::clock::posed::pose();
@@ -197,15 +204,131 @@ fn libraries_that_change_one_after_another_do_not_hold_the_start() {
     let took = crate::clock::elapsed(&began);
     drop(clock);
     // The first load, the time of the start with one load that it still
-    // allowed, and one load of the ordinary start.
-    let limit = super::START_FILES_TIME + 3 * load;
+    // allowed, the last try, and one load of the ordinary start.
+    let limit = super::START_FILES_TIME + 4 * load;
     assert!(took <= limit, "{took:?}, {journals:?}");
     assert_eq!(journals.last(), Some(&None), "{journals:?}");
     assert!(lane.is_none_or(|lane| lane.startup_failed()));
 }
 
-/// A file that nobody can answer for in time is not called a changed one. It
-/// goes alone, by name, and the wait ends with the start's time or a stop.
+/// A start for keys and sizes over three libraries, on a posed clock: the
+/// second try tracks the healthy one alone, with sizes, and the others are
+/// named. `before` runs ahead of the start, `at_load` in its first load.
+#[track_caller]
+fn tracks_the_healthy_one(
+    before: impl FnOnce(&str),
+    at_load: impl FnOnce(String, String) + 'static,
+    expected: impl Fn(&str, &str) -> Vec<(String, NotTracked)>,
+) {
+    let clock = crate::clock::posed::pose();
+    let [healthy, restless, other] = std::array::from_fn(|_| ProviderFixture::new());
+    let mut coordinator = coordinator();
+    coordinator.set_key_sizes_requested(true);
+    admit_all(
+        &mut coordinator,
+        &real_scan_modules(&[&healthy, &restless, &other]),
+    );
+    let restless = restless.manifest.module_path.clone();
+    let other = other.manifest.module_path.clone();
+    before(&restless);
+    let began = crate::clock::now();
+    let (lane, journals, pins) = seal_startup_test::with_start_queue(
+        Vec::new(),
+        vec![Err(FILE_REFUSED), Ok(tracking_lane())],
+        || {
+            let files = (restless.clone(), other.clone());
+            at_start(move || at_load(files.0, files.1));
+            let lane = start_for_keys(&mut coordinator, true);
+            (
+                lane,
+                seal_startup_test::take_start_journals(),
+                seal_startup_test::take_start_pins(),
+            )
+        },
+    );
+    let took = crate::clock::elapsed(&began);
+    drop(clock);
+    assert_eq!(journals, vec![Some(true); 2]);
+    assert!(lane.is_some_and(|lane| !lane.startup_failed()));
+    assert_eq!(paths_in(pins.last().unwrap()), sorted_paths(&[&healthy]));
+    let mut rows: Vec<_> = expected(&restless, &other)
+        .into_iter()
+        .map(|(path, why)| super::scan_seal_left_out_reason(&path, why))
+        .collect();
+    rows.sort();
+    assert_eq!(named_rows(&mut coordinator), rows);
+    let gaps = gaps_for_subject(&mut coordinator, "key sizes unavailable");
+    assert!(gaps.is_empty(), "{gaps:?}");
+    // The last try waited for nobody.
+    assert!(took >= super::START_FILES_TIME, "{took:?}");
+    assert!(took < super::START_FILES_TIME * 3 / 2, "{took:?}");
+}
+
+/// Never proven: it is touched in each pause of the wait for it.
+fn touch_all_the_time(path: &str) {
+    touch(path);
+    let path = path.to_string();
+    crate::clock::posed::meanwhile(move || touch(&path));
+}
+
+/// The wait after a refused try uses up the time of the start. The library it
+/// was for is left out, and the others still get their try.
+#[test]
+fn a_wait_after_a_refused_try_does_not_cost_the_others_their_start() {
+    tracks_the_healthy_one(
+        |_| {},
+        |restless, other| {
+            std::fs::write(other, b"other bytes").unwrap();
+            touch_all_the_time(&restless);
+        },
+        |restless, other| {
+            vec![
+                (restless.into(), NotTracked::NotChecked),
+                (other.into(), NotTracked::Changed),
+            ]
+        },
+    );
+}
+
+/// The wait before the first try uses up the time, and another library is
+/// touched during the load: it is left out without a further wait, and the
+/// others still get their try.
+#[test]
+fn a_wait_before_the_first_try_does_not_cost_the_others_their_start() {
+    tracks_the_healthy_one(
+        touch_all_the_time,
+        |_, other| touch(&other),
+        |restless, other| {
+            vec![
+                (restless.into(), NotTracked::NotChecked),
+                (other.into(), NotTracked::NotChecked),
+            ]
+        },
+    );
+}
+
+/// A manifest library that was left out of a start that then failed is not
+/// said to have changed before a start.
+#[test]
+fn a_library_left_out_of_a_failed_start_is_named_as_such() {
+    let healthy = ProviderFixture::new();
+    let changing = ProviderFixture::new();
+    let mut coordinator = coordinator();
+    coordinator.set_semantic_manifests(vec![healthy.write_manifest(), changing.write_manifest()]);
+    let refused = (0..3).map(|_| Err(FILE_REFUSED)).collect();
+    let lane = seal_startup_test::with_start_queue(Vec::new(), refused, || {
+        rewrite_at_start(&changing);
+        start_for_keys(&mut coordinator, false)
+    });
+    assert!(lane.is_none_or(|lane| lane.startup_failed()));
+    let path = &changing.manifest.module_path;
+    let row = format!("{path}: changed during the start of the semantic lane, which did not start");
+    let rows = named_rows(&mut coordinator);
+    assert!(rows.len() == 1 && rows[0].starts_with(&row), "{rows:?}");
+}
+
+/// A file that nobody can answer for in time is not called a changed one, and
+/// the wait for it ends with its time or a stop.
 #[test]
 fn a_file_without_an_answer_in_time_is_left_out_as_not_checked() {
     let clock = crate::clock::posed::pose();

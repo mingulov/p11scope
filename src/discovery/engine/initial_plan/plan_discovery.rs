@@ -239,7 +239,10 @@ pub(in crate::discovery::engine) fn discover_plan(
         // The pass counts its own opens against the snapshot (conservative
         // within the pass: drops are not subtracted; the fresh snapshot
         // bounds the drift every pass).
-        if crate::fd_budget::reserve_defers(reserve_tick.as_ref()) {
+        if crate::fd_budget::reserve_defers(
+            reserve_tick.as_ref(),
+            crate::fd_budget::VIEW_ADMISSION_FD_RESERVE,
+        ) {
             // Fix7: this pid and the unprocessed rest owe
             // a handles-first retry in the next round.
             for deferred_pid in &selected[index..] {

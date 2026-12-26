@@ -463,7 +463,7 @@
         }
         let tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot");
         assert!(
-            !crate::fd_budget::reserve_defers(Some(&tick)),
+            !crate::fd_budget::reserve_defers(Some(&tick), crate::fd_budget::VIEW_ADMISSION_FD_RESERVE),
             "the blocked table still admits the scan"
         );
         let (pins, skipped) =
@@ -587,7 +587,7 @@
         }
         let tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot");
         assert!(
-            !crate::fd_budget::reserve_defers(Some(&tick)),
+            !crate::fd_budget::reserve_defers(Some(&tick), crate::fd_budget::VIEW_ADMISSION_FD_RESERVE),
             "the blocked table still admits the scan"
         );
         let (pins, skipped) =
@@ -742,7 +742,7 @@
         }
         let tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot");
         assert!(
-            !crate::fd_budget::reserve_defers(Some(&tick)),
+            !crate::fd_budget::reserve_defers(Some(&tick), crate::fd_budget::VIEW_ADMISSION_FD_RESERVE),
             "the blocked table still admits the scan"
         );
         let (pins, skipped) =
@@ -828,7 +828,7 @@
         {
             let tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot");
             assert!(
-                !crate::fd_budget::reserve_defers(Some(&tick)),
+                !crate::fd_budget::reserve_defers(Some(&tick), crate::fd_budget::VIEW_ADMISSION_FD_RESERVE),
                 "the wide-open table admits the scan"
             );
             let mut table = HandleTable::new(crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES);

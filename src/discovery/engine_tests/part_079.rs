@@ -289,7 +289,7 @@ fn scan_and_pin_with_proof_debits_a_newly_parked_mount_table() {
         );
         let expect = u64::from(granted && legged);
         assert_eq!(
-            tick.opened_for_test(),
+            tick.opened(),
             expect,
             "granted={granted} legged={legged}: the scan debits exactly its new park"
         );
@@ -356,7 +356,7 @@ fn scan_retained_view_debits_a_newly_parked_mount_table() {
         );
         let expect = u64::from(granted && legged);
         assert_eq!(
-            tick.opened_for_test(),
+            tick.opened(),
             expect,
             "granted={granted} legged={legged}: the scan debits exactly its new park"
         );

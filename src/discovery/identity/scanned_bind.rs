@@ -211,6 +211,7 @@ pub(super) fn pin_scanned_view_objects_with(
         if crate::fd_budget::reserve_defers_next_open(
             reserve,
             scan_opens.saturating_add(park_extra),
+            crate::fd_budget::VIEW_ADMISSION_FD_RESERVE,
         ) {
             record_pin_stop(
                 &mut pinned,

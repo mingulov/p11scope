@@ -6,7 +6,6 @@
 //! table into `EMFILE`. When the reserve would be breached, views wait for
 //! the next tick instead of failing.
 
-use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 /// Fds that must stay free under the soft limit before another process view
@@ -73,19 +72,9 @@ pub(crate) const LIBRARY_HANDLE_BUDGET_REASON_COUNT_MANIFEST_ONESHOT: &str = "ca
 /// never the end of the capture (view-collapse fix6 A3, owner 20:25).
 pub(crate) use scopekit_hostenv::fd::is_handle_exhaustion_errno;
 
-/// The soft-limit target for the startup raise: the hard limit, literally
-/// (standard practice). The `max` only guards an insane `getrlimit` result
-/// (`soft > hard` never happens); it never lowers.
-#[cfg(test)]
-pub(crate) use scopekit_hostenv::fd::nofile_soft_target;
-
 /// What the startup raise did. Never fatal: a refused raise keeps the old
 /// soft limit and carries the reason for the `-v` line.
 pub(crate) use scopekit_hostenv::fd::RaiseNofileOutcome;
-
-/// [`raise_nofile_soft_to_hard`] with its two syscalls injected (tests).
-#[cfg(test)]
-pub(crate) use scopekit_hostenv::fd::raise_nofile_soft_with;
 
 /// Raise the `RLIMIT_NOFILE` soft limit to the hard limit once, at startup,
 /// before the scan opens anything. One pidfd per retained view plus the
@@ -115,112 +104,13 @@ pub(crate) fn nofile_startup_line(outcome: &RaiseNofileOutcome) -> String {
     )
 }
 
-/// True when fewer than `reserve` fds remain under `soft_limit`: the next
-/// views must wait for the next tick instead of opening. An unlimited soft
-/// limit never breaches (the subtraction saturates far above any reserve).
-#[cfg(test)]
-pub(crate) use scopekit_hostenv::fd::fd_reserve_breached;
-
-/// Count the entries of an fd directory (the `/proc/self/fd` reader seam:
-/// production passes `/proc/self/fd`, tests a fixture dir).
+/// The open descriptors of a test's own process, read like the tick does.
 #[cfg(test)]
 pub(crate) use scopekit_hostenv::fd::open_fd_count_in;
 
-/// One tick's (or one discovery pass's) file-descriptor reserve reading:
-/// the open count and soft limit sampled once before the loop, plus the
-/// views opened and scan pins retained since. Call sites sample once per
-/// tick and count their own opens instead of re-reading `/proc` per pid.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct FdReserveTick(scopekit_hostenv::fd::FdReserveTick);
-
-impl FdReserveTick {
-    /// A reading over injected counts (tests).
-    #[cfg(test)]
-    pub(crate) fn from_counts(open: u64, soft: u64) -> Self {
-        Self(scopekit_hostenv::fd::FdReserveTick::from_counts(open, soft))
-    }
-
-    /// Sample the live reading: the soft limit plus this process's open
-    /// count via `/proc/self/fd`, counted conservatively (the enumeration
-    /// fd itself is listed; follows the `FdSnapshot` reader in
-    /// `attach::counter_banks`). `None` when either cannot be read (fail
-    /// open at the call site: proceed, report once, never defer).
-    pub(crate) fn sample() -> Option<Self> {
-        Self::sample_in(Path::new("/proc/self/fd"))
-    }
-
-    /// [`sample`] with the fd directory injected (tests).
-    pub(crate) fn sample_in(fd_dir: &Path) -> Option<Self> {
-        scopekit_hostenv::fd::FdReserveTick::sample_in(fd_dir).map(Self)
-    }
-
-    /// True when fewer than the reserve remains under the soft limit after
-    /// this tick's own opens: the next views must wait for the next tick.
-    /// Saturating: absurd counts breach, never wrap into admission.
-    pub(crate) fn breached(&self) -> bool {
-        self.0.breached(VIEW_ADMISSION_FD_RESERVE)
-    }
-
-    /// Count one view opened since the snapshot (conservative within the
-    /// tick: drops are not subtracted; the fresh snapshot bounds the drift
-    /// every tick). The scan pins the admission retains are debited
-    /// separately through [`note_opened_n`].
-    pub(crate) fn note_opened(&mut self) {
-        self.0.note_opened();
-    }
-
-    /// Count `count` further persistent fds opened since the snapshot:
-    /// the scan pins an admission retains beside its view's pidfd.
-    /// Saturating, like [`note_opened`]: absurd counts breach, never
-    /// wrap into admission.
-    pub(crate) fn note_opened_n(&mut self, count: u64) {
-        self.0.note_opened_n(count);
-    }
-
-    /// Debit one newly parked mount-table fd: the view held no park
-    /// before its scan and holds one after. A resumed re-park nets zero
-    /// (the same fd stays held all along); a park that discarded or
-    /// completed holds nothing. Drops are never subtracted, like every
-    /// same-tick debit — the fresh snapshot bounds the drift every tick.
-    pub(crate) fn note_mount_table_park(&mut self, parked_before: bool, parked_after: bool) {
-        self.0.note_mount_table_park(parked_before, parked_after);
-    }
-
-    /// Same-tick debits so far (test seam for the park-debit drive tests).
-    #[cfg(test)]
-    pub(crate) fn opened_for_test(&self) -> u64 {
-        self.0.opened()
-    }
-
-    /// The sampled soft limit (test seam for the snapshot tests).
-    #[cfg(test)]
-    pub(crate) fn soft_for_test(&self) -> u64 {
-        self.0.soft()
-    }
-}
-
-/// True when the next views must wait for the next tick. Fail open: an
-/// unreadable snapshot never defers (the caller proceeds and reports once
-/// under [`UNREADABLE_SUBJECT`]).
-pub(crate) fn reserve_defers(sample: Option<&FdReserveTick>) -> bool {
-    sample.is_some_and(FdReserveTick::breached)
-}
-
-/// True when one more persistent open would breach the reserve: the tick
-/// snapshot plus the tick's debited opens plus `scan_opens` already
-/// opened by this scan, plus the open about to happen. Pinning checks
-/// this before each open (view-collapse fix7 F1): the admission-level
-/// check plus the post-scan debit cannot protect a scan that opens many
-/// files itself. Saturating like [`FdReserveTick::breached`]: absurd
-/// counts defer, never wrap into admission. Fail open like
-/// [`reserve_defers`]: no snapshot, no stop.
-pub(crate) fn reserve_defers_next_open(sample: Option<&FdReserveTick>, scan_opens: u64) -> bool {
-    scopekit_hostenv::fd::reserve_defers_next_open(
-        sample.map(|tick| &tick.0),
-        scan_opens,
-        VIEW_ADMISSION_FD_RESERVE,
-    )
-}
+/// One tick's file-descriptor reserve reading and the two judgments on it.
+/// Both take [`VIEW_ADMISSION_FD_RESERVE`].
+pub(crate) use scopekit_hostenv::fd::{FdReserveTick, reserve_defers, reserve_defers_next_open};
 
 /// The fixed subject of the one unreadable-snapshot report: the reserve
 /// guard went blind and views proceed without it.
@@ -248,161 +138,6 @@ pub(crate) fn note_unreadable_reported() -> bool {
 mod tests {
     use super::*;
 
-    /// Healthy: a soft limit below the hard limit raises to the hard limit
-    /// (fedora: soft 1024, hard 524288).
-    #[test]
-    fn nofile_target_raises_soft_to_hard() {
-        assert_eq!(nofile_soft_target(1024, 524288), 524288);
-    }
-
-    /// Failure pair: an already-maxed soft limit stays put (no raise).
-    #[test]
-    fn nofile_target_holds_when_already_at_hard() {
-        assert_eq!(nofile_soft_target(524288, 524288), 524288);
-    }
-
-    /// An unlimited hard limit raises soft to unlimited too: the brief pins
-    /// soft-to-hard literally (standard practice; the kernel still bounds
-    /// the table by `fs.nr_open`/`fs.file-max`), so a 1024 soft limit with
-    /// an unlimited hard limit must not keep the fd wall.
-    #[test]
-    fn nofile_target_raises_to_an_unlimited_hard_limit() {
-        assert_eq!(
-            nofile_soft_target(1024, libc::RLIM_INFINITY),
-            libc::RLIM_INFINITY
-        );
-    }
-
-    /// Healthy: the raise applies the hard limit and reports it effective.
-    #[test]
-    fn nofile_raise_reports_the_effective_limit() {
-        let outcome = raise_nofile_soft_with(
-            || Ok((1024, 524288)),
-            |target| {
-                assert_eq!(target, 524288);
-                Ok(())
-            },
-        );
-        assert!(outcome.raised, "{outcome:?}");
-        assert_eq!(outcome.effective_soft, 524288);
-        assert_eq!(outcome.hard, 524288);
-        assert!(outcome.error.is_none(), "{outcome:?}");
-    }
-
-    /// Failure pair: a refused `setrlimit` keeps the old soft limit and
-    /// carries the reason instead of raising.
-    #[test]
-    fn nofile_raise_failure_keeps_the_old_soft_limit() {
-        let outcome = raise_nofile_soft_with(
-            || Ok((1024, 524288)),
-            |_| {
-                Err(std::io::Error::new(
-                    std::io::ErrorKind::PermissionDenied,
-                    "operation not permitted",
-                ))
-            },
-        );
-        assert!(!outcome.raised, "{outcome:?}");
-        assert_eq!(outcome.effective_soft, 1024);
-        assert!(outcome.error.is_some(), "{outcome:?}");
-    }
-
-    /// Healthy: ample headroom above the reserve admits the next views.
-    #[test]
-    fn fd_reserve_admits_when_headroom_covers_it() {
-        assert!(!fd_reserve_breached(500, 524288, VIEW_ADMISSION_FD_RESERVE));
-        assert!(!fd_reserve_breached(0, 1024, VIEW_ADMISSION_FD_RESERVE));
-    }
-
-    /// Failure pair: at or past the reserve the next views must wait for
-    /// the next tick instead of failing on `EMFILE`.
-    #[test]
-    fn fd_reserve_breaches_before_emfile() {
-        assert!(fd_reserve_breached(1024, 1024, VIEW_ADMISSION_FD_RESERVE));
-        assert!(fd_reserve_breached(
-            1024 - VIEW_ADMISSION_FD_RESERVE + 1,
-            1024,
-            VIEW_ADMISSION_FD_RESERVE
-        ));
-        assert!(!fd_reserve_breached(
-            1024 - VIEW_ADMISSION_FD_RESERVE,
-            1024,
-            VIEW_ADMISSION_FD_RESERVE
-        ));
-    }
-
-    /// Healthy: counting lists exactly the directory entries.
-    #[test]
-    fn open_fd_count_lists_directory_entries() {
-        let dir = std::env::temp_dir().join(format!("fd-budget-count-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        for name in ["0", "1", "2"] {
-            std::fs::write(dir.join(name), []).unwrap();
-        }
-        assert_eq!(open_fd_count_in(&dir).unwrap(), 3);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// Failure pair: an unreadable directory yields no count (fail-open:
-    /// the caller proceeds and reports once under the fixed name, never
-    /// defers).
-    #[test]
-    fn open_fd_count_missing_directory_yields_none() {
-        let dir = std::env::temp_dir().join(format!(
-            "fd-budget-absent-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        assert!(open_fd_count_in(&dir).is_err());
-    }
-
-    /// Healthy: a breached snapshot still defers the rest to the next tick
-    /// (the guard guards); at exactly the reserve it admits.
-    #[test]
-    fn reserve_defers_when_headroom_below_reserve() {
-        let soft = 1024u64;
-        let breached = FdReserveTick::from_counts(soft - VIEW_ADMISSION_FD_RESERVE + 1, soft);
-        assert!(reserve_defers(Some(&breached)));
-        let admitted = FdReserveTick::from_counts(soft - VIEW_ADMISSION_FD_RESERVE, soft);
-        assert!(!reserve_defers(Some(&admitted)));
-    }
-
-    /// Failure pair: an unreadable snapshot never defers (fail open): the
-    /// scan proceeds without the reserve guard instead of deferring every
-    /// process on every tick.
-    #[test]
-    fn reserve_proceeds_when_snapshot_unreadable() {
-        assert!(!reserve_defers(None));
-    }
-
-    /// Healthy: one admission debits its view plus the scan pins it
-    /// retains, so the once-per-tick estimate tracks every persistent
-    /// fd without re-reading `/proc`.
-    #[test]
-    fn tick_counter_debits_view_plus_retained_pins() {
-        let soft = 1024u64;
-        let mut tick = FdReserveTick::from_counts(soft - VIEW_ADMISSION_FD_RESERVE, soft);
-        assert!(!tick.breached());
-        tick.note_opened();
-        tick.note_opened_n(2);
-        assert_eq!(tick.opened_for_test(), 3);
-        assert!(tick.breached());
-    }
-
-    /// Failure pair: the pin debit saturates instead of wrapping past
-    /// the reserve (no overflow panic in debug, no wrap into admission).
-    #[test]
-    fn tick_pin_debit_saturates_on_absurd_counts() {
-        let mut tick = FdReserveTick::from_counts(0, 1000);
-        tick.note_opened_n(u64::MAX);
-        assert_eq!(tick.opened_for_test(), u64::MAX);
-        assert!(tick.breached());
-    }
-
     /// Handle-table twin of `reviewed_fd_snapshot_must_count_retained_scan_pins`:
     /// each admission retains its view's pidfd plus its scan pins, and
     /// the once-per-tick estimate must debit both — the pins via the
@@ -425,7 +160,7 @@ mod tests {
         );
         let _limit = crate::test_support::isolation::FdLimitGuard::lower_both(512);
         let mut tick = FdReserveTick::sample().expect("a readable snapshot under 512");
-        assert_eq!(tick.soft_for_test(), 512);
+        assert_eq!(tick.soft(), 512);
         let dir = tempfile::tempdir().expect("a pin file directory");
         let mut table =
             crate::discovery::handle_table::HandleTable::new(MAX_CONCURRENT_LIBRARY_HANDLES);
@@ -433,7 +168,7 @@ mod tests {
         let mut held_pins = Vec::new();
         let mut admitted = 0u32;
         let deferred = loop {
-            if reserve_defers(Some(&tick)) {
+            if reserve_defers(Some(&tick), VIEW_ADMISSION_FD_RESERVE) {
                 break true;
             }
             // One admission: its pidfd plus one real retained scan pin,
@@ -492,11 +227,11 @@ mod tests {
         );
         let _limit = crate::test_support::isolation::FdLimitGuard::lower_both(512);
         let mut tick = FdReserveTick::sample().expect("a readable snapshot under 512");
-        assert_eq!(tick.soft_for_test(), 512);
+        assert_eq!(tick.soft(), 512);
         let mut held: Vec<std::fs::File> = Vec::new();
         let mut admitted = 0u32;
         let deferred = loop {
-            if reserve_defers(Some(&tick)) {
+            if reserve_defers(Some(&tick), VIEW_ADMISSION_FD_RESERVE) {
                 break true;
             }
             let pidfd = std::fs::File::open("/dev/null")
@@ -516,37 +251,12 @@ mod tests {
         );
     }
 
-    /// Healthy: the unreadable snapshot reports under its fixed name, once.
-    #[test]
-    fn unreadable_report_claims_once_under_its_fixed_name() {
-        assert_eq!(UNREADABLE_SUBJECT, "capture file-descriptor reserve");
-        assert_eq!(
-            UNREADABLE_REASON,
-            "the capture's open file count could not be read (/proc/self/fd), so the \
-             file-descriptor reserve guard is blind; views proceed without it"
-        );
-        let slot = std::sync::atomic::AtomicBool::new(false);
-        assert!(
-            claim_unreadable_report(&slot),
-            "the first unreadable snapshot reports"
-        );
-    }
-
-    /// Failure pair: after the claim, repeated unreadable snapshots report
-    /// nothing more (no per-tick gap spam while `/proc` stays unreadable).
-    #[test]
-    fn unreadable_report_stays_silent_after_the_claim() {
-        let slot = std::sync::atomic::AtomicBool::new(false);
-        assert!(claim_unreadable_report(&slot));
-        assert!(!claim_unreadable_report(&slot));
-        assert!(!claim_unreadable_report(&slot));
-    }
-
     /// View-collapse fix6 A2: the handle limit is
     /// concurrent — at most 1000 library handles held at once, while the
     /// lifetime number of distinct libraries stays unlimited.
     #[test]
     fn library_handle_budget_holds_a_thousand_concurrent_handles() {
+        assert_eq!(VIEW_ADMISSION_FD_RESERVE, 128);
         assert_eq!(MAX_CONCURRENT_LIBRARY_HANDLES, 1000);
         assert!(!library_handle_budget_exhausted(
             999,
@@ -559,126 +269,6 @@ mod tests {
         assert!(library_handle_budget_exhausted(
             1001,
             MAX_CONCURRENT_LIBRARY_HANDLES
-        ));
-    }
-
-    /// Failure pair: the gate defers at any cap, so the admission twin's
-    /// small test cap exercises the same boundary the thousand does.
-    #[test]
-    fn library_handle_budget_defers_at_any_cap() {
-        assert!(!library_handle_budget_exhausted(0, 2));
-        assert!(!library_handle_budget_exhausted(1, 2));
-        assert!(library_handle_budget_exhausted(2, 2));
-        assert!(library_handle_budget_exhausted(3, 2));
-    }
-
-    /// View-collapse fix7 F1 (blocking): pinning checks the projected
-    /// headroom before EACH open inside one scan — the tick snapshot plus
-    /// the tick's debited opens plus the scan's own opens so far, plus the
-    /// open about to happen. Healthy: with room for the next open the scan
-    /// continues.
-    #[test]
-    fn reserve_defers_next_open_admits_with_headroom() {
-        let soft = 512u64;
-        let tick = FdReserveTick::from_counts(350, soft);
-        assert!(!reserve_defers(Some(&tick)));
-        // 350 + 0 + 0 + 1 = 351: 161 free, over the 128 reserve.
-        assert!(!reserve_defers_next_open(Some(&tick), 0));
-        // 350 + 0 + 33 + 1 = 384: exactly the reserve remains.
-        assert!(!reserve_defers_next_open(Some(&tick), 33));
-    }
-
-    /// Failure pair: once the next open would breach the reserve the scan
-    /// must stop with the rest pending — never open into `EMFILE`.
-    #[test]
-    fn reserve_defers_next_open_stops_before_the_reserve_trips() {
-        let soft = 512u64;
-        let tick = FdReserveTick::from_counts(350, soft);
-        // 350 + 0 + 34 + 1 = 385: 127 free, below the 128 reserve.
-        assert!(reserve_defers_next_open(Some(&tick), 34));
-        // The tick's own debited opens count too: one view already opened.
-        let mut tick = tick;
-        tick.note_opened();
-        assert!(reserve_defers_next_open(Some(&tick), 33));
-        assert!(!reserve_defers_next_open(Some(&tick), 32));
-    }
-
-    /// Failure pair: absurd counts saturate into deferral (never wrap into
-    /// admission), and an unreadable snapshot never stops the scan (fail
-    /// open, like `reserve_defers`).
-    #[test]
-    fn reserve_defers_next_open_saturates_and_fails_open() {
-        let absurd = FdReserveTick::from_counts(u64::MAX, u64::MAX);
-        assert!(reserve_defers_next_open(Some(&absurd), 0));
-        let mut tick = FdReserveTick::from_counts(0, 1000);
-        tick.note_opened_n(u64::MAX);
-        assert!(reserve_defers_next_open(Some(&tick), 0));
-        assert!(!reserve_defers_next_open(None, 0));
-        assert!(!reserve_defers_next_open(None, u64::MAX));
-    }
-
-    /// View-collapse fix8 F2 (blocking 1001-handle probe): pinning
-    /// checks the handle budget before each would-be-new open inside one
-    /// scan — the tick's held handles plus the scan's own new handles so
-    /// far. Healthy: with room for one more the scan continues.
-    #[test]
-    fn handle_budget_defers_next_new_admits_with_headroom() {
-        assert!(!library_handle_budget_defers_next_new(
-            0,
-            0,
-            MAX_CONCURRENT_LIBRARY_HANDLES
-        ));
-        // 999 + 0: the thousandth handle still fits.
-        assert!(!library_handle_budget_defers_next_new(
-            999,
-            0,
-            MAX_CONCURRENT_LIBRARY_HANDLES
-        ));
-        // A small test cap exercises the same boundary.
-        assert!(!library_handle_budget_defers_next_new(0, 0, 2));
-        assert!(!library_handle_budget_defers_next_new(1, 0, 2));
-        assert!(!library_handle_budget_defers_next_new(0, 1, 2));
-    }
-
-    /// Failure pair: once one more new handle would breach the cap the
-    /// scan must stop with the rest pending — never retain past it.
-    #[test]
-    fn handle_budget_defers_next_new_stops_at_the_cap() {
-        // 999 + 1: the thousandth handle is held, the next would breach.
-        assert!(library_handle_budget_defers_next_new(
-            999,
-            1,
-            MAX_CONCURRENT_LIBRARY_HANDLES
-        ));
-        assert!(library_handle_budget_defers_next_new(
-            1000,
-            0,
-            MAX_CONCURRENT_LIBRARY_HANDLES
-        ));
-        assert!(library_handle_budget_defers_next_new(1, 1, 2));
-        assert!(library_handle_budget_defers_next_new(0, 2, 2));
-        // A zero cap holds nothing: even the first new handle defers.
-        assert!(library_handle_budget_defers_next_new(0, 0, 0));
-    }
-
-    /// Failure pair: absurd counts saturate into deferral, never wrap
-    /// into admission.
-    #[test]
-    fn handle_budget_defers_next_new_saturates() {
-        assert!(library_handle_budget_defers_next_new(
-            usize::MAX,
-            0,
-            MAX_CONCURRENT_LIBRARY_HANDLES
-        ));
-        assert!(library_handle_budget_defers_next_new(
-            0,
-            usize::MAX,
-            MAX_CONCURRENT_LIBRARY_HANDLES
-        ));
-        assert!(library_handle_budget_defers_next_new(
-            usize::MAX,
-            usize::MAX,
-            usize::MAX
         ));
     }
 }

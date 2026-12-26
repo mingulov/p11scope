@@ -118,7 +118,10 @@ impl Engine {
             // before another view opens. The tick counts its own opens
             // against the snapshot (conservative within the tick: staged
             // yields and scan-failed drops are not subtracted).
-            if crate::fd_budget::reserve_defers(reserve_tick.as_ref()) {
+            if crate::fd_budget::reserve_defers(
+                reserve_tick.as_ref(),
+                crate::fd_budget::VIEW_ADMISSION_FD_RESERVE,
+            ) {
                 for deferred_pid in std::iter::once(pid).chain(unprocessed.by_ref()) {
                     self.mark_unattempted_fresh(deferred_pid, ledger);
                     // Fix7: the rest owe a handles-first

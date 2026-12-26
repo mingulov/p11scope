@@ -46,6 +46,9 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- A provider or manifest on which another program holds a write lease (a file
+  served over SMB or NFS) is reported as unreadable at once, instead of holding
+  p11scope until the lease is broken.
 - A misspelled `--module` file is reported as matching nothing also when a
   watched library on another file system has the same inode number.
 - An `--exclude-module` input that excluded only files of programs too short

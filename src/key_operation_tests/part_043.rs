@@ -36,7 +36,15 @@ fn keymeta_failed_and_cancelled_prove_nothing() {
     let origin = EffectOrigin::from(&c);
     let before = ctx.sink.len();
     ctx.edge
-        .observe_joint(&c, &origin, &[receipt2], &mut ctx.sink);
+        .observe_joint_with_resources(
+            &c,
+            &origin,
+            &[receipt2],
+            &crate::keymeta::CompletionEvidence::NONE,
+            false,
+            &mut ctx.sink,
+        )
+        .expect("joint replay");
     assert_eq!(ctx.sink.len(), before + 2, "replacement emits end+start");
     for effect in &ctx.sink[before..] {
         ctx.keyuse

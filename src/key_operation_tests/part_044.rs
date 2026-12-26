@@ -135,7 +135,16 @@ fn keymeta_edge_corroboration_slot() {
     let mut sink = Vec::new();
     let c = init("C_SignInit", 7, 0x0001, 100);
     let origin = EffectOrigin::from(&c);
-    edge.observe_joint(&c, &origin, &[], &mut sink);
+    edge
+        .observe_joint_with_resources(
+            &c,
+            &origin,
+            &[],
+            &crate::keymeta::CompletionEvidence::NONE,
+            false,
+            &mut sink,
+        )
+        .expect("joint replay");
     let mut c = op("C_Sign", 7, 200);
     c.rv = CkRv::BUFFER_TOO_SMALL.0;
     let origin = EffectOrigin::from(&c);
@@ -190,7 +199,16 @@ fn keymeta_edge_query_value_drops() {
     let mut sink = Vec::new();
     let c = init("C_SignInit", 7, 0x0001, 100);
     let origin = EffectOrigin::from(&c);
-    edge.observe_joint(&c, &origin, &[], &mut sink);
+    edge
+        .observe_joint_with_resources(
+            &c,
+            &origin,
+            &[],
+            &crate::keymeta::CompletionEvidence::NONE,
+            false,
+            &mut sink,
+        )
+        .expect("joint replay");
     let mut c = op("C_Sign", 7, 200);
     c.capture = query_capture();
     let origin = EffectOrigin::from(&c);
@@ -243,7 +261,16 @@ fn keymeta_edge_failed_terminal_carries_no_length() {
     let mut sink = Vec::new();
     let c = init("C_VerifyInit", 7, 0x1044, 100);
     let origin = EffectOrigin::from(&c);
-    edge.observe_joint(&c, &origin, &[], &mut sink);
+    edge
+        .observe_joint_with_resources(
+            &c,
+            &origin,
+            &[],
+            &crate::keymeta::CompletionEvidence::NONE,
+            false,
+            &mut sink,
+        )
+        .expect("joint replay");
     let mut c = op("C_Verify", 7, 200);
     c.rv = CkRv::SIGNATURE_INVALID.0;
     let origin = EffectOrigin::from(&c);

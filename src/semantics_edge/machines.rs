@@ -46,7 +46,6 @@ impl EdgeSemantics {
             );
             self.started = self.started.saturating_add(1);
             self.unknown = self.unknown.saturating_add(1);
-            self.id_exhaustions = self.id_exhaustions.saturating_add(1);
             return;
         };
         if !self.active.contains_key(&key) {
@@ -204,7 +203,6 @@ impl EdgeSemantics {
         self.started = self.started.saturating_add(1);
         self.completed = self.completed.saturating_add(1);
         let Some(generation) = self.alloc_generation() else {
-            self.id_exhaustions = self.id_exhaustions.saturating_add(1);
             return;
         };
         if S::WANTS_EFFECTS {

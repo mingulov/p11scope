@@ -132,7 +132,6 @@ impl ModelState {
             (s, call.function),
             DeferredOrigin {
                 ticket: token,
-                position: call.key.admission(),
                 function: call.function,
                 domain: call.domain,
                 generation: call.snapshot.generation,

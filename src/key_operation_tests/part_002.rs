@@ -350,7 +350,6 @@ fn assert_s1_equal(joint: &EdgeSemantics, direct: &EdgeSemantics) {
             joint.unknown(),
             joint.orphans(),
             joint.dropped(),
-            joint.id_exhaustions(),
         ),
         (
             direct.calls(),
@@ -361,7 +360,6 @@ fn assert_s1_equal(joint: &EdgeSemantics, direct: &EdgeSemantics) {
             direct.unknown(),
             direct.orphans(),
             direct.dropped(),
-            direct.id_exhaustions(),
         ),
         "S1 counters match"
     );

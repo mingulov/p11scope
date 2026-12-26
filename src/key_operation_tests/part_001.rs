@@ -384,7 +384,6 @@ fn key_operation_identity_never_wraps() {
     let origin = EffectOrigin::from(&c);
     edge.observe_with_effects(&c, &origin, &mut sink);
     assert_eq!(sink.len(), before, "N+1 mints no recycled identity");
-    assert_eq!(edge.id_exhaustions(), 1);
     // The refused Init still started per S1 (OK return) but its end is
     // honestly unknown: no machine, no invented completion.
     assert_eq!((edge.started(), edge.unknown()), (2, 1));
@@ -403,7 +402,6 @@ fn key_operation_identity_never_wraps() {
     let origin = EffectOrigin::from(&c);
     edge.observe_with_effects(&c, &origin, &mut sink);
     assert_eq!(sink.len(), before, "exhausted direct mints nothing");
-    assert_eq!(edge.id_exhaustions(), 1);
     // A direct call completes inside its own call: no tracking is
     // needed, so the definite S1 completion stands without an effect.
     assert_eq!((edge.started(), edge.completed()), (2, 2));

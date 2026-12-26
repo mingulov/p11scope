@@ -844,7 +844,15 @@ fn keymeta_failed_init_attributes_nothing() {
     c.rv = CkRv::GENERAL_ERROR.0;
     let origin = EffectOrigin::from(&c);
     ctx.edge
-        .observe_joint(&c, &origin, &[receipt], &mut ctx.sink);
+        .observe_joint_with_resources(
+            &c,
+            &origin,
+            &[receipt],
+            &crate::keymeta::CompletionEvidence::NONE,
+            false,
+            &mut ctx.sink,
+        )
+        .expect("joint replay");
     assert!(ctx.sink.is_empty(), "a failed Init emits nothing");
     let c = op("C_Sign", 7, 200);
     let origin = EffectOrigin::from(&c);

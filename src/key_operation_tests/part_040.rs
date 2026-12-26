@@ -595,7 +595,15 @@ impl KeymetaCtx {
         let origin = EffectOrigin::from(&c);
         let before = self.sink.len();
         self.edge
-            .observe_joint(&c, &origin, receipts, &mut self.sink);
+            .observe_joint_with_resources(
+                &c,
+                &origin,
+                receipts,
+                &crate::keymeta::CompletionEvidence::NONE,
+                false,
+                &mut self.sink,
+            )
+            .expect("joint replay");
         assert_eq!(self.sink.len(), before + 1, "{init_name} starts");
         for effect in &self.sink[before..] {
             self.keyuse

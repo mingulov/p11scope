@@ -162,7 +162,6 @@ impl ModelState {
                 (session, index),
                 DeferredOrigin {
                     ticket: CallToken(60_000 + u64::from(index)),
-                    position: 0,
                     function: 0,
                     domain,
                     generation: 0,

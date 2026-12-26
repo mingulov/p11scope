@@ -704,11 +704,27 @@ fn key_operation_cross_instance_operation_identity() {
     let mut sink = Vec::new();
     let c = init("C_SignInit", 7, RSA_PKCS, 100);
     let origin = EffectOrigin::from(&c);
-    ea.observe_joint(&c, &origin, &[], &mut sink);
+    ea.observe_joint_with_resources(
+        &c,
+        &origin,
+        &[],
+        &crate::keymeta::CompletionEvidence::NONE,
+        false,
+        &mut sink,
+    )
+    .expect("joint replay");
     let start_a = sink.last().cloned().unwrap();
     let c = init("C_VerifyInit", 7, AES_GCM, 100);
     let origin = EffectOrigin::from(&c);
-    eb.observe_joint(&c, &origin, &[], &mut sink);
+    eb.observe_joint_with_resources(
+        &c,
+        &origin,
+        &[],
+        &crate::keymeta::CompletionEvidence::NONE,
+        false,
+        &mut sink,
+    )
+    .expect("joint replay");
     let start_b = sink.last().cloned().unwrap();
     assert_eq!(
         started(&start_a).0,
@@ -832,7 +848,16 @@ fn key_operation_cross_instance_operation_identity() {
     let mut sink = Vec::new();
     let c = init("C_SignInit", 7, RSA_PKCS, 100);
     let origin = EffectOrigin::from(&c);
-    edge.observe_joint(&c, &origin, &[], &mut sink);
+    edge
+        .observe_joint_with_resources(
+            &c,
+            &origin,
+            &[],
+            &crate::keymeta::CompletionEvidence::NONE,
+            false,
+            &mut sink,
+        )
+        .expect("joint replay");
     let start = sink.last().cloned().unwrap();
     keyuse.observe_effect(a, &start, Some(&mut assoc_ledger), None);
     keyuse.observe_effect(a, &start, Some(&mut assoc_ledger), None);

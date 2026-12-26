@@ -614,7 +614,16 @@ fn keymeta_gap_promotes_blank_row_to_v9_with_shape() {
     let start = init("C_SignInit", 7, RSA_PKCS, 50);
     let origin = EffectOrigin::from(&start);
     let before = sink.len();
-    edge.observe_joint(&start, &origin, &[receipt], &mut sink);
+    edge
+        .observe_joint_with_resources(
+            &start,
+            &origin,
+            &[receipt],
+            &crate::keymeta::CompletionEvidence::NONE,
+            false,
+            &mut sink,
+        )
+        .expect("joint replay");
     assert_eq!(sink.len(), before + 1, "the sign starts");
     for effect in &sink[before..] {
         keyuse.observe_effect(instance, effect, Some(&mut ledger), None);

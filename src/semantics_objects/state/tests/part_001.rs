@@ -674,7 +674,6 @@
             .get(&(fx.session, target))
             .expect("record stored under (origin session, target)");
         assert_eq!(record.ticket, token);
-        assert_eq!(record.position, fx.state.pending[&token].key.admission());
         assert_eq!(record.function, target);
         assert_eq!(record.domain, fx.domain);
         assert_eq!(record.generation, fx.state.domains[&fx.domain].generation);

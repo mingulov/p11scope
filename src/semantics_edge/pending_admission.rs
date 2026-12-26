@@ -119,7 +119,6 @@ impl EdgeSemantics {
                         PendingCall {
                             call: cursor.call.clone(),
                             origin,
-                            origin_pos: None,
                             sequence,
                             resource,
                         },

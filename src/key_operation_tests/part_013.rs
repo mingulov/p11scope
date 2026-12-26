@@ -417,7 +417,16 @@ fn key_operation_schema_contract() {
         let mut start_sink = Vec::new();
         let c = init("C_SignInit", 7, RSA_PKCS, 800_000 + n as u64 * 10);
         let origin = EffectOrigin::from(&c);
-        shape_edge.observe_joint(&c, &origin, std::slice::from_ref(&receipt), &mut start_sink);
+        shape_edge
+            .observe_joint_with_resources(
+                &c,
+                &origin,
+                std::slice::from_ref(&receipt),
+                &crate::keymeta::CompletionEvidence::NONE,
+                false,
+                &mut start_sink,
+            )
+            .expect("joint replay");
         assert_eq!(start_sink.len(), 1);
         for effect in &start_sink {
             shape_keyuse.observe_effect(instance, effect, Some(&mut assoc_ledger), None);

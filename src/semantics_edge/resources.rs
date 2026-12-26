@@ -55,21 +55,18 @@ const _: () = {
     assert!(std::mem::size_of::<super::OpMachine>() == 88);
     assert!(std::mem::size_of::<super::EdgeMechStat>() == 104);
     // Final lease-bearing layouts, rather than the earlier probe types.
-    // Each record carries its originating H0 position (`Option<u64>`
-    // has no niche: +16 over the pre-position layout).
-    assert!(std::mem::size_of::<super::PendingCall>() == 160);
-    assert!(std::mem::size_of::<super::AsyncId>() == 176);
+    assert!(std::mem::size_of::<super::PendingCall>() == 144);
+    assert!(std::mem::size_of::<super::AsyncId>() == 160);
     assert!(std::mem::size_of::<crate::semantics_objects::AsyncValue>() == 8);
     assert!(std::mem::size_of::<ResourceLease>() == 16);
     assert!(std::mem::align_of::<crate::inventory_semantics::SemanticProviderTarget>() <= 8);
     assert!(std::mem::size_of::<crate::inventory_semantics::SemanticProviderTarget>() <= 1024);
     assert!(std::mem::size_of::<(u16, Option<u64>)>() == 24);
     assert!(std::mem::size_of::<String>() == 24);
-    // H9 adds the `id_exhaustions` u64 (368 = 360 + 8); the base
-    // charge below still dominates the struct plus empty roots.
-    // Test builds add one `Cell<usize>` budgeted-read counter (+8);
-    // the production layout stays 368.
-    assert!(std::mem::size_of::<super::EdgeSemantics>() == if cfg!(test) { 376 } else { 368 });
+    // The base charge below still dominates the struct plus empty
+    // roots. Test builds add one `Cell<usize>` budgeted-read counter
+    // (+8); the production layout stays 360.
+    assert!(std::mem::size_of::<super::EdgeSemantics>() == if cfg!(test) { 368 } else { 360 });
     assert!(OPEN_NODE + 32 <= OPEN_BINDING_CHARGE);
     assert!(ACTIVE_NODE + 32 <= ACTIVE_MACHINE_CHARGE);
     assert!(MECHANISM_NODE + 32 <= MECHANISM_CHARGE);

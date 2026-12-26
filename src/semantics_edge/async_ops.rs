@@ -109,7 +109,6 @@ impl EdgeSemantics {
                         owner: Some(call.session),
                         call: pending.call,
                         origin: pending.origin,
-                        origin_pos: pending.origin_pos,
                         sequence,
                         resource: pending.resource,
                     },
@@ -168,9 +167,6 @@ impl EdgeSemantics {
             PendingCall {
                 call: call.clone(),
                 origin,
-                // No H0 channel yet: S1Only queueing stores no
-                // origin position. Joint replay will supply it.
-                origin_pos: None,
                 sequence,
                 resource,
             },

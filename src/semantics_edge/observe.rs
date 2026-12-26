@@ -29,25 +29,6 @@ impl EdgeSemantics {
         self.observe_inner(call, origin, &[], &CompletionEvidence::NONE, false, sink)
     }
 
-    /// Joint replay (H9): the same single pass, plus this call's
-    /// positional key receipts (at most two) for the machines and
-    /// direct operations it starts. S1Only reduction passes none —
-    /// receipts exist only under sealed object proof.
-    // Guarded (N1): reachable only through Joint seal/failure
-    // delivery, which needs installed receipts + an H8 driver.
-    // Production replay reserves first (N14); this stays for
-    // unit-test reducers without a pool.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn observe_joint<S: OperationSink>(
-        &mut self,
-        call: &SemanticCall,
-        origin: &EffectOrigin,
-        keys: &[KeyReceipt],
-        sink: &mut S,
-    ) -> u64 {
-        self.observe_inner(call, origin, keys, &CompletionEvidence::NONE, false, sink)
-    }
-
     /// Joint replay with H3 resource reservation (N14): prepares the
     /// growth reservation BEFORE the single replay pass (fallback
     /// passes no receipts). On refusal returns Err WITHOUT

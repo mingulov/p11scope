@@ -705,10 +705,6 @@ enum DeferredInput {
 struct DeferredOrigin {
     /// Origin ticket (F1): the cross-side deferred key.
     ticket: CallToken,
-    /// Origin H0 position (F1): the origin key's admission ordinal.
-    /// First production reader lands with the Q2 seal path.
-    #[cfg_attr(not(test), allow(dead_code))]
-    position: u64,
     /// Origin catalog function (F1).
     /// First production reader lands with the Q2 seal path.
     #[cfg_attr(not(test), allow(dead_code))]

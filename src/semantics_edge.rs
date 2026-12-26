@@ -198,8 +198,7 @@ struct OpMachine {
     /// no two machines — live or dead — share one, so an async
     /// record's captured generation identifies its originating
     /// machine exactly, across sessions (F2). Checked allocation:
-    /// exhaustion refuses the new identity (counted in
-    /// [`EdgeSemantics::id_exhaustions`]) instead of wrapping.
+    /// exhaustion refuses the new identity instead of wrapping.
     generation: u64,
     /// At most one fixed key receipt for the `Init` that started
     /// this machine (H9): bound positionally at replay, fixed for
@@ -451,13 +450,6 @@ struct CallOrigin {
 struct PendingCall {
     call: SemanticCall,
     origin: CallOrigin,
-    /// Originating H0 admission position for Joint-replayed
-    /// originals; `None` for S1Only or unassociated starts. The
-    /// Activation compares this to the redeemed origin's position:
-    /// same origin means equal positions.
-    /// First production reader lands with the Activation's receipt gate.
-    #[cfg_attr(not(test), allow(dead_code))]
-    origin_pos: Option<u64>,
     sequence: u64,
     // Payload fields precede the move-only owner: refund after destruction.
     resource: Option<ResourceLease>,
@@ -473,22 +465,8 @@ struct AsyncId {
     owner: Option<u64>,
     call: SemanticCall,
     origin: CallOrigin,
-    /// The pending record's H0 position, carried over at the GetID
-    /// mint — never re-snapshotted, like `origin`.
-    /// First production reader lands with the Activation's receipt gate.
-    #[cfg_attr(not(test), allow(dead_code))]
-    origin_pos: Option<u64>,
     sequence: u64,
     resource: Option<ResourceLease>,
-}
-
-/// Same-origin check for an S1 async record against a redeemed
-/// origin (CP-3a groundwork): both sides must carry the origin's H0
-/// position and they must be equal. An unknown (S1Only) side never
-/// confirms.
-#[cfg_attr(not(test), allow(dead_code))] // First production caller: the Activation's receipt gate.
-fn same_origin_position(stored: Option<u64>, redeemed: Option<u64>) -> bool {
-    matches!((stored, redeemed), (Some(a), Some(b)) if a == b)
 }
 
 /// First-wins PENDING routing (§3.5): preflight reserves exactly the
@@ -586,12 +564,6 @@ pub(crate) struct EdgeSemantics {
     /// allocation, so generations identify lifetimes edge-wide and
     /// never wrap or recycle.
     machine_seq: u64,
-    /// New identities refused past `u64::MAX`: the affected Init
-    /// counts started-then-unknown (no machine, no effect); an
-    /// exhausted direct call keeps its definite in-call completion
-    /// but emits no effect. Conservation reads effects against
-    /// counters minus this term.
-    id_exhaustions: u64,
     /// Authorized calls with effective semantic content (every `*Init`,
     /// operational, direct, lifecycle, cancel, and async call that
     /// passed the downgrade gates — NOT a synonym for operations).
@@ -817,13 +789,6 @@ impl EdgeSemantics {
     }
     pub(crate) fn unknown(&self) -> u64 {
         self.unknown
-    }
-    // Live-loop carry (T4): read only by staged tests until the
-    // projection carries exhaustion as a coverage fact. Kept ungated
-    // (not cfg(test)) so the counter field stays read in all builds.
-    #[allow(dead_code)]
-    pub(crate) fn id_exhaustions(&self) -> u64 {
-        self.id_exhaustions
     }
     pub(crate) fn orphans(&self) -> u64 {
         self.orphans

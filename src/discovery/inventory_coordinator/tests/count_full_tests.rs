@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Only so many counts may wait for one publication. The calls of a count
 //! that cannot wait are named in a gap: once, and the row says that it is
 //! complete only through the reading before them.

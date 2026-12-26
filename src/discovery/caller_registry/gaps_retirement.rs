@@ -6,8 +6,9 @@ use super::*;
 
 /// One counter of the kernel: the entries of one process image into the
 /// hooked functions of one file, as one loaded BPF object counts them. A
-/// provider with functions in two files has two of them for one row, and no
-/// call is in both.
+/// provider with functions in two files has two of them for one row. The row
+/// counts entries, so a function of one file that calls into the other counts
+/// in both, like a nested call within one file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct CounterKey {
     pub(crate) image: DomainCookie,

@@ -89,7 +89,9 @@ class ReleaseSealTests(unittest.TestCase):
         self.assert_probe_refused(run)
         dumped = run.environment_dump.read_text()
         pairs = [line.split("=", 1) for line in dumped.splitlines() if "=" in line]
-        self.assertEqual(sorted(name for name, _ in pairs), EXPECTED["sealed_environment"], dumped)
+        # Where sh is bash, the shell itself adds these two.
+        names = sorted(name for name, _ in pairs if name not in ("SHLVL", "_"))
+        self.assertEqual(names, EXPECTED["sealed_environment"], dumped)
         for name in planted:
             self.assertNotIn(name + "=", dumped)
         environment = dict(pairs)
@@ -100,6 +102,13 @@ class ReleaseSealTests(unittest.TestCase):
         head = run.fixture.command(["git", "-C", str(run.repo), "rev-parse", "HEAD"])
         self.assertEqual(head.returncode, 0, head.stderr)
         self.assertEqual(run.fact("head"), head.stdout.strip(), run.diagnostic())
+
+    def test_release_seals_where_sh_is_bash(self):
+        fixture = ReleaseSealFixture(self.base / "bash")
+        (fixture.fake_bin / "sh").symlink_to("/usr/bin/bash")
+        run = fixture.run_to_sudo_probe()
+        self.assert_probe_refused(run)
+        self.assertEqual(run.tripped(), "sudo\n", run.diagnostic())
 
     def test_release_cargo_home_bin_closure_is_complete_and_refuses_shadows(self):
         safe = self.run_driver("safe")

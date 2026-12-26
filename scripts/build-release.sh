@@ -429,7 +429,8 @@ receipt_verify_seal() {
     [ "${LC_ALL-}" = C ] || return 1
     receipt_validate_tmpdir "${TMPDIR-}" || return 1
     [ ! -L "$t4_bin" ] && [ -d "$t4_bin" ] || return 1
-    [ "$(env | awk -F= '/^[A-Za-z_][A-Za-z0-9_]*=/ { print $1 }' | LC_ALL=C sort)" \
+    # Where sh is bash, the shell itself adds SHLVL and `_`.
+    [ "$(env | awk -F= '/^[A-Za-z_][A-Za-z0-9_]*=/ && $1 != "SHLVL" && $1 != "_" { print $1 }' | LC_ALL=C sort)" \
         = "$RECEIPT_SEALED_ENVIRONMENT" ] || return 1
     [ "$(stat -Lc %u:%a "$t4_bin")" = "$(id -u):700" ] || return 1
     [ "$(ls -A1 "$t4_bin")" = "$(printf '%s\n' $RECEIPT_TOOL_INVENTORY)" ] || return 1

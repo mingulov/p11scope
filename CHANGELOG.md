@@ -19,6 +19,9 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- `scripts/build-release.sh` works where `/bin/sh` is bash, such as on Fedora
+  and Rocky Linux; it refused there with "unsealed or forged release
+  environment".
 - With `profile --counter-mode` and `run --mode metrics --counter-mode`,
   the report gave the time a library was hooked as the start of counting, but counting began some
   milliseconds later, so a few calls right after the hook were missing without

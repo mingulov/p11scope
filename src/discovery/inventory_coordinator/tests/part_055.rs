@@ -188,3 +188,24 @@ fn a_cgroup_pass_short_of_work_counts_a_part_and_goes_on() {
 }
 
 const TOO_FEW_FOR_SIX: usize = 1 << 16;
+
+#[test]
+fn a_cgroup_pass_short_of_work_does_not_claim_completeness() {
+    for units in [1 << 11, 1 << 13, 1 << 14, 1 << 15] {
+        let mut scene = OwnCopies::new(6);
+        scene.scan_limit = 2;
+        scene.work_units = units;
+        for pass in 0..5 {
+            let rows = scene.pass();
+            if scene.hooked().len() < 6 {
+                for reason in &rows {
+                    assert!(
+                        !reason.starts_with("attribution complete"),
+                        "{units} units, pass {pass}, hooked {:?}: {reason}",
+                        scene.hooked()
+                    );
+                }
+            }
+        }
+    }
+}

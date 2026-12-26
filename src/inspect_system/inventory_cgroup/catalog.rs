@@ -64,6 +64,9 @@ impl CgroupCollection {
                 ScopedCollectionGap::ScanIncomplete,
             ));
         }
+        // A pass that ran out of work, or scanned nobody, can claim nothing
+        // about what the others map.
+        let examined_nothing = self.out_of_work() || collection.selected.is_empty();
         // No transaction scope gap is pushed here: per-pass
         // continuation is signaled by the driver warning and the
         // live terminal gap (both render current progress), while
@@ -79,9 +82,9 @@ impl CgroupCollection {
             self.policy,
             self.admission_scope,
         );
-        // Nothing is complete while members wait, or while the walk returned
-        // only a part of the cgroup.
-        if !not_looked.is_empty() || !self.whole_scope {
+        // Nothing is complete while members wait, while the walk returned
+        // only a part of the cgroup, or after such a pass.
+        if !not_looked.is_empty() || !self.whole_scope || examined_nothing {
             catalog
                 .notes
                 .retain(|gap| gap.subject != "discovery capped");

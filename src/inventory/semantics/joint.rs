@@ -10,7 +10,7 @@ use crate::attach::{AttachedSemanticSet, BirthObservationRefusal, Session, Sessi
 use crate::discovery::caller_registry::CallerId;
 use crate::discovery::caller_registry::instance_input::JointFeedTarget;
 use crate::discovery::engine::inventory_coordinator::admission::demand::{
-    AttemptedDemand, DemandAllowance, DemandBindVerdict,
+    DemandAllowance, DemandBindVerdict,
 };
 use crate::discovery::engine::inventory_coordinator::semantics::{
     SemanticCallerBinding, SemanticRefreshAttempt,
@@ -686,14 +686,16 @@ fn run_demand_binding_step(
     if admission.attempted.is_empty() {
         return;
     }
-    let eligible: BTreeSet<CallerId> = admission
+    let called: BTreeMap<CallerId, _> = admission
         .attempted
         .iter()
-        .map(AttemptedDemand::caller)
+        .map(|attempted| (attempted.caller(), attempted.image()))
         .collect();
+    let eligible: BTreeSet<CallerId> = called.keys().copied().collect();
     let mut verdicts: BTreeMap<CallerId, DemandBindVerdict> = BTreeMap::new();
     for attempt in coordinator.demand_refresh_attempts(lane, &eligible) {
-        let verdict = demand_attempt_verdict(coordinator, lane, raw, producers, &attempt);
+        let image = called.get(&attempt.caller).copied();
+        let verdict = demand_attempt_verdict(coordinator, lane, raw, producers, &attempt, image);
         verdicts
             .entry(attempt.caller)
             .and_modify(|current| *current = merge_demand_verdict(*current, verdict))
@@ -712,13 +714,14 @@ fn demand_attempt_verdict(
     raw: &mut crate::semantics_objects::journal::joint_driver::RawJointQuantum,
     producers: &SessionDrainProducers,
     attempt: &SemanticRefreshAttempt,
+    called: Option<p11scope_ebpf_common::ImageIdentity>,
 ) -> DemandBindVerdict {
     let Some(module) = attempt.module.clone() else {
         coordinator.semantic_admission_refused(attempt.caller, "provider_mapping_unproven");
         return DemandBindVerdict::NoModule;
     };
     let Some(candidate) =
-        coordinator.prepare_legacy_semantic_candidate(attempt.caller, lane.domain())
+        coordinator.prepare_called_semantic_candidate(attempt.caller, lane.domain(), called)
     else {
         coordinator.semantic_admission_refused(attempt.caller, "caller_custody_unproven");
         return DemandBindVerdict::CustodyRefused;
@@ -783,7 +786,14 @@ fn bind_semantic_callers_with_q(
     } else if let Some((raw, producers)) = collected.as_mut() {
         run_demand_binding_step(coordinator, lane, raw, producers);
     }
-    for attempt in coordinator.semantic_refresh_attempts(lane, None, |_| true) {
+    // With a cgroup a pass or a recorded call proves who is in it; the
+    // others have nothing to be bound by here.
+    let attempts = if coordinator.scope_needs_no_member_proof() {
+        coordinator.semantic_refresh_attempts(lane, None, |_| true)
+    } else {
+        Vec::new()
+    };
+    for attempt in attempts {
         let Some(module) = attempt.module else {
             coordinator.semantic_admission_refused(attempt.caller, "provider_mapping_unproven");
             continue;

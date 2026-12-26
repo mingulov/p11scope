@@ -9,6 +9,15 @@ pub(super) enum AdmissionScope {
     Pid(u32),
     System,
     Cgroup,
+    /// A call of exactly this image, recorded behind the kernel's cgroup
+    /// filter: whoever made it was in the cgroup.
+    CgroupCall(ImageIdentity),
+}
+
+impl AdmissionScope {
+    pub(super) fn is_cgroup(self) -> bool {
+        matches!(self, Self::Cgroup | Self::CgroupCall(_))
+    }
 }
 
 /// Sealed before owner I/O: one chosen incarnation and already-owned process
@@ -181,6 +190,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         attempts
     }
 
+    /// Whether a caller can be bound without a scan pass or a call that
+    /// proves it is in the scope.
+    pub(crate) fn scope_needs_no_member_proof(&self) -> bool {
+        !matches!(self.engine.inputs.scope(), Scope::Cgroup { .. })
+    }
+
     fn seal_semantic_candidate(
         &self,
         caller: CallerId,
@@ -252,10 +267,21 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         caller: CallerId,
         domain: NativeDomainId,
     ) -> Option<SemanticAdmissionCandidate> {
+        self.prepare_called_semantic_candidate(caller, domain, None)
+    }
+
+    /// The same for a caller whose recorded call waits for it. With a cgroup
+    /// only that call, of the image `called`, says the caller is a member.
+    pub(crate) fn prepare_called_semantic_candidate(
+        &self,
+        caller: CallerId,
+        domain: NativeDomainId,
+        called: Option<ImageIdentity>,
+    ) -> Option<SemanticAdmissionCandidate> {
         let scope = match self.engine.inputs.scope() {
             Scope::Pid(pid) => AdmissionScope::Pid(*pid),
             Scope::System => AdmissionScope::System,
-            _ => return None,
+            Scope::Cgroup { .. } => AdmissionScope::CgroupCall(called?),
         };
         let pin = self.adapter.semantic_custody_ref(caller)?;
         if matches!(scope, AdmissionScope::Pid(pid) if pid != pin.pid()) {

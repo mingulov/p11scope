@@ -168,6 +168,11 @@ impl AttemptedDemand {
     pub(crate) fn caller(&self) -> CallerId {
         self.caller
     }
+
+    /// The image whose recorded calls wait.
+    pub(crate) fn image(&self) -> ImageIdentity {
+        self.entry.image
+    }
 }
 
 /// What one Binding's demand step decided before the binder runs:

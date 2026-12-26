@@ -156,7 +156,7 @@ fn physical_read(
     }
 }
 
-fn provider_module(scene: &AdmissionScene) -> ModuleId {
+pub(super) fn provider_module(scene: &AdmissionScene) -> ModuleId {
     let pin = scene
         .lane
         .as_ref()

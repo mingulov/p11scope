@@ -101,6 +101,9 @@ versioned separately and are opaque, exact dispatch keys.
   more than 32 programs: each pass can look at a part of such a group only, and
   took the tracking away from all the others. They now keep it until their turn
   comes. Libraries first seen after key tracking began are still not tracked.
+- `inventory --cgroup --key-operations` began to track a program only some
+  passes after its first call, and often showed no keys for a program that was
+  already running. It now begins at the first call, as with `--system`.
 - `scripts/build-release.sh` works where `/bin/sh` is bash, such as on Fedora
   and Rocky Linux; it refused there with "unsealed or forged release
   environment".

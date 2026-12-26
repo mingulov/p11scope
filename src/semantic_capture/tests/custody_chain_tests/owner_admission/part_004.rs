@@ -386,6 +386,70 @@ fn owner_terminal_failed_publication_does_not_start_or_claim_early_retirement() 
     assert!(!scene.h0.0.borrow().terminal_published);
 }
 
+/// Offers a recorded call of `called` as the proof of membership, as the
+/// binding step after a drain does.
+fn admit_called(
+    scene: &mut AdmissionScene,
+    called: ImageIdentity,
+) -> Result<(), crate::discovery::engine::inventory_coordinator::semantics::SemanticBindingRefusal>
+{
+    let caller = scene.caller();
+    let module = (scene.coordinator.registry())
+        .module(initial_coverage::provider_module(scene))
+        .unwrap()
+        .key
+        .clone();
+    let slot = scene.h0.0.borrow().io.held.slot(0, "C_SignInit");
+    let lane = scene.lane.as_mut().unwrap();
+    assert!(
+        scene
+            .coordinator
+            .prepare_called_semantic_candidate(caller, lane.domain(), None)
+            .is_none(),
+        "without a call nothing says that the process is in the cgroup"
+    );
+    let candidate = scene
+        .coordinator
+        .prepare_called_semantic_candidate(caller, lane.domain(), Some(called))
+        .unwrap();
+    let owner = lane
+        .prepare_caller_admission(candidate.pin(), slot, &module, |bytes| {
+            scene.coordinator.registry().reserve_semantic_storage(bytes)
+        })
+        .unwrap();
+    let (receipt, result) = scene
+        .coordinator
+        .consume_semantic_admission(candidate, owner, None);
+    lane.deliver_admission_receipt(receipt);
+    result
+}
+
+#[test]
+fn owner_admission_cgroup_binds_at_the_first_recorded_call() {
+    let mut scene = AdmissionScene::new(Selection::Cgroup);
+    scene.prepare_without_cookie();
+    scene.observe_entry();
+    admit_called(&mut scene, image(7)).unwrap();
+    let binding = scene.coordinator.semantic_bindings().get(scene.caller());
+    assert!(binding.unwrap().scope_current());
+
+    // It leaves the cgroup. A call from before that does not bring it back.
+    std::fs::write(scene.dir.path().join("cgroup.procs"), "").unwrap();
+    scene.pass();
+    admit_called(&mut scene, image(7)).unwrap_err();
+    let binding = scene.coordinator.semantic_bindings().get(scene.caller());
+    assert!(!binding.unwrap().scope_current());
+}
+
+#[test]
+fn owner_admission_cgroup_call_of_another_image_proves_nothing() {
+    let mut scene = AdmissionScene::new(Selection::Cgroup);
+    scene.prepare_without_cookie();
+    scene.observe_entry();
+    admit_called(&mut scene, image(8)).unwrap_err();
+    assert_eq!(scene.coordinator.semantic_bindings().len(), 0);
+}
+
 #[test]
 fn owner_admission_cgroup_member_that_waits_for_its_turn_keeps_its_scope() {
     use crate::discovery::engine::inventory_coordinator::tests::spawn_cgroup_provider_child;

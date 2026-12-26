@@ -493,9 +493,19 @@ fn consume_in_storage<Source: ProcessSource>(
                     && permit.finish_check()
             }
             (AdmissionScope::Pid(pid), None) if pid != candidate.pin.pid() => false,
+            (AdmissionScope::CgroupCall(image), None)
+                if image != receipt.image()
+                    // The call may be older than the loss of the scope.
+                    || (storage.binding(caller)).is_some_and(|known| !known.scope_current()) =>
+            {
+                false
+            }
             // The scan behind this receipt read the live process through
             // this very pin, so its end since then changes no owner.
-            (AdmissionScope::Pid(_) | AdmissionScope::System, None) => match candidate.pin.life() {
+            (
+                AdmissionScope::Pid(_) | AdmissionScope::System | AdmissionScope::CgroupCall(_),
+                None,
+            ) => match candidate.pin.life() {
                 Life::Runs => true,
                 Life::Ended(proof) => proof.by_pidfd(),
                 Life::Unknown(_) => false,
@@ -507,7 +517,7 @@ fn consume_in_storage<Source: ProcessSource>(
             // even though no coordinator binding exists yet. A genuine
             // final-scope refusal must fence that association before old
             // unread returns can meet a later fresh coverage receipt.
-            if candidate.scope == AdmissionScope::Cgroup && storage.binding(caller).is_none() {
+            if candidate.scope.is_cgroup() && storage.binding(caller).is_none() {
                 let history = storage
                     .history_mut(caller)
                     .expect("the accepted owner scan was recorded above");
@@ -543,7 +553,7 @@ fn consume_in_storage<Source: ProcessSource>(
             {
                 return Err(Refusal::ImageUnproven(UnboundReason::ExecAmbiguous));
             }
-            if candidate.scope == AdmissionScope::Cgroup {
+            if candidate.scope.is_cgroup() {
                 // Re-arm negative loss tracking under this exact binding's
                 // fresh scope proof. Provider refusal below must keep its
                 // positive scope eligibility suspended.
@@ -556,7 +566,7 @@ fn consume_in_storage<Source: ProcessSource>(
         // independently of provider permission. An expired owner receipt
         // still grants no positive authority, but a later genuine leave
         // must mint its own cut instead of reusing the old episode latch.
-        if candidate.scope == AdmissionScope::Cgroup {
+        if candidate.scope.is_cgroup() {
             storage
                 .history_mut(caller)
                 .expect("the scope proof retained its accepted owner scan")

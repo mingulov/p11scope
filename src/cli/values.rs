@@ -42,6 +42,29 @@ pub(super) fn require_path(
     Ok(PathBuf::from(value))
 }
 
+/// One parser for every `-o` output path: `-` stays the caller's own
+/// answer (stdout where the mode supports it, refused where it does
+/// not), a value beginning with a dash is refused with a clear
+/// message, and `./--quiet` still works because it begins with `.`.
+pub(super) fn require_output_path(
+    args: &mut impl Iterator<Item = OsString>,
+    flag: &str,
+) -> Result<PathBuf, CliError> {
+    let value = require_os_value(args, flag)?;
+    if value.is_empty() {
+        return Err(usage_err(format!("{flag} requires a non-empty value")));
+    }
+    if value == "-" {
+        return Ok(PathBuf::from(value));
+    }
+    if value.as_bytes().starts_with(b"-") {
+        return Err(usage_err(format!(
+            "{flag} requires a path (prefix a leading dash with ./)"
+        )));
+    }
+    Ok(PathBuf::from(value))
+}
+
 /// Flags and subcommands are matched as text; a non-UTF-8 word can never
 /// equal one, so its lossy form is only ever shown in an "unknown" refusal.
 pub(super) fn word(arg: &std::ffi::OsStr) -> std::borrow::Cow<'_, str> {

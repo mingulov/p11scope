@@ -370,6 +370,41 @@
     }
 
     #[test]
+    fn dash_prefixed_output_path_is_refused_with_a_clear_message() {
+        // 1.19: `profile -o --quiet` must not write a file named
+        // `--quiet`; `-` alone stays what it is, and `./--quiet`
+        // still works.
+        for argv in [
+            vec!["profile", "--pid", "42", "-o", "--quiet"],
+            vec!["trace", "--pid", "42", "-o", "--quiet"],
+            vec!["run", "-o", "--quiet", "--", "/bin/true"],
+            vec!["inventory", "--pid", "42", "-o", "--quiet"],
+            vec!["inventory", "diff", "a.json", "b.json", "-o", "--quiet"],
+            vec!["inventory", "cbom", "a.json", "-o", "--quiet"],
+        ] {
+            assert!(
+                matches!(parse(args(&argv)), Err(CliError::Usage { message: m, .. }) if m.contains("prefix a leading dash")),
+                "{argv:?}"
+            );
+        }
+        // `-` alone keeps today's meaning: stdout for trace/run.
+        let Command::Trace(t) = parse(args(&["trace", "--pid", "42", "-o", "-"])).unwrap() else {
+            panic!("expected trace")
+        };
+        assert!(t.out_is_stdout);
+        // A leading `./` escapes the refusal.
+        let Command::Trace(filed) =
+            parse(args(&["trace", "--pid", "42", "-o", "./--quiet"])).unwrap()
+        else {
+            panic!("expected trace")
+        };
+        assert_eq!(
+            filed.out.as_deref(),
+            Some(std::path::Path::new("./--quiet"))
+        );
+    }
+
+    #[test]
     fn output_owner_parses_uid_and_optional_gid_on_every_output_surface() {
         // UID alone hands the report to UID:UID; UID:GID names both.
         let Command::Profile(p) = parse(args(&[

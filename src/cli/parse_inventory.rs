@@ -43,14 +43,15 @@ pub(super) fn parse_inventory_diff(
                     if out.is_some() {
                         return Err(error("-o given twice"));
                     }
-                    let path = args.next().ok_or_else(|| error("-o requires a path"))?;
-                    if path == "-" {
+                    let path =
+                        require_output_path(&mut args, "-o").map_err(|refusal| match refusal {
+                            CliError::Usage { message, .. } => error(&message),
+                            other => other,
+                        })?;
+                    if path == PathBuf::from("-") {
                         return Err(error("-o - is unsupported; use --json for JSON on stdout"));
                     }
-                    if path.is_empty() || path.as_bytes().starts_with(b"-") {
-                        return Err(error("-o requires a path (prefix a leading dash with ./)"));
-                    }
-                    out = Some(PathBuf::from(path));
+                    out = Some(path);
                     continue;
                 }
                 Some("--output-owner") => {
@@ -160,14 +161,15 @@ pub(super) fn parse_inventory_cbom(
                     if out.is_some() {
                         return Err(error("-o given twice"));
                     }
-                    let path = args.next().ok_or_else(|| error("-o requires a path"))?;
-                    if path == "-" {
+                    let path =
+                        require_output_path(&mut args, "-o").map_err(|refusal| match refusal {
+                            CliError::Usage { message, .. } => error(&message),
+                            other => other,
+                        })?;
+                    if path == PathBuf::from("-") {
                         return Err(error("-o - is unsupported; use --json for JSON on stdout"));
                     }
-                    if path.is_empty() || path.as_bytes().starts_with(b"-") {
-                        return Err(error("-o requires a path (prefix a leading dash with ./)"));
-                    }
-                    out = Some(PathBuf::from(path));
+                    out = Some(path);
                     continue;
                 }
                 Some("--output-owner") => {
@@ -480,7 +482,7 @@ pub(super) fn parse_inventory(
                 if out.is_some() {
                     return Err(usage_err("-o given twice"));
                 }
-                out = Some(require_path(&mut args, "-o")?);
+                out = Some(require_output_path(&mut args, "-o")?);
             }
             "--output-owner" => {
                 if output_owner.is_some() {

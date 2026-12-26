@@ -313,6 +313,9 @@ versioned separately and are opaque, exact dispatch keys.
   that was not looked at yet can still lose its first calls then.
 - `inspect --system` now says `partial` when a library table was only partly
   walked, as `inspect --pid` already did.
+- `profile`, `trace`, `run` and `inventory` no longer write a file named after
+  a flag: an output path beginning with a dash is refused, `-` alone keeps its
+  meaning, and `./--quiet` still works.
 
 ## [0.8.2] - 2026-12-25
 

@@ -214,7 +214,7 @@ pub(super) fn capture_option(
             if common.out.is_some() {
                 return Err(usage_err("-o given twice"));
             }
-            common.out = Some(require_path(args, "-o")?);
+            common.out = Some(require_output_path(args, "-o")?);
         }
         "--output-owner" => {
             if common.output_owner.is_some() {

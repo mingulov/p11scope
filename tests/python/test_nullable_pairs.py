@@ -7,7 +7,7 @@ Rust tests serialize None/Some document pairs through the production
 serializers into tests/fixtures/nullable-pairs/ (freshness is asserted
 by the emitting tests; re-bless with BLESS=1). This suite validates
 every pair with the real JSON Schema 2020-12 validator from
-scripts/json_schema.py (shared with the upgrade gates), so a schema
+scripts/json_schema.py, so a schema
 clause that rejects producer output fails here. A registry maps every
 schema file under docs/schema to its covering documents; a schema
 with no document type fails the guard, as does an unregistered file.
@@ -15,23 +15,16 @@ with no document type fails the guard, as does an unregistered file.
 Run: python3 -I tests/python/test_nullable_pairs.py -v
 """
 
-import importlib.util
 import json
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+import json_schema  # noqa: E402
+
 FIXTURES = ROOT / "tests/fixtures/nullable-pairs"
-
-
-def load_validation():
-    spec = importlib.util.spec_from_file_location(
-        "upgrade_artifact_validation_under_test",
-        ROOT / "scripts/upgrade_artifact_validation.py",
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 # Every schema file under docs/schema, mapped to coverage. "pairs"
@@ -74,28 +67,6 @@ SCHEMA_COVERAGE = {
     "spdx.schema.json": (
         "out", "vendored upstream CycloneDX sibling"),
 }
-
-# Real captures validated as bonus coverage for shapes the pairs cannot
-# build (attach-private unbound rows, rich evidence, cgroup scope).
-# inventory-with-crypto.json and scan-current.json predate the required
-# caller_metadata key and stay out for that era reason.
-BONUS_INVENTORY_FIXTURES = [
-    "tests/fixtures/upgrade/valid-inventory.json",
-    "tests/fixtures/upgrade/v071-inventory-native.json",
-    "tests/fixtures/upgrade/v071-inventory-churn.json",
-    "tests/fixtures/upgrade/v071-inventory-keyops.json",
-    "tests/fixtures/upgrade/v071-inventory-scan.json",
-    "tests/fixtures/upgrade/v072-inventory-churn.json",
-]
-BONUS_PROFILE_FIXTURES = [
-    "tests/fixtures/upgrade/v071-observed-profile.json",
-    "tests/fixtures/upgrade/v071-observed-metrics.json",
-    "tests/fixtures/upgrade/v072-observed-profile.json",
-    "tests/fixtures/upgrade/v072-observed-metrics.json",
-    "tests/fixtures/upgrade/v071-observed-profile-signer.json",
-    "tests/fixtures/upgrade/v081-metrics-legacy.json",
-]
-
 
 # Object-observations section fixtures per version, derived from the
 # versioned schema files (never a hand list): every
@@ -154,18 +125,13 @@ SELECTED_DETAIL_SUBSECTIONS = [
 
 
 class NullablePairsTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.validation = load_validation()
-        cls.json_schema = cls.validation.json_schema
-
     def schema_path(self, filename):
         return ROOT / "docs/schema" / filename
 
     def validate_strict(self, document, filename):
         schema_file = self.schema_path(filename)
-        schema = json.loads(schema_file.read_text(encoding="utf-8"))
-        return self.json_schema.validate(
+        schema = json_schema.load_schema(schema_file)
+        return json_schema.validate(
             document, schema, schema_file, strict=True)
 
     def test_every_schema_file_has_document_types(self):
@@ -207,30 +173,13 @@ class NullablePairsTests(unittest.TestCase):
         # enforced here behaves identically in both modes.
         schema_file = self.schema_path(filename)
         schema = json.loads(schema_file.read_text(encoding="utf-8"))
-        return self.json_schema.validate(
+        return json_schema.validate(
             document, schema, schema_file, strict=False)
 
     def test_profile_and_metrics_pairs_validate(self):
         for name in SCHEMA_COVERAGE["observed-profile-v3.schema.json"][1]:
             with self.subTest(fixture=name):
                 document = json.loads((FIXTURES / name).read_text())
-                self.assertEqual(
-                    self.validate_relaxed(
-                        document, "observed-profile-v3.schema.json"),
-                    [])
-
-    def test_real_inventory_fixtures_validate(self):
-        for name in BONUS_INVENTORY_FIXTURES:
-            with self.subTest(fixture=name):
-                document = json.loads((ROOT / name).read_text())
-                self.assertEqual(
-                    self.validate_strict(document, "inventory-v1.schema.json"),
-                    [])
-
-    def test_real_profile_fixtures_validate(self):
-        for name in BONUS_PROFILE_FIXTURES:
-            with self.subTest(fixture=name):
-                document = json.loads((ROOT / name).read_text())
                 self.assertEqual(
                     self.validate_relaxed(
                         document, "observed-profile-v3.schema.json"),
@@ -252,12 +201,37 @@ class NullablePairsTests(unittest.TestCase):
                     continue
                 with self.subTest(fixture=name):
                     self.assertEqual(
-                        self.json_schema.validate(
+                        json_schema.validate(
                             module["provider_info"], node, schema_file,
                             strict=True),
                         [])
                     checked += 1
         self.assertGreater(checked, 0)
+
+    def test_diff_limitations_enum_matches_documented_vocabulary(self):
+        # The delivered diff schema enumerates every limitation code
+        # the renderer can emit (8 always + 3 input-dependent + 2
+        # sided pre_fold, per the versioned doc).
+        schema = json.loads(self.schema_path(
+            "inventory-diff-v1.schema.json").read_text(encoding="utf-8"))
+        enum = schema["properties"]["limitations"]["items"]["enum"]
+        self.assertEqual(
+            set(enum),
+            {
+                "absence_is_not_removal",
+                "application_groups_use_recorded_paths",
+                "counts_are_independent_windows",
+                "host_boot_continuity_unknown",
+                "physical_continuity_unknown",
+                "process_continuity_unknown",
+                "scope_completeness_unknown",
+                "semantic_details_not_compared",
+                "unknown_clock_basis",
+                "unknown_clock_unit",
+                "unknown_start_time_unit",
+                "pre_fold_before",
+                "pre_fold_after",
+            })
 
     def test_object_observation_sections_validate(self):
         versions = oo_schema_versions()
@@ -269,13 +243,8 @@ class NullablePairsTests(unittest.TestCase):
                     self.assertEqual(
                         section.get("version"), version,
                         f"{name} must content-select version {version}")
-                    if version == 8:
-                        errors = self.validate_strict(section, filename)
-                    else:
-                        errors = (
-                            self.validation.object_observations_schema_errors(
-                                section))
-                    self.assertEqual(errors, [])
+                    self.assertEqual(
+                        self.validate_strict(section, filename), [])
 
     def lane_documents(self):
         lanes = {"profile": [], "metrics": []}

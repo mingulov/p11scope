@@ -335,7 +335,7 @@ pub(super) const SCAN_BUDGET_REASON: &str = "scan budget exhausted";
 pub(super) const LOADER_CONTEXT_REASON: &str = "no unique attached loader context";
 pub(super) const ENTRY_UNAVAILABLE: &str = "function entry unavailable";
 pub(super) const TABLE_UNAVAILABLE: &str = "function table unavailable in file-backed data";
-pub(crate) const SHARED_OVERLAY_UNCERTAINTY: &str = "provider files with the same bytes could not be compared by the kernel; a call may be counted at more than one of them";
+pub(crate) const SHARED_OVERLAY_UNCERTAINTY: &str = "provider files with the same bytes could not be compared by the kernel; a call may be counted at more than one of them, or be missing";
 pub(super) const PHYSICAL_IDENTITY_AMBIGUITY: &str =
     "physical identity is ambiguous; the collision group was not attached";
 pub(super) const UNSUPPORTED_TABLE_VERSION: &str =

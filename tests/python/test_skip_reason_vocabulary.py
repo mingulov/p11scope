@@ -300,7 +300,7 @@ def producer_reasons():
         and len(run_tree) == 3
         and len(learned) == 22
         and len(metrics) == 1
-        and len(coverage) == 3
+        and len(coverage) == 5
         and len(pause) == 8
         and len(member_stop) == 1
         and len(handoff) == 12

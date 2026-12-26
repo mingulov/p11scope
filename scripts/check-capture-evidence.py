@@ -1526,7 +1526,7 @@ ENTRY_UNAVAILABLE = "function entry unavailable"
 TABLE_UNAVAILABLE = "function table unavailable in file-backed data"
 SHARED_OVERLAY_UNCERTAINTY = (
     "provider files with the same bytes could not be compared by the kernel; a "
-    "call may be counted at more than one of them"
+    "call may be counted at more than one of them, or be missing"
 )
 # Audit F-13: render.rs `capture_skipped_out` emits this sixth reason when
 # equal mapping keys carry unequal or unavailable full opened-file

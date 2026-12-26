@@ -46,7 +46,7 @@ fn capture_skip_records_exclude_private_subjects_and_reasons_from_profile_and_me
         ("C_Sign", "function entry unavailable"),
         (
             "discovery subject",
-            "provider files with the same bytes could not be compared by the kernel; a call may be counted at more than one of them",
+            "provider files with the same bytes could not be compared by the kernel; a call may be counted at more than one of them, or be missing",
         ),
         (
             "discovery subject",

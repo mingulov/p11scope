@@ -15,8 +15,28 @@ pub(super) struct ProviderRelation {
     pub(super) same_kernel_file: bool,
 }
 
+/// A file the preparation could not keep: it changed, was deleted or cannot be
+/// read. It is left out alone, and the commit refuses what needed it with
+/// `reason`, as the pass without `--cgroup` does.
+pub(super) struct LeftOut {
+    file: std::sync::Arc<std::fs::File>,
+    key: ObjectKey,
+    content: Option<PinnedContentKey>,
+    reason: String,
+}
+
+type PreparedInput = Result<RetainedInventoryTarget, LeftOut>;
+
+/// The keys under which an input, kept or left out, can be a retained object.
+fn keys_of(input: &PreparedInput) -> (ObjectKey, Option<PinnedContentKey>) {
+    match input {
+        Ok(target) => (target.object_key(), Some(target.content_key())),
+        Err(left_out) => (left_out.key, left_out.content.clone()),
+    }
+}
+
 pub(super) struct PreparedProviderFacts {
-    pub(super) inputs: BTreeMap<PinnedObjectId, RetainedInventoryTarget>,
+    inputs: BTreeMap<PinnedObjectId, PreparedInput>,
     existing: BTreeMap<(AttachObjectId, PinnedObjectId), ProviderRelation>,
     pub(super) incoming: BTreeMap<(PinnedObjectId, PinnedObjectId), ProviderRelation>,
     pub(super) origins: BTreeMap<AttachObjectId, PinnedObjectId>,
@@ -50,19 +70,33 @@ impl PreparedProviderFacts {
             .copied()
             .unwrap_or_default()
     }
+    /// The kept file of `input`, or why it was left out.
+    pub(super) fn share_input(
+        &self,
+        input: PinnedObjectId,
+    ) -> Result<RetainedInventoryTarget, String> {
+        match self.inputs.get(&input) {
+            Some(Ok(target)) => Ok(target.share()),
+            Some(Err(left_out)) => Err(left_out.reason.clone()),
+            None => Err("cgroup provider input was not prepared".into()),
+        }
+    }
+    /// Whether the preparation saw this very file of this very aggregate.
     fn contains_exact(&self, pins: &PinnedObjects, input: PinnedObjectId) -> bool {
-        let Some(target) = self.inputs.get(&input) else {
+        let Some(prepared) = self.inputs.get(&input) else {
             return false;
         };
-        let (held, _) = target.borrowed_file_and_digest();
+        let held = match prepared {
+            Ok(target) => target.borrowed_file_and_digest().0,
+            Err(left_out) => left_out.file.clone(),
+        };
+        let (key, content) = keys_of(prepared);
         pins.file_for(input)
             .is_some_and(|file| std::sync::Arc::ptr_eq(&file, &held))
             && pins
                 .summary(input)
-                .is_some_and(|summary| summary.key == target.object_key())
-            && pins
-                .content_key(input)
-                .is_some_and(|key| key == target.content_key())
+                .is_some_and(|summary| summary.key == key)
+            && pins.content_key(input) == content
     }
 }
 
@@ -138,18 +172,31 @@ impl InventoryAttachSet {
             let target = pins.retain_inventory_target(summary.id);
             #[cfg(test)]
             provider_read_test::retention_returned();
-            let target = target?;
+            // One file that cannot be kept does not end the pass for the others.
+            let target = match target {
+                Ok(target) => Ok(target),
+                Err(reason) => match pins.file_for(summary.id) {
+                    Some(file) => Err(LeftOut {
+                        file,
+                        key: summary.key,
+                        content: pins.content_key(summary.id),
+                        reason,
+                    }),
+                    None => return Err(reason),
+                },
+            };
             if !work(1) {
                 return Err("cgroup provider preparation interrupted after retention".into());
             }
             facts.inputs.insert(summary.id, target);
         }
-        for (&input, target) in &facts.inputs {
+        for (&input, prepared) in &facts.inputs {
             if !work(2) {
                 return Err("cgroup provider resolution interrupted".into());
             }
             let mut candidates = BTreeSet::new();
-            if let Some(objects) = self.by_raw.get(&target.object_key()) {
+            let (key, content) = keys_of(prepared);
+            if let Some(objects) = self.by_raw.get(&key) {
                 for object in objects {
                     if !work(1) {
                         return Err("cgroup provider resolution interrupted".into());
@@ -157,7 +204,7 @@ impl InventoryAttachSet {
                     candidates.insert(*object);
                 }
             }
-            if let Some(objects) = self.by_content.get(&target.content_key()) {
+            if let Some(objects) = content.and_then(|content| self.by_content.get(&content)) {
                 for &object in objects {
                     if !work(1) {
                         return Err("cgroup provider resolution interrupted".into());
@@ -190,13 +237,17 @@ impl InventoryAttachSet {
             }
         }
         for (&origin, target) in &facts.inputs {
+            // Only a kept file becomes a retained object to compare with.
+            let Ok(target) = target else {
+                continue;
+            };
             for (&input, other) in &facts.inputs {
                 if !work(1) {
                     return Err("cgroup provider input comparison interrupted".into());
                 }
+                let (key, content) = keys_of(other);
                 if origin == input
-                    || (target.object_key() != other.object_key()
-                        && target.content_key() != other.content_key())
+                    || (target.object_key() != key && Some(target.content_key()) != content)
                 {
                     continue;
                 }

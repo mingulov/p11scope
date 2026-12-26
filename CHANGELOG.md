@@ -15,6 +15,9 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- `inventory --cgroup` counted no library in a pass in which one library's
+  file had changed, was deleted or could not be read. Only that file is now
+  left out and named in the report, as without `--cgroup`.
 - `inventory --key-operations` could start without key sizes, or not at all
   for a while, because one library's file changed or was deleted between the
   scan and the setting of the hooks. A library with other bytes, or whose file

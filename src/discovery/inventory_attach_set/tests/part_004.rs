@@ -430,3 +430,125 @@ fn absorb_revokes_info_when_a_later_pass_adds_an_alias() {
         "the stable uncontested endpoint keeps its kind"
     );
 }
+
+/// Two libraries, `good.so` and `bad.so`, pinned and lowered; `rewrite`
+/// writes new bytes to `bad.so` between the pinning and the hooks.
+fn pass_of_two(
+    dir: &tempfile::TempDir,
+    policy: AdmissionPolicy,
+    rewrite: bool,
+) -> (PinnedObjects, AttachPlan, PathBuf, PathBuf) {
+    let good = dir.path().join("good.so");
+    let bad = dir.path().join("bad.so");
+    let pins = pass_pins(&[(&good, "sha-good"), (&bad, "sha-bad")]);
+    let modules = [
+        module(&pins, &good, &[0x1000, 0x1010]),
+        module(&pins, &bad, &[0x2000]),
+    ];
+    let plan = lower_named(&modules, &pins, policy);
+    if rewrite {
+        std::fs::write(&bad, "provider-bad-rewritten").unwrap();
+    }
+    (pins, plan, good, bad)
+}
+
+fn two_libraries() -> (tempfile::TempDir, InventoryAttachSet, AdmissionPolicy) {
+    let dir = tempfile::tempdir().unwrap();
+    provider(&dir, "good.so", "provider-good");
+    provider(&dir, "bad.so", "provider-bad");
+    let set = InventoryAttachSet::new(budget(4096));
+    let policy = AdmissionPolicy::Inventory(set.budget());
+    (dir, set, policy)
+}
+
+/// The cgroup pass: every read first, then the plan is taken over.
+fn prepared_pass(
+    set: &mut InventoryAttachSet,
+    plan: &AttachPlan,
+    pins: &PinnedObjects,
+) -> AbsorbOutcome {
+    set.prepare_absorption(pins, |_| true)
+        .expect("one file never ends the preparation of the pass")
+        .absorb(plan, pins, |_| true)
+        .expect("a file left out on purpose is known at the commit")
+}
+
+/// The files that get hooks, one entry per endpoint.
+fn hooked(set: &InventoryAttachSet, outcome: &AbsorbOutcome) -> Vec<(PathBuf, u64)> {
+    outcome
+        .delta
+        .endpoints
+        .iter()
+        .map(|endpoint| {
+            (
+                PathBuf::from(set.target(endpoint.object).unwrap().path()),
+                endpoint.file_offset,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_cgroup_pass_leaves_out_one_bad_file_like_the_pass_without_cgroup() {
+    let (dir, mut set, policy) = two_libraries();
+    let (pins, plan, good, bad) = pass_of_two(&dir, policy, true);
+    let outcome = prepared_pass(&mut set, &plan, &pins);
+    assert_eq!(
+        hooked(&set, &outcome),
+        [(good.clone(), 0x1000), (good.clone(), 0x1010)]
+    );
+
+    let mut plain = InventoryAttachSet::new(budget(4096));
+    let without = plain.absorb(&plan, &pins);
+    assert_eq!(outcome.verdicts, without.verdicts);
+    assert_eq!(outcome.gaps, without.gaps);
+    assert_eq!(outcome.gaps.len(), 1, "{:?}", outcome.gaps);
+    assert!(
+        outcome.gaps[0].reason.contains("bad.so")
+            && outcome.gaps[0].reason.contains("changed before retention"),
+        "{}",
+        outcome.gaps[0].reason
+    );
+    let Some(AttachVerdict::Admitted { endpoints: 2, .. }) =
+        outcome.verdicts.get(&key_in(&pins, &good))
+    else {
+        panic!("the good library is counted: {:?}", outcome.verdicts);
+    };
+
+    // Still bad in the next pass: not named a second time.
+    let again = prepared_pass(&mut set, &plan, &pins);
+    assert!(again.gaps.is_empty(), "{:?}", again.gaps);
+    assert!(again.delta.is_empty(), "{:?}", again.delta);
+
+    // Good again, pinned afresh: counted.
+    let pins = pass_pins(&[(&good, "sha-good"), (&bad, "sha-bad-2")]);
+    let modules = [
+        module(&pins, &good, &[0x1000, 0x1010]),
+        module(&pins, &bad, &[0x2000]),
+    ];
+    let next = prepared_pass(&mut set, &lower_named(&modules, &pins, policy), &pins);
+    assert_eq!(hooked(&set, &next), [(bad, 0x2000)]);
+    assert!(next.gaps.is_empty(), "{:?}", next.gaps);
+}
+
+#[test]
+fn a_cgroup_pass_with_only_good_files_hooks_them_all() {
+    let (dir, mut set, policy) = two_libraries();
+    let (pins, plan, good, bad) = pass_of_two(&dir, policy, false);
+    let outcome = prepared_pass(&mut set, &plan, &pins);
+    assert_eq!(
+        hooked(&set, &outcome),
+        [(good.clone(), 0x1000), (good, 0x1010), (bad, 0x2000)]
+    );
+    assert!(outcome.gaps.is_empty(), "{:?}", outcome.gaps);
+}
+
+#[test]
+fn a_left_out_file_of_another_aggregate_is_still_refused() {
+    let (dir, mut set, policy) = two_libraries();
+    let (pins, _, _, _) = pass_of_two(&dir, policy, false);
+    let (other, plan, _, _) = pass_of_two(&dir, policy, true);
+    let prepared = set.prepare_absorption(&pins, |_| true).unwrap();
+    assert!(prepared.absorb(&plan, &other, |_| true).is_err());
+    assert_eq!(set.len(), 0);
+}

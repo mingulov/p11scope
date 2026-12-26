@@ -602,11 +602,7 @@ impl InventoryAttachSet {
                 && !retained.iter().any(|(id, _)| *id == object)
             {
                 let target = if let Some(facts) = prepared.as_deref() {
-                    facts
-                        .inputs
-                        .get(&object)
-                        .ok_or_else(|| "cgroup provider input was not prepared".to_string())?
-                        .share()
+                    facts.share_input(object)?
                 } else {
                     let target = pins.retain_inventory_target(object);
                     #[cfg(test)]

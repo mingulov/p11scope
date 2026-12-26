@@ -63,8 +63,8 @@ fn exclude_conflict(include: &Path, exclude: &Path) -> Option<ExcludeConflict> {
     }
     if is_path(include)
         && is_path(exclude)
-        && let Ok(file) = std::fs::File::open(include)
-        && let Some((dev, ino)) = crate::discovery::named_files::same_file(exclude, &file)
+        && let Ok(meta) = std::fs::metadata(include)
+        && let Some((dev, ino)) = crate::discovery::named_files::same_file(exclude, &meta)
     {
         return Some(ExcludeConflict::SameFile { dev, ino });
     }

@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::os::fd::AsRawFd as _;
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
@@ -98,9 +98,8 @@ fn under_root(path: &Path, root: &Path) -> Option<PathBuf> {
 }
 
 /// The numbers of `fstat` of the file that `input` leads to, if they are
-/// those of the opened `file`.
-pub(crate) fn same_file(input: &Path, file: &File) -> Option<(u64, u64)> {
-    let meta = file.metadata().ok()?;
+/// those in `meta`.
+pub(crate) fn same_file(input: &Path, meta: &Metadata) -> Option<(u64, u64)> {
     let (device, inode, _) = identity(input)?;
     ((device, inode) == (meta.dev(), meta.ino())).then_some((device, inode))
 }

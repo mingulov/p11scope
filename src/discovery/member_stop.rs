@@ -876,8 +876,10 @@ impl Engine {
         let hints = self.inputs.module_hints();
         if !named_otherwise && !hints.is_empty() {
             let mut named = false;
+            let meta = file.metadata().ok();
             for hint in hints {
-                if hint.as_os_str().as_bytes() == mapped_path || same_file(hint, file).is_some() {
+                let same = |meta| same_file(hint, meta).is_some();
+                if hint.as_os_str().as_bytes() == mapped_path || meta.as_ref().is_some_and(same) {
                     used.used(hint);
                     named = true;
                 }

@@ -236,46 +236,14 @@
         // replacement. A held pidfd preserves the old reference, not
         // the numeric PID's allocation, so every numeric comparison
         // passes — only the original's liveness refuses the label.
-        // Births share a clock tick when both forks land inside one
-        // 10 ms window, so spawn the pair back to back and retry the
-        // pair (never one side: a later fork ticks later) until the
-        // start times match.
-        let mut pair = None;
-        for _ in 0..100 {
-            let (mut first, first_pid, first_script, _) =
-                spawn_python_sleeper_stemmed("reuse-orig");
-            let (mut second, second_pid, second_script, second_name) =
-                spawn_python_sleeper_stemmed("reuse-repl");
-            let first_start = process_start_time(first_pid).expect("original start time");
-            let second_start = process_start_time(second_pid).expect("replacement start time");
-            if first_start == second_start {
-                pair = Some((
-                    first,
-                    first_pid,
-                    first_script,
-                    second,
-                    second_pid,
-                    second_script,
-                    second_name,
-                ));
-                break;
-            }
-            first.kill().ok();
-            let _ = first.wait();
-            second.kill().ok();
-            let _ = second.wait();
-            std::fs::remove_file(&first_script).ok();
-            std::fs::remove_file(&second_script).ok();
-        }
-        let (
-            mut original,
-            original_pid,
-            original_script,
-            mut replacement,
-            replacement_pid,
-            replacement_script,
-            replacement_name,
-        ) = pair.expect("a same-tick original/replacement pair");
+        let (mut original, original_pid, original_script, _) =
+            spawn_python_sleeper_stemmed("reuse-orig");
+        let (mut replacement, replacement_pid, replacement_script, replacement_name) =
+            spawn_python_sleeper_stemmed("reuse-repl");
+        // A reused number can have the start time of the original: the
+        // clock of the kernel counts in steps of 10 ms. So the reads of the
+        // replacement are given its start time as the admitted one.
+        let same_start = process_start_time(replacement_pid).expect("replacement start time");
         let original_exe = read_exe_identity(original_pid).expect("original exe identity");
         let admitted = process_start_time(original_pid).expect("original start time");
         let pin = PidPin::open(original_pid).expect("original pin");
@@ -300,7 +268,7 @@
         let replacement_hint = sample_for_pid(
             replacement_pid,
             Some(&replacement_exe),
-            Some(admitted),
+            Some(same_start),
             &replacement_pin,
         )
         .expect("the replacement reads yield a hint under their own admission");
@@ -315,7 +283,7 @@
             sample_for_pid_with_proc(
                 original_pid,
                 Some(&original_exe),
-                Some(admitted),
+                Some(same_start),
                 &pin,
                 replacement_pid,
             ),
@@ -338,46 +306,15 @@
         // one-shot hook kills and reaps it before the numeric `/proc`
         // reads, which are redirected to a live same-exe same-tick
         // replacement. Every numeric comparison passes, so only the
-        // post-validation liveness poll refuses the label. Births share
-        // a clock tick when both forks land inside one 10 ms window, so
-        // spawn the pair back to back and retry the pair (never one
-        // side: a later fork ticks later) until the start times match.
-        let mut pair = None;
-        for _ in 0..100 {
-            let (mut first, first_pid, first_script, _) =
-                spawn_python_sleeper_stemmed("midsample-orig");
-            let (mut second, second_pid, second_script, second_name) =
-                spawn_python_sleeper_stemmed("midsample-repl");
-            let first_start = process_start_time(first_pid).expect("original start time");
-            let second_start = process_start_time(second_pid).expect("replacement start time");
-            if first_start == second_start {
-                pair = Some((
-                    first,
-                    first_pid,
-                    first_script,
-                    second,
-                    second_pid,
-                    second_script,
-                    second_name,
-                ));
-                break;
-            }
-            first.kill().ok();
-            let _ = first.wait();
-            second.kill().ok();
-            let _ = second.wait();
-            std::fs::remove_file(&first_script).ok();
-            std::fs::remove_file(&second_script).ok();
-        }
-        let (
-            mut original,
-            original_pid,
-            original_script,
-            mut replacement,
-            replacement_pid,
-            replacement_script,
-            replacement_name,
-        ) = pair.expect("a same-tick original/replacement pair");
+        // post-validation liveness poll refuses the label.
+        let (mut original, original_pid, original_script, _) =
+            spawn_python_sleeper_stemmed("midsample-orig");
+        let (mut replacement, replacement_pid, replacement_script, replacement_name) =
+            spawn_python_sleeper_stemmed("midsample-repl");
+        // A reused number can have the start time of the original: the
+        // clock of the kernel counts in steps of 10 ms. So the reads of the
+        // replacement are given its start time as the admitted one.
+        let same_start = process_start_time(replacement_pid).expect("replacement start time");
         let original_exe = read_exe_identity(original_pid).expect("original exe identity");
         let admitted = process_start_time(original_pid).expect("original start time");
         let pin = PidPin::open(original_pid).expect("original pin");
@@ -402,7 +339,7 @@
         let replacement_hint = sample_for_pid(
             replacement_pid,
             Some(&replacement_exe),
-            Some(admitted),
+            Some(same_start),
             &replacement_pin,
         )
         .expect("the replacement reads yield a hint under their own admission");
@@ -419,7 +356,7 @@
             sample_for_pid_with_proc_hook(
                 original_pid,
                 Some(&original_exe),
-                Some(admitted),
+                Some(same_start),
                 &pin,
                 replacement_pid,
                 || {

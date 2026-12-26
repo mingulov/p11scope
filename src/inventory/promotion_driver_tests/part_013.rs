@@ -187,24 +187,37 @@ fn retained_entry_names_a_promotion_still_under_way() {
 
 /// A lane is given up while calls still stand in the event ring: its finish
 /// was refused, its time ended, a commit of it was stuck, or it was still
-/// seated when the report was closed. The report tells their number.
+/// seated when the report was closed. A lane without key tracking ends in
+/// order, but reads only so much of a full ring. The report tells their
+/// number, and it says so when the end of the ring was not reached, also if
+/// no call at all was read. An end that leaves nothing behind says neither.
 #[test]
 fn a_forced_end_tells_the_calls_nobody_read() {
-    for (end, reached) in [
-        ("refused", true),
-        ("late", true),
-        ("late", false),
-        ("stuck", true),
-        ("seated", true),
-        ("seated", false),
+    for (end, left, reached) in [
+        ("refused", 7, true),
+        ("late", 7, true),
+        ("late", 7, false),
+        ("late", 0, false),
+        ("stuck", 7, true),
+        ("stuck", 0, false),
+        ("seated", 7, true),
+        ("seated", 7, false),
+        ("seated", 0, false),
+        ("in order", 7, true),
+        ("in order", 7, false),
+        ("in order", 0, true),
     ] {
         take_warned_for_test();
         let mut coordinator = coordinator();
         let headless = headless_display();
         let mut driver = driver_with_display(&mut coordinator, headless.display);
         let mut io = WindDownIo::completing();
-        io.left_in_ring = (7, reached);
-        let mut lane = joint_lane(io, false);
+        io.left_in_ring = (left, reached);
+        let mut lane = if end == "in order" {
+            wind_down_lane(io)
+        } else {
+            joint_lane(io, false)
+        };
         driver.coordinator_mut().count_calls_of(&lane);
         match end {
             "refused" => {
@@ -223,13 +236,18 @@ fn a_forced_end_tells_the_calls_nobody_read() {
                 driver.escalate_joint_finish("joint finish settle bound reached");
             }
             "stuck" => driver.hold_stuck_retained_joint_publication(Duration::from_secs(60)),
+            "in order" => driver.run_semantic_terminal_sequence(),
             _ => {}
         }
-        assert_eq!(driver.seat().is_empty(), end != "seated");
+        assert_eq!(
+            driver.seat().is_empty(),
+            matches!(end, "refused" | "late" | "stuck")
+        );
         driver.commit_settled_aggregate_disclosure();
         let told = take_warned_for_test();
         assert_eq!(
-            told.iter().any(|line| line.contains("collected 7,")),
+            told.iter()
+                .any(|line| line.contains(&format!("collected {left},"))),
             end != "seated",
             "{end}: {told:?}"
         );
@@ -242,12 +260,14 @@ fn a_forced_end_tells_the_calls_nobody_read() {
             .map(|gap| gap.reason.as_str())
             .collect();
         rows.sort_unstable();
-        let mut expected =
-            vec!["7 calls were read but could not be told when the recording ended"];
+        let mut expected = Vec::new();
+        if left != 0 {
+            expected.push("7 calls were read but could not be told when the recording ended");
+        }
         if !reached {
             expected.push("more calls may be missing: the last records could not be read");
         }
-        assert_eq!(rows, expected, "{end}");
+        assert_eq!(rows, expected, "{end} {left} {reached}");
         assert_eq!(registry.calls_untold(), 0);
     }
 }

@@ -430,7 +430,8 @@ impl crate::inventory_semantics::LaneTestIo for WindDownIo {
     }
 
     fn positions(&mut self) -> Option<[(usize, usize); 2]> {
-        Some([(0, 0), (0, 0)])
+        // What is left stands unread in the event ring.
+        Some([(0, self.left_in_ring.0 as usize), (0, 0)])
     }
 
     fn drain_events_to(

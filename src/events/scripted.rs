@@ -11,6 +11,8 @@ use super::*;
 #[cfg(test)]
 pub(crate) struct ScriptedRecords {
     pub(super) queue: std::collections::VecDeque<Option<Vec<u8>>>,
+    /// Whole calls of the journal put in by `push_record`.
+    pub(crate) calls_pushed: u64,
     pub(crate) bound: usize,
     pub(super) taken: usize,
     pub(super) front_busy: bool,
@@ -26,6 +28,7 @@ impl ScriptedRecords {
     pub(crate) fn records(records: impl IntoIterator<Item = Vec<u8>>, bound: usize) -> Self {
         Self {
             queue: records.into_iter().map(Some).collect(),
+            calls_pushed: 0,
             bound,
             taken: 0,
             front_busy: false,
@@ -85,6 +88,10 @@ impl ScriptedRecords {
         self.queue.push_back(Some(event_bytes(event)));
     }
     pub(crate) fn push_record(&mut self, record: Vec<u8>) {
+        // A call stands in the journal as its beginning and its end.
+        if record.len() >= p11scope_ebpf_common::object_journal::JOURNAL_END_FULL_BYTES {
+            self.calls_pushed += 1;
+        }
         self.queue.push_back(Some(record));
     }
     /// Records still on the scripted wire, not yet taken by a poll.

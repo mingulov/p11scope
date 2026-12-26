@@ -356,7 +356,7 @@ fn stage_next_sheds_only_genuine_refusals() {
         );
         let setup = refused(ConversionRefusal::CountOnlyIrrelevant);
         assert_eq!(missing.is_empty(), setup == entries.len());
-        assert_eq!(registry.calls_refused_by_rule(domain), setup as u64);
+        assert_eq!(registry.calls_refused_by_rule(), setup as u64);
         (batch.into_h3().shed_floor, gaps)
     }
     let gap = |reason: &str| {

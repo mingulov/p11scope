@@ -16,7 +16,7 @@ owned_state! {
         in_gaps: u64,
         /// Calls a known rule refuses, such as the one that asks a provider
         /// for its functions: no key operation, and nothing is missing.
-        refused_by_rule: HashMap<NativeDomainId, u64>,
+        refused_by_rule: u64,
     }
 }
 
@@ -34,13 +34,12 @@ impl CallerRegistry {
         *told = told.saturating_add(calls);
     }
 
-    pub(crate) fn note_call_refused_by_rule(&mut self, domain: NativeDomainId) {
-        *self.call_balance.refused_by_rule.entry(domain).or_default() += 1;
+    pub(crate) fn note_call_refused_by_rule(&mut self) {
+        self.call_balance.refused_by_rule += 1;
     }
 
-    pub(crate) fn calls_refused_by_rule(&self, domain: NativeDomainId) -> u64 {
-        let refused = self.call_balance.refused_by_rule.get(&domain);
-        refused.copied().unwrap_or(0)
+    pub(crate) fn calls_refused_by_rule(&self) -> u64 {
+        self.call_balance.refused_by_rule
     }
 
     /// Calls taken from the rings minus calls told. During the run it holds
@@ -52,11 +51,10 @@ impl CallerRegistry {
             return 0;
         }
         let taken = balance.rings.iter().map(|ring| i128::from(ring.get()));
-        let refused = balance.refused_by_rule.values().copied().map(i128::from);
         taken.sum::<i128>()
             - i128::from(self.calls_counted_in_all())
             - i128::from(balance.in_gaps)
-            - refused.sum::<i128>()
+            - i128::from(balance.refused_by_rule)
     }
 
     /// Tell the difference as one gap. Nothing is known of these calls but

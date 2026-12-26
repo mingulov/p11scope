@@ -194,7 +194,8 @@ impl ClassicDriver<'_> {
         if let Some(lane) = winding.and_then(|winding| winding.lane_mut()) {
             self.coordinator.read_ring_to_end(lane);
         }
-        if self.coordinator.disclose_settled_aggregates_for_final() {
+        let staged = self.coordinator.disclose_settled_aggregates_for_final();
+        if self.coordinator.take_owed_tail_commit() || staged {
             self.commit_tail_disclosure("settled aggregate disclosure");
         }
         let untold = self.coordinator.registry().calls_untold();

@@ -582,13 +582,16 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.registry.count_calls_of_ring(lane.calls_taken());
     }
 
-    /// Take what the ring of a lane that ends by force still holds.
+    /// Take what the ring still holds of a lane that is not read any more.
+    /// A row that says its end was not reached needs one more commit, also
+    /// when nothing else is left to tell.
     pub(crate) fn read_ring_to_end(
         &mut self,
         lane: &mut crate::inventory_semantics::AttestedSemanticLane,
     ) {
         if !lane.read_ring_to_end() {
             self.registry.note_ring_end_not_reached();
+            self.owe_tail_commit();
         }
     }
 

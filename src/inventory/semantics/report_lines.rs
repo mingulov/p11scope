@@ -33,10 +33,10 @@ pub(crate) fn scan_refusals_gap_reason_with_overflow(
 
 /// One stderr stop line for the semantic lane: lifetime collected,
 /// joined and shed call counts, lost EVENTS records, bound and
-/// refused call counts. Joined calls are those the report's rows count;
-/// calls the report did not take end the line. Collected covers drained
-/// records only, so collected == joined + shed + not accepted holds with
-/// any loss; kernel ring loss
+/// refused call counts. Joined calls are those the report's rows count.
+/// What is collected and neither joined nor shed is no key operation, such
+/// as the call that asks a provider for its functions (the end of the line,
+/// a number of the whole run), or a gap tells it. Kernel ring loss
 /// rides the separate `lost` term in records, never folded into
 /// shed. The tail carries the busy-host cost: kernel hook recursion
 /// misses, fault eras (each re-proves every live instance) and instance
@@ -52,14 +52,13 @@ pub(crate) fn semantic_stop_line(
     hook_misses: u64,
     eras: u64,
     instances: u64,
-    not_accepted: u64,
     no_key_operation: u64,
 ) -> String {
     format!(
         "p11scope: semantic calls: collected {collected}, joined {joined}, \
          shed {shed}, lost {lost}, bindings {bindings}, refused {refused}, \
          hook misses {hook_misses}, eras {eras}, instances {instances}, \
-         calls not accepted {not_accepted}, of them no key operation {no_key_operation}"
+         no key operation {no_key_operation}"
     )
 }
 

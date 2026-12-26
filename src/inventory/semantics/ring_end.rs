@@ -1,8 +1,9 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! The last reading of the event ring of a recording that ends by force. The
-//! calls are only taken: what the report cannot tell of them is told as one
-//! number when it is closed.
+//! The last reading of an event ring that its lane did not read to the end:
+//! it ends by force, or its own last reading was cut short. The calls are
+//! only taken: what the report cannot tell of them is told as one number when
+//! it is closed.
 
 use super::*;
 use crate::events::{BoundedRecordSource, EventDrain};

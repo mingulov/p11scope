@@ -18,9 +18,10 @@ Six fail-closed gates:
   edge entries on the owned provider copy exactly, with counted
   non-lossy coverage and no foreign caller on that copy.
 - loss_accounting: no silent loss. The semantic stop line conserves
-  (collected == joined + shed + not accepted) with its separate lost term for
-  kernel EVENTS ring loss; every nonzero shed/refused/unrouted/lost
-  count and every budget refusal has a named gap; every gap carries a
+  (collected == joined + shed + calls told as missing with a reason + calls
+  that are no key operation) with its separate lost term for kernel EVENTS
+  ring loss; no call is told by its number alone; every nonzero
+  shed/refused/unrouted/lost count and every budget refusal has a named gap; every gap carries a
   subject and a reason; gaps_suppressed == 0.
 - resource_accounting: the trace spans the window without stalls, RSS
   stays within 256 MiB, and no resource grows steadily after arming
@@ -100,8 +101,7 @@ PRE_GO_BPF_MARGIN = 256
 STOP_LINE_RE = re.compile(
     r"p11scope: semantic calls: collected (\d+), joined (\d+), "
     r"shed (\d+), lost (\d+), bindings (\d+), refused (\d+), "
-    r"hook misses \d+, eras \d+, instances \d+, calls not accepted (\d+)"
-    r"(?:, of them no key operation (\d+))?")
+    r"hook misses \d+, eras \d+, instances \d+, no key operation (\d+)")
 
 
 class OracleError(ValueError):
@@ -326,6 +326,9 @@ def gap_subjects(report):
 MISSING_CALLS = "calls missing from the key operations"
 UNROUTED_CALLS = frozenset({
     "semantic calls unrouted", "semantic calls unrouted from other callers"})
+# What the report says of calls whose fate nobody knows.
+UNEXPLAINED = ("could not be told when the recording ended",
+               "more calls may be missing")
 _NUMBER_OF_CALLS = re.compile(r"([0-9]+) calls ?.+")
 
 
@@ -369,11 +372,13 @@ def gate_loss_accounting(evidence):
     matches = STOP_LINE_RE.findall(stderr)
     if not matches:
         return False, "observer stderr has no semantic stop line"
-    (collected, joined, shed, lost, bindings, refused, not_accepted,
-     no_key_operation) = (int(group or 0) for group in matches[-1])
-    if collected != joined + shed + not_accepted:
-        return False, (f"semantic counts do not conserve: collected={collected} "
-                       f"joined={joined} shed={shed} not_accepted={not_accepted}")
+    (collected, joined, shed, lost, bindings, refused,
+     no_key_operation) = map(int, matches[-1])
+    # The end was clean, so nothing excuses a call that only its number tells.
+    for gap in report["gaps"]:
+        if gap["subject"] == MISSING_CALLS and any(
+                words in gap["reason"] for words in UNEXPLAINED):
+            return False, f"calls are missing after a clean end: {gap['reason']}"
     if "native capture events loss unknown" in subjects:
         return False, ("events loss unknown: the ring-loss counter could not be "
                        "read, counts cannot be checked")
@@ -397,7 +402,8 @@ def gate_loss_accounting(evidence):
     for missing in (
             tells(shed, UNROUTED_CALLS, "shed"),
             needs(refused, ("admission", "refus"), "refused"),
-            tells(not_accepted - no_key_operation, {MISSING_CALLS}, "missing_calls"),
+            tells(collected - joined - shed - no_key_operation, {MISSING_CALLS},
+                  "missing_calls"),
             needs(unrouted, ("unrout",), "unrouted_returns"),
             needs(lost, ("events lost",), "events_lost"),
             needs(refused_total + refused_endpoints,
@@ -406,7 +412,7 @@ def gate_loss_accounting(evidence):
         if missing:
             return False, missing
     detail = (f"conserved collected={collected} joined={joined} shed={shed} "
-              f"not_accepted={not_accepted} "
+              f"no_key_operation={no_key_operation} "
               f"lost={lost} bindings={bindings} refused={refused}; "
               f"unrouted={unrouted} "
               f"cuts={cuts} saturated_edges={saturated_edges} "

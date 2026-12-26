@@ -101,8 +101,8 @@ def _resources6(rows):
 
 
 def make_green(root, *, horizon=1800, callers=PIDS, mode="live",
-               shed=0, refused=0, unrouted=0, lost=0, not_accepted=0,
-               no_key_operation=None, gaps=()):
+               shed=0, refused=0, unrouted=0, lost=0, missing=0,
+               no_key_operation=0, gaps=()):
     """Write a fully green fixture evidence directory; legs mutate copies."""
     root = Path(root)
     root.mkdir(parents=True, exist_ok=False)
@@ -128,14 +128,12 @@ def make_green(root, *, horizon=1800, callers=PIDS, mode="live",
             },
         })
     joined = len(callers) * 40
-    collected = joined + shed + not_accepted
+    collected = joined + shed + missing + no_key_operation
     (root / "observer.stderr").write_text(
         f"p11scope: pass 0: attached\n"
         f"p11scope: semantic calls: collected {collected}, joined {joined}, "
         f"shed {shed}, lost {lost}, bindings {len(callers)}, refused {refused}, "
-        f"hook misses 0, eras 0, instances 0, calls not accepted {not_accepted}"
-        + ("" if no_key_operation is None
-           else f", of them no key operation {no_key_operation}") + "\n",
+        f"hook misses 0, eras 0, instances 0, no key operation {no_key_operation}\n",
         encoding="utf-8")
     step_ms = (horizon + 60) * 1000 // 120
     (root / "resources.tsv").write_text(
@@ -472,7 +470,7 @@ class SoakOracleTest(unittest.TestCase):
             (target / "observer.stderr").write_text(
                 "p11scope: semantic calls: collected 100, joined 40, shed 30, "
                 "lost 0, bindings 2, refused 0, hook misses 0, eras 0, instances 0, "
-                "calls not accepted 0\n", encoding="utf-8")
+                "no key operation 0\n", encoding="utf-8")
         self.assert_red_only(
             self.evaluate(mutate_copy(self.green, "leg-unconserved", break_conservation)),
             "loss_accounting")
@@ -481,8 +479,8 @@ class SoakOracleTest(unittest.TestCase):
         silent = make_green(self.base / "silent-shed", shed=50)
         self.assert_red_only(self.evaluate(silent), "loss_accounting")
 
-    def test_red_loss_silent_not_accepted(self):
-        silent = make_green(self.base / "silent-not-accepted", not_accepted=7)
+    def test_red_loss_silent_missing(self):
+        silent = make_green(self.base / "silent-missing", missing=7)
         self.assert_red_only(self.evaluate(silent), "loss_accounting")
 
     def test_lost_calls_must_be_told_with_their_whole_number(self):
@@ -497,19 +495,21 @@ class SoakOracleTest(unittest.TestCase):
                             "once than one step takes")
         more = (missing, "more calls may be missing: the last records could "
                          "not be read")
+        # The end was clean, so a call the report cannot explain is a fault,
+        # however well its number is told.
         for name, gaps, good in (
-                ("all", (shed, matched, unread), True),
-                ("unknown", (shed, matched, unknown), True),
-                ("more", (shed, matched, unread, more), True),
+                ("all", (shed, matched, unknown), True),
+                ("unread", (shed, matched, unread), False),
+                ("more", (shed, matched, unknown, more), False),
                 ("one-of-two", (shed, matched), False),
                 ("too-much", (shed, matched, unread, unknown), False),
                 ("no-number", (shed, more), False),
                 ("shed-is-short", (("semantic calls unrouted",
                                     "1 calls shed without a route (no_file=1) "
-                                    "with 1 bindings"), matched, unread), False)):
+                                    "with 1 bindings"), matched, unknown), False)):
             with self.subTest(name):
                 verdict = self.evaluate(make_green(
-                    self.base / f"told-{name}", shed=7, not_accepted=7,
+                    self.base / f"told-{name}", shed=7, missing=6,
                     no_key_operation=1, gaps=gaps))
                 if good:
                     self.assertEqual(verdict["verdict"], "PASS",

@@ -54,7 +54,6 @@ fn a_recording_given_up_in_any_phase_tells_every_call() {
                 .scene
                 .push(std::process::id(), 0, "C_CreateObject", 900 + at);
         }
-        let before = taken.get();
         let frame = scene.machine.take_abandoned_frame();
         let real = &mut scene.scene.real;
         let coordinator = &mut real.scene.coordinator;
@@ -88,8 +87,9 @@ fn a_recording_given_up_in_any_phase_tells_every_call() {
         coordinator.disclose_settled_aggregates_for_final();
         coordinator.commit_batch(false).expect("the closing commit");
         let left = coordinator.registry().calls_untold();
-        let made = taken.get();
-        assert!(made >= before + 3, "{phase}: {before} {made}");
+        // What the calls were, before anybody read them.
+        let made = scene.scene.drain.source_mut().calls_pushed;
+        assert_eq!(taken.get(), made, "{phase}: calls left in the ring");
         let (rows, named) = calls_told(&scene);
         eprintln!("{phase} {merge_refused}: made {made} rows {rows} named {named}");
         if (rows + named, left) != (made, 0) {
@@ -97,4 +97,31 @@ fn a_recording_given_up_in_any_phase_tells_every_call() {
         }
     }
     assert!(untold.is_empty(), "made, rows, named: {untold:#?}");
+}
+
+/// A recording that ends in order has all its calls in rows, and says
+/// nothing of calls it could not tell.
+#[test]
+fn a_recording_that_ends_in_order_misses_no_call() {
+    use crate::discovery::caller_registry::CALLS_WITHOUT_ROW_SUBJECT;
+    let mut scene = scene_for(CellState::J10);
+    let taken = scene.scene.drain.calls_taken();
+    let coordinator = &mut scene.scene.real.scene.coordinator;
+    coordinator
+        .registry_mut()
+        .count_calls_of_ring(taken.clone());
+    scene.finish_published();
+    let coordinator = &mut scene.scene.real.scene.coordinator;
+    coordinator.disclose_settled_aggregates_for_final();
+    coordinator.commit_batch(false).expect("the closing commit");
+    assert_eq!(coordinator.registry().calls_untold(), 0);
+    let made = scene.scene.drain.source_mut().calls_pushed;
+    assert_ne!(made, 0);
+    assert_eq!((taken.get(), calls_told(&scene)), (made, (made, 0)));
+    let registry = scene.scene.real.scene.coordinator.registry();
+    let rows = registry.settled_gaps_for_test().iter();
+    let missing: Vec<_> = rows
+        .filter(|gap| gap.subject == CALLS_WITHOUT_ROW_SUBJECT)
+        .collect();
+    assert!(missing.is_empty(), "{missing:?}");
 }

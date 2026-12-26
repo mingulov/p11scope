@@ -193,8 +193,7 @@ pub(in crate::inventory) fn record_semantic_stop_gaps(
 }
 
 /// The lines of the stop disclosure. `joined` is what the report's rows
-/// count, so they belong behind the last commit that can add calls; what has
-/// neither a row nor a place among the shed ones is named beside it.
+/// count, so they belong behind the last commit that can add calls.
 pub(in crate::inventory) fn write_semantic_stop_lines(
     counts: &SemanticStopCounts,
     coordinator: &InventoryCoordinator<OsProcessSource>,
@@ -211,10 +210,7 @@ pub(in crate::inventory) fn write_semantic_stop_lines(
         counts.hook_misses,
         counts.eras,
         counts.instances,
-        counts
-            .collected
-            .saturating_sub(joined.saturating_add(counts.shed)),
-        coordinator.registry().calls_refused_by_rule(counts.domain),
+        coordinator.registry().calls_refused_by_rule(),
     ));
     // Diagnostic-only settlement latency rides the same disclosure:
     // cumulative since enabling, silent unless the toggle enabled it.

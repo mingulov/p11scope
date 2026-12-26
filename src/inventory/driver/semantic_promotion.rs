@@ -63,7 +63,12 @@ impl ClassicDriver<'_> {
         let Some(lane) = self.seat.lane_mut() else {
             return;
         };
-        lane.run_semantic_drain_committing(coordinator, &pins, crate::clock::now);
+        let drain = lane.run_semantic_drain_committing(coordinator, &pins, crate::clock::now);
+        // The drain is bounded, and a full ring holds more than it reads.
+        // Nobody reads the ring after the finish.
+        if !drain.final_drain {
+            coordinator.read_ring_to_end(lane);
+        }
         // H0 stops once. Finish publication must succeed before its stamp
         // clears and native retirement begins; failed commits remain gaps.
         if let Some(finish) = self

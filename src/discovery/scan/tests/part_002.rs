@@ -158,6 +158,7 @@ impl BracketFixture {
             fail_clock_at_b: false,
             final_generation_spend: 0,
             work_from_b: None,
+            io_from_b: None,
             mapped: None,
             exe_override: None,
             hole: None,
@@ -511,13 +512,12 @@ fn p2_bracket_b_consumes_capture_io_allowance() {
         1
     );
     let mut f = BracketFixture::new(8, true);
+    // Less than one B snapshot from where the bracket reads it. A figure
+    // taken from the control run would depend on the machine's mount table.
+    f.io_from_b = Some(f.maps_b.len() as u64 / 2);
     let mut budget = CaptureWorkBudget::new(ScanLimits {
         per_object_bytes: u64::MAX,
-        // Unfixed A-only cost plus less than one B snapshot.
-        total_bytes: control
-            .before_b
-            .map_or(measured.attempted_io_bytes(), |b| b.0)
-            + f.maps_b.len() as u64 / 2,
+        total_bytes: u64::MAX,
     });
     // Data-always (controller R1): an IO-starved bracket over a live
     // view keeps the decoded module with the failure named, never an
@@ -831,12 +831,10 @@ fn io_starved_bracket_with_a_proven_generation_loss_still_drops_modules() {
     assert_eq!(control.run(&mut measured).unwrap().modules().len(), 1);
     let mut f = BracketFixture::new(8, true);
     f.fail_generation = true;
+    f.io_from_b = Some(f.maps_b.len() as u64 / 2);
     let mut budget = CaptureWorkBudget::new(ScanLimits {
         per_object_bytes: u64::MAX,
-        total_bytes: control
-            .before_b
-            .map_or(measured.attempted_io_bytes(), |b| b.0)
-            + f.maps_b.len() as u64 / 2,
+        total_bytes: u64::MAX,
     });
     let outcome = f.run(&mut budget).unwrap();
     assert_eq!(

@@ -116,6 +116,13 @@ impl ScanPassOwner {
         }
     }
 
+    /// Leave `bytes` of the pass's I/O allowance from here on (tests of
+    /// where the allowance stops).
+    #[cfg(test)]
+    pub(crate) fn set_io_left_for_test(&mut self, bytes: u64) {
+        self.limits.total_bytes = self.pass_io_bytes.saturating_add(bytes);
+    }
+
     /// A Detailed owner with a work ceiling and I/O allowances.
     #[cfg(test)]
     pub(crate) fn detailed(work_ceiling: u64, io_bytes: u64) -> Self {

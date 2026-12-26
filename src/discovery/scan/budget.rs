@@ -339,6 +339,11 @@ impl CaptureWorkBudget {
         self.pass.set_work_ceiling_for_test(units);
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_io_left_for_test(&mut self, bytes: u64) {
+        self.pass.set_io_left_for_test(bytes);
+    }
+
     /// A default budget whose work ceiling is `units` (tests of where a
     /// ceiling stops).
     #[cfg(test)]

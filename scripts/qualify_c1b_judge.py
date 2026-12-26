@@ -302,6 +302,7 @@ def judge_cell(obs, cell):
 
     gaps = doc["gaps"]
     capped = [g for g in gaps if g["subject"] == "discovery capped"]
+    complete_notes = [n for n in doc.get("notes") or [] if n.get("kind") == "attribution_complete"]
     scan = inspect.get("scan", {})
     judge.emit(f"  inspect scan: { {k: scan.get(k) for k in ('status', 'enumerated', 'limit', 'deep_scanned', 'maps_matched', 'unexamined', 'unexamined_objects', 'snapshots_unavailable')} }")
     if scan.get("status") == "partial":
@@ -319,6 +320,8 @@ def judge_cell(obs, cell):
     judge.emit(f"  last pass: {last[-1] if last else 'none'}")
     for g in capped:
         judge.emit(f"  gap: {g['subject']}: {g['reason'][:160]}")
+    for note in complete_notes:
+        judge.emit(f"  note: {note['subject']}: {note['reason'][:160]}")
     fake = set()
     if cell == "collide":
         fake = {int(x) for x in (obs / "collide.fake").read_text().split()}
@@ -412,11 +415,11 @@ def judge_cell(obs, cell):
         # checks above stay strict.
         maps_pids = {g.get("pid") for g in gaps if g["subject"] == "maps attribution" and g.get("pid") is not None}
         scope_maps_loss = any(g["subject"] == "maps attribution" and g.get("pid") is None for g in gaps)
-        complete = all(g["reason"].startswith("attribution complete") for g in capped) and capped
+        complete = bool(complete_notes) and not capped
         tolerated = (not missing and not (maps_pids & ready) and not scope_maps_loss and capped
                      and not complete)
         judge.check(complete or tolerated,
-              "discovery capped reads 'attribution complete' (no unexamined loss)"
+              "an attribution_complete note and no 'discovery capped' gap (no unexamined loss)"
               + (" (only non-fixture pids unexamined)" if tolerated else ""))
         judge.check(scan.get("status") == "complete", f"inspect scan status complete (got {scan.get('status')})")
         judge.check((scan.get("maps_matched") or 0) >= 290, f"inspect maps_matched >= 290 (got {scan.get('maps_matched')})")

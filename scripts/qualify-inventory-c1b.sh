@@ -25,7 +25,7 @@
 # live witnesses.
 #   cap      CALLERS=300 SoftHSM2 callers + IDLE=200 idle, --max-scan-pids 64:
 #            every caller pid registers with a mapped edge to the provider;
-#            no "discovery capped" loss, an "attribution complete" note.
+#            no "discovery capped" loss, an "attribution_complete" note.
 #   bind     150 callers by the provider's path + 150 through a bind mount of
 #            its directory, + 200 idle, cap 64: all 300 register, the bound
 #            ones by maps identity under their bind path.

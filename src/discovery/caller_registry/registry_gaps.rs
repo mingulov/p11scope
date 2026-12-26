@@ -579,6 +579,11 @@ impl CallerRegistry {
             self.gap_log.gap_classes[index] = match (held, class) {
                 (_, GapClass::Loss) => GapClass::Loss,
                 (GapClass::Cleared, note) => note,
+                // A later pass reached the withdrawn verdict again.
+                (
+                    GapClass::Note(NoteKind::CoverageSuperseded),
+                    note @ GapClass::Note(NoteKind::AttributionComplete),
+                ) => note,
                 (held, _) => held,
             };
             return;

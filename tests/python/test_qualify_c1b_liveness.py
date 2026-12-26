@@ -63,11 +63,13 @@ def write_obs(obs, cell, ready, edged, live_lines=None, fake=(), scan=None, gaps
                         if edge_states.get(pid) == "uncertain" else {})}}
         for pid in sorted(edged)
     ]
+    notes = []
     if gaps is None:
-        gaps = [{"subject": "discovery capped",
-                 "reason": "attribution complete: all examined"}]
+        gaps = []
+        notes = [{"kind": "attribution_complete", "subject": "discovery capped",
+                  "reason": "attribution complete: all examined"}]
     (obs / f"{cell}.json").write_text(
-        json.dumps({"callers": callers, "modules": modules, "edges": edges, "gaps": gaps}),
+        json.dumps({"callers": callers, "modules": modules, "edges": edges, "gaps": gaps, "notes": notes}),
         encoding="utf-8",
     )
     if scan is None:

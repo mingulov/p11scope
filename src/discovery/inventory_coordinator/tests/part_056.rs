@@ -225,6 +225,23 @@ fn cgroup_passes_without_a_provider_add_no_rows() {
     assert!(rows.is_empty(), "{rows:#?}");
 }
 
+#[test]
+fn a_cgroup_looked_at_completely_has_a_note_and_no_gap() {
+    use crate::discovery::caller_registry::{GapClass, NoteKind};
+    let mut scene = LateLibrary::new(2, 1);
+    scene.list(2, &[]);
+    for _ in 0..4 {
+        scene.scene.pass();
+    }
+    let gaps = scene.losses_about("discovery capped");
+    assert!(gaps.is_empty(), "{gaps:#?}");
+    let classes = scene.scene.coordinator.registry.gap_classes();
+    assert!(
+        classes.contains(&GapClass::Note(NoteKind::AttributionComplete)),
+        "{classes:?}"
+    );
+}
+
 /// The selection queue: a program that was scanned and waits for its next scan
 /// does not go before one that no pass has scanned.
 #[test]

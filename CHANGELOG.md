@@ -102,6 +102,9 @@ versioned separately and are opaque, exact dispatch keys.
   the next processes, and until all were looked at the report says how many
   were not. Each process is scanned again in turn, so a library it loads later
   is found.
+- A report whose every process was covered, though there were more than one
+  pass scans, listed `attribution complete` among the gaps. It is now a note of
+  the kind `attribution_complete`.
 - `inventory --cgroup` could go on saying that no complete walk of the cgroup
   followed one that was cut short, although later walks were complete.
 - `inventory --cgroup` counted no library in a pass in which one library's

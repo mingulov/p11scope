@@ -1040,8 +1040,8 @@ and never proves an app identity. See the app identity rows of
   pinned provider objects by exact maps identity; `U` processes map
   `K` shared objects no deep scan examined and may use undiscovered
   providers" (plus how many processes had no maps snapshot). When
-  nothing stayed unexamined and nothing was lost, the same subject
-  reads "attribution complete: …" instead — a note, not a loss.
+  nothing stayed unexamined and nothing was lost, the pass records an
+  `attribution_complete` row in `notes[]` instead, never a gap.
   `maps attribution` gaps count attribution losses by category
   (`generation_changed`, `exec_changed`, `confirm_unreadable`,
   `deleted_mapping`, `object_changed`, `key_rejected`,
@@ -1853,6 +1853,9 @@ note has the gap fields (`caller`, `module`, `pid`, `subject`, `reason`,
   the member completes.
 - `fold_deferred_oversized`: a departed caller too costly to fold in one
   window stays in inventory, unfolded, with its evidence.
+- `attribution_complete`: the deep-scan limit was reached and nothing stayed
+  unexamined or was lost ("attribution complete: …"). Releases up to 0.8.2
+  listed it in `gaps[]`.
 - `coverage_superseded`: an "attribution complete" row a later pass
   superseded by filing a capped-loss row. The earlier row was true for
   its pass but would falsely claim final completeness beside the loss,

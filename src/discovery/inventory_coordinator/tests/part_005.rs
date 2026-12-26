@@ -780,7 +780,7 @@ fn capped_loss_supersedes_an_earlier_complete_row() {
 fn clean_passes_keep_their_complete_rows() {
     use crate::discovery::inventory_attach_set::tests as fx;
     // Guard: with no capped loss anywhere, complete rows are the
-    // verdict and stay gaps. A supersede that fires unconditionally
+    // verdict and stay as notes. A supersede that fires unconditionally
     // turns the count below RED.
     let dir = tempfile::tempdir().unwrap();
     let a = fx::provider(&dir, "a.so", "provider-a");
@@ -811,19 +811,21 @@ fn clean_passes_keep_their_complete_rows() {
         coordinator.project_catalog(&catalog, &verdicts, pass);
         coordinator.registry.publish();
     }
-    let complete_gaps = coordinator
+    let complete_notes = coordinator
         .registry
         .gaps()
         .iter()
         .zip(coordinator.registry.gap_classes())
         .filter(|(gap, class)| {
-            **class == crate::discovery::caller_registry::GapClass::Loss
-                && gap.subject == "discovery capped"
+            **class
+                == crate::discovery::caller_registry::GapClass::Note(
+                    crate::discovery::caller_registry::NoteKind::AttributionComplete,
+                )
                 && gap.reason.starts_with("attribution complete")
         })
         .count();
     assert_eq!(
-        complete_gaps,
+        complete_notes,
         2,
         "both clean passes keep their complete rows: {:?}",
         coordinator.registry.gaps()

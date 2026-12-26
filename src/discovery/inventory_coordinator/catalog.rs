@@ -721,6 +721,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // so per-pid gaps for retained members drop, and the scope capped
         // loss drops only when every unexamined pid it summarizes was
         // retained and the pass carries no other maps loss.
+        use crate::discovery::caller_registry::{GapClass, NoteKind};
         use crate::inspect_system::{CoverageRow, coverage_row};
         let unexamined_pids: BTreeSet<u32> = catalog
             .skipped
@@ -762,29 +763,24 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     staged_capped_loss = true;
                     self.record_until_looked(row);
                 }
-                Some(CoverageRow::Complete) | None => self.registry.record_gap(row),
+                // Nothing is missing: a note, never a gap.
+                Some(CoverageRow::Complete) => {
+                    self.registry
+                        .record_note(row, NoteKind::AttributionComplete);
+                }
+                None => self.registry.record_gap(row),
             }
         }
         // A capped loss supersedes earlier completeness claims: an
-        // "attribution complete" row standing beside a later capped-loss
-        // row would falsely claim final completeness (run75/run17), so
-        // earlier rows render as notes instead. History is kept (the
-        // note carries the pass's verdict); the final verdict is
-        // withdrawn. Final completeness holds only when every observed
-        // caller has its edge.
+        // "attribution complete" note standing beside a later capped-loss
+        // row would falsely claim final completeness (run75/run17), so it
+        // becomes a superseded one. Final completeness holds only when
+        // every observed caller has its edge.
         if staged_capped_loss {
-            let stale: Vec<RegistryGap> = self
-                .registry
-                .gaps()
-                .iter()
+            let stale: Vec<RegistryGap> = (self.registry.gaps().iter())
                 .zip(self.registry.gap_classes())
-                .filter(|(gap, class)| {
-                    **class == crate::discovery::caller_registry::GapClass::Loss
-                        && gap.pid.is_none()
-                        && gap.subject == "discovery capped"
-                        && gap.reason.starts_with("attribution complete")
-                })
-                .map(|(gap, _)| (*gap).clone())
+                .filter(|(_, class)| **class == GapClass::Note(NoteKind::AttributionComplete))
+                .map(|(gap, _)| gap.clone())
                 .collect();
             for gap in stale {
                 self.registry.classify_gap(

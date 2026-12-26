@@ -423,7 +423,7 @@ fn empty_evidence() -> render::Evidence {
         scheduling: render::SchedulingEvidence::default(),
         stop_quiescence: Default::default(),
         drain_proven: false,
-        verdict_detail: render::VERDICT_CONCRETE_GAP,
+        verdict_detail: render::VerdictWord::forced(render::VERDICT_CONCRETE_GAP),
         gap_classes: render::GapClasses::default(),
         stdout_data_sink: false,
         trace_truncated: false,
@@ -434,7 +434,8 @@ fn empty_evidence() -> render::Evidence {
         ),
         container_only_view: false,
         p11scope_env: vec![],
-        completeness: "COMPLETE",
+        completeness: render::VerdictWord::forced("COMPLETE"),
+        facts: Default::default(),
     }
 }
 
@@ -481,7 +482,7 @@ fn final_evidence_line_carries_a_proven_drain_and_its_sealed_verdict() {
     let line_for = |stop: StopQuiescence| {
         let mut evidence = crate::render::tests::evidence();
         evidence.apply_stop_quiescence(stop);
-        evidence.settle_terminal(true);
+        evidence.settle_terminal();
         let line = evidence_line(&evidence, CapturePolicy::Allowlisted);
         serde_json::from_str::<serde_json::Value>(line.strip_prefix("EVIDENCE ").unwrap())
             .unwrap()
@@ -521,7 +522,7 @@ fn a_truncated_trace_with_a_proven_drain_is_partial() {
         state: QuiescenceState::Proven,
         ..Default::default()
     });
-    evidence.settle_terminal(true);
+    evidence.settle_terminal();
     let line = evidence_line(&evidence, CapturePolicy::Allowlisted);
     let value: serde_json::Value =
         serde_json::from_str(line.strip_prefix("EVIDENCE ").unwrap()).unwrap();
@@ -543,7 +544,7 @@ fn a_truncated_trace_with_a_proven_drain_is_partial() {
 fn an_unsealed_truncated_snapshot_never_prints_complete() {
     let mut evidence = empty_evidence();
     evidence.drain_proven = true;
-    evidence.completeness = "COMPLETE";
+    evidence.completeness = crate::render::VerdictWord::forced("COMPLETE");
     evidence.trace_truncated = true;
     let line = evidence_line(&evidence, CapturePolicy::Allowlisted);
     let value: serde_json::Value =
@@ -591,7 +592,7 @@ fn a_truncated_trace_says_so_in_its_terminal_record() {
     );
     let mut evidence = empty_evidence();
     evidence.trace_truncated = true;
-    evidence.settle_terminal(true);
+    evidence.settle_terminal();
     let line = evidence_line(&evidence, crate::attach::CapturePolicy::Allowlisted);
     let value: serde_json::Value =
         serde_json::from_str(line.strip_prefix("EVIDENCE ").unwrap()).unwrap();
@@ -674,7 +675,7 @@ fn call_event(pid: u32, slot: u32, rv: u64) -> Event {
 
 fn complete_evidence() -> render::Evidence {
     let mut ev = crate::render::tests::evidence();
-    ev.completeness = "COMPLETE";
+    ev.completeness = crate::render::VerdictWord::forced("COMPLETE");
     ev
 }
 

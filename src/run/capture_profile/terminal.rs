@@ -251,10 +251,8 @@ pub(super) fn run_terminal(
     let snapshot_error = snapshot_error.map(|error| error.context(snapshot_context));
     let terminal_error = terminal_seal_errors(snapshot_error, &snapshot, pinned_error);
     ev.apply_stop_quiescence(consumers.stop_quiescence);
-    ev.settle_terminal(profile);
-    render::apply_counter_snapshot(&mut ev, &snapshot);
-    render::apply_legacy_gaps(&mut ev, &snapshot);
-    render::apply_snapshot_failure(&mut ev, &snapshot);
+    ev.settle_terminal();
+    ev.note_snapshot(&snapshot);
     let terminal_caller = reconcile_terminal_caller(scope, target_caller, context.2, context.0);
     let facts = context.0.capture_facts();
     let mut frame = render::live_snapshot_scoped(
@@ -311,16 +309,12 @@ pub(super) fn run_terminal(
         &mut None,
         crate::clock::now(),
     );
-    settle_terminal_scheduling(
-        &mut ev,
-        consumers
-            .scheduling
-            .snapshot(crate::events::TERMINAL_DRAIN_BOUND as u64),
-        profile,
-    );
-    render::apply_counter_snapshot(&mut ev, &snapshot);
-    render::apply_legacy_gaps(&mut ev, &snapshot);
-    render::apply_snapshot_failure(&mut ev, &snapshot);
+    ev.scheduling = consumers
+        .scheduling
+        .snapshot(crate::events::TERMINAL_DRAIN_BOUND as u64);
+    // F-4: the frame's flush landed after the verdict the frame showed, and
+    // the document is judged on this final snapshot.
+    ev.settle_terminal();
     emit_seal_summaries(context.0, &ev, poll_terminal_cancellation);
             (snapshot, ev, frame_error, terminal_error, terminal_caller)
         },

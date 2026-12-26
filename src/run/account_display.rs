@@ -246,7 +246,7 @@ pub(super) fn emit_trace_terminal_accounted<W: Write + FinishReportStream>(
     // length and the byte-exact total below stays exact. The verdict judges
     // the data bytes only: the human tail below is display, and its drops
     // must never gate PARTIAL.
-    evidence.settle_terminal(true);
+    evidence.settle_terminal();
     // The human tail, after the machine records: totals, one coverage
     // line, and the `-v` hint in default text. Its stdout copy flushes
     // with the terminal bytes so the file record's total below stays

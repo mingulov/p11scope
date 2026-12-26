@@ -799,7 +799,7 @@ fn nullable_evidence_none() -> Evidence {
     let mut ev = evidence();
     // evidence() carries unit-test placeholders here; use production
     // values (verdict "PARTIAL", the fixed 64 KiB terminal bound).
-    ev.completeness = "PARTIAL";
+    ev.completeness = crate::render::VerdictWord::forced("PARTIAL");
     ev.scheduling.terminal_drain_bound = 65536;
     // Unknown ring accounts: both subsections omit their keys.
     ev.ring_accounting = super::RingAccountingEvidence::unknown();
@@ -831,7 +831,7 @@ fn nullable_evidence_some() -> Evidence {
         SelectionNameClass as Name, SelectionVersionClass as Version,
     };
     let mut ev = evidence();
-    ev.completeness = "COMPLETE";
+    ev.completeness = crate::render::VerdictWord::forced("COMPLETE");
     ev.scheduling.terminal_drain_bound = 65536;
     ev.p11scope_env = snapshot_env(|_| Some("1".to_string()));
     let exact = SelectionRequest {

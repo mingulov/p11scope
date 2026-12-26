@@ -22,6 +22,7 @@ mod causes;
 mod counted;
 mod discovery;
 mod evidence_impl;
+pub use evidence_impl::{VerdictFacts, VerdictWord};
 mod json;
 mod live;
 mod verdict;
@@ -385,7 +386,7 @@ pub struct Evidence {
     /// Which terminal story `completeness` tells: [`VERDICT_CLEAN_PROVEN`],
     /// [`VERDICT_CLEAN_BUT_UNPROVEN`], [`VERDICT_ATTRIBUTION_ONLY`], or
     /// [`VERDICT_CONCRETE_GAP`] — derived from `gap_classes` alone.
-    pub verdict_detail: &'static str,
+    pub verdict_detail: VerdictWord,
     /// The closed classes behind `completeness` and `verdict_detail`, with
     /// the evidence fields that put each class where it is.
     pub gap_classes: GapClasses,
@@ -429,7 +430,9 @@ pub struct Evidence {
     /// ([`P11SCOPE_ENV_VARS`]), so the document says which behavior
     /// switches were live (SYSPLAN residual F-26).
     pub p11scope_env: Vec<EnvEvidence>,
-    pub completeness: &'static str,
+    pub completeness: VerdictWord,
+    #[serde(skip)]
+    pub facts: VerdictFacts,
 }
 #[cfg(test)]
 #[test]

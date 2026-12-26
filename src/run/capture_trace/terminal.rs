@@ -239,7 +239,7 @@ pub(super) fn seal_trace_terminal(
     // observation cause even behind a proven drain.
     evidence.trace_truncated = trace_truncated;
     evidence.apply_stop_quiescence(consumers.stop_quiescence);
-    evidence.settle_terminal(true);
+    evidence.settle_terminal();
     // Every seal failure is kept for the nonzero exit below;
     // the publication combines with it instead of dropping it.
     let snapshot_error = match (reports_error, kernel_error) {

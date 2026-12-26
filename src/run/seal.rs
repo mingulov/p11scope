@@ -491,8 +491,8 @@ pub(crate) fn evidence_for(
         pause_unavailable: pause.unavailable,
         pause_engine_incomplete_retirements,
         pause_refused: pause_refusal.map(PauseRefusal::name),
-        // Set only by `apply_snapshot_failure` from the terminal
-        // snapshot: `evidence_for` never sees a degraded read.
+        // Set only by `note_snapshot` from the terminal snapshot:
+        // `evidence_for` never sees a degraded read.
         snapshot_failure: None,
         child_still_running,
         // Run-only like the child flag beside it: `Some` exactly when an
@@ -557,7 +557,7 @@ pub(crate) fn evidence_for(
         scheduling,
         stop_quiescence: Default::default(),
         drain_proven: false,
-        verdict_detail: render::VERDICT_CONCRETE_GAP,
+        verdict_detail: Default::default(),
         gap_classes: render::GapClasses::default(),
         stdout_data_sink: false,
         trace_truncated: false,
@@ -567,7 +567,8 @@ pub(crate) fn evidence_for(
         container_only_view: crate::pidns::container_only_warning_live(crate::pidns::numbering())
             .is_some(),
         p11scope_env: render::snapshot_process_env(),
-        completeness: "UNKNOWN",
+        completeness: Default::default(),
+        facts: Default::default(),
     };
     // Libraries the plan has no row about, though their calls may be missing.
     let backstop = engine.table_gap_backstop_skips();
@@ -613,7 +614,8 @@ pub(crate) fn evidence_for(
         ));
     }
     ev.watched_late = render::watched_late(&ev, reports);
-    ev.verdict_with_selection(include_selection);
+    ev.facts.counts_only = !include_selection;
+    ev.verdict();
     ev
 }
 

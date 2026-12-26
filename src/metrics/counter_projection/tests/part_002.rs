@@ -111,7 +111,7 @@ fn quarantined_bank_publishes_last_good_stale_with_named_failure() {
     assert!(collection.get("bank_gaps").is_none());
     let mut evidence = crate::render::tests::evidence();
     evidence.verdict();
-    crate::render::apply_counter_snapshot(&mut evidence, &stale);
+    evidence.note_snapshot(&stale);
     assert_eq!(evidence.completeness, "PARTIAL");
 }
 
@@ -128,7 +128,7 @@ fn counter_exact_omits_bank_gaps_and_stays_complete() {
     assert!(gaps.get("bank_gaps").is_none());
     let mut evidence = crate::render::tests::evidence();
     evidence.verdict();
-    crate::render::apply_counter_snapshot(&mut evidence, &fresh);
+    evidence.note_snapshot(&fresh);
     assert_eq!(evidence.completeness, "COMPLETE");
 }
 

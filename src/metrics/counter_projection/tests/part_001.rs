@@ -672,7 +672,7 @@ fn legacy_gaps_publish_partial_with_named_reasons() {
     let mut evidence = crate::render::tests::evidence();
     evidence.verdict();
     assert_eq!(evidence.completeness, "COMPLETE");
-    crate::render::apply_legacy_gaps(&mut evidence, &snapshot);
+    evidence.note_snapshot(&snapshot);
     assert_eq!(evidence.completeness, "PARTIAL");
     assert!(
         evidence
@@ -716,7 +716,7 @@ fn legacy_exact_omits_gaps_and_stays_complete() {
     assert!(snapshot.legacy_collection().is_none());
     let mut evidence = crate::render::tests::evidence();
     evidence.verdict();
-    crate::render::apply_legacy_gaps(&mut evidence, &snapshot);
+    evidence.note_snapshot(&snapshot);
     assert_eq!(evidence.completeness, "COMPLETE");
     assert!(
         !evidence
@@ -750,7 +750,7 @@ fn counter_bank_gaps_publish_partial_with_named_counts() {
     assert_eq!(gaps["bank_gaps"]["kernel_failed"], false);
     let mut evidence = crate::render::tests::evidence();
     evidence.verdict();
-    crate::render::apply_counter_snapshot(&mut evidence, &stale);
+    evidence.note_snapshot(&stale);
     assert_eq!(evidence.completeness, "PARTIAL");
 }
 

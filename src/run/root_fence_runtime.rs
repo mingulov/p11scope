@@ -237,7 +237,7 @@ fn document(
         session.unpublished_mechanisms(),
         None,
     );
-    evidence.mark_terminal_drain_unproven();
+    evidence.settle_terminal();
     let kernel_release = std::fs::read_to_string("/proc/sys/kernel/osrelease")?;
     let output = render::profile_json(
         &reports,

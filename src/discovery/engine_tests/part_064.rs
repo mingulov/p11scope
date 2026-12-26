@@ -146,7 +146,7 @@ fn an_unpinned_entry_skip_is_bounded_in_every_capture_output() {
         scheduling: render::SchedulingEvidence::default(),
         stop_quiescence: Default::default(),
         drain_proven: false,
-        verdict_detail: render::VERDICT_CONCRETE_GAP,
+        verdict_detail: Default::default(),
         gap_classes: render::GapClasses::default(),
         stdout_data_sink: false,
         trace_truncated: false,
@@ -157,7 +157,8 @@ fn an_unpinned_entry_skip_is_bounded_in_every_capture_output() {
         ),
         p11scope_env: vec![],
         container_only_view: false,
-        completeness: "UNKNOWN",
+        completeness: Default::default(),
+        facts: Default::default(),
     };
     evidence.verdict();
     let profile_capture = render::CaptureMeta {

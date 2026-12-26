@@ -684,10 +684,11 @@ fn stamped_legacy_fixture_reports_no_surface_gap() {
         let expected_walk = if gap { "known_prefix" } else { "full" };
         assert_eq!(surface.walk, expected_walk, "{tag}");
         let mut evidence = evidence_verdict(&plan, &pinned, &DiscoveryCounters::default());
+        evidence.facts.counts_only = true;
         evidence.verdict();
         assert_eq!(
             evidence
-                .gap_classes(false)
+                .gap_classes()
                 .observation
                 .causes
                 .contains(&"surfaces"),
@@ -750,9 +751,10 @@ fn named_pid_race_reports_partial_instead_of_aborting() {
         "the view-open-gone subcase never scans: {:?}",
         engine.publish.counters.scan_unavailable
     );
-    let evidence = evidence_verdict(&engine.publish.plan, &engine.publish.pinned, &engine.publish.counters);
+    let mut evidence = evidence_verdict(&engine.publish.plan, &engine.publish.pinned, &engine.publish.counters);
+    evidence.facts.counts_only = true;
     assert_eq!(evidence.completeness, "PARTIAL");
-    let causes = evidence.gap_classes(false).observation.causes;
+    let causes = evidence.gap_classes().observation.causes;
     assert!(
         causes.contains(&"discovery") && causes.contains(&"slots"),
         "PARTIAL comes from the empty-discovery/slots causes: {causes:?}"
@@ -821,9 +823,10 @@ fn named_pid_scan_failure_after_exit_gaps_instead_of_aborting() {
         "the failed scan produced no unavailable outcome: {:?}",
         engine.publish.counters.scan_unavailable
     );
-    let evidence = evidence_verdict(&engine.publish.plan, &engine.publish.pinned, &engine.publish.counters);
+    let mut evidence = evidence_verdict(&engine.publish.plan, &engine.publish.pinned, &engine.publish.counters);
+    evidence.facts.counts_only = true;
     assert_eq!(evidence.completeness, "PARTIAL");
-    let causes = evidence.gap_classes(false).observation.causes;
+    let causes = evidence.gap_classes().observation.causes;
     assert!(
         causes.contains(&"discovery") && causes.contains(&"slots"),
         "PARTIAL comes from the empty-discovery/slots causes: {causes:?}"

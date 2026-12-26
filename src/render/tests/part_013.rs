@@ -181,7 +181,7 @@ fn genuine_104_slot_32_table_stays_full() {
     assert_eq!(plan.surfaces[0].walk, "full");
     let mut ev = evidence();
     ev.surfaces = plan.surfaces.clone();
-    let classes = ev.gap_classes(true);
+    let classes = ev.gap_classes();
     assert_eq!(classes.observation.status, "exact");
     assert!(
         !classes.observation.causes.contains(&"surfaces"),

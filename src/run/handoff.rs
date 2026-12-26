@@ -805,17 +805,3 @@ pub(super) fn format_handed_back_exit_note(pid: u32, code: i32) -> String {
          exited during hand-back with status {code} (the report already written lists it as handed back)"
     )
 }
-
-/// F-4: the final frame's flush and the last sink accounting land after the
-/// verdict the frame showed. The published document is judged on that final
-/// snapshot, never on the frame's: set it, then re-derive and seal. A
-/// profile/metrics stdout carries display frames only, so its drops are
-/// stated there but never gate (`Evidence::stdout_data_sink`).
-pub(super) fn settle_terminal_scheduling(
-    ev: &mut render::Evidence,
-    scheduling: render::SchedulingEvidence,
-    include_selection: bool,
-) {
-    ev.scheduling = scheduling;
-    ev.settle_terminal(include_selection);
-}

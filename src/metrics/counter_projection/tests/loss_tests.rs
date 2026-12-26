@@ -56,7 +56,7 @@ fn counter_kernel_failure_discloses_the_attempt_on_fresh_and_stale_rows() {
         assert_eq!(record.get("bank_gaps"), failed.then_some(&gaps));
         let mut evidence = crate::render::tests::evidence();
         evidence.verdict();
-        crate::render::apply_counter_snapshot(&mut evidence, &snapshot);
+        evidence.note_snapshot(&snapshot);
         assert_eq!(
             evidence.completeness,
             if failed { "PARTIAL" } else { "COMPLETE" }
@@ -149,7 +149,7 @@ fn legacy_projection_preserves_unknown_nesting_in_both_lanes() {
         );
         let mut evidence = crate::render::tests::evidence();
         evidence.verdict();
-        crate::render::apply_legacy_gaps(&mut evidence, &snapshot);
+        evidence.note_snapshot(&snapshot);
         assert_eq!(evidence.completeness, "PARTIAL");
         assert_eq!(
             evidence.gap_classes.observation.causes,
@@ -195,7 +195,7 @@ fn counter_rv_lower_bound_renders_in_text_and_json_evidence() {
     assert!(exhausted.has_counter_gap());
     let mut evidence = crate::render::tests::evidence();
     evidence.verdict();
-    crate::render::apply_counter_snapshot(&mut evidence, &exhausted);
+    evidence.note_snapshot(&exhausted);
     assert_eq!(evidence.completeness, "PARTIAL");
 }
 
@@ -237,7 +237,7 @@ fn stale_acquire_failure_keeps_the_rows_own_lower_bound() {
     );
     let mut evidence = crate::render::tests::evidence();
     evidence.verdict();
-    crate::render::apply_counter_snapshot(&mut evidence, &stale);
+    evidence.note_snapshot(&stale);
     assert_eq!(evidence.completeness, "PARTIAL");
 }
 
@@ -300,7 +300,7 @@ fn quarantined_fault_with_loss_publishes_last_good_stale_and_keeps_evidence() {
     assert_eq!(stale.kernel_evidence().start_insert_failures, 3);
     let mut evidence = crate::render::tests::evidence();
     evidence.verdict();
-    crate::render::apply_counter_snapshot(&mut evidence, &stale);
+    evidence.note_snapshot(&stale);
     assert_eq!(evidence.completeness, "PARTIAL");
 }
 
@@ -348,6 +348,9 @@ fn the_verdict_of_every_kind_of_cause_is_fixed() {
         let mut ev = crate::render::tests::evidence();
         edit(&mut ev);
         ev.verdict();
+        for snapshot in snapshots {
+            ev.note_snapshot(snapshot);
+        }
         if let Some(proven) = stage {
             ev.apply_stop_quiescence(StopQuiescence {
                 state: if proven {
@@ -358,13 +361,12 @@ fn the_verdict_of_every_kind_of_cause_is_fixed() {
                 post_q_events: false,
                 post_q_discovery: false,
             });
-            ev.settle_terminal(true);
+            ev.settle_terminal();
         }
-        for snapshot in snapshots {
-            crate::render::apply_counter_snapshot(&mut ev, snapshot);
-            crate::render::apply_legacy_gaps(&mut ev, snapshot);
-            crate::render::apply_snapshot_failure(&mut ev, snapshot);
-        }
+        // Judging again changes nothing.
+        let once = ev.clone();
+        ev.verdict();
+        assert_eq!(ev, once);
         format!(
             "{} {} {}",
             ev.completeness,
@@ -375,7 +377,13 @@ fn the_verdict_of_every_kind_of_cause_is_fixed() {
     let none: fn(&mut Evidence) = |_| {};
     let names_only: fn(&mut Evidence) = |ev| ev.discovery.conflicts = 1;
     let lost: fn(&mut Evidence) = |ev| ev.event_loss = 1;
-    let cases: [(&str, fn(&mut Evidence), &[&CaptureSnapshot], [&str; 3]); 9] = [
+    type Case<'a> = (
+        &'a str,
+        fn(&mut Evidence),
+        &'a [&'a CaptureSnapshot],
+        [&'a str; 3],
+    );
+    let cases: [Case; 9] = [
         (
             "clean",
             none,

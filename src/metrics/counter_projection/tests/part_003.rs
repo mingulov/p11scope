@@ -22,7 +22,7 @@ fn terminal_failure_publishes_last_good_stale_with_gap() {
     let mut evidence = crate::render::tests::evidence();
     evidence.verdict();
     assert_eq!(evidence.completeness, "COMPLETE");
-    crate::render::apply_counter_snapshot(&mut evidence, &terminal);
+    evidence.note_snapshot(&terminal);
     assert_eq!(evidence.completeness, "PARTIAL");
     assert!(
         evidence
@@ -55,7 +55,7 @@ fn terminal_success_after_good_snapshot_stays_fresh() {
     assert_eq!(metadata["health"]["contended"], false);
     let mut evidence = crate::render::tests::evidence();
     evidence.verdict();
-    crate::render::apply_counter_snapshot(&mut evidence, &terminal);
+    evidence.note_snapshot(&terminal);
     assert_eq!(evidence.completeness, "COMPLETE");
     assert!(
         !evidence

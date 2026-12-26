@@ -3,7 +3,7 @@ fn unproven_terminal_drain_forces_partial_without_fabricating_a_gap() {
     let mut ev = evidence();
     ev.verdict();
     assert_eq!(ev.completeness, "COMPLETE");
-    ev.mark_terminal_drain_unproven();
+    ev.settle_terminal();
     assert_eq!(ev.completeness, "PARTIAL");
     assert_eq!(ev.in_flight_at_end, 0);
     assert_eq!(ev.event_loss, 0);

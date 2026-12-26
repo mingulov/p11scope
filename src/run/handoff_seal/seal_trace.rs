@@ -335,12 +335,7 @@ pub(in crate::run) fn seal_owned_handoff_trace(context: &mut HandoffReportContex
             });
             ev.skipped.extend(handoff_gaps);
             apply_terminal_ring_outcome(&mut ev, ring_outcome);
-            ev.apply_stop_quiescence(render::StopQuiescence {
-                state: render::QuiescenceState::Unproven,
-                post_q_events: false,
-                post_q_discovery: false,
-            });
-            ev.settle_terminal(true);
+            super::seal_unproven(&mut ev, None);
             if malformed_records > 0 {
                 let _ = crate::sink::try_stderr_line(&format!(
                     "p11scope: {malformed_records} malformed ring-buffer records discarded this capture"

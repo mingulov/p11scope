@@ -139,7 +139,7 @@ fn manifest_selection_queries_merge_once_and_preserve_manifest_loss() {
 
     let mut rendered = evidence_verdict(&engine.publish.plan, &engine.publish.pinned, &engine.publish.counters);
     rendered.interface_selection = projected;
-    rendered.verdict_with_selection(true);
+    rendered.verdict();
     assert_eq!(rendered.completeness, "PARTIAL");
 
     // A second accepted manifest gets a distinct private ordinal, but a
@@ -249,7 +249,7 @@ fn offline_helper_failure_alone_marks_exact_loss_and_partial() {
     );
     let mut evidence = evidence_verdict(&engine.publish.plan, &engine.publish.pinned, &engine.publish.counters);
     evidence.interface_selection = engine.interface_selection();
-    evidence.verdict_with_selection(true);
+    evidence.verdict();
     assert_eq!(evidence.completeness, "PARTIAL");
 }
 

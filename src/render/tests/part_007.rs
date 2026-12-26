@@ -488,7 +488,7 @@ fn snapshot_failure_names_the_failed_read_in_text_and_json() {
         "counter collection unavailable (read_rvs)".to_string(),
     );
     let mut ev = evidence();
-    apply_snapshot_failure(&mut ev, &degraded);
+    ev.note_snapshot(&degraded);
     assert_eq!(ev.snapshot_failure, Some("read_rvs"));
     assert_eq!(ev.completeness, "PARTIAL");
     let out = live_scoped_with_verbosity(

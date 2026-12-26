@@ -263,7 +263,8 @@ fn profile_v3_selection_variants_have_exact_inner_shapes() {
 #[test]
 fn metrics_completeness_ignores_hidden_selection_state() {
     let mut baseline = evidence();
-    baseline.verdict_with_selection(false);
+    baseline.facts.counts_only = true;
+    baseline.verdict();
     let expected = baseline.completeness;
     let expected_json = json(&reports_fixture(), &baseline, &capture_fixture(), false);
     baseline.interface_selection.selection_truncated = true;
@@ -274,7 +275,8 @@ fn metrics_completeness_ignores_hidden_selection_state() {
             module: 0,
             coverage: "absent_uncovered",
         });
-    baseline.verdict_with_selection(false);
+    baseline.facts.counts_only = true;
+    baseline.verdict();
     assert_eq!(baseline.completeness, expected);
     assert_eq!(
         json(&reports_fixture(), &baseline, &capture_fixture(), false),
@@ -286,7 +288,8 @@ fn metrics_completeness_ignores_hidden_selection_state() {
             .get("interface_selection")
             .is_none()
     );
-    baseline.verdict_with_selection(true);
+    baseline.facts.counts_only = false;
+    baseline.verdict();
     assert_eq!(baseline.completeness, "PARTIAL");
 }
 /// v0.7.2 metrics disclosure: a metrics run with short-lived
@@ -297,7 +300,8 @@ fn metrics_completeness_ignores_hidden_selection_state() {
 #[test]
 fn metrics_verdict_gates_on_descendant_gaps() {
     let mut quiet = evidence();
-    quiet.verdict_with_selection(false);
+    quiet.facts.counts_only = true;
+    quiet.verdict();
     assert_eq!(quiet.completeness, "COMPLETE");
     assert!(
         !quiet
@@ -311,7 +315,8 @@ fn metrics_verdict_gates_on_descendant_gaps() {
     let mut gapped = evidence();
     gapped.pid_descendant_gaps = 2;
     gapped.pid_descendant_gaps_admitted = 1;
-    gapped.verdict_with_selection(false);
+    gapped.facts.counts_only = true;
+    gapped.verdict();
     assert_eq!(gapped.completeness, "PARTIAL");
     assert!(
         gapped
@@ -340,7 +345,8 @@ fn metrics_short_lived_scope_row_names_itself_in_the_coverage_line() {
         name: METRICS_SHORT_LIVED_SUBJECT.into(),
         reason: reason.into(),
     }];
-    ev.verdict_with_selection(false);
+    ev.facts.counts_only = true;
+    ev.verdict();
     assert_eq!(ev.completeness, "PARTIAL");
     assert!(
         ev.gap_classes.observation.causes.contains(&"skipped"),

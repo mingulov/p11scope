@@ -3263,7 +3263,7 @@ class StoppedCanaryCaptureTests(unittest.TestCase):
         reason = re.findall(
             r'pub\(crate\) const MEMBER_STOP_UNAVAILABLE_REASON: &str =\s+"([^"]+)"', render)
         verdict = re.findall(
-            r'completeness = if clean \{ "([^"]+)" \} else \{ "([^"]+)" \};', render)
+            r'\{\s*"(COMPLETE)"\s*\}\s*else\s*\{\s*"([^"]+)"\s*\}', render)
         assert len(subject) == 1 and len(reason) == 1 and len(verdict) == 1, (
             subject, reason, verdict)
         self.assertEqual(capture.MEMBER_STOP_SKIP_SUBJECT, subject[0])

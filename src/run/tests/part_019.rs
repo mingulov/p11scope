@@ -293,7 +293,7 @@ fn terminal_evidence_for(scheduling: render::SchedulingEvidence) -> render::Evid
         0,
         None,
     );
-    evidence.mark_terminal_drain_unproven();
+    evidence.settle_terminal();
     evidence
 }
 
@@ -777,8 +777,8 @@ fn terminal_trace_drops_on_the_data_sink_settle_the_returned_verdict() {
     let mut evidence = terminal_evidence_for(snapshot);
     // What the trace terminal does for a capture with no `-o` file.
     evidence.stdout_data_sink = true;
-    evidence.verdict_with_selection(true);
-    evidence.mark_terminal_drain_unproven();
+    evidence.verdict();
+    evidence.settle_terminal();
     let before = evidence.gap_classes.observation.causes.clone();
     assert!(!before.contains(&"scheduling.sink_dropped_bytes"));
 
@@ -829,14 +829,15 @@ fn terminal_trace_drops_on_the_data_sink_settle_the_returned_verdict() {
 fn profile_terminal_settles_on_the_final_scheduling_snapshot() {
     let mut clean = render::tests::evidence();
     clean.verdict();
-    clean.mark_terminal_drain_unproven();
+    clean.settle_terminal();
     assert_eq!(clean.verdict_detail, render::VERDICT_CLEAN_BUT_UNPROVEN);
 
     let mut dropped = clean.clone();
     let mut scheduling = dropped.scheduling.clone();
     scheduling.sink_dropped_bytes = 1;
     scheduling.sink_timeouts = 1;
-    settle_terminal_scheduling(&mut dropped, scheduling, true);
+    dropped.scheduling = scheduling;
+    dropped.settle_terminal();
     assert_eq!(dropped.scheduling.sink_dropped_bytes, 1);
     assert_eq!(dropped.completeness, "PARTIAL");
     assert_eq!(dropped.verdict_detail, render::VERDICT_CLEAN_BUT_UNPROVEN);
@@ -844,7 +845,8 @@ fn profile_terminal_settles_on_the_final_scheduling_snapshot() {
     let mut truncated = clean.clone();
     let mut scheduling = truncated.scheduling.clone();
     scheduling.terminal_drain_truncated = true;
-    settle_terminal_scheduling(&mut truncated, scheduling, true);
+    truncated.scheduling = scheduling;
+    truncated.settle_terminal();
     assert_eq!(truncated.verdict_detail, render::VERDICT_CONCRETE_GAP);
     assert_eq!(
         truncated.gap_classes.observation.causes,

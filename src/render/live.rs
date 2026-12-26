@@ -326,59 +326,6 @@ pub fn live(
     )
 }
 
-/// Derive the extra observation gap from the protected snapshot. This is
-/// reapplied after terminal verdict recomputation, without changing the
-/// existing Evidence layout or the legacy cause/class accounting.
-pub(crate) fn apply_counter_snapshot(
-    ev: &mut Evidence,
-    snapshot: &crate::metrics::CaptureSnapshot,
-) {
-    if snapshot.has_counter_gap() {
-        let observation = &mut ev.gap_classes.observation;
-        if !observation.causes.contains(&"counter_collection") {
-            observation.causes.push("counter_collection");
-        }
-        observation.status = "lossy";
-        ev.completeness = "PARTIAL";
-        ev.verdict_detail = VERDICT_CONCRETE_GAP;
-    }
-}
-
-/// Derive the legacy read gap from the protected snapshot, mirroring the
-/// counter gap above. A legacy slot or evidence read failure never blanks
-/// the capture; it reports zeros as unknown with this named gap.
-pub(crate) fn apply_legacy_gaps(ev: &mut Evidence, snapshot: &crate::metrics::CaptureSnapshot) {
-    if snapshot.has_legacy_gap() {
-        let observation = &mut ev.gap_classes.observation;
-        if !observation.causes.contains(&"legacy_collection") {
-            observation.causes.push("legacy_collection");
-        }
-        observation.status = "lossy";
-        ev.completeness = "PARTIAL";
-        ev.verdict_detail = VERDICT_CONCRETE_GAP;
-    }
-}
-
-/// Derive the zero-snapshot terminal gap from the degraded snapshot,
-/// mirroring the collection gap above. A terminal read failure with no
-/// snapshot behind it still seals the report: no aggregate rows, the
-/// failed read's finite name, PARTIAL with a concrete gap.
-pub(crate) fn apply_snapshot_failure(
-    ev: &mut Evidence,
-    snapshot: &crate::metrics::CaptureSnapshot,
-) {
-    if let Some(failure) = snapshot.snapshot_failure() {
-        ev.snapshot_failure = Some(failure);
-        let observation = &mut ev.gap_classes.observation;
-        if !observation.causes.contains(&"snapshot_failure") {
-            observation.causes.push("snapshot_failure");
-        }
-        observation.status = "lossy";
-        ev.completeness = "PARTIAL";
-        ev.verdict_detail = VERDICT_CONCRETE_GAP;
-    }
-}
-
 /// Snapshot frame plus the pid-scope caller line, so profile stdout
 /// names the caller program. `None` caller renders no line. Carries
 /// capture-wide session/login counts; see

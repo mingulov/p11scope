@@ -884,15 +884,17 @@ fn quiesce_reports_unproven_when_in_flight_never_drains() {
     assert!(gate.polls.get() >= 1);
     // The unproven report keeps today's unproven marker, split by story.
     let mut clean = crate::render::tests::evidence();
-    clean.completeness = "COMPLETE";
-    clean.mark_terminal_drain_unproven();
+    clean.verdict();
+    assert_eq!(clean.completeness, "COMPLETE");
+    clean.settle_terminal();
     assert_eq!(clean.completeness, "PARTIAL");
     assert_eq!(
         clean.verdict_detail,
         crate::render::VERDICT_CLEAN_BUT_UNPROVEN
     );
     let mut gap = crate::render::tests::evidence();
-    gap.mark_terminal_drain_unproven();
+    gap.event_loss = 1;
+    gap.settle_terminal();
     assert_eq!(gap.completeness, "PARTIAL");
     assert_eq!(gap.verdict_detail, crate::render::VERDICT_CONCRETE_GAP);
 }

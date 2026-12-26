@@ -579,7 +579,7 @@ fn observation_for_table(
     assert_eq!(plan.surfaces[0].functions, 68);
     let mut ev = evidence();
     ev.surfaces = plan.surfaces.clone();
-    ev.gap_classes(true)
+    ev.gap_classes()
 }
 fn fedora_exports_without_interface_getters() -> std::sync::Arc<[(String, u64)]> {
     (0..68)

@@ -589,7 +589,7 @@ fn live_view_names_why_the_verdict_is_partial() {
         mutate(&mut ev);
         ev.verdict();
         if seal {
-            ev.mark_terminal_drain_unproven();
+            ev.settle_terminal();
         }
         live_scoped_with_verbosity(
             &[],

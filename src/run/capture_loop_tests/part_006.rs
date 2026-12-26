@@ -51,7 +51,7 @@ fn terminal_snapshot_without_last_good_seals_events_only() {
         reason: "discovery unavailable".into(),
     });
     ev.apply_stop_quiescence(crate::render::StopQuiescence::default());
-    ev.settle_terminal(true);
+    ev.settle_terminal();
     assert_eq!(ev.completeness, "PARTIAL");
     assert_eq!(ev.verdict_detail, crate::render::VERDICT_CONCRETE_GAP);
     // Healthy twin: a clean read seals fresh with no error.

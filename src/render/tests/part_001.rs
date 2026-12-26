@@ -241,9 +241,10 @@ fn protected_counter_snapshot_adapters_preserve_legacy_outputs() {
     for profile in [false, true] {
         let snapshot = crate::metrics::ConsumerFixture::ordinary_snapshot(profile);
         let mut ev = evidence();
-        ev.verdict_with_selection(profile);
+        ev.facts.counts_only = !profile;
+        ev.verdict();
         let before = serde_json::to_value(&ev).unwrap();
-        apply_counter_snapshot(&mut ev, &snapshot);
+        ev.note_snapshot(&snapshot);
         assert_eq!(serde_json::to_value(&ev).unwrap(), before);
         let capture = capture_fixture();
         let document = if profile {
@@ -308,9 +309,10 @@ fn protected_counter_snapshot_metadata_uses_actual_modes_and_aggregate_totals() 
         let mut fixture = crate::metrics::ConsumerFixture::new();
         let snapshot = fixture.fresh(mode, 1, 5, None).unwrap();
         let mut ev = evidence();
-        ev.verdict_with_selection(false);
+        ev.facts.counts_only = true;
+        ev.verdict();
         let before = serde_json::to_value(&ev).unwrap();
-        apply_counter_snapshot(&mut ev, &snapshot);
+        ev.note_snapshot(&snapshot);
         assert_eq!(serde_json::to_value(&ev).unwrap(), before);
         for profile in [false, true] {
             let capture = capture_fixture();
@@ -366,11 +368,12 @@ fn protected_counter_failures_and_discontinuity_cannot_render_complete() {
             .fresh(CounterMode::Counts, 1, 8, Some(fault))
             .unwrap();
         let mut ev = evidence();
-        ev.verdict_with_selection(false);
+        ev.facts.counts_only = true;
+        ev.verdict();
         let attribution = ev.gap_classes.attribution.clone();
         let semantics = ev.gap_classes.semantics.clone();
-        apply_counter_snapshot(&mut ev, &stale);
-        apply_counter_snapshot(&mut ev, &stale);
+        ev.note_snapshot(&stale);
+        ev.note_snapshot(&stale);
         assert_eq!(ev.completeness, "PARTIAL");
         assert_eq!(ev.verdict_detail, VERDICT_CONCRETE_GAP);
         assert_eq!(
@@ -411,8 +414,9 @@ fn protected_counter_failures_and_discontinuity_cannot_render_complete() {
     fixture.fresh(CounterMode::Counts, 1, 5, None).unwrap();
     let changed = fixture.terminal(CounterMode::Counts, 2, 8, None).unwrap();
     let mut ev = evidence();
-    ev.settle_terminal(false);
-    apply_counter_snapshot(&mut ev, &changed);
+    ev.facts.counts_only = true;
+    ev.settle_terminal();
+    ev.note_snapshot(&changed);
     assert_eq!(ev.completeness, "PARTIAL");
     assert_eq!(ev.verdict_detail, VERDICT_CONCRETE_GAP);
     assert_eq!(changed.counter_collection().unwrap()["status"], "fresh");
@@ -532,7 +536,7 @@ pub(crate) fn evidence() -> Evidence {
         scheduling: SchedulingEvidence::default(),
         stop_quiescence: Default::default(),
         drain_proven: false,
-        verdict_detail: VERDICT_CONCRETE_GAP,
+        verdict_detail: VerdictWord::forced(VERDICT_CONCRETE_GAP),
         gap_classes: GapClasses::default(),
         stdout_data_sink: false,
         trace_truncated: false,
@@ -543,7 +547,8 @@ pub(crate) fn evidence() -> Evidence {
         ),
         container_only_view: false,
         p11scope_env: vec![],
-        completeness: "UNKNOWN",
+        completeness: Default::default(),
+        facts: Default::default(),
     }
 }
 fn selection_tuple(rv: u64, result: bool, authority: SelectionAuthority) -> SelectionTuple {

@@ -18,6 +18,10 @@ versioned separately and are opaque, exact dispatch keys.
 - With different library files at one path, as in two containers, a report
   could say "complete" although the function table of one of them was never
   found and its program had ended. That gap now stays in the report.
+- `run` whose startup failed after the hooks were set, and whose last read of
+  the counters failed too, wrote a report with no function rows that did not
+  say the counts are unknown. The report now has `snapshot_failure`
+  and names it as a cause, in the JSON and in the coverage line.
 - `inventory --cgroup` counted no library in a pass in which one library's
   file had changed, was deleted or could not be read. Only that file is now
   left out and named in the report, as without `--cgroup`.

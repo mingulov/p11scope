@@ -433,9 +433,7 @@ pub(super) fn capture_profile(
                 session.unpublished_mechanisms(),
                 snapshot.read_started_ns(),
             );
-            render::apply_counter_snapshot(&mut ev, &snapshot);
-            render::apply_legacy_gaps(&mut ev, &snapshot);
-            render::apply_snapshot_failure(&mut ev, &snapshot);
+            ev.note_snapshot(&snapshot);
             let frame = render::live_snapshot_scoped(
                 &snapshot,
                 &ev,

@@ -328,7 +328,7 @@ fn terminal_seal_gates_complete_on_the_drain_proven_latch() {
     proven.drain_proven = true;
     proven.verdict();
     assert_eq!(proven.completeness, "COMPLETE");
-    proven.mark_terminal_drain_unproven();
+    proven.settle_terminal();
     assert_eq!(proven.completeness, "COMPLETE");
     let value = versioned_evidence(&proven);
     assert_eq!(value["drain_proven"], true);
@@ -352,7 +352,7 @@ fn stop(state: QuiescenceState, post_q_events: bool, post_q_discovery: bool) -> 
 fn a_proven_quiescence_seals_a_clean_terminal_document_complete() {
     let mut ev = evidence();
     ev.apply_stop_quiescence(stop(QuiescenceState::Proven, false, false));
-    ev.settle_terminal(true);
+    ev.settle_terminal();
     // The ordinary suite runs on x86_64, the architecture the proof covers.
     assert!(ev.drain_proven);
     assert_eq!(ev.completeness, "COMPLETE");
@@ -390,7 +390,7 @@ fn post_q_flags_and_unproven_quiescence_keep_a_clean_terminal_partial() {
         let mut ev = evidence();
         ev.drain_proven = true; // a stale latch must not survive
         ev.apply_stop_quiescence(cell);
-        ev.settle_terminal(true);
+        ev.settle_terminal();
         assert!(!ev.drain_proven, "{name}");
         assert_eq!(ev.completeness, "PARTIAL", "{name}");
         assert_eq!(ev.verdict_detail, VERDICT_CLEAN_BUT_UNPROVEN, "{name}");
@@ -414,7 +414,7 @@ fn a_proven_quiescence_keeps_a_lossy_terminal_partial() {
     let mut ev = evidence();
     ev.event_loss = 1;
     ev.apply_stop_quiescence(stop(QuiescenceState::Proven, false, false));
-    ev.settle_terminal(true);
+    ev.settle_terminal();
     assert_eq!(ev.drain_proven, DRAIN_PROOF_ARCH);
     assert_eq!(ev.completeness, "PARTIAL");
     assert_eq!(ev.verdict_detail, VERDICT_CONCRETE_GAP);
@@ -435,7 +435,7 @@ fn terminal_verdict_splits_clean_unproven_from_concrete_gap() {
     let mut clean = evidence();
     clean.verdict();
     assert_eq!(clean.completeness, "COMPLETE", "fixture must start clean");
-    clean.mark_terminal_drain_unproven();
+    clean.settle_terminal();
     let clean_value = versioned_evidence(&clean);
     assert_eq!(clean_value["completeness"], "PARTIAL");
     assert_eq!(clean_value["drain_proven"], false);
@@ -445,7 +445,7 @@ fn terminal_verdict_splits_clean_unproven_from_concrete_gap() {
     gappy.event_loss = 1;
     gappy.verdict();
     assert_eq!(gappy.completeness, "PARTIAL");
-    gappy.mark_terminal_drain_unproven();
+    gappy.settle_terminal();
     let gappy_value = versioned_evidence(&gappy);
     assert_eq!(gappy_value["completeness"], "PARTIAL");
     assert_eq!(gappy_value["drain_proven"], false);

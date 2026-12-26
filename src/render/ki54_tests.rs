@@ -97,7 +97,7 @@ fn unpaid_export_hook_near_misses_keep_the_generic_quiet_summary() {
 
     // Even inconsistent in-memory input must not append a partial gap to COMPLETE.
     let mut counterfactual = report(&[(SUBJECT, REASON)], false);
-    counterfactual.completeness = "COMPLETE";
+    counterfactual.completeness = crate::render::VerdictWord::forced("COMPLETE");
     let quiet = scope_summary_with_verbosity("pid", &[], &counterfactual, TextVerbosity::Quiet);
     assert!(quiet.contains("coverage: complete"));
     assert!(!quiet.contains(SUBJECT));

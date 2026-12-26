@@ -424,7 +424,7 @@ fn an_injected_post_q_write_keeps_the_terminal_document_partial() {
         }
         let mut ev = crate::render::tests::evidence();
         ev.apply_stop_quiescence(stop);
-        ev.settle_terminal(true);
+        ev.settle_terminal();
         let case = format!("{ring} post_q_write={post_q_write}");
         assert_eq!(ev.drain_proven, !post_q_write, "{case}");
         assert_eq!(

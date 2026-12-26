@@ -21,6 +21,22 @@ pub(super) fn seal_owned_handoff_partial(context: &mut HandoffReportContext) -> 
     }
 }
 
+/// No stop gate ran in a handoff: quiescence is unproven, never reached.
+pub(super) fn seal_unproven(
+    ev: &mut render::Evidence,
+    snapshot: Option<&metrics::CaptureSnapshot>,
+) {
+    ev.apply_stop_quiescence(render::StopQuiescence {
+        state: render::QuiescenceState::Unproven,
+        post_q_events: false,
+        post_q_discovery: false,
+    });
+    ev.settle_terminal();
+    if let Some(snapshot) = snapshot {
+        ev.note_snapshot(snapshot);
+    }
+}
+
 /// Seals a profile-kind handoff report: discovery and (for event
 /// policies) the EVENTS ring drain best-effort into fresh consumers,
 /// counters read best-effort, and the `-o` JSON (or the stdout frame
@@ -284,17 +300,7 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
     });
     ev.skipped.extend(handoff_gaps);
     apply_terminal_ring_outcome(&mut ev, ring_outcome);
-    // No stop gate ran: quiescence is unproven, never reached.
-    ev.apply_stop_quiescence(render::StopQuiescence {
-        state: render::QuiescenceState::Unproven,
-        post_q_events: false,
-        post_q_discovery: false,
-    });
-    ev.settle_terminal(profile);
-    if let Some(snapshot) = snapshot_opt.as_ref() {
-        render::apply_counter_snapshot(&mut ev, snapshot);
-        render::apply_legacy_gaps(&mut ev, snapshot);
-    }
+    seal_unproven(&mut ev, snapshot_opt.as_ref());
     // The end-of-capture exe re-read, mirroring the capture loop's
     // terminal: a mid-capture exec keeps the attach-time name (calls the
     // first program made are never relabeled) and discloses the

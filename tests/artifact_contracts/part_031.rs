@@ -194,7 +194,7 @@ fn the_real_renderer_output_satisfies_the_extended_checker_contract() {
         },
         stop_quiescence: Default::default(),
         drain_proven: false,
-        verdict_detail: p11scope::render::VERDICT_CONCRETE_GAP,
+        verdict_detail: Default::default(),
         gap_classes: p11scope::render::GapClasses::default(),
         stdout_data_sink: false,
         trace_truncated: false,
@@ -205,7 +205,8 @@ fn the_real_renderer_output_satisfies_the_extended_checker_contract() {
         ),
         container_only_view: false,
         p11scope_env: vec![],
-        completeness: "UNKNOWN",
+        completeness: Default::default(),
+        facts: Default::default(),
     };
     evidence.verdict();
     assert_eq!(evidence.completeness, "PARTIAL");

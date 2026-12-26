@@ -7,7 +7,9 @@
 #[test]
 fn every_gap_counter_files_its_cause_in_its_class() {
     for include_selection in [false, true] {
-        let classes = evidence().gap_classes(include_selection);
+        let mut ev = evidence();
+        ev.facts.counts_only = !include_selection;
+        let classes = ev.gap_classes();
         assert!(classes.observation.causes.is_empty(), "{classes:?}");
         assert!(classes.attribution.causes.is_empty(), "{classes:?}");
         assert!(classes.semantics.causes.is_empty(), "{classes:?}");
@@ -116,7 +118,7 @@ fn every_gap_counter_files_its_cause_in_its_class() {
     ev.templates_truncated = true;
     ev.shape_decode_total_failures = 1;
 
-    let classes = ev.gap_classes(true);
+    let classes = ev.gap_classes();
     assert_eq!(
         classes.observation.causes,
         [

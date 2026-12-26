@@ -403,12 +403,12 @@ fn an_armed_loader_that_never_fired_is_not_an_observation_gap() {
     quiet.verdict();
     assert!(
         !quiet
-            .gap_classes(true)
+            .gap_classes()
             .observation
             .causes
             .contains(&"loader_discovery"),
         "{:?}",
-        quiet.gap_classes(true)
+        quiet.gap_classes()
     );
 
     let mut loaded = quiet.clone();
@@ -416,7 +416,7 @@ fn an_armed_loader_that_never_fired_is_not_an_observation_gap() {
     loaded.verdict();
     assert!(
         loaded
-            .gap_classes(true)
+            .gap_classes()
             .observation
             .causes
             .contains(&"loader_discovery")
@@ -429,7 +429,7 @@ fn an_armed_loader_that_never_fired_is_not_an_observation_gap() {
     unarmed.verdict();
     assert!(
         unarmed
-            .gap_classes(true)
+            .gap_classes()
             .observation
             .causes
             .contains(&"loader_discovery"),
@@ -452,12 +452,12 @@ fn a_never_fired_loader_with_unproven_initial_set_is_an_observation_gap() {
     ghost.verdict();
     assert!(
         ghost
-            .gap_classes(true)
+            .gap_classes()
             .observation
             .causes
             .contains(&"loader_discovery"),
         "{:?}",
-        ghost.gap_classes(true)
+        ghost.gap_classes()
     );
     assert_eq!(ghost.completeness, "PARTIAL");
 }
@@ -497,12 +497,12 @@ fn a_never_fired_processed_loader_names_missed_loads() {
     miss.pause_partial = 1;
     miss.verdict();
     assert!(
-        miss.gap_classes(true)
+        miss.gap_classes()
             .observation
             .causes
             .contains(&"loader_discovery"),
         "{:?}",
-        miss.gap_classes(true)
+        miss.gap_classes()
     );
     let reasons = verdict_reasons(&miss, false);
     assert!(
@@ -525,12 +525,12 @@ fn a_fired_loader_keeps_generic_unproven_timing_text() {
     fired.verdict();
     assert!(
         fired
-            .gap_classes(true)
+            .gap_classes()
             .observation
             .causes
             .contains(&"loader_discovery"),
         "{:?}",
-        fired.gap_classes(true)
+        fired.gap_classes()
     );
     let reasons = verdict_reasons(&fired, false);
     assert!(
@@ -564,12 +564,12 @@ fn a_pause_protected_loader_context_is_not_an_observation_gap() {
     protected.verdict();
     assert!(
         !protected
-            .gap_classes(true)
+            .gap_classes()
             .observation
             .causes
             .contains(&"loader_discovery"),
         "{:?}",
-        protected.gap_classes(true)
+        protected.gap_classes()
     );
 
     let mut lossy = protected.clone();
@@ -578,7 +578,7 @@ fn a_pause_protected_loader_context_is_not_an_observation_gap() {
     lossy.verdict();
     assert!(
         lossy
-            .gap_classes(true)
+            .gap_classes()
             .observation
             .causes
             .contains(&"loader_discovery")
@@ -601,12 +601,12 @@ fn benign_loader_hits_do_not_gate_exactness() {
     ev.verdict();
     assert_eq!(ev.completeness, "COMPLETE");
     assert!(
-        !ev.gap_classes(true)
+        !ev.gap_classes()
             .observation
             .causes
             .contains(&"loader_discovery"),
         "a fully benign loader hit must not name loader_discovery: {:?}",
-        ev.gap_classes(true).observation.causes
+        ev.gap_classes().observation.causes
     );
 }
 
@@ -622,7 +622,7 @@ fn partially_benign_loader_hits_stay_lossy() {
     ev.verdict();
     assert_eq!(ev.completeness, "PARTIAL");
     assert!(
-        ev.gap_classes(true)
+        ev.gap_classes()
             .observation
             .causes
             .contains(&"loader_discovery")
@@ -642,7 +642,7 @@ fn benign_hits_above_hits_stays_lossy_without_pause_proof() {
     ev.verdict();
     assert_eq!(ev.completeness, "PARTIAL");
     assert!(
-        ev.gap_classes(true)
+        ev.gap_classes()
             .observation
             .causes
             .contains(&"loader_discovery")

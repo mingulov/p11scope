@@ -36,17 +36,41 @@ fn profile_counter_kernel_loss_stays_fresh_with_evidence() {
     // the verdict names the loss.
     let mut evidence = crate::render::tests::evidence();
     evidence.verdict();
-    crate::render::apply_counter_snapshot(&mut evidence, &fresh);
+    evidence.note_snapshot(&fresh);
     evidence.start_insert_failures = fresh.kernel_evidence().start_insert_failures;
     evidence.event_loss = fresh.kernel_evidence().ring_loss;
     evidence.verdict();
     assert_eq!(evidence.completeness, "PARTIAL");
     assert!(
         evidence
-            .gap_classes(true)
+            .gap_classes()
             .observation
             .causes
             .contains(&"start_insert_failures"),
         "the verdict must name the counted loss"
+    );
+}
+
+/// A handoff reads the counters once, so a failed read gives it a snapshot
+/// with no rows. The report must say so: its counts are unknown, not zero.
+#[test]
+fn a_handoff_report_names_a_counter_read_that_failed() {
+    let unread = metrics::CaptureSnapshot::degraded_counter(
+        "read_rvs",
+        metrics::KernelEvidence::default(),
+        "counter collection unavailable (read_rvs)".to_string(),
+    );
+    let mut evidence = crate::render::tests::evidence();
+    crate::run::handoff_seal::seal_unproven(&mut evidence, Some(&unread));
+    assert_eq!(evidence.completeness, "PARTIAL");
+    assert_eq!(evidence.snapshot_failure, Some("read_rvs"));
+    assert!(
+        evidence
+            .gap_classes
+            .observation
+            .causes
+            .contains(&"snapshot_failure"),
+        "{:?}",
+        evidence.gap_classes.observation.causes
     );
 }

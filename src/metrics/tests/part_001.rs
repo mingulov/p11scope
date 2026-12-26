@@ -121,7 +121,7 @@ fn owner_poison_and_kernel_refusals_force_a_concrete_gap() {
         evidence.kernel_control = control.evidence();
         evidence.verdict();
         assert_eq!(
-            (evidence.completeness, evidence.verdict_detail),
+            (&*evidence.completeness, &*evidence.verdict_detail),
             ("PARTIAL", crate::render::VERDICT_CONCRETE_GAP),
             "{control:?} must be a concrete gap"
         );

@@ -683,7 +683,7 @@ fn evidence_verdict(
         scheduling: render::SchedulingEvidence::default(),
         stop_quiescence: Default::default(),
         drain_proven: false,
-        verdict_detail: render::VERDICT_CONCRETE_GAP,
+        verdict_detail: Default::default(),
         gap_classes: render::GapClasses::default(),
         stdout_data_sink: false,
         trace_truncated: false,
@@ -694,7 +694,8 @@ fn evidence_verdict(
         ),
         p11scope_env: vec![],
         container_only_view: false,
-        completeness: "UNKNOWN",
+        completeness: Default::default(),
+        facts: Default::default(),
     };
     evidence.verdict();
     evidence

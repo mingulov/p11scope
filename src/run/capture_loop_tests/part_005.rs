@@ -500,7 +500,7 @@ fn settlement_unknown_maps_to_absent_child_with_gap_and_partial() {
         Some(engine.run_tree_handed_back())
     );
     healthy.apply_stop_quiescence(crate::render::StopQuiescence::default());
-    healthy.settle_terminal(true);
+    healthy.settle_terminal();
     assert!(healthy.skipped.is_empty());
     assert_eq!(healthy.completeness, "PARTIAL");
     assert!(
@@ -520,7 +520,7 @@ fn settlement_unknown_maps_to_absent_child_with_gap_and_partial() {
     });
     unknown.run_tree_handed_back = Some(engine.run_tree_handed_back());
     unknown.apply_stop_quiescence(crate::render::StopQuiescence::default());
-    unknown.settle_terminal(true);
+    unknown.settle_terminal();
     assert_eq!(unknown.child_still_running, None);
     assert_eq!(unknown.handoff_child_pid, None);
     assert_eq!(
@@ -598,7 +598,7 @@ fn snapshot_fallback_seals_with_gap_and_partial() {
         reason: "discovery unavailable".into(),
     });
     ev.apply_stop_quiescence(crate::render::StopQuiescence::default());
-    ev.settle_terminal(true);
+    ev.settle_terminal();
     assert_eq!(ev.completeness, "PARTIAL");
     assert_eq!(ev.verdict_detail, crate::render::VERDICT_CONCRETE_GAP);
 

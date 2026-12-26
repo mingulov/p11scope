@@ -4,10 +4,57 @@
 //!
 //! Verdict and gap-class methods on the evidence document. Lives outside the parent ratchet row; included via `mod`.
 
+use serde::Serialize;
+
 use super::{
     Evidence, GapClass, GapClasses, NULL_POINTER_REASON, StopQuiescence, VERDICT_ATTRIBUTION_ONLY,
     VERDICT_CLEAN_BUT_UNPROVEN, VERDICT_CLEAN_PROVEN, VERDICT_CONCRETE_GAP, ring_unexplained,
 };
+
+/// A word of the verdict: `completeness` or `verdict_detail`. Only
+/// [`Evidence::verdict`] chooses one, because nothing outside this file can
+/// build it from a string.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct VerdictWord(&'static str);
+
+impl std::ops::Deref for VerdictWord {
+    type Target = str;
+    fn deref(&self) -> &str {
+        self.0
+    }
+}
+
+impl std::fmt::Display for VerdictWord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl PartialEq<&str> for VerdictWord {
+    fn eq(&self, other: &&str) -> bool {
+        self.0 == *other
+    }
+}
+
+#[cfg(test)]
+impl VerdictWord {
+    /// For renderer tests that need a report the counters cannot produce.
+    pub(crate) fn forced(word: &'static str) -> Self {
+        Self(word)
+    }
+}
+
+/// What the verdict reads that is no counter. Each is noted once and stays,
+/// so judging the same evidence again gives the same answer.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct VerdictFacts {
+    /// Metrics: interface selection and probe rebuilds gate nothing.
+    pub(crate) counts_only: bool,
+    /// The capture has ended, so an unproven drain forces `PARTIAL`.
+    sealed: bool,
+    counter_gap: bool,
+    legacy_gap: bool,
+}
 
 impl Evidence {
     /// Rows that counted something without a proven provider file.
@@ -34,24 +81,24 @@ impl Evidence {
     /// `scan_unavailable` is only transitively covered by `slots` for `--pid`;
     /// a cgroup with one readable and one unreadable process needs its own.
     pub fn verdict(&mut self) {
-        self.verdict_with_selection(true);
-    }
-    pub(crate) fn verdict_with_selection(&mut self, include_selection: bool) {
-        let classes = self.gap_classes(include_selection);
-        let clean = classes.observation.causes.is_empty()
-            && classes.attribution.causes.is_empty()
-            && classes.semantics.causes.is_empty();
-        self.completeness = if clean { "COMPLETE" } else { "PARTIAL" };
-        self.verdict_detail =
-            if !classes.observation.causes.is_empty() || !classes.semantics.causes.is_empty() {
-                VERDICT_CONCRETE_GAP
-            } else if !classes.attribution.causes.is_empty() {
-                VERDICT_ATTRIBUTION_ONLY
-            } else if self.drain_proven {
-                VERDICT_CLEAN_PROVEN
-            } else {
-                VERDICT_CLEAN_BUT_UNPROVEN
-            };
+        let classes = self.gap_classes();
+        let lost = !classes.observation.causes.is_empty() || !classes.semantics.causes.is_empty();
+        let named = classes.attribution.causes.is_empty();
+        let unproven_end = self.facts.sealed && !self.drain_proven;
+        self.completeness = VerdictWord(if !lost && named && !unproven_end {
+            "COMPLETE"
+        } else {
+            "PARTIAL"
+        });
+        self.verdict_detail = VerdictWord(if lost {
+            VERDICT_CONCRETE_GAP
+        } else if !named {
+            VERDICT_ATTRIBUTION_ONLY
+        } else if self.drain_proven {
+            VERDICT_CLEAN_PROVEN
+        } else {
+            VERDICT_CLEAN_BUT_UNPROVEN
+        });
         self.gap_classes = classes;
     }
     /// Every verdict gate, each in exactly one class (review answer (a)).
@@ -104,7 +151,8 @@ impl Evidence {
         }
         proven_pure_prearm
     }
-    pub(crate) fn gap_classes(&self, include_selection: bool) -> GapClasses {
+    pub(crate) fn gap_classes(&self) -> GapClasses {
+        let include_selection = !self.facts.counts_only;
         fn cause(causes: &mut Vec<&'static str>, name: &'static str, hit: bool) {
             if hit {
                 causes.push(name);
@@ -240,6 +288,10 @@ impl Evidence {
             );
             cause(o, "multi_rebuild_gaps", self.multi_rebuild_gaps > 0);
         }
+        // The last read of the counters (`note_snapshot`).
+        cause(o, "counter_collection", self.facts.counter_gap);
+        cause(o, "legacy_collection", self.facts.legacy_gap);
+        cause(o, "snapshot_failure", self.snapshot_failure.is_some());
         let mut attribution = Vec::new();
         let a = &mut attribution;
         cause(
@@ -360,12 +412,27 @@ impl Evidence {
             stdout_data_sink: self.stdout_data_sink,
         }
     }
-    /// Terminal settlement after the last accounting has landed (F-4):
-    /// recompute from every final counter, then seal. Callers run it after
-    /// the final scheduling snapshot, never before.
-    pub(crate) fn settle_terminal(&mut self, include_selection: bool) {
-        self.verdict_with_selection(include_selection);
-        self.mark_terminal_drain_unproven();
+    /// What the read of the counters behind this report left out. A legacy
+    /// read never blanks a capture and a stale or failed one still seals:
+    /// each is a named gap beside what is shown.
+    pub(crate) fn note_snapshot(&mut self, snapshot: &crate::metrics::CaptureSnapshot) {
+        self.facts.counter_gap |= snapshot.has_counter_gap();
+        self.facts.legacy_gap |= snapshot.has_legacy_gap();
+        self.snapshot_failure = self.snapshot_failure.or(snapshot.snapshot_failure());
+        self.verdict();
+    }
+    /// The verdict at the end of a capture, from every final counter. Callers
+    /// run it after the final scheduling snapshot, never before (F-4).
+    ///
+    /// A detached perf link stops new invocations but does not wait for BPF
+    /// callbacks already executing on another CPU. Only the stop gate's
+    /// proven quiescence closes that window ([`Evidence::apply_stop_quiescence`]).
+    /// Without it every terminal document stays PARTIAL, and clean-but-
+    /// unproven and concrete-gap runs say which they are (SYSPLAN residual
+    /// F-02). PARTIAL is split, never deleted.
+    pub(crate) fn settle_terminal(&mut self) {
+        self.facts.sealed = true;
+        self.verdict();
     }
     /// Records the terminal stop gate's outcome and derives the
     /// `drain_proven` latch from it — the latch's only setter. Run before
@@ -374,26 +441,5 @@ impl Evidence {
     pub(crate) fn apply_stop_quiescence(&mut self, stop: StopQuiescence) {
         self.stop_quiescence = stop;
         self.drain_proven = stop.proves_drain();
-    }
-
-    /// A detached perf link stops new invocations but does not wait for BPF
-    /// callbacks already executing on another CPU. Only the stop gate's
-    /// proven quiescence closes that window, and that proof reaches the
-    /// verdict as the `drain_proven` latch, never as this function's
-    /// unconditional assignment: [`Evidence::apply_stop_quiescence`] sets
-    /// the latch, and only then may a terminal COMPLETE survive the seal.
-    /// Without it every terminal document stays PARTIAL, and clean-but-
-    /// unproven and concrete-gap runs say which they are (SYSPLAN residual
-    /// F-02). PARTIAL is split, never deleted.
-    pub fn mark_terminal_drain_unproven(&mut self) {
-        if self.drain_proven {
-            return;
-        }
-        // A gap already names its story (`concrete_gap` or
-        // `attribution_only`); only a clean run needs the unproven one.
-        if self.completeness == "COMPLETE" {
-            self.verdict_detail = VERDICT_CLEAN_BUT_UNPROVEN;
-        }
-        self.completeness = "PARTIAL";
     }
 }

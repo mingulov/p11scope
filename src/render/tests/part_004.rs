@@ -120,7 +120,7 @@ fn withheld_attribution_alone_is_not_a_concrete_gap() {
         ev.verdict();
         assert_eq!(ev.completeness, "PARTIAL", "{label}");
         assert_eq!(ev.verdict_detail, "attribution_only", "{label}");
-        ev.mark_terminal_drain_unproven();
+        ev.settle_terminal();
         assert_eq!(
             ev.verdict_detail, "attribution_only",
             "{label} after the seal"
@@ -312,7 +312,7 @@ fn a_null_table_entry_is_not_an_observation_loss() {
     }];
     ev.verdict();
     assert_eq!(ev.completeness, "COMPLETE");
-    ev.mark_terminal_drain_unproven();
+    ev.settle_terminal();
     assert_eq!(ev.verdict_detail, "clean_but_unproven");
     let mut ev = evidence();
     ev.skipped = vec![SkippedOut {

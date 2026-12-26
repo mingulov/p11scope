@@ -704,3 +704,21 @@ fn a_named_library_that_is_replaced_keeps_the_first_place() {
         assert_eq!(endpoints[0].object == new, named);
     }
 }
+
+/// Before Linux 6.8, maps shows a file on an overlay under another number than
+/// `stat`. A library that was named and one that a scan found are one module
+/// only when both go by the number that maps shows.
+#[test]
+fn a_named_library_is_the_module_that_a_scan_finds() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = provider(&dir, "a.so", "provider-a");
+    let mut set = InventoryAttachSet::new(budget(4096));
+    let policy = AdmissionPolicy::Inventory(set.budget());
+    let mut named = pass_pins(&[(&a, "sha-a")]);
+    let maps = view_key(&a);
+    crate::discovery::identity::let_maps_show_for_test(&mut named, maps);
+    let modules = [module(&named, &a, &offsets(3))];
+    let outcome = set.absorb(&lower_named(&modules, &named, policy), &named);
+    let shown: Vec<_> = outcome.verdicts.keys().map(|module| module.object).collect();
+    assert_eq!(shown, [maps]);
+}

@@ -423,10 +423,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 }
             }
             let summary = object.and_then(|id| {
-                prearm
-                    .pins
-                    .summary(id)
-                    .map(|pin| (pin.key, pin.sha256.to_string()))
+                let pin = prearm.pins.summary(id)?;
+                Some((prearm.pins.reported_key(id)?, pin.sha256.to_string()))
             });
             let (dev, ino, sha256) = match summary {
                 Some((key, sha)) => (

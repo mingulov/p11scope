@@ -563,6 +563,14 @@ pub(crate) fn let_files_be_on_an_overlay_for_test(pinned: &mut PinnedObjects) {
     }
 }
 
+/// Maps shows the files under `key`, `stat` under the number they have.
+#[cfg(test)]
+pub(crate) fn let_maps_show_for_test(pinned: &mut PinnedObjects, key: ObjectKey) {
+    for entry in pinned.by_id.values_mut() {
+        entry.probed_maps_key = Some(key);
+    }
+}
+
 /// A file to ask about: one that is known, or a new object.
 struct Candidate {
     file: Arc<std::fs::File>,

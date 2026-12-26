@@ -348,10 +348,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         };
         let double_loaded = first.double_loaded || matches.any(|matched| matched.double_loaded);
         // As the pass names it: containers show one file under several numbers.
+        let shown = pins.reported_key(entry.object).unwrap_or(summary.key);
         let key = ModuleKey::physical(
-            summary.key.device.major,
-            summary.key.device.minor,
-            summary.key.inode,
+            shown.device.major,
+            shown.device.minor,
+            shown.inode,
             (!summary.sha256.is_empty()).then(|| summary.sha256.to_string()),
             &first.path,
         );

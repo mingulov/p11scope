@@ -862,3 +862,15 @@ fn gap_plain_reason_names_replaced_pinning_failure_for_deleted_subject() {
         "file gone before it could be read (the process may have exited)"
     );
 }
+
+/// Why the kernel side put a birth off is not known to be a busy host.
+#[test]
+fn gap_plain_reason_names_a_deferred_birth_without_a_cause() {
+    assert_eq!(
+        gap_plain_reason(
+            "per-key tracking",
+            "joint_birth_deferred_native_TakeDeadline"
+        ),
+        "per-key tracking for this process was deferred"
+    );
+}

@@ -337,3 +337,94 @@ pub(super) fn a_call_without_birth_is_named_after_the_program_start() {
         vec![("started_before_attach", 1), ("not_in_key_tracking", 2)]
     );
 }
+
+/// A scene that knows its caller's start tick and is not sealed yet.
+fn unsealed_with_start(tick: u64) -> UnlinkedScene {
+    let mut scene = UnlinkedScene::unsealed(8);
+    scene.registry.note_journal_linked(true);
+    scene.registry.note_admitted(
+        Admitted::for_test_started(scene.caller, 7, tick),
+        ModuleInfo {
+            path: "/lib/scripted.so".into(),
+            key: scene.module.clone(),
+            double_loaded: false,
+            build_id: None,
+            identity_source: None,
+            admission: AdmissionState::Admitted,
+            admission_class: None,
+            admission_endpoints: Some(1),
+            admission_reasons: Vec::new(),
+        },
+        MappingEvidence::DeepScan,
+        100,
+    );
+    scene
+}
+
+fn unattributed_rows(scene: &UnlinkedScene) -> Vec<(&'static str, u64)> {
+    scene
+        .registry
+        .joint_observations(1)
+        .unattributed
+        .iter()
+        .map(|row| (row.reason, row.count))
+        .collect()
+}
+
+/// The ready time is stamped after the first feeds may exist: the word is
+/// chosen when the rows are read, not when the feed is opened.
+#[test]
+pub(super) fn a_feed_opened_before_the_seal_still_knows_an_earlier_program() {
+    let mut scene = unsealed_with_start(0);
+    let key = scene.key(1);
+    scene.register(1);
+    scene.registry.set_semantic_sealed();
+    scene.observe(&key, s1_call("C_Sign", RV_OK, MECHANISM));
+    scene.registry.publish();
+    assert_eq!(
+        unattributed_rows(&scene),
+        vec![("started_before_attach", 1)]
+    );
+}
+
+/// A retired caller's counts keep their word. A call counted before the
+/// seal came from a program that was running before the capture was ready.
+/// In a capture that never becomes ready nothing is known to be earlier.
+#[test]
+pub(super) fn folded_counts_keep_the_word_their_program_start_gives() {
+    for (tick, sealed_before_fold, seals, expected) in [
+        (0, true, true, "started_before_attach"),
+        (0, false, true, "started_before_attach"),
+        (u64::MAX, true, true, "not_in_key_tracking"),
+        (0, false, false, "not_in_key_tracking"),
+    ] {
+        let mut scene = unsealed_with_start(tick);
+        if sealed_before_fold {
+            scene.registry.set_semantic_sealed();
+        }
+        let key = scene.key(1);
+        let (_, id) = scene.register(1);
+        scene.observe(&key, s1_call("C_Sign", RV_OK, MECHANISM));
+        scene.registry.publish();
+        assert!(scene.registry.take_instance_for_fold(id).is_some());
+        if seals && !sealed_before_fold {
+            scene.registry.set_semantic_sealed();
+        }
+        assert_eq!(
+            unattributed_rows(&scene),
+            vec![(expected, 1)],
+            "tick {tick}, sealed before fold {sealed_before_fold}, seals {seals}"
+        );
+    }
+}
+
+/// A live feed in a capture that never becomes ready claims nothing.
+#[test]
+pub(super) fn a_capture_that_never_becomes_ready_claims_no_earlier_program() {
+    let mut scene = unsealed_with_start(0);
+    let key = scene.key(1);
+    scene.register(1);
+    scene.observe(&key, s1_call("C_Sign", RV_OK, MECHANISM));
+    scene.registry.publish();
+    assert_eq!(unattributed_rows(&scene), vec![("not_in_key_tracking", 1)]);
+}

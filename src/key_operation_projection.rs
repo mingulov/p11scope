@@ -398,6 +398,18 @@ impl ObjectObservations {
         });
         self.budgets.encoded_bytes = measure(self);
     }
+
+    /// Count up to `count` of the calls under `from` under `to` instead;
+    /// the total does not change.
+    pub(crate) fn rename_unattributed(&mut self, from: &'static str, to: &'static str, count: u64) {
+        let Some(row) = self.unattributed.iter_mut().find(|row| row.reason == from) else {
+            return;
+        };
+        let moved = row.count.min(count);
+        row.count -= moved;
+        self.unattributed.retain(|row| row.count > 0);
+        self.add_unattributed(to, moved);
+    }
 }
 
 /// The publication gate: admits one candidate revision per call,

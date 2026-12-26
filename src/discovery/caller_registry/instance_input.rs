@@ -561,6 +561,7 @@ impl CallerRegistry {
                 for (reason, count) in self.instance_state.folded_joint.rows() {
                     observations.add_unattributed(reason, count);
                 }
+                self.settle_start_words(&mut observations);
                 observations.add_unattributed("foreign_or_unproven_caller", refused);
                 if !observations.unattributed.is_empty() {
                     // Same reason precedence as the producer: a
@@ -599,8 +600,21 @@ impl CallerRegistry {
                 &self.instance_state.folded_joint,
                 linked,
             );
+        self.settle_start_words(&mut observations);
         observations.add_unattributed("foreign_or_unproven_caller", refused);
         observations
+    }
+
+    /// Give each call without key details the word its program's start
+    /// allows (see [`super::capture_start`]).
+    fn settle_start_words(
+        &self,
+        observations: &mut crate::key_operation_projection::ObjectObservations,
+    ) {
+        let records = self.instance_state.semantics.values();
+        let live = records.map(|record| (record.caller, record.feed.pre_attach_direct()));
+        let later = self.capture_start.not_in_key_tracking(live);
+        observations.rename_unattributed("started_before_attach", "not_in_key_tracking", later);
     }
 }
 

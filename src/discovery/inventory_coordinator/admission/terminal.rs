@@ -36,7 +36,8 @@ pub(crate) const CALLERS_REFUSED_ADMISSION_SUBJECT: &str = "callers refused admi
 /// Pinned verbatim by the semantics tests.
 pub(crate) fn callers_never_admitted_reason(missed: u64) -> String {
     format!(
-        "{missed} caller(s) with provider edges exited before semantic admission; \
+        "{missed} caller(s) with provider edges ended, or started another program, \
+         before semantic admission; \
          their pre-admission calls shed instead of joining (counted under \
          semantic-calls-unrouted and not-attributed)"
     )
@@ -63,7 +64,8 @@ pub(crate) fn callers_refused_admission_reason(refused: u64) -> String {
 /// by the semantics tests.
 pub(crate) fn admitted_without_joins_reason(missed: u64) -> String {
     format!(
-        "{missed} admitted caller(s) exited with zero joined calls; \
+        "{missed} admitted caller(s) ended, or started another program, with zero \
+         joined calls; \
          none of their calls joined (counted under \
          semantic-calls-unrouted and not-attributed)"
     )
@@ -299,5 +301,28 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             }
         }
         Some(ids)
+    }
+}
+
+#[cfg(test)]
+mod wording_tests {
+    use super::*;
+
+    /// A retired caller may have run another program instead of exiting.
+    #[test]
+    fn a_retired_caller_is_not_said_to_have_exited() {
+        for (line, start) in [
+            (
+                callers_never_admitted_reason(2),
+                "2 caller(s) with provider edges ended, or started another program, before \
+                 semantic admission; ",
+            ),
+            (
+                admitted_without_joins_reason(3),
+                "3 admitted caller(s) ended, or started another program, with zero joined calls; ",
+            ),
+        ] {
+            assert!(line.starts_with(start), "{line}");
+        }
     }
 }

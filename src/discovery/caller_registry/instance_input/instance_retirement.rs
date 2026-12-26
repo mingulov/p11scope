@@ -456,7 +456,6 @@ pub(in crate::discovery::caller_registry) enum RegistrationOutcome {
 #[derive(Debug, Default)]
 pub(crate) struct FoldedJointEvidence {
     pre_attach_direct: u64,
-    untracked_direct: u64,
     history_disposed: u64,
     degraded_loss_direct: u64,
     watchdog_unsealed: u64,
@@ -474,9 +473,9 @@ impl FoldedJointEvidence {
     /// as part of the retirement are carried too.
     pub(super) fn fold_feed(&mut self, feed: &crate::semantics_key_use::JointStaging) {
         use crate::semantics_key_use::FeedMode;
-        let (before, untracked) = feed.direct_without_birth();
-        self.pre_attach_direct = self.pre_attach_direct.saturating_add(before);
-        self.untracked_direct = self.untracked_direct.saturating_add(untracked);
+        self.pre_attach_direct = self
+            .pre_attach_direct
+            .saturating_add(feed.pre_attach_direct());
         self.history_disposed = self
             .history_disposed
             .saturating_add(feed.history_disposed());
@@ -506,10 +505,9 @@ impl FoldedJointEvidence {
     /// The folded counters as named unattributed rows, in the frozen
     /// publication order, with the same reason mapping as the live
     /// feed projection. Zero reasons are omitted by the caller.
-    pub(crate) fn rows(&self) -> [(&'static str, u64); 6] {
+    pub(crate) fn rows(&self) -> [(&'static str, u64); 5] {
         [
             ("started_before_attach", self.pre_attach_direct),
-            ("not_in_key_tracking", self.untracked_direct),
             (
                 "record_lost",
                 self.history_disposed

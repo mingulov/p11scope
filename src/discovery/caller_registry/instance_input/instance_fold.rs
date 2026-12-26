@@ -131,6 +131,8 @@ impl CallerRegistry {
         if let Some(taken) = semantic.as_ref() {
             let was_joint = taken.feed.mode() == FeedMode::Joint;
             self.instance_state.folded_joint.fold_feed(&taken.feed);
+            self.capture_start
+                .note_folded(record.caller, taken.feed.pre_attach_direct());
             if was_joint {
                 self.joint_feed.feed_closed();
             }

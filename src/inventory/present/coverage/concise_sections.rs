@@ -105,7 +105,7 @@ pub(in crate::inventory_present) fn gap_plain_reason<'a>(
         .strip_prefix("joint_birth_deferred_native_")
         .is_some()
     {
-        return "per-key tracking for this process was deferred (busy host)";
+        return "per-key tracking for this process was deferred";
     }
     if reason.strip_prefix("joint_birth_deferred_").is_some() {
         return "per-key tracking for this process was deferred (capacity)";

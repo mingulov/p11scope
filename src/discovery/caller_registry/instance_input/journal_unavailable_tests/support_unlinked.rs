@@ -24,6 +24,14 @@ impl UnlinkedScene {
     /// Same scene with a uniform registry limit (drain twins
     /// register more feeds than the default cap of 8 retains).
     pub(super) fn with_limits(limit: usize) -> Self {
+        let mut scene = Self::unsealed(limit);
+        scene.registry.pose_caller_predates_capture(scene.caller);
+        scene
+    }
+
+    /// A scene whose capture is not ready yet and whose caller has no
+    /// known start.
+    pub(super) fn unsealed(limit: usize) -> Self {
         let mut registry = CallerRegistry::new(
             RegistryLimits::new(limit, limit, limit, limit, limit, limit).expect("limits"),
         );
@@ -36,7 +44,6 @@ impl UnlinkedScene {
             sha256: None,
         };
         registry.scripted_module_edge(module.clone(), caller);
-        registry.pose_caller_predates_capture(caller);
         Self {
             registry,
             domain,

@@ -509,8 +509,6 @@ impl CallerRegistry {
             });
             return;
         }
-        self.capture_start
-            .note_caller(caller, admitted.start_time());
         if let Err(refusal) = self.records.admit_caller(caller) {
             self.push_gap(RegistryGap {
                 caller: Some(caller),
@@ -526,6 +524,8 @@ impl CallerRegistry {
             });
             return;
         }
+        self.capture_start
+            .note_caller(caller, admitted.start_time());
         if matches!(info.key, ModuleKey::Unidentified { .. }) {
             self.push_gap(RegistryGap {
                 caller: Some(caller),

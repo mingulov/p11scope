@@ -199,14 +199,10 @@ fn collect_unattributed(stagings: &[&JointStaging]) -> Vec<UnattributedRow> {
             .iter()
             .fold(0u64, |total, staging| total.saturating_add(pick(staging)))
     };
-    let counts: [(&str, u64); 6] = [
+    let counts: [(&str, u64); 5] = [
         (
             "started_before_attach",
-            sum(&|staging| staging.direct_without_birth().0),
-        ),
-        (
-            "not_in_key_tracking",
-            sum(&|staging| staging.direct_without_birth().1),
+            sum(&|staging| staging.pre_attach_direct()),
         ),
         (
             "record_lost",

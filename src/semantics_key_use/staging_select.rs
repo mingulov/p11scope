@@ -38,7 +38,6 @@ impl JointStaging {
             pending_releases: Vec::new(),
             #[cfg(test)]
             test_feed_reads: std::cell::Cell::new(0),
-            start_not_before_capture: false,
             reseeded_segment: false,
             reseeded_stuck_streak: 0,
             reseeded_last_stuck_ns: 0,
@@ -74,21 +73,6 @@ impl JointStaging {
         let mut staging = Self::select_s1_only();
         staging.mode = FeedMode::Joint;
         staging
-    }
-
-    /// The registry says the caller is not known to predate the capture.
-    pub(crate) fn note_start_not_before_capture(&mut self) {
-        self.start_not_before_capture = true;
-    }
-
-    /// The calls without a birth, split by reason: (started before
-    /// attach, not in key tracking).
-    pub(crate) fn direct_without_birth(&self) -> (u64, u64) {
-        if self.start_not_before_capture {
-            (0, self.pre_attach_direct)
-        } else {
-            (self.pre_attach_direct, 0)
-        }
     }
 
     /// The original selection remains retained even after a feed degrades.

@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # scopekit-resultfile
 
 Writing a result file so that a reader never sees half a file, nobody else can

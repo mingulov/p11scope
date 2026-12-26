@@ -74,38 +74,3 @@ invented receipt true, validate every product oracle, or replace review of
 the owned runner and its logs. Exact workload denominators, physical joins,
 scope, loss, terminal output and cleanup belong to each registered test.
 Failure logs remain preserved when a successor run is made.
-
-## Owned static campaign runner
-
-`scripts/run-t7-static-campaign.py --pins PIN_JSON --output NEW_DIRECTORY`
-runs the fixed seven selectors once, serially, from prebuilt pins. It holds
-all five current shared live leases and the Cargo-heavy lease, checks exact
-one-body listings, validates source/binary/embedded-object/oracle/driver
-pins and kernel/BTF, and records typed `(map|prog|link, id)` censuses before
-and after each cell. Enumeration failure aborts with evidence preserved.
-No host BPF object is deleted. Every ID in the unique owned-release receipt
-must be absent from both the baseline and the final census. Any map/link
-change or unexplained program change prevents further cells. Changes whose
-kernel-reported program type is `cgroup_device` are retained separately as
-ambient device-policy changes: none of the pinned T7 objects loads that
-program type. A matching name such as `sd_devices` alone never exempts an
-object, and even that type cannot exempt an ID claimed by the owned receipt.
-The 1800-second test deadline has ten seconds of termination grace; a timeout
-never passes. Failed completed tests retain their evidence and later safe
-cells still run. Each cell and the campaign have durable JSON records.
-
-The controller prepares schema `p11scope/t7-static-pins/v1` with exact
-`source_revision`, `source_tree`, `kernel_release`, `kernel_btf_sha256` and
-an `artifacts` mapping (relative `path` and SHA256). Required roles are
-`driver`, `oracle`, `cargo_lock`, and `default`/`wide` `.binary`, `.inventory`
-and `.detailed`. The binary must actually contain the pinned object bytes.
-Pin the driver itself and use a new output directory. Generated fixture
-ELFs and offset receipts are copied and hashed by the owned Rust tests.
-This host runner uses Python 3.11+ and existing passwordless sudo authority;
-it does not establish that authority or acquire permission on the user's behalf.
-
-Before execution the controller also checks actual host jobs and custody:
-cooperative lock acquisition cannot detect an unrelated process that ignores
-the lease protocol. Do not overlap heavy builds/VM setup or other BPF work.
-This campaign remains private static-mechanism evidence. Public discovery,
-live growth, counts, performance and the installed workflow have other gates.

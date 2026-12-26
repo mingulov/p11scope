@@ -246,7 +246,6 @@ RUN = [
     ("test_system_scope_sample.py", []),
     ("test_system_scope_soak.py", []),
     ("test_system_test_manifest.py", []),
-    ("test_t7_campaign.py", []),
     ("test_tls_server_resumption.py", []),
     ("test_typed_filing_e2e.py", []),
     ("test_upgrade_cells.py", []),

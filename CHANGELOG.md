@@ -15,6 +15,8 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- A library line of `inventory` with a total now says for how many of its
+  programs the use is unknown.
 - The `inventory` text no longer says "counted exactly for the last N" about
   a row whose counting had ended before the report was written.
 - `inventory` could leave calls out of a row without saying so. A program that

@@ -609,3 +609,54 @@ fn counted_rows_say_when_the_counting_ended() {
         }
     }
 }
+
+/// A library's total says for how many of its programs the use is unknown.
+#[test]
+fn concise_module_total_counts_programs_with_unknown_use() {
+    let counted = UseCoverage::Counted {
+        since_ns: 100,
+        lossy: false,
+        pid_exit: false,
+    };
+    let lost = UseCoverage::Unknown(UnknownReason::Loss("dropped".into()));
+    let lossy_zero = UseCoverage::Counted {
+        since_ns: 100,
+        lossy: true,
+        pid_exit: false,
+    };
+    let quiet = UseCoverage::WatchedNoUse {
+        since_ns: 100,
+        until_ns: None,
+    };
+    for (other, unknown) in [(lost, true), (lossy_zero, true), (quiet, false)] {
+        for first_counted in [true, false] {
+            let harness = varied_harness();
+            let mut presentation = capture_for(&harness, &harness.render());
+            presentation.edges.truncate(2);
+            let module = presentation.edges[0].module;
+            for (index, edge) in presentation.edges.iter_mut().enumerate() {
+                let is_counted = (index == 0) == first_counted;
+                edge.module = module;
+                edge.entry_count = if is_counted { 120 } else { 0 };
+                edge.coverage = if is_counted {
+                    counted.clone()
+                } else {
+                    other.clone()
+                };
+                edge.earlier_calls = None;
+            }
+            let text =
+                render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Concise);
+            let line = text
+                .lines()
+                .find(|line| line.contains("120 entries observed"))
+                .unwrap_or_else(|| panic!("no total:\n{text}"));
+            let end = if unknown {
+                "; 120 entries observed; unknown for 1 of 2 programs"
+            } else {
+                "; 120 entries observed"
+            };
+            assert!(line.ends_with(end), "{line}");
+        }
+    }
+}

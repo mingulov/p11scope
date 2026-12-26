@@ -297,7 +297,24 @@ pub(in crate::inventory_present) fn concise_module_status(
     let total: u64 = edges.iter().map(|edge| edge.entry_count).sum();
     if total > 0 {
         let noun = if total == 1 { "entry" } else { "entries" };
-        return with_early_calls(format!("{total} {noun} observed"));
+        // The total says nothing about a program whose use is unknown: no
+        // count and no reading that proves there was none.
+        let unknown = edges
+            .iter()
+            .filter(|edge| edge.entry_count == 0)
+            .filter(|edge| {
+                matches!(
+                    edge.coverage,
+                    UseCoverage::Unknown(_) | UseCoverage::Counted { lossy: true, .. }
+                )
+            })
+            .count();
+        let mut status = format!("{total} {noun} observed");
+        if unknown > 0 {
+            let programs = edges.len();
+            status.push_str(&format!("; unknown for {unknown} of {programs} programs"));
+        }
+        return with_early_calls(status);
     }
     if edges
         .iter()

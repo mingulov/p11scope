@@ -106,18 +106,6 @@ fn strip_leading_attrs(mut decl: &str) -> &str {
     decl
 }
 
-/// The nearest enclosing function above `site`: the first `fn`
-/// definition scanning upward, by name, with its line index.
-/// `(String::new(), 0)` when no definition precedes the site.
-pub(crate) fn enclosing_fn(lines: &[&str], site: usize) -> (String, usize) {
-    for index in (0..site).rev() {
-        if let Some(name) = fn_def_name(lines[index]) {
-            return (name, index);
-        }
-    }
-    (String::new(), 0)
-}
-
 /// Shared `fn`/`mod` definition parser: visibility, qualifiers
 /// (`fn` only), the keyword, the name, and the opener check.
 fn def_name(line: &str, keyword: &str) -> Option<String> {
@@ -221,7 +209,7 @@ fn strip_keyword<'a>(line: &'a str, keyword: &str) -> Option<&'a str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{enclosing_fn, fn_def_name, fn_def_name_col0, mod_def_name, mod_def_name_col0};
+    use super::{fn_def_name, fn_def_name_col0, mod_def_name, mod_def_name_col0};
 
     #[test]
     fn fn_forms_parse() {
@@ -303,59 +291,6 @@ mod tests {
         ] {
             assert_eq!(mod_def_name(line), None, "mod_def_name({line:?})");
         }
-    }
-
-    /// The B-1 false pass, killed: a settling plain `fn` above a
-    /// `pub(super) fn` holding an unsettled scan. The old fixed
-    /// 3-prefix walker attributes the scan to the plain fn, whose
-    /// window holds a settle token, so the unsettled scan passes.
-    /// The parser attributes it to the `pub(super) fn`, whose
-    /// window holds no settle token, so the scan is flagged.
-    #[test]
-    fn enclosing_fn_sees_through_pub_super() {
-        fn old_prefix_walker(lines: &[&str], site: usize) -> (String, usize) {
-            for index in (0..site).rev() {
-                let trimmed = lines[index].trim_start();
-                for prefix in ["pub(crate) fn ", "pub fn ", "fn "] {
-                    if let Some(rest) = trimmed.strip_prefix(prefix) {
-                        let name: String = rest.split(['(', '<']).next().unwrap_or_default().into();
-                        return (name, index);
-                    }
-                }
-            }
-            (String::new(), 0)
-        }
-        let lines = [
-            "fn plain_settling() {",
-            "    settled_gaps_for_test();",
-            "}",
-            "pub(super) fn routed_scan() {",
-            "    if x == \"semantic calls unrouted\" {}",
-            "}",
-        ];
-        let site = 4;
-        let (old_name, old_start) = old_prefix_walker(&lines, site);
-        assert_eq!((old_name.as_str(), old_start), ("plain_settling", 0));
-        assert!(
-            lines[old_start..=site]
-                .join("\n")
-                .contains("settled_gaps_for_test"),
-            "the old window holds a settle token: false pass"
-        );
-        let (name, start) = enclosing_fn(&lines, site);
-        assert_eq!((name.as_str(), start), ("routed_scan", 3));
-        assert!(
-            !lines[start..=site]
-                .join("\n")
-                .contains("settled_gaps_for_test"),
-            "the parsed window holds no settle token: flagged"
-        );
-    }
-
-    #[test]
-    fn enclosing_fn_reports_no_definition() {
-        let lines = ["use super::*;", "const X: u32 = 1;"];
-        assert_eq!(enclosing_fn(&lines, 2), (String::new(), 0));
     }
 
     /// Tail sweeps locate the tests module in inline or split form:

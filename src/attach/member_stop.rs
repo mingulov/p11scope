@@ -105,9 +105,11 @@ impl MemberStopHooks {
         owned_tgid: u32,
         launcher: &WatchdogLauncher,
     ) -> Result<Self> {
-        let btf = aya::Btf::from_sys_fs().context("reading the host BTF")?;
+        let btf = crate::attach::host_btf::shared()
+            .context("reading the host BTF")?
+            .btf();
         let mut loader = aya::EbpfLoader::new();
-        loader.btf(Some(&btf));
+        loader.btf(Some(btf));
         let mut ebpf = crate::bpf_maps::Ebpf::load(&mut loader, MEMBER_STOP_OBJECT)
             .context("loading the member-stop object")?;
         validate_shapes(&ebpf)?;
@@ -127,7 +129,7 @@ impl MemberStopHooks {
                 .ok_or_else(|| anyhow!("program {MEMBER_STOP_PROGRAM} missing from object"))?
                 .try_into()?;
             program
-                .load(MEMBER_STOP_TARGET, &btf)
+                .load(MEMBER_STOP_TARGET, btf)
                 .with_context(|| format!("loading {MEMBER_STOP_PROGRAM}"))?;
             program
                 .attach()

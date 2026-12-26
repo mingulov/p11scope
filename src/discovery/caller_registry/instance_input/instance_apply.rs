@@ -364,7 +364,7 @@ impl CallerRegistry {
                 // S1Only, counts, and discloses — S1 calls still reduce
                 // through the normal S1Only path, never dropped.
                 let stray = installed.is_some() && !self.journal_linked();
-                let feed = if stray {
+                let mut feed = if stray {
                     self.instance_state.joint_backstop_routed =
                         self.instance_state.joint_backstop_routed.saturating_add(1);
                     self.disclose_joint_journal_unavailable_once();
@@ -372,6 +372,9 @@ impl CallerRegistry {
                 } else {
                     JointStaging::select_joint(installed.as_ref().map(|grant| &grant.receipt))
                 };
+                if !self.capture_start.started_before(input.caller) {
+                    feed.note_start_not_before_capture();
+                }
                 if feed.mode() == FeedMode::Joint {
                     self.joint_feed.feed_opened();
                 }
@@ -643,8 +646,8 @@ impl CallerRegistry {
             // A linked Joint lane whose feeds never reached Joint (no
             // birth landed yet) still counts each direct key call
             // once, under the reason that kept it from attribution
-            // (`started_before_attach` for a feed without a witnessed
-            // birth): without this the whole section read
+            // (`started_before_attach` or `not_in_key_tracking` for a
+            // feed without a witnessed birth): without this the whole section read
             // `unavailable` with the observed calls unaccounted.
             if linked && state.feed.note_direct_reduction(&input.facts.function) {
                 input.lose_details(CallLoss::HistoryEnded);

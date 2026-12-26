@@ -3,6 +3,8 @@
 //! split-from: src/discovery/caller_registry/instance_input/journal_unavailable_tests.rs
 
 use super::*;
+use crate::discovery::caller_registry::{AdmissionState, MappingEvidence, ModuleInfo};
+use crate::discovery::engine::inventory_coordinator::Admitted;
 
 /// Shared lattice, boundary arm: a registration whose boundary
 /// names a foreign domain refuses instead of minting, through
@@ -284,5 +286,54 @@ pub(super) fn touched_s1only_registration_refuses_later_grant_with_named_gap() {
             .iter()
             .any(|row| row.reason == "started_before_attach" && row.count == 1),
         "the pre-birth call still counts exactly once: {unattributed_after:?}"
+    );
+}
+
+/// A call without key details says "started before attach" only for a
+/// program that was running when the capture was ready. One that started
+/// later, or whose start is not known, is only "not in key tracking".
+#[test]
+pub(super) fn a_call_without_birth_is_named_after_the_program_start() {
+    let mut scene = UnlinkedScene::new();
+    scene.registry.note_journal_linked(true);
+    scene.registry.set_semantic_sealed();
+    // The scene's caller was there before; 8 has no known start; 9 starts later.
+    let (unknown, later) = (CallerId(8), CallerId(9));
+    scene
+        .registry
+        .scripted_module_edge(scene.module.clone(), unknown);
+    scene.registry.note_admitted(
+        Admitted::for_test_started(later, 9, u64::MAX),
+        ModuleInfo {
+            path: "/lib/later.so".into(),
+            key: scene.module.clone(),
+            double_loaded: false,
+            build_id: None,
+            identity_source: None,
+            admission: AdmissionState::Admitted,
+            admission_class: None,
+            admission_endpoints: Some(1),
+            admission_reasons: Vec::new(),
+        },
+        MappingEvidence::DeepScan,
+        100,
+    );
+    for (router, caller) in [(1, scene.caller), (2, unknown), (3, later)] {
+        scene.caller = caller;
+        let key = scene.key(router);
+        scene.register(router);
+        scene.observe(&key, s1_call("C_Sign", RV_OK, MECHANISM));
+    }
+    scene.registry.publish();
+    let rows: Vec<(&str, u64)> = scene
+        .registry
+        .joint_observations(1)
+        .unattributed
+        .iter()
+        .map(|row| (row.reason, row.count))
+        .collect();
+    assert_eq!(
+        rows,
+        vec![("started_before_attach", 1), ("not_in_key_tracking", 2)]
     );
 }

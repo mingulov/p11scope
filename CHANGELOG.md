@@ -35,6 +35,11 @@ versioned separately and are opaque, exact dispatch keys.
   newer calls (message encryption and signing, signature verification, key
   encapsulation, session cancel, user login) were left out first. They now
   rank like the older calls of the same kind.
+- Some report lines said more than p11scope knows. A call without key details
+  of a program that started during the capture is now `not_in_key_tracking`,
+  not `started_before_attach`. A `--module` library that no scan found mapped
+  says so, and the line goes once the library is seen. A refused live capture
+  is said once. A missing file no longer states that its process exited.
 - With different library files at one path, as in two containers, a report
   could say "complete" although the function table of one of them was never
   found and its program had ended. That gap now stays in the report.

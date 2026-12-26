@@ -94,6 +94,7 @@ impl CallerRegistry {
     pub(crate) fn compact_retired_caller(&mut self, caller: CallerId) {
         if self.retired.contains(caller) && !self.caller_has_rendered_state(caller) {
             self.records.drop_caller(caller);
+            self.capture_start.forget(caller);
         }
     }
 
@@ -112,6 +113,7 @@ impl CallerRegistry {
         );
         if self.retired.contains(caller) {
             self.records.drop_caller(caller);
+            self.capture_start.forget(caller);
         }
     }
 

@@ -51,6 +51,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let admitted = Admitted {
             caller,
             pid: process.pid,
+            start_time: record.start_time,
         };
         let matched = process.status == crate::inspect_system::MemberStatus::MapsMatched;
         match (&generation.exe, &record.exe) {
@@ -78,6 +79,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.adapter.record(caller).map(|record| Admitted {
             caller,
             pid: record.pid,
+            start_time: record.start_time,
         })
     }
 

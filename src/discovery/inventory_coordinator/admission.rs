@@ -59,6 +59,8 @@ pub(crate) use terminal::*;
 pub(crate) struct Admitted {
     caller: CallerId,
     pid: u32,
+    /// The `/proc` start time, in clock ticks since boot, where it was read.
+    start_time: Option<u64>,
 }
 
 impl Admitted {
@@ -70,10 +72,28 @@ impl Admitted {
         self.pid
     }
 
+    pub(crate) fn start_time(self) -> Option<u64> {
+        self.start_time
+    }
+
+    /// A scripted caller with a known `/proc` start time.
+    #[cfg(test)]
+    pub(crate) fn for_test_started(caller: CallerId, pid: u32, start_tick: u64) -> Self {
+        Self {
+            caller,
+            pid,
+            start_time: Some(start_tick),
+        }
+    }
+
     /// Registry unit tests script callers without a coordinator.
     #[cfg(test)]
     pub(crate) fn for_test(caller: CallerId, pid: u32) -> Self {
-        Self { caller, pid }
+        Self {
+            caller,
+            pid,
+            start_time: None,
+        }
     }
 }
 

@@ -281,7 +281,7 @@ fn preedge_caller_for_demand(
         summary.path,
     );
     coordinator.registry_mut().apply_admitted(
-        Admitted { caller, pid },
+        Admitted::for_test(caller, pid),
         ModuleInfo {
             path: summary.path.to_string(),
             key,
@@ -648,7 +648,7 @@ fn a_call_dates_the_row_that_is_mapped_and_not_one_that_ended() {
         admission_reasons: Vec::new(),
     };
     let registry = coordinator.registry_mut();
-    registry.apply_admitted(Admitted { caller, pid }, info, start + 1);
+    registry.apply_admitted(Admitted::for_test(caller, pid), info, start + 1);
     registry.note_module_absent(caller, ended, true, start + 2);
     registry.publish();
     let raw = RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(

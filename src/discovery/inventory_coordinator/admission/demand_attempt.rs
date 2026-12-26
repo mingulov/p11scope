@@ -395,6 +395,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let admitted = Admitted {
             caller,
             pid: entry.pid,
+            start_time: self
+                .adapter
+                .record(caller)
+                .and_then(|record| record.start_time),
         };
         self.registry.apply_admitted(admitted, info, now_ns);
         let edged = self

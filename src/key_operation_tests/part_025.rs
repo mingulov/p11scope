@@ -511,6 +511,9 @@ fn joint_capture_owner_pipeline_stages_4096_then_full_falls_back_exact() {
             coordinator
                 .registry_mut()
                 .scripted_module_edge(module.clone(), caller);
+            coordinator
+                .registry_mut()
+                .pose_caller_predates_capture(caller);
             Self {
                 coordinator,
                 scene,

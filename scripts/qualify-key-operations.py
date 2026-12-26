@@ -152,7 +152,7 @@ GAP_REASONS = ("bootstrap_unproven", "bootstrap_refused", "prefix_contradiction"
                "unknown_mechanism_rows_refused")
 SECTION_KEYS = {"version", "revision", "status", "reason", "sessions", "objects",
                 "key_operations", "unknown_key_operations", "unattributed", "gaps", "budgets"}
-UNATTRIBUTED_REASONS = ("started_before_attach", "record_lost",
+UNATTRIBUTED_REASONS = ("started_before_attach", "not_in_key_tracking", "record_lost",
                         "foreign_or_unproven_caller", "session_state_lost",
                         "watchdog_no_progress", "unmodelled_call_shape",
                         "proof_refused_fallback")

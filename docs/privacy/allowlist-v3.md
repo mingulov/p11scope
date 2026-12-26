@@ -1449,7 +1449,8 @@ calls that carry no per-key row because no key could be proved:
 
 | Reason | What the count means |
 | --- | --- |
-| `started_before_attach` | Direct reductions on a feed registered without a witnessed birth (attach after start, or the birth race). Proved-irrelevant info calls are not key operations and never count. |
+| `started_before_attach` | Direct reductions on a feed registered without a witnessed birth, of a program that was already running when the capture was ready. Proved-irrelevant info calls are not key operations and never count. |
+| `not_in_key_tracking` | The same direct reductions for a program that started after the capture was ready and was not in key tracking yet (for example it ended first), or whose start time could not be set against the ready time. The decision uses the process start time already read for its identity and the observer's own ready time; no new target data is read. |
 | `record_lost` | Staged calls disposed once as history after bounded loss, plus direct reductions in the degraded window after such a loss ended a segment, before its next clean point. |
 | `foreign_or_unproven_caller` | Calls refused before application for an unproven or unbound caller. |
 | `session_state_lost` | Reserved: calls whose session state was lost before a clean point. |

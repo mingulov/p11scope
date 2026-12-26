@@ -36,6 +36,7 @@ impl UnlinkedScene {
             sha256: None,
         };
         registry.scripted_module_edge(module.clone(), caller);
+        registry.pose_caller_predates_capture(caller);
         Self {
             registry,
             domain,

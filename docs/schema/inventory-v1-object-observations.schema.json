@@ -84,11 +84,11 @@
     "unattributed": {
       "type": "array",
       "minItems": 0,
-      "maxItems": 7,
+      "maxItems": 8,
       "items": {
         "$ref": "#/$defs/unattributed_row"
       },
-      "description": "Not-attributed counters in frozen reason order, zero reasons omitted: calls that carry no per-key row, with the finite reason no key could be proved (started_before_attach counts direct reductions on a feed registered without a witnessed birth). Counts and reason names only; attributed rows beside them stay exact."
+      "description": "Not-attributed counters in frozen reason order, zero reasons omitted: calls that carry no per-key row, with the finite reason no key could be proved (started_before_attach and not_in_key_tracking count direct reductions on a feed registered without a witnessed birth: the first of a program already running when the capture was ready, the second of one that was not, or whose start is not known). Counts and reason names only; attributed rows beside them stay exact."
     },
     "gaps": {
       "type": "object",
@@ -1438,6 +1438,7 @@
         "reason": {
           "enum": [
             "started_before_attach",
+            "not_in_key_tracking",
             "record_lost",
             "foreign_or_unproven_caller",
             "session_state_lost",

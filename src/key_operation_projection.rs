@@ -68,11 +68,14 @@ pub(crate) const METADATA_UNKNOWN: &str = "unknown";
 
 /// Finite not-attributed reasons, in publication order. Each counts
 /// calls that carry no per-key row, with the reason no key could be
-/// proved (`started_before_attach`: direct reductions on a feed
-/// registered without a witnessed birth). Counts and reason names
+/// proved (`started_before_attach` and `not_in_key_tracking`: direct
+/// reductions on a feed registered without a witnessed birth, of a
+/// program that was, or is not known to have been, running when the
+/// capture was ready). Counts and reason names
 /// only — never handles, labels, or payloads.
-pub(crate) const UNATTRIBUTED_REASONS: [&str; 7] = [
+pub(crate) const UNATTRIBUTED_REASONS: [&str; 8] = [
     "started_before_attach",
+    "not_in_key_tracking",
     "record_lost",
     "foreign_or_unproven_caller",
     "session_state_lost",

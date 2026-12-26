@@ -47,6 +47,7 @@ mod call_balance;
 mod caller_adapter_admit;
 mod caller_adapter_lifecycle;
 mod caller_identity;
+mod capture_start;
 mod clock;
 mod cold_admission;
 mod gaps_retirement;
@@ -194,6 +195,7 @@ pub(crate) struct CallerRegistry {
     semantic_resources: crate::semantics_edge::resources::SemanticResourcePool,
     instance_state: instance_input::InstanceState,
     records: registry_records::RegistryRecords,
+    capture_start: capture_start::CaptureStart,
     retired: RetiredCallers,
     gap_log: registry_gaps::GapLog,
     call_balance: call_balance::CallBalance,

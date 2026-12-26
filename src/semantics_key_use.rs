@@ -346,9 +346,13 @@ pub(crate) struct JointStaging {
     unsealable_direct: u64,
     /// Direct reductions on a feed registered without a witnessed
     /// birth (attach after start, or the birth race): counted as
-    /// not attributed (`started_before_attach`). The registry
-    /// notes each one; the feed itself never sees the call.
+    /// not attributed. The registry notes each one; the feed itself
+    /// never sees the call.
     pre_attach_direct: u64,
+    /// The caller is not known to have been running when the capture
+    /// was ready, so those calls are `not_in_key_tracking`, not
+    /// `started_before_attach`.
+    start_not_before_capture: bool,
     /// Direct reductions in the degraded window after a fallback
     /// ended a segment, before its next clean point: counted as
     /// not attributed under that segment's reason

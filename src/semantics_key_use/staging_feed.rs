@@ -36,6 +36,7 @@ impl JointStaging {
     }
 
     /// Direct reductions counted against an unwitnessed birth.
+    #[cfg(test)]
     pub(crate) fn pre_attach_direct(&self) -> u64 {
         self.pre_attach_direct
     }

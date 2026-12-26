@@ -192,6 +192,7 @@ impl CallerRegistry {
             semantic_resources,
             instance_state: instance_input::InstanceState::default(),
             records: registry_records::RegistryRecords::new(limits),
+            capture_start: capture_start::CaptureStart::default(),
             retired: RetiredCallers::default(),
             gap_log: registry_gaps::GapLog::new(),
             call_balance: call_balance::CallBalance::default(),
@@ -282,6 +283,14 @@ impl CallerRegistry {
     /// recorded, and a quiet module honestly reads unseen.
     pub(crate) fn set_semantic_sealed(&mut self) {
         self.module_init.lane_sealed();
+        self.capture_start.note_ready(crate::clock::boot_ns());
+    }
+
+    /// Poses a caller that was running before the capture was ready.
+    #[cfg(test)]
+    pub(crate) fn pose_caller_predates_capture(&mut self, caller: CallerId) {
+        self.capture_start.note_caller(caller, Some(0));
+        self.capture_start.note_ready(crate::clock::boot_ns());
     }
 
     /// Whether the run's semantic lane sealed.

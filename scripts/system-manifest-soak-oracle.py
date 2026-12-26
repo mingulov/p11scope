@@ -100,7 +100,8 @@ PRE_GO_BPF_MARGIN = 256
 STOP_LINE_RE = re.compile(
     r"p11scope: semantic calls: collected (\d+), joined (\d+), "
     r"shed (\d+), lost (\d+), bindings (\d+), refused (\d+), "
-    r"hook misses \d+, eras \d+, instances \d+, calls not accepted (\d+)")
+    r"hook misses \d+, eras \d+, instances \d+, calls not accepted (\d+)"
+    r"(?:, of them no key operation (\d+))?")
 
 
 class OracleError(ValueError):
@@ -323,21 +324,20 @@ def gap_subjects(report):
 
 
 MISSING_CALLS = "calls missing from the key operations"
-_COUNTED_CALLS = re.compile(r"([0-9]+) calls: .+")
+UNROUTED_CALLS = frozenset({
+    "semantic calls unrouted", "semantic calls unrouted from other callers"})
+_NUMBER_OF_CALLS = re.compile(r"([0-9]+) calls ?.+")
 
 
-def names_missing_calls(report):
-    """Whether a row names a process and the number of its calls that
-    reached none of the rows of the key operations. One
-    without a process or a number names nothing."""
+def calls_told(report, subjects):
+    """The calls that the rows of these subjects tell with their number. A
+    row without a number tells none."""
+    told = 0
     for gap in report["gaps"]:
-        if gap["subject"] != MISSING_CALLS:
-            continue
-        pid = gap.get("pid")
-        match = _COUNTED_CALLS.fullmatch(gap["reason"])
-        if type(pid) is int and pid > 0 and match and int(match.group(1)) > 0:
-            return True
-    return False
+        match = _NUMBER_OF_CALLS.fullmatch(str(gap.get("reason")))
+        if gap["subject"] in subjects and match:
+            told += int(match.group(1)) * strict_int(gap.get("repeats", 1), "gap repeats")
+    return told
 
 
 def gate_loss_accounting(evidence):
@@ -369,8 +369,8 @@ def gate_loss_accounting(evidence):
     matches = STOP_LINE_RE.findall(stderr)
     if not matches:
         return False, "observer stderr has no semantic stop line"
-    collected, joined, shed, lost, bindings, refused, not_accepted = (
-        int(group) for group in matches[-1])
+    (collected, joined, shed, lost, bindings, refused, not_accepted,
+     no_key_operation) = (int(group or 0) for group in matches[-1])
     if collected != joined + shed + not_accepted:
         return False, (f"semantic counts do not conserve: collected={collected} "
                        f"joined={joined} shed={shed} not_accepted={not_accepted}")
@@ -386,13 +386,18 @@ def gate_loss_accounting(evidence):
             named.append(f"{label}={count}")
         return None
 
+    def tells(count, subjects, label):
+        told = calls_told(report, subjects)
+        if told != count:
+            return f"{label}={count}, but the gaps tell {told}"
+        if count:
+            named.append(f"{label}={count}")
+        return None
+
     for missing in (
-            None if names_missing_calls(report) else
-            needs(shed, ("semantic", "shed"), "shed"),
+            tells(shed, UNROUTED_CALLS, "shed"),
             needs(refused, ("admission", "refus"), "refused"),
-            None if names_missing_calls(report) else
-            needs(not_accepted, ("semantic input refused", "instance semantics refused"),
-                  "not_accepted"),
+            tells(not_accepted - no_key_operation, {MISSING_CALLS}, "missing_calls"),
             needs(unrouted, ("unrout",), "unrouted_returns"),
             needs(lost, ("events lost",), "events_lost"),
             needs(refused_total + refused_endpoints,

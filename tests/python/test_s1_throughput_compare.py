@@ -3122,13 +3122,15 @@ class JointConservationGate(unittest.TestCase):
                     self.run_joint(Path(tmp), gaps(*named))
 
     def test_missing_calls_only_of_another_named_process(self):
-        reason = "2 calls: the batch that held them was dropped"
+        reason = "2 calls: they could not be matched to the process and its provider"
         for caller, pid, text, good in (
                 ("c0", 999, reason, True),
                 ("c1", None, reason, False),
                 ("c0", None, reason, False),
                 (None, None, "2 calls of unknown processes: x", False),
-                ("c0", 999, "the batch that held them was dropped", False)):
+                (None, None, "2 calls were read but could not be told when the "
+                             "recording ended", False),
+                ("c0", 999, "they could not be matched", False)):
             def mutate(doc):
                 doc["gaps"].append(
                     {"caller": caller, "module": None, "pid": pid,

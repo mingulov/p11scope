@@ -101,7 +101,8 @@ def _resources6(rows):
 
 
 def make_green(root, *, horizon=1800, callers=PIDS, mode="live",
-               shed=0, refused=0, unrouted=0, lost=0, not_accepted=0, gaps=()):
+               shed=0, refused=0, unrouted=0, lost=0, not_accepted=0,
+               no_key_operation=None, gaps=()):
     """Write a fully green fixture evidence directory; legs mutate copies."""
     root = Path(root)
     root.mkdir(parents=True, exist_ok=False)
@@ -132,7 +133,9 @@ def make_green(root, *, horizon=1800, callers=PIDS, mode="live",
         f"p11scope: pass 0: attached\n"
         f"p11scope: semantic calls: collected {collected}, joined {joined}, "
         f"shed {shed}, lost {lost}, bindings {len(callers)}, refused {refused}, "
-        f"hook misses 0, eras 0, instances 0, calls not accepted {not_accepted}\n",
+        f"hook misses 0, eras 0, instances 0, calls not accepted {not_accepted}"
+        + ("" if no_key_operation is None
+           else f", of them no key operation {no_key_operation}") + "\n",
         encoding="utf-8")
     step_ms = (horizon + 60) * 1000 // 120
     (root / "resources.tsv").write_text(
@@ -243,7 +246,12 @@ class SoakOracleTest(unittest.TestCase):
 
     def test_green_named_shed_is_accounted(self):
         counted = make_green(
-            self.base / "shed", shed=100, gaps=[("semantic calls unrouted", "first burst")])
+            self.base / "shed", shed=100, gaps=[
+                ("semantic calls unrouted",
+                 "60 calls shed without a route (no_file=60) with 1 bindings"),
+                ("semantic calls unrouted from other callers",
+                 "40 calls shed without a route (no_file=40) from callers other "
+                 "than the 1 bound callers")])
         verdict = self.evaluate(counted)
         self.assertEqual(verdict["verdict"], "PASS", json.dumps(verdict["gates"]))
 
@@ -477,20 +485,32 @@ class SoakOracleTest(unittest.TestCase):
         silent = make_green(self.base / "silent-not-accepted", not_accepted=7)
         self.assert_red_only(self.evaluate(silent), "loss_accounting")
 
-    def test_missing_calls_count_only_with_process_and_number(self):
-        reason = "7 calls: the batch that held them was dropped"
-        for name, pid, text, good in (
-                ("named", PIDS[0], reason, True),
-                ("no-pid", None, reason, False),
-                ("no-number", PIDS[0], "the batch that held them was dropped", False),
-                ("unknown", None, "7 calls of unknown processes: x", False)):
+    def test_lost_calls_must_be_told_with_their_whole_number(self):
+        missing = "calls missing from the key operations"
+        shed = ("semantic calls unrouted",
+                "7 calls shed without a route (no_file=7) with 1 bindings")
+        matched = (missing, "2 calls: they could not be matched to the process "
+                            "and its provider")
+        unread = (missing, "4 calls were read but could not be told when the "
+                           "recording ended")
+        unknown = (missing, "4 calls of unknown processes: more calls came at "
+                            "once than one step takes")
+        more = (missing, "more calls may be missing: the last records could "
+                         "not be read")
+        for name, gaps, good in (
+                ("all", (shed, matched, unread), True),
+                ("unknown", (shed, matched, unknown), True),
+                ("more", (shed, matched, unread, more), True),
+                ("one-of-two", (shed, matched), False),
+                ("too-much", (shed, matched, unread, unknown), False),
+                ("no-number", (shed, more), False),
+                ("shed-is-short", (("semantic calls unrouted",
+                                    "1 calls shed without a route (no_file=1) "
+                                    "with 1 bindings"), matched, unread), False)):
             with self.subTest(name):
-                run = make_green(
-                    self.base / f"missing-{name}", not_accepted=7, shed=7)
-                rewrite_json(run / "report.json", lambda report: report.update(
-                    {"gaps": [{"subject": "calls missing from the key operations",
-                               "pid": pid, "reason": text}]}))
-                verdict = self.evaluate(run)
+                verdict = self.evaluate(make_green(
+                    self.base / f"told-{name}", shed=7, not_accepted=7,
+                    no_key_operation=1, gaps=gaps))
                 if good:
                     self.assertEqual(verdict["verdict"], "PASS",
                                      json.dumps(verdict["gates"]))

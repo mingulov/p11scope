@@ -10,6 +10,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -529,20 +530,67 @@ class OfflineDependenciesTests(unittest.TestCase):
         healthy = helper.check_fixed_recipe_inputs(root, recipe, manifest, preparer)
         self.assertEqual(healthy["workspaces"], recipe["workspaces"])
         self.assertEqual(healthy["preparation"], recipe["preparation"])
-        changes = [(name, "workspace lock or manifest input changed")
-                   for name in sorted(files) if name.endswith(("Cargo.toml", "Cargo.lock"))]
-        changes += [("third-party/sources.json", "sources manifest input changed"),
-                    (manifest["packages"][0]["patches"][0], "package recipe input changed")]
-        for name, error in changes:
-            with self.subTest(input=name):
-                path = root / name
-                original = path.read_bytes()
-                try:
-                    path.write_bytes(original + b"\n")
-                    with self.assertRaisesRegex(helper.OfflineDependencyError, error):
-                        helper.check_fixed_recipe_inputs(root, recipe, manifest, preparer)
-                finally:
-                    path.write_bytes(original)
+
+        def edited(name, edit):
+            path = root / name
+            original = path.read_bytes()
+            changed = edit(original)
+            self.assertNotEqual(changed, original, "the edit applied")
+            path.write_bytes(changed)
+            try:
+                return helper.check_fixed_recipe_inputs(root, recipe, manifest, preparer)
+            finally:
+                path.write_bytes(original)
+
+        def replaced(pattern, text):
+            return lambda data: re.sub(pattern, text, data, count=1, flags=re.M)
+
+        def without_package(data):
+            head, *packages = data.split(b"[[package]]\n")
+            external = next(i for i, p in enumerate(packages) if b"\nchecksum = " in p)
+            del packages[external]
+            return b"[[package]]\n".join([head, *packages])
+
+        workspace = "workspace lock or manifest input changed"
+        changes = [("third-party/sources.json", lambda data: data + b"\n",
+                    "sources manifest input changed"),
+                   (manifest["packages"][0]["patches"][0], lambda data: data + b"\n",
+                    "package recipe input changed")]
+        for lock in ("Cargo.lock", "crates/ebpf/Cargo.lock"):
+            changes += [
+                (lock, replaced(rb'^checksum = "..', b'checksum = "zz'), workspace),
+                (lock, replaced(rb'^source = "registry\+https', b'source = "registry+http'),
+                 workspace),
+                (lock, without_package, workspace),
+                (lock, lambda data: data + b'\n[[package]]\nname = "extra"\nversion = "1.0.0"\n'
+                 b'source = "registry+https://example.invalid/index"\n', workspace),
+            ]
+        changes += [
+            # A patched package has no source in the lock and is bound all the same.
+            ("Cargo.lock", replaced(rb'^(name = "aya"\nversion = )"0\.14\.0"', rb'\1"0.14.1"'),
+             workspace),
+            ("Cargo.toml", replaced(rb'^aya = "=0\.14\.0"', b'aya = "=0.14.1"'), workspace),
+            ("Cargo.toml", replaced(rb'^aya = \{ path = "third-party/src/[^"]*" \}',
+                                    b'aya = { path = "third-party/src/other" }'), workspace),
+            ("Cargo.toml", replaced(rb'^(libc = .*)$', rb'\1\nextra = "1"'), workspace),
+        ]
+        for name, edit, error in changes:
+            with self.subTest(input=name, edit=edit):
+                with self.assertRaisesRegex(helper.OfflineDependencyError, error):
+                    edited(name, edit)
+
+        # What describes only our own packages is free to change.
+        own = [
+            ("Cargo.toml", replaced(rb'^version = "[0-9.]+"$', b'version = "99.0.0"')),
+            ("Cargo.toml", replaced(rb'^(scopekit-cgroup = \{.*)$',
+                                    rb'\1\nscopekit-new = { path = "crates/shared/new" }')),
+            ("Cargo.toml", lambda data: data + b"\n# a comment\n"),
+            ("Cargo.lock", lambda data: data + b'\n[[package]]\nname = "scopekit-new"\n'
+             b'version = "0.0.0"\n'),
+        ]
+        for name, edit in own:
+            with self.subTest(own=name, edit=edit):
+                self.assertEqual(edited(name, edit), healthy)
         self.assertEqual(helper.check_fixed_recipe_inputs(root, recipe, manifest, preparer), healthy)
 
     def test_assemble_runs_fixed_offline_resolver_and_produces_complete_payload(self):

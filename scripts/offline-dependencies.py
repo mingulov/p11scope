@@ -481,7 +481,53 @@ def _rust_source(rustc: Path) -> tuple[Path, dict]:
     return rust, identity
 
 
+def _read_toml(path: Path, label: str) -> dict:
+    _regular(path, label)
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, tomllib.TOMLDecodeError) as error:
+        raise OfflineDependencyError(f"cannot parse {label} {path}: {error}") from error
+
+
+def _own_dependency(value: object) -> bool:
+    """A path dependency on our own code, not on patched third-party code."""
+    if not isinstance(value, dict) or "path" not in value or "git" in value:
+        return False
+    return "third-party" not in PurePosixPath(str(value["path"])).parts
+
+
+def _external_manifest(table: dict) -> dict:
+    """A workspace manifest without what only describes our own packages.
+
+    Everything else stays: the dependencies with their versions, features and
+    targets, the patch and feature tables, the profiles.
+    """
+    result = {key: value for key, value in table.items() if key != "package"}
+    for key in ("dependencies", "dev-dependencies", "build-dependencies"):
+        if key in result:
+            result[key] = {name: value for name, value in result[key].items()
+                           if not _own_dependency(value)}
+    if "target" in result:
+        result["target"] = {name: _external_manifest(value)
+                            for name, value in result["target"].items()}
+    if "workspace" in result:
+        workspace = _external_manifest(result["workspace"])
+        for key in ("members", "default-members", "exclude"):
+            workspace.pop(key, None)
+        result["workspace"] = workspace
+    return result
+
+
+def _external_lock(table: dict, patched: set[str]) -> dict:
+    """A lock without our own packages: those with no source and no patch."""
+    packages = [package for package in table.get("package", [])
+                if "source" in package or package.get("name") in patched]
+    return {**table, "package": sorted(
+        packages, key=lambda package: _canonical_json(package))}
+
+
 def _workspace_identities(root: Path, manifest: dict) -> dict:
+    """The bytes of each workspace manifest and lock, to notice a change during a run."""
     result = {}
     for relative in manifest["workspace_manifests"]:
         path = root / relative
@@ -489,6 +535,24 @@ def _workspace_identities(root: Path, manifest: dict) -> dict:
         _regular(path, f"workspace manifest {relative}")
         _regular(lock, f"workspace lock {lock.relative_to(root)}")
         result[relative] = {"manifest_sha256": _sha256_file(path), "lock_sha256": _sha256_file(lock)}
+    return result
+
+
+def _external_identities(root: Path, manifest: dict) -> dict:
+    """What each workspace takes from outside, as the payload was built for it."""
+    patched = {record["name"] for record in manifest["packages"]}
+    result = {}
+    for relative in manifest["workspace_manifests"]:
+        path = root / relative
+        lock = path.parent / "Cargo.lock"
+        declared = _read_toml(path, f"workspace manifest {relative}")
+        locked = _read_toml(lock, f"workspace lock {lock.relative_to(root)}")
+        result[relative] = {
+            "external_manifest_sha256": _sha256_bytes(
+                _canonical_json(_external_manifest(declared))),
+            "external_lock_sha256": _sha256_bytes(
+                _canonical_json(_external_lock(locked, patched))),
+        }
     return result
 
 
@@ -689,7 +753,7 @@ def _recipe_value(root: Path, manifest: dict, preparer, nightly: dict, shared: d
                   payload_digest: str) -> dict:
     return {
         "schema_version": SCHEMA_VERSION,
-        "workspaces": _workspace_identities(root, manifest),
+        "workspaces": _external_identities(root, manifest),
         "preparation": {
             "sources_manifest_sha256": _sha256_file(root / "third-party/sources.json"),
             "package_recipes": _package_recipes(root, manifest, preparer),
@@ -712,7 +776,7 @@ def _validate_recipe(value: object, manifest: dict, preparer, root: Path) -> dic
     if not isinstance(workspaces, dict) or set(workspaces) != expected_workspaces:
         raise OfflineDependencyError("fixed recipe workspace entries mismatch")
     for relative, record in workspaces.items():
-        if not isinstance(record, dict) or set(record) != {"manifest_sha256", "lock_sha256"}:
+        if not isinstance(record, dict) or set(record) != {"external_manifest_sha256", "external_lock_sha256"}:
             raise OfflineDependencyError(f"fixed recipe workspace fields mismatch: {relative}")
         if any(not isinstance(item, str) or not SHA256_RE.fullmatch(item) for item in record.values()):
             raise OfflineDependencyError(f"fixed recipe workspace digest invalid: {relative}")
@@ -750,7 +814,7 @@ def _validate_recipe(value: object, manifest: dict, preparer, root: Path) -> dic
 def check_fixed_recipe_inputs(root: Path, recipe: dict, manifest: dict, preparer) -> dict:
     """Bind maintained workspace and preparation bytes to one fixed recipe."""
     current = {
-        "workspaces": _workspace_identities(root, manifest),
+        "workspaces": _external_identities(root, manifest),
         "preparation": {
             "sources_manifest_sha256": _sha256_file(root / "third-party/sources.json"),
             "package_recipes": _package_recipes(root, manifest, preparer),
@@ -1010,7 +1074,7 @@ def assemble(root: Path, options, preparer, checker) -> None:
             payload_digest = tree_content_digest(payload)
             recipe = {
                 "schema_version": SCHEMA_VERSION,
-                "workspaces": workspace_before,
+                "workspaces": _external_identities(root, manifest),
                 "preparation": preparation_before,
                 "nightly": nightly,
                 "shared_git": shared,

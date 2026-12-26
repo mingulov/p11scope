@@ -2,6 +2,8 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Actual private journal roots and their emitted native call graph.
 
+#[path = "../build_support/clang.rs"]
+mod clang;
 #[path = "native_journal_roots/native.rs"]
 mod native;
 #[path = "native_journal_roots/records.rs"]

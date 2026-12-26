@@ -75,7 +75,7 @@ CANARY_SOURCE_FILES = ("scripts/verify-canaries.sh", "scripts/product-build.sh",
 CANARY_RUNTIME_SOURCES = ("scripts/fixtures/canary_workload.c", "crates/discover/tests/fixture/version_matrix.c",
     "scripts/build-task-storage-reader.sh", "scripts/native/dump-task-storage.c", "scripts/native/dump-task-storage.bpf.c")
 CANARY_PRODUCER_SOURCES = ("scripts/verify-canaries.sh", "scripts/product-build.sh", "scripts/cargo.sh",
-    "scripts/release-matrix-contract.py", ".release-rust-version", "build.rs", "build_support/member_stop.rs", "src/lib.rs")
+    "scripts/release-matrix-contract.py", ".release-rust-version", "build.rs", "build_support/kernel_objects.rs", "src/lib.rs")
 
 # runner -> mode -> (where the mode runs, its inputs). A `stage` mode runs
 # from the checkout-free release stage; a `checkout` mode only from a

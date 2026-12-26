@@ -8,28 +8,28 @@ use std::{path::Path, process::Command};
 fn native_prepare_initializes_retained_bytes_and_preserves_blocked_retry() {
     let temporary = tempfile::tempdir().unwrap();
     let binary = temporary.path().join("prepare");
-    let output = Command::new("clang-18")
-        .args([
-            "-O2",
-            "-g",
-            "-Wall",
-            "-Wextra",
-            "-Werror",
-            "-pthread",
-            "-DP11SCOPE_OBJECT_JOURNAL",
-            "-DP11_JOURNAL_ROOTS_PREPARE_TEST",
-            "-I",
-            "crates/ebpf/native",
-            "tests/fixtures/object-journal/journal_roots_bridge.c",
-            "-o",
-        ])
-        .arg(&binary)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+    let mut args: Vec<std::ffi::OsString> = [
+        "-O2",
+        "-g",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-pthread",
+        "-DP11SCOPE_OBJECT_JOURNAL",
+        "-DP11_JOURNAL_ROOTS_PREPARE_TEST",
+        "-I",
+        "crates/ebpf/native",
+        "tests/fixtures/object-journal/journal_roots_bridge.c",
+        "-o",
+    ]
+    .map(Into::into)
+    .to_vec();
+    args.push(binary.clone().into());
+    crate::clang::run(
+        Path::new(crate::clang::CLANG),
+        Path::new(env!("CARGO_MANIFEST_DIR")),
+        &args,
+        "the journal roots bridge",
     );
     let output = Command::new(binary)
         .current_dir(temporary.path())

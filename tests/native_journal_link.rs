@@ -9,6 +9,10 @@ use std::{
 
 #[path = "support/coverage.rs"]
 mod coverage;
+// The build's own reading of a switch; the reading half of it is build-only.
+#[allow(dead_code)]
+#[path = "../build_support/switches.rs"]
+mod switches;
 
 use coverage::RetainCoverageProfile as _;
 
@@ -43,14 +47,26 @@ fn selected() -> bool {
     }
 }
 
+fn requested(name: &str, value: Option<&str>) -> Option<bool> {
+    switches::parse(name, value.map(OsStr::new), false)
+}
+
 /// Independent build-selection expectations from the switch requests and
 /// the build inputs, never from the build's own output.
 fn small_build_requested() -> bool {
-    option_env!("P11SCOPE_SMALL_RING").is_some_and(|value| value == "1" || value == "true")
-        || option_env!("P11SCOPE_SMALL_STATE_MAPS")
-            .is_some_and(|value| value == "1" || value == "true")
-        || option_env!("P11SCOPE_SMALL_DISCOVERY_RING")
-            .is_some_and(|value| value == "1" || value == "true")
+    [
+        ("P11SCOPE_SMALL_RING", option_env!("P11SCOPE_SMALL_RING")),
+        (
+            "P11SCOPE_SMALL_STATE_MAPS",
+            option_env!("P11SCOPE_SMALL_STATE_MAPS"),
+        ),
+        (
+            "P11SCOPE_SMALL_DISCOVERY_RING",
+            option_env!("P11SCOPE_SMALL_DISCOVERY_RING"),
+        ),
+    ]
+    .into_iter()
+    .any(|(name, value)| switches::parse(name, value.map(OsStr::new), true) == Some(true))
 }
 
 fn expected_journal_selected() -> bool {
@@ -58,21 +74,15 @@ fn expected_journal_selected() -> bool {
         && !small_build_requested()
         && option_env!("P11SCOPE_JOURNAL_PROOF") != Some("1")
         && option_env!("P11SCOPE_COUNTER_ARTIFACTS") != Some("1");
-    match option_env!("P11SCOPE_JOURNAL") {
-        None => carriable,
-        Some("1") => true,
-        Some("0") => false,
-        Some(other) => panic!("malformed P11SCOPE_JOURNAL request {other:?}"),
-    }
+    requested("P11SCOPE_JOURNAL", option_env!("P11SCOPE_JOURNAL")).unwrap_or(carriable)
 }
 
 fn expected_marker_enabled() -> bool {
-    match option_env!("P11SCOPE_BIRTH_MARKER") {
-        None => expected_journal_selected(),
-        Some("1") => true,
-        Some("0") => false,
-        Some(other) => panic!("malformed P11SCOPE_BIRTH_MARKER request {other:?}"),
-    }
+    requested(
+        "P11SCOPE_BIRTH_MARKER",
+        option_env!("P11SCOPE_BIRTH_MARKER"),
+    )
+    .unwrap_or_else(expected_journal_selected)
 }
 
 #[test]
@@ -180,6 +190,32 @@ fn preflight(
         .collect();
     entries.sort();
     (output, trace.exists(), entries)
+}
+
+/// A misspelt switch must never give an ordinary build that passes for the
+/// one asked for.
+#[test]
+fn an_unknown_word_in_any_switch_stops_the_build_before_any_tool() {
+    for name in [
+        "P11SCOPE_SMALL_RING",
+        "P11SCOPE_SMALL_STATE_MAPS",
+        "P11SCOPE_SMALL_DISCOVERY_RING",
+        "P11SCOPE_COUNTER_ARTIFACTS",
+        "P11SCOPE_COUNTER_OBJECTS",
+        "P11SCOPE_JOURNAL_PROOF",
+        "P11SCOPE_JOURNAL",
+        "P11SCOPE_BIRTH_MARKER",
+        "P11SCOPE_LOADER_GATE",
+    ] {
+        let (output, reached, entries) = preflight(None, &[(name, "yes")]);
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(&format!("{name} must be unset")),
+            "{name}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!reached, "{name}=yes reached a compiler");
+        assert_eq!(entries, ["preserved"]);
+    }
 }
 
 #[test]

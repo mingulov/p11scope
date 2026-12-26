@@ -388,19 +388,22 @@ fn identity_build_info_watches_path_and_pins_candidate_modes() {
 /// and every non-selected candidate — the recorded-set test pins the
 /// receipt, but only this pin fails when the emission loop itself is
 /// deleted while receipt generation stays. Source-text pin over
-/// `build.rs`: deleting either `println` line fails here (proven by
+/// the build script's clang step: deleting either `println` line fails here (proven by
 /// mutation, see the report).
 #[test]
 fn identity_build_emits_rerun_lines_for_path_watches() {
-    let build = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/build.rs"))
-        .expect("read build.rs");
+    let build = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/build_support/kernel_objects.rs"
+    ))
+    .expect("read the table of kernel objects");
     for needle in [
         "println!(\"cargo:rerun-if-changed={}\", dir.display());",
         "println!(\"cargo:rerun-if-changed={}\", candidate.display());",
     ] {
         assert!(
             build.contains(needle),
-            "build.rs must emit rerun-if-changed for PATH watches: missing {needle:?}"
+            "the clang step must emit rerun-if-changed for PATH watches: missing {needle:?}"
         );
     }
 }

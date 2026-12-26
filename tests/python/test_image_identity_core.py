@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov
 """Native identity isolation and compiled ABI; never loads BPF."""
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -107,19 +108,19 @@ class IdentityCoreTests(unittest.TestCase):
         core = (ROOT / "crates/ebpf/native/image_identity.c").read_text()
         self.assertNotIn('SEC("tp_btf/task_newtask")', core)
         self.assertNotIn('p11_link_fork_allowed', core)
-        build = (ROOT / "build.rs").read_text()
-        units = build.split('let native_units: &[&str] = match flavor {', 1)[1].split('};', 1)[0]
+        table = (ROOT / "build_support/kernel_objects.rs").read_text()
+        units = {name: re.findall(r'"(\w+)"', body) for name, body in
+                 re.findall(r'const (\w+_UNITS): &\[&str\] = &\[(.*?)\];', table, re.S)}
         # The caller flavor now has a real consumer. Keep each exact native
         # translation-unit set separate; the independent core fixture above
         # still owns its no-fork/no-START object boundary.
-        self.assertEqual(' '.join(units.split()),
-                         'BpfFlavor::InventoryGlobal => &["task_owner", "exec_task"], '
-                         'BpfFlavor::InventoryCallers => &[ "image_identity", "selected_detailed_baseline", "task_owner", "exec_task", ], '
-                         'BpfFlavor::Detailed | BpfFlavor::CounterCounts | '
-                         'BpfFlavor::CounterTimestamps | BpfFlavor::CounterLatency '
-                         '=> &[ "image_identity", "image_identity_fork", '
-                         '"image_identity_query", "selected_detailed", '
-                         '"task_owner", "root_affiliation", "instance_epoch", "exec_task", ],')
+        self.assertEqual(units, {
+            "INVENTORY_GLOBAL_UNITS": ["task_owner", "exec_task"],
+            "INVENTORY_CALLERS_UNITS": ["image_identity", "selected_detailed_baseline",
+                                        "task_owner", "exec_task"],
+            "DETAILED_UNITS": ["image_identity", "image_identity_fork", "image_identity_query",
+                               "selected_detailed", "task_owner", "root_affiliation",
+                               "instance_epoch", "exec_task"]})
 
 
 if __name__ == "__main__":

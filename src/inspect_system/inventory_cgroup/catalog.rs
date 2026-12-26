@@ -40,6 +40,15 @@ impl CgroupCollection {
         bound
             .bind_gaps
             .retain(|gap| gap.pid.is_none_or(|pid| allowed.contains(&pid)));
+        // Past the deep-scan limit: who maps something that no scan of this
+        // pass or an earlier one has examined.
+        let not_looked: BTreeSet<u32> = attributed
+            .iter()
+            .flat_map(|attributed| attributed.attribution.unexamined.keys())
+            .chain(collection.sweep_unavailable.iter())
+            .filter(|pid| !self.looked_earlier.contains(pid) && !collection.selected.contains(pid))
+            .copied()
+            .collect();
         if let Some(attributed) = &mut attributed {
             attributed
                 .attribution
@@ -48,7 +57,7 @@ impl CgroupCollection {
             attributed
                 .attribution
                 .unexamined
-                .retain(|pid, _| allowed.contains(pid));
+                .retain(|pid, _| allowed.contains(pid) || not_looked.contains(pid));
         }
         if allowed.len() != self.originals.len() {
             self.note(ScopedCollectionOutcome::Incomplete(
@@ -70,6 +79,23 @@ impl CgroupCollection {
             self.policy,
             self.admission_scope,
         );
+        // Nothing is complete while members wait, or while the walk returned
+        // only a part of the cgroup.
+        if !not_looked.is_empty() || !self.whole_scope {
+            catalog
+                .notes
+                .retain(|gap| gap.subject != "discovery capped");
+        }
+        if !not_looked.is_empty() {
+            for gap in &mut catalog.skipped {
+                if gap.pid.is_none() && gap.subject == "discovery capped" {
+                    gap.reason.push_str(&format!(
+                        "; {} processes have not been looked at yet (later passes take them)",
+                        not_looked.len()
+                    ));
+                }
+            }
+        }
         catalog.stage_timings = std::mem::take(&mut self.timings);
         catalog
     }

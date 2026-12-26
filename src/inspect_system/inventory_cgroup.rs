@@ -296,12 +296,21 @@ fn original_matches(member: &MemberTransaction) -> bool {
         && read_exe_identity(member.original.pid()) == generation.exe
 }
 
+/// What earlier passes over this cgroup did: who is scanned first now, and
+/// who has been looked at at all.
+#[derive(Default)]
+pub(crate) struct CgroupRound {
+    pub(crate) tiers: crate::discovery::scan_pass::MemberTiers,
+    pub(crate) looked: BTreeSet<u32>,
+}
+
 /// The job owns its continuation and immutable scan policy. Cg4 moves this
 /// into one worker and returns the continuation only after publication.
 pub(crate) struct CgroupCollectRequest {
     pub(crate) root: Arc<File>,
     pub(crate) fence: CgroupJobFence,
     pub(crate) state: CgroupWalkState,
+    pub(crate) round: CgroupRound,
     pub(crate) limits: CgroupWalkLimits,
     pub(crate) control: CollectionControl,
     pub(crate) max_scan_pids: Option<usize>,
@@ -351,6 +360,9 @@ pub(crate) struct CgroupCollection {
     ready: BTreeSet<u32>,
     invalidated: BTreeSet<u32>,
     eligible: BTreeSet<u32>,
+    looked_earlier: BTreeSet<u32>,
+    /// The walk returned every member in this one pass.
+    whole_scope: bool,
     timings: StageTimings,
     observer: Option<crate::cgroup_stop_acceptance::Transaction>,
 }
@@ -385,6 +397,13 @@ impl CgroupCollection {
     }
     pub(crate) fn issued_by(&self, fence: &CgroupFence) -> bool {
         self.work.fence.issued_by(fence)
+    }
+    /// The members this pass took for a deep scan.
+    pub(crate) fn taken(&self) -> BTreeSet<u32> {
+        self.collection
+            .iter()
+            .flat_map(|collection| collection.selected.iter().copied())
+            .collect()
     }
     pub(crate) fn provider_inputs(&self) -> &PinnedObjects {
         &self

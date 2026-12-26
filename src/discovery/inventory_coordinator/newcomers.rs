@@ -504,6 +504,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .budget
             .pass_owner_ref()
             .work_allowance_for_scheduling();
+        let taken = self.cgroup_pass.take_taken();
         let mut outcomes = Vec::with_capacity(catalog.processes.len());
         for process in &catalog.processes {
             let task = (
@@ -519,17 +520,38 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             if unchanged_unread(catalog, process) {
                 continue;
             }
-            outcomes.push((
-                task,
-                Self::member_outcome(process, &cut_short, hog_threshold),
-                process.own_work,
-            ));
+            // The same for a cgroup member this pass did not take.
+            let taken_now = taken.as_ref().map(|taken| taken.contains(&process.pid));
+            if taken_now == Some(false) && !matches!(process.status, MemberStatus::MapsMatched) {
+                continue;
+            }
+            let mut outcome = Self::member_outcome(process, &cut_short, hog_threshold);
+            // A cgroup member that was taken and could not be read had its
+            // turn: it does not stay ahead of those still waiting.
+            if taken_now == Some(true)
+                && outcome == crate::discovery::scan_pass::MemberOutcome::Unattempted
+            {
+                outcome = crate::discovery::scan_pass::MemberOutcome::Examined;
+            }
+            outcomes.push((task, outcome, process.own_work));
         }
-        let live_pids: BTreeSet<u32> = catalog
+        let listed: BTreeSet<u32> = catalog
             .processes
             .iter()
             .map(|process| process.pid)
             .collect();
+        let mut live_pids = listed.clone();
+        if taken.is_some() {
+            // One pass may list only a part of the cgroup: a member it does
+            // not list is remembered while it runs.
+            let cursor = self.engine.budget.pass_owner_ref().cursor();
+            live_pids.extend(
+                (cursor.pids().into_iter())
+                    .filter(|pid| crate::process::process_start_time(*pid).is_ok()),
+            );
+            self.cgroup_pass
+                .note_looked(outcomes.iter().map(|(task, _, _)| *task));
+        }
         // Demoted tasks whose scan completes this pass: their
         // scheduling note clears (the demotion ended).
         let completed_demoted: Vec<u32> = {
@@ -551,6 +573,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .pass_owner()
             .cursor_mut()
             .prune_to_live(&live_pids);
+        if taken.is_some() {
+            self.engine
+                .budget
+                .pass_owner()
+                .cursor_mut()
+                .new_round_when_done(&listed);
+        }
         // The demotion row is scheduling, never a loss: the budget
         // stops that caused it keep their own rows. A typed note while
         // the member stays demoted; it clears once a scan completes.

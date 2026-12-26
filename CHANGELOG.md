@@ -83,6 +83,11 @@ versioned separately and are opaque, exact dispatch keys.
   the counters failed too, wrote a report with no function rows that did not
   say the counts are unknown. The report now has `snapshot_failure`
   and names it as a cause, in the JSON and in the coverage line.
+- `inventory --cgroup` with more processes than `--max-scan-pids` read the
+  same processes in every pass, so libraries of the others were never
+  counted, while the report said `attribution complete`. Each pass now takes
+  the next processes, and until all were looked at the report says how many
+  were not.
 - `inventory --cgroup` counted no library in a pass in which one library's
   file had changed, was deleted or could not be read. Only that file is now
   left out and named in the report, as without `--cgroup`.

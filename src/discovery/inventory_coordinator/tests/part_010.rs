@@ -265,6 +265,7 @@ fn collect_with_window(
         false,
     );
     let request = CgroupCollectRequest {
+        round: Default::default(),
         root,
         fence,
         state,

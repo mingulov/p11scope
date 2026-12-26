@@ -152,6 +152,7 @@ fn capped_selection_excludes_proved_kernel_threads_and_reserves_unread_unfinishe
         &BTreeSet::new(),
         2,
         &mut budget,
+        &Default::default(),
         &mut |pid| {
             reads.push(pid);
             Ok(kthread.clone())

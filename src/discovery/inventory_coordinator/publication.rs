@@ -416,6 +416,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             }
             scoped_scan_callers = allowed.len();
             collection.observe_allowed(&allowed);
+            let taken = collection.taken();
             let mut catalog = if scan_only {
                 collection.catalog_scan_only(&allowed)
             } else {
@@ -476,6 +477,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 }
                 _ => None,
             };
+            // A pass that could not hook looked at nobody: the same members
+            // are taken again.
+            self.cgroup_pass.publishing(if absorbed.is_some() {
+                taken
+            } else {
+                BTreeSet::new()
+            });
             // The prepared guard has been consumed/dropped, so ordinary staging
             // can borrow the coordinator again. It performed no provider reads.
             for (new, semantic) in scoped_semantic_successors.drain(..) {
@@ -485,6 +493,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             let verdicts =
                 absorbed.map_or_else(BTreeMap::new, |absorbed| self.record_absorbed(absorbed));
             self.project_catalog(&catalog, &verdicts, *now_ns);
+            // Who was looked at orders the next pass, as after a system pass.
+            self.note_applied_scan_tasks(&catalog);
             if let Some(lane) = lane {
                 for (candidate, prepared) in semantic_prepared {
                     // The same final sampled member owns this permit. No

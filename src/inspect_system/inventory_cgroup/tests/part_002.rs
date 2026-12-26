@@ -654,6 +654,7 @@ fn capped_selection_charges_each_stat_read_once() {
             &BTreeSet::new(),
             64,
             &mut budget,
+            &Default::default(),
             &mut |_| {
                 reads += 1;
                 Err(std::io::Error::from(std::io::ErrorKind::NotFound))

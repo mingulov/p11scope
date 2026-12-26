@@ -25,6 +25,7 @@ fn cgroup_operator_stop_mid_collection_publishes_scanned_member() {
         panic!("cgroup inventory requires the Inventory work policy");
     };
     let request = CgroupCollectRequest {
+        round: Default::default(),
         root: Arc::clone(dir),
         fence: coordinator.cgroup_pass.cgroup_fence.issue(),
         state: CgroupWalkState::default(),

@@ -382,6 +382,7 @@ fn request(root: Arc<File>) -> CgroupCollectRequest {
         root,
         fence: CgroupFence::default().issue(),
         state: CgroupWalkState::default(),
+        round: Default::default(),
         limits: CgroupWalkLimits::default(),
         control: CollectionControl::new(None),
         max_scan_pids: None,
@@ -844,6 +845,8 @@ fn scripted_collection(work_units: usize) -> CgroupCollection {
         ready: BTreeSet::new(),
         invalidated: BTreeSet::new(),
         eligible: BTreeSet::new(),
+        looked_earlier: BTreeSet::new(),
+        whole_scope: true,
         timings: Default::default(),
         observer: None,
     }

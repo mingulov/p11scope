@@ -45,6 +45,7 @@ pub(crate) fn collect_with(
     };
     let slice_full = candidates.candidates.len() >= PROCESS_PIN_LIMIT
         && candidates.outcome == CollectionOutcome::Incomplete(CgroupIncomplete::DiscoverySlice);
+    let whole_scope = candidates.outcome == CollectionOutcome::Complete;
     let mut outcome = ScopedCollectionOutcome::from(candidates.outcome);
     checkpoint(CollectionStage::Traversed);
     if traversal_started && let Some(observer) = &observer {
@@ -173,6 +174,7 @@ pub(crate) fn collect_with(
             &sweep_unavailable,
             cap,
             &mut budget,
+            &request.round.tiers,
             &mut |pid| scopekit_procfs::stat::read_stat_path(format!("/proc/{pid}/stat")),
             &mut || work.charge(1),
         );
@@ -356,6 +358,8 @@ pub(crate) fn collect_with(
         ready: BTreeSet::new(),
         invalidated: BTreeSet::new(),
         eligible,
+        looked_earlier: request.round.looked,
+        whole_scope,
         timings,
         observer,
     }
@@ -392,20 +396,20 @@ pub(crate) fn charged_census_over_cap(
     users > cap
 }
 
-/// The capped member selection: kernel threads (empty available maps
+/// The capped member selection, ordered by what earlier passes scanned
+/// (`tiers`, from the pass cursor, as `--system` does): kernel threads (empty available maps
 /// plus `PF_KTHREAD`) excluded, the rest by provider rarity, then the
 /// capped reservation for unfinished members the rarity selection left
 /// out (eligible = swept, available, non-kernel-thread, like the
 /// selection itself), so a capped pass cannot starve resumed work
 /// behind selection order. `read_stat` reads one member's stat;
 /// `charge` takes one credit of the transaction's shared work.
-/// Cgroup transactions carry no cross-pass member cursor: one
-/// transaction scans once, so tiers stay empty.
 pub(crate) fn capped_member_selection(
     sweep: &crate::discovery::engine::SweepSnapshots,
     unavailable: &BTreeSet<u32>,
     cap: usize,
     budget: &mut CaptureWorkBudget,
+    tiers: &crate::discovery::scan_pass::MemberTiers,
     read_stat: &mut dyn FnMut(u32) -> std::io::Result<String>,
     charge: &mut dyn FnMut() -> bool,
 ) -> Vec<u32> {
@@ -423,13 +427,8 @@ pub(crate) fn capped_member_selection(
             }
             read_stat(pid)
         });
-    let mut selected = crate::discovery::engine::select_excluding_given(
-        sweep,
-        &excluded,
-        cap,
-        budget,
-        &crate::discovery::scan_pass::MemberTiers::default(),
-    );
+    let mut selected =
+        crate::discovery::engine::select_excluding_given(sweep, &excluded, cap, budget, tiers);
     let eligible: BTreeSet<u32> = sweep
         .iter()
         .map(|(pid, _)| *pid)

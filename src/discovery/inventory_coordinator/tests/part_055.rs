@@ -1,0 +1,160 @@
+
+/// A cgroup of programs that each load their own copy of one library, read
+/// with a deep scan of one process per pass.
+struct OwnCopies {
+    dir: tempfile::TempDir,
+    provider: PathBuf,
+    copies: Vec<PathBuf>,
+    children: Vec<crate::inspect_system::demotion_retirement_producer_tests::OwnedStoppedChild>,
+    coordinator: InventoryCoordinator<OsProcessSource>,
+    walk: CgroupWalkState,
+}
+
+impl OwnCopies {
+    fn new(programs: usize) -> Self {
+        let (dir, first, _) = cgroup_provider_scene();
+        let provider = dir.path().join("scoped-provider.so");
+        let copies: Vec<PathBuf> = (0..programs)
+            .map(|index| dir.path().join(format!("copy-{index}.so")))
+            .collect();
+        for copy in &copies {
+            std::fs::copy(&provider, copy).unwrap();
+        }
+        let mut coordinator = InventoryCoordinator::new(
+            crate::scope::cgroup(dir.path()).unwrap(),
+            HookRegistry::builtin(),
+            copies.clone(),
+            vec![],
+            OsProcessSource,
+            RegistryLimits::default_limits(),
+        )
+        .unwrap();
+        coordinator.begin_capture_coverage(CaptureScopeCoverage::Cgroup);
+        drop(first);
+        let children = copies
+            .iter()
+            .enumerate()
+            .map(|(index, copy)| {
+                spawn_cgroup_provider_child(dir.path(), copy, &format!("ready-{index}"))
+            })
+            .collect();
+        let scene = Self {
+            dir,
+            provider,
+            copies,
+            children,
+            coordinator,
+            walk: CgroupWalkState::default(),
+        };
+        scene.list(0..programs);
+        scene
+    }
+
+    /// The cgroup holds these programs.
+    fn list(&self, programs: impl IntoIterator<Item = usize>) {
+        let pids: String = programs
+            .into_iter()
+            .map(|index| format!("{}\n", self.children[index].id()))
+            .collect();
+        std::fs::write(self.dir.path().join("cgroup.procs"), pids).unwrap();
+    }
+
+    /// One pass; the reasons of its `discovery capped` rows that are new.
+    fn pass(&mut self) -> Vec<String> {
+        let before = self.capped_rows().len();
+        let collection = self
+            .coordinator
+            .cgroup_collector(
+                std::mem::take(&mut self.walk),
+                CgroupWalkLimits::default(),
+                CollectionControl::new(None),
+                Some(1),
+                scopekit_cgroup::walk::CollectionProgress::new(),
+            )
+            .unwrap()();
+        self.coordinator
+            .apply_cgroup_collection(collection, crate::discovery::caller_registry::now_ns())
+            .unwrap();
+        self.coordinator.commit_batch(false).unwrap();
+        self.walk = self.coordinator.take_cgroup_completion().unwrap().state;
+        self.capped_rows().split_off(before)
+    }
+
+    fn capped_rows(&self) -> Vec<String> {
+        self.coordinator
+            .registry
+            .gaps()
+            .iter()
+            .filter(|gap| gap.subject == "discovery capped")
+            .map(|gap| gap.reason.clone())
+            .collect()
+    }
+
+    /// The programs whose own copy has hooks.
+    fn hooked(&self) -> Vec<usize> {
+        let set = &self.coordinator.attach_set;
+        let paths: std::collections::BTreeSet<PathBuf> = set
+            .endpoints()
+            .map(|endpoint| PathBuf::from(set.target(endpoint.object).unwrap().path()))
+            .collect();
+        (0..self.copies.len())
+            .filter(|index| paths.contains(&self.copies[*index]))
+            .collect()
+    }
+}
+
+#[test]
+fn cgroup_passes_take_the_next_processes_until_all_were_looked_at() {
+    let mut scene = OwnCopies::new(3);
+    scene.pass();
+    assert_eq!(scene.hooked(), [0]);
+    scene.pass();
+    assert_eq!(scene.hooked(), [0, 1]);
+    scene.pass();
+    assert_eq!(scene.hooked(), [0, 1, 2]);
+}
+
+#[test]
+fn a_cgroup_pass_does_not_claim_completeness_before_all_were_looked_at() {
+    let mut scene = OwnCopies::new(3);
+    let first = scene.pass();
+    assert!(
+        first
+            .iter()
+            .any(|reason| reason.contains("2 processes have not been looked at yet")),
+        "{first:?}"
+    );
+    let second = scene.pass();
+    assert!(
+        second
+            .iter()
+            .any(|reason| reason.contains("1 processes have not been looked at yet")),
+        "{second:?}"
+    );
+    for reason in first.iter().chain(&second) {
+        assert!(!reason.starts_with("attribution complete"), "{reason}");
+    }
+    let third = scene.pass();
+    assert!(
+        third
+            .iter()
+            .any(|reason| reason.starts_with("attribution complete")),
+        "{third:?}"
+    );
+}
+
+#[test]
+fn processes_that_come_and_go_do_not_start_the_cgroup_round_again() {
+    let mut scene = OwnCopies::new(3);
+    scene.list([0, 1]);
+    scene.pass();
+    assert_eq!(scene.hooked(), [0]);
+    // A pass that does not see the first program, like one part of a large
+    // cgroup, with a program that is new.
+    scene.list([1, 2]);
+    scene.pass();
+    assert_eq!(scene.hooked(), [0, 1]);
+    scene.list([0, 1, 2]);
+    scene.pass();
+    assert_eq!(scene.hooked(), [0, 1, 2]);
+}

@@ -191,6 +191,33 @@ impl ResumeCursor {
         self.examined.len()
     }
 
+    /// Every pid the cursor remembers something about.
+    pub(crate) fn pids(&self) -> BTreeSet<u32> {
+        (self.examined.iter().map(|task| task.0))
+            .chain(self.fresh.iter().map(|task| task.0))
+            .chain(self.streaks.keys().map(|task| task.0))
+            .chain(self.own_spend.keys().map(|task| task.0))
+            .collect()
+    }
+
+    /// Once every listed process has been scanned, they all wait again, so
+    /// that each is scanned again in turn and a library it has loaded since
+    /// is found.
+    pub(crate) fn new_round_when_done(&mut self, listed: &BTreeSet<u32>) {
+        let done: BTreeSet<u32> = (self.examined.iter())
+            .map(|task| task.0)
+            .chain(
+                (self.streaks.iter())
+                    .filter(|(_, streak)| **streak >= BUDGET_STOP_DEMOTE_AFTER)
+                    .map(|(task, _)| task.0),
+            )
+            .collect();
+        if listed.is_subset(&done) {
+            self.examined.retain(|task| !listed.contains(&task.0));
+            self.decoded.retain(|task| !listed.contains(&task.0));
+        }
+    }
+
     /// Drops tasks whose pid the pass never enumerated (departed
     /// members): tiers track live pids only and stay bounded.
     pub(crate) fn prune_to_live(&mut self, live_pids: &BTreeSet<u32>) {

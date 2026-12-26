@@ -768,7 +768,7 @@ fn capacity_lowering_and_growth_omission_keep_separate_high_water_marks() {
     };
     let count_only_copy = |module: &ReconciledModule| {
         let mut copy = module.clone();
-        copy.scanned.tables_scan_finished = false;
+        copy.scanned.double_loaded = true;
         for table in &mut copy.scanned.tables {
             table.live_return = false;
             table.manifest_supported = false;

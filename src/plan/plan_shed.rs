@@ -101,8 +101,6 @@ impl AttachPlan {
         self.aggregate_owners.truncate(accepted);
         self.standard_layout_slots
             .retain(|position| (*position as usize) < accepted);
-        self.reproven_unfinished_slots
-            .retain(|position| (*position as usize) < accepted);
         self.retired_slots.retain(|position| *position < accepted);
         for memory in [&mut self.retired_keys, &mut self.revivable] {
             retain_memory(memory, |position| (position < accepted).then_some(position));
@@ -186,17 +184,6 @@ impl AttachPlan {
             .collect();
         self.standard_layout_slots = self
             .standard_layout_slots
-            .iter()
-            .filter_map(|position| {
-                let new = old_to_new
-                    .get(*position as usize)
-                    .copied()
-                    .unwrap_or(u32::MAX);
-                (new != u32::MAX).then_some(new)
-            })
-            .collect();
-        self.reproven_unfinished_slots = self
-            .reproven_unfinished_slots
             .iter()
             .filter_map(|position| {
                 let new = old_to_new
@@ -739,17 +726,6 @@ impl AttachPlan {
             .collect();
         self.standard_layout_slots = self
             .standard_layout_slots
-            .iter()
-            .filter_map(|position| {
-                let new = old_to_new
-                    .get(*position as usize)
-                    .copied()
-                    .unwrap_or(u32::MAX);
-                (new != u32::MAX).then_some(new)
-            })
-            .collect();
-        self.reproven_unfinished_slots = self
-            .reproven_unfinished_slots
             .iter()
             .filter_map(|position| {
                 let new = old_to_new

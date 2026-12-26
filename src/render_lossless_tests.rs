@@ -75,6 +75,7 @@ fn slot_report(calls: u64, in_flight: u64) -> SlotReport {
         names: vec!["C_Sign".into()],
         aliased: false,
         semantic_authorized: true,
+        argument_reads: crate::metrics::ArgumentReads::Always,
         module: None,
         module_ambiguous: false,
         module_unresolved: false,

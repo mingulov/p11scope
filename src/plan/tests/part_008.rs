@@ -104,7 +104,6 @@ fn discovered_for_capacity(
             fork_safe: false,
             semantic_authorized: true,
             standard_layout_evidence: None,
-            reproven_unfinished: false,
             name_authorized: true,
             unproven: None,
             table: None,
@@ -127,7 +126,6 @@ fn discovered_for_capacity(
         entries_seen: targets.len(),
         targets,
         skipped: vec![],
-        table_notes: Vec::new(),
         scan_evidence: None,
     }
 }

@@ -821,10 +821,9 @@ fn unfinished_rescan_of_verified_table_keeps_semantics_without_replace() {
     // metadata-only loader scan restores the retained tables onto a
     // fresh module shell with `tables_scan_finished=false`, and the
     // complete-scan replacement rebuilds the plan from the same
-    // verified table. The fresh lowering must still deny it (no
-    // finished proof), but the merge carries the verified basis
-    // across instead of replacing all 68 slots into count-only
-    // (which detaches static probes and reattaches exact pairs).
+    // verified table. The exports still confirm every entry, so no
+    // slot is replaced by a count-only one (which detaches static
+    // probes and reattaches exact pairs).
     let initial = sole_complete_module();
     let mut plan = build_from_sources(std::slice::from_ref(&initial), &[], &PinnedObjects::empty());
     assert_eq!(plan.slots.len(), 68);
@@ -842,8 +841,8 @@ fn unfinished_rescan_of_verified_table_keeps_semantics_without_replace() {
         &PinnedObjects::empty(),
     );
     assert!(
-        rebuilt.slots.iter().all(|slot| !slot.semantic_authorized),
-        "the unfinished lowering grants nothing fresh"
+        rebuilt.slots.iter().all(|slot| slot.semantic_authorized),
+        "the exports confirm the table without a finished scan"
     );
     let delta = plan.extend_exact(rebuilt).unwrap();
     assert!(delta.new.is_empty() && delta.retire.is_empty());
@@ -858,7 +857,7 @@ fn unfinished_rescan_of_verified_table_keeps_semantics_without_replace() {
     assert_eq!(
         plan.standard_layout_slot_count(),
         68,
-        "the carried slots keep their standard-layout basis"
+        "the slots keep their standard-layout basis"
     );
     // The next finished scan re-grants in place: still no replace.
     let finished = sole_complete_module();

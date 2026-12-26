@@ -25,8 +25,10 @@ versioned separately and are opaque, exact dispatch keys.
   as changed.
 - `profile` and `trace` could show no mechanism and no session although the
   program signed with SoftHSM 2.7: they were lost as soon as the program
-  loaded another provider, for example through p11-kit on Fedora. The report
-  now names a provider whose calls are only counted, such as p11-kit's proxy.
+  loaded another provider, for example through p11-kit on Fedora. The same
+  could happen to any provider first seen while a scan was cut short. The
+  report now names a provider whose calls are only counted, such as
+  p11-kit's proxy.
 - With `--module-only`, a function whose probe was refused is no longer also
   reported as one the file does not export.
 - A library line of `inventory` with a total now says for how many of its

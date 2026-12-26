@@ -53,6 +53,7 @@ fn canary_reports() -> Vec<crate::metrics::SlotReport> {
         names: vec!["C_OpenSession".into()],
         aliased: false,
         semantic_authorized: true,
+        argument_reads: crate::metrics::ArgumentReads::Always,
         module: Some(crate::plan::ModuleId(0)),
         module_ambiguous: false,
         module_unresolved: false,

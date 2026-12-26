@@ -134,21 +134,14 @@ pub(super) fn standard_layout_core(module: &ReconciledModule, index: usize) -> b
             })
 }
 
-/// Why the arguments of a table's functions are not read when two reads of it
-/// disagree.
-pub(super) const CONTRADICTED_TABLE_REASON: &str = "two reads of the function table at one address name different functions; its calls are counted, but mechanisms and sessions are not read";
-
-/// Whether two rows are reads of one table, by address, that name different
-/// functions at one position. Nothing says which of the two is right. An empty
-/// position is no contradiction: a provider may fill its table in late.
-fn contradicts(one: &ScannedTable, other: &ScannedTable) -> bool {
-    one.address == other.address
-        && one.entries.iter().any(|entry| {
-            other.entries.iter().any(|rival| {
-                rival.name == entry.name
-                    && (rival.object, rival.file_offset) != (entry.object, entry.file_offset)
-            })
-        })
+/// Whether `index` is a table of the file and the file has no other one. Two
+/// rows at one address are two reads of one table: a provider may fill it in
+/// between them. A table that a getter returned confirms and is no rival.
+fn is_the_only_static_table(tables: &[ScannedTable], index: usize) -> bool {
+    !tables[index].live_return
+        && tables
+            .iter()
+            .all(|table| table.live_return || table.address == tables[index].address)
 }
 
 /// Typed-getter-export leg (controller ruling 2026-11-11 clause 1): the
@@ -157,9 +150,9 @@ fn contradicts(one: &ScannedTable, other: &ScannedTable) -> bool {
 /// `C_GetInterface`, the one scanned table's version matches its
 /// standard slot count on a full walk, every retained entry is in the
 /// provider's own object and agrees per-ordinal with its exports, and
-/// the same ambient guards as the sole leg hold (finished scan, no
-/// vendor interface claim, no witness fault, not double-loaded,
-/// required key-operation entries present). Multi-static-table
+/// the same ambient guards as the sole leg hold (no vendor interface
+/// claim, no witness fault, not double-loaded, required key-operation
+/// entries present). Multi-static-table
 /// providers reach authority through interface linkage, not this leg;
 /// live siblings are observations, not rivals.
 pub(super) fn getter_export_authorized(
@@ -167,22 +160,9 @@ pub(super) fn getter_export_authorized(
     index: usize,
     exports: &ObjectExports<'_>,
     score: &TableEvidenceScore,
-    scan_finished: bool,
 ) -> bool {
     let scanned = &module.scanned;
-    // Live tables are runtime observations, never scan rivals: the leg
-    // needs exactly one static table, and the candidate must be that
-    // table. A live sibling confirms rather than disputes; the live
-    // table itself grants only through the live-return leg, never here.
-    let mut static_tables = scanned
-        .tables
-        .iter()
-        .enumerate()
-        .filter(|(_, table)| !table.live_return);
-    let Some((position, _)) = static_tables.next() else {
-        return false;
-    };
-    if static_tables.next().is_some() || index != position || !scan_finished {
+    if !is_the_only_static_table(&scanned.tables, index) {
         return false;
     }
     if scanned
@@ -230,34 +210,18 @@ pub(super) fn getter_export_authorized(
 /// Sole-complete-table scan authority (no-manifest key operations):
 /// a single static 2.x table with no static rival proves the table a
 /// caller reaches without interface linkage. All five legs hold or
-/// nothing grants; anything else stays refused. Leg (a) needs a
-/// finished tables scan: a truncated scan that found one table proves
-/// nothing about a second it never reached. Live siblings are not
-/// rivals (the observed return confirms); the live table itself grants
-/// only through the live-return leg.
+/// nothing grants; anything else stays refused. Every entry must be the
+/// function that the file exports under that name (`score.exports`).
+/// Live siblings are not rivals (the observed return confirms); the live
+/// table itself grants only through the live-return leg.
 pub(super) fn sole_complete_table_authorized(
     module: &ReconciledModule,
     index: usize,
     exports: &ObjectExports<'_>,
-    scan_finished: bool,
+    score: &TableEvidenceScore,
 ) -> bool {
     let scanned = &module.scanned;
-    // Live tables are runtime observations, never scan rivals: the leg
-    // needs exactly one static table, and the candidate must be that
-    // table. A live sibling confirms rather than disputes; the live
-    // table itself grants only through the live-return leg, never here.
-    let mut static_tables = scanned
-        .tables
-        .iter()
-        .enumerate()
-        .filter(|(_, table)| !table.live_return);
-    let Some((position, _)) = static_tables.next() else {
-        return false;
-    };
-    if static_tables.next().is_some() || index != position {
-        return false;
-    }
-    if !scan_finished {
+    if !is_the_only_static_table(&scanned.tables, index) {
         return false;
     }
     if scanned
@@ -312,7 +276,7 @@ pub(super) fn sole_complete_table_authorized(
     // than `MAX_TABLES_PER_OBJECT` unresolved tables, so any second
     // static candidate — exports-only or otherwise — refuses at the (a)
     // gate. Live siblings are observations, not candidates.
-    true
+    score.exports
 }
 
 /// Scan lowering with standard-layout semantic authority (owner
@@ -352,7 +316,6 @@ pub(super) fn lower_scanned_with(
     let mut surfaces = Vec::new();
     let mut targets = Vec::new();
     let mut skipped = Vec::new();
-    let mut table_notes = Vec::new();
     let mut entries_seen = 0usize;
     for (index, table) in scanned.tables.iter().enumerate() {
         // CKF_INTERFACE_FORK_SAFE is bit 0. A table no standard interface exposes
@@ -387,22 +350,10 @@ pub(super) fn lower_scanned_with(
         // gate a stale-backed exports-disagreeing replacement would
         // authorize 68/68 semantic slots while the same replacement
         // without stale support stays count-only.
-        let rival = scanned
-            .tables
-            .iter()
-            .enumerate()
-            .position(|(other, rival)| other != index && contradicts(table, rival));
-        if rival.is_some_and(|other| other > index) {
-            table_notes.push(Skipped {
-                subject: scanned.path.clone(),
-                reason: CONTRADICTED_TABLE_REASON.into(),
-            });
-        }
-        let semantic_eligible = rival.is_none()
-            && table_name_authorized(&TableEvidenceScore {
-                manifest: false,
-                ..score
-            });
+        let semantic_eligible = table_name_authorized(&TableEvidenceScore {
+            manifest: false,
+            ..score
+        });
         // Argument-read (semantic) authority from a scan needs the
         // table's standard layout proven by scan-time evidence
         // (controller ruling 2026-11-11 clause 1): the version field
@@ -435,21 +386,22 @@ pub(super) fn lower_scanned_with(
         // checks. The getter-export leg generalizes the sole leg
         // past 68 slots under the same ambient guards (see
         // `getter_export_authorized`).
-        // The static legs read finished-ness from the parameter so the
-        // re-proof below can reuse what they would grant on a finished
-        // scan; the grant itself additionally requires the real flag, so
-        // an unfinished scan grants nothing here.
-        let scan_finished = scanned.tables_scan_finished;
-        let sole_proven = sole_complete_table_authorized(module, index, &exports, true);
-        let getter_proven = getter_export_authorized(module, index, &exports, &score, true);
+        //
+        // The static legs do not wait for a finished scan here: probes
+        // attached for counting never start to read arguments, so a refusal
+        // would be final, and the exports confirm every entry. The inventory
+        // does wait. It lowers one row for all processes that map the file,
+        // an unfinished row there also means that their views of the tables
+        // differ, and it asks again on the next scan.
+        let static_legs = !scan_authorized || scanned.tables_scan_finished;
         let standard_layout_evidence = if !semantic_eligible || !standard_layout_core(module, index)
         {
             None
         } else if score.linked {
             Some("interface linkage")
-        } else if scan_finished && sole_proven {
+        } else if static_legs && sole_complete_table_authorized(module, index, &exports, &score) {
             Some("sole complete table")
-        } else if scan_finished && getter_proven {
+        } else if static_legs && getter_export_authorized(module, index, &exports, &score) {
             Some("typed getter export")
         } else if score.live_return && (scan_authorized || score.exports) {
             // The subset takes any core-passing return (heap-first
@@ -464,19 +416,6 @@ pub(super) fn lower_scanned_with(
         } else {
             None
         };
-        // Re-proof, not a grant: no leg granted, the scan is unfinished,
-        // and a static leg would grant this same table on a finished
-        // scan. `extend_exact_prepared` may carry a verified basis across
-        // exactly this transient; forged, rivaled or otherwise unproven
-        // tables fail the assumed-finished legs and stay refused.
-        // Carry permission passes the same manifest-free eligibility
-        // test as every grant (ruling 05:25): a stale fallback lends
-        // names only, so a stale-backed disagreeing replacement re-proves
-        // nothing and the merge still replaces into count-only.
-        let reproven_unfinished = semantic_eligible
-            && standard_layout_evidence.is_none()
-            && !scan_finished
-            && (sole_proven || getter_proven);
         let scan_semantic = semantic_eligible && standard_layout_evidence.is_some();
         tables.push(TableSummary {
             version: table.version,
@@ -524,7 +463,6 @@ pub(super) fn lower_scanned_with(
                 fork_safe,
                 semantic_authorized: scan_semantic,
                 standard_layout_evidence,
-                reproven_unfinished,
                 name_authorized: authorized,
                 unproven: (!authorized).then_some(UnprovenNames::HeuristicTable),
                 table: Some(index),
@@ -568,7 +506,6 @@ pub(super) fn lower_scanned_with(
         entries_seen,
         targets,
         skipped,
-        table_notes,
         scan_evidence: Some(ScanEvidence {
             tables: &scanned.tables,
             interfaces: &scanned.interfaces,

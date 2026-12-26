@@ -92,6 +92,7 @@ fn internal_calls_text_names_exclusion_or_labels_column() {
 fn unverified_report(name: &str, calls: u64) -> SlotReport {
     let mut out = report(name, calls, 0, false);
     out.semantic_authorized = false;
+    out.argument_reads = crate::metrics::ArgumentReads::Never;
     out
 }
 fn report(name: &str, calls: u64, in_flight: u64, aliased: bool) -> SlotReport {
@@ -103,6 +104,7 @@ fn report(name: &str, calls: u64, in_flight: u64, aliased: bool) -> SlotReport {
         names: vec![name.into()],
         aliased,
         semantic_authorized: true,
+        argument_reads: crate::metrics::ArgumentReads::Always,
         module: None,
         module_ambiguous: false,
         module_unresolved: false,

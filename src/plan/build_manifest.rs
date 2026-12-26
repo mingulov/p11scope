@@ -178,7 +178,6 @@ pub(super) fn lower_manifest<'m>(
                     fork_safe,
                     semantic_authorized,
                     standard_layout_evidence: None,
-                    reproven_unfinished: false,
                     name_authorized: true,
                     unproven: None,
                 });
@@ -314,7 +313,6 @@ pub(super) fn lower_manifest<'m>(
             entries_seen,
             targets,
             skipped,
-            table_notes: Vec::new(),
             scan_evidence: None,
         }),
         selection_gaps,
@@ -341,7 +339,6 @@ pub(super) fn lower_prearm(piece: &PrearmPlanPiece) -> Discovered<'_> {
             fork_safe: false,
             semantic_authorized: false,
             standard_layout_evidence: None,
-            reproven_unfinished: false,
             name_authorized: true,
             unproven: None,
             table: None,
@@ -373,7 +370,6 @@ pub(super) fn lower_prearm(piece: &PrearmPlanPiece) -> Discovered<'_> {
         entries_seen: targets.len() + skipped.len(),
         targets,
         skipped,
-        table_notes: Vec::new(),
         scan_evidence: None,
     }
 }

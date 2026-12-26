@@ -364,6 +364,22 @@ fn compatibility_lower_self(record: &DiscoveryRecord) -> ScannedModule {
     }
 }
 
+/// What `C_GetFunctionList` returned, as the engine files it: `table` is what
+/// was read at the returned address.
+pub(crate) fn returned_function_list(
+    key: ObjectKey,
+    path: &str,
+    table: crate::discovery::scan::ScannedTable,
+) -> ScannedModule {
+    let word = u64::from(table.version.0) | u64::from(table.version.1) << 8;
+    let mut words = vec![1u64; 69];
+    words[0] = word;
+    let record = compatibility_publication_record(words.as_ptr() as u64, word, 68);
+    assert_eq!(record.kind, DISCOVERY_KIND_FUNCTION_LIST_RETURN);
+    let view = ProcessView::open(ProcessViewId::for_test(4301), std::process::id()).unwrap();
+    publication_module(&view, &record, "C_GetFunctionList", key, path.into(), table)
+}
+
 #[test]
 fn acquired_legacy_extent_is_independent_of_version_and_physical_tail() {
     const TEST: &str = "discovery::engine::tests::acquired_legacy_extent_is_independent_of_version_and_physical_tail";

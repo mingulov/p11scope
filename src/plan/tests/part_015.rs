@@ -79,11 +79,11 @@ fn slot_reclaim_new_ambiguity_lowers_to_count_only_at_capacity() {
 /// A count-only copy of a semantic provider: the same exact targets
 /// (object, path, offsets) with no semantic authority. `unknown` clears
 /// the export witness too, so every presented name is `unknown`; without
-/// it the names stay authorized but the unfinished scan keeps the table
-/// count-only.
+/// it the names stay authorized but the second load of the file keeps the
+/// table count-only.
 fn count_only_copy(module: &ReconciledModule, unknown: bool) -> ReconciledModule {
     let mut copy = module.clone();
-    copy.scanned.tables_scan_finished = false;
+    copy.scanned.double_loaded = true;
     for table in &mut copy.scanned.tables {
         table.live_return = false;
         table.manifest_supported = false;

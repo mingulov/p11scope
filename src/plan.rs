@@ -42,6 +42,7 @@ use crate::discovery::scan::{
 };
 use crate::inventory_semantics::SemanticRefusal;
 use crate::kinds::AliasAgreement;
+use crate::metrics::ArgumentReads;
 use crate::semantics_edge::resources::{
     OWNED_ALLOCATION_PADDING, ResourceLease, SemanticResourceReserver,
 };
@@ -212,19 +213,10 @@ pub struct AttachPlan {
     // ("interface linkage", "sole complete table", ...), for the one
     // plain coverage note. Static labels only, never provider data.
     standard_layout_evidence: BTreeSet<&'static str>,
-    // Slots this lowering re-proved except for scan finished-ness: the
-    // table passes the clause-1 core and every other sole-complete or
-    // getter-export conjunct, but `tables_scan_finished` is false (a
-    // metadata-only loader scan restores retained tables onto a fresh
-    // shell it never observed). Carry permission only, consulted solely
-    // by `extend_exact_prepared` against the old plan's verified basis
-    // for the same exact target — never a grant, so a fresh plan built
-    // from an unfinished scan stays count-only. Empty for finished
-    // lowerings; remapped with `standard_layout_slots` on every
-    // position change, and never carried across a merge except from the
-    // fresh rebuilt lowering (a permission always reflects the newest
-    // evidence, never superseded history).
-    reproven_unfinished_slots: BTreeSet<u32>,
+    // Functions whose arguments were read earlier in the capture and are only
+    // counted now: a later look took the proof of the table back. The report
+    // must not say that nothing was ever read there.
+    stopped_reading: BTreeSet<AttachKey>,
     // Plan fence for the conservative rebuild cursor: every `&mut self`
     // method bumps `mutations` first, and `token` is minted fresh per plan
     // value (`Clone` mints, so whole-plan replacement changes the token).

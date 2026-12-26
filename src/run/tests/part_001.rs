@@ -139,6 +139,7 @@ fn run_quiet_frame_keeps_header_totals_coverage_only() {
         names: vec!["C_Sign".into()],
         aliased: false,
         semantic_authorized: true,
+        argument_reads: crate::metrics::ArgumentReads::Always,
         module: None,
         module_ambiguous: false,
         module_unresolved: false,

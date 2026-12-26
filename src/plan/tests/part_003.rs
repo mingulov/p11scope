@@ -57,7 +57,7 @@ fn a_getter_slot_outliving_its_scanned_table_is_not_replaced() {
 
 #[test]
 fn unfinished_rescan_with_forged_entry_still_replaces() {
-    // Failure twin: the unfinished rescan re-proves nothing when the
+    // Failure twin: the unfinished rescan proves nothing when the
     // table itself changed — a foreign entry object refuses the whole
     // table, and the merge must still replace into count-only.
     let initial = sole_complete_module();
@@ -95,7 +95,7 @@ fn unfinished_rescan_with_forged_entry_still_replaces() {
 #[test]
 fn unfinished_rescan_with_second_static_table_still_replaces() {
     // Failure twin: an unfinished scan surfacing a second static table
-    // is genuine rivalry, not a re-proof — the replace stands.
+    // is genuine rivalry — the replace stands.
     let initial = sole_complete_module();
     let mut plan = build_from_sources(std::slice::from_ref(&initial), &[], &PinnedObjects::empty());
     assert!(
@@ -125,14 +125,9 @@ fn unfinished_rescan_with_second_static_table_still_replaces() {
 fn unfinished_rescan_with_renamed_slot_still_replaces() {
     // Failure twin: the rename breaks table-wide exports agreement,
     // leaving no independent publication evidence (no linkage, live
-    // return, or full agreement), so the table is ineligible and
-    // re-proves nothing unfinished (ruling 05:25: every input that
-    // grants or carries semantics passes the same manifest-free
-    // test). The merge still replaces into count-only — the old
-    // descriptors must not carry onto slots the new evidence
-    // cannot name. (The assumed-finished sole leg still holds
-    // structurally — the renamed entry is not a required one — but
-    // eligibility refuses before the names gate is reached.)
+    // return, or full agreement), so the table is ineligible and the
+    // merge replaces into count-only: the old descriptors must not
+    // stay on slots the new evidence cannot name.
     let initial = sole_complete_module();
     let mut plan = build_from_sources(std::slice::from_ref(&initial), &[], &PinnedObjects::empty());
     assert!(
@@ -151,10 +146,7 @@ fn unfinished_rescan_with_renamed_slot_still_replaces() {
     renamed.scanned.tables[0].entries[position].name = "C_Login";
     let rebuilt =
         plan.rebuild_from_sources(std::slice::from_ref(&renamed), &[], &PinnedObjects::empty());
-    assert!(
-        rebuilt.reproven_unfinished_slots.is_empty(),
-        "an ineligible renamed table re-proves nothing unfinished"
-    );
+    assert_plan_count_only(&rebuilt, "an unproven table");
     let delta = plan.extend_exact(rebuilt).unwrap();
     assert_eq!(
         delta.replace.len(),
@@ -165,18 +157,11 @@ fn unfinished_rescan_with_renamed_slot_still_replaces() {
 
 #[test]
 fn unfinished_rescan_with_consistent_rename_replaces_only_renamed_slot() {
-    // Names-gate twin (stale-port F1 follow-up): the rename is
-    // consistent — the new name lands in the scanned table AND the
-    // module's own exports — so per-ordinal export agreement holds,
-    // the table stays eligible, and the unfinished rescan re-proves
-    // every slot. The merge must still refuse the renamed slot
-    // alone: its rebuilt name differs from the verified name, so the
-    // old descriptor must not carry onto it, while the 67 untouched
-    // slots carry. (The table-only rename twin refuses earlier at
-    // eligibility with an empty re-proof; this twin reaches the
-    // `slot.names == old.names` gate in `extend_exact_prepared`.)
-    // `C_Initialize` is not in `SOLE_COMPLETE_REQUIRED_2X`, so the
-    // assumed-finished sole leg still holds structurally.
+    // The rename is consistent — the new name lands in the scanned
+    // table AND the module's own exports — so per-ordinal export
+    // agreement holds and the table stays proven. The renamed slot
+    // alone changes: its name is no PKCS#11 function, so no argument
+    // is read there, while the 67 untouched slots keep their probes.
     let initial = sole_complete_module();
     let mut plan = build_from_sources(std::slice::from_ref(&initial), &[], &PinnedObjects::empty());
     assert!(
@@ -212,9 +197,9 @@ fn unfinished_rescan_with_consistent_rename_replaces_only_renamed_slot() {
         "every ordinal still agrees with the provider's own exports"
     );
     assert_eq!(
-        rebuilt.reproven_unfinished_slots.len(),
+        rebuilt.standard_layout_slot_count(),
         68,
-        "an eligible table re-proves every slot unfinished"
+        "the exports confirm every entry"
     );
     let old_names = plan
         .slots
@@ -238,7 +223,7 @@ fn unfinished_rescan_with_consistent_rename_replaces_only_renamed_slot() {
     assert_eq!(
         delta.replace.len(),
         1,
-        "only the renamed slot refuses the carry"
+        "only the renamed slot is replaced"
     );
     assert_eq!(
         delta.replace[0].file_offset, renamed_offset,
@@ -254,15 +239,16 @@ fn unfinished_rescan_with_consistent_rename_replaces_only_renamed_slot() {
     );
     assert_eq!(
         plan.standard_layout_slot_count(),
-        67,
-        "the carried slots keep their standard-layout basis"
+        68,
+        "the exports confirm the renamed function too; it takes no argument that is read"
     );
 }
 
 #[test]
-fn unfinished_first_scan_grants_nothing() {
-    // Unknown tables never carry: without a verified basis the
-    // unfinished lowering stays count-only on first sight.
+fn a_provider_first_seen_in_an_unfinished_scan_is_read() {
+    // Probes attached for counting never start to read arguments, so a
+    // provider refused here would show no mechanism to the end. The file's
+    // exports confirm every entry, which a finished scan could not improve.
     let mut unfinished = sole_complete_module();
     unfinished.scanned.tables_scan_finished = false;
     let plan = build_from_sources(
@@ -270,17 +256,32 @@ fn unfinished_first_scan_grants_nothing() {
         &[],
         &PinnedObjects::empty(),
     );
-    assert_plan_count_only(&plan, "unfinished first scan");
+    assert!(plan.slots.iter().all(|slot| slot.semantic_authorized));
+    assert_eq!(plan.standard_layout_slot_count(), 68);
+
+    // One entry is another function than the file exports under its name.
+    let mut other = unfinished.clone();
+    other.scanned.tables[0].entries[42].file_offset += 0x4000;
+    let plan = build_from_sources(std::slice::from_ref(&other), &[], &PinnedObjects::empty());
+    assert_plan_count_only(&plan, "an entry the exports contradict");
+    // The file exports nothing that could confirm the table.
+    unfinished.exports = std::sync::Arc::from(Vec::new());
+    let plan = build_from_sources(
+        std::slice::from_ref(&unfinished),
+        &[],
+        &PinnedObjects::empty(),
+    );
+    assert_plan_count_only(&plan, "no exports");
 }
 
 #[test]
-fn stale_supported_disagreeing_unfinished_table_stays_count_only_without_carry() {
+fn stale_supported_disagreeing_unfinished_table_stays_count_only() {
     // A3 twin (stale-port): a 68-slot stale-manifest replacement
     // whose exports disagree (swapped own-object targets, 66/68
     // agreeing) on an unfinished scan. Owner ruling 05:25: a stale
     // manifest grants NOTHING; only the replacement table's own
-    // layout evidence counts. The fresh lowering stays COUNT_ONLY
-    // and the unfinished re-proof carries nothing across.
+    // layout evidence counts. The fresh lowering stays COUNT_ONLY,
+    // and so does the rescan.
     let mut disagreeing = sole_complete_module();
     let entries = &mut disagreeing.scanned.tables[0].entries;
     let sign_init = entries
@@ -320,12 +321,9 @@ fn stale_supported_disagreeing_unfinished_table_stays_count_only_without_carry()
         fresh.slots.iter().all(|slot| slot.names != ["unknown"]),
         "the stale fallback still lends names"
     );
-    assert!(
-        fresh.reproven_unfinished_slots.is_empty(),
-        "a disagreeing stale table re-proves nothing unfinished"
-    );
-    // Carry: a verified plan meeting the same disagreeing
-    // unfinished rescan must downgrade, never carry old descriptors.
+    assert_plan_count_only(&fresh, "an unproven table");
+    // A verified plan meeting the same disagreeing
+    // unfinished rescan must downgrade, never keep old descriptors.
     let initial = sole_complete_module();
     let mut plan = build_from_sources(std::slice::from_ref(&initial), &[], &PinnedObjects::empty());
     assert!(
@@ -337,10 +335,7 @@ fn stale_supported_disagreeing_unfinished_table_stays_count_only_without_carry()
         &[],
         &PinnedObjects::empty(),
     );
-    assert!(
-        rebuilt.reproven_unfinished_slots.is_empty(),
-        "a disagreeing stale rescan carries no re-proof permission"
-    );
+    assert_plan_count_only(&rebuilt, "an unproven table");
     let delta = plan.extend_exact(rebuilt).unwrap();
     assert!(
         !delta.replace.is_empty(),
@@ -353,7 +348,7 @@ fn stale_supported_disagreeing_unfinished_table_stays_count_only_without_carry()
     assert_eq!(
         plan.standard_layout_slot_count(),
         0,
-        "no carried slot keeps a standard-layout basis"
+        "no slot keeps a standard-layout basis"
     );
 }
 

@@ -19,10 +19,6 @@ pub(super) struct Target<'a> {
     /// standard-layout scan evidence only (no manifest behind it);
     /// `None` for manifest/confirmed or unauthorized targets.
     pub(super) standard_layout_evidence: Option<&'static str>,
-    /// This target's table re-proves the standard layout except for scan
-    /// finished-ness (see `reproven_unfinished_slots`): only ever true
-    /// for denied scan targets, never for manifest targets or grants.
-    pub(super) reproven_unfinished: bool,
     /// Whether `name` may be presented as a PKCS#11 name: manifest targets are
     /// operator-authoritative, scan targets need linkage-or-manifest
     /// authorization for their table.
@@ -121,8 +117,6 @@ pub(super) struct Discovered<'a> {
     pub(super) entries_seen: usize,
     pub(super) targets: Vec<Target<'a>>,
     pub(super) skipped: Vec<Skipped>,
-    /// Records about a whole table, which are no table slots.
-    pub(super) table_notes: Vec<Skipped>,
     pub(super) scan_evidence: Option<ScanEvidence<'a>>,
 }
 
@@ -140,9 +134,6 @@ pub(super) struct Building {
     pub(super) module_ids: Vec<ModuleId>,
     pub(super) standard_layout_evidence: Option<&'static str>,
     pub(super) confirmed_authority: bool,
-    /// Whether a contributing scan table re-proves its layout but for the
-    /// unfinished scan.
-    pub(super) reproven_unfinished: bool,
 }
 
 /// Occurrence-deduped decoded counts for one merge group: a manifest

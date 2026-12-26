@@ -14,25 +14,85 @@ fn a_provider_with_counts_only_is_named_with_the_provider_behind_it() {
     let idle = provider(3, "x", "/usr/lib64/opensc-pkcs11.so");
     let mut ev = evidence();
     ev.discovery.modules = vec![proxy, backend, idle];
-    let row = |id, authorized| {
+    let row = |id, reads| {
         let mut row = provider_row(id, 2, 0, 0);
         row.names = vec!["C_SignInit".into()];
-        row.semantic_authorized = authorized;
+        row.argument_reads = reads;
         row
     };
-    let both = [row(1, false), row(2, true)];
-    assert_eq!(
-        counts_only_line(&ev, &both),
-        "Calls only: libp11-kit.so.0. The function table is built while the program runs, so \
-         mechanisms and sessions are not read there. The ones in this report are from \
-         libsofthsm2.so.\n"
-    );
-    let alone = counts_only_line(&ev, &both[..1]);
-    assert!(alone.ends_with("so they are unknown.\n"), "{alone}");
+    let both = [row(1, ArgumentReads::Never), row(2, ArgumentReads::Always)];
+    let from_backend = "Calls only: libp11-kit.so.0. The function table is built while the \
+         program runs, so mechanisms and sessions are not read there. The ones in this report \
+         are from libsofthsm2.so.\n";
+    assert_eq!(counts_only_line(&ev, &both), from_backend);
     assert_eq!(counts_only_line(&ev, &both[1..]), "");
-    // A table in the file that nothing confirms has another reason.
-    let other = counts_only_line(&ev, &[row(2, false)]);
-    assert!(other.contains("libsofthsm2.so. The function table could not be confirmed"));
+
+    // The proof can come after the probe was attached for counting. The probe
+    // stays as it is, so the provider is no source, alone or beside another.
+    let mut late = row(2, ArgumentReads::Never);
+    assert!(late.semantic_authorized);
+    let alone = counts_only_line(&ev, std::slice::from_ref(&late));
+    assert_eq!(
+        alone,
+        "Calls only: libsofthsm2.so. The function table could not be confirmed when p11scope \
+         attached to it, so mechanisms and sessions are not read there. No other provider with \
+         a session was seen, so they are unknown.\n"
+    );
+    late.calls = 7;
+    let beside = counts_only_line(&ev, &[row(1, ArgumentReads::Never), late]);
+    assert!(beside.contains("Calls only: libp11-kit.so.0."), "{beside}");
+    assert!(beside.contains("Calls only: libsofthsm2.so."), "{beside}");
+    assert!(beside.ends_with("so they are unknown.\n"), "{beside}");
+
+    // Failed calls show no session and no mechanism in use.
+    let mut refused = row(3, ArgumentReads::Always);
+    refused.errors = refused.calls;
+    let [proxy_row, backend_row] = both;
+    assert_eq!(
+        counts_only_line(&ev, &[proxy_row.clone(), backend_row, refused.clone()]),
+        from_backend
+    );
+    let failed = counts_only_line(&ev, &[proxy_row, refused]);
+    assert!(failed.ends_with("so they are unknown.\n"), "{failed}");
+
+    // Read for a time. Whether any session fell into that time is not known
+    // here, so the provider is not called the source of the others.
+    let stopped = row(2, ArgumentReads::AtFirst);
+    let alone = "Read at first only: libsofthsm2.so. p11scope stopped reading mechanisms and \
+         sessions there during the capture; from then on the calls, or some of them, are only \
+         counted. The report has what was seen until then.";
+    assert_eq!(
+        counts_only_line(&ev, std::slice::from_ref(&stopped)),
+        format!("{alone}\n")
+    );
+    assert_eq!(
+        counts_only_line(&ev, &[stopped, row(3, ArgumentReads::Always)]),
+        format!("{alone} The others in this report are from opensc-pkcs11.so.\n")
+    );
+}
+
+/// A whole machine can have many such providers, and the same file in many
+/// containers.
+#[test]
+fn many_providers_with_counts_only_are_named_shortly() {
+    let mut ev = evidence();
+    ev.discovery.modules = ["a", "a", "b", "c", "d", "e"]
+        .iter()
+        .zip(1..)
+        .map(|(file, id)| provider(id, "x", &format!("/{id}/{file}.so")))
+        .collect();
+    let rows: Vec<_> = (1..=6)
+        .map(|id| {
+            let mut row = provider_row(id, 1, 0, 0);
+            row.names = vec!["C_OpenSession".into()];
+            row.argument_reads = ArgumentReads::Never;
+            row
+        })
+        .collect();
+    let line = counts_only_line(&ev, &rows);
+    assert!(line.starts_with("Calls only: a.so, b.so, c.so and 2 more. "), "{line}");
+    let line = counts_only_line(&ev, &rows[..4]);
+    assert!(line.starts_with("Calls only: a.so, b.so, c.so. "), "{line}");
 }
 
 /// A capture with every optional fact present: each `Option` set and each

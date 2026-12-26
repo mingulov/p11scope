@@ -76,11 +76,27 @@ use p11scope_ebpf_common::{
 };
 use std::collections::BTreeMap;
 
+/// What the probes of a row did with the arguments of the calls. The later
+/// one says more, and wins when two rows of one function are added up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ArgumentReads {
+    /// The calls were only counted.
+    Never,
+    Always,
+    /// Read until the proof of the function table was taken back, then only
+    /// counted.
+    AtFirst,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlotReport {
     pub names: Vec<String>,
     pub aliased: bool,
     pub semantic_authorized: bool,
+    /// Whether the probe read the arguments of the calls, which mechanisms
+    /// and sessions come from. `semantic_authorized` does not say so: it can
+    /// turn true after the probe was attached for counting.
+    pub argument_reads: ArgumentReads,
     /// The module these counts belong to; `None` when two modules publish this
     /// target and neither can be credited (spec §4.7).
     pub module: Option<ModuleId>,
@@ -151,6 +167,7 @@ pub(crate) fn slot_report(
         names: slot.names.clone(),
         aliased: slot.aliased,
         semantic_authorized: slot.semantic_authorized,
+        argument_reads: plan.argument_reads(slot),
         module,
         module_ambiguous,
         // The exclusive third case, derived from the other two rather than
@@ -632,6 +649,7 @@ pub fn merge_slot_reports(reports: Vec<SlotReport>) -> Vec<SlotReport> {
             continue;
         };
         let row = &mut merged[position];
+        row.argument_reads = row.argument_reads.max(report.argument_reads);
         row.calls = row.calls.saturating_add(report.calls);
         row.errors = row.errors.saturating_add(report.errors);
         row.in_flight = row.in_flight.saturating_add(report.in_flight);

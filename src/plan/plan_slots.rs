@@ -134,10 +134,6 @@ impl AttachPlan {
             .iter()
             .map(|slot| self.standard_layout_slots.contains(&slot.index))
             .collect();
-        let old_reproven: Vec<bool> = slots
-            .iter()
-            .map(|slot| self.reproven_unfinished_slots.contains(&slot.index))
-            .collect();
         for (index, slot) in slots.iter_mut().enumerate() {
             slot.index = index as u32;
             if degraded.contains(&AttachKey::of(slot)) {
@@ -180,15 +176,6 @@ impl AttachPlan {
             .iter()
             .enumerate()
             .filter(|(index, slot)| old_standard[*index] && slot.semantic_authorized)
-            .map(|(index, _)| index as u32)
-            .collect();
-        subset.reproven_unfinished_slots = subset
-            .slots
-            .iter()
-            .enumerate()
-            .filter(|(index, slot)| {
-                old_reproven[*index] && !degraded.contains(&AttachKey::of(slot))
-            })
             .map(|(index, _)| index as u32)
             .collect();
         subset.standard_layout_evidence = self.standard_layout_evidence.clone();
@@ -263,8 +250,8 @@ impl AttachPlan {
             first_plan_objects: BTreeSet::new(),
             first_plan_had_provider: false,
             standard_layout_slots: BTreeSet::new(),
+            stopped_reading: BTreeSet::new(),
             standard_layout_evidence: BTreeSet::new(),
-            reproven_unfinished_slots: BTreeSet::new(),
             mutations: MutationCount::default(),
             token: PlanToken::default(),
         })
@@ -295,6 +282,19 @@ impl AttachPlan {
                     || (slot.descriptor_index == 0 && !slot.semantic_ambiguous)
             })
             .count()
+    }
+
+    /// What the probe of this slot does with the arguments of a call. The
+    /// attached descriptor decides: proof that came after the probe was
+    /// attached does not change what the probe reads.
+    pub(crate) fn argument_reads(&self, slot: &Slot) -> ArgumentReads {
+        if self.stopped_reading.contains(&AttachKey::of(slot)) {
+            ArgumentReads::AtFirst
+        } else if slot.descriptor_index != 0 {
+            ArgumentReads::Always
+        } else {
+            ArgumentReads::Never
+        }
     }
 
     /// Layout-evidence labels behind the standard-layout slots.

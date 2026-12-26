@@ -687,7 +687,6 @@ pub(super) fn merge(
                             module_ids: Vec::new(),
                             standard_layout_evidence: None,
                             confirmed_authority: false,
-                            reproven_unfinished: false,
                         });
                         building.len() - 1
                     });
@@ -714,11 +713,6 @@ pub(super) fn merge(
                 }
                 if slot.standard_layout_evidence.is_none() {
                     slot.standard_layout_evidence = target.standard_layout_evidence;
-                }
-                if target.table.is_some() {
-                    // One table that proves the function is enough, as it is on a
-                    // finished scan: another row beside it withdraws nothing.
-                    slot.reproven_unfinished |= target.reproven_unfinished;
                 }
                 if let Some(ordinal) = target.ordinal {
                     slot_ordinals
@@ -775,7 +769,7 @@ pub(super) fn merge(
                 }
             }
             let mut skip_occurrences = BTreeMap::new();
-            for skip in module.skipped.into_iter().chain(module.table_notes) {
+            for skip in module.skipped {
                 let record = (skip.subject.clone(), skip.reason.clone());
                 let occurrence = skip_occurrences.entry(record.clone()).or_insert(0usize);
                 if seen_skips.insert((seen_source, record.0, record.1, *occurrence)) {
@@ -825,7 +819,6 @@ pub(super) fn merge(
 
     let mut standard_layout_slots = BTreeSet::new();
     let mut standard_layout_evidence = BTreeSet::new();
-    let mut reproven_unfinished_slots = BTreeSet::new();
     let mut slot_unnamed_reasons = BTreeMap::new();
     let slots: Vec<Slot> = building
         .into_iter()
@@ -864,12 +857,6 @@ pub(super) fn merge(
             {
                 standard_layout_slots.insert(index as u32);
                 standard_layout_evidence.insert(evidence);
-            }
-            // Carry permission, never a grant: a claiming scan table
-            // re-proved the layout except for finished-ness, and the slot
-            // is otherwise unremarkable (unshared, unconfirmed).
-            if !shared && !slot.confirmed_authority && slot.reproven_unfinished {
-                reproven_unfinished_slots.insert(index as u32);
             }
             Slot {
                 index: index as u32,
@@ -917,7 +904,6 @@ pub(super) fn merge(
     plan.first_plan_had_provider = first_plan_had_provider;
     plan.standard_layout_slots = standard_layout_slots;
     plan.standard_layout_evidence = standard_layout_evidence;
-    plan.reproven_unfinished_slots = reproven_unfinished_slots;
     // Only tickets whose returning key actually built a slot are applied at
     // extend; a ticket whose table spilled stays an unused claim.
     plan.reclaimed = reclaimed

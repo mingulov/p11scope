@@ -218,6 +218,7 @@ fn the_real_renderer_output_satisfies_the_extended_checker_contract() {
         names: vec!["C_Sign".into()],
         aliased: false,
         semantic_authorized: true,
+        argument_reads: p11scope::metrics::ArgumentReads::Always,
         module: Some(ModuleId(0)),
         module_ambiguous: false,
         module_unresolved: false,

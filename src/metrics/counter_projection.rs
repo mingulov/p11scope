@@ -723,6 +723,7 @@ fn stage_projection(
             names: slot.names.clone(),
             aliased: slot.aliased,
             semantic_authorized: slot.semantic_authorized,
+            argument_reads: plan.argument_reads(slot),
             module,
             module_ambiguous,
             module_unresolved: module.is_none() && !module_ambiguous,

@@ -144,6 +144,7 @@ mod on {
             names: names.iter().map(|n| (*n).to_owned()).collect(),
             aliased: names.len() > 1,
             semantic_authorized: false,
+            argument_reads: crate::metrics::ArgumentReads::Never,
             module: None,
             module_ambiguous: false,
             module_unresolved: true,

@@ -196,7 +196,7 @@ fn late_verified_frozen_slots_report_as_unverified() {
     // can flow; the slot must still report as unverified instead
     // of silently claiming verified coverage.
     let mut early = sole_complete_module();
-    early.scanned.tables_scan_finished = false;
+    early.scanned.double_loaded = true;
     let mut plan = build_from_sources(std::slice::from_ref(&early), &[], &PinnedObjects::empty());
     assert!(plan.slots.iter().all(|slot| !slot.semantic_authorized));
     let late = sole_complete_module();
@@ -210,6 +210,12 @@ fn late_verified_frozen_slots_report_as_unverified() {
         .find(|slot| slot.names == ["C_SignInit"])
         .expect("C_SignInit slot");
     assert!(frozen.semantic_authorized, "userspace verified it late");
+    let row = crate::metrics::slot_report(&plan, frozen, SlotStats::ZERO, BTreeMap::new(), 0);
+    assert_eq!(
+        row.argument_reads,
+        crate::metrics::ArgumentReads::Never,
+        "the report must not name it as a source of mechanisms"
+    );
     assert_eq!(
         frozen.descriptor_index, 0,
         "but its attach cookie stayed count-only"

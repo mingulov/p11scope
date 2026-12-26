@@ -138,6 +138,7 @@ fn report(calls: u64, errors: u64, in_flight: u64) -> SlotReport {
         names: vec!["C_Sign".into()],
         aliased: false,
         semantic_authorized: false,
+        argument_reads: p11scope::metrics::ArgumentReads::Never,
         module: None,
         module_ambiguous: false,
         module_unresolved: true,

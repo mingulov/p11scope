@@ -68,9 +68,6 @@ impl AttachPlan {
             replace: vec![],
             retire: vec![],
         };
-        // Exact targets whose verified basis carried across an unfinished
-        // re-proof instead of replacing (see the carry branch below).
-        let mut carried_keys = BTreeSet::new();
         // Semantic endpoints lowered onto reoccupied count-only cells for
         // capacity, by owning object, for the lowering records below.
         let mut lowered: BTreeMap<PinnedObjectId, usize> = BTreeMap::new();
@@ -209,25 +206,6 @@ impl AttachPlan {
                                 old.index, old.descriptor_index, updated.descriptor_index
                             ));
                         }
-                        // Carry across an unfinished re-proof: the same
-                        // verified table (same exact target, owners
-                        // agreeing, rebuilt names reproduced verbatim,
-                        // rebuilt slot unshared) re-proved its layout
-                        // except for scan finished-ness — typically
-                        // restored tables on a metadata-only loader scan.
-                        // The names compared are the rebuilt slot's own,
-                        // before the merge restores old names over an
-                        // `unknown`: a rename the new evidence cannot
-                        // authorize must not inherit old descriptors. The
-                        // old descriptors stay; anything else (forged
-                        // entries, static rivals, renames, ambiguity,
-                        // first sight) still replaces into count-only
-                        // below.
-                        let carry_verified = self.standard_layout_slots.contains(&old.index)
-                            && rebuilt.reproven_unfinished_slots.contains(&slot.index)
-                            && aggregate_owners[position] != AggregateOwner::Ambiguous
-                            && slot.names == old.names
-                            && slot.module_ids.len() < 2;
                         // A count-only slot that only a manifest still
                         // claims, under the same name, after the scanned
                         // table that also held it retired (a getter-only
@@ -263,13 +241,6 @@ impl AttachPlan {
                             updated.descriptor_index = old.descriptor_index;
                             updated.semantic_authorized = old.semantic_authorized;
                             updated.semantic_ambiguous = old.semantic_ambiguous;
-                        } else if carry_verified {
-                            updated.descriptor_index = old.descriptor_index;
-                            updated.semantics = old.semantics;
-                            updated.semantic_authorized = old.semantic_authorized;
-                            updated.semantic_ambiguous |= old.semantic_ambiguous;
-                            updated.aliased |= old.aliased;
-                            carried_keys.insert(key);
                         } else {
                             delta.replace.push(updated.clone());
                         }
@@ -450,12 +421,11 @@ impl AttachPlan {
             })
             .collect();
 
+        self.note_stopped_reading(&slots, &retired_slots);
         self.slots = slots;
         // Standard-layout basis follows the exact target across the
-        // remap: rebuilt keys take the rebuilt basis, retired keys keep
-        // the basis their historical cells were recorded under, and
-        // carried keys keep the verified basis the carry branch preserved
-        // their descriptors under.
+        // remap: rebuilt keys take the rebuilt basis, and retired keys keep
+        // the basis their historical cells were recorded under.
         let merged_standard: BTreeSet<u32> = self
             .slots
             .iter()
@@ -463,37 +433,13 @@ impl AttachPlan {
             .filter(|slot| {
                 let key = AttachKey::of(slot);
                 match rebuilt.slot_by_key.get(&key) {
-                    Some(position) => {
-                        rebuilt.standard_layout_slots.contains(&(*position as u32))
-                            || (carried_keys.contains(&key)
-                                && self.standard_layout_slots.contains(&slot.index))
-                    }
+                    Some(position) => rebuilt.standard_layout_slots.contains(&(*position as u32)),
                     None => self.standard_layout_slots.contains(&slot.index),
                 }
             })
             .map(|slot| slot.index)
             .collect();
         self.standard_layout_slots = merged_standard;
-        // Re-proof permission reflects the freshest lowering only: rebuilt
-        // keys take the rebuilt permission, and superseded history —
-        // including permissions this merge already consumed by carrying —
-        // lapses rather than lingering.
-        let merged_reproven: BTreeSet<u32> = self
-            .slots
-            .iter()
-            .filter(|slot| {
-                rebuilt
-                    .slot_by_key
-                    .get(&AttachKey::of(slot))
-                    .is_some_and(|position| {
-                        rebuilt
-                            .reproven_unfinished_slots
-                            .contains(&(*position as u32))
-                    })
-            })
-            .map(|slot| slot.index)
-            .collect();
-        self.reproven_unfinished_slots = merged_reproven;
         self.standard_layout_evidence
             .extend(rebuilt.standard_layout_evidence.iter().copied());
         // Capture-lifetime disclosure: ordinals and identities follow the

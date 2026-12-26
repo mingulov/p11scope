@@ -277,6 +277,30 @@ impl AttachPlan {
         assigned
     }
 
+    /// Remembers the functions whose arguments the plan read until now and the
+    /// next `slots` only count, so that the report can say so.
+    pub(super) fn note_stopped_reading(&mut self, slots: &[Slot], retired: &BTreeSet<usize>) {
+        let read: BTreeSet<AttachKey> = self
+            .slots
+            .iter()
+            .filter(|slot| self.argument_reads(slot) != ArgumentReads::Never)
+            .map(AttachKey::of)
+            .collect();
+        for (position, slot) in slots.iter().enumerate() {
+            if retired.contains(&position) {
+                continue;
+            }
+            let key = AttachKey::of(slot);
+            // A new pin of the same file keeps its place under another key.
+            let before = self.slots.get(position).map(AttachKey::of);
+            if slot.descriptor_index != 0 {
+                self.stopped_reading.remove(&key);
+            } else if read.contains(&key) || before.is_some_and(|old| read.contains(&old)) {
+                self.stopped_reading.insert(key);
+            }
+        }
+    }
+
     /// Bounds capture-lifetime metadata to the cells the plan still holds:
     /// only live and retired slots (and live modules) keep ordinals,
     /// unnamed reasons and object identities. A reclaimed position
@@ -285,6 +309,7 @@ impl AttachPlan {
     pub(super) fn prune_capture_memory(&mut self) {
         let live_keys: BTreeSet<AttachKey> = self.slots.iter().map(AttachKey::of).collect();
         self.slot_ordinals.retain(|key, _| live_keys.contains(key));
+        self.stopped_reading.retain(|key| live_keys.contains(key));
         self.slot_unnamed_reasons
             .retain(|key, _| live_keys.contains(key));
         let live_objects: BTreeSet<PinnedObjectId> = self

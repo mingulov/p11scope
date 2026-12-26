@@ -11,6 +11,7 @@ pub(super) fn slot_report(calls: u64, in_flight: u64) -> crate::metrics::SlotRep
         names: vec![],
         aliased: false,
         semantic_authorized: true,
+        argument_reads: crate::metrics::ArgumentReads::Always,
         module: None,
         module_ambiguous: false,
         module_unresolved: false,

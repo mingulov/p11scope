@@ -10,7 +10,7 @@ use crate::discovery::elf_needed::{
 use crate::discovery::scan::{ExcludedRecord, Skipped};
 use crate::kinds;
 use crate::mechanism_names::{mechanism_label, mechanism_name};
-use crate::metrics::{SlotReport, percentile_ns};
+use crate::metrics::{ArgumentReads, SlotReport, percentile_ns};
 use crate::plan::{ModuleId, TableSummary};
 use crate::semantics::MechStat;
 use p11scope_ebpf_common::{ARG_NONE, CounterMode, IMAGE_IDENTITY_TICKET_LIMIT};

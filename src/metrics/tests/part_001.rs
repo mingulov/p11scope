@@ -566,6 +566,7 @@ fn merge_fixture(
         names: vec![name.into()],
         aliased: false,
         semantic_authorized: false,
+        argument_reads: crate::metrics::ArgumentReads::Never,
         module: Some(ModuleId(0)),
         module_ambiguous: false,
         module_unresolved: false,

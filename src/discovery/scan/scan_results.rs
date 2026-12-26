@@ -199,8 +199,9 @@ pub struct ScannedModule {
     /// Scan evidence: this module's tables scan ran to completion in a real
     /// process scan with no truncating skip (`scan_skip_truncates`), I/O
     /// ceiling, budget/table-cap stop, short read or refusal on this module.
-    /// The sole-complete-table grant requires it: "exactly one table" is only
-    /// proven when the scan that found one finished. Default `false` for every
+    /// The scan mint of the inventory requires it; `profile` and `trace` do
+    /// not wait for it, because the exports of the file confirm a table
+    /// entry by entry. Default `false` for every
     /// synthesized module (heap-lowered records, loader prearm, projections,
     /// manifests); merges AND it and clear it when the union grows.
     pub tables_scan_finished: bool,

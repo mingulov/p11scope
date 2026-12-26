@@ -1646,7 +1646,7 @@ attached until exit.
 `p11-kit-proxy.so` and `pkcs11-spy.so` build their function table in memory
 while the program runs. p11scope counts the calls through such a table but
 does not read their arguments, because no file shows how the table is laid
-out. The report names the layer after `Calls only:`. The mechanisms and
+out. The text report names the layer after `Calls only:`. The mechanisms and
 sessions in the report are those of the provider behind it, for example
 `libsofthsm2.so`, when p11scope sees that provider. When it does not see it,
 for example because the provider runs on another machine, they are unknown.
@@ -1659,9 +1659,6 @@ later. Give it a manifest with `--manifest`.
 In 0.8.2 and before, the mechanisms and sessions of SoftHSM 2.7 could be
 missing too: they were lost as soon as the program loaded another provider, as
 p11-kit does with the usual Fedora setup. Fixed in 0.8.3.
-
-If two reads of one function table name different functions, p11scope counts
-its calls only, and the report says so.
 
 ### `trace --system` and `profile` rate ceilings on a small VM
 

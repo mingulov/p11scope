@@ -647,6 +647,7 @@ fn prearm_test_report(
         names: vec!["C_Sign".into()],
         aliased: false,
         semantic_authorized: true,
+        argument_reads: crate::metrics::ArgumentReads::Always,
         module,
         module_ambiguous: false,
         module_unresolved: module.is_none(),

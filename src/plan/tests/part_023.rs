@@ -33,29 +33,67 @@ fn a_capacity_lowering_reason_reads_back_its_count() {
     }
 }
 
-/// The provider's one table, also held as `C_GetFunctionList` returned it.
+/// The provider's tables, and its first one also as `C_GetFunctionList`
+/// returned it.
 fn also_returned(mut module: ReconciledModule) -> ReconciledModule {
-    let mut returned = module.scanned.tables[0].clone();
-    returned.live_return = true;
-    module.scanned.tables.push(returned);
+    let mut read = module.scanned.tables[0].clone();
+    read.walk = "full";
+    read.extension_impossible = false;
+    let scanned = &module.scanned;
+    let returned =
+        crate::discovery::engine::tests::returned_function_list(scanned.key, &scanned.path, read);
+    module.scanned.tables.extend(returned.tables);
     module.entry_objects.push(module.entry_objects[0].clone());
     module.forward_verified.push(module.forward_verified[0].clone());
     module
+}
+
+/// SoftHSM 2.7: the version field says 3.2, and the table has 68 functions.
+fn softhsm_module() -> ReconciledModule {
+    let mut module = sole_complete_module();
+    module.scanned.tables[0].version = (3, 2);
+    module.scanned.tables[0].walk = "known_prefix";
+    module.scanned.tables[0].extension_impossible = true;
+    module
+}
+
+/// Takes one entry out of a row and gives its name.
+fn drop_entry(module: &mut ReconciledModule, table: usize, position: usize) -> &'static str {
+    module.entry_objects[table].remove(position);
+    module.forward_verified[table].remove(position);
+    module.scanned.tables[table].entries.remove(position).name
+}
+
+/// How many functions of the plan read arguments.
+fn reading(plan: &AttachPlan) -> usize {
+    plan.slots
+        .iter()
+        .filter(|slot| slot.descriptor_index != 0)
+        .count()
+}
+
+fn plan_of(module: &ReconciledModule) -> AttachPlan {
+    build_from_sources(std::slice::from_ref(module), &[], &PinnedObjects::empty())
+}
+
+/// The next look at the same provider.
+fn look_again(plan: &mut AttachPlan, module: &ReconciledModule) -> AttachDelta {
+    let rebuilt =
+        plan.rebuild_from_sources(std::slice::from_ref(module), &[], &PinnedObjects::empty());
+    plan.extend_exact(rebuilt).unwrap()
 }
 
 /// Every step of a capture: finished scan, unfinished rescan, finished again.
 /// The probes stay as they were attached, so no call goes unseen between two
 /// sets of probes and no session is taken up in the middle.
 fn assert_probes_stay(first: ReconciledModule, later: ReconciledModule, context: &str) {
-    let mut plan = build_from_sources(std::slice::from_ref(&first), &[], &PinnedObjects::empty());
+    let mut plan = plan_of(&first);
     let attached: Vec<_> = plan.slots.iter().map(|slot| slot.descriptor_index).collect();
-    assert_eq!(plan.semantic_unverified_slot_count(), getters(&plan), "{context}: first");
+    assert_eq!(reading(&plan), reading(&plan_of(&sole_complete_module())), "{context}");
     for finished in [false, true, false] {
         let mut module = later.clone();
         module.scanned.tables_scan_finished = finished;
-        let rebuilt =
-            plan.rebuild_from_sources(std::slice::from_ref(&module), &[], &PinnedObjects::empty());
-        let delta = plan.extend_exact(rebuilt).unwrap();
+        let delta = look_again(&mut plan, &module);
         assert!(
             delta.new.is_empty() && delta.retire.is_empty() && delta.replace.is_empty(),
             "{context}: a rescan (finished: {finished}) must leave the probes alone"
@@ -65,60 +103,90 @@ fn assert_probes_stay(first: ReconciledModule, later: ReconciledModule, context:
     }
 }
 
-/// Getters read no argument whatever the proof.
-fn getters(plan: &AttachPlan) -> usize {
-    plan.slots
-        .iter()
-        .filter(|slot| slot.descriptor_index == 0 && slot.semantic_authorized)
-        .count()
-}
-
 #[test]
 fn a_table_held_twice_keeps_its_probes_across_an_unfinished_rescan() {
-    let mut labelled = sole_complete_module();
-    labelled.scanned.tables[0].version = (3, 2);
-    labelled.scanned.tables[0].walk = "known_prefix";
-    labelled.scanned.tables[0].extension_impossible = true;
-    let mut twice = also_returned(labelled.clone());
-    twice.scanned.tables[1].walk = "full";
-    assert_probes_stay(labelled, twice, "SoftHSM 2.7");
+    assert_probes_stay(softhsm_module(), also_returned(softhsm_module()), "SoftHSM 2.7");
 
     // The returned row is not bound yet: it proves nothing and withdraws nothing.
     let mut waiting = also_returned(sole_complete_module());
-    let entry = waiting.scanned.tables[1].entries.pop().unwrap();
-    waiting.entry_objects[1].pop();
-    waiting.forward_verified[1].pop();
+    let name = drop_entry(&mut waiting, 1, 67);
     waiting.scanned.tables[1].unpinned.push(Skipped {
-        subject: entry.name.to_string(),
+        subject: name.to_string(),
         reason: "target not pinned to a comparable object".into(),
     });
     assert_probes_stay(sole_complete_module(), waiting, "unbound returned row");
+
+    // The provider filled its table in after the first read: two rows of one
+    // table, and the later one proves it.
+    let mut late = sole_complete_module();
+    late.scanned.tables.push(late.scanned.tables[0].clone());
+    late.entry_objects.push(late.entry_objects[0].clone());
+    late.forward_verified.push(late.forward_verified[0].clone());
+    let name = drop_entry(&mut late, 0, 42);
+    late.scanned.tables[0].null_entries.push(name);
+    assert_probes_stay(sole_complete_module(), late, "table filled in late");
 }
 
+/// The getter alone proves its table: the scan may not have read the file yet.
 #[test]
-fn two_reads_that_name_different_functions_prove_nothing_and_say_so() {
-    let mut torn = also_returned(sole_complete_module());
-    torn.scanned.tables[1].entries[42].file_offset += 0x4000;
-    let plan = build_from_sources(std::slice::from_ref(&torn), &[], &PinnedObjects::empty());
-    assert_plan_count_only(&plan, "two reads that disagree");
-    let told: Vec<_> = plan
-        .skipped
-        .iter()
-        .filter(|skip| skip.reason == CONTRADICTED_TABLE_REASON)
-        .map(|skip| skip.subject.as_str())
-        .collect();
-    assert_eq!(told, ["/opt/p11.so"], "named once");
+fn the_table_that_the_getter_returned_is_proven_without_a_scan() {
+    let mut module = also_returned(softhsm_module());
+    module.scanned.tables.remove(0);
+    module.entry_objects.remove(0);
+    module.forward_verified.remove(0);
+    module.scanned.tables_scan_finished = false;
+    assert_eq!(reading(&plan_of(&module)), reading(&plan_of(&sole_complete_module())));
+}
 
-    // Another address is another table, and a position not filled in yet is
-    // no contradiction.
-    torn.scanned.tables[1].address += 0x4000;
-    let plan = build_from_sources(std::slice::from_ref(&torn), &[], &PinnedObjects::empty());
-    assert!(plan.skipped.iter().all(|skip| skip.reason != CONTRADICTED_TABLE_REASON));
-    let mut late = also_returned(sole_complete_module());
-    let entry = late.scanned.tables[0].entries.remove(0);
-    late.entry_objects[0].remove(0);
-    late.forward_verified[0].remove(0);
-    late.scanned.tables[0].null_entries.push(entry.name);
-    let plan = build_from_sources(std::slice::from_ref(&late), &[], &PinnedObjects::empty());
-    assert_eq!(plan.semantic_unverified_slot_count(), getters(&plan));
+/// Two reads of one table name different functions at one place. The file says
+/// which read is right: the one that names what it exports.
+#[test]
+fn of_two_reads_that_differ_the_exports_of_the_file_decide() {
+    let mut torn = also_returned(sole_complete_module());
+    let wrong = torn.scanned.tables[1].entries[42].file_offset + 0x4000;
+    torn.scanned.tables[1].entries[42].file_offset = wrong;
+    let mut plan = plan_of(&torn);
+    assert_eq!(reading(&plan), reading(&plan_of(&sole_complete_module())));
+    let odd = plan.slots.iter().find(|slot| slot.file_offset == wrong).unwrap();
+    assert_eq!(odd.descriptor_index, 0, "no argument is read at the odd place");
+    let delta = look_again(&mut plan, &sole_complete_module());
+    assert!(delta.replace.is_empty(), "{:?}", delta.replace);
+}
+
+/// A rescan that did not finish keeps the probes, but the next finished one
+/// is believed when it disagrees. What was read until then stays in the
+/// report, so the row says that it was read at first.
+#[test]
+fn a_finished_scan_that_disagrees_takes_the_probes_back_after_a_kept_rescan() {
+    use crate::metrics::ArgumentReads;
+    let mut plan = plan_of(&sole_complete_module());
+    let before = plan.clone();
+    let mut unfinished = sole_complete_module();
+    unfinished.scanned.tables_scan_finished = false;
+    assert!(look_again(&mut plan, &unfinished).replace.is_empty());
+
+    let mut rival = sole_complete_module();
+    let mut second = rival.scanned.tables[0].clone();
+    second.address += 0x4000;
+    second.file_offset = second.file_offset.map(|offset| offset + 0x4000);
+    rival.scanned.tables.push(second);
+    rival.entry_objects.push(rival.entry_objects[0].clone());
+    rival.forward_verified.push(rival.forward_verified[0].clone());
+    assert!(rival.scanned.tables_scan_finished);
+    let delta = look_again(&mut plan, &rival);
+    assert_eq!(delta.replace.len(), reading(&before));
+    assert_eq!(reading(&plan), 0);
+    for (now, old) in plan.slots.iter().zip(&before.slots) {
+        let expected = match before.argument_reads(old) {
+            ArgumentReads::Always => ArgumentReads::AtFirst,
+            other => other,
+        };
+        assert_eq!(plan.argument_reads(now), expected, "{:?}", now.names);
+    }
+
+    // The proof is back, but the attached probes stay as they are.
+    look_again(&mut plan, &sole_complete_module());
+    let sign = plan.slots.iter().find(|slot| slot.names == ["C_SignInit"]).unwrap();
+    assert!(sign.semantic_authorized);
+    assert_eq!(plan.argument_reads(sign), ArgumentReads::AtFirst);
 }

@@ -13,7 +13,6 @@ fn target(name: &'static str, object: u32, file_offset: u64) -> Target<'static> 
         fork_safe: false,
         semantic_authorized: false,
         standard_layout_evidence: None,
-        reproven_unfinished: false,
         name_authorized: false,
         unproven: Some(UnprovenNames::HeuristicTable),
         table: None,
@@ -42,7 +41,6 @@ fn piece(
         entries_seen: targets.len() + skipped.len(),
         targets,
         skipped,
-        table_notes: Vec::new(),
         scan_evidence: None,
     }
 }

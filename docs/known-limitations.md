@@ -701,11 +701,13 @@ Since: v0.7.1 behaves the same. Fix: planned.
 <a id="ki-36"></a>
 ### KI-36: A stop can drop the last inventory calls without counting them
 
-Pressing Ctrl-C twice, or a stop that takes longer than about 13 s, can
-drop the last calls of an inventory capture; the report names the stop but
-does not count the dropped calls. With `--key-operations`, entries still
-open at stop now dispose as counted stop-loss in the gap instead of
-abandoning the finish.
+Pressing Ctrl-C twice, or a stop that takes longer than about 13 s, can drop
+the last calls from the plain usage counts of an inventory capture; the report
+names the stop but does not count these. Calls that were read for the
+mechanisms and key operations are counted since 0.8.3: those the report cannot
+tell are one row, `N calls were read but could not be told when the recording
+ended`. With `--key-operations`, entries still open at stop now dispose as
+counted stop-loss in the gap instead of abandoning the finish.
 
 Since: the inventory half behaves the same in v0.7.1; key-ops stop-loss
 counting is new in 0.7.2. Fix for the inventory half: planned.
@@ -2329,21 +2331,22 @@ does not stop the lane on its own. It never hangs, and the plain
 per-call counts are unaffected.
 
 The calls that have no key-operation row are also listed by process, with
-their number and the reason. `calls without a proven provider load` lists
-the calls of `semantic calls unrouted` again, for every process that is
-known: the latter is the total, so do not add the two. `calls missing from
-the key operations` has the other calls that reached no row: the load could
-not be confirmed in time, the record did not fit its process and provider,
-the function could not be matched to a key operation, or more came at once
-than one step takes. Those of a process that is not known share one row
-without a process. When a recording had to be given up at its end, one row
-says `N calls were read but could not be told when the recording ended`;
-their processes are not known any more. If the last records could not be read,
-one more row says that more calls may be missing, without a number. Version
-0.8.2 and older did not tell of these calls. Up to 64 processes are
-named for each reason; the calls of the others are in one more row. The
-plain usage counts are not affected. The key-operation rows do not say when
-their recording began, so calls made before it are not named there.
+their number and the reason. `calls without a proven provider load` lists the
+calls of `semantic calls unrouted` again, for every process that is known: the
+latter is the total, so do not add the two. `calls missing from the key
+operations` has the other calls that reached no row: the load could not be
+confirmed in time, the record did not fit its process and provider, the
+function could not be matched to a key operation, or more came at once than
+one step takes. Those of a process that is not known share one row without a
+process. When a recording had to be given up at its end, or when more calls
+were waiting at the stop than are read in order, one row says `N calls were
+read but could not be told when the recording ended`; their processes are not
+known any more. If the last records could not be read, one more row says that
+more calls may be missing, without a number. Version 0.8.2 and older did not
+tell of these calls. Up to 64 processes are named for each reason; the calls
+of the others are in one more row. The plain usage counts are not affected.
+The key-operation rows do not say when their recording began, so calls made
+before it are not named there.
 
 The memory of refused processes holds 16,448 entries. Past that, every
 new untracked caller keeps the plain per-call view with the same

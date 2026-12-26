@@ -98,14 +98,15 @@ versioned separately and are opaque, exact dispatch keys.
   number. Both are now listed under the program that made them, with their
   number and the reason; calls that reached no row at all have the new gap
   `calls missing from the key operations`.
-- When a recording with `inventory --key-operations` had to give up its last
-  results at the stop, calls that were not worked through by then were missing
-  from the key operations without a word. Version 0.8.2 has this fault too.
-  Every call is now counted when it is read, and those the report cannot tell
-  are one row of the same gap: `N calls were read but could not be told when
-  the recording ended`. The line `semantic calls:` ends with the calls that
-  are no key operation, such as `C_GetFunctionList`, in place of
-  `calls not accepted`.
+- When a recording with `inventory` had to give up its last results at the
+  stop, calls that were not worked through by then were missing from the
+  mechanisms and the key operations without a word. The same happened, also
+  without `--key-operations`, when more calls were waiting at the stop than
+  are read in order. Version 0.8.2 has both faults too. Every call is now
+  counted when it is read, and those the report cannot tell are one row of the
+  same gap: `N calls were read but could not be told when the recording
+  ended`. The line `semantic calls:` ends with the calls that are no key
+  operation, such as `C_GetFunctionList`, in place of `calls not accepted`.
 - `inventory --event-log` with a bare file name such as `events.jsonl`, in a
   directory where an earlier run had left rotated files, lost the event log
   at the first rotation: the run numbered its rotations from 1 again, found

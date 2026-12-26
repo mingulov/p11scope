@@ -482,8 +482,9 @@ pub(in crate::inventory_present) fn concise_short_lived_pointer(
 }
 
 /// One sentence for each library with hooks that were not set when the
-/// capture ended, from the stop summary of its waiting endpoints. Endpoints
-/// that belong to no listed library are one sum.
+/// capture ended: from the stop summary of its waiting endpoints, or, when the
+/// capture ended before any of them was tried, from the state of its rows.
+/// Endpoints that belong to no listed library are one sum.
 pub(in crate::inventory_present) fn concise_unset_hook_lines(
     presentation: &Presentation,
 ) -> Vec<String> {
@@ -497,6 +498,25 @@ pub(in crate::inventory_present) fn concise_unset_hook_lines(
         match gap.module {
             Some(module) => *of_library.entry(module).or_default() += waiting,
             None => other = other.saturating_add(waiting),
+        }
+    }
+    for module in &presentation.modules {
+        let hooks = module.admission_endpoints.unwrap_or(0) as u64;
+        let mut rows = presentation
+            .edges
+            .iter()
+            .filter(|edge| edge.module == module.id)
+            .peekable();
+        let none_set = module.admission == AdmissionState::Admitted
+            && module.admission_reasons.is_empty()
+            && hooks > 0
+            && rows.peek().is_some()
+            && rows.all(|edge| {
+                edge.entry_count == 0
+                    && edge.coverage == UseCoverage::Unknown(UnknownReason::NotAttached)
+            });
+        if none_set {
+            of_library.entry(module.id).or_insert(hooks);
         }
     }
     let mut lines: Vec<String> = of_library

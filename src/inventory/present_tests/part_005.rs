@@ -609,6 +609,41 @@ fn concise_inventory_names_each_library_that_was_not_counted() {
     assert!(!out.contains("still deferred at stop"), "{out}");
 }
 
+/// The capture can end before any hook of a library was tried: no gap names
+/// the library then, only its rows do.
+#[test]
+fn concise_inventory_names_a_library_whose_hooks_were_never_tried() {
+    let harness = varied_harness();
+    let mut presentation = capture_for(&harness, &harness.render());
+    presentation.gaps.clear();
+    presentation.edges.truncate(1);
+    let module = presentation.edges[0].module;
+    let edge = &mut presentation.edges[0];
+    edge.entry_count = 0;
+    edge.coverage = UseCoverage::Unknown(UnknownReason::NotAttached);
+    edge.earlier_calls = None;
+    let line = format!(
+        "calls of {} were not counted: its hooks were not set before the capture ended",
+        module_display_name(&presentation, module)
+    );
+    for (hooks, told) in [(68, true), (0, false)] {
+        let view = presentation
+            .modules
+            .iter_mut()
+            .find(|view| view.id == module);
+        let view = view.unwrap();
+        view.admission = AdmissionState::Admitted;
+        view.admission_reasons.clear();
+        view.admission_endpoints = Some(hooks);
+        let out = render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Concise);
+        assert_eq!(
+            out.lines().any(|told| told == line),
+            told,
+            "{hooks}:\n{out}"
+        );
+    }
+}
+
 /// Once the counting has ended, a counted row says for how long it counted
 /// and how long ago that ended, not that it has counted until the report.
 #[test]

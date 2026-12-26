@@ -59,7 +59,6 @@
    "scripts/run-flake-quarantine.sh",
    "scripts/demo.sh",
    "scripts/demo/*",
-   "scripts/tsprobe.sh",
    "scripts/ci/assemble-package-diag.sh"
   ],
   "canary": [
@@ -100,7 +99,6 @@
    "scripts/run-flake-quarantine.sh",
    "scripts/demo.sh",
    "scripts/demo/*",
-   "scripts/tsprobe.sh",
    "scripts/ci/assemble-package-diag.sh"
   ],
   "known": [

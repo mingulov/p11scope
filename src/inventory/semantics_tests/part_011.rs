@@ -726,8 +726,8 @@ fn retired_subset_edged_callers_without_refusals_stay_silent_for_refused_admissi
         })
         .expect("the terminal call discloses the counted gap");
     assert!(
-        found.reason.contains("exited before semantic admission"),
-        "the timing miss keeps its exit wording: {}",
+        found.reason.contains("before semantic admission"),
+        "the timing miss keeps its wording: {}",
         found.reason
     );
 }

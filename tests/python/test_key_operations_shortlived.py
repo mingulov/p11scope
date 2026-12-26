@@ -62,7 +62,7 @@ case $scenario in
         edges='[{"caller": "c0", "module": "m0"}]'
         insts='[{"caller": "c1", "module": "m0"}]'
         sedges='[{"caller": "c1", "module": "m0", "api_returns": {"count": null}}]'
-        gaps='[{"subject": "callers never admitted", "reason": "1 caller(s) with provider edges exited before semantic admission; their way"}, {"subject": "admitted callers with no joined calls", "reason": "1 admitted caller(s) exited with zero joined calls; none joined"}]'
+        gaps='[{"subject": "callers never admitted", "reason": "1 caller(s) with provider edges ended, or started another program, before semantic admission; their way"}, {"subject": "admitted callers with no joined calls", "reason": "1 admitted caller(s) ended, or started another program, with zero joined calls; none joined"}]'
         supp=0 ;;
     no-miss)
         callers="$(caller c0 true "$fixture")"
@@ -83,7 +83,7 @@ case $scenario in
         edges='[{"caller": "c0", "module": "m0"}, {"caller": "c1", "module": "m0"}]'
         insts='[]'
         sedges='[]'
-        gaps='[{"subject": "callers never admitted", "reason": "1 caller(s) with provider edges exited before semantic admission; their way"}, {"subject": "callers refused admission", "reason": "1 caller(s) with provider edges were refused semantic admission; their way"}]'
+        gaps='[{"subject": "callers never admitted", "reason": "1 caller(s) with provider edges ended, or started another program, before semantic admission; their way"}, {"subject": "callers refused admission", "reason": "1 caller(s) with provider edges were refused semantic admission; their way"}]'
         supp=0 ;;
     undercount)
         callers="$(caller c0 true "$fixture"),$(caller c1 true "$fixture")"

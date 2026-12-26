@@ -464,7 +464,7 @@ mod joint_ledger_parse_tests {
         assert!(
             check(
                 "/var/tmp/p11scope-ws-tmp/h3loss/live-joint-held.so",
-                "not mapped in the target",
+                crate::discovery::scan::HINT_NOT_MAPPED_REASON,
             )
             .is_ok(),
             "a bare path subject is not a label"

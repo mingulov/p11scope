@@ -1648,8 +1648,8 @@ while the program runs. p11scope counts the calls through such a table but
 does not read their arguments, because no file shows how the table is laid
 out. The text report names the layer after `Calls only:`. The mechanisms and
 sessions in the report are those of the provider behind it, for example
-`libsofthsm2.so`, when p11scope sees that provider. When it does not see it,
-for example because the provider runs on another machine, they are unknown.
+`libsofthsm2.so`, when p11scope sees that provider. They are unknown when it
+does not, for example with a provider that is reached over the network.
 
 The same holds for a provider that exports `C_GetFunctionList` and none of its
 other functions, and has no PKCS#11 3.x interface: p11scope attaches to it

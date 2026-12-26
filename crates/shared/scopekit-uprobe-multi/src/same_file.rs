@@ -312,9 +312,9 @@ mod tests {
     #[test]
     fn a_hook_tells_one_file_from_a_copy() {
         let dir = tempfile_dir("tells");
-        let program = std::env::current_exe().unwrap();
         let (one, copy, link) = (dir.join("one"), dir.join("copy"), dir.join("link"));
-        std::fs::copy(program, &one).unwrap();
+        // Any bytes will do: nobody runs or maps the file.
+        std::fs::write(&one, [0x90; 8192]).unwrap();
         std::fs::copy(&one, &copy).unwrap();
         std::fs::hard_link(&one, &link).unwrap();
         let bytes = std::fs::read(&one).unwrap();

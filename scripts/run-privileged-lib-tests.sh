@@ -963,6 +963,7 @@ manifest_getter_privileged_tests::privileged_getter_only_manifest_function_list_
 # getter-only provider (hidden table functions, the kryoptic shape)
 # must have their table calls counted without a manifest.
 run_learned_tables_privileged_tests::privileged_run_default_learns_tables_for_a_getter_only_provider
+run_learned_tables_privileged_tests::privileged_run_counts_the_first_process_that_loads_a_provider
 # sudo -o ownership: reports created in an invoker-owned directory are
 # handed to SUDO_UID:SUDO_GID (0600); elsewhere they stay root-owned.
 output::tests::privileged_sudo_output_reports_are_owned_by_the_invoker

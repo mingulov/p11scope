@@ -752,6 +752,47 @@ fn privileged_run_default_learns_tables_for_a_getter_only_provider() -> Result<(
     Ok(())
 }
 
+/// The first program that uses a provider is counted too. It is a second
+/// process, it calls hidden functions at once after its load and it ends: the
+/// way of Firefox's network process with its own library.
+#[test]
+#[ignore = "privileged: default run counts the calls of the first short process that loads a getter-only provider"]
+fn privileged_run_counts_the_first_process_that_loads_a_provider() -> Result<()> {
+    let observer = observer_binary()?;
+    // Under /tmp for the reason named in the cell above.
+    let dir = tempfile::TempDir::new_in("/tmp")?;
+    let open_to_all = || std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(dir.path(), open_to_all())?;
+    let (library, worker) = build_fixtures(dir.path())?;
+    for path in [&library, &worker] {
+        std::fs::set_permissions(path, open_to_all())?;
+    }
+    let report = dir.path().join("run.json");
+    // `; true` keeps the shell, so that the worker is a process of its own.
+    let script = format!("'{}' '{}' 10 0 0; true", worker.display(), library.display());
+    let output = Command::new(&observer)
+        .args(["run", "--user", "root", "-o"])
+        .arg(&report)
+        .args(["--", "sh", "-c", &script])
+        .output()
+        .context("running the observer")?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    ensure!(output.status.success(), "run exited {}", output.status);
+    ensure!(text.contains("table_calls=10"), "the worker failed: {text}");
+    let report: serde_json::Value = serde_json::from_slice(&std::fs::read(&report)?)?;
+    let functions = report["functions"].as_array().context("no functions")?;
+    let calls: u64 = functions
+        .iter()
+        .filter(|function| {
+            let names = function["names"].as_array();
+            names.is_some_and(|names| names.iter().any(|name| name == "C_Initialize"))
+        })
+        .filter_map(|function| function["calls"].as_u64())
+        .sum();
+    ensure!(calls == 10, "{calls} of 10 calls are counted: {text}");
+    Ok(())
+}
+
 /// The worker alone (no observer) prints a sane ledger: the negative
 /// control that a cell failure is the observer's, not the fixture's.
 #[test]

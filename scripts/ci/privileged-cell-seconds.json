@@ -331,6 +331,7 @@
 "regress071_privileged_tests::privileged_profile_system_newcomer_flood_exact_lp64": 273,
 "run::tests::privileged_spawned_child_home_matches_the_target_passwd_row": 0,
 "run::tests::startup_stop_in_host_window_refuses_and_leaves_no_temp": 0,
+"run_learned_tables_privileged_tests::privileged_run_counts_the_first_process_that_loads_a_provider": 5,
 "run_learned_tables_privileged_tests::privileged_run_default_learns_tables_for_a_getter_only_provider": 14,
 "scope::tests::privileged_run_cgroup_create_under_observer_stays_nested": 0,
 "scope::tests::privileged_run_cgroup_place_moves_a_real_child": 0,

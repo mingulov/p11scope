@@ -1511,6 +1511,12 @@
     },
     {
       "file": "src/run_learned_tables_privileged_tests.rs",
+      "path": "run_learned_tables_privileged_tests::privileged_run_counts_the_first_process_that_loads_a_provider",
+      "reason": "privileged: default run counts the calls of the first short process that loads a getter-only provider",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/run_learned_tables_privileged_tests.rs",
       "path": "run_learned_tables_privileged_tests::privileged_run_default_learns_tables_for_a_getter_only_provider",
       "reason": "privileged: default run over short-lived workers learns a getter-only provider's tables and counts their table calls",
       "cell": "privileged"

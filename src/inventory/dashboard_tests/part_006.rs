@@ -584,6 +584,25 @@ fn pty_promotion_cut_frame_clears_until_repair() {
             Err(_) => std::thread::sleep(Duration::from_millis(5)),
         }
     }
+    // The room that the reads made reaches the writing side only when a
+    // worker of the kernel moved the bytes along, on a busy machine later
+    // than a frame waits. Until then the frame would be shed whole.
+    // A short look each time: a waiting poll is not woken by the reads.
+    let slave = terminal.pty.slave.as_raw_fd();
+    let takes_bytes = || {
+        let mut room = libc::pollfd {
+            fd: slave,
+            events: libc::POLLOUT,
+            revents: 0,
+        };
+        // SAFETY: one live pollfd.
+        unsafe { libc::poll(&mut room, 1, 0) == 1 }
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while !takes_bytes() {
+        assert!(std::time::Instant::now() < deadline, "the pty takes bytes again");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     terminal.display.offer(varied_presentation());
     terminal.repaint_now();
     let account = terminal.display.account().terminal;

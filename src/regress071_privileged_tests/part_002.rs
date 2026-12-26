@@ -559,8 +559,7 @@ const R071C_EVIDENCE_DIR_ENV: &str = "P11SCOPE_TASK4_EVIDENCE_DIR";
 /// The schema subject of the owned module's unidentified-caller
 /// witness gap (the producer's `UNBOUND_USE_SUBJECT`, which is not
 /// visible outside its module). Tier-one gap relevance keys on this
-/// plus the typed `module` field; drift-pinned by
-/// `shortlived_stream_witness_subject_matches_producer`.
+/// plus the typed `module` field.
 const R071C_UNBOUND_WITNESS_SUBJECT: &str = "used by an unidentified caller image";
 
 /// Cap a JSON array value to `max` entries, returning (kept, total).

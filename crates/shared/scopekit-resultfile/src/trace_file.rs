@@ -8,9 +8,7 @@ use super::*;
 /// stream ends with a checked `finish` through the same
 /// write-or-recover routine as mid-stream writes — drop never does
 /// the last write (destructor flush errors are ignored). Buffered
-/// sinks also carry a test-build drop guard; the
-/// `every_buffered_report_sink_finishes_explicitly` test pins both
-/// halves mechanically.
+/// sinks also carry a test-build drop guard.
 pub trait FinishReportStream {
     /// Flushes the buffered tail, saving through the shared routine
     /// on failure; marks the stream finished even when it fails (the

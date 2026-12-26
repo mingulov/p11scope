@@ -798,9 +798,7 @@ fn refused_program_start_stays_within_the_stderr_bound() {
     // CLI level: the same wrappers `run`/`capture` (run.rs "starting
     // attach session") and `main` ("p11scope: {e:#}") apply, mirrored
     // here because the binary entry point is not callable from a unit
-    // test. The mirror reads the pinned constants above, so drift fails
-    // `stderr_bound_mirror_pins_production_wrappers`. The exit code
-    // stays 1.
+    // test. The exit code stays 1.
     let log = format!("{}TAIL-MARKER", "f".repeat(300 * 1024 - 11));
     let error = unsupported_environment_context(
         anyhow::Error::new(aya::programs::ProgramError::LoadError {

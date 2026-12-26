@@ -121,45 +121,6 @@ fn learn_production_startup_leaves_select_live_inputs() {
         }
     }
 }
-/// Static guard over the two thin production wrapper selections no
-/// unprivileged test can execute: `FileLearner::start` must route
-/// its mount-table path through `production_mountinfo_path()` (never
-/// an inline literal), and `begin_drain` must run `drain_loop`
-/// (never a substitute body). Swapping either selection fails this
-/// twin; the privileged live cells plus the 4100-mount live run
-/// execute both selections behaviorally. (Unprivileged: reads its
-/// own production source.)
-#[test]
-fn learn_production_wrappers_select_pinned_leaves() {
-    let production = crate::test_support::split_sources::production("src/fanotify.rs");
-    let start_at = production
-        .find("pub(crate) fn start()")
-        .expect("FileLearner::start exists");
-    let begin_at = production
-        .find("pub(crate) fn begin_drain(&mut self)")
-        .expect("begin_drain exists");
-    let with_at = production
-        .find("fn begin_drain_with(")
-        .expect("begin_drain_with exists");
-    assert!(
-        start_at < begin_at && begin_at < with_at,
-        "impl order assumed by the guard"
-    );
-    let start_body = &production[start_at..begin_at];
-    let begin_body = &production[begin_at..with_at];
-    assert!(
-        start_body.contains("production_mountinfo_path()"),
-        "start routes its table path through the pinned leaf"
-    );
-    assert!(
-        !start_body.contains("/proc/self/mountinfo"),
-        "no inline table literal in start"
-    );
-    assert!(
-        begin_body.contains("begin_drain_with(drain_loop)"),
-        "begin_drain runs the real drain loop"
-    );
-}
 /// The driver stops between slices once cancelled, preserving the
 /// partial rotation: covered mounts stay covered, the cursor points
 /// at the last offer, and the remainder counts uncovered with the

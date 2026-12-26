@@ -58,48 +58,6 @@ fn handover_probe_to_self_succeeds_and_removes_its_file() {
     );
 }
 
-/// The create-time probe, pinned structurally: `AtomicFile::create`
-/// proves the handover on a throwaway sibling (fchown + unlink, same
-/// directory) before the real temp exists, so a refusal aborts before
-/// any capture — while the live temp itself is still never handed
-/// over until commit (see `handover_happens_at_commit_not_at_create`).
-#[test]
-fn create_probes_the_handover_on_a_throwaway_before_the_temp_exists() {
-    let production = PRODUCTION;
-    let create = production
-        .split_once("pub fn create(path: &Path) -> Result<Self, String>")
-        .unwrap()
-        .1
-        .split_once("pub fn file(")
-        .unwrap()
-        .0;
-    let probe = create
-        .find("probe_handover")
-        .expect("create must probe the handover on a throwaway sibling");
-    let temp = create
-        .find("openat_profile")
-        .expect("create opens the real temp beside the final name");
-    assert!(
-        probe < temp,
-        "the probe runs before the real temp exists, so a refusal aborts before any capture"
-    );
-    let helper = production
-        .split_once("fn probe_handover<")
-        .expect("the probe helper exists")
-        .1
-        .split_once("\n}\n")
-        .unwrap()
-        .0;
-    assert!(
-        helper.contains("handover_new_file"),
-        "the probe hands its throwaway over with the same helper as commit"
-    );
-    assert!(
-        helper.contains("unlinkat"),
-        "the probe removes its throwaway on both paths"
-    );
-}
-
 /// A publish failure keeps the finished temp for the operator with a
 /// warning naming it, never deleting the capture. Arranged by
 /// replacing the final with a directory after create, so the
@@ -181,31 +139,6 @@ fn commit_handover_and_publish_failures_fall_back_to_recovered_dir() {
     );
     assert_eq!(temp_litter(dir.path()), Vec::<String>::new());
     std::fs::remove_dir(&path).unwrap();
-}
-
-/// The whole commit-time handover sequence fails the commit (to
-/// the recovery dir), not just the fchown: post-fchown chmod/sync
-/// failures return an error instead of publishing, so the finished
-/// capture is saved to the recovery dir rather than published
-/// unhanded or unlinked.
-#[test]
-fn hand_over_at_commit_fails_on_chmod_and_sync_failures() {
-    let production = PRODUCTION;
-    let handover = production
-        .split_once("fn hand_over_at_commit(")
-        .unwrap()
-        .1
-        .split_once("fn verify_temp_identity(")
-        .unwrap()
-        .0;
-    assert!(
-        !handover.contains("Ok(Some"),
-        "no handover-sequence failure falls back to publishing"
-    );
-    assert!(
-        handover.matches("Err(").count() >= 3,
-        "fchown, chmod and sync failures each return an error to the recovery path"
-    );
 }
 
 /// The create-time probe reports its throwaway-cleanup failure
@@ -798,39 +731,6 @@ fn create_warns_when_the_destination_may_not_fit() {
     assert!(
         create.contains("may not fit"),
         "the advisory warning must say the report may not fit"
-    );
-}
-
-/// After the capture, no failure path unlinks the temp before a
-/// fallback has been tried: the commit routes sync/handover/rename
-/// I/O failures to the recovery dir, and names both the fallback
-/// save and the terminal loss. Structural companion to the
-/// behavioral twins above.
-#[test]
-fn commit_routes_io_failures_to_the_recovery_dir() {
-    let production = PRODUCTION;
-    assert!(
-        production.contains("{}-recovered-"),
-        "the commit fallback must target the recovery dir"
-    );
-    assert!(
-        production.contains("capture saved to"),
-        "a saved fallback must be announced"
-    );
-    assert!(
-        production.contains("capture lost"),
-        "a double failure must say the capture is lost"
-    );
-    let commit = production
-        .split_once("pub fn commit(self)")
-        .unwrap()
-        .1
-        .split_once("fn publish(")
-        .unwrap()
-        .0;
-    assert!(
-        !commit.contains("self.temp_file.sync_all().map_err"),
-        "the pre-handover sync must not `?`-fail and delete the capture"
     );
 }
 

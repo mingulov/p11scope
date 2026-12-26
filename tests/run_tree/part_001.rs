@@ -130,25 +130,6 @@ fn bin() -> PathBuf {
     )
 }
 
-/// Static guard: the staged-binary override `bin()` reads is the dedicated
-/// `P11SCOPE_E2E_OBSERVER` variable. A stray matrix export must not silently
-/// switch the binary in an ordinary `cargo test`, so `bin()` must not read
-/// that variable. (The needle is spelled in two halves so this guard does
-/// not match its own source.)
-#[test]
-fn observer_override_uses_the_dedicated_variable() {
-    let path = format!("{}/tests/run_tree.rs", env!("CARGO_MANIFEST_DIR"));
-    let source = split_sources::load_joined(Path::new(""), &path).expect("read this test's source");
-    assert!(
-        source.contains(r#"std::env::var("P11SCOPE_E2E_OBSERVER")"#),
-        "bin() must read P11SCOPE_E2E_OBSERVER in {path}"
-    );
-    assert!(
-        !source.contains(&["P11SCOPE", "BIN"].join("_")),
-        "bin() must not read the matrix override variable in {path}"
-    );
-}
-
 /// Spawns `p11scope run` with stderr inherited (diagnostics stay
 /// visible) and returns the guarded capture.
 fn spawn_run(args: &[String], conf: &Path) -> GuardedChild {

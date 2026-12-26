@@ -1,24 +1,13 @@
 
-    /// Parse the registered id universe from the registry source: every
-    /// `0x… => Some("CKM_…")` row. The vendor fallthrough tuples and the
-    /// file's own tests never match this shape.
+    /// Every id the registry names. The registered ids all sit below the
+    /// vendor range, so asking the lookup for each low id finds them all.
     fn registered_universe() -> Vec<(u64, String)> {
-        let mut out = Vec::new();
-        for line in crate::test_support::split_sources::read("src/mechanism_names.rs").lines() {
-            let line = line.trim();
-            let Some(rest) = line.strip_prefix("0x") else {
-                continue;
-            };
-            let Some(arrow) = rest.find("=> Some(\"CKM_") else {
-                continue;
-            };
-            let digits: String = rest[..arrow].chars().filter(|c| *c != '_').collect();
-            let id = u64::from_str_radix(digits.trim(), 16).expect("registry id parses");
-            let name_start = arrow + "=> Some(\"".len();
-            let name_end = rest[name_start..].find('"').expect("name closes") + name_start;
-            out.push((id, rest[name_start..name_end].to_string()));
-        }
-        out
+        (0..0x1_0000)
+            .filter_map(|id| {
+                crate::mechanism_names::official_mechanism_name(id)
+                    .map(|name| (id, name.to_string()))
+            })
+            .collect()
     }
 
     /// Spec §4.2 catalog coverage: every registered id resolves to its

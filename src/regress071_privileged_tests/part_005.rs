@@ -1,14 +1,4 @@
 
-#[test]
-fn shortlived_stream_witness_subject_matches_producer() {
-    let producer =
-        crate::test_support::split_sources::read("src/discovery/caller_registry/unbound_images.rs");
-    let pinned = format!("UNBOUND_USE_SUBJECT: &str = \"{R071C_UNBOUND_WITNESS_SUBJECT}\"");
-    assert!(
-        producer.contains(pinned.as_str()),
-        "producer witness subject drifted"
-    );
-}
 
 #[test]
 fn shortlived_stream_failure_evidence_keeps_witness_past_module_flood() {

@@ -23,6 +23,9 @@ owned_state! {
         /// had its one grace frame: if it still bars a later frame, its
         /// return never came and the frame retries toward the void shed.
         unbound_grace_through: std::cell::Cell<u64>,
+        /// Processes refused because nobody asks for their records any more,
+        /// until the owner of the bindings has heard of them.
+        left_over: Vec<(u64, u64)>,
         /// Test-only count of terminal-input checks. Each check re-examines
         /// staging (a full open/refused scan when the barrier is clear), so
         /// settlement must skip it for an already-decided wait.
@@ -104,6 +107,14 @@ impl SealProgress {
         grants
     }
 
+    pub(super) fn note_left_over(&mut self, image: (u64, u64)) {
+        self.left_over.push(image);
+    }
+
+    pub(super) fn take_left_over(&mut self) -> Vec<(u64, u64)> {
+        std::mem::take(&mut self.left_over)
+    }
+
     /// Take the barrier scan in progress; the caller keeps it or lets it go.
     pub(super) fn take_barrier_scan(&mut self) -> Option<BarrierScan> {
         self.barrier_scan.take()
@@ -123,6 +134,7 @@ impl SealProgress {
             seal_awaits_terminal: std::cell::Cell::new(false),
             seal_unbound_in_flight: std::cell::Cell::new(None),
             unbound_grace_through: std::cell::Cell::new(0),
+            left_over: Vec::new(),
             #[cfg(test)]
             awaits_terminal_checks: std::cell::Cell::new(0),
             #[cfg(test)]

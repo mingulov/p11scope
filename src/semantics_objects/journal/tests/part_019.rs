@@ -460,7 +460,7 @@ fn scoped_taint_removal_charges_each_entry_once() {
 
     let mut harness = OwnerHarness::new(image_default());
     let create = function_id("C_CreateObject");
-    let image = (COOKIE + 9, EXEC);
+    let image = (NAMELESS, EXEC);
     for thread in 1..=75u64 {
         let begin = begin_bytes_image(thread, 1, create, 0, image);
         assert_eq!(
@@ -532,7 +532,7 @@ fn scoped_void_runs_bounded_and_resumes_across_yields() {
     let mut harness = OwnerHarness::new(image_default());
     let create = function_id("C_CreateObject");
     for i in 0..75u64 {
-        let image = (COOKIE + 100 + i, EXEC);
+        let image = (NAMELESS, EXEC + 100 + i);
         let begin = begin_bytes_image(1 + i, 1, create, 0, image);
         harness.ingest(&begin);
     }
@@ -683,7 +683,7 @@ fn seal_barrier_check_runs_bounded_and_resumes() {
     assert!(cleared, "the resumed scan clears");
     assert!(calls > 2, "75 opens take several slices, got {calls}");
     // One unbound open barriers at once (early exit, still bounded).
-    let barrier = begin_bytes_image(999, 1, create, 0, (COOKIE + 500, EXEC));
+    let barrier = begin_bytes_image(999, 1, create, 0, (NAMELESS, EXEC));
     harness.ingest(&barrier);
     let mut budget = 1024usize;
     assert_eq!(

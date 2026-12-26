@@ -22,12 +22,15 @@ impl JournalAdapter {
         let unconverted = entry.converted_ticket.is_none();
         let within = entry.begin_ordinal <= frontier;
         if unconverted && within && !self.domains.image_keys().contains_key(&entry.image) {
-            facts.barrier = true;
             let terminated = entry.end.is_some_and(|end| end.ordinal <= frontier)
                 || entry
                     .abandon
                     .is_some_and(|abandon| abandon.ordinal <= frontier);
-            if terminated {
+            let before_all = self.stands_before_all(entry.image);
+            facts.barrier |= before_all;
+            if !before_all {
+                facts.left_over = facts.left_over.or(terminated.then_some(entry.image));
+            } else if terminated {
                 facts.barrier_settled = true;
             } else {
                 facts.barrier_in_flight_min = Some(
@@ -163,9 +166,11 @@ impl JournalAdapter {
         let (key, frontier, birth_cut) = (stamp.key, stamp.frontier, stamp.birth_cut);
         let facts = &mut scan.facts;
         let within = refused.cut <= frontier;
-        if within && !self.domains.image_keys().contains_key(&refused.image) {
+        if within && self.stands_before_all(refused.image) {
             facts.barrier = true;
             facts.barrier_settled = true;
+        } else if within && !self.domains.image_keys().contains_key(&refused.image) {
+            facts.left_over = facts.left_over.or(Some(refused.image));
         }
         let shape = refused.shape();
         let identity = shape.identity;
@@ -386,9 +391,8 @@ impl JournalAdapter {
         at
     }
 
-    /// Whether staged wire truth no bound key can account for sits at
-    /// or below a frontier: an open begin or refused begin whose image
-    /// was never attested. Such entries barrier every seal past them.
+    /// Whether a staged record of an unknown process sits at or below a
+    /// frontier. Such entries barrier every seal past them.
     #[cfg(test)] // Synchronous oracle for the paid seal scan's differential tests.
     pub(in crate::semantics_objects::journal) fn has_unbound_staging(&self, frontier: u64) -> bool {
         self.staged.open().values().any(|entry| {
@@ -398,13 +402,13 @@ impl JournalAdapter {
                 .set(self.sealing.barrier_row_visits.get().saturating_add(1));
             entry.converted_ticket.is_none()
                 && entry.begin_ordinal <= frontier
-                && !self.domains.image_keys().contains_key(&entry.image)
+                && self.stands_before_all(entry.image)
         }) || self.staged.refused().iter().any(|refused| {
             #[cfg(test)]
             self.sealing
                 .barrier_row_visits
                 .set(self.sealing.barrier_row_visits.get().saturating_add(1));
-            refused.cut <= frontier && !self.domains.image_keys().contains_key(&refused.image)
+            refused.cut <= frontier && self.stands_before_all(refused.image)
         })
     }
 

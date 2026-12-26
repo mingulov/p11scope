@@ -24,6 +24,8 @@ use p11scope_ebpf_common::object_wire::{
 use p11scope_ebpf_common::{Event, ImageIdentity, InstanceStamp, MAX_DESCRIPTORS};
 
 pub(crate) const COOKIE: u64 = 71;
+/// In place of [`COOKIE`]: the kernel could not say which process it was.
+const NAMELESS: u64 = 0;
 pub(crate) const EXEC: u64 = 0;
 const PID_TGID: u64 = 0xAAAA_BBBB_CCCC_DDDD;
 pub(crate) const SESSION: u64 = 0x5050_5050_5050_5050;

@@ -299,7 +299,7 @@ impl JournalAdapter {
     }
 
     /// Test-only: stage one unbound refused barrier row at the end of the
-    /// refused table, on a foreign image at `frontier` so it bars every
+    /// refused table, of an unknown process at `frontier` so it bars every
     /// seal past it. A bounded scan must visit every clear before it;
     /// unlike a clear exact-fit, a barrier exact-fit decides at zero
     /// (a retry advances nothing, so no settlement credit is owed).
@@ -311,10 +311,7 @@ impl JournalAdapter {
             .values()
             .next()
             .expect("a retained open entry");
-        let foreign = (
-            template.image.0 ^ 0x5eed_0002,
-            template.image.1 ^ 0x5eed_0002,
-        );
+        let foreign = (0, template.image.1 ^ 0x5eed_0002);
         assert!(
             !self.domains.image_keys.contains_key(&foreign),
             "unbound refused image stays unbound"
@@ -366,8 +363,8 @@ impl JournalAdapter {
 
     /// Test-only: stage one unbound barrier row at the end of the open
     /// table (native `(u64::MAX, 0)`, past every
-    /// [`Self::populate_foreign_open_rows_for_test`] clear), on the same
-    /// foreign image but at `frontier` so it bars every seal past it. A
+    /// [`Self::populate_foreign_open_rows_for_test`] clear), of an unknown
+    /// process at `frontier` so it bars every seal past it. A
     /// bounded scan must visit every clear before it; a cached decision
     /// must spare every same-frame retry the rescan. Its BEGIN is still
     /// in flight at the cut (no terminal), like a live caller's call
@@ -392,7 +389,7 @@ impl JournalAdapter {
             .next()
             .expect("a retained open entry");
         let mut entry = template;
-        entry.image = (template.image.0 ^ 0x5eed_0000, template.image.1);
+        entry.image = (0, template.image.1);
         entry.begin_ordinal = ordinal;
         entry.end = None;
         entry.abandon = None;

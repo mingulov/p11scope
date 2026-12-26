@@ -401,10 +401,10 @@ impl JournalAdapter {
         // covers all retained staged history for the key (conversion
         // proves staged begins, so a cut at or above any of them would
         // certify history the birth excludes; a sibling key's staging
-        // belongs to its own birth). Unclaimed staged history barriers
-        // every seal past it: an entry no bound key can account for is
-        // never silently excluded. It drops only through an explicit
-        // void or a recorded refusal disposal (image taint, disposed
+        // belongs to its own birth). A record of an unknown process
+        // barriers every seal past it; one of another known process does
+        // not. Either is never silently excluded: it drops only through an
+        // explicit void or a recorded refusal disposal (image taint, disposed
         // raw, or refused S1-only subjects), each with its gap and
         // ledger accounting. A birth failure wins even past an early
         // barrier.
@@ -464,7 +464,12 @@ impl JournalAdapter {
         // The decided outcome's own table work (a taint drain, the doom's
         // live set, conversion and pruning) is paid row by row first,
         // resuming across polls under the same stamp.
-        let owed = self.seal_decision_cost(&decision, image);
+        let left_over = facts
+            .left_over
+            .map_or(0, |_| self.taint_cost() + self.staged.open().len());
+        let owed = self
+            .seal_decision_cost(&decision, image)
+            .saturating_add(left_over);
         while !self.prepay_seal_decision(scan, owed, pools.scan()) {
             if !pools.next_slice() {
                 return SealAttempt::Yielded;
@@ -489,9 +494,16 @@ impl JournalAdapter {
             .as_ref()
             .expect("a finished seal scan")
             .disposable;
-        SealAttempt::Decided(self.apply_seal_decision(
+        let sealed = self.apply_seal_decision(
             model, decision, key, bootstrap, frontier, replay, disposable,
-        ))
+        );
+        // One process with each seal: it is paid for above.
+        if sealed.is_ok()
+            && let Some(image) = facts.left_over
+        {
+            self.refuse_left_over(image);
+        }
+        SealAttempt::Decided(sealed)
     }
 
     /// The seal's gates after a clear scan, in their fixed priority:
@@ -619,12 +631,7 @@ impl JournalAdapter {
     ) -> usize {
         let keys = self.domains.image_keys().get(&image).map_or(0, Vec::len);
         match decision {
-            SealDecision::Unmatched(_) | SealDecision::Ambiguous(_) => self
-                .staged
-                .open()
-                .len()
-                .saturating_add(self.staged.refused().len())
-                .saturating_mul(SEAL_TAINT_PASSES),
+            SealDecision::Unmatched(_) | SealDecision::Ambiguous(_) => self.taint_cost(),
             SealDecision::Doom { .. } => keys.saturating_mul(SEAL_DOOM_KEY_PASSES),
             SealDecision::Convert { .. } => self
                 .staged
@@ -643,6 +650,12 @@ impl JournalAdapter {
             | SealDecision::CompletedEra
             | SealDecision::H3Pending => 0,
         }
+    }
+
+    /// Row visits to drop the records of one process.
+    fn taint_cost(&self) -> usize {
+        let rows = self.staged.open().len() + self.staged.refused().len();
+        rows.saturating_mul(SEAL_TAINT_PASSES)
     }
 
     /// Apply one prepaid seal decision.

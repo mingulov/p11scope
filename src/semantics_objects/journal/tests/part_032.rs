@@ -562,8 +562,8 @@ fn assert_stage_profile(counts: &SealStageCounts, gate: SealStageGate) {
     }
 }
 
-/// Seal-stage diagnostics through a real seal: unknown staged
-/// entries barrier the seal, which waits `UnboundStaging` and
+/// Seal-stage diagnostics through a real seal: staged entries of an
+/// unknown process barrier the seal, which waits `UnboundStaging` and
 /// counts exactly that gate. No awaited terminal exists under
 /// unbound staging, so the frame keeps retrying (the void sheds
 /// the barrier).
@@ -576,7 +576,7 @@ fn seal_stage_unbound_staging_counts_through_seal() {
     let create = function_id("C_CreateObject");
     let begin = begin_bytes(1, 1, create, 0);
     scene.ingest(&begin);
-    let strange = begin_bytes_image(2, 1, create, 0, (COOKIE + 9, EXEC));
+    let strange = begin_bytes_image(2, 1, create, 0, (NAMELESS, EXEC));
     scene.ingest(&strange);
     scene.ingest(&end_bytes(&begin, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
     let bootstrap = scene.bootstrap(proof, 0);

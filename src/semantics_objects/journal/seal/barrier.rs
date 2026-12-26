@@ -5,9 +5,48 @@
 use super::*;
 
 impl JournalAdapter {
-    /// Whether a seal barrier stands: unbound staging (an open or
-    /// refused begin whose image was never attested) at or below the
-    /// consumed frontier. Such entries barrier every seal past them.
+    /// Whether a staged record stands before every key history: no history
+    /// has it, and nobody can say which process made the call. A record of a
+    /// known process is no part of another one's history: its call may still
+    /// run, or its own history takes it later.
+    pub(in crate::semantics_objects::journal) fn stands_before_all(
+        &self,
+        image: (u64, u64),
+    ) -> bool {
+        image.0 == 0 && !self.domains.image_keys().contains_key(&image)
+    }
+
+    /// Refuse a process whose call is over and decided without a history that
+    /// could take its record: nobody asks for the record any more. The process
+    /// may be accepted again, with a history that begins behind it, unless the
+    /// abandoned call may still change something.
+    pub(in crate::semantics_objects::journal) fn refuse_left_over(&mut self, image: (u64, u64)) {
+        let goes_on = self.staged.open().values().any(|entry| {
+            let abandoned = entry.abandon.as_ref().filter(|_| entry.image == image);
+            abandoned.is_some_and(|staged| {
+                let reason = staged.abandon.reason();
+                abandon_disposition(reason) == Some(AbandonDisposition::UnboundedInvalidation)
+                    && !Self::abandon_proves_frame_dead(reason)
+            })
+        });
+        if !self.refuse_other_caller_image(image) {
+            return;
+        }
+        if goes_on {
+            self.promote_image_taint(image);
+        } else {
+            self.sealing.note_left_over(image);
+        }
+    }
+
+    /// The processes refused that way since the last call.
+    pub(crate) fn take_left_over(&mut self) -> Vec<(u64, u64)> {
+        self.sealing.take_left_over()
+    }
+
+    /// Whether a seal barrier stands: a staged record of an unknown
+    /// process ([`Self::stands_before_all`]) at or below the consumed
+    /// frontier. Such entries barrier every seal past them.
     /// The watchdog consults this before parking: barrier-stuck
     /// consumers trip into re-arm and scoped void (which sheds the
     /// barrier) instead of parking (which would degrade them every
@@ -119,7 +158,7 @@ impl JournalAdapter {
                     scan.open_after = Some(*key);
                     if entry.converted_ticket.is_none()
                         && entry.begin_ordinal <= frontier
-                        && !self.domains.image_keys().contains_key(&entry.image)
+                        && self.stands_before_all(entry.image)
                     {
                         *budget = budget.saturating_sub(examined);
                         self.sealing.drop_barrier_scan();
@@ -137,9 +176,7 @@ impl JournalAdapter {
                     let refused = &self.staged.refused()[scan.refused_index];
                     scan.refused_index += 1;
                     examined += 1;
-                    if refused.cut <= frontier
-                        && !self.domains.image_keys().contains_key(&refused.image)
-                    {
+                    if refused.cut <= frontier && self.stands_before_all(refused.image) {
                         *budget = budget.saturating_sub(examined);
                         self.sealing.drop_barrier_scan();
                         return BarrierCheck::Barrier;

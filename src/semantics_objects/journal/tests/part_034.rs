@@ -1,20 +1,16 @@
 
-/// Finding 2, semantic twin: a latched barrier drops when the
-/// barring image gains its key (the cached Barrier would hold the
-/// seal forever).
+/// A remembered barrier is judged again once any process gains a key: an
+/// answer kept from before would hold the seal forever. The record of a
+/// process nobody can name still bars.
 #[test]
-fn seal_scan_barrier_drops_when_the_image_gains_a_key() {
+fn seal_scan_barrier_is_judged_again_when_a_process_gains_a_key() {
     use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;
     let mut scene = Scene::new(image_default());
     let proof = scene.attest();
     let create = function_id("C_CreateObject");
     let begin = begin_bytes(1, 1, create, 0);
     scene.ingest(&begin);
-    let strange_image = ImageIdentity {
-        task_cookie: COOKIE + 9,
-        exec_id: EXEC,
-    };
-    let strange = begin_bytes_image(2, 1, create, 0, (COOKIE + 9, EXEC));
+    let strange = begin_bytes_image(2, 1, create, 0, (NAMELESS, EXEC));
     scene.ingest(&strange);
     scene.ingest(&end_bytes(&begin, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
     let bootstrap = scene.bootstrap(proof, 0);
@@ -29,14 +25,17 @@ fn seal_scan_barrier_drops_when_the_image_gains_a_key() {
         (BarrierCheck::Barrier, 0),
         "the latch answers retries"
     );
-    let mut other = AttestationFixture::new(strange_image);
+    let mut other = AttestationFixture::new(ImageIdentity {
+        task_cookie: COOKIE + 9,
+        exec_id: EXEC,
+    });
     scene
         .adapter
         .attest_key(&other.admit())
-        .expect("the barring image attests");
+        .expect("another process attests");
     let (check, visits) = metered_scan(&scene, &audit, &bootstrap, &mut state, usize::MAX);
-    assert_ne!(check, BarrierCheck::Barrier, "a bound image no longer bars");
-    assert!(visits > 0, "the stale latch was rescanned");
+    assert_eq!(check, BarrierCheck::Barrier, "nobody named the process");
+    assert!(visits > 0, "the old answer was judged again");
 }
 
 /// Finding 2, semantic twin: a completed Clear rescans after a new

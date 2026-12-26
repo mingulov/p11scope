@@ -206,6 +206,8 @@ pub(super) struct SealScanFacts {
     /// inherited fallback fence, with staged rows it never visited:
     /// straddlers past the charge are unknown, not absent.
     pub(super) straddlers_unscanned: bool,
+    /// A process without a history left a record of a call that is over.
+    pub(super) left_over: Option<(u64, u64)>,
     pub(super) barrier: bool,
     /// Some barrier row is settled history this frame already holds:
     /// an unbound open BEGIN with its terminal at or below the
@@ -240,6 +242,7 @@ impl Default for SealScanFacts {
             birth_mismatch: false,
             straddler_begin: None,
             straddlers_unscanned: false,
+            left_over: None,
             barrier: false,
             barrier_settled: false,
             barrier_in_flight_min: None,

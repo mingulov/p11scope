@@ -540,10 +540,16 @@ const FOREIGN: ImageIdentity = ImageIdentity {
     exec_id: 0,
 };
 
+/// A process the kernel could not name.
+const NAMELESS: ImageIdentity = ImageIdentity {
+    task_cookie: 0,
+    exec_id: 0,
+};
+
 /// Stage a call from a foreign process that never becomes a caller: its
 /// image is known only while the call is encoded. A finished call reaches
 /// S1, which sheds it as unobserved; an in-flight call (BEGIN only) is
-/// journal staging S1 never sees.
+/// journal staging S1 never sees, and nobody knows whose it is.
 fn push_unbound_foreign_call(
     fixture: &mut MachineScene,
     sequence: u64,
@@ -561,7 +567,7 @@ fn push_unbound_foreign_call(
         .borrow_mut()
         .io
         .targets
-        .insert(foreign.id(), (pin, FOREIGN));
+        .insert(foreign.id(), (pin, if finished { FOREIGN } else { NAMELESS }));
     if finished {
         fixture
             .scene
@@ -658,7 +664,7 @@ fn joint_machine_retry_without_delivery_trips_the_running_bound() {
     }
     assert_eq!(
         unbound_staging(&fixture),
-        std::collections::BTreeSet::from([(184, 0)]),
+        std::collections::BTreeSet::from([(0, 0)]),
         "the foreign call is the only unbound staging"
     );
     assert!(audit_no_progress_gaps(&fixture).is_empty());

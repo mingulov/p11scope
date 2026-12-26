@@ -336,7 +336,7 @@ fn scoped_void_keeps_disjoint_attach_birth_authority() {
         "nothing voided before the scoped break"
     );
     // An unbound barrier the scoped void sheds.
-    let barrier_image = (COOKIE + 2, EXEC + 2);
+    let barrier_image = (NAMELESS, EXEC + 2);
     let barrier = begin_bytes_image(1, 9, create, 0, barrier_image);
     harness.ingest(&barrier);
     assert!(
@@ -456,7 +456,7 @@ fn scoped_void_keeps_disjoint_absence_birth_authority() {
         .expect("healthy key")
         .void_fence;
     // An unbound barrier the scoped void sheds.
-    let barrier_image = (COOKIE + 2, EXEC + 2);
+    let barrier_image = (NAMELESS, EXEC + 2);
     let barrier = begin_bytes_image(1, 9, create, 0, barrier_image);
     harness.ingest(&barrier);
     assert!(
@@ -521,7 +521,7 @@ fn scoped_break_is_retried_after_temporary_pool_refusal() {
     let mut harness = OwnerHarness::new(image_default());
     let create = function_id("C_CreateObject");
     let proof = harness.attest();
-    let barrier_image = (COOKIE + 2, EXEC + 2);
+    let barrier_image = (NAMELESS, EXEC + 2);
     let barrier = begin_bytes_image(1, 9, create, 0, barrier_image);
     harness.ingest(&barrier);
     assert!(
@@ -602,12 +602,11 @@ fn scoped_break_is_retried_after_temporary_pool_refusal() {
 }
 
 #[test]
-fn scoped_barrier_shed_preserves_unbounded_abandonment() {
-    // A collision ABANDON on an unbound barrier open is already
+fn a_scoped_void_leaves_the_abandoned_call_of_another_process() {
+    // A collision ABANDON on an unbound open is already
     // evidence of a provider effect with no known end. The scoped
-    // void sheds the barrier but must preserve the permanent
-    // image taint (like the stream path), so later attestation
-    // refuses instead of rebirthing past erased evidence.
+    // void is about other processes: it must not erase that
+    // evidence, or this process could begin a history past it.
     use p11scope_ebpf_common::object_journal::JOURNAL_REASON_ENTRY_COLLISION;
 
     use super::joint_driver::JointVoidScope;
@@ -622,13 +621,9 @@ fn scoped_barrier_shed_preserves_unbounded_abandonment() {
         JournalDisposition::AbandonStaged,
         "the collision abandonment stages"
     );
-    assert!(
-        harness.owner.adapter().has_seal_barrier(),
-        "the unbound open bars seals before the void"
-    );
     harness.owner.adapter_mut().stream.stream_broken = false;
     // No stuck rows survive to name (their history went with the
-    // rows); the void still sheds the seal-barring unbound staging.
+    // rows).
     harness.owner.break_scoped_after_running_abandon(&[]);
     assert_eq!(
         harness.owner.void_ingest_break(),
@@ -640,23 +635,10 @@ fn scoped_barrier_shed_preserves_unbounded_abandonment() {
         Some(JointVoidScope::Scoped),
         "the probe takes the scoped branch"
     );
-    assert!(
-        !harness.owner.adapter().has_seal_barrier(),
-        "the scoped void sheds the unbound barrier"
-    );
-    assert!(
-        harness
-            .owner
-            .adapter()
-            .image_tainted_for_test((COOKIE, EXEC)),
-        "the erased unbounded abandonment taints its image"
-    );
-    let admitted = harness.fixture.admit();
-    assert_eq!(
-        harness.owner.adapter_mut().attest_key(&admitted),
-        Err(AttestationRefusal::ImageTainted),
-        "the abandoned image never rebirths"
-    );
+    let mut records = harness.owner.adapter().staged.open.values();
+    let kept = records.next().expect("the record stays");
+    assert_eq!(kept.image, (COOKIE, EXEC));
+    assert!(kept.abandon.is_some(), "with its abandonment");
 }
 
 #[test]

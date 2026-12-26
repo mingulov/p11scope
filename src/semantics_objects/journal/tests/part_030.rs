@@ -1,9 +1,9 @@
 
 #[test]
 fn object_journal_unknown_staged_entries_barrier_every_domain() {
-    // C4: a staged BEGIN for an image no key was attested for is not
-    // silently excluded: it barriers every seal past it, and only a
-    // void (which drops it explicitly) recovers the domain.
+    // C4: a staged BEGIN of a process nobody can name is not silently
+    // excluded: it barriers every seal past it, and only a void (which
+    // drops it explicitly) recovers the domain.
     use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;
 
     let mut scene = Scene::new(image_default());
@@ -11,7 +11,7 @@ fn object_journal_unknown_staged_entries_barrier_every_domain() {
     let create = function_id("C_CreateObject");
     let begin = begin_bytes(1, 1, create, 0);
     scene.ingest(&begin);
-    let strange = begin_bytes_image(2, 1, create, 0, (COOKIE + 9, EXEC));
+    let strange = begin_bytes_image(2, 1, create, 0, (NAMELESS, EXEC));
     scene.ingest(&strange);
     scene.ingest(&end_bytes(&begin, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
     let bootstrap = scene.bootstrap(proof, 0);
@@ -52,6 +52,56 @@ fn object_journal_unknown_staged_entries_barrier_every_domain() {
     );
     let resume = BootstrapReceipt::attest(&scene.adapter, &grant).expect("fence absence attests");
     scene.seal_at(&resume, 8).expect("post-void history seals");
+}
+
+/// The record of another known process bars nobody: its call may still run.
+/// Once the call is over and no history took it, the next seal drops it. The
+/// process may begin a history behind it only if the call cannot go on.
+#[test]
+fn a_record_of_another_process_bars_nobody_and_goes_when_its_call_is_over() {
+    use p11scope_ebpf_common::object_journal::{
+        JOURNAL_REASON_ENTRY_COLLISION, JOURNAL_REASON_EXEC_EXIT,
+    };
+    use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;
+
+    let other = (COOKIE + 9, EXEC);
+    for (reason, comes_back) in [
+        (JOURNAL_REASON_EXEC_EXIT, true),
+        (JOURNAL_REASON_ENTRY_COLLISION, false),
+    ] {
+        let mut scene = Scene::new(image_default());
+        let proof = scene.attest();
+        let create = function_id("C_CreateObject");
+        let begin = begin_bytes(1, 1, create, 0);
+        scene.ingest(&begin);
+        scene.ingest(&begin_bytes_image(2, 1, create, 0, other));
+        scene.ingest(&end_bytes(&begin, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
+        let bootstrap = scene.bootstrap(proof, 0);
+        scene.seal(&bootstrap).expect("a running call bars nobody");
+        assert!(!scene.adapter.image_refused(other), "its call still runs");
+        assert_eq!(scene.adapter.staged.open.len(), 1, "its record stays");
+
+        scene.ingest(&abandon_bytes(2, 1, reason, other));
+        let next = begin_bytes(1, 2, create, 0);
+        scene.ingest(&next);
+        scene.ingest(&end_bytes(&next, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 60));
+        scene.attest();
+        scene.seal(&bootstrap).expect("nor does an abandoned one");
+        assert!(scene.adapter.image_refused(other));
+        assert!(scene.adapter.staged.open.is_empty(), "the record is gone");
+        let told = scene.adapter.take_left_over();
+        assert_eq!(told, if comes_back { vec![other] } else { vec![] }, "{reason}");
+        // The owner of the bindings accepts the process now.
+        scene.adapter.untaint_shed_image(other);
+        let mut fixture = AttestationFixture::new(ImageIdentity {
+            task_cookie: other.0,
+            exec_id: other.1,
+        });
+        let begins = scene.adapter.attest_key(&fixture.admit());
+        let refused = begins.err();
+        let wanted = (!comes_back).then_some(AttestationRefusal::ImageTainted);
+        assert_eq!(refused, wanted, "{reason}");
+    }
 }
 
 #[test]
@@ -333,7 +383,7 @@ fn scoped_fenced_sibling_still_blocks_rebirth() {
         );
     }
     // An unbound barrier the scoped void sheds.
-    let barrier_image = (COOKIE + 2, EXEC + 2);
+    let barrier_image = (NAMELESS, EXEC + 2);
     let barrier = begin_bytes_image(1, 9, create, 0, barrier_image);
     harness.ingest(&barrier);
     assert!(

@@ -135,6 +135,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// for the records of that quantum. They are read by now: from here on
     /// its history may begin.
     pub(in super::super) fn accept_bound_after_loss(&mut self, domain: NativeDomainId) {
+        let left_over = self.joint_capture.adapter_mut().take_left_over();
+        self.await_acceptance(domain, left_over);
         self.accept_bound(|of, _| of == domain);
     }
 

@@ -156,7 +156,7 @@ fn joint_seal_unbound_staging_stays_retry() {
     }
     assert_eq!(
         unbound_staging(&fixture),
-        std::collections::BTreeSet::from([(184, 0)]),
+        std::collections::BTreeSet::from([(0, 0)]),
         "the foreign call is the only unbound staging"
     );
     let adapter = fixture

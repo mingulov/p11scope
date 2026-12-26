@@ -311,7 +311,8 @@ fn coordinator_scan_start_mint_follows_the_seal_admission() {
         pinned(&peek),
         BTreeSet::from([stayed_id, churn_id, stray_id])
     );
-    coordinator.set_scan_mint_admission(Some(BTreeSet::from([stayed_key])));
+    let stayed_path = stayed.manifest.module_path.clone();
+    coordinator.set_scan_mint_admission(Some(BTreeMap::from([(stayed_key, stayed_path)])));
     let admitted = coordinator
         .prepare_scan_semantic_subset()
         .subset

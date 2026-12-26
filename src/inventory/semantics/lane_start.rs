@@ -3,6 +3,7 @@
 //! split-from: src/inventory/semantics.rs
 
 use super::*;
+use crate::attach::JudgedFiles;
 
 impl AttestedSemanticLane {
     pub(crate) fn with_pending_h3_continuation<R>(
@@ -122,7 +123,10 @@ impl AttestedSemanticLane {
         if convert_subset.plan().slots.is_empty() {
             return Err((session, SemanticRefusal::Unattested));
         }
-        if session.validate_semantic_set(&attached).is_err() {
+        if session
+            .validate_semantic_set(&attached, JudgedFiles::All)
+            .is_err()
+        {
             return Err((
                 session,
                 SemanticRefusal::Attachment(AttachmentSite::LiveRevalidate),

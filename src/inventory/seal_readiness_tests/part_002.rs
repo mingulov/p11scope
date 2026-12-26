@@ -1,6 +1,6 @@
 /// Plumbing twin for the defensive missing-provider disclosure: an
 /// admitted provider absent from the start mint is named at the
-/// seat ("changed before per-key tracking started"), never narrowed
+/// seat ("could not be used when per-key tracking started"), never narrowed
 /// out silently; the other admitted provider seats. Production
 /// peeks and mints read one stashed scan, so the test swaps the
 /// stash through a mint hook; it is not the in-place file-change
@@ -65,9 +65,9 @@ fn deferred_scan_seal_names_an_admitted_provider_changed_before_the_mint() {
         gaps_for_subject(driver.coordinator_mut(), super::SCAN_SEAL_PENDING_SUBJECT),
         vec![(
             super::SCAN_SEAL_PENDING_SUBJECT.to_string(),
-            super::scan_seal_changed_before_start_reason(&second_path)
+            super::scan_seal_left_out_reason(&second_path, NotTracked::Unusable)
         )],
-        "the changed admitted provider is named at the seat, once"
+        "the admitted provider that is not in the lane is named at the seat, once"
     );
     // A later sighting under its old identity is not named again.
     driver
@@ -216,13 +216,13 @@ fn scan_seal_pending_names_are_capped_and_counted() {
              covers them"
     );
     assert_eq!(
-        super::SeatedLane::Ordinary.changed_reason("/p.so"),
+        super::SeatedLane::Ordinary.left_out_reason("/p.so", NotTracked::Changed),
         "/p.so: changed before the semantic lane started (no instance semantics for it in \
              this run); broad inventory still records its calls, mechanisms and API results \
              where it covers them"
     );
     assert_eq!(
-        super::SeatedLane::KeyTracking.changed_reason("/p.so"),
+        super::SeatedLane::KeyTracking.left_out_reason("/p.so", NotTracked::Changed),
         "/p.so: changed before per-key tracking started (not tracked in this run); broad \
              inventory still records its calls, mechanisms and API results where it covers them"
     );

@@ -3,6 +3,7 @@
 //! split-from: src/inventory/semantics.rs
 
 use super::*;
+use crate::attach::JudgedFiles;
 
 impl AttestedSemanticLane {
     /// Bootstrap from H0's accepted original-custody scan, independent of
@@ -132,20 +133,22 @@ impl AttestedSemanticLane {
         module: &'a ModuleKey,
     ) -> Result<CurrentProviderSubject<'a>, SemanticRefusal> {
         let endpoint = receipt.endpoint();
+        // A changed file of another library is no answer about this one.
+        let judged = JudgedFiles::Of(endpoint.object);
         #[cfg(test)]
         if let Some(test) = self.sub.test_io.as_mut() {
-            test.validate_attachment(&self.subset)?;
+            test.validate_attachment(&self.subset, judged)?;
         } else {
             let live = self.live.as_ref().ok_or(SemanticRefusal::Unavailable)?;
             live.session
-                .validate_semantic_provider(&live.attached, endpoint.object)
+                .validate_semantic_set(&live.attached, judged)
                 .map_err(|_| SemanticRefusal::Attachment(AttachmentSite::AdmissionRevalidate))?;
         }
         #[cfg(not(test))]
         {
             let live = self.live.as_ref().ok_or(SemanticRefusal::Unavailable)?;
             live.session
-                .validate_semantic_provider(&live.attached, endpoint.object)
+                .validate_semantic_set(&live.attached, judged)
                 .map_err(|_| SemanticRefusal::Attachment(AttachmentSite::AdmissionRevalidate))?;
         }
         if receipt.domain() != self.domain

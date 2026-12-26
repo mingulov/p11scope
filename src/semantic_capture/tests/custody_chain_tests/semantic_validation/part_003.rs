@@ -25,7 +25,11 @@ impl LaneTestIo for SharedH0 {
             inspect(&owned.capture, &owned.stash, producers);
         }
     }
-    fn validate_attachment(&mut self, subset: &AttestedSubset) -> Result<(), SemanticRefusal> {
+    fn validate_attachment(
+        &mut self,
+        subset: &AttestedSubset,
+        judged: crate::attach::JudgedFiles,
+    ) -> Result<(), SemanticRefusal> {
         let owned = self.0.borrow();
         for (object, slots) in subset.required() {
             for slot in slots {
@@ -48,7 +52,7 @@ impl LaneTestIo for SharedH0 {
                 if endpoint.object != *object
                     || endpoint.offset != expected.file_offset
                     || !target.same_object_as(subset.pins(), *object)
-                    || target.check_unchanged() != Ok(true)
+                    || judged.covers(*object) && target.check_unchanged() != Ok(true)
                 {
                     return Err(SemanticRefusal::Attachment(
                         crate::inventory_semantics::AttachmentSite::AdmissionRevalidate,

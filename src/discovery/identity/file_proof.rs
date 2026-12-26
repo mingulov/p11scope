@@ -119,6 +119,16 @@ pub(crate) fn answers_by<File: Copy + Ord>(
     deadline: Instant,
     ask: impl Fn(File, Duration) -> Result<FileAnswer, String>,
 ) -> BTreeMap<File, Result<FileAnswer, String>> {
+    answers_unless(files, deadline, &|| false, ask)
+}
+
+/// [`answers_by`] for a wait that the user can stop.
+pub(crate) fn answers_unless<File: Copy + Ord>(
+    files: impl IntoIterator<Item = File>,
+    deadline: Instant,
+    stopped: &dyn Fn() -> bool,
+    ask: impl Fn(File, Duration) -> Result<FileAnswer, String>,
+) -> BTreeMap<File, Result<FileAnswer, String>> {
     const PAUSE: Duration = Duration::from_millis(2);
     let mut given = BTreeMap::new();
     let mut waiting: Vec<File> = files.into_iter().collect();
@@ -133,7 +143,7 @@ pub(crate) fn answers_by<File: Copy + Ord>(
             given.insert(file, answer);
             reading
         });
-        if waiting.is_empty() || crate::clock::now() >= deadline {
+        if waiting.is_empty() || crate::clock::now() >= deadline || stopped() {
             return given;
         }
         if crate::clock::elapsed(&began) < PAUSE {

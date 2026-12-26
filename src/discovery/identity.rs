@@ -42,7 +42,7 @@ use super::handle_table::{
 };
 use super::refresh_queue::RetirementProof;
 use file_proof::FileProof;
-pub(crate) use file_proof::{FileAnswer, LAST_READING_TIME, SOON, answers_by};
+pub(crate) use file_proof::{FileAnswer, LAST_READING_TIME, SOON, answers_by, answers_unless};
 
 mod file_proof;
 mod file_proofs_identity;

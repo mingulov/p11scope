@@ -458,22 +458,9 @@ impl Session {
         Ok((session, attached))
     }
 
-    pub(crate) fn validate_semantic_set(&self, attached: &AttachedSemanticSet) -> Result<()> {
-        self.validate_semantic_files(attached, JudgedFiles::All)
-    }
-
-    /// The same for a question about one provider of the running session: the
-    /// attachment must hold as a whole, but of the files only this provider's
-    /// is judged.
-    pub(crate) fn validate_semantic_provider(
-        &self,
-        attached: &AttachedSemanticSet,
-        provider: PinnedObjectId,
-    ) -> Result<()> {
-        self.validate_semantic_files(attached, JudgedFiles::Of(provider))
-    }
-
-    fn validate_semantic_files(
+    /// Whether the attachment still holds as a whole, with the files that
+    /// `judged` names unchanged.
+    pub(crate) fn validate_semantic_set(
         &self,
         attached: &AttachedSemanticSet,
         judged: JudgedFiles,
@@ -518,10 +505,7 @@ impl Session {
         count_only_armed: bool,
         admission: &crate::uretprobe_hazard::ReturnProbeAdmission,
     ) -> Result<Self> {
-        if !objects
-            .check_unchanged_in_time()
-            .map_err(anyhow::Error::msg)?
-        {
+        if !objects.check_unchanged_soon().map_err(anyhow::Error::msg)? {
             return Err(PinnedProviderChanged.into());
         }
         // The loaded STATS map follows the plan's sized Detailed ceiling,
@@ -581,10 +565,7 @@ impl Session {
         // kernel ring for the next staging call after the first batch.
         session.stage_discovery(crate::discovery::engine::LIVE_DISCOVERY_DRAIN_QUANTUM, 0)?;
         // The error path drops `session`, which detaches every probe.
-        if !objects
-            .check_unchanged_in_time()
-            .map_err(anyhow::Error::msg)?
-        {
+        if !objects.check_unchanged_soon().map_err(anyhow::Error::msg)? {
             return Err(PinnedProviderChangedWhileAttaching.into());
         }
         Ok(session)

@@ -3,6 +3,7 @@
 //! split-from: src/inventory/semantics.rs
 
 use super::*;
+use crate::attach::JudgedFiles;
 
 /// Counting parts of one substituted refresh: its scan refusals and
 /// the (original pin, attachment slot) of each receipt it minted.
@@ -126,7 +127,11 @@ pub(crate) trait LaneTestIo {
     }
     /// Substitute Session attachment I/O, retaining the production subset
     /// matching and owner receipt checks around it.
-    fn validate_attachment(&mut self, _subset: &AttestedSubset) -> Result<(), SemanticRefusal> {
+    fn validate_attachment(
+        &mut self,
+        _subset: &AttestedSubset,
+        _judged: JudgedFiles,
+    ) -> Result<(), SemanticRefusal> {
         Err(SemanticRefusal::Unavailable)
     }
     fn take_refresh_receipt(

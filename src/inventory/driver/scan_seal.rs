@@ -105,11 +105,12 @@ impl ClassicDriver<'_> {
                 return;
             }
             let run_control = self.cgroup.as_ref().map(|cgroup| cgroup.control.clone());
+            let paths = self.scan_seal.settle.paths.clone();
             // The start mints (and its retries) cover only the admitted
             // providers; the restriction lifts again below so nothing
             // else ever mints under it.
             self.coordinator
-                .set_scan_mint_admission(scan_seal_admitted_keys(&admission));
+                .set_scan_mint_admission(scan_seal_admitted(&admission, &paths));
             let (started, refused_lines) =
                 crate::inventory_semantics::collect_start_refused_lines(|| {
                     start_semantic_lane(
@@ -125,10 +126,6 @@ impl ClassicDriver<'_> {
             for line in refused_lines {
                 self.warn_start_refused_once(line);
             }
-            // An admitted provider whose file changed since the scan was
-            // left out of the start. It is named, never narrowed out
-            // silently.
-            let missing = self.coordinator.take_scan_mint_missing();
             if let Some(lane) = started {
                 // A refused live start returns the fallback shell:
                 // drop it and keep the seal pending so the next
@@ -148,7 +145,6 @@ impl ClassicDriver<'_> {
                     self.scan_seal.pending = false;
                     self.disclose_scan_seal_settle();
                     if self.scan_seal_pending_applies() {
-                        self.disclose_scan_seal_changed_before_start(&missing);
                         let present = self.scan_seal.settle.last.clone().unwrap_or_default();
                         self.disclose_scan_seal_pending(&present);
                     }
@@ -234,6 +230,16 @@ impl ClassicDriver<'_> {
         &mut self,
         present: &BTreeSet<ScanSealProvider>,
     ) -> bool {
+        // One library has one row, also when it has new bytes by now.
+        let settle = &mut self.scan_seal.settle;
+        for id in present {
+            if let ScanSealProvider::Content(key) = id
+                && let Some(path) = settle.paths.get(id)
+                && self.coordinator.named_at_lane_start(key, path)
+            {
+                settle.pending_noted.insert(id.clone());
+            }
+        }
         let pending = self.scan_seal.settle.take_pending(present);
         let lane = self.scan_seal.settle.seated;
         for path in &pending {
@@ -252,29 +258,6 @@ impl ClassicDriver<'_> {
         self.seat.is_taken()
             && self.scan_seal.settle.admitted.is_some()
             && self.scan_seal.settle.seated != SeatedLane::Inert
-    }
-
-    /// Name each admitted provider the start went on without, so that it
-    /// never narrows silently. Each is marked noted,
-    /// so a later sighting under its old identity is not named twice.
-    pub(in crate::inventory) fn disclose_scan_seal_changed_before_start(
-        &mut self,
-        missing: &BTreeSet<crate::discovery::identity::PinnedContentKey>,
-    ) {
-        for key in missing {
-            let id = ScanSealProvider::Content(key.clone());
-            let path = self
-                .scan_seal
-                .settle
-                .paths
-                .get(&id)
-                .cloned()
-                .unwrap_or_default();
-            self.scan_seal.settle.pending_noted.insert(id);
-            let lane = self.scan_seal.settle.seated;
-            self.coordinator
-                .note_scope_gap(lane.pending_subject().into(), lane.changed_reason(&path));
-        }
     }
 
     /// One unrestricted peek after the seat: name each provider it sees

@@ -32,10 +32,9 @@ owned_state! {
         scan_mint_fresh: bool,
         /// The scan seal's admission for its start mints (see
         /// `set_scan_mint_admission`); `None` mints every complete provider.
-        scan_mint_admission: Option<BTreeSet<crate::discovery::identity::PinnedContentKey>>,
-        /// Admitted providers the lane start goes on without: the file changed
-        /// after the settle peek.
-        scan_mint_missing: BTreeSet<crate::discovery::identity::PinnedContentKey>,
+        scan_mint_admission: Option<semantics::ScanAdmission>,
+        /// The files that were named when the lane started without them.
+        named_at_start: BTreeSet<(Option<u64>, String)>,
     }
 }
 
@@ -48,7 +47,7 @@ impl ScanMint {
             scan_mint_sources: None,
             scan_mint_fresh: false,
             scan_mint_admission: None,
-            scan_mint_missing: BTreeSet::new(),
+            named_at_start: BTreeSet::new(),
         }
     }
 
@@ -89,27 +88,61 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         preparation
     }
 
-    /// After a refused lane start: leaves the providers out whose file is not
-    /// the proven one, `true` when that is a new one and the start can be tried
-    /// without it (see [`semantics::SemanticInputs::leave_changed_out`]).
-    pub(crate) fn leave_changed_providers_out(&mut self, scan_subset: bool) -> bool {
-        let mint = &mut self.scan_mint;
-        let scanned = match (scan_subset, &mint.scan_mint_sources) {
-            (false, _) => None,
-            (true, Some(sources)) => Some((sources, mint.scan_mint_admission.as_ref())),
-            (true, None) => return false,
-        };
-        let left_out = mint.semantic_inputs.leave_changed_out(scanned);
-        let grew = !left_out.is_empty();
-        if scan_subset {
-            mint.scan_mint_missing.extend(left_out);
-        }
-        grew
+    pub(crate) fn begin_lane_start(&mut self) {
+        self.scan_mint.semantic_inputs.begin_start();
     }
 
-    /// Ends a lane start: the paths of the providers it went on without.
-    pub(crate) fn take_left_out_providers(&mut self) -> BTreeSet<String> {
-        self.scan_mint.semantic_inputs.take_left_out()
+    /// See [`semantics::SemanticInputs::leave_unproven_out`].
+    pub(crate) fn leave_unproven_out(
+        &mut self,
+        files: &semantics::StartFiles,
+        scan_subset: bool,
+        until: std::time::Instant,
+        stopped: &dyn Fn() -> bool,
+    ) -> bool {
+        self.scan_mint
+            .semantic_inputs
+            .leave_unproven_out(files, scan_subset, until, stopped)
+    }
+
+    pub(crate) fn lane_start_left_any_out(&self) -> bool {
+        self.scan_mint.semantic_inputs.left_any_out()
+    }
+
+    /// Every library the lane start was asked for and that is not in `seated`,
+    /// each once. A scan start that seated nothing is tried again.
+    pub(crate) fn left_behind(
+        &mut self,
+        scan_subset: bool,
+        seated: Option<&semantics::StartFiles>,
+    ) -> Vec<semantics::LeftBehind> {
+        let mint = &mut self.scan_mint;
+        if !scan_subset {
+            return mint.semantic_inputs.manifests_left_behind(seated);
+        }
+        let Some((sources, seated)) = mint.scan_mint_sources.as_ref().zip(seated) else {
+            return Vec::new();
+        };
+        let admission = mint.scan_mint_admission.as_ref();
+        let behind = mint
+            .semantic_inputs
+            .scanned_left_behind(sources, admission, seated);
+        let files = behind.iter().map(|one| (one.ino, one.path.clone()));
+        mint.named_at_start = files.collect();
+        behind
+    }
+
+    /// Whether this file was named when the lane started without it. New bytes
+    /// in it make it another provider, but not another library.
+    pub(crate) fn named_at_lane_start(
+        &self,
+        key: &crate::discovery::identity::PinnedContentKey,
+        path: &str,
+    ) -> bool {
+        let named = &self.scan_mint.named_at_start;
+        named
+            .iter()
+            .any(|(ino, known)| *ino == Some(key.ino()) && known == path)
     }
 
     /// Stash scan-mint sources directly (test seam for the start mint).
@@ -129,7 +162,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     pub(crate) fn scan_mint_admission_for_test(
         &self,
     ) -> Option<BTreeSet<crate::discovery::identity::PinnedContentKey>> {
-        self.scan_mint.scan_mint_admission.clone()
+        let admission = self.scan_mint.scan_mint_admission.as_ref();
+        admission.map(|admission| admission.keys().cloned().collect())
     }
 
     /// Restrict the following scan mints to `admitted` providers (pin
@@ -137,21 +171,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// The scan seal sets it before each start attempt from its settle
     /// decision, so the start, its sizes-off retry and its fallback
     /// shell all mint over the same providers.
-    pub(crate) fn set_scan_mint_admission(
-        &mut self,
-        admitted: Option<BTreeSet<crate::discovery::identity::PinnedContentKey>>,
-    ) {
-        if admitted.is_some() {
-            self.scan_mint.scan_mint_missing.clear();
-        }
+    pub(crate) fn set_scan_mint_admission(&mut self, admitted: Option<semantics::ScanAdmission>) {
         self.scan_mint.scan_mint_admission = admitted;
-    }
-
-    /// Admitted providers the last start went on without, taken once: the seal names them instead of narrowing silently.
-    pub(crate) fn take_scan_mint_missing(
-        &mut self,
-    ) -> BTreeSet<crate::discovery::identity::PinnedContentKey> {
-        std::mem::take(&mut self.scan_mint.scan_mint_missing)
     }
 
     /// Whether a scan was stashed since the last call (taken once): the
@@ -214,25 +235,16 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // start retries on a later pass whose absorb refills the
         // stash with fresher tables anyway.
         let sources = self.scan_mint.scan_mint_sources.clone();
-        match self.scan_mint.scan_mint_admission.clone() {
+        let admission = self.scan_mint.scan_mint_admission.as_ref();
+        let admitted: Option<BTreeSet<_>> =
+            admission.map(|admission| admission.keys().cloned().collect());
+        match admitted {
             Some(admitted) => {
                 let (preparation, displaced) = self
                     .scan_mint
                     .semantic_inputs
                     .prepare_scan_admitting(&mut self.engine, sources, &admitted);
                 self.reclaim_displaced_pins(displaced);
-                let minted: BTreeSet<_> = preparation
-                    .subset
-                    .as_ref()
-                    .map(|subset| {
-                        subset
-                            .required()
-                            .keys()
-                            .filter_map(|id| subset.pins().content_key(*id))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                self.scan_mint.scan_mint_missing = admitted.difference(&minted).cloned().collect();
                 preparation
             }
             None => {

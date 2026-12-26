@@ -176,6 +176,10 @@ impl PinnedObjects {
     /// pinned here or carries no digest (never comparable).
     pub(crate) fn content_key(&self, id: PinnedObjectId) -> Option<PinnedContentKey> {
         let entry = self.by_id.get(&id)?;
+        #[cfg(test)]
+        if let Some(key) = super::snapshot_test::key_of(id) {
+            return Some(key);
+        }
         (!entry.sha256.is_empty()).then(|| PinnedContentKey::of(entry))
     }
 

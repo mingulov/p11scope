@@ -3,7 +3,7 @@
 //! split-from: src/discovery/inventory_coordinator/semantics.rs
 
 use super::*;
-use crate::discovery::identity::{DisplacedPins, PinnedContentKey};
+use crate::discovery::identity::{DisplacedPins, FileAnswer, PinnedContentKey};
 
 /// The modules of one scan and the pins of their files.
 pub(crate) type ScanSources = (Vec<ReconciledModule>, PinnedObjects);
@@ -226,19 +226,8 @@ pub(super) struct RetainedInputs {
     pub(super) inputs: Vec<ManifestInput>,
     pub(super) refusals: Vec<SemanticRefusal>,
     pub(super) requested: bool,
-    /// See [`SemanticInputs::leave_changed_out`].
-    left_out: BTreeMap<PinnedContentKey, String>,
-}
-
-impl RetainedInputs {
-    /// Whether any file of this manifest was left out.
-    fn leaves_out(&self, input: &ManifestInput) -> bool {
-        input
-            .pins
-            .pinned()
-            .filter_map(|pin| input.pins.content_key(pin.id))
-            .any(|key| self.left_out.contains_key(&key))
-    }
+    /// See [`SemanticInputs::leave_unproven_out`].
+    pub(super) left_out: BTreeMap<Asked, NotTracked>,
 }
 
 impl SemanticInputs {
@@ -305,66 +294,6 @@ impl SemanticInputs {
         engine: &mut Engine,
     ) -> (SubsetPreparation, Option<DisplacedPins>) {
         self.prepare(engine).with_plan_pins_only()
-    }
-
-    /// Decides, for a lane start that was refused, which providers it goes on
-    /// without: those whose file is not the proven one (any more). They stay
-    /// out of every further mint until [`Self::take_left_out`]. Nobody else
-    /// makes this decision, so the two mints of one start agree on it.
-    ///
-    /// `scanned` are the sources of a scan mint and the providers it is
-    /// restricted to; without it the manifests are judged. Returns those that
-    /// were in before. One start mints from sources that do not change, so
-    /// there is something to return only as often as there are providers in
-    /// them, however fast files come and go meanwhile.
-    pub(crate) fn leave_changed_out(
-        &mut self,
-        scanned: Option<(&ScanSources, Option<&BTreeSet<PinnedContentKey>>)>,
-    ) -> BTreeSet<PinnedContentKey> {
-        // Not loaded: nothing was minted yet.
-        let Some(retained) = self.retained.as_mut() else {
-            return BTreeSet::new();
-        };
-        let mut changed = Vec::new();
-        if let Some(((modules, pins), admitted)) = scanned {
-            let judged = modules.iter().map(|module| module.object).filter(|id| {
-                pins.content_key(*id).is_some_and(|key| {
-                    !retained.left_out.contains_key(&key)
-                        && admitted.is_none_or(|admitted| admitted.contains(&key))
-                })
-            });
-            for id in pins.unproven_in_time(judged) {
-                if let Some((key, file)) = pins.content_key(id).zip(pins.summary(id)) {
-                    changed.push((key, file.path.to_string()));
-                }
-            }
-        } else {
-            for input in &retained.inputs {
-                if retained.leaves_out(input) {
-                    continue;
-                }
-                let ids = input.pins.pinned().map(|pin| pin.id);
-                for id in input.pins.unproven_in_time(ids) {
-                    if let Some(key) = input.pins.content_key(id) {
-                        changed.push((key, input.manifest.module_path.clone()));
-                    }
-                }
-            }
-        }
-        let keys = changed.iter().map(|(key, _)| key.clone()).collect();
-        retained.left_out.extend(changed);
-        keys
-    }
-
-    /// Ends the start [`Self::leave_changed_out`] decided for: the next one
-    /// judges every provider anew. Returns the providers left out, by path.
-    pub(crate) fn take_left_out(&mut self) -> BTreeSet<String> {
-        self.retained
-            .as_mut()
-            .map(|retained| std::mem::take(&mut retained.left_out))
-            .unwrap_or_default()
-            .into_values()
-            .collect()
     }
 
     /// The no-manifest scan mint (DEMO-4): seed the accepted set
@@ -434,16 +363,16 @@ impl SemanticInputs {
     ) -> (SubsetPreparation, Option<DisplacedPins>) {
         let retained = self.retained_or_load(engine);
         let accepted = accept_retained_inputs(engine, retained, true, scan_sources);
-        let only: Option<BTreeSet<PinnedObjectId>> = (admitted.is_some()
-            || !retained.left_out.is_empty())
-        .then(|| {
-            let may_mint = |object: &PinnedObjectId| {
-                let key = accepted.pins.content_key(*object);
-                admitted.is_none_or(|admitted| key.as_ref().is_some_and(|it| admitted.contains(it)))
-                    && key.is_none_or(|it| !retained.left_out.contains_key(&it))
-            };
-            accepted.accepted.iter().copied().filter(may_mint).collect()
-        });
+        let only: Option<BTreeSet<PinnedObjectId>> =
+            (admitted.is_some() || !retained.left_out.is_empty()).then(|| {
+                let may_mint = |object: &PinnedObjectId| {
+                    admitted.is_none_or(|admitted| {
+                        let key = accepted.pins.content_key(*object);
+                        key.is_some_and(|key| admitted.contains(&key))
+                    }) && !retained.left_out.contains_key(&Asked::Scanned(*object))
+                };
+                accepted.accepted.iter().copied().filter(may_mint).collect()
+            });
         build_subset_from_accepted(engine, accepted, only.as_ref(), true).with_plan_pins_only()
     }
 
@@ -561,6 +490,17 @@ fn scanned_tables_disagree(a: &[ScannedTable], b: &[ScannedTable]) -> bool {
     })
 }
 
+/// Whether any of `ids` can never be proven again. One that is being read
+/// again may still be: the start asks for it before it sets a hook.
+fn any_lost(pins: &PinnedObjects, ids: impl IntoIterator<Item = PinnedObjectId>) -> bool {
+    ids.into_iter().any(|id| {
+        !matches!(
+            pins.object_answer(id),
+            Ok(FileAnswer::Proven | FileAnswer::Reading)
+        )
+    })
+}
+
 pub(super) fn accept_retained_inputs(
     engine: &Engine,
     inputs: &RetainedInputs,
@@ -580,7 +520,7 @@ pub(super) fn accept_retained_inputs(
         .iter()
         .map(|module| module.scanned.clone())
         .collect();
-    for input in &inputs.inputs {
+    for (index, input) in inputs.inputs.iter().enumerate() {
         let outcome = (|| -> Result<_> {
             let mut manifest = input.manifest.clone();
             if !manifest.getters.is_empty() {
@@ -589,8 +529,8 @@ pub(super) fn accept_retained_inputs(
             let manifest_pins = &input.pins;
             // Scan fallback preserves counts but cannot attest a stale object.
             if !input.stale.is_empty()
-                || inputs.leaves_out(input)
-                || manifest_pins.check_unchanged_in_time() != Ok(true)
+                || inputs.left_out.contains_key(&Asked::Manifest(index))
+                || any_lost(manifest_pins, manifest_pins.pinned().map(|pin| pin.id))
             {
                 bail!("manifest retained object unavailable");
             }
@@ -630,7 +570,7 @@ pub(super) fn accept_retained_inputs(
             let own = manifest_pins
                 .pinned()
                 .filter_map(|pin| candidate.id_for_path(pin.path));
-            if !candidate.unproven_in_time(own).is_empty() {
+            if any_lost(&candidate, own) {
                 bail!("manifest retained object unavailable");
             }
             candidate

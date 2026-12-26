@@ -15,3 +15,4 @@ include!("seal_readiness_tests/part_004.rs");
 include!("seal_readiness_tests/part_005.rs");
 include!("seal_readiness_tests/part_006.rs");
 include!("seal_readiness_tests/part_007.rs");
+include!("seal_readiness_tests/part_008.rs");

@@ -78,6 +78,8 @@ mod candidate;
 mod joint_domain;
 #[path = "semantics/ring_loss.rs"]
 mod ring_loss;
+#[path = "semantics/start_files.rs"]
+mod start_files;
 #[path = "semantics/subset.rs"]
 mod subset;
 #[path = "semantics/tail.rs"]
@@ -88,6 +90,7 @@ pub(crate) use self::batch_stage::*;
 pub(crate) use self::bindings::*;
 pub(crate) use self::candidate::*;
 pub(crate) use self::joint_domain::*;
+pub(crate) use self::start_files::*;
 pub(crate) use self::subset::*;
 
 owned_state! {

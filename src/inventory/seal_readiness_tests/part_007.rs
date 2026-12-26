@@ -95,7 +95,7 @@ fn changed_providers_leave_the_start_alone() {
             .iter()
             .map(|path| (
                 super::SCAN_SEAL_PENDING_SUBJECT.to_string(),
-                super::scan_seal_changed_before_start_reason(path)
+                super::scan_seal_left_out_reason(path, NotTracked::Changed)
             ))
             .collect::<Vec<_>>()
     );

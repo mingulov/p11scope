@@ -123,11 +123,11 @@ impl SeatedLane {
         }
     }
 
-    /// The pending reason for an admitted provider the start mint missed.
-    pub(crate) fn changed_reason(self, path: &str) -> String {
+    /// The pending reason for a library the start went on without.
+    pub(crate) fn left_out_reason(self, path: &str, why: NotTracked) -> String {
         match self {
-            Self::KeyTracking => scan_seal_changed_before_start_reason(path),
-            Self::Ordinary | Self::Inert => scan_seal_ordinary_changed_before_start_reason(path),
+            Self::KeyTracking => scan_seal_left_out_reason(path, why),
+            Self::Ordinary | Self::Inert => scan_seal_ordinary_left_out_reason(path, why),
         }
     }
 

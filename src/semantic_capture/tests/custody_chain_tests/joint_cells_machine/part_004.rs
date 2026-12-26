@@ -671,8 +671,9 @@ impl<I: crate::inventory_semantics::LaneTestIo> crate::inventory_semantics::Lane
     fn validate_attachment(
         &mut self,
         subset: &crate::inventory_semantics::AttestedSubset,
+        judged: crate::attach::JudgedFiles,
     ) -> Result<(), crate::inventory_semantics::SemanticRefusal> {
-        self.inner.validate_attachment(subset)
+        self.inner.validate_attachment(subset, judged)
     }
 
     fn take_refresh_receipt(

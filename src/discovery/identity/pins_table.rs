@@ -130,6 +130,10 @@ impl PinnedContentKey {
             sha256: entry.sha256.clone(),
         }
     }
+
+    pub(crate) fn ino(&self) -> u64 {
+        self.ino
+    }
 }
 
 /// Capture-private ownership key for causal timing. Numeric pin/module IDs and
@@ -367,6 +371,42 @@ pub(super) fn mint_pin_copy_cache_id(counter: &AtomicU64) -> Option<PinCopyCache
 /// `n` rechecks (`check_unchanged` / `check_object_unchanged`) fail as a
 /// failed `fstat` would, before any pin comparison. Scoped to `action`
 /// and to the calling thread.
+#[cfg(test)]
+pub(crate) mod snapshot_test {
+    use super::{PinnedContentKey, PinnedObjectId, PinnedObjects};
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+
+    thread_local! {
+        static KEYS: RefCell<BTreeMap<PinnedObjectId, PinnedContentKey>> =
+            const { RefCell::new(BTreeMap::new()) };
+    }
+
+    /// Runs `action` with `copy` as the snapshot of `original`: a btrfs
+    /// snapshot has the inode number, the size and the bytes, on another device.
+    pub(crate) fn with_snapshot<T>(
+        pins: &PinnedObjects,
+        original: PinnedObjectId,
+        copy: PinnedObjectId,
+        action: impl FnOnce() -> T,
+    ) -> T {
+        struct Restore;
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                KEYS.take();
+            }
+        }
+        let key = pins.content_key(original).expect("a digest");
+        KEYS.with_borrow_mut(|keys| keys.insert(copy, key));
+        let _restore = Restore;
+        action()
+    }
+
+    pub(crate) fn key_of(id: PinnedObjectId) -> Option<PinnedContentKey> {
+        KEYS.with_borrow(|keys| keys.get(&id).cloned())
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod pin_check_fault_test {
     use super::PinnedObjectId;

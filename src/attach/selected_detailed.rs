@@ -630,7 +630,7 @@ impl SelectedConstructionPermit {
                 bail!("selected cgroup negative migration coverage is not qualified")
             }
         }
-        session.validate_semantic_set(attached)?;
+        session.validate_semantic_set(attached, super::JudgedFiles::All)?;
         session
             .audit_image_continuity()
             .map_err(|error| anyhow::anyhow!("selected factory image coverage: {error:?}"))?;
@@ -842,9 +842,7 @@ fn start_selected_attempt(
 ) -> std::result::Result<super::Session, SelectedPreparationFailure> {
     let (mut session, prepared_instance) = (|| -> Result<_> {
         ensure!(
-            objects
-                .check_unchanged_in_time()
-                .map_err(anyhow::Error::msg)?,
+            objects.check_unchanged_soon().map_err(anyhow::Error::msg)?,
             "selected pinned provider changed before attach"
         );
         super::Session::prepare_inner_unlinked(
@@ -901,9 +899,7 @@ fn start_selected_attempt(
             .map_err(super::unsupported_environment_context)?;
         session.stage_discovery(crate::discovery::engine::LIVE_DISCOVERY_DRAIN_QUANTUM, 0)?;
         ensure!(
-            objects
-                .check_unchanged_in_time()
-                .map_err(anyhow::Error::msg)?,
+            objects.check_unchanged_soon().map_err(anyhow::Error::msg)?,
             "selected pinned provider changed while attaching"
         );
         Ok(())

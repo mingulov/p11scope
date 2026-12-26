@@ -423,6 +423,8 @@ pub(in crate::inventory) fn start_semantic_lane(
     scan_subset: bool,
     run_control: Option<&scopekit_cgroup::walk::CollectionControl>,
 ) -> Option<crate::inventory_semantics::AttestedSemanticLane> {
+    coordinator.begin_lane_start();
+    let mut start = LaneStart::default();
     let lane = start_semantic_lane_over_unchanged(
         coordinator,
         scope,
@@ -430,19 +432,20 @@ pub(in crate::inventory) fn start_semantic_lane(
         key_operations,
         scan_subset,
         run_control,
+        &mut start,
     );
-    let left_out = coordinator.take_left_out_providers();
-    // The scan seal names what it left out itself, once the lane is seated.
-    if !scan_subset {
-        let seated = match &lane {
-            Some(lane) if lane.is_live() && lane.key_tracking_linked() => SeatedLane::KeyTracking,
-            _ => SeatedLane::Ordinary,
-        };
-        for path in &left_out {
-            coordinator
-                .note_scope_gap(seated.pending_subject().into(), seated.changed_reason(path));
-        }
+    let seated = match &lane {
+        Some(lane) if lane.is_live() && lane.key_tracking_linked() => SeatedLane::KeyTracking,
+        _ => SeatedLane::Ordinary,
+    };
+    for library in coordinator.left_behind(scan_subset, start.seated.as_ref()) {
+        coordinator.note_scope_gap(
+            seated.pending_subject().into(),
+            seated.left_out_reason(&library.path, library.why),
+        );
     }
+    // What starts later judges anew.
+    coordinator.begin_lane_start();
     lane
 }
 
@@ -453,6 +456,7 @@ fn start_semantic_lane_over_unchanged(
     key_operations: bool,
     scan_subset: bool,
     run_control: Option<&scopekit_cgroup::walk::CollectionControl>,
+    start: &mut LaneStart,
 ) -> Option<crate::inventory_semantics::AttestedSemanticLane> {
     // Late-stop admission (F1): a stop latching after hook entry
     // still forbids new capture work (the coordinator's no-new-start
@@ -500,11 +504,12 @@ fn start_semantic_lane_over_unchanged(
             true,
             Some(&spec),
             &stopped,
+            start,
         ) {
-            StartOutcome::NoSubset { refusals, left_out } => {
-                // Every scanned provider changed: the next pass scans anew
+            StartOutcome::NoSubset(refusals) => {
+                // No scanned provider is proven: the next pass scans anew
                 // and starts again, so nothing is unavailable yet.
-                if !(scan_subset && left_out) {
+                if !(scan_subset && coordinator.lane_start_left_any_out()) {
                     note_key_operations_subset_refused(coordinator, &refusals, scan_subset);
                 }
                 return None;
@@ -550,12 +555,15 @@ fn start_semantic_lane_over_unchanged(
                         false,
                         Some(&spec),
                         &stopped,
+                        start,
                     );
                     let retried = match retried {
-                        StartOutcome::NoSubset { left_out: true, .. } if scan_subset => {
+                        StartOutcome::NoSubset(_)
+                            if scan_subset && coordinator.lane_start_left_any_out() =>
+                        {
                             return None;
                         }
-                        StartOutcome::NoSubset { refusals, .. } => {
+                        StartOutcome::NoSubset(refusals) => {
                             StartOutcome::Refused(refusals.into_iter().next().unwrap_or(
                                 crate::inventory_semantics::SemanticRefusal::Unavailable,
                             ))
@@ -600,7 +608,7 @@ fn start_semantic_lane_over_unchanged(
                             ));
                             refusal = retry_refusal;
                         }
-                        StartOutcome::NoSubset { .. } | StartOutcome::Stopped => {
+                        StartOutcome::NoSubset(_) | StartOutcome::Stopped => {
                             note_retry_skipped_on_stop(
                                 coordinator,
                                 true,
@@ -640,8 +648,9 @@ fn start_semantic_lane_over_unchanged(
         true,
         None,
         &stopped,
+        start,
     ) {
-        StartOutcome::NoSubset { .. } => None,
+        StartOutcome::NoSubset(_) => None,
         StartOutcome::Stopped => {
             skip_ordinary(coordinator);
             None

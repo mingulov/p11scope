@@ -579,7 +579,7 @@ fn changed_pin_refusal_never_gets_the_unsupported_environment_hint() {
 }
 
 /// Every changed-pin raise site on the session start path raises the
-/// typed cause (two before, two while attaching), never an untyped
+/// typed cause (two before, one after attaching), never an untyped
 /// message: the attach-plan site returns through the environment
 /// hint wrapper on the scan-seal and selected starts.
 #[test]
@@ -594,17 +594,6 @@ fn changed_pin_raise_sites_are_typed() {
             1,
             "{label}: the pre-attach check is typed"
         );
-        assert_eq!(
-            body.matches("return Err(PinnedProviderChangedWhileAttaching.into());")
-                .count(),
-            1,
-            "{label}: the post-attach check is typed"
-        );
-        assert_eq!(
-            body.matches("check_unchanged_in_time()").count(),
-            2,
-            "{label}: exactly the two checks above"
-        );
         assert!(
             !body.contains("provider object changed"),
             "{label}: no untyped text"
@@ -615,8 +604,9 @@ fn changed_pin_raise_sites_are_typed() {
         "attach_plan checks before attaching"
     );
     assert!(
-        plan.find("attach_targets(") < plan.find("PinnedProviderChangedWhileAttaching"),
-        "attach_plan rechecks after attaching"
+        start.find(".attach_plan(")
+            < start.find("return Err(PinnedProviderChangedWhileAttaching.into());"),
+        "the start rechecks after attaching"
     );
 }
 

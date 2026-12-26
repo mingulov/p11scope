@@ -260,7 +260,11 @@ impl LaneTestIo for AdmissionLane {
     fn tick_targets(&mut self, pins: &[Arc<PidPin>]) {
         self.0.borrow_mut().io.tick_pins = pins.to_vec();
     }
-    fn validate_attachment(&mut self, subset: &AttestedSubset) -> Result<(), SemanticRefusal> {
+    fn validate_attachment(
+        &mut self,
+        subset: &AttestedSubset,
+        judged: crate::attach::JudgedFiles,
+    ) -> Result<(), SemanticRefusal> {
         let owned = self.0.borrow();
         for (object, slots) in subset.required() {
             for slot in slots {
@@ -283,7 +287,7 @@ impl LaneTestIo for AdmissionLane {
                 if endpoint.object != *object
                     || endpoint.offset != expected.file_offset
                     || !target.same_object_as(subset.pins(), *object)
-                    || target.check_unchanged() != Ok(true)
+                    || judged.covers(*object) && target.check_unchanged() != Ok(true)
                 {
                     return Err(SemanticRefusal::Attachment(
                         crate::inventory_semantics::AttachmentSite::AdmissionRevalidate,

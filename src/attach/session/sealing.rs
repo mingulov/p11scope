@@ -261,7 +261,7 @@ pub(in crate::attach) fn drain_linkage_from_sealed(sealed: Option<bool>) -> bool
 
 /// Whose files have to be the proven ones for a validation to pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::attach) enum JudgedFiles {
+pub(crate) enum JudgedFiles {
     /// Every provider's: hooks are being set in all of them.
     All,
     /// This provider's only: a running session is asked about one of its
@@ -270,7 +270,7 @@ pub(in crate::attach) enum JudgedFiles {
 }
 
 impl JudgedFiles {
-    fn covers(self, object: PinnedObjectId) -> bool {
+    pub(crate) fn covers(self, object: PinnedObjectId) -> bool {
         match self {
             Self::All => true,
             Self::Of(one) => one == object,
@@ -279,7 +279,7 @@ impl JudgedFiles {
 
     fn all_proven(self, pins: &crate::discovery::identity::PinnedObjects) -> bool {
         match self {
-            Self::All => pins.check_unchanged_in_time() == Ok(true),
+            Self::All => pins.check_unchanged_soon() == Ok(true),
             Self::Of(one) => pins
                 .changed_among([one])
                 .is_ok_and(|changed| changed.is_empty()),

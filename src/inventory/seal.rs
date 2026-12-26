@@ -22,6 +22,9 @@ pub(super) fn note_commit_refusal_once(
 mod settle;
 pub(crate) use settle::*;
 
+use crate::discovery::engine::inventory_coordinator::semantics::{NotTracked, StartFiles};
+use std::time::{Duration, Instant};
+
 /// The pending disclosure's subject: a provider the scan seal did not
 /// admit (it arrived after the seal opened, or was still too young).
 pub(crate) const SCAN_SEAL_PENDING_SUBJECT: &str = "key tracking pending";
@@ -35,12 +38,21 @@ pub(crate) fn scan_seal_pending_reason(path: &str) -> String {
     )
 }
 
-/// The pending reason for an admitted provider whose file changed
-/// between the settle peek and the start mint.
-pub(crate) fn scan_seal_changed_before_start_reason(path: &str) -> String {
+/// Why a library that was asked for is not in the lane, as the report says it.
+fn left_out_cause(why: NotTracked, started: &str) -> String {
+    match why {
+        NotTracked::Changed => format!("changed before {started}"),
+        NotTracked::NotChecked => format!("could not be checked in time before {started}"),
+        NotTracked::Unusable => format!("could not be used when {started}"),
+    }
+}
+
+/// The pending reason for a library the start went on without.
+pub(crate) fn scan_seal_left_out_reason(path: &str, why: NotTracked) -> String {
+    let cause = left_out_cause(why, "per-key tracking started");
     format!(
-        "{path}: changed before per-key tracking started (not tracked in this run); broad \
-         inventory still records its calls, mechanisms and API results where it covers them"
+        "{path}: {cause} (not tracked in this run); broad inventory still records its calls, \
+         mechanisms and API results where it covers them"
     )
 }
 
@@ -69,12 +81,12 @@ pub(crate) fn scan_seal_ordinary_pending_reason(path: &str) -> String {
     )
 }
 
-/// The ordinary lane's reason for an admitted provider the start mint missed.
-pub(crate) fn scan_seal_ordinary_changed_before_start_reason(path: &str) -> String {
+/// The ordinary lane's reason for a library the start went on without.
+pub(crate) fn scan_seal_ordinary_left_out_reason(path: &str, why: NotTracked) -> String {
+    let cause = left_out_cause(why, "the semantic lane started");
     format!(
-        "{path}: changed before the semantic lane started (no instance semantics for it in \
-         this run); broad inventory still records its calls, mechanisms and API results where \
-         it covers them"
+        "{path}: {cause} (no instance semantics for it in this run); broad inventory still \
+         records its calls, mechanisms and API results where it covers them"
     )
 }
 
@@ -277,26 +289,58 @@ pub(super) fn note_retry_skipped_on_stop(
     coordinator.note_scope_gap(subject.into(), detail);
 }
 
+/// How long one lane start waits for files that are read again, all its tries
+/// and kinds together.
+pub(crate) const START_FILES_TIME: Duration = Duration::from_secs(5);
+
+/// The one deadline of a lane start, and what the start ended with.
+#[derive(Default)]
+pub(super) struct LaneStart {
+    until: Option<Instant>,
+    /// The first try was made.
+    tried: bool,
+    /// The files of the lane that was started.
+    pub(super) seated: Option<StartFiles>,
+}
+
+impl LaneStart {
+    fn until(&mut self) -> Instant {
+        *self
+            .until
+            .get_or_insert_with(|| crate::clock::now() + START_FILES_TIME)
+    }
+
+    /// Loading the programs alone can take longer than the whole time for the
+    /// files. The first load is therefore not counted: otherwise no slow
+    /// machine would ever have a second try. Every later one is.
+    fn made_a_try(&mut self, began: Instant) {
+        if !std::mem::replace(&mut self.tried, true) {
+            self.until = Some(self.until() + crate::clock::elapsed(&began));
+        }
+    }
+
+    fn has_time(&mut self) -> bool {
+        crate::clock::now() < self.until()
+    }
+}
+
 /// Outcome of one lane start. The lane rides boxed: it dwarfs the others.
 pub(super) enum StartOutcome {
     Sealed(Box<crate::inventory_semantics::AttestedSemanticLane>),
-    /// Refused for another reason than a changed provider file.
+    /// Refused, and no further try of this kind helps or has the time.
     Refused(crate::inventory_semantics::SemanticRefusal),
-    /// No provider to start over. `left_out`: the last of them went because
-    /// its file changed.
-    NoSubset {
-        refusals: Vec<crate::inventory_semantics::SemanticRefusal>,
-        left_out: bool,
-    },
+    /// No provider to start over.
+    NoSubset(Vec<crate::inventory_semantics::SemanticRefusal>),
     /// A stop latched before the start.
     Stopped,
 }
 
-/// Mint and start one lane (journal, journal without sizes, or ordinary). A
-/// provider file that changed after it was pinned refuses the start of all, so
-/// the start is tried again without that provider. It ends: each new try is
-/// without one more of the providers this start began with, and what comes or
-/// changes meanwhile belongs to a later one. The mint gaps are recorded once.
+/// Mint and start one lane (journal, journal without sizes, or ordinary) over
+/// the providers whose files are proven. A file that changes, or is only
+/// touched, while the hooks are set refuses the start of all; it is then tried
+/// again until the time of `start` is over. A later kind of start goes on
+/// without the files that were left out before. The mint gaps are recorded once.
+#[allow(clippy::too_many_arguments)] // The start's own inputs.
 pub(super) fn seal_start_unchanged(
     coordinator: &mut InventoryCoordinator<OsProcessSource>,
     scope: &Scope,
@@ -305,18 +349,31 @@ pub(super) fn seal_start_unchanged(
     record_gaps: bool,
     journal: Option<&crate::attach::journal::JournalSpec>,
     stopped: &dyn Fn() -> bool,
+    start: &mut LaneStart,
 ) -> StartOutcome {
-    let mut left_out = false;
+    let mut record_gaps = record_gaps;
     loop {
-        let (attach_subset, convert_subset) =
-            match seal_mint_start_subsets(coordinator, scan_subset, record_gaps && !left_out) {
-                Ok(pair) => pair,
-                Err(refusals) => return StartOutcome::NoSubset { refusals, left_out },
-            };
-        // The mints above are slow: recheck before the start.
+        let recording = std::mem::take(&mut record_gaps);
+        let attach_subset = match seal_mint(coordinator, scan_subset, recording) {
+            Ok(subset) => subset,
+            Err(refusals) => return StartOutcome::NoSubset(refusals),
+        };
+        let files = StartFiles::of(&attach_subset);
+        if coordinator.leave_unproven_out(&files, scan_subset, start.until(), stopped) {
+            continue;
+        }
+        // The second mint over the same retained sources stays the lane's
+        // conversion envelope; it fails only when the retained inputs
+        // moved under the startup.
+        let convert_subset = match seal_mint(coordinator, scan_subset, recording) {
+            Ok(subset) => subset,
+            Err(refusals) => return StartOutcome::NoSubset(refusals),
+        };
+        // The mints and the wait above are slow: recheck before the start.
         if stopped() {
             return StartOutcome::Stopped;
         }
+        let began = crate::clock::now();
         let (started, refused_lines) =
             crate::inventory_semantics::collect_start_refused_lines(|| {
                 seal_start_live(
@@ -328,13 +385,20 @@ pub(super) fn seal_start_unchanged(
                     stopped,
                 )
             });
+        start.made_a_try(began);
         let refusal = match started {
-            Ok(lane) => return StartOutcome::Sealed(Box::new(lane)),
+            Ok(lane) => {
+                start.seated = Some(files);
+                return StartOutcome::Sealed(Box::new(lane));
+            }
             Err(refusal) => refusal,
         };
-        if !stopped() && coordinator.leave_changed_providers_out(scan_subset) {
-            left_out = true;
-            continue;
+        if !stopped() {
+            let left_out =
+                coordinator.leave_unproven_out(&files, scan_subset, start.until(), stopped);
+            if (left_out || files.touched()) && start.has_time() && !stopped() {
+                continue;
+            }
         }
         for line in refused_lines {
             crate::inventory_semantics::emit_start_refused_line(line);
@@ -343,24 +407,17 @@ pub(super) fn seal_start_unchanged(
     }
 }
 
-/// Mint the attach + conversion subset pair over the same retained
-/// accepted sources, disclosing subset refusals when `record_gaps`;
-/// `Err` with the failing mint's codes when either mint fails (the
-/// retained inputs moved under the startup). The flag-on ordinary
-/// retry re-mints through this after the refused journal start
-/// consumed its subsets. The sizes arm's re-mint is provisional (it
-/// falls through to the authoritative ordinary mint), so it stays
-/// quiet: recording there would leave a `without instance semantics`
-/// gap beside a lane the ordinary mint seats.
-pub(super) fn seal_mint_start_subsets(
+/// One mint of a start over the retained accepted sources, disclosing its
+/// refusals when `record_gaps`; `Err` with their codes when nothing mints. The
+/// sizes arm's mint is provisional (it falls through to the authoritative
+/// ordinary mint), so it stays quiet: recording there would leave a `without
+/// instance semantics` gap beside a lane the ordinary mint seats.
+fn seal_mint(
     coordinator: &mut InventoryCoordinator<OsProcessSource>,
     scan_subset: bool,
     record_gaps: bool,
 ) -> Result<
-    (
-        crate::discovery::engine::inventory_coordinator::semantics::AttestedSubset,
-        crate::discovery::engine::inventory_coordinator::semantics::AttestedSubset,
-    ),
+    crate::discovery::engine::inventory_coordinator::semantics::AttestedSubset,
     Vec<crate::inventory_semantics::SemanticRefusal>,
 > {
     let preparation = seal_prepare_subset(coordinator, scan_subset);
@@ -372,29 +429,7 @@ pub(super) fn seal_mint_start_subsets(
             );
         }
     }
-    let attach_subset = match preparation.subset {
-        Some(subset) => subset,
-        None => return Err(preparation.refusals),
-    };
-    // The second mint over the same retained sources stays the lane's
-    // conversion envelope; it fails only when the retained inputs
-    // moved under the startup.
-    let second = seal_prepare_subset(coordinator, scan_subset);
-    let convert_subset = match second.subset {
-        Some(subset) => subset,
-        None => {
-            if record_gaps {
-                for refusal in &second.refusals {
-                    coordinator.note_scope_gap(
-                        "semantic subset refused".into(),
-                        format!("{refusal}; broad inventory continues without instance semantics"),
-                    );
-                }
-            }
-            return Err(second.refusals);
-        }
-    };
-    Ok((attach_subset, convert_subset))
+    preparation.subset.ok_or(preparation.refusals)
 }
 
 /// `--key-operations` was requested but no semantic subset minted:
@@ -565,34 +600,28 @@ pub(crate) fn scan_seal_peek_identities(
     })
 }
 
-/// The content keys a start admission restricts the scan mint to
-/// (`None` = every complete provider).
-pub(crate) fn scan_seal_admitted_keys(
+/// The providers a start admission restricts the scan mint to, each with its
+/// display path (`None` = every complete provider).
+pub(crate) fn scan_seal_admitted(
     admission: &ScanSealAdmission,
-) -> Option<BTreeSet<crate::discovery::identity::PinnedContentKey>> {
-    match admission {
-        ScanSealAdmission::All => None,
-        ScanSealAdmission::Stayed(stayed) => {
-            let mut keys = BTreeSet::new();
-            for provider in stayed {
-                match provider {
-                    ScanSealProvider::Content(key) => {
-                        keys.insert(key.clone());
-                    }
-                    // Scripted twins map to a deterministic test key, so
-                    // the driver's handoff to the coordinator is observed.
-                    #[cfg(test)]
-                    ScanSealProvider::Scripted(id) => {
-                        keys.insert(crate::discovery::identity::PinnedContentKey::for_test(
-                            u64::from(id.0),
-                            "scripted",
-                        ));
-                    }
-                }
+    paths: &std::collections::BTreeMap<ScanSealProvider, String>,
+) -> Option<crate::discovery::engine::inventory_coordinator::semantics::ScanAdmission> {
+    let ScanSealAdmission::Stayed(stayed) = admission else {
+        return None;
+    };
+    let admitted = stayed.iter().map(|provider| {
+        let key = match provider {
+            ScanSealProvider::Content(key) => key.clone(),
+            // Scripted twins map to a deterministic test key, so
+            // the driver's handoff to the coordinator is observed.
+            #[cfg(test)]
+            ScanSealProvider::Scripted(id) => {
+                crate::discovery::identity::PinnedContentKey::for_test(u64::from(id.0), "scripted")
             }
-            Some(keys)
-        }
-    }
+        };
+        (key, paths.get(provider).cloned().unwrap_or_default())
+    });
+    Some(admitted.collect())
 }
 
 /// The settle's provider identities for one mint: each required object's

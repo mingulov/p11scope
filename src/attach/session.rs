@@ -164,10 +164,7 @@ impl Session {
         objects: &PinnedObjects,
         ended: &BTreeSet<crate::plan::AttachKey>,
     ) -> Result<()> {
-        if !objects
-            .check_unchanged_in_time()
-            .map_err(anyhow::Error::msg)?
-        {
+        if !objects.check_unchanged_soon().map_err(anyhow::Error::msg)? {
             return Err(PinnedProviderChanged.into());
         }
         let targets: Vec<_> = plan
@@ -176,13 +173,8 @@ impl Session {
             .filter(|slot| plan.is_active(slot.index) && !self.has_slot_link(slot.index))
             .cloned()
             .collect();
+        // The callers check the files again when everything is attached.
         let _ = self.attach_targets(&targets, objects, ended)?;
-        if !objects
-            .check_unchanged_in_time()
-            .map_err(anyhow::Error::msg)?
-        {
-            return Err(PinnedProviderChangedWhileAttaching.into());
-        }
         Ok(())
     }
 

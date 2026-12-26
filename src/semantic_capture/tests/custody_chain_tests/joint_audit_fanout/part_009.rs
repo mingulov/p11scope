@@ -656,6 +656,59 @@ fn joint_machine_current_provider_validation_and_storage_preserve_original() {
     }
 }
 
+/// Two libraries are tracked and the file of one gets other bytes. The
+/// admission of a caller of the other one goes on; one of its own is refused.
+#[test]
+fn a_changed_library_refuses_only_the_admissions_of_its_own_callers() {
+    for (changed, admitted) in [(0, true), (1, false)] {
+        let mut fixture = MachineScene::absence_scene(2);
+        fixture.wait_absence(1);
+        fixture.appear(1, 2);
+        fixture
+            .scene
+            .push(std::process::id(), 1, "C_CreateObject", 2);
+        fixture.reach_phase("BindingKeys");
+        let coordinator = &fixture.scene.real.scene.coordinator;
+        let current = coordinator
+            .prepared_semantic_batch()
+            .unwrap()
+            .current_receipts()
+            .iter()
+            .find(|receipt| receipt.endpoint().file_slot == 1)
+            .unwrap();
+        let binding = coordinator
+            .semantic_bindings()
+            .find_by_image(current.domain(), current.image())
+            .unwrap();
+        let lane = &mut fixture.scene.real.lane;
+        let module = coordinator
+            .registry()
+            .joint_current_provider_module(current, binding, lane.subset())
+            .unwrap();
+        let own = current.endpoint().object;
+        let pins = lane.subset().pins();
+        let path = pins
+            .pinned()
+            .find(|pin| (pin.id == own) == (changed == 1))
+            .expect("two libraries")
+            .path
+            .to_string();
+        std::fs::write(&path, b"other bytes").unwrap();
+        let reserve = coordinator.registry().semantic_storage_reserver();
+        let result = lane.validate_current_for_provider(
+            current,
+            Some(module),
+            &mut TickReport::default(),
+            |bytes| reserve.reserve(bytes),
+        );
+        assert_eq!(
+            result.is_ok_and(|(_, provider)| provider.is_ok()),
+            admitted,
+            "file {changed} changed"
+        );
+    }
+}
+
 #[test]
 fn joint_machine_absence_before_appearance_publishes_first_joint() {
     use crate::semantics_objects::journal::BirthKind;

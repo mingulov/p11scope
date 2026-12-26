@@ -72,11 +72,7 @@ impl AttachPlan {
             .get(position)
             .copied()
             .unwrap_or(AggregateOwner::Unowned);
-        let candidate = if rebuilt.slot_is_module_ambiguous(slot.index) {
-            AggregateOwner::Ambiguous
-        } else {
-            AggregateOwner::from_module_ids(&slot.module_ids)
-        };
+        let candidate = rebuilt.cell_owner(slot);
         previous != AggregateOwner::Ambiguous
             && previous.reclaim(candidate) == AggregateOwner::Ambiguous
     }
@@ -373,6 +369,24 @@ impl AttachPlan {
             .map(|slot| slot.module_ids[0])
     }
 
+    /// Sets `module_ambiguous` again after the cell owners changed.
+    pub(super) fn recount_ambiguous(&mut self) {
+        self.module_ambiguous = self
+            .aggregate_owners
+            .iter()
+            .filter(|owner| matches!(owner, AggregateOwner::Ambiguous))
+            .count();
+    }
+
+    /// Who `slot`, a row of this plan, gives its cell to.
+    pub(super) fn cell_owner(&self, slot: &Slot) -> AggregateOwner {
+        if self.slot_is_module_ambiguous(slot.index) {
+            AggregateOwner::Ambiguous
+        } else {
+            AggregateOwner::from_module_ids(&slot.module_ids)
+        }
+    }
+
     pub(crate) fn slot_is_module_ambiguous(&self, slot: u32) -> bool {
         matches!(
             self.aggregate_owners.get(slot as usize),
@@ -478,11 +492,7 @@ impl AttachPlan {
                 *owner = AggregateOwner::Ambiguous;
             }
         }
-        self.module_ambiguous = self
-            .aggregate_owners
-            .iter()
-            .filter(|owner| matches!(owner, AggregateOwner::Ambiguous))
-            .count();
+        self.recount_ambiguous();
         changed
     }
 

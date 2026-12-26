@@ -300,11 +300,7 @@ impl AttachPlan {
             forget_memory_at(&mut self.revivable, &key, position);
             self.provisional_get_function_list
                 .insert(key, provisional.object);
-            self.module_ambiguous = self
-                .aggregate_owners
-                .iter()
-                .filter(|owner| matches!(owner, AggregateOwner::Ambiguous))
-                .count();
+            self.recount_ambiguous();
             return Ok(Some(updated));
         }
         self.admission_policy

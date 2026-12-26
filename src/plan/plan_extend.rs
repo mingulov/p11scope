@@ -87,11 +87,7 @@ impl AttachPlan {
                 let mut updated = new_slot.clone();
                 updated.index = *position as u32;
                 let previous = aggregate_owners[*position];
-                let candidate = if rebuilt.slot_is_module_ambiguous(new_slot.index) {
-                    AggregateOwner::Ambiguous
-                } else {
-                    AggregateOwner::from_module_ids(&updated.module_ids)
-                };
+                let candidate = rebuilt.cell_owner(new_slot);
                 let merged = previous.reclaim(candidate);
                 aggregate_owners[*position] = merged;
                 if merged == AggregateOwner::Ambiguous && updated.descriptor_index != 0 {
@@ -163,11 +159,7 @@ impl AttachPlan {
                 let mut updated = slot.clone();
                 updated.index = old.index;
                 let previous_owner = aggregate_owners[position];
-                let candidate_owner = if rebuilt.slot_is_module_ambiguous(slot.index) {
-                    AggregateOwner::Ambiguous
-                } else {
-                    AggregateOwner::from_module_ids(&updated.module_ids)
-                };
+                let candidate_owner = rebuilt.cell_owner(slot);
                 aggregate_owners[position] = previous_owner.merge(candidate_owner);
                 if previous_owner != AggregateOwner::Ambiguous
                     && aggregate_owners[position] == AggregateOwner::Ambiguous
@@ -306,11 +298,7 @@ impl AttachPlan {
                     updated.semantic_authorized = false;
                 }
                 let previous_owner = aggregate_owners[position];
-                let candidate_owner = if rebuilt.slot_is_module_ambiguous(slot.index) {
-                    AggregateOwner::Ambiguous
-                } else {
-                    AggregateOwner::from_module_ids(&updated.module_ids)
-                };
+                let candidate_owner = rebuilt.cell_owner(slot);
                 let merged_owner = previous_owner.reclaim(candidate_owner);
                 aggregate_owners[position] = merged_owner;
                 // Like the kept path, a reclaim that merges ambiguous is
@@ -373,11 +361,7 @@ impl AttachPlan {
             } else {
                 let mut added = slot.clone();
                 added.index = slots.len() as u32;
-                let owner = if rebuilt.slot_is_module_ambiguous(slot.index) {
-                    AggregateOwner::Ambiguous
-                } else {
-                    AggregateOwner::from_module_ids(&added.module_ids)
-                };
+                let owner = rebuilt.cell_owner(slot);
                 // A fresh index over an unticketed key drops that key's
                 // revival memory: the return matched no retired generation.
                 // A ticketed key that takes a fresh index instead (a reverse
@@ -486,11 +470,7 @@ impl AttachPlan {
         self.retired_keys = retired_keys;
         self.revivable = revivable;
         self.aggregate_owners = aggregate_owners;
-        self.module_ambiguous = self
-            .aggregate_owners
-            .iter()
-            .filter(|owner| matches!(owner, AggregateOwner::Ambiguous))
-            .count();
+        self.recount_ambiguous();
         self.reclaimed.clear();
         self.prune_capture_memory();
         Ok(delta)

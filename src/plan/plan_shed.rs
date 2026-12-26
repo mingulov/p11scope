@@ -23,11 +23,7 @@ impl AttachPlan {
         let retired_semantic = self.slots[position].descriptor_index != 0;
         remember_retired(&mut self.retired_keys, key, position, retired_semantic);
         self.slot_by_key.remove(&key);
-        self.module_ambiguous = self
-            .aggregate_owners
-            .iter()
-            .filter(|owner| matches!(owner, AggregateOwner::Ambiguous))
-            .count();
+        self.recount_ambiguous();
     }
 
     /// A replacement of this slot is not made: the slot stays as `accepted`
@@ -55,11 +51,7 @@ impl AttachPlan {
         } else {
             self.standard_layout_slots.remove(&slot);
         }
-        self.module_ambiguous = self
-            .aggregate_owners
-            .iter()
-            .filter(|owner| matches!(owner, AggregateOwner::Ambiguous))
-            .count();
+        self.recount_ambiguous();
         true
     }
 
@@ -111,11 +103,7 @@ impl AttachPlan {
             .retain(|key, _| slot_by_key.contains_key(key));
         // Given-back cells take their reason entries with them.
         self.retain_readable_unnamed_reasons();
-        self.module_ambiguous = self
-            .aggregate_owners
-            .iter()
-            .filter(|owner| matches!(owner, AggregateOwner::Ambiguous))
-            .count();
+        self.recount_ambiguous();
         self.prune_capture_memory();
     }
 
@@ -141,7 +129,6 @@ impl AttachPlan {
         self.mutations.bump();
         let accepted = accepted.max(self.counter_consumed_end as usize);
         let old_len = self.slots.len();
-        debug_assert_eq!(self.aggregate_owners.len(), old_len);
         let remove: BTreeSet<usize> = cells
             .iter()
             .map(|cell| *cell as usize)
@@ -149,80 +136,10 @@ impl AttachPlan {
                 *position >= accepted && *position < old_len && !self.is_active(*position as u32)
             })
             .collect();
-        let mut old_to_new = vec![u32::MAX; old_len];
         if remove.is_empty() {
-            for (position, new) in old_to_new.iter_mut().enumerate() {
-                *new = position as u32;
-            }
-            return old_to_new;
+            return (0..old_len as u32).collect();
         }
-        let mut slots = Vec::with_capacity(old_len - remove.len());
-        for (position, mut slot) in self.slots.drain(..).enumerate() {
-            if remove.contains(&position) {
-                continue;
-            }
-            slot.index = slots.len() as u32;
-            old_to_new[position] = slot.index;
-            slots.push(slot);
-        }
-        let mut owners = Vec::with_capacity(old_len - remove.len());
-        for (position, owner) in self.aggregate_owners.drain(..).enumerate() {
-            if !remove.contains(&position) {
-                owners.push(owner);
-            }
-        }
-        debug_assert_eq!(slots.len(), owners.len());
-        self.slots = slots;
-        self.aggregate_owners = owners;
-        self.retired_slots = self
-            .retired_slots
-            .iter()
-            .filter_map(|position| {
-                let new = old_to_new.get(*position).copied().unwrap_or(u32::MAX);
-                (new != u32::MAX).then_some(new as usize)
-            })
-            .collect();
-        self.standard_layout_slots = self
-            .standard_layout_slots
-            .iter()
-            .filter_map(|position| {
-                let new = old_to_new
-                    .get(*position as usize)
-                    .copied()
-                    .unwrap_or(u32::MAX);
-                (new != u32::MAX).then_some(new)
-            })
-            .collect();
-        for memory in [&mut self.retired_keys, &mut self.revivable] {
-            retain_memory(memory, |position| {
-                let new = old_to_new.get(position).copied().unwrap_or(u32::MAX);
-                (new != u32::MAX).then_some(new as usize)
-            });
-        }
-        for position in self.slot_by_key.values_mut() {
-            let new = old_to_new.get(*position).copied().unwrap_or(u32::MAX);
-            debug_assert!(
-                new != u32::MAX,
-                "an excised cell must already have left the key index"
-            );
-            if new != u32::MAX {
-                *position = new as usize;
-            }
-        }
-        self.slot_by_key
-            .retain(|_, position| *position < self.slots.len());
-        let slot_by_key = &self.slot_by_key;
-        self.provisional_get_function_list
-            .retain(|key, _| slot_by_key.contains_key(key));
-        // Excised cells take their reason entries with them.
-        self.retain_readable_unnamed_reasons();
-        self.module_ambiguous = self
-            .aggregate_owners
-            .iter()
-            .filter(|owner| matches!(owner, AggregateOwner::Ambiguous))
-            .count();
-        self.prune_capture_memory();
-        old_to_new
+        self.take_out_cells(&remove)
     }
 
     /// Extension fallback: shed overflowing demand one object at a time, in
@@ -691,26 +608,38 @@ impl AttachPlan {
         self.excise_freed_cells(&freed);
     }
 
-    /// Gives freed cells back and renumbers the snapshot: slots, owners,
-    /// retired and layout sets, revival memory and the attach index all
-    /// follow the compaction, and capture memory is pruned to the cells
-    /// the snapshot still holds.
+    /// Gives freed cells back, active or not.
     pub(super) fn excise_freed_cells(&mut self, freed: &BTreeSet<usize>) {
-        // Give the now-ownerless fresh cells back and renumber the snapshot.
-        let old_len = self.slots.len();
-        let mut old_to_new = vec![u32::MAX; old_len];
-        let mut slots = Vec::with_capacity(old_len.saturating_sub(freed.len()));
+        self.mutations.bump();
+        self.take_out_cells(freed);
+    }
+
+    /// Takes the cells at `gone` out and renumbers the snapshot: slots,
+    /// owners, retired and layout sets, revival memory and the attach index
+    /// all follow, and capture memory is pruned to the cells still held.
+    /// Returns the old-index → new-index map (`u32::MAX` for a cell taken
+    /// out).
+    fn take_out_cells(&mut self, gone: &BTreeSet<usize>) -> Vec<u32> {
+        debug_assert_eq!(self.aggregate_owners.len(), self.slots.len());
+        let mut old_to_new = vec![u32::MAX; self.slots.len()];
+        let mut slots = Vec::with_capacity(self.slots.len());
         for (position, mut slot) in self.slots.drain(..).enumerate() {
-            if freed.contains(&position) {
+            if gone.contains(&position) {
                 continue;
             }
             slot.index = slots.len() as u32;
             old_to_new[position] = slot.index;
             slots.push(slot);
         }
+        let moved = |position: usize| {
+            old_to_new
+                .get(position)
+                .filter(|new| **new != u32::MAX)
+                .map(|new| *new as usize)
+        };
         let mut owners = Vec::with_capacity(slots.len());
         for (position, owner) in self.aggregate_owners.drain(..).enumerate() {
-            if !freed.contains(&position) {
+            if !gone.contains(&position) {
                 owners.push(owner);
             }
         }
@@ -719,45 +648,30 @@ impl AttachPlan {
         self.retired_slots = self
             .retired_slots
             .iter()
-            .filter_map(|position| {
-                let new = old_to_new.get(*position).copied().unwrap_or(u32::MAX);
-                (new != u32::MAX).then_some(new as usize)
-            })
+            .filter_map(|position| moved(*position))
             .collect();
         self.standard_layout_slots = self
             .standard_layout_slots
             .iter()
-            .filter_map(|position| {
-                let new = old_to_new
-                    .get(*position as usize)
-                    .copied()
-                    .unwrap_or(u32::MAX);
-                (new != u32::MAX).then_some(new)
-            })
+            .filter_map(|position| moved(*position as usize).map(|new| new as u32))
             .collect();
         for memory in [&mut self.retired_keys, &mut self.revivable] {
-            retain_memory(memory, |position| {
-                let new = old_to_new.get(position).copied().unwrap_or(u32::MAX);
-                (new != u32::MAX).then_some(new as usize)
-            });
+            retain_memory(memory, moved);
         }
-        let retired_slots = self.retired_slots.clone();
         self.slot_by_key = self
             .slots
             .iter()
             .enumerate()
-            .filter(|(position, _)| !retired_slots.contains(position))
+            .filter(|(position, _)| !self.retired_slots.contains(position))
             .map(|(position, slot)| (AttachKey::of(slot), position))
             .collect();
         let slot_by_key = &self.slot_by_key;
         self.provisional_get_function_list
             .retain(|key, _| slot_by_key.contains_key(key));
-        self.module_ambiguous = self
-            .aggregate_owners
-            .iter()
-            .filter(|owner| matches!(owner, AggregateOwner::Ambiguous))
-            .count();
-        self.mutations.bump();
+        // Cells taken out take their reason entries with them.
+        self.retain_readable_unnamed_reasons();
+        self.recount_ambiguous();
         self.prune_capture_memory();
+        old_to_new
     }
 }

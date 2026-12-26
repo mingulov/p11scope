@@ -218,7 +218,7 @@ impl AttachPlan {
                 return Err("one exact target may occupy one slot".into());
             }
         }
-        Ok(Self {
+        let mut plan = Self {
             slots,
             modules: vec![],
             uncorroborated_candidates: 0,
@@ -229,10 +229,7 @@ impl AttachPlan {
             surfaces: vec![],
             vendor_interfaces: 0,
             interface_list: "absent".into(),
-            module_ambiguous: aggregate_owners
-                .iter()
-                .filter(|owner| matches!(owner, AggregateOwner::Ambiguous))
-                .count(),
+            module_ambiguous: 0,
             slot_by_key,
             retired_keys: BTreeMap::new(),
             revivable: BTreeMap::new(),
@@ -254,7 +251,9 @@ impl AttachPlan {
             standard_layout_evidence: BTreeSet::new(),
             mutations: MutationCount::default(),
             token: PlanToken::default(),
-        })
+        };
+        plan.recount_ambiguous();
+        Ok(plan)
     }
 
     /// Whether this slot's semantic authority is standard-layout scan

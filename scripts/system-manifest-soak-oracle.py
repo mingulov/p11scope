@@ -6,8 +6,7 @@
 Evaluates one evidence directory produced by
 scripts/system-manifest-soak.sh: a long `inventory --system --manifest`
 capture over owned SoftHSM workloads on a private provider copy, with a
-1 Hz RSS/FD trace in the bench-inventory-native.sh sampler format
-extended with pidfd and BPF-FD breakdown columns.
+1 Hz RSS/FD trace with pidfd and BPF-FD breakdown columns.
 Six fail-closed gates:
 
 - finite_stop: the observer exited 0 on its own, the receipt window

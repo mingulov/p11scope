@@ -9,10 +9,10 @@
 # The workloads map the provider copy eagerly and wait at a gate; the
 # gate opens once the observer publishes pass 0 (attach settled), so
 # every ledgered main/teardown call is post-attach and the per-caller
-# edge entries must equal the ledgers exactly. The sampler mirrors the
-# bench-inventory-native.sh resource loop (1 Hz RSS, HWM, FD into
-# resources.tsv) extended with pidfd and BPF-FD breakdown columns, so
-# the oracle can bound each retained class separately. A PASS verdict
+# edge entries must equal the ledgers exactly. The sampler records
+# RSS, HWM and FD count at 1 Hz into resources.tsv, with pidfd and
+# BPF-FD breakdown columns, so the oracle can bound each retained class
+# separately. A PASS verdict
 # in live mode qualifies; a dry-run PASS proves wiring only and never
 # qualifies.
 # Optional --diagnostics retains bounded native count decisions in
@@ -255,7 +255,7 @@ HARNESS_START_ISO=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 mono_ns() {
     python3 -I -c 'import time; print(time.monotonic_ns())'
 }
-# Wall-clock milliseconds, the bench-inventory-native.sh sampler clock.
+# Wall-clock milliseconds, the sampler clock.
 now_ms() { echo $(($(date +%s%N) / 1000000)); }
 KERNEL=$(uname -r)
 CPU=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | sed 's/^ *//')
@@ -437,7 +437,7 @@ owned_verify_launch "$OBSERVER_PID" "$OBSERVER_STARTTIME" "$OBSERVER_RECEIPT" ||
 STARGET_PID=$OWNED_COMMAND_PID
 STARGET_STARTTIME=$OWNED_COMMAND_STARTTIME
 
-# The resource sampler mirrors the bench-inventory-native.sh loop: a
+# The resource sampler is a
 # separate process tracing the observer's RSS, HWM and FD count at
 # 1 Hz into resources.tsv, plus the retained-FD breakdown (pidfds and
 # BPF FDs) the oracle bounds separately. Samples count once the pid

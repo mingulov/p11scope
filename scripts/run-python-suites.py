@@ -100,7 +100,6 @@ RUN = [
     ("test_bank_object_proof_off_on.py", []),
     ("test_bench_count_overhead.py", []),
     ("test_bench_invsum_lossy.py", []),
-    ("test_bench_marker_cost.py", []),
     ("test_benign_loader_evidence.py", []),
     ("test_bpf_ia32_callee.py", []),
     ("test_bpf_kernels_omission.py", []),

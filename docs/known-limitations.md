@@ -944,6 +944,14 @@ In a container a change makes a copy of the file in its own layer. A program
 that loaded the library before keeps the old copy, and when the bytes of the
 new one are others, its later calls can be missing.
 
+New times or a new mode make such a copy too, with the same bytes and the same
+number as the old file. The program that loaded the library before is counted
+on. A program that loads the copy is counted when p11scope also knows the old
+file by another container. Else it is not: two files under one number cannot
+both be followed, and the one that was known first can stay until the capture
+ends, also when its last program has ended. The report is partial then and says that calls through one of
+the two were not counted. A new capture counts the programs that have the copy.
+
 The file is not hooked again on kernels before 6.6, and with `--module-only`,
 which reads no process a second time. A file named with `--prearm-module` or a manifest
 loses what these add to an ordinary scan, and a function table that was known

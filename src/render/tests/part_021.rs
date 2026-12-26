@@ -499,6 +499,7 @@ fn every_internal_skip_publishes_a_documented_reason() {
                 REWRITTEN_FILE_PAUSE_REASON,
                 REWRITTEN_FILE_LEFT_REASON,
                 UNREAD_FILE_REASON,
+                SECOND_COPY_REASON,
             ],
         ),
         (

@@ -529,7 +529,7 @@ fn loader_pin_reuse_adds_a_view_to_an_existing_exact_loader() {
         Path::new(&loader_module.path),
         Some(loader_module.key),
         222,
-        OVERLAY_SHA,
+        "eeeeeeee",
     );
     // Same production-shape scan ownership as the fixture loaders: the
     // reference full-path rebind restores scan pins from this row.
@@ -648,13 +648,14 @@ fn loader_pin_reuse_falls_back_for_cross_overlay_canonicalization() {
     apply_loader_planning_candidate(&mut engine, settled);
     fixture.warm(&mut engine);
     assert_eq!(engine.publish.facts_revision, engine.publish.published_facts_revision);
+    // The loader that is known already, seen from another container.
     let mut loader_module = overlay_module(overlay_key(102));
     loader_module.tables.clear();
     loader_module.exports.clear();
     engine
         .view_table.views
         .push(ProcessView::open(loader_module.view, std::process::id()).unwrap());
-    let mut loader_pins = overlay_view_pin(&loader_module, 999, OVERLAY_SHA, 1, true);
+    let mut loader_pins = overlay_view_pin(&loader_module, 999, "ffffffff", 1, true);
     own_all_raws(&mut loader_pins);
     let (_, skips) = bind_scanned_modules(std::slice::from_ref(&loader_module), &mut loader_pins);
     assert!(skips.is_empty());

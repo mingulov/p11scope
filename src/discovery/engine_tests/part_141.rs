@@ -168,7 +168,7 @@ fn live_candidate_refuses_uncorroborated_entries_without_function_proof() {
     });
     let mut pins = overlay_pins(&[(provider, OVERLAY_SHA, 1)]);
     let dependency_module = overlay_module(dependency);
-    let mut dependency_pins = overlay_view_pin(&dependency_module, 2, OVERLAY_SHA, 1, false);
+    let mut dependency_pins = overlay_view_pin(&dependency_module, 2, "d0d0d0d0", 1, false);
     own_all_raws(&mut pins);
     own_all_raws(&mut dependency_pins);
     assert!(pins.absorb(dependency_pins).is_empty());
@@ -239,7 +239,7 @@ fn rebuild_discovered_refuses_uncorroborated_entries_in_every_scope() {
         });
         let mut pins = overlay_pins(&[(provider, OVERLAY_SHA, 1)]);
         let dependency_module = overlay_module(dependency);
-        let mut dependency_pins = overlay_view_pin(&dependency_module, 2, OVERLAY_SHA, 1, false);
+        let mut dependency_pins = overlay_view_pin(&dependency_module, 2, "d0d0d0d0", 1, false);
         own_all_raws(&mut pins);
         own_all_raws(&mut dependency_pins);
         assert!(pins.absorb(dependency_pins).is_empty());

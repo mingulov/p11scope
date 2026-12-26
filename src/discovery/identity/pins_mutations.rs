@@ -263,7 +263,7 @@ impl PinnedObjects {
 
     pub(super) fn insert_entry_with_aliases(
         &mut self,
-        mut entry: Entry,
+        entry: Entry,
         incoming_scan_only: bool,
         skipped: &mut Vec<Skipped>,
     ) -> Option<PinnedObjectId> {
@@ -287,11 +287,14 @@ impl PinnedObjects {
         };
         let same_key = {
             let known = same_key(self);
-            let mut is_known = |id| {
-                let known = self.by_id.get_mut(id).expect("listed above");
-                ordinary_identity_equal(known, &entry) || are_one_file(known, &mut entry)
+            let is_known = |id| {
+                let known = &self.by_id[id];
+                // The answer of the kernel gives both the same names.
+                known.sha256 == entry.sha256
+                    && known.sameness(&entry) == Sameness::Same
+                    && ordinary_identity_equal(known, &entry)
             };
-            if !known.is_empty() && !known.iter().any(&mut is_known) {
+            if !known.is_empty() && !known.iter().any(is_known) {
                 self.yield_changed_name(key);
                 same_key(self)
             } else {
@@ -302,11 +305,8 @@ impl PinnedObjects {
             let mut ids = same_key.iter().copied();
             ids.find(|id| same(&self.by_id[id]))
         };
-        let one = known(&|known| ordinary_identity_equal(known, &entry)).or_else(|| {
-            let one = known(&|known| known.passes_for(&entry))?;
-            skipped.push(taken_for_one_row(&entry.path));
-            Some(one)
-        });
+        let one = known(&|known| ordinary_identity_equal(known, &entry))
+            .or_else(|| known(&|known| known.passes_for(&entry)));
         if let Some(id) = one {
             // The dropped entry's pin-time maps rendering survives on the
             // kept entry when both describe one mount: the kernel renders
@@ -468,6 +468,24 @@ impl PinnedObjects {
                 });
                 return None;
             }
+        }
+        // A new mode or time in a container makes a copy with the same number and
+        // the same bytes. A program that loaded the library before has the old
+        // file, which can also be known as the file below the container. The one
+        // that is known has the hooks, so it stays.
+        let one_is_a_copy = |known: &Entry| {
+            !known.sha256.is_empty()
+                && known.sha256 == entry.sha256
+                && (known.overlay != entry.overlay
+                    || known.overlay && known.own_stands() != entry.own_stands())
+                && known.sameness(&entry) == Sameness::Different
+        };
+        if same_key.iter().any(|id| one_is_a_copy(&self.by_id[id])) {
+            skipped.push(Skipped {
+                subject: crate::render::REWRITTEN_FILE_SUBJECT.into(),
+                reason: crate::render::SECOND_COPY_REASON.into(),
+            });
+            return None;
         }
         if !same_key.is_empty() {
             let rewritten =

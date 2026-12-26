@@ -99,6 +99,7 @@ pub(crate) fn real_scan_pin(
     let raw = RawObjectInstance::scanned(&module(key), key, path).unwrap();
     let fd_dev = metadata.dev();
     let entry = Entry {
+        overlay: is_on(&file, OVERLAYFS_SUPER_MAGIC).unwrap(),
         mapping: MappingFileKey {
             mount_id,
             device_major: fd_key.device.major,
@@ -119,7 +120,6 @@ pub(crate) fn real_scan_pin(
         function_starts: Arc::from(Vec::new()),
         getter_present: false,
         witness_fault: false,
-        overlay: false,
         pre_copy_up: false,
         names: Default::default(),
         probed_maps_unproven: false,

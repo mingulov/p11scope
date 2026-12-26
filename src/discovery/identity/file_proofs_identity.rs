@@ -65,9 +65,9 @@ impl Opening<'_> {
     }
 }
 
-/// Whether both entries hold one file with the same bytes, by its numbers, its
-/// path or a name that the kernel said is one of it. The kernel is asked by
-/// whoever finds two entries under one key.
+/// Whether both entries hold one file with the same bytes, read under the same
+/// metadata or by a name that is one of it: what [`Entry::sameness`] knows
+/// before it asks the kernel.
 pub(super) fn ordinary_identity_equal(left: &Entry, right: &Entry) -> bool {
     !left.sha256.is_empty()
         && left.sha256 == right.sha256

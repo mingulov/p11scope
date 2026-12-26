@@ -692,3 +692,37 @@ fn privileged_witness_calibration_accepts_metacopy_upper() {
     );
     eprintln!("WITNESS_METACOPY modes=on verdict=calibrated");
 }
+
+/// Two containers over one image. The first one touches its library, which
+/// copies it there, and only then the second one opens the shared file. Whoever
+/// had the library before still has the file that the second one opens. The
+/// copy is another file under the same number.
+#[test]
+#[ignore = "root: loop overlay mounts (xino=on, xino=off, same-fs) and a hook of the kernel"]
+fn privileged_a_library_touched_in_a_container_is_one_file_with_the_shared_one() {
+    use std::os::unix::fs::PermissionsExt as _;
+    overlay_preflight().expect("overlay preconditions hold");
+    for mode in [XinoMode::On, XinoMode::Off, XinoMode::SameFs] {
+        let work = tempfile::tempdir().unwrap();
+        let fixture = OverlayFixture::mount(work.path(), mode).expect("the first mount");
+        let second = fixture.mount_second(work.path(), "2").expect("the second mount");
+        std::fs::write(fixture.lower_path("lib.so"), vec![0xC3u8; 8192]).unwrap();
+        let own = fixture.merged_path("lib.so");
+        let pin = |path: &std::path::Path| {
+            crate::discovery::identity::test_fixture::real_scan_pin(path, None, 0, "c3c3c3c3")
+        };
+        let mut pinned = pin(&own);
+        assert_eq!(crate::discovery::identity::fold_newly_opened(&mut pinned), (0, vec![]));
+        std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        // A program that loads the copy is told about, and the old file stays.
+        let rows = pinned.absorb(pin(&own));
+        let reasons: Vec<_> = rows.iter().map(|row| row.reason.as_str()).collect();
+        assert_eq!(reasons, [crate::render::SECOND_COPY_REASON], "mode {mode:?}");
+        assert_eq!(pinned.pinned().count(), 1, "mode {mode:?}");
+
+        assert_eq!(pinned.absorb(pin(&second.mountpoint.join("lib.so"))), vec![]);
+        assert_eq!(crate::discovery::identity::fold_newly_opened(&mut pinned), (1, vec![]), "mode {mode:?}");
+        assert_eq!(pinned.pinned().count(), 1, "mode {mode:?}");
+    }
+}

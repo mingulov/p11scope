@@ -185,6 +185,7 @@ pub fn capture_skipped_out(s: &Skipped) -> SkippedOut {
                 | REWRITTEN_FILE_PAUSE_REASON
                 | REWRITTEN_FILE_LEFT_REASON
                 | UNREAD_FILE_REASON
+                | SECOND_COPY_REASON
         )
     {
         return SkippedOut {

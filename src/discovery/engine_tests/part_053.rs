@@ -163,7 +163,8 @@ fn publish_deferral_matches_full_publication_step_for_step() {
     let mut loader_module = overlay_module(overlay_key(102));
     loader_module.tables.clear();
     loader_module.exports.clear();
-    let mut base_loader_pins = overlay_view_pin(&loader_module, 999, OVERLAY_SHA, 1, true);
+    // The loader that is known already, seen from another container.
+    let mut base_loader_pins = overlay_view_pin(&loader_module, 999, "ffffffff", 1, true);
     own_all_raws(&mut base_loader_pins);
     let pair = || {
         let mut engine = Engine::empty();

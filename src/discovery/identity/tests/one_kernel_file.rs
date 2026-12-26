@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Denis Mingulov
 
     /// Two paths to files with the same bytes, each pinned as it is now.
-    fn two_real_files(dir: &tempfile::TempDir, keys: [ObjectKey; 2]) -> PinnedObjects {
+    fn two_real_files<const N: usize>(dir: &tempfile::TempDir, keys: [ObjectKey; N]) -> PinnedObjects {
         let mut both = PinnedObjects::empty();
         for key in keys {
             let mut one = pins(&[(key, SHA, 1)]);
@@ -593,17 +593,20 @@
 
     #[test]
     fn numbers_that_prove_nothing_are_a_question_for_the_kernel() {
-        for (answer, objects, rows) in [
-            (ScriptedAnswer::OneFile, 1, 0),
-            (ScriptedAnswer::Apart, 0, 1),
-            // Refusing both would lose the library.
-            (ScriptedAnswer::Unavailable(SHA), 1, 1),
+        for (answer, objects, lost, told) in [
+            (ScriptedAnswer::OneFile, 1, 0, 0),
+            (ScriptedAnswer::Apart, 0, 1, 0),
+            // Refusing both would lose the library. A caller that gives up when
+            // an object is lost must go on here.
+            (ScriptedAnswer::Unavailable(SHA), 1, 0, 1),
         ] {
             let_kernel_say_for_test(answer);
             let [mut pinned, again] = opened_through_two_mounts([SHA, SHA], [1, 1]);
             let skipped = pinned.absorb(again);
-            assert_eq!(skipped.len(), rows, "{answer:?}: {skipped:?}");
+            assert_eq!(skipped.len(), lost, "{answer:?}: {skipped:?}");
             assert_eq!(pinned.pinned().count(), objects, "{answer:?}");
+            let (_, rows) = fold_same_kernel_files(&mut pinned);
+            assert_eq!(rows.len(), told, "{answer:?}: {rows:?}");
         }
     }
 
@@ -648,4 +651,36 @@
         );
         let mut one = pins(&[(overlay(102), "bbbbbbbb", 1)]);
         assert!(fold_newly_opened(&mut one).1.is_empty());
+    }
+
+    /// A container touches its copy of the library, and after that a program in
+    /// another container loads the shared file. A call may now count at both, so
+    /// it is said when the kernel is not asked. No answer is scripted here.
+    #[test]
+    fn a_file_that_was_touched_is_not_left_out_of_the_question() {
+        do_not_ask_kernel();
+        let dir = tempfile::tempdir().unwrap();
+        let mut pinned = two_real_files(&dir, [overlay(102)]);
+        assert_eq!(fold_same_kernel_files(&mut pinned).1.len(), 0);
+        let path = dir.path().join("102.so");
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o700);
+        std::fs::set_permissions(path, mode).unwrap();
+        assert!(!pinned.by_id.values().next().unwrap().own_stands());
+
+        assert!(pinned.absorb(two_real_files(&dir, [overlay(104)])).is_empty());
+        for _ in 0..2 {
+            let (folded, rows) = fold_same_kernel_files(&mut pinned);
+            assert_eq!((folded, rows.len(), pinned.pinned().count()), (0, 1, 2));
+        }
+    }
+
+    /// Also about two files under one number: whoever compares them files no row
+    /// of its own, so the next pass has it.
+    #[test]
+    fn a_pair_without_an_answer_is_told_by_the_next_pass() {
+        do_not_ask_kernel();
+        let [one, two] = opened_through_two_mounts([SHA, SHA], [1, 1]);
+        let entry = |pins: &PinnedObjects| pins.by_id.values().next().unwrap().clone();
+        assert_eq!(entry(&one).sameness(&entry(&two)), Sameness::CannotTell);
+        assert_eq!(fold_same_kernel_files(&mut PinnedObjects::empty()).1.len(), 1);
     }

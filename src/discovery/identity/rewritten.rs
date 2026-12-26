@@ -17,20 +17,20 @@ pub(super) fn rewritten_file_skip() -> Skipped {
 impl Entry {
     /// Whether `newer` pins this very file after a rewrite. The file held open
     /// here cannot give its inode away, and both handles must show one state
-    /// now. On an overlay a new mode is enough to make another file of it, with
-    /// the same bytes. That nobody can say whether both are one file is no
-    /// reason to refuse it: this only lets the file in again, and the scan after
-    /// it proves what is hooked.
+    /// now. On an overlay a change makes another file of it. That nobody can say
+    /// whether both are one file is no reason to refuse it: this only lets the
+    /// file in again, and the scan after it proves what is hooked.
     pub(super) fn was_rewritten_as(&self, newer: &Self) -> bool {
         let read = |entry: &Self| !entry.pre_copy_up && !entry.sha256.is_empty();
         let one_place = if self.overlay || newer.overlay {
             self.mapping == newer.mapping
         } else {
-            self.sha256 != newer.sha256 && self.sameness(newer) != Sameness::Different
+            self.sameness(newer) != Sameness::Different
         };
         read(self)
             && read(newer)
             && self.fd_dev == newer.fd_dev
+            && self.sha256 != newer.sha256
             && one_place
             // The file may be written right now: read both a few times.
             && (0..3).any(|_| {

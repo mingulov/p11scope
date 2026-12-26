@@ -440,14 +440,14 @@ impl LoaderPlanningFixture {
             raw.push(module);
         }
         own_all_raws(&mut provider_pins);
-        let make_loader = |minor, name| {
+        let make_loader = |minor, name, sha256| {
             let path = dir.path().join(name);
             let _file = overlay_backing_file(&dir, name);
             let mut loader = overlay_module(overlay_key(minor));
             loader.path = path.display().to_string();
             loader.tables.clear();
             loader.exports.clear();
-            let mut pins = real_scan_pin(&path, Some(loader.key), minor + 1, OVERLAY_SHA);
+            let mut pins = real_scan_pin(&path, Some(loader.key), minor + 1, sha256);
             // Production scans attach scan ownership at pin time; the live
             // rebind restores the scan pin layer from it, so the fixture
             // carries the same row or full-path ticks drop the loader view.
@@ -459,9 +459,9 @@ impl LoaderPlanningFixture {
                 .unwrap();
             (loader, pins, local)
         };
-        let (loader, loader_pins, local_loader) = make_loader(221, "loader.so");
+        let (loader, loader_pins, local_loader) = make_loader(221, "loader.so", "eeeeeeee");
         let (warm_loader, warm_loader_pins, local_warm_loader) =
-            make_loader(226, "initial-loader.so");
+            make_loader(226, "initial-loader.so", "ffffffff");
         // Synthetic entries use fake offsets; prove them so strict binds keep
         // working for engine-logic tests.
         provider_pins.prove_scanned_entries_for_test(&raw);

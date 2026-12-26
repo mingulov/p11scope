@@ -1669,6 +1669,11 @@ UNREAD_FILE_REASON = (
     "again; its hooks stayed, and calls since the change may be calls of other "
     "bytes"
 )
+SECOND_COPY_REASON = (
+    "a program loaded a changed copy of a provider file while another program "
+    "still used the file from before; both have one number, and calls through "
+    "one of them were not counted"
+)
 REWRITTEN_FILE_PAUSE_REASON = (
     "a provider file was rewritten again and again; its new bytes were read "
     "only after a pause of up to 60 seconds, and calls in the pause were not counted"
@@ -1679,6 +1684,7 @@ COVERAGE_RETIRED_REASONS = {
     REWRITTEN_FILE_PAUSE_REASON,
     REWRITTEN_FILE_LEFT_REASON,
     UNREAD_FILE_REASON,
+    SECOND_COPY_REASON,
 }
 # Owned-pause arm failures: a run whose pause arm failed before the first
 # epoch files one fixed gap row under its own subject (render.rs

@@ -4,6 +4,8 @@
     /// them would be a worse defect than the double-counting above.
     #[test]
     fn two_different_files_sharing_an_inode_number_are_never_merged() {
+        // The made-up pins share one real file, which says nothing about them.
+        let_kernel_say_for_test(ScriptedAnswer::Apart);
         let real = |minor| ObjectKey {
             device: Device { major: 8, minor },
             inode: INODE,

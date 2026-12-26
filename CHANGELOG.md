@@ -83,6 +83,10 @@ versioned separately and are opaque, exact dispatch keys.
   the counters failed too, wrote a report with no function rows that did not
   say the counts are unknown. The report now has `snapshot_failure`
   and names it as a cause, in the JSON and in the coverage line.
+- With more processes than one pass scans, `inventory` could leave a program
+  that shares its libraries unscanned for as long as programs with rarer
+  libraries kept starting. A program that has waited a full round now goes
+  first, with `--cgroup` and with `--system`.
 - `inventory --cgroup` counted nothing in a pass that saw more than 512
   library files. That limit is gone, as it is without `--cgroup`.
 - `inventory --cgroup` over some tens of containers, each with its own copy

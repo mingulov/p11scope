@@ -25,6 +25,16 @@ pub(crate) struct ResumeCursor {
     pub(super) fresh: BTreeSet<MemberTask>,
     pub(super) streaks: BTreeMap<MemberTask, u32>,
     pub(super) own_spend: BTreeMap<MemberTask, u64>,
+    /// The tasks left unattempted since their last scan.
+    waits: BTreeMap<MemberTask, Wait>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Wait {
+    passes: u32,
+    /// How many passes scanning everybody took when this wait began. It is
+    /// not moved by those who arrive later.
+    round: u32,
 }
 
 impl ResumeCursor {
@@ -43,6 +53,22 @@ impl ResumeCursor {
         &mut self,
         outcomes: &[(MemberTask, MemberOutcome, u64)],
     ) -> Vec<MemberTask> {
+        let count = |wanted: fn(&MemberOutcome) -> bool| {
+            outcomes
+                .iter()
+                .filter(|(_, outcome, _)| wanted(outcome))
+                .count()
+        };
+        let waiting = count(|outcome| matches!(outcome, MemberOutcome::Unattempted));
+        // A maps match costs no scan: only scans make a round shorter.
+        let scanned = count(|outcome| {
+            !matches!(
+                outcome,
+                MemberOutcome::Unattempted | MemberOutcome::Examined
+            )
+        })
+        .max(1);
+        let round = u32::try_from((waiting + scanned).div_ceil(scanned)).unwrap_or(u32::MAX);
         let mut newly_demoted = Vec::new();
         for (task, outcome, own_work) in outcomes {
             if task.1.is_some() {
@@ -52,6 +78,13 @@ impl ResumeCursor {
                 self.fresh.retain(|held| !superseded(held));
                 self.streaks.retain(|held, _| !superseded(held));
                 self.own_spend.retain(|held, _| !superseded(held));
+                self.waits.retain(|held, _| !superseded(held));
+            }
+            if matches!(outcome, MemberOutcome::Unattempted) {
+                let wait = self.waits.entry(*task).or_insert(Wait { passes: 0, round });
+                wait.passes = wait.passes.saturating_add(1);
+            } else {
+                self.waits.remove(task);
             }
             self.own_spend
                 .entry(*task)
@@ -106,6 +139,12 @@ impl ResumeCursor {
             }
         }
         newly_demoted
+    }
+
+    /// Whether `task` has been scanned to the end or matched since it last
+    /// waited.
+    pub(crate) fn is_examined(&self, task: &MemberTask) -> bool {
+        self.examined.contains(task)
     }
 
     /// Orders tasks for this pass: never-attempted first, then
@@ -197,6 +236,7 @@ impl ResumeCursor {
             .chain(self.fresh.iter().map(|task| task.0))
             .chain(self.streaks.keys().map(|task| task.0))
             .chain(self.own_spend.keys().map(|task| task.0))
+            .chain(self.waits.keys().map(|task| task.0))
             .collect()
     }
 
@@ -226,6 +266,7 @@ impl ResumeCursor {
         self.fresh.retain(|task| live_pids.contains(&task.0));
         self.streaks.retain(|task, _| live_pids.contains(&task.0));
         self.own_spend.retain(|task, _| live_pids.contains(&task.0));
+        self.waits.retain(|task, _| live_pids.contains(&task.0));
     }
 
     /// Projects the tiers to pid sets for selection: recorded tasks
@@ -280,6 +321,11 @@ impl ResumeCursor {
                 .and_modify(|total| *total = total.saturating_add(*spend))
                 .or_insert(*spend);
         }
+        for (task, wait) in self.waits.iter().filter(|(task, _)| live(task)) {
+            if wait.passes >= wait.round {
+                tiers.overdue.insert(task.0, wait.passes);
+            }
+        }
         tiers.identity_checks = identity_checks;
         tiers
     }
@@ -300,6 +346,8 @@ pub(crate) struct MemberTiers {
     pub(crate) retry: BTreeSet<u32>,
     pub(crate) demoted: BTreeSet<u32>,
     pub(crate) spend: BTreeMap<u32, u64>,
+    /// Pids that have waited a full round, with the passes they waited.
+    pub(crate) overdue: BTreeMap<u32, u32>,
     /// `/proc` start-time reads performed while projecting these tiers.
     /// The caller charges them to the pass budget before selection.
     pub(crate) identity_checks: u64,

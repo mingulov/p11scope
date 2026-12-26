@@ -21,8 +21,10 @@ pub(crate) enum ScanPreference<'a> {
     /// provider mapping, so rotation reaches every process. Rarity still
     /// orders the groups.
     NotStale(&'a BTreeSet<u32>),
-    /// Repeated inventory passes: groups with a never-scanned member come
-    /// first, so a stable set of processes cannot starve a newcomer. A group
+    /// Repeated inventory passes: whoever has waited a full round without a
+    /// scan comes first, however common its libraries, so that programs that
+    /// keep arriving cannot starve it. Then groups with a never-scanned member
+    /// come first, so a stable set of processes cannot starve a newcomer. A group
     /// that also has a decoded member is still represented by that one: it
     /// proves the provider again, where the newcomer would take the group's
     /// only place. Without a cut, members follow the pass cursor, so a spent
@@ -64,18 +66,39 @@ pub(crate) fn select_scan_candidates(
     // `partition` keeps the pid order within each half.
     let (unmapped_first, unmapped_later): (Vec<u32>, Vec<u32>) =
         unmapped.into_iter().partition(first);
+    let overdue = |pid: &u32| match preference {
+        ScanPreference::Tiers(tiers) => tiers.overdue.get(pid).copied(),
+        _ => None,
+    };
+    // A group with a decoded member has had its scan.
+    let waited = |members: &[u32]| {
+        if members.iter().any(|pid| decoded.contains(pid)) {
+            return None;
+        }
+        members.iter().filter_map(overdue).max()
+    };
+    // Stable: the order above holds among equals.
+    groups.sort_by_key(|members| std::cmp::Reverse(waited(members)));
+    let late = groups.partition_point(|members| waited(members).is_some());
+    let rest = groups.split_off(late);
+    let (unmapped_late, unmapped_first): (Vec<u32>, Vec<u32>) = unmapped_first
+        .into_iter()
+        .partition(|pid| overdue(pid).is_some());
+    let stand_in = |members: Vec<u32>| {
+        let Some(preferred) = members.iter().copied().find(first) else {
+            return members[0];
+        };
+        members
+            .iter()
+            .copied()
+            .find(|pid| decoded.contains(pid))
+            .unwrap_or(preferred)
+    };
     groups
         .into_iter()
-        .map(|members| {
-            let Some(preferred) = members.iter().copied().find(first) else {
-                return members[0];
-            };
-            members
-                .iter()
-                .copied()
-                .find(|pid| decoded.contains(pid))
-                .unwrap_or(preferred)
-        })
+        .map(stand_in)
+        .chain(unmapped_late)
+        .chain(rest.into_iter().map(stand_in))
         .chain(unmapped_first)
         .chain(unmapped_later)
         .take(max_pids)

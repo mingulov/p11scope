@@ -523,6 +523,17 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // The same for a cgroup member this pass did not take.
             let taken_now = taken.as_ref().map(|taken| taken.contains(&process.pid));
             if taken_now == Some(false) && !matches!(process.status, MemberStatus::MapsMatched) {
+                // It waited once more; what was known about it stays.
+                if !self
+                    .engine
+                    .budget
+                    .pass_owner_ref()
+                    .cursor()
+                    .is_examined(&task)
+                {
+                    let outcome = crate::discovery::scan_pass::MemberOutcome::Unattempted;
+                    outcomes.push((task, outcome, 0));
+                }
                 continue;
             }
             let mut outcome = Self::member_outcome(process, &cut_short, hog_threshold);
@@ -549,8 +560,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 (cursor.pids().into_iter())
                     .filter(|pid| crate::process::process_start_time(*pid).is_ok()),
             );
-            self.cgroup_pass
-                .note_looked(outcomes.iter().map(|(task, _, _)| *task));
+            self.cgroup_pass.note_looked(
+                (outcomes.iter())
+                    .filter(|(_, outcome, _)| {
+                        *outcome != crate::discovery::scan_pass::MemberOutcome::Unattempted
+                    })
+                    .map(|(task, _, _)| *task),
+            );
         }
         // Demoted tasks whose scan completes this pass: their
         // scheduling note clears (the demotion ended).

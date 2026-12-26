@@ -840,3 +840,52 @@ fn data_only_representative_must_not_credit_unopened_file() {
         "reported shape_covered={reported}; A was never opened, unselected PID 20 stays counted"
     );
 }
+
+/// Repeated passes while programs with libraries of their own keep arriving,
+/// as many in each pass as it can scan. The programs that share a library are
+/// less rare than every newcomer and still get their scan.
+#[test]
+fn a_shared_library_is_reached_while_rarer_programs_keep_arriving() {
+    use crate::discovery::scan_pass::{MemberOutcome, ResumeCursor};
+    fn mapping(pid: u32, inode: u64) -> (u32, Vec<MapEntry>) {
+        let entry = MapEntry {
+            start: 0x1000,
+            end: 0x2000,
+            file_offset: 0,
+            permissions: *b"r-xp",
+            device: Device { major: 8, minor: 1 },
+            inode,
+            raw_path: Some(format!("/opt/p11-{inode}.so").into_bytes()),
+        };
+        (pid, vec![entry])
+    }
+    for newcomers_per_pass in [2_u32, 3] {
+        let mut cursor = ResumeCursor::default();
+        let mut sweep: Vec<_> = (1..=3).map(|pid| mapping(pid, 1)).collect();
+        let shared_reached = (0..12_u32).find(|pass| {
+            for newcomer in 0..newcomers_per_pass {
+                let pid = 100 + pass * 3 + newcomer;
+                sweep.push(mapping(pid, u64::from(pid)));
+            }
+            let tiers = cursor.tiers_for_selection(|_| Some(1));
+            let selected = select_scan_candidates(&sweep, 2, ScanPreference::Tiers(&tiers));
+            let outcomes: Vec<_> = sweep
+                .iter()
+                .map(|(pid, _)| {
+                    let outcome = if selected.contains(pid) {
+                        MemberOutcome::Decoded
+                    } else {
+                        MemberOutcome::Unattempted
+                    };
+                    ((*pid, Some(1)), outcome, 1)
+                })
+                .collect();
+            cursor.note_member_outcomes(&outcomes);
+            selected.iter().any(|pid| *pid <= 3)
+        });
+        assert!(
+            shared_reached.is_some(),
+            "{newcomers_per_pass} newcomers per pass"
+        );
+    }
+}

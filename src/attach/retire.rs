@@ -354,17 +354,11 @@ impl Session {
                 },
                 None => return false,
             };
-        let per_cpu = match stats.get(&slot, 0) {
-            Ok(per_cpu) => per_cpu,
+        let total = match stats.get(&slot, 0) {
+            Ok(per_cpu) => crate::metrics::sum_slot_stats(per_cpu.iter()),
             Err(_) => return false,
         };
-        let mut entered = 0u64;
-        let mut returned = 0u64;
-        for cpu in per_cpu.iter() {
-            entered = entered.saturating_add(cpu.entered);
-            returned = returned.saturating_add(cpu.returned);
-        }
-        if entered != returned {
+        if total.entered != total.returned {
             return false;
         }
         !crate::bpf_maps::call_starts::start::rows_name_slot(&self.ebpf, slot)

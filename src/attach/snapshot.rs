@@ -3,6 +3,7 @@
 //! split-from: src/attach.rs
 
 use super::*;
+use crate::bpf_maps::counters::cell_total;
 use crate::bpf_maps::keys::Key;
 use crate::bpf_maps::{ReadMap, map_key};
 
@@ -299,41 +300,30 @@ impl Session {
     /// full. The inventory lane polls this every commit; rises are
     /// disclosed, never silent.
     pub(crate) fn events_ring_loss(&self) -> Result<u64> {
-        let evidence: PerCpuArray<_, u64> = PerCpuArray::try_from(
-            crate::bpf_maps::counters::evidence::map(&self.ebpf).context("EVIDENCE map")?,
-        )?;
-        Ok(evidence
-            .get(&EVIDENCE_RING_LOSS, 0)?
-            .iter()
-            .copied()
-            .fold(0u64, u64::saturating_add))
+        self.evidence_total(EVIDENCE_RING_LOSS)
     }
 
-    /// One length-stash counter (all CPUs): a single native map
-    /// lookup. The machine charges and deadline-checks each lookup
-    /// separately; the plain path reads both back to back.
-    pub(super) fn length_stash_counter(&self, index: &u32) -> Result<u64> {
+    /// One `EVIDENCE` cell over all CPUs: a single native map lookup. The
+    /// machine charges and deadline-checks each lookup separately; the
+    /// plain path reads them back to back.
+    fn evidence_total(&self, index: u32) -> Result<u64> {
         let evidence: PerCpuArray<_, u64> = PerCpuArray::try_from(
             crate::bpf_maps::counters::evidence::map(&self.ebpf).context("EVIDENCE map")?,
         )?;
-        Ok(evidence
-            .get(index, 0)?
-            .iter()
-            .copied()
-            .fold(0u64, u64::saturating_add))
+        Ok(cell_total(&evidence, index)?)
     }
 
     /// Cumulative `EVIDENCE_START` insert failures (all CPUs): the
     /// stash map was full, so the call runs without retention.
     pub(crate) fn length_stash_insert_failures(&self) -> Result<u64> {
-        self.length_stash_counter(&EVIDENCE_LENGTH_INSERT_FAILURES)
+        self.evidence_total(EVIDENCE_LENGTH_INSERT_FAILURES)
     }
 
     /// Cumulative stash mismatches (all CPUs): the return's START
     /// stamp disagreed with the retained row; deleted and counted,
     /// never a guessed length.
     pub(crate) fn length_stash_mismatches(&self) -> Result<u64> {
-        self.length_stash_counter(&EVIDENCE_LENGTH_STASH_MISMATCHES)
+        self.evidence_total(EVIDENCE_LENGTH_STASH_MISMATCHES)
     }
 
     /// Cumulative length-stash losses (all CPUs): `EVIDENCE_START`
@@ -364,21 +354,8 @@ impl Session {
         let counters: PerCpuArray<_, u64> = PerCpuArray::try_from(
             crate::bpf_maps::counters::discovery::map(&self.ebpf).context("COUNTERS map")?,
         )?;
-        let read = |index| -> Result<u64> {
-            Ok(counters
-                .get(&index, 0)?
-                .iter()
-                .copied()
-                .fold(0u64, u64::saturating_add))
-        };
-        let evidence: PerCpuArray<_, u64> = PerCpuArray::try_from(
-            crate::bpf_maps::counters::evidence::map(&self.ebpf).context("EVIDENCE map")?,
-        )?;
-        let abi_refusals = evidence
-            .get(&EVIDENCE_ABI_REFUSALS, 0)?
-            .iter()
-            .copied()
-            .fold(0u64, u64::saturating_add);
+        let read = |index| -> Result<u64> { Ok(cell_total(&counters, index)?) };
+        let abi_refusals = self.evidence_total(EVIDENCE_ABI_REFUSALS)?;
         counter_snapshot_with(read, abi_refusals)
     }
 
@@ -389,13 +366,7 @@ impl Session {
         let produced: PerCpuArray<_, u64> = PerCpuArray::try_from(
             crate::bpf_maps::counters::produced::map(&self.ebpf).context("PRODUCED map")?,
         )?;
-        produced_snapshot_with(|index| {
-            Ok(produced
-                .get(&index, 0)?
-                .iter()
-                .copied()
-                .fold(0u64, u64::saturating_add))
-        })
+        produced_snapshot_with(|index| Ok(cell_total(&produced, index)?))
     }
 
     /// One gate-1 `Array` cell, when this build carries the gate and the

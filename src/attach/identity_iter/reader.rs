@@ -214,23 +214,10 @@ impl ScopeBitmap {
             write_permissive_cleared(ebpf)?;
             self.permissive = false;
         }
-        let mut array = crate::bpf_maps::scope_bitmap::words::open(ebpf)
-            .ok_or_else(|| ProbeError {
-                stage: "scope-map",
-                detail: "scope_bitmap map missing from the loaded object".into(),
-            })?
-            .map_err(|error| ProbeError {
-                stage: "scope-cast",
-                detail: error.to_string(),
-            })?;
+        let mut array = scope_words(ebpf)?;
         self.replace_with(
             tgids,
-            |word, bits| {
-                array.scope_tasks(word, bits).map_err(|error| ProbeError {
-                    stage: "scope-write",
-                    detail: error.to_string(),
-                })
-            },
+            |word, bits| scope_word(&mut array, word, bits),
             || ProbeError {
                 stage: "scope-bit",
                 detail: "tgid outside the scope bitmap".into(),

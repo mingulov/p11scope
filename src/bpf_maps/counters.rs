@@ -2,13 +2,28 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Kernel counters that userspace only reads.
 
+use std::borrow::Borrow;
 use std::time::Instant;
 
 use anyhow::{Context as _, Result, ensure};
-use aya::maps::PerCpuArray;
+use aya::maps::{MapData, MapError, PerCpuArray};
 
 use crate::bpf_maps::Ebpf;
 use crate::bpf_maps::keys::Key;
+
+/// Counter values (the CPUs of one cell, or histogram buckets) summed,
+/// stopping at `u64::MAX` instead of wrapping.
+pub(crate) fn saturating_total(values: impl IntoIterator<Item = u64>) -> u64 {
+    values.into_iter().fold(0, u64::saturating_add)
+}
+
+/// One cell summed over the CPUs with [`saturating_total`].
+pub(crate) fn cell_total<T: Borrow<MapData>>(
+    map: &PerCpuArray<T, u64>,
+    index: u32,
+) -> Result<u64, MapError> {
+    Ok(saturating_total(map.get(&index, 0)?.iter().copied()))
+}
 
 /// The first `N` cells of a per-CPU counter map, each summed over the CPUs
 /// under one deadline.

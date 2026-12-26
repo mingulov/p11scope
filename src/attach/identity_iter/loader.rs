@@ -7,6 +7,7 @@ use crate::attach::host_btf::decode::{
     BTF_KIND_ENUM, BTF_KIND_FUNC, BTF_KIND_STRUCT, BtfScanError, each_type, string, u32_at,
 };
 use crate::bpf_maps::map_key;
+use crate::bpf_maps::scope_bitmap::words::ScopeWords;
 
 // ---------------------------------------------------------------------------
 // aya loader (D2a route decision: the clang object loads as-is).
@@ -520,7 +521,16 @@ pub fn write_scope_bitmap(
         })?;
         *words.entry(word as u32).or_insert(0u64) |= bit;
     }
-    let mut array = crate::bpf_maps::scope_bitmap::words::open(ebpf)
+    let mut array = scope_words(ebpf)?;
+    for (word, bits) in words {
+        scope_word(&mut array, word, bits)?;
+    }
+    Ok(())
+}
+
+/// The scope bitmap of a loaded object, for writing.
+pub(super) fn scope_words(ebpf: &mut crate::bpf_maps::Ebpf) -> Result<ScopeWords<'_>, ProbeError> {
+    crate::bpf_maps::scope_bitmap::words::open(ebpf)
         .ok_or_else(|| ProbeError {
             stage: "scope-map",
             detail: "scope_bitmap map missing from the loaded object".to_owned(),
@@ -528,12 +538,25 @@ pub fn write_scope_bitmap(
         .map_err(|error| ProbeError {
             stage: "scope-cast",
             detail: error.to_string(),
-        })?;
-    for (word, bits) in words {
-        array.scope_tasks(word, bits).map_err(|error| ProbeError {
-            stage: "scope-write",
-            detail: error.to_string(),
-        })?;
+        })
+}
+
+/// Puts exactly the tasks of `bits` of one word in scope.
+pub(super) fn scope_word(
+    array: &mut ScopeWords<'_>,
+    word: u32,
+    bits: u64,
+) -> Result<(), ProbeError> {
+    array.scope_tasks(word, bits).map_err(|error| ProbeError {
+        stage: "scope-write",
+        detail: error.to_string(),
+    })
+}
+
+fn fill_scope_words(ebpf: &mut crate::bpf_maps::Ebpf, bits: u64) -> Result<(), ProbeError> {
+    let mut array = scope_words(ebpf)?;
+    for word in 0..SCOPE_WORDS as u32 {
+        scope_word(&mut array, word, bits)?;
     }
     Ok(())
 }
@@ -544,44 +567,12 @@ pub fn write_scope_bitmap(
 /// the bitmap must not filter the bound task out. The pidfd is already
 /// the scope, so the permissive bitmap widens nothing.
 pub fn write_permissive_scope_bitmap(ebpf: &mut crate::bpf_maps::Ebpf) -> Result<(), ProbeError> {
-    let mut array = crate::bpf_maps::scope_bitmap::words::open(ebpf)
-        .ok_or_else(|| ProbeError {
-            stage: "scope-map",
-            detail: "scope_bitmap map missing from the loaded object".to_owned(),
-        })?
-        .map_err(|error| ProbeError {
-            stage: "scope-cast",
-            detail: error.to_string(),
-        })?;
-    for word in 0..SCOPE_WORDS as u32 {
-        array
-            .scope_tasks(word, u64::MAX)
-            .map_err(|error| ProbeError {
-                stage: "scope-write",
-                detail: error.to_string(),
-            })?;
-    }
-    Ok(())
+    fill_scope_words(ebpf, u64::MAX)
 }
 
 /// Clear every scope word. Backstop for the permissive-to-selective
 /// transition only (see [`ScopeBitmap`]); the tracked-word path clears
 /// its own cells.
 pub(super) fn write_permissive_cleared(ebpf: &mut crate::bpf_maps::Ebpf) -> Result<(), ProbeError> {
-    let mut array = crate::bpf_maps::scope_bitmap::words::open(ebpf)
-        .ok_or_else(|| ProbeError {
-            stage: "scope-map",
-            detail: "scope_bitmap map missing from the loaded object".to_owned(),
-        })?
-        .map_err(|error| ProbeError {
-            stage: "scope-cast",
-            detail: error.to_string(),
-        })?;
-    for word in 0..SCOPE_WORDS as u32 {
-        array.scope_tasks(word, 0).map_err(|error| ProbeError {
-            stage: "scope-write",
-            detail: error.to_string(),
-        })?;
-    }
-    Ok(())
+    fill_scope_words(ebpf, 0)
 }

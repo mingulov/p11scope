@@ -125,19 +125,7 @@ pub(in crate::attach) fn program_array_id(name: &str, map: &Map, key: u32) -> Re
         value: (&mut value as *mut u32) as u64,
         ..BpfMapElementAttr::default()
     };
-    // SAFETY: `key`, `value`, and `attr` stay live for BPF_MAP_LOOKUP_ELEM;
-    // the map metadata has already pinned their exact u32 sizes.
-    let rc = unsafe {
-        crate::attach::bpf_sys::bpf_raw(
-            BPF_MAP_LOOKUP_ELEM,
-            &attr as *const BpfMapElementAttr,
-            size_of_val(&attr),
-        )
-    };
-    let result = if rc == -1 {
-        Err(std::io::Error::last_os_error())
-    } else {
-        Ok(())
-    };
+    // The map's exact u32 key and value sizes are pinned by its metadata.
+    let result = bpf_map_element_syscall(BPF_MAP_LOOKUP_ELEM, &attr, size_of_val(&attr));
     program_array_lookup_result(name, key, value, result)
 }

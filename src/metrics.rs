@@ -55,6 +55,7 @@ pub(crate) use counter_projection::tests::{
 };
 
 use crate::attach::Session;
+use crate::bpf_maps::counters::{cell_total, saturating_total};
 use crate::plan::{AttachPlan, ModuleId};
 use anyhow::{Context as _, Result};
 use aya::maps::{PerCpuArray, PerCpuHashMap};
@@ -315,17 +316,7 @@ fn collect_legacy_reports(
         };
         match get_stats(slot.index) {
             Ok(per_cpu) => {
-                let mut acc = SlotStats::ZERO;
-                for cpu in per_cpu {
-                    acc.entered = acc.entered.saturating_add(cpu.entered);
-                    acc.returned = acc.returned.saturating_add(cpu.returned);
-                    acc.errors = acc.errors.saturating_add(cpu.errors);
-                    acc.total_ns = acc.total_ns.saturating_add(cpu.total_ns);
-                    acc.max_ns = acc.max_ns.max(cpu.max_ns);
-                    for (i, bucket) in cpu.buckets.iter().enumerate() {
-                        acc.buckets[i] = acc.buckets[i].saturating_add(*bucket);
-                    }
-                }
+                let acc = sum_slot_stats(&per_cpu);
                 out.push(slot_report(
                     plan,
                     slot,
@@ -564,27 +555,14 @@ pub fn read(session: &Session, plan: &AttachPlan) -> Result<Vec<SlotReport>> {
 
     let mut out = Vec::with_capacity(plan.slots.len());
     for slot in &plan.slots {
-        let per_cpu = stats.get(&slot.index, 0)?;
-        let mut acc = SlotStats::ZERO;
-        for cpu in per_cpu.iter() {
-            acc.entered = acc.entered.saturating_add(cpu.entered);
-            acc.returned = acc.returned.saturating_add(cpu.returned);
-            acc.errors = acc.errors.saturating_add(cpu.errors);
-            acc.total_ns = acc.total_ns.saturating_add(cpu.total_ns);
-            acc.max_ns = acc.max_ns.max(cpu.max_ns);
-            for (i, b) in cpu.buckets.iter().enumerate() {
-                acc.buckets[i] = acc.buckets[i].saturating_add(*b);
-            }
-        }
+        let acc = sum_slot_stats(stats.get(&slot.index, 0)?.iter());
         // Suppressed firings ride the INTERNAL map (same-release
         // objects always carry it). The strict read fails whole on
         // an absent map or a failed slot read: zero would be a
         // silent unknown, not an exact count.
-        let get_internal = internal.as_ref().map(|map| {
-            |index: u32| -> Result<u64> {
-                Ok(saturating_total(map.get(&index, 0)?.iter().copied()))
-            }
-        });
+        let get_internal = internal
+            .as_ref()
+            .map(|map| |index: u32| -> Result<u64> { Ok(cell_total(map, index)?) });
         let internal_calls = strict_internal_calls(get_internal, slot.index)?;
         out.push(slot_report(
             plan,
@@ -767,8 +745,7 @@ pub fn kernel_evidence(session: &Session) -> Result<KernelEvidence> {
     let evidence: PerCpuArray<_, u64> = PerCpuArray::try_from(
         crate::bpf_maps::counters::evidence::map(&session.ebpf).context("EVIDENCE map")?,
     )?;
-    let read =
-        |index| -> Result<u64> { Ok(saturating_total(evidence.get(&index, 0)?.iter().copied())) };
+    let read = |index| -> Result<u64> { Ok(cell_total(&evidence, index)?) };
     evidence_from_cells(read, session.slot_object_failures(), control)
 }
 
@@ -851,10 +828,7 @@ pub(crate) fn read_with_gaps(
         entries,
         |index| match internal.as_ref() {
             None => Ok(0),
-            Some(map) => map
-                .get(&index, 0)
-                .map(|per_cpu| saturating_total(per_cpu.iter().copied()))
-                .map_err(|_| ()),
+            Some(map) => cell_total(map, index).map_err(|_| ()),
         },
     );
     gaps.internal_absent = internal.is_none();
@@ -869,12 +843,7 @@ pub(crate) fn kernel_evidence_with_gaps(session: &Session) -> Result<KernelEvide
     let evidence: PerCpuArray<_, u64> = PerCpuArray::try_from(
         crate::bpf_maps::counters::evidence::map(&session.ebpf).context("EVIDENCE map")?,
     )?;
-    let read = |index: u32| -> Result<u64, ()> {
-        evidence
-            .get(&index, 0)
-            .map(|per_cpu| saturating_total(per_cpu.iter().copied()))
-            .map_err(|_| ())
-    };
+    let read = |index: u32| -> Result<u64, ()> { cell_total(&evidence, index).map_err(|_| ()) };
     // Typed control reads with gaps: a control cell reads Ok(None) for map
     // absence (Inventory flavors, no gap bit) and Err for get failures (gap).
     let (control, control_unknown) = compose_legacy_controls(
@@ -913,10 +882,20 @@ pub fn image_transitions(session: &Session) -> Result<Option<ImageTransitions>> 
     Ok(ImageTransitions::from_cells(select, bank_a, bank_b))
 }
 
-/// Sum of counter cells (per-CPU values, histogram buckets), saturating at
-/// `u64::MAX` like every other aggregate here instead of wrapping (F-58-T7).
-fn saturating_total(values: impl IntoIterator<Item = u64>) -> u64 {
-    values.into_iter().fold(0, u64::saturating_add)
+/// One slot's STATS over all CPUs; counts and times stop at `u64::MAX`.
+pub(crate) fn sum_slot_stats<'a>(per_cpu: impl IntoIterator<Item = &'a SlotStats>) -> SlotStats {
+    let mut acc = SlotStats::ZERO;
+    for cpu in per_cpu {
+        acc.entered = acc.entered.saturating_add(cpu.entered);
+        acc.returned = acc.returned.saturating_add(cpu.returned);
+        acc.errors = acc.errors.saturating_add(cpu.errors);
+        acc.total_ns = acc.total_ns.saturating_add(cpu.total_ns);
+        acc.max_ns = acc.max_ns.max(cpu.max_ns);
+        for (total, bucket) in acc.buckets.iter_mut().zip(cpu.buckets) {
+            *total = total.saturating_add(bucket);
+        }
+    }
+    acc
 }
 
 /// Approximate quantile from log2 buckets: the lower bound of the bucket

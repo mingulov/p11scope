@@ -46,62 +46,23 @@ pub(super) fn physical(slot: &Slot) -> AttachKey {
     }
 }
 
-/// Local pin IDs are labels, never cross-store provider identity. The same
-/// allocation-free guard protects staging and the reader's row labels.
-#[cfg(test)]
-pub(super) fn validate_provider_slots<'a>(
-    slots: &[Slot],
-    objects: &PinnedObjects,
-    published: u64,
-    mut retained: impl FnMut(u32) -> Option<&'a RetainedInventoryTarget>,
-) -> Result<(), BankRefusal> {
-    if slots.len() > BANKS || published & !((1u64 << slots.len()) - 1) != 0 {
-        return Err(BankRefusal::Ownership);
-    }
-    let mut endpoints = [None; BANKS];
-    for (index, slot) in slots.iter().enumerate() {
-        if slot.index as usize != index
-            || objects.abi_for(slot.object) != Some(scopekit_elf::ElfAbi::Lp64)
-            || objects.object_unchanged(slot.object) != Ok(true)
-        {
-            return Err(BankRefusal::Ownership);
-        }
-        if published & (1 << index) != 0 {
-            let held = retained(slot.index).ok_or(BankRefusal::Ownership)?;
-            if held.check_unchanged() != Ok(true) || !held.same_object_as(objects, slot.object) {
-                return Err(BankRefusal::Ownership);
-            }
-        }
-        let file = objects
-            .file_for(slot.object)
-            .ok_or(BankRefusal::Ownership)?;
-        let metadata = file.metadata().map_err(|_| BankRefusal::Ownership)?;
-        let endpoint = (metadata.dev(), metadata.ino(), slot.file_offset);
-        if endpoints[..index].contains(&Some(endpoint)) {
-            return Err(BankRefusal::Ownership);
-        }
-        endpoints[index] = Some(endpoint);
-    }
-    Ok(())
-}
-
+/// Whether a slot that counts still belongs to the file its hooks are on. An id
+/// is a label: another table can have another file under the same one.
+///
+/// Whether that file changed is not asked. Its counters hold what was called so
+/// far, and a change is no reason to lose them or to stop another library. The
+/// capture says that a file changed (`PinnedObjects::check_unchanged`), and new
+/// slots in a changed file are refused below.
 pub(super) fn retained_binding(
     slot: &Slot,
     plan: Option<&AttachPlan>,
     objects: Option<&PinnedObjects>,
     held: &RetainedInventoryTarget,
-) -> Result<(u64, u64, u64), BankRefusal> {
-    if held.abi() != scopekit_elf::ElfAbi::Lp64 || held.check_unchanged() != Ok(true) {
-        return Err(BankRefusal::Ownership);
-    }
-    let (file, digest) = held.borrowed_file_and_digest();
-    if digest.is_empty() {
-        return Err(BankRefusal::Ownership);
-    }
-    if let Some(objects) = objects
-        && objects.summary(slot.object).is_some()
-        && (objects.object_unchanged(slot.object) != Ok(true)
-            || !held.same_object_as(objects, slot.object))
+) -> Result<(), BankRefusal> {
+    let (_, digest) = held.borrowed_file_and_digest();
+    if held.abi() != scopekit_elf::ElfAbi::Lp64
+        || digest.is_empty()
+        || objects.is_some_and(|objects| held.is_another_file_than(objects, slot.object))
     {
         return Err(BankRefusal::Ownership);
     }
@@ -111,8 +72,7 @@ pub(super) fn retained_binding(
     {
         return Err(BankRefusal::Ownership);
     }
-    let metadata = file.metadata().map_err(|_| BankRefusal::Ownership)?;
-    Ok((metadata.dev(), metadata.ino(), slot.file_offset))
+    Ok(())
 }
 
 pub(super) fn validate_provider_union(
@@ -123,47 +83,36 @@ pub(super) fn validate_provider_union(
     custody: &NativeCustody,
     require_fresh_retained: bool,
 ) -> Result<(), BankRefusal> {
-    let mut endpoints = Vec::with_capacity(all_slots.len());
+    let held_for = |slot: &Slot| {
+        custody
+            .providers
+            .get(slot.index as usize)
+            .and_then(Option::as_ref)
+            .ok_or(BankRefusal::Ownership)
+    };
     let mut old = published.iter().copied().peekable();
     for slot in all_slots {
         if old.peek() == Some(&slot.index) {
             old.next();
-            let held = custody
-                .providers
-                .get(slot.index as usize)
-                .and_then(Option::as_ref)
-                .ok_or(BankRefusal::Ownership)?;
-            endpoints.push(retained_binding(slot, None, Some(objects), held)?);
+            retained_binding(slot, None, Some(objects), held_for(slot)?)?;
         } else if (fresh.first..fresh.end).contains(&slot.index) {
-            if require_fresh_retained {
-                let held = custody
-                    .providers
-                    .get(slot.index as usize)
-                    .and_then(Option::as_ref)
-                    .ok_or(BankRefusal::Ownership)?;
-                endpoints.push(retained_binding(slot, None, Some(objects), held)?);
-                continue;
-            }
             if objects.abi_for(slot.object) != Some(scopekit_elf::ElfAbi::Lp64)
                 || objects.object_unchanged(slot.object) != Ok(true)
             {
                 return Err(BankRefusal::Ownership);
             }
-            let metadata = objects
-                .file_for(slot.object)
-                .ok_or(BankRefusal::Ownership)?
-                .metadata()
-                .map_err(|_| BankRefusal::Ownership)?;
-            endpoints.push((metadata.dev(), metadata.ino(), slot.file_offset));
+            if require_fresh_retained {
+                let held = held_for(slot)?;
+                if held.check_unchanged() != Ok(true) {
+                    return Err(BankRefusal::Ownership);
+                }
+                retained_binding(slot, None, Some(objects), held)?;
+            }
         }
         // Neither a published position nor the fresh extent: Directory has
         // positively classified this historical cell as never published.
     }
     if old.next().is_some() {
-        return Err(BankRefusal::Ownership);
-    }
-    endpoints.sort_unstable();
-    if endpoints.windows(2).any(|pair| pair[0] == pair[1]) {
         return Err(BankRefusal::Ownership);
     }
     Ok(())
@@ -398,20 +347,16 @@ impl BankDirectory {
             Err(_) => return BankPublication::Refused(BankRefusal::Budget),
         };
         // Every allocation below is within the precharged request envelope.
-        // Exclude ONLY positively never-published holes from uniqueness.
+        // One place is counted by one slot at a time. A retired slot has no
+        // hooks any more: a program that starts itself again loads the same
+        // library, and that gets new slots.
         let mut keys = Vec::with_capacity(plan.slots.len());
-        for slot in &plan.slots {
-            if self
-                .positions
-                .get(slot.index as usize)
-                .is_some_and(|position| {
-                    matches!(position.state, PositionState::NeverPublishedRetired)
-                })
-            {
-                continue;
-            }
-            keys.push(physical(slot));
-        }
+        keys.extend(
+            plan.slots
+                .iter()
+                .filter(|slot| plan.is_active(slot.index))
+                .map(physical),
+        );
         keys.sort_unstable();
         if keys.windows(2).any(|pair| pair[0] == pair[1]) {
             *check = Some(COUNTER_CHECK_DUPLICATE);

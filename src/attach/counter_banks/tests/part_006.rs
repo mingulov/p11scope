@@ -737,7 +737,7 @@ fn counter_growth_cannot_consume_terminal_reserve() {
     assert_eq!(published.len(), 512, "the published prefix stays intact");
     assert_eq!(io.routes.len(), 512, "routes keep the prefix");
     assert_eq!(directory.allocated_high_water(), 512);
-    let small_transient = counter_read_transient_bytes(mode, cpus, 12, 8192, 512).unwrap();
+    let small_transient = counter_read_transient_bytes(mode, cpus, 12, 8192).unwrap();
     let small_storage = counter_read_storage_bytes(512, 12).unwrap();
     let small_snapshot = counter_snapshot_bytes_for(512, 512).unwrap();
     let fresh = small_transient + small_storage + small_snapshot;

@@ -778,3 +778,26 @@ fn a_changed_file_stops_only_new_counter_slots_in_it() {
     let missing = BankExtent { first: 0, end: 1 };
     assert!(!fresh_files_unchanged(&[], missing, &objects));
 }
+
+/// A watched library that changes for good costs its own counters. Another
+/// library that appears later is counted, and the capture says what changed.
+#[test]
+fn a_changed_library_does_not_stop_the_counters_of_a_later_one() {
+    let (_dir, pins, first, second, _digest) = growth_provider_fixture();
+    let held = pins.retain_inventory_target(first.object).unwrap();
+    let custody = provider_custody(Some(held));
+    let slots = [first.clone(), second];
+    let later = BankExtent { first: 1, end: 2 };
+    let union = || validate_provider_union(&slots, &[0], later, &pins, &custody, false);
+    assert_eq!(union(), Ok(()), "both files as they were");
+    assert_eq!(pins.check_unchanged(), Ok(true));
+    std::fs::write(&*first.object_path, "other bytes, written into the same file").unwrap();
+    assert_eq!(union(), Ok(()), "the first file changed");
+    assert_eq!(pins.check_unchanged(), Ok(false));
+    assert!(pins.provider_changed());
+    let new_slots_in_it = BankExtent { first: 0, end: 1 };
+    assert_eq!(
+        validate_provider_union(&slots, &[], new_slots_in_it, &pins, &custody, false),
+        Err(BankRefusal::Ownership)
+    );
+}

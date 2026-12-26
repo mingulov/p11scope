@@ -635,23 +635,16 @@ fn counter_terminal_transient_matches_reader() {
         CounterMode::Latency,
     ] {
         for cpus in [1usize, 2, 12, 256] {
-            for (rv_keys, logical_slots, row_count) in
-                [(12usize, 8192usize, 512usize), (65536, 8192, 8192)]
-            {
+            for (rv_keys, logical_slots) in [(12usize, 8192usize), (65536, 8192)] {
                 let expected = transient_bytes(mode, cpus, rv_keys)
                     .and_then(|n| n.checked_add(logical_slots))
-                    .and_then(|n| {
-                        n.checked_add(
-                            row_count.checked_mul(size_of::<crate::plan::AttachKey>())?,
-                        )
-                    })
-                    .and_then(|n| n.checked_add(2 * OWNED_ALLOCATION_PADDING))
+                    .and_then(|n| n.checked_add(OWNED_ALLOCATION_PADDING))
                     .unwrap();
                 assert_eq!(
-                    counter_read_transient_bytes(mode, cpus, rv_keys, logical_slots, row_count)
+                    counter_read_transient_bytes(mode, cpus, rv_keys, logical_slots)
                         .unwrap(),
                     expected,
-                    "{mode:?} P={cpus} rv={rv_keys} rows={row_count}"
+                    "{mode:?} P={cpus} rv={rv_keys}"
                 );
             }
         }

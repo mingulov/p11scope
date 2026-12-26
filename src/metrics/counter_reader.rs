@@ -260,40 +260,22 @@ fn acquire(
     }
     let transient = transient_bytes(source.mode(), source.possible_cpus(), limits.rv_keys)
         .and_then(|n| n.checked_add(logical_slots))
-        .and_then(|n| n.checked_add(row_count.checked_mul(size_of::<crate::plan::AttachKey>())?))
-        .and_then(|n| n.checked_add(2 * OWNED_ALLOCATION_PADDING))
+        .and_then(|n| n.checked_add(OWNED_ALLOCATION_PADDING))
         .ok_or(ReadStage::Budget)?;
     let _transient = reserve.reserve(transient).map_err(|_| ReadStage::Budget)?;
     let storage = ReadReservation::reserve(row_count, limits.rv_keys, reserve)?;
     let mut membership = vec![0u8; logical_slots];
-    let mut targets = Vec::with_capacity(row_count);
     if let Some(snapshot) = published {
         for &index in snapshot.original_indices() {
-            let slot = plan
-                .slots
-                .get(index as usize)
+            let member = membership[..plan.slots.len()]
+                .get_mut(index as usize)
                 .ok_or(ReadStage::Shape(ReaderShapeCause::PublishedIndexMissing))?;
-            if membership[index as usize] != 0 {
+            if std::mem::replace(member, 1) != 0 {
                 return Err(ReadStage::Shape(ReaderShapeCause::PublishedIndexDuplicate));
             }
-            membership[index as usize] = 1;
-            targets.push(crate::plan::AttachKey {
-                object: slot.object,
-                file_offset: slot.file_offset,
-            });
         }
     } else {
-        for slot in &plan.slots {
-            membership[slot.index as usize] = 1;
-            targets.push(crate::plan::AttachKey {
-                object: slot.object,
-                file_offset: slot.file_offset,
-            });
-        }
-    }
-    targets.sort_unstable();
-    if targets.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err(ReadStage::Shape(ReaderShapeCause::DuplicateTargets));
+        membership[..plan.slots.len()].fill(1);
     }
 
     let mut rvs = Vec::with_capacity(limits.rv_keys);

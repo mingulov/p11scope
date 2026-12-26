@@ -268,25 +268,6 @@ impl DetailWindowReservation {
     }
 }
 
-/// Whether two retained targets name the same kernel file (an fstat
-/// pair on the two fds), whatever their pins or digests say. An
-/// in-place rewrite keeps the kernel file; anything else does not.
-/// Unreadable state refuses fail-closed.
-pub(in crate::attach::counter_banks) fn retained_same_kernel_file(
-    left: &RetainedInventoryTarget,
-    right: &RetainedInventoryTarget,
-) -> bool {
-    if left.names().are_of_one_file(right.names()) {
-        return true;
-    }
-    let (left_file, _) = left.borrowed_file_and_digest();
-    let (right_file, _) = right.borrowed_file_and_digest();
-    match (left_file.metadata(), right_file.metadata()) {
-        (Ok(left), Ok(right)) => left.dev() == right.dev() && left.ino() == right.ino(),
-        _ => false,
-    }
-}
-
 /// An open selected-detail window against one broad counter Session: the
 /// before-mark, the selection, the bound detail generation, the
 /// retained bind-time identity and the start-charge lease, held until
@@ -373,7 +354,7 @@ impl CounterDetailWindow {
                 return Err(DetailToggleRefusal::Changed);
             }
             if !retained_same_object(target, &self.broad) {
-                if retained_same_kernel_file(target, &self.broad) {
+                if target.same_kernel_file(&self.broad) {
                     return Err(DetailToggleRefusal::Changed);
                 }
                 return Err(DetailToggleRefusal::Foreign);

@@ -182,7 +182,7 @@ fn counter_pool_covers_terminal_keepalive_and_read() {
     let cpus = aya::util::nr_cpus().expect("possible CPUs");
     let terminal = counter_terminal_reserve_bytes(CounterMode::Latency, cpus).unwrap();
     let envelope = 128 * 1024 * 1024 + 32 * 1024 * 1024 + 64 * 1024 * 1024;
-    let read = counter_read_transient_bytes(CounterMode::Latency, cpus, 65536, 8192, 8192).unwrap()
+    let read = counter_read_transient_bytes(CounterMode::Latency, cpus, 65536, 8192).unwrap()
         + counter_read_storage_bytes(8192, 65536).unwrap()
         + counter_snapshot_bytes_for(8192, 8192).unwrap();
     assert!(

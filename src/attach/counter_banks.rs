@@ -18,7 +18,6 @@ use p11scope_ebpf_common::{
 use std::collections::BTreeSet;
 use std::mem::size_of;
 use std::num::NonZeroU64;
-use std::os::unix::fs::MetadataExt;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -330,7 +329,7 @@ fn retained_same_object(child: &RetainedInventoryTarget, broad: &RetainedInvento
     !broad_digest.is_empty()
         && child_digest == broad_digest
         && child.content_key() == broad.content_key()
-        && retained_same_kernel_file(child, broad)
+        && child.same_kernel_file(broad)
 }
 
 #[cfg(test)]

@@ -666,6 +666,14 @@ fn fixed_counter_roots_resolve_abis_then_attach_returns_before_entries() {
     assert!(!mismatched_attached, "mode refusal precedes the first link");
 }
 
+fn provider_custody(first: Option<RetainedInventoryTarget>) -> NativeCustody {
+    NativeCustody {
+        banks: std::array::from_fn(|_| None),
+        providers: vec![first, None, None],
+        charges: Vec::new(),
+    }
+}
+
 #[derive(Default)]
 struct Native {
     trace: Vec<&'static str>,
@@ -681,7 +689,7 @@ struct Native {
     foreign_inner: Option<u32>,
     failed_delete: bool,
     failed_retire: bool,
-    provider_guard: Option<(PinnedObjects, [Option<RetainedInventoryTarget>; BANKS])>,
+    provider_guard: Option<(PinnedObjects, NativeCustody)>,
 }
 
 impl BankIo for Native {
@@ -692,15 +700,12 @@ impl BankIo for Native {
         &mut self,
         slots: &[Slot],
         published: &[u32],
-        _fresh: BankExtent,
+        fresh: BankExtent,
         _old_capacity: usize,
     ) -> Result<(), BankRefusal> {
         self.trace.push("validate");
-        let published = legacy_indices_mask(published.iter().copied())?;
-        if let Some((pins, retained)) = &self.provider_guard {
-            validate_provider_slots(slots, pins, published, |index| {
-                retained[index as usize].as_ref()
-            })?;
+        if let Some((pins, custody)) = &self.provider_guard {
+            validate_provider_union(slots, published, fresh, pins, custody, false)?;
         }
         Ok(())
     }
@@ -721,9 +726,9 @@ impl BankIo for Native {
         if self.foreign_inner == Some(slot) {
             self.inners.insert(slot, 99);
         }
-        if let Some((pins, retained)) = &mut self.provider_guard {
+        if let Some((pins, custody)) = &mut self.provider_guard {
             let target = all_slots.get(slot as usize).ok_or(BankRefusal::Topology)?;
-            retained[slot as usize] = Some(
+            custody.providers[slot as usize] = Some(
                 pins.retain_inventory_target(target.object)
                     .map_err(|_| BankRefusal::Ownership)?,
             );
@@ -769,19 +774,16 @@ impl BankIo for Native {
         &mut self,
         expected: &StagedExtent,
         all_slots: &[Slot],
-        _published: &[u32],
+        published: &[u32],
     ) -> CandidateCheck {
         self.trace.push("verify");
         assert_eq!(all_slots.len(), expected.commit.end as usize);
-        if let Some((pins, retained)) = &self.provider_guard {
-            let Ok(all) = legacy_indices_mask(all_slots.iter().map(|slot| slot.index)) else {
-                return CandidateCheck::Contradictory;
+        if let Some((pins, custody)) = &self.provider_guard {
+            let fresh = BankExtent {
+                first: expected.commit.first,
+                end: expected.commit.end,
             };
-            if validate_provider_slots(all_slots, pins, all, |index| {
-                retained[index as usize].as_ref()
-            })
-            .is_err()
-            {
+            if validate_provider_union(all_slots, published, fresh, pins, custody, true).is_err() {
                 return CandidateCheck::Contradictory;
             }
         }

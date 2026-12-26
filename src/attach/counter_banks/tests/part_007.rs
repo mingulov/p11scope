@@ -535,19 +535,16 @@ fn format2_view_preserves_holes_and_retained_identity() {
         refused.snapshot().charged_bytes,
         SEMANTIC_TRANSITION_SCRATCH
     );
+    // The counters say what was called before the change.
     std::fs::write(first_path, b"changed retained provider").unwrap();
+    assert_eq!(snapshot.validate_plan(&owned.history), Ok(()));
     assert_eq!(
-        snapshot.validate_plan(&owned.history),
-        Err(BankRefusal::Ownership)
-    );
-    assert!(
-        matches!(
-            owned
-                .banks
-                .published_snapshot(&owned.history, &empty, &owned.pool.reserver()),
-            Err(BankRefusal::Ownership)
-        ),
-        "retained FD mutation cannot become historical success"
+        owned
+            .banks
+            .published_snapshot(&owned.history, &same, &owned.pool.reserver())
+            .unwrap()
+            .original_indices(),
+        [0, 2]
     );
 }
 

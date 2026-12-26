@@ -15,7 +15,7 @@ use crate::semantics_edge::resources::{ResourceLease, SemanticResourceReserver};
 use p11scope_ebpf_common::{
     CountStats, CounterMode, LATENCY_BUCKETS, RvKey, SlotStats, TimestampStats,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::mem::align_of;
 use std::num::NonZeroU64;
 use std::ops::Deref;
@@ -367,19 +367,12 @@ impl CounterRead {
         })
     }
 
-    fn validate(
-        &self,
-        limits: CounterLimits,
-        reserve: &SemanticResourceReserver,
-    ) -> Result<&[CounterRow], CollectionFailure> {
-        let rows: &[CounterRow] = self
-            .rows
-            .as_deref()
-            .map_err(|&issue| CollectionFailure::Issue(issue))?;
-        // Check storage before allocating an identity set, differences or a
-        // replacement baseline. RV limits count keys across all physical rows.
+    fn validate(&self, limits: CounterLimits) -> Result<(), CounterIssue> {
+        let rows: &[CounterRow] = self.rows.as_deref().map_err(|&issue| issue)?;
+        // Check storage before allocating differences or a replacement
+        // baseline. RV limits count keys across all physical rows.
         if rows.len() > limits.rows {
-            return Err(CounterIssue::Limits.into());
+            return Err(CounterIssue::Limits);
         }
         let mut keys = 0usize;
         for row in rows {
@@ -389,38 +382,33 @@ impl CounterRead {
                 .ok_or(CounterIssue::Limits)?;
         }
         if self.health.saturated {
-            return Err(CounterIssue::ProducerSaturated.into());
+            return Err(CounterIssue::ProducerSaturated);
         }
         if self.health.contended {
-            return Err(CounterIssue::Contended.into());
+            return Err(CounterIssue::Contended);
         }
         // Kernel loss/control evidence never fails validation: a counted
         // loss rides the read (`CounterRead.kernel`) while its rows stay
         // exact for what the kernel counted, and render names the loss.
         // Only the selected-detail window compares these cells across an
         // interval, through `counter_loss_cells`.
-        let _identity_storage = reserve
-            .reserve(tree_bytes::<AttachKey, ()>(rows.len()).ok_or(CollectionFailure::Budget)?)
-            .map_err(|_| CollectionFailure::Budget)?;
-        let mut targets = BTreeSet::new();
         let mut previous = None;
         for row in rows {
             if row.mode != self.mode {
-                return Err(CounterIssue::Mode.into());
+                return Err(CounterIssue::Mode);
             }
-            if previous.is_some_and(|index| index >= row.slot) || !targets.insert(row.target) {
-                return Err(CounterIssue::Topology.into());
+            if previous.is_some_and(|index| index >= row.slot) {
+                return Err(CounterIssue::Topology);
             }
             previous = Some(row.slot);
             if let Some(field) = row.saturation() {
                 return Err(CounterIssue::Saturated {
                     slot: row.slot,
                     field,
-                }
-                .into());
+                });
             }
         }
-        Ok(rows)
+        Ok(())
     }
 }
 
@@ -582,12 +570,8 @@ impl CounterCollector {
         if same_generation && let Some(issue) = self.issue {
             return CounterObservation::Unavailable(issue);
         }
-        match read.validate(self.limits, &self.reserve) {
-            Ok(_) => {}
-            Err(CollectionFailure::Issue(issue)) => return self.latch(read.generation, issue),
-            Err(CollectionFailure::Budget) => {
-                return CounterObservation::ReadFailed(ReadStage::Budget);
-            }
+        if let Err(issue) = read.validate(self.limits) {
+            return self.latch(read.generation, issue);
         }
         if same_generation && !read.view().gaps.is_clean() {
             // Per-bank gaps with an existing baseline preserve the complete

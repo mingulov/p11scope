@@ -302,7 +302,6 @@ impl CounterBanks {
             .iter()
             .map(|position| position.key)
             .collect();
-        let mut endpoints = Vec::with_capacity(count);
         for index in directory.published_indices() {
             let slot = &plan.slots[index as usize];
             let held = custody
@@ -310,7 +309,7 @@ impl CounterBanks {
                 .get(index as usize)
                 .and_then(Option::as_ref)
                 .ok_or(BankRefusal::Ownership)?;
-            endpoints.push(retained_binding(slot, Some(plan), Some(objects), held)?);
+            retained_binding(slot, Some(plan), Some(objects), held)?;
             let PositionState::Published(route) = directory.positions[index as usize].state else {
                 unreachable!("published iterator")
             };
@@ -321,10 +320,6 @@ impl CounterBanks {
             });
             indices.push(index);
             selected[index as usize] = 1;
-        }
-        endpoints.sort_unstable();
-        if endpoints.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err(BankRefusal::Ownership);
         }
         Ok(CounterPublishedSnapshot {
             profile: CounterReaderProfile {

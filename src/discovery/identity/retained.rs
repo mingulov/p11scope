@@ -522,6 +522,13 @@ impl RetainedInventoryTarget {
             .is_some_and(|current| self.sameness(current) == Sameness::Same)
     }
 
+    /// Whether `id` is proven to be another file than this one.
+    pub(crate) fn is_another_file_than(&self, pins: &PinnedObjects, id: PinnedObjectId) -> bool {
+        pins.by_id
+            .get(&id)
+            .is_some_and(|current| self.sameness(current) == Sameness::Different)
+    }
+
     fn sameness(&self, other: &Entry) -> Sameness {
         if self.entry.names.are_of_one_file(&other.names) {
             return Sameness::Same;

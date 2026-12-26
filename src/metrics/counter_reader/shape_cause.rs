@@ -17,7 +17,6 @@ pub(in crate::metrics) enum ReaderShapeCause {
     CookieView,
     CpuCountMismatch,
     CpuCountUnavailable,
-    DuplicateTargets,
     EvidenceMapMissing,
     EvidenceShape,
     EvidenceView,
@@ -52,7 +51,7 @@ pub(in crate::metrics) enum ReaderShapeCause {
 }
 
 impl ReaderShapeCause {
-    pub(in crate::metrics) const ALL: [Self; 39] = [
+    pub(in crate::metrics) const ALL: [Self; 38] = [
         Self::BankInnerShape,
         Self::BindingAbsent,
         Self::CookieMapMissing,
@@ -60,7 +59,6 @@ impl ReaderShapeCause {
         Self::CookieView,
         Self::CpuCountMismatch,
         Self::CpuCountUnavailable,
-        Self::DuplicateTargets,
         Self::EvidenceMapMissing,
         Self::EvidenceShape,
         Self::EvidenceView,

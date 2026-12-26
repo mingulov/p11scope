@@ -66,7 +66,7 @@ fn reader_shape_causes_are_distinct_and_complete() {
     }
     assert_eq!(
         ReaderShapeCause::ALL.len(),
-        39,
+        38,
         "every new cause variant must join ALL"
     );
 }
@@ -362,6 +362,39 @@ fn banked_fold_failure_partitions_rows_with_named_gap() {
     assert_eq!(view.gaps.failed_slots, 1);
     assert!(!view.gaps.health_failed);
     assert!(!view.gaps.kernel_failed);
+}
+
+/// A function whose hook was taken off and put on again has two slots for one
+/// place: what the first counted stays, and both are read.
+#[test]
+fn a_place_hooked_again_is_read_from_both_of_its_slots() {
+    let pool = test_pool();
+    let one = |index| {
+        let budget = crate::capacity::CounterBudget::new(8192).unwrap();
+        AttachPlan::from_slots_with_policy(
+            vec![slot(index, 1)],
+            crate::plan::AdmissionPolicy::counters(budget),
+        )
+        .unwrap()
+    };
+    let mut again = one(0);
+    again.deactivate(0);
+    again.extend_exact(one(0)).unwrap();
+    assert_eq!(again.slots.len(), 2, "the counts of the first stay in its slot");
+    let read = acquire(
+        &Scripted::sample(CounterMode::Counts, false),
+        NonZeroU64::new(19).unwrap(),
+        &again,
+        CounterLimits {
+            rows: 3,
+            rv_keys: 12,
+        },
+        &pool.reserver(),
+    )
+    .expect("a place that is hooked again does not void the reading");
+    let rows = read.view().rows.unwrap();
+    let returned: Vec<_> = rows.iter().map(|row| row.view().returned).collect();
+    assert_eq!(returned, [5, 1]);
 }
 
 #[test]

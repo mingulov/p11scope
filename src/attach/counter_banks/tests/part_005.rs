@@ -304,25 +304,29 @@ fn retained_provider_prefix_binds_independent_stores_before_staging_or_reading()
     let policy =
         crate::plan::AdmissionPolicy::counters(crate::capacity::CounterBudget::new(8192).unwrap());
     let mut selected = AttachPlan::from_slots_with_policy(vec![selected_slot], policy).unwrap();
-    let retained = [Some(old.retain_inventory_target(id).unwrap()), None];
+    let retained = provider_custody(Some(old.retain_inventory_target(id).unwrap()));
+    let nothing_new = BankExtent { first: 1, end: 1 };
     for pins in [&old, &same] {
         assert_eq!(
-            validate_provider_slots(&selected.slots, pins, 1, |index| {
-                retained[index as usize].as_ref()
-            }),
+            validate_provider_union(&selected.slots, &[0], nothing_new, pins, &retained, false),
             Ok(()),
             "a fresh pin store of the same opened provider is valid"
         );
     }
     assert_eq!(
-        validate_provider_slots(&selected.slots, &foreign, 1, |index| {
-            retained[index as usize].as_ref()
-        }),
+        validate_provider_union(&selected.slots, &[0], nothing_new, &foreign, &retained, false),
         Err(BankRefusal::Ownership),
         "same local ID, offset and content do not identify the held file"
     );
     assert_eq!(
-        validate_provider_slots(&selected.slots, &same, 1, |_| None),
+        validate_provider_union(
+            &selected.slots,
+            &[0],
+            nothing_new,
+            &same,
+            &provider_custody(None),
+            false
+        ),
         Err(BankRefusal::Ownership),
         "read labeling requires the actual retained prefix proof"
     );
@@ -394,8 +398,9 @@ fn retained_provider_prefix_binds_independent_stores_before_staging_or_reading()
     assert_eq!(native.commits[&1].mask, 1);
 }
 
+/// A program that starts itself again loads the same library under a new id.
 #[test]
-fn physical_endpoint_duplicates_refuse_even_with_distinct_local_ids() {
+fn a_library_loaded_again_gets_new_counters_beside_its_retired_ones() {
     use crate::discovery::identity::test_fixture::real_scan_pin;
     use scopekit_procfs::maps::{Device, ObjectKey};
     let dir = tempfile::tempdir().unwrap();
@@ -421,51 +426,40 @@ fn physical_endpoint_duplicates_refuse_even_with_distinct_local_ids() {
     assert_eq!(ids.len(), 2);
     assert_ne!(ids[0], ids[1]);
     assert!(retained.same_object_as(&pins, ids[1]));
-    let mut duplicate_slots = vec![slot(0, 1), slot(1, 2)];
-    duplicate_slots[0].object = ids[0];
-    duplicate_slots[1].object = ids[1];
-    let duplicate = AttachPlan::from_slots_with_policy(
-        duplicate_slots,
-        crate::plan::AdmissionPolicy::counters(crate::capacity::CounterBudget::new(8192).unwrap()),
-    )
-    .unwrap();
+    let mut slots = [slot(0, 1), slot(0, 1)];
+    slots[0].object = ids[0];
+    slots[1].object = ids[1];
+    let [before, again] = slots.map(|slot| {
+        AttachPlan::from_slots_with_policy(
+            vec![slot],
+            crate::plan::AdmissionPolicy::counters(
+                crate::capacity::CounterBudget::new(8192).unwrap(),
+            ),
+        )
+        .unwrap()
+    });
     let pool = SemanticResourcePool::reference_limit(4 * 1024 * 1024);
     let mut native = Native {
-        provider_guard: Some((pins, [Some(retained), None])),
+        provider_guard: Some((pins, provider_custody(Some(retained)))),
         ..Native::default()
     };
     let mut directory = BankDirectory::default();
-    let mut first = AttachPlan::from_slots_with_policy(
-        duplicate.slots[..1].to_vec(),
-        duplicate.admission_policy(),
-    )
-    .unwrap();
-    assert!(matches!(
-        directory.stage_with(&mut native, &mut first, reservation(), &pool.reserver()),
-        BankPublication::Published {
-            extent: BankExtent { first: 0, end: 1 },
-            ..
-        }
-    ));
-    first.extend_exact(duplicate).unwrap();
-    let before = native.trace.len();
-    assert_eq!(
-        directory.stage_with(&mut native, &mut first, reservation(), &pool.reserver()),
-        BankPublication::Refused(BankRefusal::Ownership)
-    );
-    assert_eq!(directory.legacy_published_mask().unwrap(), 1);
-    assert_eq!(directory.allocated_high_water(), 1);
-    assert_eq!(native.commits.len(), 1);
-    assert!(!native.trace[before..].contains(&"allocate"));
-    let (pins, retained) = native.provider_guard.as_ref().unwrap();
-    first.slots[1].file_offset += 8;
-    assert_eq!(
-        validate_provider_slots(&first.slots, pins, 1, |index| {
-            retained[index as usize].as_ref()
-        }),
-        Ok(()),
-        "different offsets in the same provider remain different endpoints"
-    );
+    let mut plan = before;
+    for (transaction, first) in [(1, 0), (2, 1)] {
+        assert_eq!(
+            directory.stage_with(&mut native, &mut plan, reservation(), &pool.reserver()),
+            BankPublication::Published {
+                transaction,
+                extent: BankExtent {
+                    first,
+                    end: first + 1
+                }
+            }
+        );
+        plan.extend_exact(again.clone()).unwrap();
+    }
+    assert!(!plan.is_active(0) && plan.is_active(1));
+    assert_eq!(directory.legacy_published_mask().unwrap(), 0b11);
 }
 
 fn reader_metadata(name: &str) -> Result<super::super::ExactMapMetadata, BankRefusal> {

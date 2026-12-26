@@ -222,7 +222,7 @@ pub(crate) fn check_counter_endpoints_fit(
 }
 
 /// Read transient bytes for a counter scrape: the per-CPU scratch plus RV
-/// staging plus membership and target checks. This replicates the reader's
+/// staging plus membership. This replicates the reader's
 /// `transient_bytes` plus its acquire extras exactly; the reader test pins
 /// equality for every mode and CPU count.
 pub(crate) fn counter_read_transient_bytes(
@@ -230,7 +230,6 @@ pub(crate) fn counter_read_transient_bytes(
     cpus: usize,
     rv_keys: usize,
     logical_slots: usize,
-    row_count: usize,
 ) -> Result<usize, BankRefusal> {
     use p11scope_ebpf_common::RvKey;
     if cpus == 0 {
@@ -253,8 +252,7 @@ pub(crate) fn counter_read_transient_bytes(
         .and_then(|n| n.checked_add(rv_keys.checked_mul(size_of::<(RvKey, u64)>())?))
         .and_then(|n| n.checked_add(5 * OWNED_ALLOCATION_PADDING))
         .and_then(|n| n.checked_add(logical_slots))
-        .and_then(|n| n.checked_add(row_count.checked_mul(size_of::<AttachKey>())?))
-        .and_then(|n| n.checked_add(2 * OWNED_ALLOCATION_PADDING))
+        .and_then(|n| n.checked_add(OWNED_ALLOCATION_PADDING))
         .ok_or(BankRefusal::Budget)
 }
 
@@ -285,15 +283,15 @@ pub(crate) fn counter_read_storage_bytes(
         .ok_or(BankRefusal::Budget)
 }
 
-/// Snapshot bytes for a published selection: rows plus indices plus
-/// endpoint evidence plus the physical prefix and view overhead. Shared by
+/// Snapshot bytes for a published selection: rows plus indices plus the
+/// physical prefix and view overhead. Shared by
 /// the live snapshot and the terminal reserve, so both move together.
 pub(crate) fn counter_snapshot_bytes_for(
     published: usize,
     positions: usize,
 ) -> Result<usize, BankRefusal> {
     published
-        .checked_mul(size_of::<PublishedRow>() + size_of::<u32>() + size_of::<(u64, u64, u64)>())
+        .checked_mul(size_of::<PublishedRow>() + size_of::<u32>())
         .and_then(|n| n.checked_add(positions.checked_mul(size_of::<AttachKey>() + 1)?))
         .and_then(|n| n.checked_add(size_of::<CounterBankView>() + 5 * OWNED_ALLOCATION_PADDING))
         .ok_or(BankRefusal::Budget)
@@ -330,7 +328,7 @@ pub(crate) fn counter_terminal_reserve_bytes(
     cpus: usize,
 ) -> Result<usize, BankRefusal> {
     let storage = counter_read_storage_bytes(8192, 65536)?;
-    let transient = counter_read_transient_bytes(mode, cpus, 65536, 8192, 8192)?;
+    let transient = counter_read_transient_bytes(mode, cpus, 65536, 8192)?;
     let snapshot = counter_snapshot_bytes_for(8192, 8192)?;
     storage
         .checked_add(transient)
@@ -574,13 +572,7 @@ pub(super) fn stage_requirements(
     let metadata = fresh
         .len()
         .checked_mul(2 * size_of::<(u32, CountsBankRoute)>())
-        .and_then(|bytes| {
-            bytes.checked_add(
-                all_slots
-                    .len()
-                    .checked_mul(size_of::<AttachKey>() + size_of::<(u64, u64, u64)>())?,
-            )
-        })
+        .and_then(|bytes| bytes.checked_add(all_slots.len().checked_mul(size_of::<AttachKey>())?))
         .and_then(|bytes| bytes.checked_add((fresh.first as usize).checked_mul(size_of::<u32>())?))
         .and_then(|bytes| {
             bytes.checked_add(

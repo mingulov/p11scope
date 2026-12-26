@@ -483,17 +483,15 @@ fn counter_read_failure_is_transactional_and_topology_is_append_only() {
         vec![latency(&renamed, [2, 2, 0, 4, 2, 2], &[(0, 2)])],
     ))));
     assert_eq!((delta[0].slot, delta[0].returned), (3, 1));
-    let duplicate_target = read(
+    // A slot that was retired and the one that counts in its place now.
+    let one_place_again = read(
         1,
         vec![
             latency(&first, [3, 3, 0, 6, 2, 3], &[(0, 3)]),
             latency(&slot(19, 1, 0x80), [1, 1, 0, 1, 1, 1], &[(0, 1)]),
         ],
     );
-    assert_eq!(
-        collector.observe(Ok(duplicate_target)),
-        CounterObservation::Unavailable(CounterIssue::Topology)
-    );
+    assert_eq!(advanced(collector.observe(Ok(one_place_again))).len(), 2);
     let mut collector = new_collector(LIMITS);
     collector.observe(Ok(before));
     let mut wrong_mode = after;

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov
+
 /// A file that an option names has its probes whether or not a program maps
 /// it. The summary says that earlier calls are missing only when the first
 /// scan found a program with the library, and not when one loaded it later.

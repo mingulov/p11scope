@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov
+
     /// Two paths to files with the same bytes, each pinned as it is now.
     fn two_real_files(dir: &tempfile::TempDir, keys: [ObjectKey; 2]) -> PinnedObjects {
         let mut both = PinnedObjects::empty();

@@ -773,7 +773,7 @@ fn license_reuse_annotations_parse_single_line_paths() {
     let text = "[[annotations]]\n\
         path = [\"tests/fixtures/**/*.log\"]\n\
         precedence = \"aggregate\"\n\
-        SPDX-FileCopyrightText = \"2026 Denis Mingulov <denis@mingulov.com>\"\n\
+        SPDX-FileCopyrightText = \"2026 Denis Mingulov\"\n\
         SPDX-License-Identifier = \"GPL-3.0-or-later\"\n";
     let annotations = license_reuse_annotations(text);
     assert_eq!(annotations.len(), 1, "one annotation block");

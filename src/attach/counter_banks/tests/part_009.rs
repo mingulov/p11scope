@@ -873,3 +873,16 @@ fn counter_detail_window_refuses_foreign_and_changed_provider() {
         super::DetailToggleRefusal::Changed
     );
 }
+
+/// "Another library" is said only when it is known.
+#[test]
+fn a_child_object_that_nobody_can_place_is_not_called_foreign() {
+    use super::DetailToggleRefusal as Refusal;
+    for (sameness, refusal) in [
+        (Sameness::Same, Refusal::Changed),
+        (Sameness::CannotTell, Refusal::Unproven),
+        (Sameness::Different, Refusal::Foreign),
+    ] {
+        assert_eq!(Refusal::of_another(sameness), refusal);
+    }
+}

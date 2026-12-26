@@ -51,6 +51,7 @@ use crate::discovery::identity::{
 };
 use crate::plan::{AdmissionPolicy, AttachPlan, ModuleId};
 use scopekit_elf::ElfAbi;
+use scopekit_identity::file::Sameness;
 use scopekit_procfs::maps::ObjectKey;
 use std::collections::{BTreeMap, BTreeSet};
 

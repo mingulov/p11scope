@@ -62,7 +62,8 @@ pub(super) fn retained_binding(
     let (_, digest) = held.borrowed_file_and_digest();
     if held.abi() != scopekit_elf::ElfAbi::Lp64
         || digest.is_empty()
-        || objects.is_some_and(|objects| held.is_another_file_than(objects, slot.object))
+        || objects
+            .is_some_and(|objects| held.sameness_in(objects, slot.object) == Sameness::Different)
     {
         return Err(BankRefusal::Ownership);
     }

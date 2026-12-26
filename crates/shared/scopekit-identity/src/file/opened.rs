@@ -75,8 +75,12 @@ impl<F: Deref<Target = File>> OpenedFile<F> {
             .unique
             .get_or_init(|| match self.file_system().map(inode_numbers) {
                 Some(InodeNumbers::Unique) => true,
-                Some(InodeNumbers::ByMount) => file_inodes_are_unique(&self.file),
-                Some(InodeNumbers::Repeat | InodeNumbers::Unknown) | None => false,
+                Some(InodeNumbers::ByMount) => {
+                    let options = tmpfs_options_metered(self.file.as_raw_fd(), &mut || true);
+                    matches!(options, Some(Ok(Some(it))) if has_option(&it, "inode64"))
+                }
+                Some(InodeNumbers::ByLayer | InodeNumbers::Repeat | InodeNumbers::Unknown)
+                | None => false,
             })
     }
 
@@ -88,7 +92,13 @@ impl<F: Deref<Target = File>> OpenedFile<F> {
         })
     }
 
+    /// Whether both show the same numbers. That alone proves nothing.
+    pub fn numbers_agree<G: Deref<Target = File>>(&self, other: &OpenedFile<G>) -> bool {
+        self.numbers.is_some() && self.numbers == other.numbers
+    }
+
     /// Both are held open, so neither number can go to another file meanwhile.
+    /// Device 0 is no device: btrfs gives it to every deleted subvolume.
     pub fn sameness<G: Deref<Target = File>>(&self, other: &OpenedFile<G>) -> Sameness {
         // One open description is one file wherever it is.
         if std::ptr::eq::<File>(&*self.file, &*other.file) {
@@ -98,7 +108,7 @@ impl<F: Deref<Target = File>> OpenedFile<F> {
             return Sameness::CannotTell;
         };
         if numbers == others {
-            if self.numbers_are_unique() && other.numbers_are_unique() {
+            if numbers.0 != 0 && self.numbers_are_unique() && other.numbers_are_unique() {
                 Sameness::Same
             } else {
                 Sameness::CannotTell
@@ -123,6 +133,14 @@ pub fn file_system_magic(file: &File) -> std::io::Result<u64> {
     Ok(magic_of(&unsafe { stat.assume_init() }))
 }
 
+/// Whether the file was opened on the file system with this magic; through an
+/// overlay mount that is always overlayfs. `Err` when it could not be asked.
+pub fn is_on(file: &File, fs_magic: u64) -> Result<bool, String> {
+    file_system_magic(file)
+        .map(|magic| magic == fs_magic)
+        .map_err(|error| format!("fstatfs failed: {error}"))
+}
+
 /// `f_type` is signed on glibc and unsigned on musl.
 #[allow(clippy::unnecessary_cast)]
 fn magic_of(stat: &libc::statfs) -> u64 {
@@ -135,17 +153,19 @@ pub const TMPFS_UNRESOLVED_KIND: &str = "tmpfs-unresolved";
 /// The name for a tmpfs mount with these super-options (`None` when the mount
 /// table has no row for it) whose inode numbers can repeat, or `None` when they
 /// name one file. With `inode32` the 32-bit counter wraps. A row with neither
-/// `inode32` nor `inode64` (a kernel without CONFIG_TMPFS_INODE64) counts as
-/// unique: refusing it would drop every tmpfs object there, and a collision
-/// needs billions of allocations.
+/// `inode32` nor `inode64` (a kernel without CONFIG_TMPFS_INODE64) is not known
+/// to repeat: refusing it would drop every tmpfs object there. It proves
+/// nothing for [`OpenedFile::sameness`] either.
 pub fn tmpfs_repeating_kind(super_options: Option<&str>) -> Option<&'static str> {
     match super_options {
         None => Some(TMPFS_UNRESOLVED_KIND),
-        Some(options) if options.split(',').any(|token| token == "inode32") => {
-            Some("tmpfs-inode32")
-        }
+        Some(options) if has_option(options, "inode32") => Some("tmpfs-inode32"),
         Some(_) => None,
     }
+}
+
+fn has_option(options: &str, name: &str) -> bool {
+    options.split(',').any(|token| token == name)
 }
 
 /// The name of the file system if its inode numbers are known to repeat, else
@@ -173,6 +193,16 @@ pub fn repeating_inode_numbers_metered(
     if magic != TMPFS_SUPER_MAGIC {
         return Some(Ok(repeating_file_system(magic)));
     }
+    let options = tmpfs_options_metered(fd, admit)?;
+    Some(options.map(|options| tmpfs_repeating_kind(options.as_deref())))
+}
+
+/// The super-options of the tmpfs that `fd` is on; `None` in the middle when the
+/// mount table has no row for it.
+fn tmpfs_options_metered(
+    fd: RawFd,
+    admit: &mut dyn FnMut() -> bool,
+) -> Option<Result<Option<String>, String>> {
     let mount_id = match metered::find_line(&format!("/proc/self/fdinfo/{fd}"), admit, |line| {
         fdinfo_mnt_id_text(line).ok().map(str::to_owned)
     })? {
@@ -210,24 +240,21 @@ pub fn repeating_inode_numbers_metered(
             Err(error) => return Some(Err(format!("reading mount table failed: {error}"))),
         };
     }
-    Some(Ok(tmpfs_repeating_kind(options.as_deref())))
+    Some(Ok(options))
 }
 
-/// Whether nothing is known against taking this file's numbers for one file.
-/// False where they repeat and where that could not be read; true on a file
-/// system the table does not name. For caches and for a file that its path and
-/// its bytes name already: two opened files are compared by
-/// [`OpenedFile::sameness`], which does not trust an unknown file system.
-pub fn file_inodes_are_unique(file: &File) -> bool {
+/// Whether equal numbers, size and change time mean equal bytes here, so that a
+/// file need not be read twice. False where the numbers repeat and where that
+/// could not be read. It does not say that two opened files are one, which is
+/// for [`OpenedFile::sameness`]: two snapshots have the same bytes under the
+/// same numbers.
+pub fn stat_names_the_bytes(file: &File) -> bool {
     repeating_inode_numbers(file.as_raw_fd()) == Ok(None)
 }
 
-/// [`file_inodes_are_unique`] with every syscall admitted first; `None` when an
+/// [`stat_names_the_bytes`] with every syscall admitted first; `None` when an
 /// admission was refused.
-pub fn file_inodes_are_unique_metered(
-    file: &File,
-    admit: &mut dyn FnMut() -> bool,
-) -> Option<bool> {
+pub fn stat_names_the_bytes_metered(file: &File, admit: &mut dyn FnMut() -> bool) -> Option<bool> {
     repeating_inode_numbers_metered(file.as_raw_fd(), admit).map(|kind| kind == Ok(None))
 }
 
@@ -287,7 +314,10 @@ mod tests {
             (EXT4, other, Sameness::Different),
             (BTRFS, equal, Sameness::Same),
             (BTRFS, other, Sameness::Different),
-            (OVERLAYFS_SUPER_MAGIC, equal, Sameness::Same),
+            // A file of a deleted subvolume.
+            (BTRFS, ((0, 7), (0, 7)), Sameness::CannotTell),
+            // Two layers, or a file and its copy in the upper one.
+            (OVERLAYFS_SUPER_MAGIC, equal, Sameness::CannotTell),
             // Two containers of one image.
             (OVERLAYFS_SUPER_MAGIC, other, Sameness::CannotTell),
             (FUSE, equal, Sameness::CannotTell),
@@ -315,6 +345,19 @@ mod tests {
         let again = File::open("/proc/self/exe").unwrap();
         let read = OpenedFile::of(&again);
         assert_eq!(unreadable.sameness(&read), Sameness::CannotTell);
+    }
+
+    /// The kernel's own tmpfs has no row in the mount table, so nobody knows
+    /// whether its numbers repeat.
+    #[test]
+    fn a_tmpfs_that_does_not_say_inode64_proves_nothing() {
+        use std::os::fd::FromRawFd as _;
+        // SAFETY: the name is a C string and the new descriptor is owned here.
+        let one = unsafe { File::from_raw_fd(libc::memfd_create(c"opened".as_ptr(), 0)) };
+        let two = File::open(format!("/proc/self/fd/{}", one.as_raw_fd())).unwrap();
+        let (one, two) = (OpenedFile::of(&one), OpenedFile::of(&two));
+        assert!(one.numbers_agree(&two));
+        assert_eq!(one.sameness(&two), Sameness::CannotTell);
     }
 
     #[test]

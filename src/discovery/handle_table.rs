@@ -33,7 +33,7 @@ pub(crate) struct ProvenKey {
     pin: Pin,
     /// Empty iff unhashed; unhashed entries never share.
     sha256: String,
-    /// `file_inodes_are_unique` at prove time.
+    /// `stat_names_the_bytes` at prove time.
     unique: bool,
     /// Nonzero iff non-dedupable; never matches a lookup.
     nonce: u64,

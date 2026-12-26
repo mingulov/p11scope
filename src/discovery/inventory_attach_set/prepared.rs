@@ -224,7 +224,7 @@ impl InventoryAttachSet {
                 if !work(4) {
                     return Err("cgroup provider identity comparison interrupted".into());
                 }
-                let same_kernel_file = retained.same_kernel_file_as(pins, input);
+                let same_kernel_file = retained.sameness_in(pins, input) == Sameness::Same;
                 #[cfg(test)]
                 provider_read_test::comparison_returned();
                 facts.existing.insert(
@@ -261,7 +261,7 @@ impl InventoryAttachSet {
                 if !work(4) {
                     return Err("cgroup provider input comparison interrupted".into());
                 }
-                let same_kernel_file = target.same_kernel_file_as(pins, input);
+                let same_kernel_file = target.sameness_in(pins, input) == Sameness::Same;
                 #[cfg(test)]
                 provider_read_test::comparison_returned();
                 facts.incoming.insert(

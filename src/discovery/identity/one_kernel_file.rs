@@ -21,6 +21,7 @@
 use super::*;
 use crate::discovery::instances::MappedFileIdentity;
 use scopekit_uprobe_multi::first_same_file;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -73,7 +74,7 @@ impl Name {
         self.proof.stands(&self.file)
     }
 
-    fn ask_for(&self, digest: &str, time: Duration) -> Result<FileAnswer, String> {
+    pub(super) fn ask_for(&self, digest: &str, time: Duration) -> Result<FileAnswer, String> {
         let again = self.readable_again();
         self.proof.ask_for(&self.file, digest, again, time)
     }
@@ -88,18 +89,22 @@ impl Name {
     }
 
     fn same_as(&self, other: &Self) -> bool {
-        self.raw == other.raw && self.pin == other.pin && self.fd_dev == other.fd_dev
+        self.raw == other.raw
+            && self.mapping == other.mapping
+            && self.pin == other.pin
+            && self.fd_dev == other.fd_dev
     }
 
     fn same_opening(&self, entry: &Entry) -> bool {
-        self.mapping == entry.mapping
-            && self.fd_dev == entry.fd_dev
-            && self.proof.same_reading(&entry.proof)
-            && file_inodes_are_unique(&self.file)
-            && file_inodes_are_unique(&entry.file)
-            || self.raw.key == entry.raw.key
-                && self.proof.same_reading(&entry.proof)
-                && same_kernel_file(&self.file, &entry.file)
+        let opening = Opening {
+            key: self.raw.key,
+            mapping: self.mapping,
+            fd_dev: self.fd_dev,
+            path: &self.path,
+            file: &self.file,
+            proof: &self.proof,
+        };
+        opening.is_same_file(&Opening::from(entry))
     }
 
     fn keys(&self) -> impl Iterator<Item = ObjectKey> {
@@ -136,6 +141,8 @@ struct Known {
     /// Module numbers, counts and hooks go by it, so they stay when the
     /// container ends that was there first.
     first: OnceLock<(MappingFileKey, u64, Pin)>,
+    /// The kernel said that two of the names are one file.
+    joined: AtomicBool,
 }
 
 impl Names {
@@ -193,8 +200,8 @@ impl Names {
     }
 
     /// Elsewhere one file has one device and inode, and is one object anyway.
-    pub(super) fn on_an_overlay(&self) -> bool {
-        self.list().iter().any(|name| name.overlay)
+    pub(super) fn needed_the_kernel(&self) -> bool {
+        self.0.joined.load(Ordering::Relaxed) || self.list().iter().any(|name| name.overlay)
     }
 
     fn add(&self, name: Name) {
@@ -225,9 +232,12 @@ impl Names {
 
 impl Entry {
     /// The best answer of all names, of which `own` is the one for the file that
-    /// the object goes by: proven, else being read again, else `own`. A name that
-    /// is read again gets a step of at most `time`.
-    pub(super) fn by_any_name(&self, own: FileAnswer, time: Duration) -> FileAnswer {
+    /// the object goes by: proven, else being read again, else `own`.
+    pub(super) fn by_any_name(
+        &self,
+        own: FileAnswer,
+        ask: impl Fn(&Name) -> Result<FileAnswer, String>,
+    ) -> FileAnswer {
         if own == FileAnswer::Proven || !self.has_names() {
             return own;
         }
@@ -238,7 +248,7 @@ impl Entry {
         let names = self.names.list().clone();
         let mut best = own;
         for name in names.iter().filter(|name| !name.same_as(&me)) {
-            match name.ask_for(&self.sha256, time) {
+            match ask(name) {
                 Ok(FileAnswer::Proven) => return FileAnswer::Proven,
                 Ok(FileAnswer::Reading) => best = FileAnswer::Reading,
                 // It says nothing about the other names.
@@ -312,8 +322,73 @@ impl Entry {
         name.cloned().unwrap_or_else(|| Name::of(self))
     }
 
+    /// Whether both hold one kernel file, whatever its bytes: the one answer for
+    /// two entries. The names come first, because they hold what the kernel said
+    /// before; it is asked where equal numbers prove nothing, once for two open
+    /// files.
+    pub(super) fn sameness(&self, other: &Entry) -> Sameness {
+        if self.names.are_of_one_file(&other.names) || self.shares_a_name(other) {
+            return Sameness::Same;
+        }
+        let (own, theirs) = (OpenedFile::of(&*self.file), OpenedFile::of(&*other.file));
+        match own.sameness(&theirs) {
+            Sameness::CannotTell
+                if own.numbers_agree(&theirs)
+                    && stat_names_the_bytes(&self.file)
+                    && stat_names_the_bytes(&other.file) =>
+            {
+                self.sameness_for_kernel(other)
+            }
+            known => known,
+        }
+    }
+
+    fn sameness_for_kernel(&self, other: &Entry) -> Sameness {
+        let files = [self.file.arc(), other.file.arc()];
+        if with_seen(|seen| seen.are_apart(files)) {
+            return Sameness::Different;
+        }
+        let question = Question {
+            sha256: self.sha256.clone(),
+            path: self.path.clone(),
+            files: [self, other].map(|it| Candidate::of(it, None)).into(),
+            settled: 0,
+        };
+        match ask_kernel(&question).as_deref() {
+            Ok([_, 0]) => {
+                if self.sha256 == other.sha256 {
+                    self.take_names(other);
+                    self.names.0.joined.store(true, Ordering::Relaxed);
+                }
+                Sameness::Same
+            }
+            Ok(_) => {
+                with_seen(|seen| seen.note_apart(files.map(Arc::downgrade).into()));
+                Sameness::Different
+            }
+            Err(_) => Sameness::CannotTell,
+        }
+    }
+
+    /// Whether `other`, under the same key and with the same bytes and times, is
+    /// taken for the same file although the kernel could not say it. Two files
+    /// like that are as good as unknown, and refusing both would lose the
+    /// library.
+    pub(super) fn passes_for(&self, other: &Entry) -> bool {
+        !self.sha256.is_empty()
+            && self.sha256 == other.sha256
+            && self.raw.key == other.raw.key
+            && self.proof.same_reading(&other.proof)
+            && stat_names_the_bytes(&self.file)
+            && stat_names_the_bytes(&other.file)
+            && self.sameness(other) == Sameness::CannotTell
+    }
+
     /// Asks the kernel whether `other` is the file of this object.
     pub(super) fn is_file_for_kernel(&self, other: &std::fs::File) -> Result<bool, String> {
+        if with_seen(|seen| seen.must_not_ask) {
+            return Err(KERNEL_NOT_ASKED.into());
+        }
         #[cfg(test)]
         if let Some(answer) = with_seen(|seen| seen.script) {
             return match answer {
@@ -425,7 +500,7 @@ impl PinnedObjects {
         let entry = self.by_id.get(&id)?;
         let first = entry
             .names
-            .on_an_overlay()
+            .needed_the_kernel()
             .then(|| entry.names.first_standing());
         Some(
             first
@@ -487,7 +562,7 @@ impl PinnedObjects {
     fn go_on_as_before(&mut self) {
         let used = &self.raw_to_id;
         for (id, entry) in &mut self.by_id {
-            if !entry.names.on_an_overlay() {
+            if !entry.names.needed_the_kernel() {
                 continue;
             }
             let mut first = true;
@@ -513,8 +588,15 @@ struct Seen {
     apart: Vec<Vec<Weak<std::fs::File>>>,
     /// By digest: why the kernel did not answer, and when it is asked again.
     unanswered: BTreeMap<String, (String, Instant)>,
+    /// The operator chose an identity backend that loads no BPF.
+    must_not_ask: bool,
     #[cfg(test)]
     script: Option<ScriptedAnswer>,
+}
+
+/// From now on files that may be one stay apart, and a row says so.
+pub(crate) fn do_not_ask_kernel() {
+    with_seen(|seen| seen.must_not_ask = true);
 }
 
 /// Passes run on more than one thread; tests must not see each other's files.
@@ -553,6 +635,12 @@ pub(crate) fn let_kernel_say_for_test(answer: ScriptedAnswer) {
     });
 }
 
+/// The kernel answers differently from now on; what it said is still known.
+#[cfg(test)]
+pub(super) fn with_seen_script(answer: ScriptedAnswer) {
+    with_seen(|seen| seen.script = Some(answer));
+}
+
 #[cfg(test)]
 pub(crate) fn let_files_be_on_an_overlay_for_test(pinned: &mut PinnedObjects) {
     for entry in pinned.by_id.values_mut() {
@@ -571,12 +659,33 @@ pub(crate) fn let_maps_show_for_test(pinned: &mut PinnedObjects, key: ObjectKey)
     }
 }
 
+/// The open files can be asked for their metadata, not read.
+#[cfg(test)]
+pub(crate) fn let_files_be_unreadable_for_test(pinned: &mut PinnedObjects) {
+    for entry in pinned.by_id.values_mut() {
+        if let Ok(file) = std::fs::OpenOptions::new().write(true).open(&entry.path) {
+            entry.file = TableHandle::for_test(Arc::new(file));
+        }
+    }
+}
+
 /// A file to ask about: one that is known, or a new object.
 struct Candidate {
     file: Arc<std::fs::File>,
     overlay: bool,
     names: Names,
     new: Option<PinnedObjectId>,
+}
+
+impl Candidate {
+    fn of(entry: &Entry, new: Option<PinnedObjectId>) -> Self {
+        Self {
+            file: entry.file.arc().clone(),
+            overlay: entry.overlay,
+            names: entry.names.clone(),
+            new,
+        }
+    }
 }
 
 impl Seen {
@@ -599,12 +708,16 @@ impl Seen {
             .retain(|(_, known)| !std::ptr::eq(known.as_ptr(), Arc::as_ptr(&names.0)));
     }
 
-    fn are_apart(&self, files: &[Candidate]) -> bool {
+    fn are_apart<'a>(
+        &self,
+        files: impl IntoIterator<Item = &'a Arc<std::fs::File>, IntoIter: Clone>,
+    ) -> bool {
+        let files = files.into_iter();
         self.apart.iter().any(|known| {
-            files.iter().all(|it| {
+            files.clone().all(|it| {
                 known
                     .iter()
-                    .any(|file| std::ptr::eq(file.as_ptr(), Arc::as_ptr(&it.file)))
+                    .any(|file| std::ptr::eq(file.as_ptr(), Arc::as_ptr(it)))
             })
         })
     }
@@ -629,8 +742,24 @@ struct Question {
     settled: usize,
 }
 
-/// Files with the same bytes, of which at least one is on an overlay and one is
-/// in `pinned`, that are as they were pinned and not known to be apart.
+/// Whether the numbers leave it open that two of the files are one. Where the
+/// numbers repeat, no maps row names one file, so files stay apart there.
+fn numbers_leave_it_open(candidates: &[Candidate]) -> bool {
+    if candidates.iter().any(|it| it.overlay) {
+        return true;
+    }
+    let files = candidates.iter().map(|it| OpenedFile::of(&*it.file));
+    let files: Vec<_> = files.collect();
+    files.iter().enumerate().any(|(at, one)| {
+        files[at + 1..]
+            .iter()
+            .any(|other| one.numbers_agree(other) && one.sameness(other) == Sameness::CannotTell)
+    }) && candidates.iter().all(|it| stat_names_the_bytes(&it.file))
+}
+
+/// Files with the same bytes, of which at least one is in `pinned`, that are as
+/// they were pinned, whose numbers do not say whether they are one, and that are
+/// not known to be apart.
 fn may_be_one_file(pinned: &PinnedObjects) -> Vec<Question> {
     let mut by_digest: BTreeMap<&str, Vec<PinnedObjectId>> = BTreeMap::new();
     for (id, entry) in &pinned.by_id {
@@ -654,20 +783,16 @@ fn may_be_one_file(pinned: &PinnedObjects) -> Vec<Question> {
                 })
             })
             .collect();
-        let apart = files.len() < 2 || with_seen(|seen| seen.are_apart(&files));
+        let apart =
+            files.len() < 2 || with_seen(|seen| seen.are_apart(files.iter().map(|it| &it.file)));
         let settled = if apart { files.len() } else { 0 };
         files.extend(ids.iter().filter_map(|id| {
             let entry = &pinned.by_id[id];
             let is_known = known.iter().any(|names| names.is(&entry.names));
             let new = !is_known && entry.may_be_asked_about();
-            new.then(|| Candidate {
-                file: entry.file.arc().clone(),
-                overlay: entry.overlay,
-                names: entry.names.clone(),
-                new: Some(*id),
-            })
+            new.then(|| Candidate::of(entry, Some(*id)))
         }));
-        if files.len() >= 2 && files.len() > settled && files.iter().any(|it| it.overlay) {
+        if files.len() >= 2 && files.len() > settled && numbers_leave_it_open(&files) {
             questions.push(Question {
                 sha256: sha256.to_string(),
                 path: pinned.by_id[&ids[0]].path.clone(),
@@ -682,6 +807,9 @@ fn may_be_one_file(pinned: &PinnedObjects) -> Vec<Question> {
 /// For every file the index of the first one that is the same file. Files that
 /// got no answer are not asked about again at once.
 fn ask_kernel(question: &Question) -> Result<Vec<usize>, String> {
+    if with_seen(|seen| seen.must_not_ask) {
+        return Err(KERNEL_NOT_ASKED.into());
+    }
     let now = crate::clock::now();
     let waiting = with_seen(|seen| seen.unanswered.get(&question.sha256).cloned());
     if let Some((why, until)) = waiting
@@ -731,13 +859,15 @@ fn no_answer_row(path: String, why: &str) -> Skipped {
     }
 }
 
-/// One row for each group of files that may be one, where the kernel must not
-/// be asked. They stay apart.
-pub(crate) fn rows_about_files_not_compared(pinned: &PinnedObjects) -> Vec<Skipped> {
-    let questions = may_be_one_file(pinned).into_iter();
-    questions
-        .map(|question| no_answer_row(question.path, KERNEL_NOT_ASKED))
-        .collect()
+/// The row about a file that passes for another one.
+pub(super) fn taken_for_one_row(path: &str) -> Skipped {
+    Skipped {
+        subject: path.into(),
+        reason: format!(
+            "{NO_ANSWER}; they are taken for one, and a call through the other one is missing if \
+             they are two"
+        ),
+    }
 }
 
 /// Gives every object the names of its file: those that are known by the
@@ -793,6 +923,7 @@ fn name_objects(pinned: &mut PinnedObjects) -> Vec<Skipped> {
             }
             let kept = &files[first[at]].names;
             kept.add_all(&file.names);
+            kept.0.joined.store(true, Ordering::Relaxed);
             with_seen(|seen| seen.forget(&file.names));
             for entry in pinned.by_id.values_mut() {
                 if entry.names.is(&file.names) {
@@ -827,7 +958,9 @@ fn name_objects(pinned: &mut PinnedObjects) -> Vec<Skipped> {
 /// Whether two files that maps show under one number are one file. Kernels
 /// before 6.8 show the number of the shared layer's file for every container.
 pub(super) fn are_one_file(known: &mut Entry, new: &mut Entry) -> bool {
-    if !(known.overlay || new.overlay) || known.sha256 != new.sha256 {
+    if known.sha256 != new.sha256
+        || !numbers_leave_it_open(&[&*known, &*new].map(|it| Candidate::of(it, None)))
+    {
         return false;
     }
     let mut both = PinnedObjects::empty();
@@ -857,21 +990,11 @@ pub(crate) fn fold_newly_opened(pinned: &mut PinnedObjects) -> (usize, Vec<Skipp
     (folded, rows)
 }
 
-/// The same where the kernel perhaps must not be asked: then the files stay
-/// apart. Returns the rows about files that were not compared.
-pub(crate) fn fold_named(pinned: &mut PinnedObjects, may_ask_kernel: bool) -> Vec<Skipped> {
-    if may_ask_kernel {
-        fold_newly_opened(pinned).1
-    } else {
-        rows_about_files_not_compared(pinned)
-    }
-}
-
 fn fold_by_names(pinned: &mut PinnedObjects) -> usize {
     let mut folded: BTreeMap<PinnedObjectId, PinnedObjectId> = BTreeMap::new();
     let mut kept: Vec<(PinnedObjectId, Names)> = Vec::new();
     for (id, entry) in &pinned.by_id {
-        if !entry.names.on_an_overlay() {
+        if !entry.names.needed_the_kernel() {
             continue;
         }
         match kept.iter().find(|(_, names)| names.is(&entry.names)) {

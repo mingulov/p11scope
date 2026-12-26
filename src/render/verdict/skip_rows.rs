@@ -180,7 +180,11 @@ pub fn capture_skipped_out(s: &Skipped) -> SkippedOut {
     if s.subject == COVERAGE_RETIRED_SUBJECT
         && matches!(
             s.reason.as_str(),
-            COVERAGE_RETIRED_REASON | REWRITTEN_FILE_REASON | REWRITTEN_FILE_PAUSE_REASON
+            COVERAGE_RETIRED_REASON
+                | REWRITTEN_FILE_REASON
+                | REWRITTEN_FILE_PAUSE_REASON
+                | REWRITTEN_FILE_LEFT_REASON
+                | UNREAD_FILE_REASON
         )
     {
         return SkippedOut {

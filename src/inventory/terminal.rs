@@ -276,7 +276,7 @@ pub(super) fn run_with_terminal_budget(
         None => capture == CaptureMode::Scan,
     };
     if loads_no_bpf {
-        coordinator.do_not_ask_kernel_about_files();
+        crate::discovery::identity::do_not_ask_kernel();
     }
     // Packet 6.13 round-2 (F5): the startup pinning above is retained
     // for the run, its proved offsets lower into the run's attach set

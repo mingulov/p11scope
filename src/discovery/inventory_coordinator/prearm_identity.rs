@@ -6,7 +6,7 @@
 //! prove.
 
 use super::*;
-use crate::discovery::identity::{LostPath, NamedInputs, PinnedObjectId};
+use crate::discovery::identity::{LostPath, PinnedObjectId};
 use crate::prearm_module::IdentityRecheck;
 
 #[cfg(test)]
@@ -54,11 +54,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let mut checks = BTreeMap::new();
         for id in self.prearm_watch.state().watches().keys() {
             let check = prearm.map_or(IdentityRecheck::Unproven, |prearm| {
-                let named = NamedInputs {
-                    inputs: &prearm.inputs,
-                    may_ask_kernel: self.engine.inputs.may_ask_kernel(),
-                };
-                let answer = prearm.pins.named_provider_answer(*id, named);
+                let answer = prearm.pins.named_provider_answer(*id, &prearm.inputs);
                 lost.extend(answer.lost.into_iter().map(|path| (*id, path)));
                 IdentityRecheck::of(answer.file)
             });

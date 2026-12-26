@@ -811,8 +811,8 @@ fn inventory_huge_dynsym_is_a_per_object_gap_that_leaves_the_pass_running() {
     let huge = File::open(&huge_path).unwrap();
     let small = File::open(&small_path).unwrap();
     assert!(
-        crate::discovery::identity::file_inodes_are_unique(&huge)
-            && crate::discovery::identity::file_inodes_are_unique(&small),
+        crate::discovery::identity::stat_names_the_bytes(&huge)
+            && crate::discovery::identity::stat_names_the_bytes(&small),
         "the lane TMPDIR must name one file per (device, inode)"
     );
     let huge_key = object_key_of(&huge);

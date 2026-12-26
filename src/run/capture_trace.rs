@@ -190,6 +190,7 @@ pub(super) fn capture_trace(
         scheduling.clear_discovery_backlog();
         let pass = decide_discovery_pass(crate::clock::elapsed(&last_frame), drain,
             engine, session, owned.as_deref(), interrupted);
+        let frame = matches!(pass, Some(DiscoveryPass::Frame));
         let tick = with_trace_identity_frame(engine, session, pass, &mut identities, |engine, session, identities| {
             let mut context = (
                 &mut *engine,
@@ -319,7 +320,9 @@ pub(super) fn capture_trace(
                     outcome
                 },
                 |context| {
-                    check_pins_if_due(context.0.pinned(), &mut pin_gate, false)
+                    // Once per drain interval, also when nothing happens: a
+                    // rewritten file must lose its old hooks.
+                    check_pins_if_due(context.0.pinned(), &mut pin_gate, frame)
                 },
                 // The trace-identity wrapper stays anyhow (its engine
                 // machinery is observer-side); the typed tick fatal rides

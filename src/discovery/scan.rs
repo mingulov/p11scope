@@ -11,7 +11,7 @@ use crate::discovery::caller_registry::cold_admit_member;
 use crate::discovery::elf_needed::read_elf_needed;
 use crate::discovery::hooks::HookRegistry;
 use crate::discovery::identity::{
-    ExaminedObject, file_inodes_are_unique, forwardable_getter, identity_of,
+    ExaminedObject, forwardable_getter, identity_of, stat_names_the_bytes,
 };
 #[cfg(test)]
 use crate::discovery::overlay_witness::GAP_WITNESS_UNAVAILABLE;

@@ -325,11 +325,7 @@ pub(super) fn bind_collection(collection: &mut Collection) -> Bound {
             member.gaps.push(PidGap::member(member.pid, skip));
         }
     }
-    let overlay_lost = if collection.budget.explicit_userspace() {
-        rows_about_files_not_compared(&aggregate)
-    } else {
-        fold_newly_opened(&mut aggregate).1
-    };
+    let overlay_lost = fold_newly_opened(&mut aggregate).1;
     if aggregate_lost || !overlay_lost.is_empty() {
         for member in &mut collection.members {
             member.complete_scan = None;

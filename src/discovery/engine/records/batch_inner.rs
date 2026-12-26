@@ -105,7 +105,11 @@ impl Engine {
         // Only an actual ordinary frame can discharge the owed frame; a
         // backlog poll and consuming the run hint cannot make it disappear.
         self.retire.discharge_frame();
+        // Before anything else is hooked or scanned. At the end of the capture
+        // no hook is changed any more.
+        let may_unhook = !session.mutation_stopped() && !self.graph.finishing();
         if self.module_only_active() {
+            let changed = may_unhook && self.leave_rewritten_files(session);
             // Module-only: discovery records are drained (above) and
             // dropped. No record processing, loader scan, scope walk or
             // newcomer admission runs; file uprobes on the listed inodes
@@ -118,15 +122,18 @@ impl Engine {
             }
             self.loader.clear_scans();
             self.frame.release_held_records();
-            self.publish_batch_tail(false)?;
+            self.publish_batch_tail(changed)?;
             // Required-complete by definition: module-only owes no
             // discovery work for any record (the pins attached before
             // release), so an owned run's pause gate confirms on the
             // armed pins instead of waiting for a scan that never runs.
             return Ok(DiscoveryBatchOutcome {
-                changed: false,
+                changed,
                 required_complete: true,
             });
+        }
+        if may_unhook {
+            self.take_hooks_off_rewritten_files();
         }
         let fallback_due = self.loader.due_scans();
         let loader_arm_due = self.loader.due_arm_scans();

@@ -911,7 +911,7 @@
         use std::os::fd::FromRawFd as _;
         // SAFETY: the number names no open descriptor and is never closed.
         let closed = std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_fd(i32::MAX) });
-        let error = on_overlayfs(&closed).expect_err("an invalid fd must not mean non-overlay");
+        let error = is_on(&closed, OVERLAYFS_SUPER_MAGIC).expect_err("an invalid fd must not mean non-overlay");
         assert!(error.contains("fstatfs failed"), "{error}");
     }
 

@@ -354,10 +354,9 @@ impl CounterDetailWindow {
                 return Err(DetailToggleRefusal::Changed);
             }
             if !retained_same_object(target, &self.broad) {
-                if target.same_kernel_file(&self.broad) {
-                    return Err(DetailToggleRefusal::Changed);
-                }
-                return Err(DetailToggleRefusal::Foreign);
+                return Err(DetailToggleRefusal::of_another(
+                    target.sameness(&self.broad),
+                ));
             }
             covered |= key.file_offset == self.physical.file_offset;
         }
@@ -522,12 +521,14 @@ impl CounterBanks {
         };
         // The child must cover the selected endpoint: its offset on the
         // broad retained kernel file.
-        let covered = child_slots.iter().any(|candidate| {
-            candidate.file_offset == physical.file_offset
-                && held.same_kernel_file_as(objects, candidate.object)
-        });
-        if !covered {
-            return Err(DetailToggleRefusal::Foreign);
+        let nearest = child_slots
+            .iter()
+            .filter(|candidate| candidate.file_offset == physical.file_offset)
+            .map(|candidate| held.sameness_in(objects, candidate.object))
+            .min();
+        if nearest != Some(Sameness::Same) {
+            let nearest = nearest.unwrap_or(Sameness::Different);
+            return Err(DetailToggleRefusal::of_another(nearest));
         }
         if held.check_unchanged() != Ok(true) {
             return Err(DetailToggleRefusal::Changed);
@@ -539,10 +540,8 @@ impl CounterBanks {
                 return Err(DetailToggleRefusal::Changed);
             }
             if !held.same_object_as(objects, candidate.object) {
-                if held.same_kernel_file_as(objects, candidate.object) {
-                    return Err(DetailToggleRefusal::Changed);
-                }
-                return Err(DetailToggleRefusal::Foreign);
+                let sameness = held.sameness_in(objects, candidate.object);
+                return Err(DetailToggleRefusal::of_another(sameness));
             }
         }
         let cpus = aya::util::nr_cpus().map_err(|_| DetailToggleRefusal::Budget)?;

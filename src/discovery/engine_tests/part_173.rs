@@ -75,13 +75,7 @@ fn a_rewritten_file_is_counted_again_under_its_new_bytes() {
     assert!(!has_row(&engine, crate::discovery::identity::AMBIGUOUS_REASON));
 
     session.detached_hooks_linger = false;
-    assert!(
-        ticks_until(&mut engine, &mut session, |engine| {
-            !active_slots(engine).is_empty()
-        }),
-        "{:?}",
-        engine.publish.counters.object_skips
-    );
+    wait_until(&mut engine, &mut session, |engine| !active_slots(engine).is_empty());
     let targets = |slots: Vec<&plan::Slot>| -> BTreeSet<(u64, Vec<String>)> {
         let target = |slot: &plan::Slot| (slot.file_offset, slot.names.clone());
         slots.into_iter().map(target).collect()
@@ -321,4 +315,179 @@ fn a_rewritten_file_that_no_process_maps_is_not_read_again() {
     wait_until(&mut engine, &mut session, |engine| {
         engine.rewritten_files.next_reading(key).is_none()
     });
+}
+
+/// As the run loop does it: the regular check, then a pass.
+fn check_and_pass(engine: &mut Engine, session: &mut ScriptedSession) -> Result<bool, String> {
+    let checked = engine.publish.pinned().check_unchanged();
+    apply_ordinary_batch(engine, session, Vec::new()).unwrap();
+    checked
+}
+
+fn put_on_an_overlay(engine: &mut Engine) {
+    crate::discovery::identity::let_files_be_on_an_overlay_for_test(&mut engine.publish.pinned);
+}
+
+fn overwrite_a_byte(library: &std::path::Path) {
+    use std::os::unix::fs::FileExt as _;
+    let file = std::fs::OpenOptions::new().write(true).open(library).unwrap();
+    file.write_all_at(b"x", 8).unwrap();
+}
+
+/// A new mode in a container copies the library to the upper layer. Its bytes
+/// are the same, so the hooks count what they counted before.
+#[test]
+fn a_new_mode_on_an_overlay_leaves_the_hooks_where_they_are() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (_fixture, mut engine, mut session, _scope, old) = two_processes_with_one_hooked_file();
+    let library = engine.inputs.module_hints[0].clone();
+    let key = engine.publish.modules[0].scanned.key;
+    put_on_an_overlay(&mut engine);
+    engine.loader.pending_loader_arm_scans.clear();
+    for mode in [0o700, 0o750] {
+        std::fs::set_permissions(&library, std::fs::Permissions::from_mode(mode)).unwrap();
+        for _ in 0..20 {
+            assert_eq!(check_and_pass(&mut engine, &mut session), Ok(false));
+            assert_eq!(active_slots(&engine), old);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(!engine.owes_a_look(), "no pass is made for it");
+    }
+    assert_eq!(engine.rewritten_files.next_reading(key), None);
+    let deadline = crate::clock::now() + std::time::Duration::from_secs(5);
+    assert_eq!(engine.check_files_at_end(deadline), Ok(false));
+    for row in [crate::render::REWRITTEN_FILE_REASON, crate::render::UNREAD_FILE_REASON] {
+        assert!(!has_row(&engine, row), "{row}");
+    }
+}
+
+/// Other bytes are other bytes there, too, also when a scan sees them first.
+#[test]
+fn a_rewrite_on_an_overlay_is_counted_again() {
+    for scan_first in [false, true] {
+        let (_fixture, mut engine, mut session, _scope, old) =
+            two_processes_with_one_hooked_file();
+        put_on_an_overlay(&mut engine);
+        append_to(&engine.inputs.module_hints[0].clone());
+        if scan_first {
+            let pid = engine.view_table.views[0].pid();
+            assert!(engine.request_refresh(pid, crate::attach::monotonic_ns()));
+        } else {
+            assert_eq!(engine.publish.pinned().check_unchanged(), Ok(false));
+        }
+        wait_until(&mut engine, &mut session, |engine| {
+            let now = active_slots(engine);
+            !now.is_empty() && now.is_disjoint(&old)
+        });
+        assert!(has_row(&engine, crate::render::REWRITTEN_FILE_REASON));
+    }
+}
+
+/// Metadata and size say nothing there: other bytes of the same size are seen
+/// when the file was read again.
+#[test]
+fn other_bytes_of_the_same_size_on_an_overlay_take_the_hooks_off() {
+    let (_fixture, mut engine, mut session, _scope, _old) = two_processes_with_one_hooked_file();
+    put_on_an_overlay(&mut engine);
+    overwrite_a_byte(&engine.inputs.module_hints[0].clone());
+    let start = std::time::Instant::now();
+    while !active_slots(&engine).is_empty() {
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        let _ = check_and_pass(&mut engine, &mut session);
+    }
+}
+
+/// The offsets of the old bytes say nothing about the new ones, so the old
+/// hooks go in the pass that sees the change. Only the new ones wait.
+#[test]
+fn the_old_hooks_go_at_once_also_when_the_file_has_to_wait() {
+    let (_fixture, mut engine, mut session, _scope, _old) = two_processes_with_one_hooked_file();
+    let library = engine.inputs.module_hints[0].clone();
+    let key = engine.publish.modules[0].scanned.key;
+    for _ in 0..4 {
+        wait_until(&mut engine, &mut session, |engine| {
+            !active_slots(engine).is_empty()
+                && engine.rewritten_files.next_reading(key).is_none()
+        });
+        append_to(&library);
+        assert_eq!(check_and_pass(&mut engine, &mut session), Ok(false));
+        assert!(active_slots(&engine).is_empty());
+    }
+    let next = engine.rewritten_files.next_reading(key).unwrap();
+    assert!(next > crate::attach::monotonic_ns().unwrap(), "it waits");
+    engine.loader.pending_loader_arm_scans.clear();
+    assert!(!engine.owes_a_look(), "nothing is done for it meanwhile");
+}
+
+/// The processes that only call functions of the file through the table of
+/// another library are read again, too.
+#[test]
+fn a_file_that_only_has_functions_of_a_table_is_followed_too() {
+    let (_fixture, mut engine, mut session, _scope, _old) = two_processes_with_one_hooked_file();
+    let key = engine.publish.modules[0].scanned.key;
+    // The second process knows the file only by the functions in its table.
+    let other = &mut engine.publish.modules[1].scanned;
+    assert!(other.tables.iter().flat_map(|table| &table.entries).any(|it| it.object == key));
+    other.key.inode += 1;
+    let (first, second) = (engine.publish.modules[0].scanned.view, engine.publish.modules[1].scanned.view);
+    append_to(&engine.inputs.module_hints[0].clone());
+    assert_eq!(check_and_pass(&mut engine, &mut session), Ok(false));
+    assert!(active_slots(&engine).is_empty());
+    assert_eq!(engine.rewritten_files.users(key), BTreeSet::from([first, second]));
+}
+
+/// The kernel keeps a hook, or it cannot be taken off. The file is looked at
+/// ever more rarely, and no frame makes a full pass for it.
+#[test]
+fn hooks_that_never_go_make_no_pass_in_every_frame() {
+    let (_fixture, mut engine, mut session, _scope, _old) = two_processes_with_one_hooked_file();
+    let key = engine.publish.modules[0].scanned.key;
+    session.detached_hooks_linger = true;
+    append_to(&engine.inputs.module_hints[0].clone());
+    assert_eq!(check_and_pass(&mut engine, &mut session), Ok(false));
+    let mut waits = BTreeSet::new();
+    let start = std::time::Instant::now();
+    while start.elapsed() < std::time::Duration::from_secs(2) {
+        apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
+        waits.extend(engine.rewritten_files.next_reading(key));
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!((4..=9).contains(&waits.len()), "{}", waits.len());
+    engine.loader.pending_loader_arm_scans.clear();
+    assert!(!engine.owes_a_look());
+}
+
+/// With `--module-only` nothing is scanned: the old hooks go, the report says
+/// that the file gets none again, and no work is left.
+#[test]
+fn with_module_only_a_rewritten_file_loses_its_hooks_for_good() {
+    let (_fixture, mut engine, mut session, _scope, _old) = two_processes_with_one_hooked_file();
+    let library = engine.inputs.module_hints[0].clone();
+    engine.inputs.module_only = vec![library.clone()];
+    engine.loader.pending_loader_arm_scans.clear();
+    append_to(&library);
+    assert_eq!(check_and_pass(&mut engine, &mut session), Ok(false));
+    assert!(active_slots(&engine).is_empty());
+    assert!(!engine.owes_a_look());
+    assert!(engine.refresh_queue.is_empty());
+    assert!(has_row(&engine, crate::render::REWRITTEN_FILE_REASON));
+    assert!(has_row(&engine, crate::render::REWRITTEN_FILE_LEFT_REASON));
+}
+
+/// Nobody knows its bytes any more: the hooks stay, and the report says what
+/// they may have counted.
+#[test]
+fn a_file_that_nobody_can_read_again_keeps_its_hooks_and_gets_a_row() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (_fixture, mut engine, mut session, _scope, old) = two_processes_with_one_hooked_file();
+    let library = engine.inputs.module_hints[0].clone();
+    crate::discovery::identity::let_files_be_unreadable_for_test(&mut engine.publish.pinned);
+    std::fs::set_permissions(&library, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let start = std::time::Instant::now();
+    while !has_row(&engine, crate::render::UNREAD_FILE_REASON) {
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        let _ = check_and_pass(&mut engine, &mut session);
+    }
+    assert_eq!(active_slots(&engine), old);
+    assert!(!has_row(&engine, crate::render::REWRITTEN_FILE_REASON));
 }

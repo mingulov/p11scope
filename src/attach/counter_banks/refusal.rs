@@ -355,12 +355,26 @@ pub(crate) enum DetailToggleRefusal {
     /// provider, does not cover the selected endpoint, or names ids
     /// unresolvable in the given store.
     Foreign,
+    /// Whether the child names the broad retained file could not be told.
+    Unproven,
     /// The retained provider changed under the pin (broad or child side).
     Changed,
     /// Broad is quarantined (flag or poisoned locks).
     Quarantined,
     /// The child start charge was refused (bytes or FD headroom).
     Budget,
+}
+
+impl DetailToggleRefusal {
+    /// Why a child object is not the retained one: the same file with other
+    /// bytes, another file, or nobody knows.
+    pub(super) fn of_another(sameness: Sameness) -> Self {
+        match sameness {
+            Sameness::Same => Self::Changed,
+            Sameness::CannotTell => Self::Unproven,
+            Sameness::Different => Self::Foreign,
+        }
+    }
 }
 
 /// How a closed window's broad identity drifted from its open mark. Close

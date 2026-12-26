@@ -955,5 +955,7 @@ pub(crate) const COVERAGE_RETIRED_REASON: &str =
 /// A provider file rewritten during the capture files its rows under the same
 /// subject: its hooks are taken off and set anew.
 pub(crate) const REWRITTEN_FILE_SUBJECT: &str = COVERAGE_RETIRED_SUBJECT;
-pub(crate) const REWRITTEN_FILE_REASON: &str = "a provider file was rewritten during the capture; calls after the change were not counted until its new bytes were hooked";
+pub(crate) const REWRITTEN_FILE_REASON: &str = "a provider file was rewritten during the capture; calls just after the change can be counted under the old file, and calls after its hooks were taken off were not counted until its new bytes were hooked";
 pub(crate) const REWRITTEN_FILE_PAUSE_REASON: &str = "a provider file was rewritten again and again; its new bytes were read only after a pause of up to 60 seconds, and calls in the pause were not counted";
+pub(crate) const REWRITTEN_FILE_LEFT_REASON: &str = "a provider file was rewritten during the capture and --module-only hooks no file again; its calls from then on are not counted";
+pub(crate) const UNREAD_FILE_REASON: &str = "a provider file changed during the capture and its bytes were not read again; its hooks stayed, and calls since the change may be calls of other bytes";

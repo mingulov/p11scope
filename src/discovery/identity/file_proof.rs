@@ -15,12 +15,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use scopekit_heldfile::hash::RunningDigest;
+use scopekit_identity::file::Sameness;
 use scopekit_identity::file::change::{Pin, pin_of};
 
 /// One step reads this much at a time, and starts no further read after
 /// `STEP_TIME`.
 const CHUNK_BYTES: usize = 256 * 1024;
-const STEP_TIME: Duration = Duration::from_millis(10);
+pub(super) const STEP_TIME: Duration = Duration::from_millis(10);
 
 /// How long work that needs an answer now waits for all its files together:
 /// enough for files of usual size.
@@ -55,6 +56,50 @@ struct Standing {
     /// The answer that stays: changed or unreadable.
     lost: Option<FileAnswer>,
     reading: Option<Reading>,
+    /// What the bytes said, and under which metadata, where the file is lost
+    /// for its metadata alone.
+    bytes: Option<(Pin, FileAnswer)>,
+}
+
+impl Standing {
+    /// Reads `file` again, one step of at most `time`: proven when it still has
+    /// the bytes of `digest` under the metadata `now`.
+    fn read_on(
+        &mut self,
+        file: &std::fs::File,
+        now: Pin,
+        digest: &str,
+        time: Duration,
+    ) -> Result<FileAnswer, String> {
+        if self.reading.as_ref().is_none_or(|old| old.pin != now) {
+            self.reading = Some(Reading::of(now));
+        }
+        let Some(reading) = self
+            .reading
+            .as_mut()
+            .filter(|one| one.may_start() && !time.is_zero())
+        else {
+            return Ok(FileAnswer::Reading);
+        };
+        let read = match reading.step(file, time.min(STEP_TIME)) {
+            Ok(Some(read)) => read,
+            Ok(None) => return Ok(FileAnswer::Reading),
+            // It is not proven any more, but nobody saw other bytes.
+            Err(_) => {
+                self.reading = None;
+                return Ok(FileAnswer::Unreadable);
+            }
+        };
+        self.reading = None;
+        // The digest is of one state only if nothing changed meanwhile.
+        Ok(if pin_of(file)? != now {
+            FileAnswer::Reading
+        } else if read == digest {
+            FileAnswer::Proven
+        } else {
+            FileAnswer::Changed
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -165,14 +210,26 @@ impl super::Entry {
         let own = self
             .proof
             .ask_for(&self.file, &self.sha256, self.readable_again(), time)?;
-        Ok(self.by_any_name(own, time))
+        Ok(self.by_any_name(own, |name| name.ask_for(&self.sha256, time)))
+    }
+
+    /// Whether the file has other bytes, by any of its names. Not a proof for a
+    /// new hook: that is for [`Self::ask`] to give.
+    pub(super) fn ask_bytes(&self, time: Duration) -> Result<FileAnswer, String> {
+        let own = self
+            .proof
+            .ask_bytes(&self.file, &self.sha256, self.readable_again(), time)?;
+        Ok(self.by_any_name(own, |name| {
+            let again = name.readable_again();
+            name.proof.ask_bytes(&name.file, &self.sha256, again, time)
+        }))
     }
 
     pub(super) fn ask_until(&self, deadline: Instant) -> Result<FileAnswer, String> {
         let own =
             self.proof
                 .ask_until(&self.file, &self.sha256, self.readable_again(), deadline)?;
-        let mut answer = self.by_any_name(own, STEP_TIME);
+        let mut answer = self.by_any_name(own, |name| name.ask_for(&self.sha256, STEP_TIME));
         // Another name of the file is being read again.
         while answer == FileAnswer::Reading && crate::clock::now() < deadline {
             crate::clock::sleep(Duration::from_millis(2));
@@ -203,7 +260,7 @@ impl super::Entry {
             && (ino, size) == (other_ino, other_size)
             && !self.sha256.is_empty()
             && self.sha256 == other.sha256
-            && super::same_kernel_file(&self.file, &other.file);
+            && self.sameness(other) == Sameness::Same;
         if same {
             self.proof.read_elsewhere(other.proof.accepted());
         }
@@ -221,6 +278,7 @@ impl FileProof {
             accepted: read_under,
             lost: None,
             reading: None,
+            bytes: None,
         })))
     }
 
@@ -285,37 +343,42 @@ impl FileProof {
             standing.reading = None;
             return Ok(FileAnswer::Changed);
         }
-        if standing.reading.as_ref().is_none_or(|old| old.pin != now) {
-            standing.reading = Some(Reading::of(now));
+        let answer = standing.read_on(file, now, digest, time)?;
+        match answer {
+            FileAnswer::Proven => standing.accepted = now,
+            FileAnswer::Reading => {}
+            FileAnswer::Changed | FileAnswer::Unreadable => standing.lost = Some(answer),
         }
-        let Some(reading) = standing
-            .reading
-            .as_mut()
-            .filter(|one| one.may_start() && !time.is_zero())
-        else {
-            return Ok(FileAnswer::Reading);
+        Ok(answer)
+    }
+
+    /// Whether the open file has other bytes. The same as [`Self::ask_for`]
+    /// but for a file that is lost for its metadata alone: a new mode in a
+    /// container copies the file to the upper layer, and the hooks in the file
+    /// that was open before are as right as they were.
+    fn ask_bytes(
+        &self,
+        file: &std::fs::File,
+        digest: &str,
+        readable_again: bool,
+        time: Duration,
+    ) -> Result<FileAnswer, String> {
+        let answer = self.ask_for(file, digest, readable_again, time)?;
+        if answer != FileAnswer::Changed || readable_again || digest.is_empty() {
+            return Ok(answer);
+        }
+        let mut standing = self.standing();
+        let now = pin_of(file)?;
+        let answer = match standing.bytes {
+            Some((_, FileAnswer::Changed)) => return Ok(FileAnswer::Changed),
+            Some((read_under, answer)) if read_under == now => return Ok(answer),
+            _ if now.parts().1 != standing.accepted.parts().1 => FileAnswer::Changed,
+            _ => standing.read_on(file, now, digest, time)?,
         };
-        let read = match reading.step(file, time.min(STEP_TIME)) {
-            Ok(Some(read)) => read,
-            Ok(None) => return Ok(FileAnswer::Reading),
-            // It is not proven any more, but nobody saw other bytes.
-            Err(_) => {
-                standing.lost = Some(FileAnswer::Unreadable);
-                standing.reading = None;
-                return Ok(FileAnswer::Unreadable);
-            }
-        };
-        standing.reading = None;
-        // The digest is of one state only if nothing changed meanwhile.
-        if pin_of(file)? != now {
-            return Ok(FileAnswer::Reading);
+        if answer != FileAnswer::Reading {
+            standing.bytes = Some((now, answer));
         }
-        if read == digest {
-            standing.accepted = now;
-            return Ok(FileAnswer::Proven);
-        }
-        standing.lost = Some(FileAnswer::Changed);
-        Ok(FileAnswer::Changed)
+        Ok(answer)
     }
 
     /// Asks until the file is read, at most until `deadline`.

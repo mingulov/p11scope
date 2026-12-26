@@ -185,10 +185,8 @@ fn change_time(dir: &Path) -> Option<SystemTime> {
 
 /// Whether the directory is on overlayfs; an unreadable type counts as yes.
 fn is_overlay(dir: &Path) -> bool {
-    use scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC;
-    std::fs::File::open(dir)
-        .and_then(|dir| scopekit_identity::file::opened::file_system_magic(&dir))
-        .map_or(true, |magic| magic == OVERLAYFS_SUPER_MAGIC)
+    use scopekit_identity::file::{allowlist::OVERLAYFS_SUPER_MAGIC, opened::is_on};
+    std::fs::File::open(dir).map_or(true, |dir| is_on(&dir, OVERLAYFS_SUPER_MAGIC) != Ok(false))
 }
 
 /// Lazy system-binary index plus resolution.

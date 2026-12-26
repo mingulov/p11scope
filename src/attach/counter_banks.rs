@@ -15,6 +15,7 @@ use aya::programs::UProbe;
 use p11scope_ebpf_common::{
     CallStart, CounterMode, MAX_SLOTS, RV_ENTRIES, START_ENTRIES, SlotStats,
 };
+use scopekit_identity::file::Sameness;
 use std::collections::BTreeSet;
 use std::mem::size_of;
 use std::num::NonZeroU64;
@@ -329,7 +330,7 @@ fn retained_same_object(child: &RetainedInventoryTarget, broad: &RetainedInvento
     !broad_digest.is_empty()
         && child_digest == broad_digest
         && child.content_key() == broad.content_key()
-        && child.same_kernel_file(broad)
+        && child.sameness(broad) == Sameness::Same
 }
 
 #[cfg(test)]

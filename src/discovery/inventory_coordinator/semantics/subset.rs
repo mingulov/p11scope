@@ -589,7 +589,7 @@ pub(super) fn accept_retained_inputs(
     }
     // Two manifests may name one file.
     // The pass says so when the kernel does not answer.
-    crate::discovery::identity::fold_named(&mut pins, engine.inputs.may_ask_kernel());
+    crate::discovery::identity::fold_newly_opened(&mut pins);
     let mut accepted: BTreeSet<_> = providers
         .iter()
         .filter_map(|path| pins.id_for_path(path))

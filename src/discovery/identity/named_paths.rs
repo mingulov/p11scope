@@ -79,14 +79,6 @@ impl LostPath {
     }
 }
 
-/// The files that were named in advance, and whether the kernel may be asked
-/// about them.
-#[derive(Clone, Copy)]
-pub(crate) struct NamedInputs<'a> {
-    pub(crate) inputs: &'a [PrearmPinnedInput],
-    pub(crate) may_ask_kernel: bool,
-}
-
 /// What the named paths of one object say.
 #[derive(Debug)]
 pub(crate) struct NamedAnswer {
@@ -104,7 +96,7 @@ impl PinnedObjects {
     pub(crate) fn named_provider_answer(
         &self,
         id: PinnedObjectId,
-        named: NamedInputs<'_>,
+        inputs: &[PrearmPinnedInput],
     ) -> NamedAnswer {
         let mut answer = NamedAnswer {
             file: self.object_answer(id),
@@ -116,7 +108,7 @@ impl PinnedObjects {
         let mut unknown_path = None;
         let mut is_named = false;
         let mut goes_on = false;
-        for input in named.inputs {
+        for input in inputs {
             // A file that was found while the capture runs is not looked for at
             // a path: that path is one inside the program's container.
             let Some(opened_at) = &input.opened_at else {
@@ -128,7 +120,7 @@ impl PinnedObjects {
             };
             is_named = true;
             let before = input.led_elsewhere;
-            let unknown = match leads_to(entry, &raw, opened_at, named.may_ask_kernel) {
+            let unknown = match leads_to(entry, &raw, opened_at) {
                 LeadsTo::TheFile => {
                     goes_on = true;
                     if before != LedElsewhere::Yes {
@@ -210,16 +202,11 @@ pub(crate) fn look_at_named_paths(pins: &PinnedObjects, inputs: &mut [PrearmPinn
 /// container that was started again shows the same file under a new device.
 fn is_another_file(entry: &Entry, named: &Name, now: &std::fs::Metadata) -> bool {
     let (_, size, _) = entry.pin.parts();
-    let on_an_overlay = named.overlay || entry.names.on_an_overlay();
+    let on_an_overlay = named.overlay || entry.names.needed_the_kernel();
     !on_an_overlay || !now.is_file() || now.len() != size
 }
 
-fn leads_to(
-    entry: &Entry,
-    raw: &RawObjectInstance,
-    opened_at: &Path,
-    may_ask_kernel: bool,
-) -> LeadsTo {
+fn leads_to(entry: &Entry, raw: &RawObjectInstance, opened_at: &Path) -> LeadsTo {
     let named = entry.named(raw);
     let cannot = |error: std::io::Error| match error.kind() {
         ErrorKind::NotFound | ErrorKind::NotADirectory => leads_nowhere(&named, opened_at),
@@ -243,9 +230,6 @@ fn leads_to(
     }
     if is_another_file(entry, &named, &now) {
         return LeadsTo::AnotherFile;
-    }
-    if !may_ask_kernel {
-        return LeadsTo::Unknown(KERNEL_NOT_ASKED.into());
     }
     let opened = std::fs::File::options()
         .read(true)

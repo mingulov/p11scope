@@ -927,16 +927,24 @@ reviving onto its retired slot. Rare, self-healing and fail-closed.
 ### A provider file rewritten during a capture has a gap
 
 When the bytes of a provider file change while a capture runs, p11scope
-cannot tell whether the functions are still where they were. Once it has
-read a process that uses the file again, it takes its probes out of that
-file, and then reads and hooks the new bytes as a new file. The report shows
-the calls before and after the change apart, names the gap between them, and
-reads PARTIAL. A file that is rewritten again and again is read again after a
-pause that grows up to 60 seconds. Other providers are not affected.
+cannot tell whether the functions are still where they were. It checks every
+file about ten times a second, also in `trace` and when nothing happens. New
+times or a new mode alone change nothing: the bytes are read again, in steps,
+and the probes stay when they are the same. Other bytes take the probes out of
+the file at once, and then the new bytes are read and hooked as a new file.
+Calls between the change and the check can stand under the old file. The
+report shows the calls before and after the change apart, names the gap
+between them, and reads PARTIAL. A file that is rewritten again and again is
+hooked again after a pause that grows up to 60 seconds. A file that cannot be
+read again keeps its probes, and the report says so. Other providers are not
+affected.
 
-The file is not hooked again on an overlay file system (a container's own
-layer), on kernels before 6.6, and with `--module-only`, which reads no
-process a second time. A file named with `--prearm-module` or a manifest
+In a container a change makes a copy of the file in its own layer. A program
+that loaded the library before keeps the old copy and is not counted any more
+when the bytes of the new one are others.
+
+The file is not hooked again on kernels before 6.6, and with `--module-only`,
+which reads no process a second time. A file named with `--prearm-module` or a manifest
 loses what these add to an ordinary scan, and a function table that was known
 only because a process had asked for it during the capture is hooked again only
 when a process asks for it again. A package upgrade puts a

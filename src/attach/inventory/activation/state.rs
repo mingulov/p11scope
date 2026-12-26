@@ -354,7 +354,7 @@ impl InventoryState {
             .pins
             .get(&one)
             .zip(self.targets.pins.get(&other))
-            .is_some_and(|(one, other)| one.same_kernel_file(other))
+            .is_some_and(|(one, other)| one.sameness(other) == Sameness::Same)
     }
 
     /// The INFO lane's start failure, when requested but degraded.

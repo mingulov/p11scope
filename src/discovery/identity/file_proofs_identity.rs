@@ -4,14 +4,6 @@
 
 use super::*;
 
-/// Whether the file was reached through an overlay mount. Unlike the probe's
-/// answer this reports a failure instead of guessing.
-pub(super) fn on_overlayfs(file: &std::fs::File) -> Result<bool, String> {
-    file_system_magic(file)
-        .map(|magic| magic == scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC)
-        .map_err(|error| format!("fstatfs failed while classifying overlayfs: {error}"))
-}
-
 pub(super) const AMBIGUOUS_SUBJECT: &str = "discovery subject";
 /// The internal ambiguity skip reason, shared with renderers and fixtures
 /// so a rewording cannot silently drift from the production text.
@@ -24,47 +16,62 @@ pub(super) fn ambiguous_identity_skip() -> Skipped {
     }
 }
 
-pub(super) fn ordinary_identity_equal(left: &Entry, right: &Entry) -> bool {
-    if left.mapping == right.mapping
-        && left.fd_dev == right.fd_dev
-        && left.proof.same_reading(&right.proof)
-        && !left.sha256.is_empty()
-        && left.sha256 == right.sha256
-        // Equal mapping, pin and digest prove one file only where inode
-        // numbers are unique per device; elsewhere the pair stays
-        // unmerged and the collision group refuses with its ambiguity
-        // note. Checked last so the common mismatch stays syscall-free.
-        && file_inodes_are_unique(&left.file)
-        && file_inodes_are_unique(&right.file)
-    {
-        return true;
+/// What was noted about a file when it was opened.
+pub(super) struct Opening<'a> {
+    pub(super) key: ObjectKey,
+    pub(super) mapping: MappingFileKey,
+    pub(super) fd_dev: u64,
+    pub(super) path: &'a str,
+    pub(super) file: &'a std::fs::File,
+    pub(super) proof: &'a FileProof,
+}
+
+impl<'a> From<&'a Entry> for Opening<'a> {
+    fn from(entry: &'a Entry) -> Self {
+        Self {
+            key: entry.raw.key,
+            mapping: entry.mapping,
+            fd_dev: entry.fd_dev,
+            path: &entry.path,
+            file: &entry.file,
+            proof: &entry.proof,
+        }
     }
-    same_open_file(left, right) || left.shares_a_name(right)
 }
 
-/// Same-open-file escape (cgroup-256 D): the same provider file observed
-/// through two mount namespaces (a container bind-mounting the host's provider)
-/// carries a different `mount_id` per mount table while remaining one attach
-/// target. Merge only on proof — same key, equal pin, equal non-empty digest,
-/// equal fstat `(st_dev, st_ino)` on the two retained fds, and unique inode
-/// numbers on both filesystems (`same_kernel_file` refuses FUSE, network
-/// filesystems and tmpfs mounted `inode32` or unresolved). `mount_id` is
-/// not consulted here; anything unproven fails closed.
-pub(super) fn same_open_file(left: &Entry, right: &Entry) -> bool {
-    left.raw.key == right.raw.key
-        && left.proof.same_reading(&right.proof)
-        && !left.sha256.is_empty()
+impl Opening<'_> {
+    /// Whether one path of one mount was opened twice with the same metadata. A
+    /// path leads to one file at a time, and another one there, also a copy in
+    /// the upper layer of an overlay, has another change time.
+    pub(super) fn is_one_path(&self, other: &Self) -> bool {
+        self.mapping == other.mapping
+            && self.fd_dev == other.fd_dev
+            && self.path == other.path
+            && self.proof.same_reading(other.proof)
+    }
+
+    /// Whether both are one file by what is known without the kernel. Another
+    /// mount of a file (a container with the provider of the host) has another
+    /// `mount_id` and the same key. Where a daemon or a counter that wraps
+    /// chooses the numbers, nothing is proven.
+    pub(super) fn is_same_file(&self, other: &Self) -> bool {
+        (self.mapping == other.mapping && self.fd_dev == other.fd_dev || self.key == other.key)
+            && self.proof.same_reading(other.proof)
+            && (self.is_one_path(other)
+                && stat_names_the_bytes(self.file)
+                && stat_names_the_bytes(other.file)
+                || OpenedFile::of(self.file).sameness(&OpenedFile::of(other.file))
+                    == Sameness::Same)
+    }
+}
+
+/// Whether both entries hold one file with the same bytes, by its numbers, its
+/// path or a name that the kernel said is one of it. The kernel is asked by
+/// whoever finds two entries under one key.
+pub(super) fn ordinary_identity_equal(left: &Entry, right: &Entry) -> bool {
+    !left.sha256.is_empty()
         && left.sha256 == right.sha256
-        && same_kernel_file(&left.file, &right.file)
-}
-
-pub(super) fn file_sameness(left: &std::fs::File, right: &std::fs::File) -> Sameness {
-    OpenedFile::of(left).sameness(&OpenedFile::of(right))
-}
-
-/// Two opened files that are proven to be one.
-pub(super) fn same_kernel_file(left: &std::fs::File, right: &std::fs::File) -> bool {
-    file_sameness(left, right) == Sameness::Same
+        && (Opening::from(left).is_same_file(&Opening::from(right)) || left.shares_a_name(right))
 }
 
 /// The complete comparable mapping identity of an opened fd. `mapping_file_key`
@@ -205,5 +212,5 @@ pub(crate) fn retainable_for(mapped: &MappedFile, file: &std::fs::File) -> bool 
     mapped.may_retain()
         || (mapped.fs_magic == Some(TMPFS_SUPER_MAGIC)
             && file_system_magic(file).is_ok_and(|magic| magic == TMPFS_SUPER_MAGIC)
-            && file_inodes_are_unique(file))
+            && stat_names_the_bytes(file))
 }

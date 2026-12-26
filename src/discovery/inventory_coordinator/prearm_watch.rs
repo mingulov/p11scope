@@ -190,10 +190,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let share = self.engine.reserve_trusted_rows(proved.proved.len());
         let mut pinning =
             crate::discovery::identity::file_prearm_proved(proved, self.engine.row_filer());
-        let lost = crate::discovery::identity::fold_named(
-            &mut pinning.pins,
-            self.engine.inputs.may_ask_kernel(),
-        );
+        let lost = crate::discovery::identity::fold_newly_opened(&mut pinning.pins).1;
         for skip in lost {
             self.note_scope_gap(skip.subject, skip.reason);
         }
@@ -217,11 +214,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             );
         }
         self.prearm_watch.prearm = Some(pinning);
-    }
-
-    /// The operator chose an identity backend that loads no BPF.
-    pub(crate) fn do_not_ask_kernel_about_files(&mut self) {
-        self.engine.inputs.do_not_ask_kernel();
     }
 
     /// Lowers the retained `--prearm-module` pinning into the run's attach

@@ -237,7 +237,8 @@ pub(in crate::run) fn seal_owned_handoff_trace(context: &mut HandoffReportContex
                 &mut None,
                 crate::clock::now(),
             );
-            if let Err(error) = context.engine.pinned().check_unchanged_at_end() {
+            let files_until = crate::clock::now() + crate::discovery::identity::LAST_READING_TIME;
+            if let Err(error) = context.engine.check_files_at_end(files_until) {
                 emit_capture_diagnostic(&format!(
                     "p11scope: provider identity recheck failed; sealing the handoff trace from \
              partial state: {}",

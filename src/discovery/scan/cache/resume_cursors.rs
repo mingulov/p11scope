@@ -25,7 +25,7 @@ pub(in crate::discovery::scan) fn cursor_file_key_for(
     if !budget.resume_armed() {
         return None;
     }
-    let unique = crate::discovery::identity::file_inodes_are_unique_metered(file, &mut || {
+    let unique = crate::discovery::identity::stat_names_the_bytes_metered(file, &mut || {
         budget.admit_resume_syscall()
     })?;
     if !unique {
@@ -237,7 +237,7 @@ pub(in crate::discovery::scan) fn provider_facts_for(
     // On filesystems without unique inode numbers the key cannot name
     // one file, so the facts are never cached there: always read, never
     // store.
-    let cacheable = file_inodes_are_unique(file);
+    let cacheable = stat_names_the_bytes(file);
     // Nothing is read for this hit, but the file may have changed since
     // `before`; only the still-unchanged file may reuse the cached facts.
     let cached = if cacheable {

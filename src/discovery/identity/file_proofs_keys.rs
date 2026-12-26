@@ -62,7 +62,7 @@ impl Entry {
         self.mapped.filter(|mapped| {
             self.readable_again()
                 && retainable_for(mapped, &self.file)
-                && file_inodes_are_unique(&self.file)
+                && stat_names_the_bytes(&self.file)
         })
     }
 

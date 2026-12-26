@@ -22,14 +22,14 @@ use crate::discovery::elf_needed;
 use crate::discovery::handle_table::{DeferredReason, Filing, HandleTable, RowFiler};
 use crate::discovery::hooks::{HookAbi, HookRegistry};
 use crate::discovery::identity::{
-    ClaimAuthority, ConservativePinSelection, ExaminedObject, GraphStep, InstalledModulesBacking,
-    InstalledPinsBacking, ManifestPinError, ManifestPinning, ManifestStaleReason,
-    NoteRepresentation, PinnedConservativeCursor, PinnedObjectId, PinnedObjects, PinnedTimingKey,
-    PrearmPinnedInput, ReconciledModule, RetainedScannedInputs, RetiredFileHandoff,
-    ScannedInputMeasure, ScannedRebindCursor, StaleManifestObject, WaitCause, bind_scanned_modules,
-    bind_scanned_modules_strict, bind_scanned_modules_strict_gated, fold_same_kernel_files,
-    open_view_executable_cached, open_view_rooted_object_cached, opened_file_matches_maps,
-    pin_manifest_objects_deferred_in_views_with_budget_and_filing,
+    ClaimAuthority, ConservativePinSelection, ExaminedObject, FileAnswer, GraphStep,
+    InstalledModulesBacking, InstalledPinsBacking, ManifestPinError, ManifestPinning,
+    ManifestStaleReason, NoteRepresentation, PinnedConservativeCursor, PinnedObjectId,
+    PinnedObjects, PinnedTimingKey, PrearmPinnedInput, ReconciledModule, RetainedScannedInputs,
+    RetiredFileHandoff, ScannedInputMeasure, ScannedRebindCursor, StaleManifestObject, WaitCause,
+    bind_scanned_modules, bind_scanned_modules_strict, bind_scanned_modules_strict_gated,
+    fold_same_kernel_files, open_view_executable_cached, open_view_rooted_object_cached,
+    opened_file_matches_maps, pin_manifest_objects_deferred_in_views_with_budget_and_filing,
     pin_manifest_objects_deferred_in_views_with_prior_and_filing,
     pin_prearm_objects_in_views_with_budget_and_filing, pin_scanned_view_objects_with_filing,
     pin_scanned_view_objects_with_table, preexec_object_key, repeated_scans,

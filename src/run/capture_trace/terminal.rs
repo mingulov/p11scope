@@ -29,7 +29,7 @@ pub(super) fn seal_trace_terminal(
     poll_terminal_cancellation();
     context.5.begin_tick(crate::sink::SINK_TICK_BUDGET);
     let files_until = crate::clock::now() + crate::discovery::identity::LAST_READING_TIME;
-    let identity_check = context.0.pinned().check_unchanged_by(files_until);
+    let identity_check = context.0.check_files_at_end(files_until);
     let pinned_before_error = terminal_identity_or_gap(
         || context.0.note_terminal_identity_check_failed(),
         identity_check,
@@ -64,7 +64,7 @@ pub(super) fn seal_trace_terminal(
     consumers
         .scheduling
         .add_phase(SchedulingPhase::Maps, crate::clock::elapsed(&maps_start));
-    let identity_recheck = context.0.pinned().check_unchanged_by(files_until);
+    let identity_recheck = context.0.check_files_at_end(files_until);
     // A revalidation failure files the gap once and fails
     // closed (the latched flag keeps the report non-clean);
     // the check itself re-reads the current pins rather

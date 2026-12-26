@@ -169,11 +169,12 @@ fn pid_continuity_metrics_retains_the_same_open_file() {
     assert_eq!(lease.read_at(&mut bytes, 0).unwrap(), 19);
     assert_eq!(&bytes, b"held provider bytes");
     assert!(
-        !shared
+        shared
             .held
             .as_ref()
             .unwrap()
-            .same_kernel_file_as(&later, later.pinned().next().unwrap().id)
+            .sameness_in(&later, later.pinned().next().unwrap().id)
+            == scopekit_identity::file::Sameness::Different
     );
     assert!(
         book.stamp_for(&slot, &later, &links, &sides, &retained)

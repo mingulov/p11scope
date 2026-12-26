@@ -6,7 +6,7 @@
 // The moved state struct uses the engine's imports.
 #[allow(unused_imports)]
 use super::*;
-use crate::discovery::identity::{NamedInputs, look_at_named_paths};
+use crate::discovery::identity::{PrearmPinnedInput, look_at_named_paths};
 
 owned_state! {
     pub(in crate::discovery::engine) struct CaptureInputs {
@@ -40,8 +40,6 @@ owned_state! {
         /// learning, verdict carve): set once in `discover_plan`, never
         /// mutated after.
         module_only: Vec<PathBuf>,
-        /// Whether the kernel may be asked which files are one.
-        may_ask_kernel: bool,
         named_paths_seen: Option<std::time::Instant>,
         /// Proc root the kernel-thread classifier reads (`/proc` in
         /// production; tests point it at a fixture dir).
@@ -96,11 +94,8 @@ impl CaptureInputs {
 
     /// The files that were named in advance or learned, as far as their paths
     /// are to be looked at.
-    pub(in crate::discovery::engine) fn named_inputs(&self) -> NamedInputs<'_> {
-        NamedInputs {
-            inputs: self.prearm_input.as_ref().map_or(&[], |it| &it.inputs[..]),
-            may_ask_kernel: self.may_ask_kernel,
-        }
+    pub(in crate::discovery::engine) fn named_inputs(&self) -> &[PrearmPinnedInput] {
+        self.prearm_input.as_ref().map_or(&[], |it| &it.inputs[..])
     }
 
     /// Remembers which of the paths that the operator named lead to another file
@@ -115,14 +110,6 @@ impl CaptureInputs {
         if let Some(PrearmInput { pins, inputs }) = &mut self.prearm_input {
             look_at_named_paths(pins, inputs);
         }
-    }
-
-    pub(in crate::discovery::engine) fn may_ask_kernel(&self) -> bool {
-        self.may_ask_kernel
-    }
-
-    pub(in crate::discovery::engine) fn do_not_ask_kernel(&mut self) {
-        self.may_ask_kernel = false;
     }
 
     /// The flag the operator stops the capture with.
@@ -366,7 +353,6 @@ impl CaptureInputs {
             hooks: HookRegistry::builtin(),
             module_hints: Vec::new(),
             module_only: Vec::new(),
-            may_ask_kernel: true,
             named_paths_seen: None,
             proc_root: PathBuf::from("/proc"),
         }

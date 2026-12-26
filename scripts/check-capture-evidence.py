@@ -422,7 +422,7 @@ SELECTED_DETAIL_SELECTION_REQUIRED = {"endpoint"}
 # driver words. Every selection refusal is one of these, never a label.
 SELECTED_DETAIL_GATE_WORDS = {
     "broad_not_counter", "broad_stopping", "child_shape", "not_published",
-    "foreign", "changed", "quarantined", "budget",
+    "foreign", "unproven", "changed", "quarantined", "budget",
 }
 SELECTED_DETAIL_ADAPTER_WORDS = SELECTED_DETAIL_GATE_WORDS | {
     "endpoint_unresolved", "child_foreign_slot", "broad_plan_topology",
@@ -1656,8 +1656,18 @@ COVERAGE_RETIRED_REASON = (
     "calls in the retire window were not observed"
 )
 REWRITTEN_FILE_REASON = (
-    "a provider file was rewritten during the capture; "
-    "calls after the change were not counted until its new bytes were hooked"
+    "a provider file was rewritten during the capture; calls just after the "
+    "change can be counted under the old file, and calls after its hooks were "
+    "taken off were not counted until its new bytes were hooked"
+)
+REWRITTEN_FILE_LEFT_REASON = (
+    "a provider file was rewritten during the capture and --module-only hooks "
+    "no file again; its calls from then on are not counted"
+)
+UNREAD_FILE_REASON = (
+    "a provider file changed during the capture and its bytes were not read "
+    "again; its hooks stayed, and calls since the change may be calls of other "
+    "bytes"
 )
 REWRITTEN_FILE_PAUSE_REASON = (
     "a provider file was rewritten again and again; its new bytes were read "
@@ -1667,6 +1677,8 @@ COVERAGE_RETIRED_REASONS = {
     COVERAGE_RETIRED_REASON,
     REWRITTEN_FILE_REASON,
     REWRITTEN_FILE_PAUSE_REASON,
+    REWRITTEN_FILE_LEFT_REASON,
+    UNREAD_FILE_REASON,
 }
 # Owned-pause arm failures: a run whose pause arm failed before the first
 # epoch files one fixed gap row under its own subject (render.rs

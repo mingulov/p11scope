@@ -30,6 +30,9 @@ pub enum InodeNumbers {
     Repeat,
     /// The mount options decide.
     ByMount,
+    /// Hardly: one path leads to one file at a time, but two files below the
+    /// mount can show the same pair.
+    ByLayer,
     /// The table does not name the file system.
     Unknown,
 }
@@ -55,9 +58,13 @@ enum Row {
 /// - vfat, exFAT: made up in memory, but never one that a living file has.
 /// - ZFS: the object number, one device for each dataset.
 /// - btrfs: unique under the device of the subvolume, which `fstat` shows and
-///   a maps row does not (one device for all subvolumes there).
-/// - overlayfs: unique in one mount. Two mounts show one file below them under
-///   different numbers, and a row before Linux 6.8 shows the file below.
+///   a maps row does not (one device for all subvolumes there). A deleted
+///   subvolume has device 0, which says nothing.
+/// - overlayfs: the layers are told apart by their superblock only, so the
+///   files of two btrfs subvolumes below can share a pair, and a file keeps its
+///   pair when a change copies it to the upper layer. Two mounts show one file
+///   below them under different numbers, and a row before Linux 6.8 shows the
+///   file below.
 /// - tmpfs: a 32-bit counter that wraps, unless mounted with `inode64`.
 ///
 /// Missing on purpose: bcachefs, where the files of two snapshots share device
@@ -66,7 +73,7 @@ enum Row {
 /// The device half: a compared file is held open, and that keeps its superblock
 /// alive, so its device cannot be given to another one meanwhile.
 const FILE_SYSTEMS: &[(u64, &str, InodeNumbers, Row)] = {
-    use InodeNumbers::{ByMount, Repeat, Unique};
+    use InodeNumbers::{ByLayer, ByMount, Repeat, Unique};
     use Row::{IsTheFile, Other, ShowsFstat};
     &[
         (0xef53, "ext2/ext3/ext4", Unique, IsTheFile),
@@ -75,7 +82,7 @@ const FILE_SYSTEMS: &[(u64, &str, InodeNumbers, Row)] = {
         (0xe0f5_e1e2, "erofs", Unique, IsTheFile),
         (TMPFS_SUPER_MAGIC, "tmpfs", ByMount, ShowsFstat),
         (BTRFS_SUPER_MAGIC, "btrfs", Unique, Other),
-        (OVERLAYFS_SUPER_MAGIC, "overlay", Unique, Other),
+        (OVERLAYFS_SUPER_MAGIC, "overlay", ByLayer, Other),
         (0xf2f5_2010, "f2fs", Unique, Other),
         (0x2fc1_2fc1, "zfs", Unique, Other),
         (0x4d44, "vfat", Unique, Other),

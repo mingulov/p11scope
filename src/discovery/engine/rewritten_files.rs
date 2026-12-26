@@ -13,6 +13,8 @@ const LONGEST_PAUSE: u64 = 60 * SECOND;
 /// Readings without a pause: a rewrite seen first when hooks were due takes
 /// one to learn the new state and one more after the old pin was refused.
 const PROMPT_READINGS: u32 = 2;
+/// The kernel lets go of hooks within milliseconds.
+const FIRST_LOOK: u64 = 20_000_000;
 
 fn pause_after(readings: u32) -> u64 {
     match readings.checked_sub(PROMPT_READINGS) {
@@ -40,6 +42,8 @@ pub(in crate::discovery::engine) struct RewrittenFile {
     readings: u32,
     /// Readings of the present change that brought no hooks yet.
     retries: u32,
+    /// Looks at its old hooks that were not off yet.
+    looks: u32,
     read_at: u64,
     /// The processes that have it.
     views: BTreeSet<ProcessViewId>,
@@ -73,6 +77,14 @@ impl RewrittenFile {
             self.asked = true;
         }
         let pause = pause_after(PROMPT_READINGS.saturating_add(self.retries));
+        self.due = Some(now.saturating_add(pause));
+    }
+
+    /// Its old hooks are still on. Some never go, so it is looked at ever more
+    /// rarely.
+    fn waits_for_hooks(&mut self, now: u64) {
+        let pause = (FIRST_LOOK << self.looks.min(12)).min(LONGEST_PAUSE);
+        self.looks = self.looks.saturating_add(1);
         self.due = Some(now.saturating_add(pause));
     }
 
@@ -151,8 +163,6 @@ pub(crate) enum OldHooks {
 owned_state! {
     pub(in crate::discovery::engine) struct RewrittenFiles {
         files: BTreeMap<ObjectKey, RewrittenFile>,
-        /// The objects whose change the regular check of the pins brought here.
-        taken_up: BTreeSet<PinnedObjectId>,
     }
 }
 
@@ -160,7 +170,6 @@ impl RewrittenFiles {
     pub(in crate::discovery::engine) fn empty() -> Self {
         Self {
             files: BTreeMap::new(),
-            taken_up: BTreeSet::new(),
         }
     }
 
@@ -175,6 +184,11 @@ impl RewrittenFiles {
         self.files
             .get(&key)
             .map_or(0, |file| file.readings + file.retries)
+    }
+
+    #[cfg(test)]
+    pub(in crate::discovery::engine) fn users(&self, key: ObjectKey) -> BTreeSet<ProcessViewId> {
+        self.files[&key].views.clone()
     }
 
     /// The keys among `keys` that wait to be read again and are proved to be
@@ -200,6 +214,7 @@ impl RewrittenFiles {
         let pause = file.pause(now);
         file.due = Some(now.saturating_add(pause));
         file.asked = false;
+        file.looks = 0;
         Some(pause)
     }
 
@@ -224,6 +239,12 @@ impl RewrittenFiles {
     }
 }
 
+/// Whether the row is of this file or has a function in it.
+fn has_file(row: &ScannedModule, key: ObjectKey) -> bool {
+    let mut entries = row.tables.iter().flat_map(|table| &table.entries);
+    row.key == key || entries.any(|entry| entry.object == key)
+}
+
 impl Engine {
     /// Remembers the files that `pins` proves to be rewritten, with the
     /// processes among `rows` that have them.
@@ -233,14 +254,7 @@ impl Engine {
         rows: &[ScannedModule],
     ) {
         for (key, old) in pins.rewritten().clone() {
-            let has_it = |row: &&ScannedModule| {
-                row.key == key
-                    || row
-                        .tables
-                        .iter()
-                        .flat_map(|table| &table.entries)
-                        .any(|entry| entry.object == key)
-            };
+            let has_it = |row: &&ScannedModule| has_file(row, key);
             let views = rows.iter().filter(has_it).map(|row| row.view).collect();
             self.read_later(key, views);
             let committed = self.committed_objects(key);
@@ -271,7 +285,7 @@ impl Engine {
         let pause = self.rewritten_files.note(key, now);
         let mut old = self.committed_objects(key);
         let rows = self.publish.modules().iter();
-        let users = rows.filter(|row| row.scanned.key == key);
+        let users = rows.filter(|row| has_file(&row.scanned, key));
         let file = self.rewritten_files.files.entry(key).or_default();
         file.views.extend(views);
         file.views.extend(users.map(|row| row.scanned.view));
@@ -290,40 +304,105 @@ impl Engine {
         }
     }
 
-    /// File learning can refuse a key of the committed pins without a
-    /// candidate, so nothing else takes its hooks out.
-    fn note_files_refused_outside_a_candidate(&mut self) {
+    /// Takes the hooks out of the files that have other bytes now: those that
+    /// the regular check of the pins saw, and those that file learning refused
+    /// without a candidate. The offsets are of the old bytes, so no pause
+    /// applies to this. Until their bytes are read, the hooks stay.
+    pub(in crate::discovery::engine) fn take_hooks_off_rewritten_files(&mut self) {
+        let mut changed = self.files_with_other_bytes();
+        for key in &changed {
+            self.read_later(*key, BTreeSet::new());
+            // The file held open here has the new bytes, so it is one file.
+            if let Some(file) = self.rewritten_files.files.get_mut(key) {
+                file.proved = true;
+            }
+        }
         let unknown = |key: &&ObjectKey| {
             let file = self.rewritten_files.files.get(key);
             file.is_none_or(|file| !file.waits() || !file.proved)
         };
         let refused = self.publish.pinned().rewritten().keys();
         let refused: Vec<_> = refused.filter(unknown).copied().collect();
-        if refused.is_empty() {
-            return;
+        if !refused.is_empty() {
+            let modules = self.publish.modules().iter();
+            let rows: Vec<_> = modules.map(|module| module.scanned.clone()).collect();
+            let pins = self.publish.pinned().clone();
+            self.note_rewritten_files(&pins, &rows);
+            changed.extend(refused);
         }
-        let modules = self.publish.modules().iter();
-        let rows: Vec<_> = modules.map(|module| module.scanned.clone()).collect();
-        let pins = self.publish.pinned().clone();
-        self.note_rewritten_files(&pins, &rows);
-        self.retire.note_rejected(refused);
+        self.retire.note_rejected(changed);
+        if self
+            .files_in_doubt()
+            .values()
+            .any(|it| *it == FileAnswer::Unreadable)
+        {
+            // Once: a row of every frame would make every frame a full one.
+            self.publish.file_exact_skip(Skipped {
+                subject: crate::render::REWRITTEN_FILE_SUBJECT.into(),
+                reason: crate::render::UNREAD_FILE_REASON.into(),
+            });
+        }
     }
 
-    /// The hooked files that the regular check of the pins saw changed and that
-    /// nobody has taken up yet. A scan sees the change only when one is made.
-    fn files_seen_changed(&self) -> BTreeMap<PinnedObjectId, ObjectKey> {
-        let pins = self.publish.pinned();
-        if !pins.provider_changed() {
-            return BTreeMap::new();
+    /// The same with `--module-only`: nothing is scanned there, so no file gets
+    /// hooks again.
+    pub(in crate::discovery::engine) fn leave_rewritten_files(
+        &mut self,
+        session: &mut dyn EngineSession,
+    ) -> bool {
+        self.take_hooks_off_rewritten_files();
+        if self.retire.rejected_keys().is_empty() {
+            return false;
         }
+        let mut views = PendingViewRetirements::new();
+        let outcome = self.replay_pending_conservative(session, &mut false, &mut views);
+        if self.retire.rejected_keys().is_empty() {
+            self.rewritten_files.files.clear();
+            self.mark_partial(
+                crate::render::REWRITTEN_FILE_SUBJECT,
+                crate::render::REWRITTEN_FILE_LEFT_REASON,
+            );
+        }
+        outcome.changed
+    }
+
+    /// The files whose hooks may be in other bytes.
+    fn files_in_doubt(&self) -> BTreeMap<ObjectKey, FileAnswer> {
         let plan = self.publish.plan();
-        let mut changed = pins.seen_changed();
-        changed.retain(|object, _| {
+        self.publish.pinned().hooks_in_doubt(|object| {
             let mut slots = plan.slots.iter();
-            !self.rewritten_files.taken_up.contains(object)
-                && slots.any(|slot| slot.object == *object && plan.is_active(slot.index))
+            slots.any(|slot| slot.object == object && plan.is_active(slot.index))
+        })
+    }
+
+    /// Those whose hooks nobody takes off yet.
+    fn files_with_other_bytes(&self) -> BTreeSet<ObjectKey> {
+        let mut files = self.files_in_doubt();
+        files.retain(|key, answer| {
+            *answer == FileAnswer::Changed && !self.retire.rejected_keys().contains(key)
         });
-        changed
+        files.into_keys().collect()
+    }
+
+    /// The last look at the files, until `deadline`. Hooks are not changed any
+    /// more, so what they can have counted wrong gets a row.
+    pub(crate) fn check_files_at_end(
+        &mut self,
+        deadline: std::time::Instant,
+    ) -> Result<bool, String> {
+        let answer = self.publish.pinned().check_unchanged_by(deadline);
+        let rows: BTreeSet<_> = self
+            .files_in_doubt()
+            .values()
+            .map(|answer| match answer {
+                FileAnswer::Changed => crate::render::REWRITTEN_FILE_REASON,
+                _ => crate::render::UNREAD_FILE_REASON,
+            })
+            .collect();
+        for row in rows {
+            self.mark_partial(crate::render::REWRITTEN_FILE_SUBJECT, row);
+        }
+        answer
     }
 
     /// Whether a rewritten file needs the next tick, also when nothing else
@@ -332,7 +411,7 @@ impl Engine {
         let mut files = self.rewritten_files.files.values();
         let now = crate::attach::monotonic_ns();
         files.any(|file| file.due.is_some() && file.due <= now)
-            || !self.files_seen_changed().is_empty()
+            || !self.files_with_other_bytes().is_empty()
     }
 
     /// Whether the bytes that `key` has now are hooked.
@@ -375,11 +454,6 @@ impl Engine {
         pending_views: &mut PendingViewRetirements,
         now: Option<u64>,
     ) {
-        self.note_files_refused_outside_a_candidate();
-        for (object, key) in self.files_seen_changed() {
-            self.rewritten_files.taken_up.insert(object);
-            self.read_later(key, BTreeSet::new());
-        }
         let Some(now) = now.filter(|_| !self.rewritten_files.files.is_empty()) else {
             return;
         };
@@ -431,9 +505,18 @@ impl Engine {
                 if self.retire.rejected_keys().contains(&key)
                     || file.slots.iter().any(|slot| plan.is_active(*slot))
                 {
+                    if let Some(file) = self.rewritten_files.files.get_mut(&key) {
+                        file.waits_for_hooks(now);
+                    }
                     continue;
                 }
-                match session.old_hooks(&file.slots, &file.objects) {
+                let hooks = session.old_hooks(&file.slots, &file.objects);
+                if hooks != OldHooks::Off
+                    && let Some(file) = self.rewritten_files.files.get_mut(&key)
+                {
+                    file.waits_for_hooks(now);
+                }
+                match hooks {
                     OldHooks::Off => {}
                     OldHooks::Function => continue,
                     OldHooks::Loader(contexts) => {

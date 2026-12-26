@@ -26,7 +26,7 @@
 //! capture budget to it, the discover helper passes the unbounded one.
 
 use crate::file::allowlist::{BTRFS_SUPER_MAGIC, OVERLAYFS_SUPER_MAGIC, row_shows_fstat_numbers};
-use crate::file::opened::file_system_magic;
+use crate::file::opened::{file_system_magic, is_on};
 use scopekit_heldfile::{MAX_CONSECUTIVE_INTERRUPTED_READS, ProbeBudget};
 use scopekit_procfs::maps::ObjectKey;
 use std::os::fd::AsRawFd as _;
@@ -84,11 +84,11 @@ impl SelfMappingProbe for KernelSelfMappingProbe {
     }
 
     fn fd_is_on_overlayfs_checked(&self, file: &std::fs::File) -> Result<bool, String> {
-        fd_fstatfs_type(file).map(|magic| magic == OVERLAYFS_SUPER_MAGIC)
+        is_on(file, OVERLAYFS_SUPER_MAGIC)
     }
 
     fn fd_is_on_btrfs_checked(&self, file: &std::fs::File) -> Result<bool, String> {
-        fd_fstatfs_type(file).map(|magic| magic == BTRFS_SUPER_MAGIC)
+        is_on(file, BTRFS_SUPER_MAGIC)
     }
 
     fn kernel_maps_key(
@@ -112,14 +112,14 @@ pub fn fd_fstatfs_type(file: &std::fs::File) -> Result<u64, String> {
 /// is it ultimately stored on". Fail-closed: an `fstatfs` error is not
 /// overlay.
 pub fn fd_is_on_overlayfs(file: &std::fs::File) -> bool {
-    fd_fstatfs_type(file).is_ok_and(|magic| magic == OVERLAYFS_SUPER_MAGIC)
+    is_on(file, OVERLAYFS_SUPER_MAGIC) == Ok(true)
 }
 
 /// Whether `file` was reached directly on btrfs (`fstatfs` magic). Through
 /// overlay the magic reads overlay, never btrfs, so the two answers are
 /// exclusive in practice. Fail-closed like the overlay check.
 pub fn fd_is_on_btrfs(file: &std::fs::File) -> bool {
-    fd_fstatfs_type(file).is_ok_and(|magic| magic == BTRFS_SUPER_MAGIC)
+    is_on(file, BTRFS_SUPER_MAGIC) == Ok(true)
 }
 
 /// Whether the file has bytes to map (an empty file renders no mapping).

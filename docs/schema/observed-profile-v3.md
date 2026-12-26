@@ -1630,12 +1630,15 @@ is `{name: "counting coverage", reason}` with `reason` one of:
   module; a retire after the module's last window closed folds into the
   last one when 8 are already held, and counts in the record's
   `coverage_retired_folded`.
-- `a provider file was rewritten during the capture; calls after the
-  change were not counted until its new bytes were hooked`: the bytes of
-  a hooked provider file changed in place. Its probes were taken off, and
-  the file was read again as a new one; its calls from then on have a
-  record of their own. A file whose new bytes show no complete function
-  table gets no probes.
+- `a provider file was rewritten during the capture; calls just after the change can be counted under the old file, and calls after its hooks were taken off were not counted until its new bytes were hooked`: the bytes of
+  a hooked provider file changed in place. Its probes were taken off when
+  that was seen, and the file was read again as a new one; its calls from
+  then on have a record of their own. A file whose new bytes show no
+  complete function table gets no probes.
+- `a provider file was rewritten during the capture and --module-only hooks no file again; its calls from then on are not counted`: the file is not
+  read a second time in this mode.
+- `a provider file changed during the capture and its bytes were not read again; its hooks stayed, and calls since the change may be calls of other bytes`: only its times or its
+  mode are known to have changed.
 - `a provider file was rewritten again and again; its new bytes were read
   only after a pause of up to 60 seconds, and calls in the pause were not
   counted`: each further rewrite within a minute doubles the pause before

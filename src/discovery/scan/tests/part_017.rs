@@ -619,7 +619,7 @@ fn inventory_table_refusal_is_cached_per_file_identity() {
     write_many_phdr_elf(&path, 2048);
     let file = File::open(&path).unwrap();
     assert!(
-        crate::discovery::identity::file_inodes_are_unique(&file),
+        crate::discovery::identity::stat_names_the_bytes(&file),
         "the lane TMPDIR must name one file per (device, inode)"
     );
     let key = object_key_of(&file);
@@ -673,7 +673,7 @@ fn inventory_format_refusal_is_cached_per_file_identity() {
         writer(&path);
         let file = File::open(&path).unwrap();
         assert!(
-            crate::discovery::identity::file_inodes_are_unique(&file),
+            crate::discovery::identity::stat_names_the_bytes(&file),
             "the lane TMPDIR must name one file per (device, inode)"
         );
         let key = object_key_of(&file);
@@ -720,8 +720,8 @@ fn inventory_retained_file_facts_carry_reuse_and_re_read_a_changed_file() {
     let facts_file = File::open(&facts_path).unwrap();
     let refusal_file = File::open(&refusal_path).unwrap();
     assert!(
-        crate::discovery::identity::file_inodes_are_unique(&facts_file)
-            && crate::discovery::identity::file_inodes_are_unique(&refusal_file),
+        crate::discovery::identity::stat_names_the_bytes(&facts_file)
+            && crate::discovery::identity::stat_names_the_bytes(&refusal_file),
         "the lane TMPDIR must name one file per (device, inode)"
     );
     let facts_key = object_key_of(&facts_file);
@@ -823,7 +823,7 @@ fn inventory_full_carried_cache_reclaims_untouched_entries_for_a_new_file() {
         std::fs::copy("/bin/sh", &path).unwrap();
         let file = File::open(&path).unwrap();
         assert!(
-            crate::discovery::identity::file_inodes_are_unique(&file),
+            crate::discovery::identity::stat_names_the_bytes(&file),
             "the lane TMPDIR must name one file per (device, inode)"
         );
         let key = object_key_of(&file);

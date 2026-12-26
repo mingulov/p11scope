@@ -39,7 +39,7 @@ fn assert_mount_token(mount: &std::path::Path, token: &str) {
 #[test]
 #[ignore = "root mounting tmpfs inode32/inode64: labels, refusal, and control merge"]
 fn privileged_tmpfs_inode32_refuses_while_inode64_merges() {
-    use crate::discovery::identity::file_inodes_are_unique;
+    use crate::discovery::identity::stat_names_the_bytes;
     use scopekit_identity::file::change::pin_of;
     use crate::discovery::scan::{CaptureWorkBudget, InspectedFileKey};
     use p11scope_manifest::identity::mapping_file_key;
@@ -62,7 +62,7 @@ fn privileged_tmpfs_inode32_refuses_while_inode64_merges() {
 
     // The inode32 file labels tmpfs-inode32 and never counts as unique.
     let file32 = std::fs::File::open(&path32).unwrap();
-    assert!(!file_inodes_are_unique(&file32));
+    assert!(!stat_names_the_bytes(&file32));
     let mut budget = CaptureWorkBudget::default();
     let (pins32, skipped) = pin_file_via_self_view(&path32, &mut budget);
     assert!(skipped.is_empty(), "{skipped:?}");
@@ -98,7 +98,7 @@ fn privileged_tmpfs_inode32_refuses_while_inode64_merges() {
 
     // The inode64 control merges.
     let file64 = std::fs::File::open(&path64).unwrap();
-    assert!(file_inodes_are_unique(&file64));
+    assert!(stat_names_the_bytes(&file64));
     let mut budget = CaptureWorkBudget::default();
     let (mut first, skipped) = pin_file_via_self_view(&path64, &mut budget);
     assert!(skipped.is_empty(), "{skipped:?}");

@@ -103,7 +103,7 @@ pub(crate) struct EntryMeta {
     pub(crate) probed_maps_unproven: bool,
     pub(crate) probed_maps_key: Option<ObjectKey>,
     pub(crate) verified_ns: Option<u64>,
-    /// `file_inodes_are_unique` at prove time.
+    /// `stat_names_the_bytes` at prove time.
     pub(crate) unique: bool,
 }
 
@@ -137,8 +137,8 @@ impl ProvedEntry {
             .metadata()
             .map_err(|error| format!("fstat failed: {error}"))?
             .dev();
-        let unique = file_inodes_are_unique(&file);
-        let overlay = on_overlayfs(&file)?;
+        let unique = stat_names_the_bytes(&file);
+        let overlay = is_on(&file, OVERLAYFS_SUPER_MAGIC)?;
         Ok(Self {
             file,
             meta: EntryMeta {
@@ -486,8 +486,8 @@ impl RetainedInventoryTarget {
     }
 
     /// Whether `id` in a later, separately built pin store is this retained
-    /// object: equal non-empty digest, equal metadata, and either the same
-    /// opened mapping or the same kernel file behind both fds. Where only the
+    /// object: equal non-empty digest, equal metadata, and either the same path
+    /// of one mount or the same kernel file behind both fds. Where only the
     /// ctime differs, the same kernel file was read twice with one result.
     /// Numeric IDs and raw keys are never compared.
     pub(crate) fn same_object_as(&self, pins: &PinnedObjects, id: PinnedObjectId) -> bool {
@@ -499,41 +499,25 @@ impl RetainedInventoryTarget {
                 return true;
             }
             if self.entry.proof.same_reading(&current.proof) {
-                return (self.entry.mapping == current.mapping
-                    && self.entry.fd_dev == current.fd_dev)
-                    || same_kernel_file(&self.entry.file, &current.file);
+                return Opening::from(&self.entry).is_one_path(&Opening::from(current))
+                    || self.entry.sameness(current) == Sameness::Same;
             }
             !self.changed.get() && self.entry.takes_second_reading(current)
         })
     }
 
-    /// Whether both hold one kernel file, whatever its bytes.
-    pub(crate) fn same_kernel_file(&self, other: &Self) -> bool {
-        self.sameness(&other.entry) == Sameness::Same
+    /// Whether both hold one kernel file, whatever its bytes or its pin say. An
+    /// in-place rewrite keeps the kernel file; a raw maps key reused for another
+    /// file (an anonymous overlay device recycled after a container exits) does
+    /// not.
+    pub(crate) fn sameness(&self, other: &Self) -> Sameness {
+        self.entry.sameness(&other.entry)
     }
 
-    /// Whether `id`'s opened file is the kernel file this object retains,
-    /// whatever its pin or digest says. An in-place rewrite keeps the kernel
-    /// file; a raw maps key reused for another file (an anonymous overlay device
-    /// recycled after a container exits) does not.
-    pub(crate) fn same_kernel_file_as(&self, pins: &PinnedObjects, id: PinnedObjectId) -> bool {
-        pins.by_id
-            .get(&id)
-            .is_some_and(|current| self.sameness(current) == Sameness::Same)
-    }
-
-    /// Whether `id` is proven to be another file than this one.
-    pub(crate) fn is_another_file_than(&self, pins: &PinnedObjects, id: PinnedObjectId) -> bool {
-        pins.by_id
-            .get(&id)
-            .is_some_and(|current| self.sameness(current) == Sameness::Different)
-    }
-
-    fn sameness(&self, other: &Entry) -> Sameness {
-        if self.entry.names.are_of_one_file(&other.names) {
-            return Sameness::Same;
-        }
-        file_sameness(&self.entry.file, &other.file)
+    /// The same for the file of `id`. An object that is not pinned says nothing.
+    pub(crate) fn sameness_in(&self, pins: &PinnedObjects, id: PinnedObjectId) -> Sameness {
+        let other = pins.by_id.get(&id);
+        other.map_or(Sameness::CannotTell, |other| self.entry.sameness(other))
     }
 }
 

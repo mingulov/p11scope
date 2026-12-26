@@ -20,6 +20,7 @@ use aya::programs::uprobe::{UProbeAttachLocation, UProbeAttachPoint, UProbeLink,
 use aya::programs::{RawTracePoint, UProbe};
 use p11scope_ebpf_common::{DiscoveryRecord, ThreadOwnerControl};
 use scopekit_elf::ElfAbi;
+use scopekit_identity::file::Sameness;
 use scopekit_uprobe_multi::BisectHalt;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};

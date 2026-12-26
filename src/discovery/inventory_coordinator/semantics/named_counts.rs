@@ -46,7 +46,7 @@ impl SemanticInputs {
         }
         // The scan joins the same files again and reports what it could not
         // compare.
-        crate::discovery::identity::fold_named(&mut pins, engine.inputs.may_ask_kernel());
+        crate::discovery::identity::fold_newly_opened(&mut pins);
         let plan = build_from_sources_for_policy_scoped(
             &[],
             &manifests,

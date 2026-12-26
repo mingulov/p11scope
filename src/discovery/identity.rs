@@ -27,15 +27,15 @@ use p11scope_manifest::identity::{
 use p11scope_manifest::manifest::{Manifest, Resolution};
 use scopekit_elf::ElfAbi;
 use scopekit_heldfile::{open_object, open_regular};
-use scopekit_identity::file::allowlist::TMPFS_SUPER_MAGIC;
+use scopekit_identity::file::allowlist::{OVERLAYFS_SUPER_MAGIC, TMPFS_SUPER_MAGIC};
 use scopekit_identity::file::change::{Pin, pin_from_metadata, pin_of};
 use scopekit_identity::file::keys::StatFileId;
 use scopekit_identity::file::map_files::{MapFilesRefusal, map_files_identity};
 use scopekit_identity::file::mapped::MappedFile;
 pub(crate) use scopekit_identity::file::opened::{
-    TMPFS_UNRESOLVED_KIND, file_inodes_are_unique, file_inodes_are_unique_metered,
+    TMPFS_UNRESOLVED_KIND, stat_names_the_bytes, stat_names_the_bytes_metered,
 };
-use scopekit_identity::file::opened::{file_system_magic, repeating_inode_numbers};
+use scopekit_identity::file::opened::{file_system_magic, is_on, repeating_inode_numbers};
 use scopekit_identity::file::probe::{
     KernelSelfMappingProbe, SelfMappedFallback, SelfMappingProbe,
 };
@@ -46,8 +46,8 @@ use super::handle_table::{
     AcquireOutcome, DeferredReason, Filing, HandleTable, Held, RowFiler, TableHandle,
 };
 use super::refresh_queue::RetirementProof;
-use file_proof::FileProof;
 pub(crate) use file_proof::{FileAnswer, LAST_READING_TIME, SOON, answers_by, answers_unless};
+use file_proof::{FileProof, STEP_TIME};
 
 mod file_proof;
 mod file_proofs_identity;
@@ -569,7 +569,7 @@ impl PinnedObjects {
                 probed_maps_unproven: entry.probed_maps_unproven,
                 probed_maps_key: entry.probed_maps_key,
                 verified_ns: entry.last_ok_ns.get(),
-                unique: file_inodes_are_unique(&file),
+                unique: stat_names_the_bytes(&file),
             };
             match table.acquire(file, &meta, reason) {
                 AcquireOutcome::Held(held) => {

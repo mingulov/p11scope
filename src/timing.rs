@@ -580,10 +580,10 @@ pub fn read_peak_rss_kb() -> Option<u64> {
 
 /// The pin-sweep gate (B2): the per-tick `check_unchanged` sweep runs when
 /// the pin-set membership revision advanced since the last sweep, or on a
-/// frame tick (the profile loop's bounded-staleness backstop: live display
-/// lags at most one frame). The trace loop passes no backstop — its live
-/// output never reads the latch — and the terminal path always sweeps, so
-/// final `provider_changed` evidence is identical with or without skips.
+/// frame tick (live display lags at most one frame, and a rewritten file keeps
+/// its old hooks at most that long; the trace loop's frame is its discovery
+/// pass). The terminal path always sweeps, so final `provider_changed`
+/// evidence is identical with or without skips.
 #[derive(Debug, Clone)]
 pub struct PinSweepGate {
     last_revision: u64,

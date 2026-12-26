@@ -519,15 +519,15 @@
         // through its shared superblock; the genuinely foreign twin
         // still fails closed.
         assert!(
-            file_inodes_are_unique(&shared),
+            stat_names_the_bytes(&shared),
             "a clone-mount tmpfs file names one file per (device, inode)"
         );
         assert!(
-            file_inodes_are_unique(&observer),
+            stat_names_the_bytes(&observer),
             "the observer-side open stays unique"
         );
         assert!(
-            !file_inodes_are_unique(&twin),
+            !stat_names_the_bytes(&twin),
             "a genuinely foreign superblock still fails closed"
         );
         // The veto inputs above the verdict: the clone-side pin matches
@@ -650,7 +650,7 @@
         provider_metadata_read_test::observe(
             move |_post_sample| reads_in.set(reads_in.get() + 1),
             || {
-                let _ = file_inodes_are_unique(&file);
+                let _ = stat_names_the_bytes(&file);
             },
         );
         assert_eq!(

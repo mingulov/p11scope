@@ -262,7 +262,7 @@ impl Retirements {
                         && objects.abi_for(slot.object) == Some(retired.target.abi)
                 })
                 .filter(|slot| {
-                    if held.same_kernel_file_as(objects, slot.object)
+                    if held.sameness_in(objects, slot.object) == Sameness::Same
                         && (held.check_unchanged() != Ok(true)
                             || !held.same_object_as(objects, slot.object))
                     {

@@ -125,7 +125,7 @@ pub(super) fn inspect_count_manifest_file(
     let cache_key = InspectedFileKey::for_open_file(file, key.device, key.inode, before)?;
     // On filesystems without unique inode numbers the key cannot name one
     // file, so the inspection is never cached there: always read, never store.
-    let cacheable = file_inodes_are_unique(file);
+    let cacheable = stat_names_the_bytes(file);
     if cacheable && let Some(inspected) = budget.inspected_file(&cache_key) {
         if pin_of(file)? == before {
             return Ok(inspected);

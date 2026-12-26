@@ -141,6 +141,7 @@ pub(super) fn refusal_name(refusal: DetailToggleRefusal) -> &'static str {
         DetailToggleRefusal::ChildShape => "child_shape",
         DetailToggleRefusal::NotPublished => "not_published",
         DetailToggleRefusal::Foreign => "foreign",
+        DetailToggleRefusal::Unproven => "unproven",
         DetailToggleRefusal::Changed => "changed",
         DetailToggleRefusal::Quarantined => "quarantined",
         DetailToggleRefusal::Budget => "budget",

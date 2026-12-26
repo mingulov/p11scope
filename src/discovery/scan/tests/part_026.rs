@@ -115,8 +115,8 @@ fn inventory_pandoc_sized_spans_admit_in_the_same_pass() {
     let pandoc = File::open(&pandoc_path).unwrap();
     let small = File::open(&small_path).unwrap();
     assert!(
-        crate::discovery::identity::file_inodes_are_unique(&pandoc)
-            && crate::discovery::identity::file_inodes_are_unique(&small),
+        crate::discovery::identity::stat_names_the_bytes(&pandoc)
+            && crate::discovery::identity::stat_names_the_bytes(&small),
         "the lane TMPDIR must name one file per (device, inode)"
     );
     let pandoc_key = object_key_of(&pandoc);
@@ -155,8 +155,8 @@ fn inventory_pandoc_sized_spans_admit_under_production_collection_allowance() {
     let pandoc = File::open(&pandoc_path).unwrap();
     let small = File::open(&small_path).unwrap();
     assert!(
-        crate::discovery::identity::file_inodes_are_unique(&pandoc)
-            && crate::discovery::identity::file_inodes_are_unique(&small),
+        crate::discovery::identity::stat_names_the_bytes(&pandoc)
+            && crate::discovery::identity::stat_names_the_bytes(&small),
         "the lane TMPDIR must name one file per (device, inode)"
     );
     let pandoc_key = object_key_of(&pandoc);
@@ -213,8 +213,8 @@ fn inventory_huge_shstrtab_leaves_the_pass_running() {
     let crafted = File::open(&crafted_path).unwrap();
     let library = File::open(&library_path).unwrap();
     assert!(
-        crate::discovery::identity::file_inodes_are_unique(&crafted)
-            && crate::discovery::identity::file_inodes_are_unique(&library),
+        crate::discovery::identity::stat_names_the_bytes(&crafted)
+            && crate::discovery::identity::stat_names_the_bytes(&library),
         "the lane TMPDIR must name one file per (device, inode)"
     );
     let crafted_key = object_key_of(&crafted);

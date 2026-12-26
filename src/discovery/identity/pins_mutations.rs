@@ -3,6 +3,7 @@
 //! split-from: src/discovery/identity.rs
 
 use super::*;
+use std::time::Duration;
 
 impl PinnedObjects {
     pub fn summary(&self, id: PinnedObjectId) -> Option<PinnedSummary<'_>> {
@@ -40,25 +41,35 @@ impl PinnedObjects {
                 return Err(format!("{}: {fault}", entry.path));
             }
         }
+        // All of them: a file that is changed for good hides no later change
+        // of another one. They share the time for reading.
+        let began = crate::clock::now();
+        let mut all = true;
         for entry in self.by_id.values() {
-            if !self.entry_unchanged_now(entry)? {
-                return Ok(false);
+            let left = STEP_TIME.saturating_sub(crate::clock::elapsed(&began));
+            if self.answer_now(entry, left)? != FileAnswer::Proven {
+                all = false;
+                self.look_at_bytes(entry, left);
             }
         }
-        Ok(true)
+        Ok(all)
     }
 
-    fn entry_unchanged_now(&self, entry: &Entry) -> Result<bool, String> {
-        Ok(self.answer_now(entry)? == FileAnswer::Proven)
+    /// Goes on reading a file that only its metadata calls changed. What it
+    /// says is for [`Self::hooks_in_doubt`].
+    fn look_at_bytes(&self, entry: &Entry, time: Duration) {
+        if entry.changed.get() {
+            let _ = entry.ask_bytes(time);
+        }
     }
 
     /// Asks the file's own proof and keeps what it says as evidence. Clock
     /// reads bracket the question: last-ok can only understate the proven-ok
     /// instant, detection can only overstate the change.
-    fn answer_now(&self, entry: &Entry) -> Result<FileAnswer, String> {
+    fn answer_now(&self, entry: &Entry, time: Duration) -> Result<FileAnswer, String> {
         let before = crate::attach::monotonic_ns();
         let answer = entry
-            .ask()
+            .ask_for(time)
             .map_err(|error| format!("{}: {error}", entry.path))?;
         match answer {
             FileAnswer::Proven if !entry.changed.get() => entry.last_ok_ns.set(before),
@@ -87,7 +98,14 @@ impl PinnedObjects {
     /// The same for an end with more than one check: they share one deadline.
     pub fn check_unchanged_by(&self, deadline: std::time::Instant) -> Result<bool, String> {
         let answers = answers_by(self.by_id.keys().copied(), deadline, |id, time| {
-            self.by_id[&id].ask_for(time)
+            let entry = &self.by_id[&id];
+            match entry.ask_for(time)? {
+                // Reading its bytes may say that the hooks are still right.
+                FileAnswer::Changed if entry.ask_bytes(time)? == FileAnswer::Reading => {
+                    Ok(FileAnswer::Reading)
+                }
+                answer => Ok(answer),
+            }
         });
         if answers.values().any(|one| *one == Ok(FileAnswer::Reading)) {
             self.changed.set(true);
@@ -135,7 +153,7 @@ impl PinnedObjects {
         let mut changed = BTreeSet::new();
         for id in ids {
             if let Some(entry) = self.by_id.get(&id)
-                && !self.entry_unchanged_now(entry)?
+                && self.answer_now(entry, STEP_TIME)? != FileAnswer::Proven
             {
                 changed.insert(id);
             }
@@ -143,10 +161,32 @@ impl PinnedObjects {
         Ok(changed)
     }
 
-    /// The objects that a check so far saw changed. Reads nothing.
-    pub(crate) fn seen_changed(&self) -> BTreeMap<PinnedObjectId, ObjectKey> {
-        let changed = self.by_id.iter().filter(|(_, entry)| entry.changed.get());
-        changed.map(|(id, entry)| (*id, entry.raw.key)).collect()
+    /// The files, among the objects that `hooked` names, whose hooks may be in
+    /// other bytes, with what is known: [`FileAnswer::Changed`] when the bytes
+    /// are others, else that nobody has read them yet or can. Reads no bytes
+    /// itself; the regular check does.
+    pub(crate) fn hooks_in_doubt(
+        &self,
+        hooked: impl Fn(PinnedObjectId) -> bool,
+    ) -> BTreeMap<ObjectKey, FileAnswer> {
+        if !self.changed.get() {
+            return BTreeMap::new();
+        }
+        let mut doubted = BTreeMap::new();
+        for (id, entry) in &self.by_id {
+            if !hooked(*id) {
+                continue;
+            }
+            match entry.ask_bytes(Duration::ZERO) {
+                Ok(FileAnswer::Proven) => {}
+                // A refused key leaves the file below an overlay its hooks.
+                Ok(answer) if !entry.pre_copy_up => {
+                    doubted.insert(entry.raw.key, answer);
+                }
+                Ok(_) | Err(_) => drop(doubted.insert(entry.raw.key, FileAnswer::Unreadable)),
+            }
+        }
+        doubted
     }
 
     /// Whether any `check_unchanged` so far saw a pinned object change.
@@ -193,7 +233,7 @@ impl PinnedObjects {
         if let Some(fault) = super::pin_check_fault_test::take(id) {
             return Err(format!("{}: {fault}", entry.path));
         }
-        self.answer_now(entry)
+        self.answer_now(entry, STEP_TIME)
     }
 
     /// The `pinned_object_changed` uncertainty bracket for one object, when a
@@ -258,11 +298,16 @@ impl PinnedObjects {
                 known
             }
         };
-        if let Some(id) = same_key
-            .iter()
-            .copied()
-            .find(|id| ordinary_identity_equal(&self.by_id[id], &entry))
-        {
+        let known = |same: &dyn Fn(&Entry) -> bool| {
+            let mut ids = same_key.iter().copied();
+            ids.find(|id| same(&self.by_id[id]))
+        };
+        let one = known(&|known| ordinary_identity_equal(known, &entry)).or_else(|| {
+            let one = known(&|known| known.passes_for(&entry))?;
+            skipped.push(taken_for_one_row(&entry.path));
+            Some(one)
+        });
+        if let Some(id) = one {
             // The dropped entry's pin-time maps rendering survives on the
             // kept entry when both describe one mount: the kernel renders
             // one file in one mount one way, so the proof stays true for
@@ -388,7 +433,8 @@ impl PinnedObjects {
                     let known = &self.by_id[id];
                     !known.sha256.is_empty()
                         && known.sha256 != entry.sha256
-                        && !same_kernel_file(&known.file, &entry.file)
+                        && known.sameness(&entry) != Sameness::Same
+                        && !known.was_rewritten_as(&entry)
                 });
                 if newcomer_hashed && kept_hashed_skew {
                     skipped.push(Skipped {
@@ -573,7 +619,7 @@ impl PinnedObjects {
                     && kept.mapping == entry.mapping
                     && kept.fd_dev == entry.fd_dev
                     && path_retained
-                    && same_kernel_file(&kept.file, &entry.file)
+                    && kept.sameness(&entry) == Sameness::Same
             });
         if !rotation {
             return None;

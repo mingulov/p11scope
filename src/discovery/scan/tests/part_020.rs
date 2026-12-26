@@ -247,7 +247,7 @@ fn metadata_reads_during<T>(action: impl FnOnce() -> T) -> (T, u64) {
 fn assert_cursor_key_reads_are_admitted(file: &File, ample: u64) {
     use std::sync::atomic::Ordering;
     let key = object_key_of(file);
-    let expected = crate::discovery::identity::file_inodes_are_unique(file).then(|| {
+    let expected = crate::discovery::identity::stat_names_the_bytes(file).then(|| {
         InspectedFileKey::for_open_file(file, key.device, key.inode, pin_of(file).unwrap()).unwrap()
     });
     for credits in (0..=8u64).chain([ample]) {
@@ -279,7 +279,7 @@ fn cursor_file_key_admits_each_metadata_read() {
     std::fs::write(&path, b"provider").unwrap();
     let file = File::open(&path).unwrap();
     assert!(
-        crate::discovery::identity::file_inodes_are_unique(&file),
+        crate::discovery::identity::stat_names_the_bytes(&file),
         "the positive control needs a unique-inode filesystem"
     );
     assert_cursor_key_reads_are_admitted(&file, 64);

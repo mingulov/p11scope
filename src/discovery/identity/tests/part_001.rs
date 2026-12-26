@@ -485,7 +485,7 @@
             "the twin needs distinct bytes"
         );
         assert!(
-            !same_kernel_file(&entry_a.file, &entry_b.file),
+            entry_a.sameness(entry_b) == Sameness::Different,
             "the twin needs a distinct file"
         );
         pins_b.raw_to_id.insert(entry_a.raw.clone(), id_b);

@@ -814,7 +814,7 @@ pub(super) fn pin_scanned_object_inner(
             .map_err(PinOutcome::for_fstat_error)?;
     // On filesystems without unique inode numbers the key cannot name one
     // file, so the inspection is never cached there: always read, never store.
-    let cacheable = file_inodes_are_unique(&file);
+    let cacheable = stat_names_the_bytes(&file);
     if cacheable && let Some(inspected) = budget.inspected_file(&cache_key) {
         // Nothing was read for this hit, but the file may have changed since
         // `before`; only the still-unchanged file may reuse the cached value.

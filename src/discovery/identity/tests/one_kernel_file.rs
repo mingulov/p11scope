@@ -302,7 +302,7 @@
 
     fn look_at_named(pinned: &PinnedObjects, id: PinnedObjectId) -> NamedAnswer {
         let inputs = &named_inputs(pinned);
-        pinned.named_provider_answer(id, NamedInputs { inputs, may_ask_kernel: true })
+        pinned.named_provider_answer(id, inputs)
     }
 
     fn lost_paths(answer: &NamedAnswer) -> Vec<(&str, Option<&str>)> {
@@ -405,7 +405,7 @@
                 }
                 look_at_named_paths(&pinned, &mut inputs);
 
-                let named = NamedInputs { inputs: &inputs, may_ask_kernel: true };
+                let named = &inputs[..];
                 let answer = pinned.named_provider_answer(id, named);
                 assert_eq!(answer.file, Ok(FileAnswer::Proven));
                 let lost = lost_paths(&answer);
@@ -433,7 +433,7 @@
             for input in inputs.iter_mut().filter(|_| !by_operator) {
                 input.opened_at = None;
             }
-            let named = NamedInputs { inputs: &inputs, may_ask_kernel: true };
+            let named = &inputs[..];
             let answer = pinned.named_provider_answer(id, named);
             let want = if by_operator { FileAnswer::Changed } else { FileAnswer::Proven };
             assert_eq!(answer.file, Ok(want));
@@ -464,7 +464,7 @@
             (format!("/proc/self/root{}.other", path.display()), FileAnswer::Changed),
         ] {
             inputs[0].opened_at = Some(opened_at.into());
-            let named = NamedInputs { inputs: &inputs, may_ask_kernel: true };
+            let named = &inputs[..];
             assert_eq!(pinned.named_provider_answer(id, named).file, Ok(want));
         }
     }
@@ -509,14 +509,19 @@
         let bytes = std::fs::read_to_string(&paths[0]).unwrap();
         put_another_file_at(&dir, &paths[1], &bytes);
         let inputs = &named_inputs(&pinned);
-        let answer = pinned.named_provider_answer(id, NamedInputs { inputs, may_ask_kernel: false });
+        do_not_ask_kernel();
+        let answer = pinned.named_provider_answer(id, inputs);
         assert_eq!(answer.file, Ok(FileAnswer::Proven));
         assert_eq!(lost_paths(&answer), [(paths[1].as_str(), Some(KERNEL_NOT_ASKED))]);
 
+        // Nothing is known about the files any more.
+        let_kernel_say_for_test(ScriptedAnswer::OneFile);
+        do_not_ask_kernel();
         let mut two = two_real_files(&dir, [overlay(102), overlay(104)]);
-        assert_eq!(fold_named(&mut two, false).len(), 1);
+        assert_eq!(fold_newly_opened(&mut two).1.len(), 1);
         assert_eq!(two.pinned().count(), 2);
-        assert_eq!(fold_named(&mut two, true).len(), 0);
+        let_kernel_say_for_test(ScriptedAnswer::OneFile);
+        assert_eq!(fold_newly_opened(&mut two).1.len(), 0);
         assert_eq!(two.pinned().count(), 1);
     }
 
@@ -571,16 +576,76 @@
         }
     }
 
+    /// One file on a file system that nothing is known about, opened through two
+    /// mounts. The numbers agree and prove nothing.
+    fn opened_through_two_mounts(digests: [&str; 2], times: [i64; 2]) -> [PinnedObjects; 2] {
+        [0, 1].map(|at| {
+            let mut one = pins(&[(overlay(21), digests[at], times[at])]);
+            reback(&mut one, &Arc::new(std::fs::File::open("/proc/version").unwrap()));
+            for entry in one.by_id.values_mut() {
+                entry.overlay = false;
+                entry.path = format!("/mount-{at}/provider.so");
+                entry.mapping.mount_id += at as u64;
+            }
+            one
+        })
+    }
+
+    #[test]
+    fn numbers_that_prove_nothing_are_a_question_for_the_kernel() {
+        for (answer, objects, rows) in [
+            (ScriptedAnswer::OneFile, 1, 0),
+            (ScriptedAnswer::Apart, 0, 1),
+            // Refusing both would lose the library.
+            (ScriptedAnswer::Unavailable(SHA), 1, 1),
+        ] {
+            let_kernel_say_for_test(answer);
+            let [mut pinned, again] = opened_through_two_mounts([SHA, SHA], [1, 1]);
+            let skipped = pinned.absorb(again);
+            assert_eq!(skipped.len(), rows, "{answer:?}: {skipped:?}");
+            assert_eq!(pinned.pinned().count(), objects, "{answer:?}");
+        }
+    }
+
+    /// The answer belongs to the opened files, so a later pass does not ask.
+    #[test]
+    fn the_kernel_is_asked_once_about_two_opened_files() {
+        for (answer, other, sameness) in [
+            (ScriptedAnswer::OneFile, ScriptedAnswer::Apart, Sameness::Same),
+            (ScriptedAnswer::Apart, ScriptedAnswer::OneFile, Sameness::Different),
+        ] {
+            let_kernel_say_for_test(answer);
+            let [one, two] = opened_through_two_mounts([SHA, SHA], [1, 1]);
+            let entry = |pins: &PinnedObjects| pins.by_id.values().next().unwrap().clone();
+            let (one, two) = (entry(&one), entry(&two));
+            assert_eq!(one.sameness(&two), sameness);
+            with_seen_script(other);
+            assert_eq!(one.sameness(&two), sameness);
+            assert_eq!(two.sameness(&one), sameness);
+        }
+    }
+
+    /// Nobody knows whether the file with the new bytes is the old one. That is
+    /// no reason to refuse it for good.
+    #[test]
+    fn a_file_with_other_bytes_comes_in_again_when_nobody_knows_whether_it_is_the_same() {
+        let_kernel_say_for_test(ScriptedAnswer::Unavailable(SHA));
+        let [mut pinned, newer] = opened_through_two_mounts([SHA, "bbbbbbbb"], [1, 2]);
+        pinned.absorb(newer);
+        assert!(pinned.rewritten().contains_key(&overlay(21)));
+    }
+
     #[test]
     fn files_the_kernel_must_not_be_asked_about_are_named() {
         let dir = tempfile::tempdir().unwrap();
-        let two = two_real_files(&dir, [overlay(102), overlay(104)]);
-        let rows = rows_about_files_not_compared(&two);
+        let mut two = two_real_files(&dir, [overlay(102), overlay(104)]);
+        do_not_ask_kernel();
+        let rows = fold_newly_opened(&mut two).1;
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert_eq!(
             crate::render::capture_skipped_out(&rows[0]).reason,
             crate::render::SHARED_OVERLAY_UNCERTAINTY
         );
-        let one = pins(&[(overlay(102), SHA, 1)]);
-        assert!(rows_about_files_not_compared(&one).is_empty());
+        let mut one = pins(&[(overlay(102), "bbbbbbbb", 1)]);
+        assert!(fold_newly_opened(&mut one).1.is_empty());
     }

@@ -645,6 +645,7 @@ pub(crate) fn collect_system_with_identity(
     // for every member scan below.
     if matches!(selection, crate::cli::IdentityBackendSelection::Userspace) {
         budget.set_explicit_userspace();
+        crate::discovery::identity::do_not_ask_kernel();
     }
     let mut timings = StageTimings::new();
     // One table for the run: member pins and manifest objects share

@@ -101,9 +101,8 @@ impl InventoryAttachSet {
                     );
                     let same_file = prepared.map_or_else(
                         || {
-                            self.objects[object.0 as usize]
-                                .target
-                                .same_kernel_file_as(pins, id)
+                            self.objects[object.0 as usize].target.sameness_in(pins, id)
+                                == Sameness::Same
                         },
                         |facts| facts.relation(object, id).same_kernel_file,
                     );
@@ -305,7 +304,8 @@ impl InventoryAttachSet {
         gaps: &mut Vec<AttachGap>,
     ) -> NewBytes {
         let object = &mut self.objects[retained.0 as usize];
-        if !object.target.readable_again() || !object.target.same_kernel_file_as(pins, id) {
+        if !object.target.readable_again() || object.target.sameness_in(pins, id) != Sameness::Same
+        {
             return NewBytes::OtherFile;
         }
         let until = *self

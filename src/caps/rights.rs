@@ -120,7 +120,7 @@ impl Rights {
                     it, such as a security policy or a container boundary"
                 .to_string();
         }
-        let grant = self.lacking(&missing, binary);
+        let grant = format!("Reading it {}", self.lacking(&missing, binary));
         if self.container || self.euid_root {
             grant
         } else {

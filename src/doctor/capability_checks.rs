@@ -126,7 +126,7 @@ pub(super) fn recipe_status(
         if !missing.is_empty() {
             let names: Vec<&str> = missing.iter().map(|cap| cap.name).collect();
             return Status::Warn(format!(
-                "missing {}: {}",
+                "missing {}. {}",
                 names.join(", "),
                 rights.advice(binary)
             ));

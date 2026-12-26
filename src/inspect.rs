@@ -879,7 +879,7 @@ fn unreadable_target_error(pid: u32, reason: &str) -> anyhow::Error {
     let denied = reason.contains("Permission denied") || reason.contains("not permitted");
     let fix = if denied {
         format!(
-            "; its modules are unknown, not absent. Reading it: {}",
+            "; its modules are unknown, not absent. {}",
             crate::caps::Rights::current().read_fix(
                 &crate::caps::current_binary(),
                 &format!("inspect --pid {pid}")

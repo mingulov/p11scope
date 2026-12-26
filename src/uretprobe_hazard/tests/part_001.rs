@@ -877,7 +877,10 @@ fn load_refusal_names_the_missing_load_caps_and_the_recipe() {
             );
             assert!(message.contains(why), "{message}");
             assert!(message.contains(needs), "{message}");
-            assert!(message.contains(&recipe), "{message}");
+            // No file capability gives a root process more than its
+            // starter left it, so root is sent to the starter.
+            assert_eq!(message.contains(&recipe), !euid_root, "{message}");
+            assert_eq!(message.contains("service or pod"), euid_root, "{message}");
             assert!(message.contains("p11scope doctor"), "{message}");
             assert!(!message.contains("needs root"), "{message}");
             assert!(!message.contains("run with sudo"), "{message}");

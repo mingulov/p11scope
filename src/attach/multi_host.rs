@@ -193,10 +193,15 @@ pub(crate) fn denied_line(
              inspect --pid N' for a scan without capture."
         )
     } else {
+        let needs: Vec<String> = missing
+            .iter()
+            .map(|cap| crate::caps::needs_line(cap))
+            .collect();
         format!(
-            "live capture refused: the kernel refused to {operation}{reason}: {}, or use \
+            "live capture {}: the kernel refused to {operation}{reason}. {}, or use \
              'p11scope inspect --pid N' for a scan without capture.",
-            rights.lacking(&missing, binary)
+            needs.join("; "),
+            rights.advice(binary)
         )
     }
 }
@@ -471,9 +476,9 @@ mod tests {
                 &rights(0, Some(true)),
                 "/usr/bin/p11scope",
             ),
-            "live capture refused: the kernel refused to load p11scope's BPF programs \
-             (Operation not permitted): needs CAP_BPF (load BPF programs and attach probes); needs \
-             CAP_PERFMON (load BPF programs alongside CAP_BPF). Grant the minimal set: sudo setcap \
+            "live capture needs CAP_BPF (load BPF programs and attach probes); needs CAP_PERFMON \
+             (load BPF programs alongside CAP_BPF): the kernel refused to load p11scope's BPF programs \
+             (Operation not permitted). Grant the minimal set: sudo setcap \
              'cap_bpf,cap_checkpoint_restore,cap_dac_read_search,cap_perfmon,cap_sys_ptrace=ep' \
              /usr/bin/p11scope, or use 'p11scope inspect --pid N' for a scan without capture."
         );

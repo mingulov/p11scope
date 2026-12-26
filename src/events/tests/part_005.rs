@@ -216,3 +216,31 @@ fn drain_empty_read_stamps_drained_at_only_when_truly_empty() {
         "the empty read stamps the drain to consumed"
     );
 }
+
+/// A record that was begun and not finished below the stop leaves a doubt in
+/// the proof of names, on every way to read calls as on the discovery ring:
+/// the calls behind it were never seen.
+#[test]
+fn an_unfinished_record_below_the_stop_leaves_a_doubt() {
+    use crate::attach::detailed_identity::ProofSession;
+    let rows = p11scope_ebpf_common::object_wire::publish_object_descriptors();
+    let go = |_| ControlFlow::Continue(());
+    for route in 0..4u8 {
+        let proof = ProofSession::test_session();
+        let mut script = ScriptedRecords::records([consumed_event(1)], 1);
+        script.block_front();
+        let mut drain = EventDrain::over_domain(script, proof.test_events_domain());
+        drain.attach_trace_tap(proof.test_events_tap()).unwrap();
+        let read = match route {
+            0 => poll_events_to_position(&mut drain, 8, Some(8), |_| ControlFlow::Continue(())),
+            1 => poll_records_to_position(&mut drain, 8, Some(8), |_| ControlFlow::Continue(())),
+            2 => poll_object_records_to_position(&mut drain, 8, Some(8), &rows, go),
+            _ => poll_dispatched_records_to_position(&mut drain, 8, Some(8), &rows, go, |_| {
+                ControlFlow::Continue(())
+            }),
+        };
+        assert!(read.unwrap_err().is::<BoundedDrainError>(), "route {route}");
+        assert_eq!(proof.test_epoch(), 1, "route {route}");
+        assert_eq!(drain.consumed(), 0, "route {route}");
+    }
+}

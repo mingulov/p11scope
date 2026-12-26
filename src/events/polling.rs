@@ -134,6 +134,9 @@ pub(crate) fn poll_events_to_position<S: BoundedRecordSource>(
                 // boundary is reached and clean.
                 let consumer = drain.source.consumer();
                 if consumer != stop {
+                    if let Some(tap) = &drain.trace_tap {
+                        tap.observe_failure();
+                    }
                     return Err(BoundedDrainError::UngatedWriterBeforeQ { consumer, stop }.into());
                 }
                 return Ok((false, false));
@@ -208,6 +211,9 @@ pub(crate) fn poll_records_to_position<S: BoundedRecordSource>(
             BoundedRecord::Pending => {
                 let consumer = drain.source.consumer();
                 if consumer != stop {
+                    if let Some(tap) = &drain.trace_tap {
+                        tap.observe_failure();
+                    }
                     return Err(BoundedDrainError::UngatedWriterBeforeQ { consumer, stop }.into());
                 }
                 return Ok((false, false));
@@ -283,6 +289,9 @@ pub(crate) fn poll_object_records_to_position<S: BoundedRecordSource>(
             BoundedRecord::Pending => {
                 let consumer = drain.source.consumer();
                 if consumer != stop {
+                    if let Some(tap) = &drain.trace_tap {
+                        tap.observe_failure();
+                    }
                     return Err(BoundedDrainError::UngatedWriterBeforeQ { consumer, stop }.into());
                 }
                 return Ok((false, false));
@@ -407,6 +416,9 @@ pub(crate) fn poll_dispatched_records_to_position<S: BoundedRecordSource>(
             BoundedRecord::Pending => {
                 let consumer = drain.source.consumer();
                 if consumer != stop {
+                    if let Some(tap) = &drain.trace_tap {
+                        tap.observe_failure();
+                    }
                     return Err(BoundedDrainError::UngatedWriterBeforeQ { consumer, stop }.into());
                 }
                 return Ok((false, false));

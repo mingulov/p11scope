@@ -359,6 +359,19 @@ pub(super) fn terminal_exit_reap(
     }
 }
 
+/// Whether calls may still stand in the ring after a poll. In the last reading
+/// that is so behind a record that was begun and not finished: nobody comes
+/// back for them. A live reading comes back, and must not spin on that record.
+fn calls_may_remain<S: crate::events::BoundedRecordSource>(
+    drain: &crate::events::EventDrain<S>,
+    quantum: Option<usize>,
+    may_remain: bool,
+) -> bool {
+    may_remain
+        || (quantum == crate::events::poll_quantum(true)
+            && crate::events::events_head_pending(drain))
+}
+
 pub(super) fn drain_profile_events<S: crate::events::BoundedRecordSource>(
     drain: &mut crate::events::EventDrain<S>,
     state: &mut semantics::State,
@@ -380,6 +393,7 @@ pub(super) fn drain_profile_events<S: crate::events::BoundedRecordSource>(
         return Err(error);
     }
     retire_due_exits(drain, state, tracker, false);
+    let may_remain = calls_may_remain(drain, quantum, may_remain);
     Ok((drain.take_malformed_delta(), may_remain))
 }
 
@@ -824,5 +838,6 @@ pub(super) fn drain_trace_events_from_with_identities<
     // A reached live limit owns no more live work: the readiness loop must
     // not re-poll past it, and the terminal drain owns the remainder.
     let live_limited = quantum.is_some() && matches!(*remaining, Some(0));
-    Ok((drain.take_malformed_delta(), may_remain && !live_limited))
+    let may_remain = calls_may_remain(drain, quantum, may_remain && !live_limited);
+    Ok((drain.take_malformed_delta(), may_remain))
 }

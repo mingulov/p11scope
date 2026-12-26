@@ -86,3 +86,49 @@ fn terminal_publication_failure_keeps_the_stored_seal_errors() {
         "{message}"
     );
 }
+
+/// The last reading comes to a record that was begun and not finished. Nobody
+/// reads the ring again, so the calls behind it are lost: the reading says that
+/// calls may remain. A live reading does not, or it would spin on that record.
+#[test]
+fn the_last_reading_says_that_calls_stand_behind_an_unfinished_record() {
+    use crate::events::TERMINAL_DRAIN_BOUND;
+
+    for trace in [false, true] {
+        for (quantum, says) in [(LIVE_POLL_QUANTUM, false), (TERMINAL_DRAIN_BOUND, true)] {
+            let plan = open_plan();
+            let mut state = semantics::State::new(&plan);
+            let mut tracker = tracker();
+            let scope = Scope::Pid(std::process::id());
+            let mut tracer = canary_tracer(&plan);
+            let mut script = ScriptedRecords::events([open_event(1), open_event(2)], usize::MAX);
+            script.block_front();
+            let mut drain = EventDrain::over_test_domain(script, 1);
+            let mut read = |drain: &mut EventDrain<ScriptedRecords>| {
+                if trace {
+                    drain_trace_events_from(
+                        drain,
+                        &mut None,
+                        &mut state,
+                        &mut tracker,
+                        &scope,
+                        &mut tracer,
+                        &mut Vec::new(),
+                        &mut true,
+                        &mut None::<Vec<u8>>,
+                        Some(quantum),
+                    )
+                } else {
+                    drain_profile_events(drain, &mut state, &mut tracker, &scope, Some(quantum))
+                }
+                .unwrap()
+            };
+            let case = format!("trace={trace} quantum={quantum}");
+            assert_eq!(read(&mut drain), (0, says), "{case}");
+            assert_eq!(drain.source().remaining(), 2, "{case}");
+            drain.source_mut().release_front();
+            assert_eq!(read(&mut drain), (0, false), "{case}: read to the end");
+            assert_eq!(drain.source().remaining(), 0, "{case}");
+        }
+    }
+}

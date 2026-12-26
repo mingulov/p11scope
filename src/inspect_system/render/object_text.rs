@@ -117,13 +117,13 @@ pub(in crate::inspect_system) fn render_object(
             if verbose {
                 let _ = writeln!(
                     out,
-                    "  admission  partial ({class}): {} {note}",
+                    "  admission  partial ({class}): {}{note}",
                     crate::render::escape_controls(reason),
                 );
             } else {
                 let _ = writeln!(
                     out,
-                    "  admission  partial: {} {note}",
+                    "  admission  partial: {}{note}",
                     crate::render::escape_controls(reason),
                 );
             }
@@ -162,7 +162,7 @@ pub(in crate::inspect_system) fn render_object(
                 let note = super::admission_note(None, true);
                 let _ = writeln!(
                     out,
-                    "  admission  refused ({class}): {} {note}",
+                    "  admission  refused ({class}): {}{note}",
                     crate::render::escape_controls(reason),
                 );
             } else if is_capacity_refusal(reason) {
@@ -177,7 +177,7 @@ pub(in crate::inspect_system) fn render_object(
                 let note = super::admission_note(None, false);
                 let _ = writeln!(
                     out,
-                    "  admission  refused: {} {note}",
+                    "  admission  refused: {}{note}",
                     crate::render::escape_controls(reason),
                 );
             }

@@ -366,10 +366,25 @@ fn pin_for_module<'a>(
         .find(|p| p.pre_copy_up == want_pre)
 }
 
+/// Interface names print as they are, like every other text view: only
+/// control characters are rewritten, by the one
+/// [`crate::render::escape_controls`] rule — never as codes. A name sits
+/// inside double quotes on the line, so `"` and `\` keep their historical
+/// backslash escapes.
+fn escape_interface_name(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for c in name.chars() {
+        if c == '"' || c == '\\' || c.is_control() {
+            out.extend(c.escape_default());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// One `interface` line of a module's listing; `table` is the version of the
-/// table it points at, when that table was read. Names print as they are,
-/// like every other text view: only control characters are rewritten, by
-/// the one [`crate::render::escape_controls`] rule — never as codes.
+/// table it points at, when that table was read.
 pub(crate) fn interface_line(interface: &ScannedInterface, table: Option<(u8, u8)>) -> String {
     let name = interface
         .name_lossy
@@ -379,7 +394,7 @@ pub(crate) fn interface_line(interface: &ScannedInterface, table: Option<(u8, u8
             "unreadable" => "(unreadable)",
             _ => "(unknown)",
         });
-    let name = crate::render::escape_controls(name);
+    let name = escape_interface_name(name);
     let target = table.map_or("-".to_string(), |(major, minor)| format!("{major}.{minor}"));
     format!(
         "interface  [{}] \"{name}\"  flags {:#x}  -> table {target}",

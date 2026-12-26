@@ -25,12 +25,12 @@ pub(super) const TEXT_SCAN_ONLY_NOTE: &str =
 /// machine class beside it; partial and refused lines carry the class
 /// in their prefix and pass `None`. Concise admitted lines carry no
 /// disclaimer — the admission summary names it once — so `Some` with
-/// concise renders empty.
+/// concise renders empty. A non-empty note carries its leading space.
 pub(in crate::inspect_system) fn admission_note(case_class: Option<&str>, verbose: bool) -> String {
     match (case_class, verbose) {
-        (Some(class), true) => format!("(class {class}; {TEXT_SCAN_ONLY_NOTE})"),
+        (Some(class), true) => format!(" (class {class}; {TEXT_SCAN_ONLY_NOTE})"),
         (Some(_), false) => String::new(),
-        (None, _) => format!("({TEXT_SCAN_ONLY_NOTE})"),
+        (None, _) => format!(" ({TEXT_SCAN_ONLY_NOTE})"),
     }
 }
 pub(crate) const COUNT_MANIFEST_NOTE: &str =

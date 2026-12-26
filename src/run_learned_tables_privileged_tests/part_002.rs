@@ -359,19 +359,25 @@ mod exact_accounting_tests {
             .expect_err("a published mechanism row must fail for this workload");
     }
 
+    /// The table was read before the getters were hooked, so they are proven too.
     #[test]
-    fn exact_accounting_rejects_a_missing_getter_withheld() {
-        // Getter-only slots stay withheld: `semantic_unverified_slots` must
-        // be positive (the three getters). Zero means the withheld
-        // attribution has no getter basis.
+    fn exact_accounting_accepts_proven_getters_only_without_the_withheld_cause() {
         let mut report = report([Some(0), Some(10), Some(10)]);
         report["evidence"]["semantic_unverified_slots"] = serde_json::json!(0);
         let error = check_exact_accounting(&report, PROVIDER, &ledgers())
-            .expect_err("zero unverified slots must fail");
-        assert!(
-            format!("{error:#}").contains("unverified"),
-            "the failure names the unverified slots: {error:#}"
-        );
+            .expect_err("a cause without a slot must fail");
+        assert!(format!("{error:#}").contains("attribution gap"), "{error:#}");
+        report["evidence"]["gap_classes"] = serde_json::json!({});
+        check_exact_accounting(&report, PROVIDER, &ledgers()).unwrap();
+    }
+
+    #[test]
+    fn exact_accounting_rejects_more_unproven_slots_than_getters() {
+        let mut report = report([Some(0), Some(10), Some(10)]);
+        report["evidence"]["semantic_unverified_slots"] = serde_json::json!(4);
+        let error = check_exact_accounting(&report, PROVIDER, &ledgers())
+            .expect_err("a table function without proof must fail");
+        assert!(format!("{error:#}").contains("unproven"), "{error:#}");
     }
 
     #[test]

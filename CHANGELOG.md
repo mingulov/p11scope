@@ -62,6 +62,11 @@ versioned separately and are opaque, exact dispatch keys.
 - `scripts/build-release.sh` works where `/bin/sh` is bash, such as on Fedora
   and Rocky Linux; it refused there with "unsealed or forged release
   environment".
+- `run` could miss every call of a program's own library when the library
+  exports only its entry functions: Firefox with its own library showed no
+  call at all, also in 0.8.2. The program is now held until the functions
+  that the table in the library file names are hooked, for one second at most.
+  If a program could use a library before that, the report names the library.
 - With `profile --counter-mode` and `run --mode metrics --counter-mode`,
   the report gave the time a library was hooked as the start of counting, but counting began some
   milliseconds later, so a few calls right after the hook were missing without

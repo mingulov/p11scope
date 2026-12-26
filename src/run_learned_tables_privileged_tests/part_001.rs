@@ -411,10 +411,10 @@ fn check_exact_accounting(
         "unregistered_standard_layout_mechanisms={gated}: a standard-layout-slot mechanism value \
          outside the registered registry was counted; this non-mechanism workload must show zero"
     );
-    // Getter-only slots stay withheld (the three getters), while learned
-    // table slots are authorized (decode-allowed): `slots` must exceed
-    // `semantic_unverified_slots`, and the withheld attribution must cite
-    // the unverified slots as its cause.
+    // Every slot of the learned table is authorized. The three getters are too
+    // when the table was read before they were hooked. Hooked before it, they
+    // stay count-only and the report has to say so: which of the two happens
+    // depends on the time the search in the file takes.
     let slots = evidence
         .get("slots")
         .and_then(serde_json::Value::as_u64)
@@ -424,31 +424,23 @@ fn check_exact_accounting(
         .and_then(serde_json::Value::as_u64)
         .context("observed profile evidence has no semantic_unverified_slots count")?;
     ensure!(
-        unverified > 0,
-        "semantic_unverified_slots={unverified}: getter-only slots must stay withheld (unproven)"
+        unverified <= 3,
+        "semantic_unverified_slots={unverified}: more than the three getters are unproven"
     );
     ensure!(
         slots > unverified,
         "slots={slots} semantic_unverified_slots={unverified}: no learned table slot is authorized \
          (decode-allowed); the run learned nothing but getters"
     );
-    let attribution = evidence
-        .pointer("/gap_classes/attribution/status")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("unknown");
+    let attribution = evidence.pointer("/gap_classes/attribution");
+    let cited = attribution.is_some_and(|class| {
+        class["status"] == "withheld"
+            && (class["causes"].as_array().into_iter().flatten())
+                .any(|cause| cause == "semantic_unverified_slots")
+    });
     ensure!(
-        attribution == "withheld",
-        "attribution status is {attribution:?}, getter-only names must stay unproven (withheld)"
-    );
-    let causes = evidence
-        .pointer("/gap_classes/attribution/causes")
-        .and_then(serde_json::Value::as_array)
-        .context("attribution gap class names no causes")?;
-    ensure!(
-        causes.iter().any(|cause| cause
-            .as_str()
-            .is_some_and(|cause| cause == "semantic_unverified_slots")),
-        "attribution is withheld without the semantic_unverified_slots cause: {causes:?}"
+        cited == (unverified > 0),
+        "semantic_unverified_slots={unverified}, but the attribution gap is {attribution:?}"
     );
     Ok(())
 }

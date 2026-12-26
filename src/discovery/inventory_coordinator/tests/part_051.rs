@@ -152,3 +152,56 @@ fn a_stopped_first_scan_ends_after_its_moment() {
         assert_eq!(budget.user_stopped(), ends, "{ago_ns}");
     }
 }
+
+/// A first scan cut in the middle shows what it looked at and names how many
+/// it did not.
+#[test]
+fn a_first_scan_cut_in_the_middle_shows_what_it_has() {
+    let mut children: Vec<_> = (0..3)
+        .map(|_| {
+            std::process::Command::new("sleep")
+                .arg("60")
+                .spawn()
+                .expect("sleep starts")
+        })
+        .collect();
+    let mut budget = crate::discovery::scan::CaptureWorkBudget::default();
+    budget.set_user_stop(Some(crate::discovery::scan::ScanStop::after(2)));
+    let catalog = crate::inspect_system::collect_with_count_manifests(
+        &[],
+        &crate::discovery::hooks::HookRegistry::builtin(),
+        Some(3),
+        crate::plan::AdmissionPolicy::Inventory(coordinator().attach_set.budget()),
+        budget,
+        &Default::default(),
+        &[],
+        0,
+        0,
+        &crate::inspect_system::ScanPriors::empty(),
+        false,
+    );
+    for child in &mut children {
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+    let catalog = catalog.unwrap();
+    assert!(catalog.stopped);
+    assert_eq!(catalog.scan_status, "partial");
+    let deep = (catalog.processes.iter())
+        .filter(|process| {
+            !matches!(
+                process.status,
+                crate::inspect_system::MemberStatus::NotSelected { .. }
+            )
+        })
+        .count();
+    assert_eq!(deep, 2);
+    let rows: Vec<_> = (catalog.skipped.iter())
+        .filter(|gap| gap.subject == "scan stopped")
+        .map(|gap| gap.reason.as_str())
+        .collect();
+    assert_eq!(
+        rows,
+        ["the recording was stopped during the scan: 1 of 3 processes were not looked at"]
+    );
+}

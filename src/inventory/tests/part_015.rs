@@ -63,6 +63,50 @@ fn retained_stuck_joint_publication_holds_for_report_within_bound() {
     );
 }
 
+/// A second stop ends the wait for the last publication at once, and the text
+/// says that, not that a deadline has passed.
+#[test]
+fn a_second_stop_ends_the_wait_for_the_last_publication() {
+    let mut coordinator = coordinator();
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    let mut lane = joint_lane(WindDownIo::completing(), false);
+    lane.set_scripted_joint_begin_for_test(Some(Ok(())));
+    lane.set_scripted_commit_poll_for_test(Some(Ok(JointCommitProgress::Pending)));
+    driver.seat_mut().install(lane);
+    driver.seat_mut().set_commit_pending(true);
+    let outcome = retain_with_cause(&mut driver, ZeroPassCause::OperatorStop, None);
+    let (run, error) = retained_run_of(outcome);
+    driver.stop_mut().set_second_signal(Some(&|| true));
+    let _ = take_warned_for_test();
+    let stop_now = || false;
+    let started = std::time::Instant::now();
+    let (_, error, _) = driver.consume_retained_run_with_bound(
+        run,
+        error,
+        &consume_clock(&stop_now),
+        &mut |_, _| Ok(()),
+        std::time::Duration::from_secs(20),
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    assert!(error.is_none(), "{error:?}");
+    let gaps = gaps(&mut driver);
+    assert!(
+        gaps.iter()
+            .any(|gap| gap.0 == "second stop during the last publication"),
+        "{gaps:?}"
+    );
+    let warned = take_warned_for_test();
+    assert!(
+        warned.iter().any(|line| line.contains("a second stop was asked for")),
+        "{warned:?}"
+    );
+    assert!(
+        !warned.iter().any(|line| line.contains("after the deadline")),
+        "{warned:?}"
+    );
+}
+
 #[test]
 fn joint_poll_commit_healthy_run_carries_no_semantic_stop_gap() {
     // Healthy twin: legacy commits and unbegun-Joint fallbacks

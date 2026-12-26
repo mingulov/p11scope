@@ -123,3 +123,22 @@ fn named_cancellation_with_current_original_does_not_invent_generation_loss() {
             .any(|cause| *cause == RetirementCause::GenerationLost)
     );
 }
+
+/// A stop during the first scan of a capture is heard before its second
+/// process, not when all are scanned.
+#[test]
+fn a_stopped_first_scan_of_a_capture_begins_no_further_process() {
+    let looked_at = |stopped: bool| {
+        let stop = std::sync::atomic::AtomicBool::new(stopped);
+        let engine = discover_plan(
+            &system_args(vec![], Some(6)),
+            &Scope::System,
+            None,
+            Some(&stop),
+        )
+        .unwrap();
+        engine.budget.pass_owner_ref().cursor().pids().len()
+    };
+    assert!(looked_at(false) > 1);
+    assert!(looked_at(true) <= 1);
+}

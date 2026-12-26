@@ -236,9 +236,9 @@ pub(in crate::discovery::engine) fn discover_plan(
     discovered.teardown_deferral = TeardownDeferralBudget::new();
     let mut member_outcomes = Vec::new();
     for (index, pid) in selected.iter().enumerate() {
-        // The user asked for a stop: the caller ends the start and shows
-        // nothing of this plan. The first process, which may be the only
-        // one, is one step.
+        // The user asked for a stop: `profile` and `trace` end the start and
+        // show nothing of this plan. `run` goes on to its report; its scope
+        // holds one process at this time, and the first is always looked at.
         if index > 0 && cancel.is_some_and(|stop| stop.load(std::sync::atomic::Ordering::Relaxed)) {
             break;
         }

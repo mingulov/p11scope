@@ -144,11 +144,8 @@ impl ClassicDriver<'_> {
                 ),
             )
         };
+        self.warn(&format!("p11scope: {reason}"));
         self.coordinator.note_scope_gap(subject.to_string(), reason);
-        self.warn(&format!(
-            "p11scope: the joint publication was still pending {}s after the deadline; the semantic lane is held so the report can be written",
-            stalled.as_secs(),
-        ));
     }
 
     /// The stuck bound's seated hold: hold the seated lane for exit

@@ -81,6 +81,8 @@ include!("joint_audit_fanout/part_067.rs");
 include!("joint_audit_fanout/part_068.rs");
 #[path = "joint_audit_fanout/skipped_hooks.rs"]
 mod skipped_hooks;
+#[path = "joint_audit_fanout/unknown_calls.rs"]
+mod unknown_calls;
 
 #[path = "joint_births_tail_meter.rs"]
 mod births_tail_meter;

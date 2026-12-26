@@ -1,0 +1,237 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! Calls whose beginning the journal lost. One that may have given a handle to
+//! another key ends the history of the old key, wherever the call waits.
+
+use super::*;
+use crate::semantics_key_use::FeedMode;
+
+const PID: fn() -> u32 = std::process::id;
+
+/// One process whose first use of a handle has its key.
+struct HandleScene {
+    machine: MachineScene,
+    sequence: u64,
+    old_key: u64,
+}
+
+impl HandleScene {
+    fn new() -> Self {
+        let mut machine = MachineScene::with_initial_files_and_functions(
+            1,
+            &[0],
+            &[
+                "C_CreateObject",
+                "C_SignInit",
+                "C_DestroyObject",
+                "C_CloseSession",
+                "C_CloseAllSessions",
+                "C_Finalize",
+                "C_Logout",
+                "C_WrapKeyAuthenticated",
+            ],
+            true,
+        );
+        machine.prime(1);
+        let mut scene = Self {
+            machine,
+            sequence: 1,
+            old_key: 0,
+        };
+        scene.known("C_SignInit");
+        scene.commit();
+        let registry = scene.machine.scene.real.scene.coordinator.registry();
+        let rows = registry.keyuse_for_test().aggregates();
+        scene.old_key = rows.keys().next().expect("a use with its key").object;
+        assert_eq!(scene.uses_of_old_key(), 1);
+        scene
+    }
+
+    fn encoded(&mut self, name: &str) -> ([u8; 224], [u8; 632]) {
+        self.sequence += 1;
+        self.machine.scene.encoded(PID(), 0, name, self.sequence)
+    }
+
+    fn push(&mut self, bytes: &[u8]) {
+        let source = self.machine.scene.drain.source_mut();
+        source.push_record(bytes.to_vec());
+    }
+
+    fn known(&mut self, name: &str) {
+        let (begin, end) = self.encoded(name);
+        self.push(&begin);
+        self.push(&end);
+    }
+
+    /// Only the return of the call was seen.
+    fn unknown(&mut self, name: &str) {
+        let (_, end) = self.encoded(name);
+        self.push(&end[24..392]);
+    }
+
+    fn commit(&mut self) {
+        self.machine.published();
+    }
+
+    fn uses_of_old_key(&self) -> u64 {
+        let registry = self.machine.scene.real.scene.coordinator.registry();
+        let rows = registry.keyuse_for_test().aggregates().iter();
+        rows.filter(|(key, _)| key.object == self.old_key)
+            .map(|(_, row)| row.started)
+            .sum()
+    }
+
+    fn mode(&self) -> FeedMode {
+        watchdog_feed_states(&self.machine, 0)[0].1.0
+    }
+
+    fn waiting(&self) -> usize {
+        watchdog_feed_states(&self.machine, 0)[0].1.1
+    }
+
+    fn fences(&self) -> usize {
+        let coordinator = &self.machine.scene.real.scene.coordinator;
+        let adapter = coordinator.joint_capture().adapter();
+        adapter.fallback_fence_count_for_test()
+    }
+
+    /// The handle is used in this batch and in the next one.
+    fn use_again(&mut self) {
+        for _ in 0..2 {
+            self.known("C_SignInit");
+            self.commit();
+        }
+    }
+
+    fn end(&self) -> End {
+        let lane = &self.machine.scene.real.lane;
+        End {
+            uses_of_old_key: self.uses_of_old_key(),
+            mode: self.mode(),
+            fences: self.fences(),
+            asks_for_a_new_one: !lane.reseed_rearm_calls_for_test().is_empty(),
+        }
+    }
+}
+
+/// How the history of the old key stands.
+#[derive(Debug, PartialEq, Eq)]
+struct End {
+    uses_of_old_key: u64,
+    mode: FeedMode,
+    fences: usize,
+    asks_for_a_new_one: bool,
+}
+
+/// No use under the old key after the first, and the history is closed once.
+const OVER: End = End {
+    uses_of_old_key: 1,
+    mode: FeedMode::S1Only,
+    fences: 1,
+    asks_for_a_new_one: true,
+};
+
+/// Every call of [`FREES_HANDLES`] in a course of events, then two uses.
+#[track_caller]
+fn assert_all_end_the_history(course: impl Fn(&mut HandleScene, &str)) {
+    let ends = FREES_HANDLES.map(|name| {
+        let mut scene = Box::new(HandleScene::new());
+        course(&mut scene, name);
+        scene.use_again();
+        (name, scene.end())
+    });
+    assert_eq!(ends, FREES_HANDLES.map(|name| (name, OVER)));
+}
+
+/// Each of them may end the object behind a handle, and its number is free for
+/// another key then. A logout ends the private objects of the session.
+const FREES_HANDLES: [&str; 5] = [
+    "C_DestroyObject",
+    "C_CloseSession",
+    "C_CloseAllSessions",
+    "C_Finalize",
+    "C_Logout",
+];
+
+/// A call without a model takes the waiting calls out of the queue, and the
+/// next use starts tracking again in the same batch.
+#[test]
+fn an_unknown_call_that_waited_closes_the_old_key() {
+    assert_all_end_the_history(|scene, name| {
+        scene.unknown(name);
+        scene.unknown("C_WrapKeyAuthenticated");
+    });
+}
+
+/// The same way out of the queue without a doubt: tracking goes on.
+#[test]
+fn a_known_history_goes_on_after_the_queue_was_given_up() {
+    let mut scene = HandleScene::new();
+    scene.known("C_SignInit");
+    scene.unknown("C_WrapKeyAuthenticated");
+    scene.known("C_SignInit");
+    scene.commit();
+    assert_eq!(scene.uses_of_old_key(), 2);
+    assert_eq!(scene.mode(), FeedMode::Joint);
+    assert_eq!(scene.fences(), 0);
+}
+
+/// The queue was given up before the unknown call, so it never waited.
+#[test]
+fn an_unknown_call_after_the_queue_was_given_up_closes_the_old_key() {
+    assert_all_end_the_history(|scene, name| {
+        scene.known("C_SignInit");
+        scene.unknown("C_WrapKeyAuthenticated");
+        scene.unknown(name);
+    });
+}
+
+/// A loss drops the calls that wait and leaves the history open.
+#[test]
+fn an_unknown_destroy_dropped_by_a_loss_closes_the_old_key() {
+    use crate::discovery::caller_registry::instance_input::tail_loss_from_negative;
+    use crate::inventory_semantics::LaneNegative;
+    let mut scene = HandleScene::new();
+    let (begin, end) = scene.encoded("C_CreateObject");
+    scene.push(&begin);
+    scene.known("C_SignInit");
+    scene.unknown("C_DestroyObject");
+    scene.commit();
+    assert_eq!(
+        (scene.mode(), scene.waiting()),
+        (FeedMode::Joint, 2),
+        "both wait behind the running call"
+    );
+    let real = &mut scene.machine.scene.real;
+    let domain = real.lane.domain();
+    let registry = real.scene.coordinator.registry_mut();
+    let feed = &registry.instance_semantic_edges().next().unwrap().feed;
+    let ordinal = feed.staged_head_original().unwrap().0 + 1;
+    let loss = tail_loss_from_negative(domain, &LaneNegative::CutBarrier { ordinal });
+    registry.note_instance_semantic_loss(loss.unwrap().unwrap());
+    scene.push(&end);
+    scene.use_again();
+    assert_eq!(scene.end(), OVER);
+}
+
+/// A break of the journal wipes what it knew of a waiting call. The break ends
+/// the history itself, so the call needs no doubt of its own.
+#[test]
+fn a_known_destroy_wiped_by_a_break_closes_the_old_key() {
+    let mut scene = HandleScene::new();
+    let (begin, _) = scene.encoded("C_CreateObject");
+    scene.push(&begin);
+    let sequence = scene.sequence + 1;
+    scene.sequence = sequence;
+    let machine = &mut scene.machine;
+    machine
+        .scene
+        .push_object(PID(), 0, "C_DestroyObject", sequence);
+    scene.commit();
+    assert_eq!((scene.mode(), scene.waiting()), (FeedMode::Joint, 1));
+    let coordinator = &mut scene.machine.scene.real.scene.coordinator;
+    let adapter = coordinator.joint_capture_mut().adapter_mut();
+    adapter.break_stream_for_test();
+    scene.use_again();
+    assert_eq!(scene.uses_of_old_key(), 1, "no later use under the old key");
+}

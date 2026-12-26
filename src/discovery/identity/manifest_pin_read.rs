@@ -257,11 +257,7 @@ pub(super) fn pin_manifest_objects_with_read_policy(
         let mountinfo = match mountinfo {
             Some(mountinfo) => Some(mountinfo),
             None => {
-                let table = match std::fs::File::open("/proc/self/mountinfo")
-                    .map_err(|error| format!("cannot open observer mount table: {error}"))
-                    .and_then(|table| {
-                        read_mountinfo(table, budget).map_err(|error| error.to_string())
-                    }) {
+                let table = match own_mount_table(budget) {
                     Ok(table) => table,
                     Err(error) => {
                         skipped.push(Skipped {

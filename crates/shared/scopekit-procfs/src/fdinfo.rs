@@ -2,13 +2,8 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! `fdinfo` mount-id parsing.
 //!
-//! Ports the `mnt_id:` reads of `crates/manifest/src/identity.rs`
-//! (`fd_mount_id`) and `src/discovery/identity.rs` (the tmpfs
-//! uniqueness proof), which both spell the strict kernel shape
-//! (`mnt_id:` plus a tab). The `src/fanotify.rs` reader strips
-//! `mnt_id:` and trims instead; on kernel-emitted text (always
-//! `mnt_id:\t<N>`) the shapes agree, and the divergence on
-//! non-kernel text is pinned by the differential tests (delta D2).
+//! Every reader of the mount id wants the kernel's exact shape, `mnt_id:` plus
+//! a tab, and takes the first such line or nothing.
 
 use crate::error::ParseError;
 
@@ -55,16 +50,6 @@ fn parse_pid_field<T: std::str::FromStr>(fdinfo: &str) -> Result<T, ParseError> 
         .ok_or_else(|| ParseError::invalid("fdinfo Pid"))
 }
 
-/// The cold member's numeric mount id from its first matching `mnt_id:`
-/// field. Surrounding whitespace is allowed, but a malformed first
-/// match must not be replaced with a usable value from a later row.
-pub fn fdinfo_mnt_id_first_trimmed(fdinfo: &str) -> Option<u64> {
-    fdinfo
-        .lines()
-        .find_map(|line| line.strip_prefix("mnt_id:"))
-        .and_then(|value| value.trim().parse().ok())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,28 +64,6 @@ mod tests {
         assert!(fdinfo_mnt_id("mnt_id:\txx\n").is_err());
         // First match wins.
         assert_eq!(fdinfo_mnt_id("mnt_id:\t7\nmnt_id:\t8\n"), Ok(7));
-    }
-
-    #[test]
-    fn first_trimmed_mount_id_refuses_malformed_first_field() {
-        let duplicate = "pos:\t0\nmnt_id:\tbad\nmnt_id:  +8 \nmnt_id:\t9\n";
-        assert_eq!(fdinfo_mnt_id_first_trimmed(duplicate), None);
-        assert_eq!(fdinfo_mnt_id_text(duplicate), Ok("bad"));
-        assert!(fdinfo_mnt_id(duplicate).is_err());
-        let wide = "mnt_id: 18446744073709551616\nmnt_id:\t18446744073709551615\n";
-        assert_eq!(fdinfo_mnt_id_first_trimmed(wide), None);
-        for malformed in [
-            "mnt_id: -1\n",
-            "mnt_id:    \n",
-            "mnt_id : 6\n",
-            "pos: 0\n",
-            "",
-        ] {
-            assert_eq!(fdinfo_mnt_id_first_trimmed(malformed), None);
-        }
-        let accepted = "mnt_id:  17 \r\nmnt_id:\t19\n";
-        assert_eq!(fdinfo_mnt_id_first_trimmed(accepted), Some(17));
-        assert_eq!(fdinfo_mnt_id(accepted), Ok(19));
     }
 
     #[test]

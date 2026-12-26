@@ -455,11 +455,8 @@ fn filesystem_at(
     let info = std::fs::File::open(format!("/proc/self/fdinfo/{}", root.as_raw_fd()))
         .map_err(|error| error.to_string())?;
     let text = read_bounded(info, STAT_LIMIT, work, deadline)?;
-    // The cold member must prove the mount id in the first field.
-    // A malformed first field must not borrow a later value as identity
-    // evidence; unlike fanotify, this read is an acquisition proof.
-    let mount = scopekit_procfs::fdinfo::fdinfo_mnt_id_first_trimmed(&text)
-        .ok_or("cold member root mount identity unavailable")?;
+    let mount = scopekit_procfs::fdinfo::fdinfo_mnt_id(&text)
+        .map_err(|_| "cold member root mount identity unavailable")?;
     Ok(Filesystem {
         _namespace: namespace,
         root,

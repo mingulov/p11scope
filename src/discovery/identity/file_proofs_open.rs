@@ -117,10 +117,7 @@ pub(super) fn identity_in_cached_table(
     if !shared_namespace_with_observer(view) {
         return retried;
     }
-    let table = std::fs::File::open("/proc/self/mountinfo")
-        .ok()
-        .and_then(|table| read_mountinfo(table, budget).ok());
-    let Some(table) = table else {
+    let Ok(table) = own_mount_table(budget) else {
         return retried;
     };
     match identity_of_in_mountinfo(file, &table, budget) {
@@ -227,10 +224,7 @@ pub(crate) fn learned_retry_maps_key(
         },
         inode: ino,
     };
-    let mountinfo = std::fs::File::open("/proc/self/mountinfo")
-        .map_err(|error| format!("cannot open observer mount table: {error}"))
-        .and_then(|table| read_mountinfo(table, budget).map_err(|error| error.to_string()));
-    let Ok(mountinfo) = mountinfo else {
+    let Ok(mountinfo) = own_mount_table(budget) else {
         return derived;
     };
     identity_of_manifest(file, Some(&mountinfo), budget)

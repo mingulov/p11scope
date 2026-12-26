@@ -82,10 +82,15 @@ pub(crate) fn identity_of(
     file: &std::fs::File,
     budget: &mut CaptureWorkBudget,
 ) -> Result<MappingFileKey, String> {
-    let table = std::fs::File::open("/proc/self/mountinfo")
-        .map_err(|error| format!("cannot open observer mount table: {error}"))
-        .and_then(|table| read_mountinfo(table, budget).map_err(|error| error.to_string()))?;
+    let table = own_mount_table(budget)?;
     identity_of_in_mountinfo(file, &table, budget)
+}
+
+/// This process's own mount table, read now and under the budget.
+pub(super) fn own_mount_table(budget: &mut CaptureWorkBudget) -> Result<String, String> {
+    std::fs::File::open("/proc/self/mountinfo")
+        .map_err(|error| format!("cannot open observer mount table: {error}"))
+        .and_then(|table| read_mountinfo(table, budget).map_err(|error| error.to_string()))
 }
 
 /// Adapts the capture budget to the shared probe's accounting surface.

@@ -18,23 +18,6 @@ mod oracle {
             .ok_or_else(|| "fd mount identity is missing".to_string())
     }
 
-    // oracle-pin: file=src/fanotify.rs item=mount_identity_of_fd hash=a60ddee4e4cbc4df2f297b052d0d64d882b32cdecac5e3e7b17456ec778b45f1 shape=2:a6c0bd120bb45727d2851e7f9a4420cfaa27b6a0d6372316f0f89d0aa5a4064b
-    // shape (lenient prefix + trim + parse).
-    pub fn fanotify_mnt_id(text: &str) -> Option<u64> {
-        text.lines().find_map(|line| {
-            line.strip_prefix("mnt_id:")
-                .and_then(|value| value.trim().parse().ok())
-        })
-    }
-
-    // The pre-transfer cold filesystem proof accepts only the first field.
-    pub fn cold_mnt_id(fdinfo: &str) -> Option<u64> {
-        fdinfo
-            .lines()
-            .find_map(|line| line.strip_prefix("mnt_id:"))
-            .and_then(|value| value.trim().parse().ok())
-    }
-
     // oracle-pin: file=src/pidns.rs item=parse_pid_ns_link hash=108424dde992522a15319ed957e10821c7d5da84708e9c7b82c21bb2c543e3ad
     pub fn parse_pid_ns_link(link: &str) -> Option<u64> {
         let digits = link.strip_prefix("pid:[")?.strip_suffix(']')?;
@@ -175,23 +158,7 @@ fn fdinfo_matches_strict_and_pins_the_trim_delta() {
             (Err(_), Err(_)) => {}
             (a, b) => panic!("strict split on {fdinfo:?}: {a:?} vs {b:?}"),
         }
-        // The strict parse agrees with the trim shape wherever the
-        // strict shape accepts on kernel-shaped text (one `mnt_id:`
-        // line; the kernel emits exactly one). Multi-line adversarial
-        // input can order the two first-matches differently, which is
-        // the documented D2 divergence, not a parity break.
-        let mnt_lines = fdinfo
-            .lines()
-            .filter(|line| line.starts_with("mnt_id:"))
-            .count();
-        if mnt_lines <= 1
-            && let Ok(strict) = fdinfofs::fdinfo_mnt_id(fdinfo)
-        {
-            assert_eq!(oracle::fanotify_mnt_id(fdinfo), Some(strict), "{fdinfo:?}");
-        }
     }
-    // D2, pinned: the trim shape is strictly more lenient.
-    assert_eq!(oracle::fanotify_mnt_id("mnt_id:  23\n"), Some(23));
     assert!(fdinfofs::fdinfo_mnt_id("mnt_id:  23\n").is_err());
 }
 
@@ -401,46 +368,6 @@ fn cgroup_bounded_shape_matches_and_agrees_unbounded_when_small() {
             );
         }
     }
-}
-
-#[test]
-fn cold_mount_id_preserves_first_field_and_does_not_skip_refusals() {
-    let prefixes = ["mnt_id:", "mnt_id:\t", "mnt_id: ", "mnt_id :", "ino:"];
-    let values = [
-        "",
-        "0",
-        "23",
-        "+8",
-        "-1",
-        "18446744073709551615",
-        "18446744073709551616",
-        " x ",
-        "9 extra",
-        " 11\u{2003}",
-        "１２",
-        "\t 17",
-    ];
-    let mut cases = 0;
-    for first_prefix in prefixes {
-        for first in values {
-            for next in values {
-                let fdinfo = format!("pos:\t0\r\n{first_prefix}{first}\r\nmnt_id:\t{next}\n");
-                assert_eq!(
-                    fdinfofs::fdinfo_mnt_id_first_trimmed(&fdinfo),
-                    oracle::cold_mnt_id(&fdinfo),
-                    "{fdinfo:?}"
-                );
-                cases += 1;
-            }
-        }
-    }
-    assert_eq!(cases, 720);
-    let malformed = "mnt_id:\tinvalid\nmnt_id:\t88\n";
-    assert_eq!(fdinfofs::fdinfo_mnt_id_first_trimmed(malformed), None);
-    assert_eq!(oracle::fanotify_mnt_id(malformed), Some(88));
-    let spaces = "mnt_id:  23\n";
-    assert_eq!(fdinfofs::fdinfo_mnt_id_first_trimmed(spaces), Some(23));
-    assert!(fdinfofs::fdinfo_mnt_id(spaces).is_err());
 }
 
 #[test]

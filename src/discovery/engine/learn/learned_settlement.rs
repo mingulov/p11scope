@@ -517,12 +517,12 @@ impl Engine {
             }
         }
         self.note_learned_settled(identity);
-        if !candidate.run_learned {
-            for input in &pinning.inputs {
-                // One that is not staged is read from its processes already.
-                if self.inputs.is_staged(input, false) {
-                    self.search_file(input.key, &input.path);
-                }
+        for input in &pinning.inputs {
+            // One that is not staged is read from its processes already.
+            if self.inputs.is_staged(input, false) {
+                self.search_file(input.key, &input.path);
+            }
+            if !candidate.run_learned {
                 self.owe_table(input.key, identity.numbers(), &openers);
             }
         }

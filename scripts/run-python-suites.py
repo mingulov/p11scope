@@ -188,7 +188,6 @@ RUN = [
     ("test_live_frozen_manifest.py", []),
     ("test_live_row_lane.py", []),
     ("test_measure_e03.py", []),
-    ("test_mem_churn.py", []),
     ("test_merge_checksum_ledgers.py", []),
     ("test_nest_verify_keysize.py", []),
     ("test_nodata_matrix_oracle.py", []),

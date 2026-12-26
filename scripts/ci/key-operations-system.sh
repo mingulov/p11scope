@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-# key-operations-system.sh — 60 s linked churn: no discovery-ring loss.
+# key-operations-system.sh — 60 s linked churn: no discovery-ring loss,
+# and a reported loss that equals the kernel's own number.
 #
 # Runs `inventory --system --capture native --key-operations --manifest`
 # for DURATION seconds (default 60) beside background churn (paced
@@ -14,6 +15,11 @@
 #                  a populated report (failed, sample kept), or
 #                  unavailable (expected-failure)
 #   churn-twin     the same loss gates on the flag-off twin
+#   loss-equals-kernel  a short window of LOSS_RATE calls, more than the
+#                  observer can drain: events_lost in the report equals
+#                  the sum of the kernel's EVIDENCE loss counters, read
+#                  with bpftool while the observer runs (nonqualifying
+#                  when the host lost nothing)
 #
 # Usage: flock "$LOCK" scripts/ci/key-operations-system.sh P11SCOPE OUTDIR
 # OUTDIR receives results.jsonl plus per-run evidence. Exit codes: 0
@@ -27,11 +33,12 @@
 # EXEC_FLOOR_PER_S (default 50: the vacuity floor for the exec churn —
 # below this the churn proves nothing; the loop itself runs unpaced and
 # the achieved rate, normally several hundred per second, is recorded),
-# CALL_RATE (default 1k: gen-calls paced rate), FIXTURE_TIMEOUT_S
+# CALL_RATE (default 1k: gen-calls paced rate), LOSS_RATE (default 100k)
+# and LOSS_SECONDS (default 6) for the loss window, FIXTURE_TIMEOUT_S
 # (default 120), P11SCOPE_KEY_FIXTURE_TIMEOUT_MS (default 90000), TMPDIR.
 #
 # Apt prerequisites on an ubuntu-26.04 runner: gcc, softhsm2,
-# libp11-kit-dev (a real pkcs11.h), python3, sudo, flock (util-linux),
+# libp11-kit-dev (a real pkcs11.h), python3, sudo, bpftool, flock (util-linux),
 # time (GNU time: peak RSS and CPU share of the observer).
 #
 # Self-test-only knobs (production runs leave them unset): KEYOPS_SELFTEST_*
@@ -48,6 +55,8 @@ SETTLE_S=${SETTLE_S:-10}
 ADMIT_TIMEOUT_S=${ADMIT_TIMEOUT_S:-120}
 EXEC_FLOOR_PER_S=${EXEC_FLOOR_PER_S:-50}
 CALL_RATE=${CALL_RATE:-1k}
+LOSS_RATE=${LOSS_RATE:-100k}
+LOSS_SECONDS=${LOSS_SECONDS:-6}
 FIXTURE_TIMEOUT_S=${FIXTURE_TIMEOUT_S:-120}
 FIXTURE_ALARM_MS=${P11SCOPE_KEY_FIXTURE_TIMEOUT_MS:-90000}
 SEAL_LINE="p11scope: semantic lane ready"
@@ -130,6 +139,7 @@ is_positive_int "$DURATION" || { echo "usage: DURATION is a positive integer" >&
 is_non_negative_int "$SETTLE_S" || { echo "usage: SETTLE_S is a non-negative integer" >&2; exit 2; }
 is_positive_int "$ADMIT_TIMEOUT_S" || { echo "usage: ADMIT_TIMEOUT_S is a positive integer" >&2; exit 2; }
 is_positive_int "$EXEC_FLOOR_PER_S" || { echo "usage: EXEC_FLOOR_PER_S is a positive integer" >&2; exit 2; }
+is_positive_int "$LOSS_SECONDS" || { echo "usage: LOSS_SECONDS is a positive integer" >&2; exit 2; }
 is_positive_int "$FIXTURE_TIMEOUT_S" || { echo "usage: FIXTURE_TIMEOUT_S is a positive integer" >&2; exit 2; }
 is_positive_int "$FIXTURE_ALARM_MS" || { echo "usage: P11SCOPE_KEY_FIXTURE_TIMEOUT_MS is a positive integer" >&2; exit 2; }
 case $P11SCOPE in /*) : ;; *) P11SCOPE=$REPO/$P11SCOPE ;; esac
@@ -191,6 +201,7 @@ if [ "$SELFTEST" != 1 ]; then
     command -v flock >/dev/null || missing "flock"
     command -v sudo >/dev/null || missing "sudo"
     command -v time >/dev/null || missing "GNU time"
+    command -v bpftool >/dev/null || missing "bpftool"
     sudo -n true 2>/dev/null || missing "passwordless sudo"
     [ -x "$DISCOVER" ] || missing "p11scope-discover beside $P11SCOPE"
     python3 -I - "$LOCK" "$$" <<'EOF' || die "run under flock $LOCK: no ancestor holds the privileged lock"
@@ -465,6 +476,52 @@ run_churn_window() {
     return 0
 }
 
+# capture_kernel_loss DIR: sum ring loss over every EVIDENCE map the
+# running observer owns (the maps vanish when it exits). The privileged
+# lock is held, so no other observer's maps are counted.
+capture_kernel_loss() {
+    dir=$1
+    sudo -n bpftool map show -j > "$dir/maps.json" || return 1
+    ids=$(python3 -I scripts/bpf-evidence-sum.py --show "$dir/maps.json" --list-ids) || return 1
+    [ -n "$ids" ] || { echo "no EVIDENCE map visible" >&2; return 1; }
+    dumps=
+    for id in $ids; do
+        sudo -n bpftool map dump id "$id" -j > "$dir/map-$id.json" || return 1
+        dumps="$dumps --dump $id=$dir/map-$id.json"
+    done
+    # shellcheck disable=SC2086 # work-directory paths built above
+    python3 -I scripts/bpf-evidence-sum.py --show "$dir/maps.json" $dumps \
+        > "$dir/kernel-loss.json"
+}
+
+# run_loss_window DIR: flood the event ring, read the kernel's loss count
+# once the calls have ended, then let the observer stop and publish.
+run_loss_window() {
+    dir=$1
+    reap_leftovers
+    mkdir -p "$dir" && chmod 0700 "$dir" || die "cell dir $dir"
+    start_seed "$dir" || return 1
+    $SUDO "$P11SCOPE" inventory --system --capture native --key-operations \
+        --manifest "$MANIFEST" --duration $((LOSS_SECONDS + 60)) \
+        -o "$dir/out.json" > "$dir/observer.log" 2> "$dir/observer.stderr" &
+    OBSERVER_PID=$!
+    wait_for_line "$dir/observer.stderr" "$SEAL_LINE" 120 || return 1
+    sleep "$SETTLE_S"
+    "$GENCALLS" "$PROVIDER" single "$LOSS_RATE" "$LOSS_SECONDS" "$dir/calls.jsonl" \
+        > "$dir/caller.log" 2>&1 || { echo "loss caller failed" >&2; return 1; }
+    sleep 3
+    pid_alive "$OBSERVER_PID" || { echo "observer exited before its maps were read" >&2; return 1; }
+    capture_kernel_loss "$dir" || return 1
+    RUN_EXIT=0
+    wait "$OBSERVER_PID" || RUN_EXIT=$?
+    OBSERVER_PID=
+    stop_seed
+    [ "$RUN_EXIT" -eq 0 ] || { echo "observer exit $RUN_EXIT" >&2; return 1; }
+    copy_evidence "$dir" out.json || return 1
+    mv "$OUTDIR/out.json" "$OUTDIR/loss-out.json" || return 1
+    cp "$dir/kernel-loss.json" "$OUTDIR/loss-kernel.json"
+}
+
 FAILURES=0
 
 # --- churn-on ---
@@ -681,6 +738,26 @@ elif python3 -I "$LEDGER_CHECK" "$OUTDIR/churn-on-ledger.jsonl" \
 else
     row churn-on-ledger 0 failed "application ledger failed validation"
     FAILURES=$((FAILURES + 1))
+fi
+
+# --- loss-equals-kernel ---
+say "--- loss-equals-kernel ---"
+if [ "$SELFTEST" != 1 ]; then
+    if run_loss_window "$WORK/loss"; then
+        loss_rc=0
+        loss_out=$(python3 -I "$CHECKS" kernel-loss "$OUTDIR/loss-kernel.json" \
+            "$OUTDIR/loss-out.json") || loss_rc=$?
+        case $loss_rc in
+            0) row loss-equals-kernel 1 qualified "$loss_out" ;;
+            3) row loss-equals-kernel 0 nonqualifying "$loss_out: this host lost nothing" ;;
+            *) row loss-equals-kernel 0 failed "$loss_out"
+               FAILURES=$((FAILURES + 1)) ;;
+        esac
+    else
+        row loss-equals-kernel 0 failed "harness flow failed (see the loss window's logs in $WORK/loss)"
+        FAILURES=$((FAILURES + 1))
+    fi
+    reap_leftovers
 fi
 
 say "failures: $FAILURES"

@@ -11,6 +11,11 @@ Checks (each prints one human-readable detail line):
   ring-loss DOC     observation.lifecycle.ring_loss == 0 (exit 0/1)
   no-loss-gap DOC   no gap whose subject/reason names kernel-side loss
   oo DOC            object_observations status + reason (always exit 0)
+  kernel-loss KERNEL DOC
+                    observation.semantic_capture.events_lost equals the
+                    kernel's own count, the bpf-evidence-sum.py total in
+                    KERNEL (exit 0 equal; 1 different or unreadable; 3
+                    both zero: nothing was lost, so nothing was compared)
   stop EXIT STDERR DOC
                     a complete stop: exit 0, the document parses, and no
                     "cleanup incomplete" marker in the observer stderr
@@ -104,6 +109,24 @@ def check_no_loss_gap(document):
     return True, "no known-loss gap"
 
 
+def check_kernel_loss(kernel, document):
+    """The loss the report publishes is the number the kernel counted.
+
+    Returns (exit code, detail); 3 means that no event was lost at all.
+    """
+    try:
+        counted = kernel["total_ring_loss_sum"]
+        published = document["observation"]["semantic_capture"]["events_lost"]
+    except (KeyError, TypeError):
+        return 1, "kernel total or observation.semantic_capture.events_lost missing"
+    if not (is_nonnegative_int(counted) and is_nonnegative_int(published)):
+        return 1, f"not counts: kernel {counted!r}, published {published!r}"
+    detail = f"kernel ring loss {counted}, published events_lost {published}"
+    if counted != published:
+        return 1, detail + ": they differ"
+    return (0 if counted else 3), detail
+
+
 def object_observations(document):
     """Return (status, reason) of the object_observations section."""
     section = document.get("object_observations", {})
@@ -135,6 +158,15 @@ def main(argv):
             status, reason = object_observations(document)
             print(f"status={status} reason={reason}")
             return 0
+        if command == "kernel-loss":
+            if len(argv) != 4:
+                print("usage: key_operations_checks.py kernel-loss KERNEL DOC",
+                      file=sys.stderr)
+                return 2
+            code, detail = check_kernel_loss(load_document(argv[2]),
+                                             load_document(argv[3]))
+            print(detail)
+            return code
         if command == "ring-loss":
             ok, detail = check_ring_loss(load_document(argv[2]))
         elif command == "no-loss-gap":

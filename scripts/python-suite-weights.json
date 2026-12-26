@@ -2,6 +2,7 @@
   "default_seconds": 1.0,
   "schema": "p11scope/python-suite-weights/v1",
   "seconds": {
+    "test_bpf_evidence_sum.py": 2,
     "test_bpf_kernels_omission.py": 9,
     "test_bpf_load_report.py": 8,
     "test_bpf_noninterference.py": 87,

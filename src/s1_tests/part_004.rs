@@ -88,7 +88,7 @@ fn assert_four_way_semantic_agreement(document: &serde_json::Value, presentation
         assert!(
             snapshot_line.contains(&format!(
                 "coverage {}",
-                crate::inventory_present::coverage_label_at(&view.coverage, presentation.ended_ns)
+                crate::inventory_present::coverage_label_at(&view.coverage, None, presentation.ended_ns)
             )),
             "snapshot coverage for {caller}->{module}: {snapshot_line}"
         );
@@ -192,7 +192,7 @@ fn assert_four_way_semantic_agreement(document: &serde_json::Value, presentation
                 snapshot_line.ends_with(&format!(
                     "semantics {label} coverage {}",
                     crate::inventory_present::coverage_label_at(
-                        &view.coverage,
+                        &view.coverage, None,
                         presentation.ended_ns
                     )
                 )),

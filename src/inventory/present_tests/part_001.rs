@@ -128,7 +128,7 @@ fn a_pending_first_use_renders_unknown_not_quiet_or_not_covered() {
         Activity::Unknown
     );
     assert_eq!(
-        coverage_label_at(&pending, 2),
+        coverage_label_at(&pending, None, 2),
         "unknown (first use undecided)"
     );
     assert_eq!(pending.state(), "unknown");

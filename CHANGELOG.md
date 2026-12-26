@@ -15,6 +15,8 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- The `inventory` text no longer says "counted exactly for the last N" about
+  a row whose counting had ended before the report was written.
 - `inventory` could leave calls out of a row without saying so. A program that
   had the library loaded before p11scope set its probes lost every call it
   made until then, and its row read "counted exactly". The row now says that

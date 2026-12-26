@@ -604,7 +604,7 @@ fn native_counts_render_identically_in_json_jsonl_and_dashboard() {
     // Pager snapshot and dashboard frame: the same labels.
     let snapshot =
         render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Verbose);
-    let label = coverage_label_at(&edge.coverage, presentation.ended_ns);
+    let label = coverage_label_at(&edge.coverage, None, presentation.ended_ns);
     let line = snapshot
         .lines()
         .find(|line| {

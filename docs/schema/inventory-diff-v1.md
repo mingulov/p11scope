@@ -215,7 +215,8 @@ and population codes, never a false single-side presence.
 
 Absolute observation timestamps and capture-local IDs alone do not mark an
 application changed. Coverage ending becoming known versus null remains a
-coverage difference even though its timestamp value is not compared.
+coverage difference even though its timestamp value is not compared, except
+for `counted` rows: their end is a time and is not compared at all.
 Recorded timestamps remain in the side evidence. Deterministic ordering and
 ID normalization make source row/path reordering and consistent input-ID
 renaming immaterial to the report.

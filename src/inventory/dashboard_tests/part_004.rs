@@ -484,7 +484,7 @@ fn mixed_coverage_renders_identically_in_json_jsonl_and_dashboard() {
         // Snapshot and dashboard: one label, one compact count, one
         // activity — each derived from the same view.
         let label =
-            crate::inventory_present::coverage_label_at(&edge.coverage, presentation.ended_ns);
+            crate::inventory_present::coverage_label_at(&edge.coverage, None, presentation.ended_ns);
         let line = snapshot
             .lines()
             .find(|line| {

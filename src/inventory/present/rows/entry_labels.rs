@@ -294,7 +294,11 @@ pub(crate) fn observation_label_at(edge: &EdgeView, now_ns: u64) -> String {
         UseCoverage::Unknown(_) => {
             format!(
                 "Activity unknown; {}",
-                escape_controls(&coverage_label_at(&edge.coverage, now_ns))
+                escape_controls(&coverage_label_at(
+                    &edge.coverage,
+                    edge.counted_until_ns,
+                    now_ns
+                ))
             )
         }
     }

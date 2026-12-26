@@ -458,7 +458,7 @@ fn a_counted_edge_after_a_clean_pid_exit_names_the_exit_not_dropped_records() {
         "{coverage:?}"
     );
     assert_eq!(
-        crate::inventory_present::coverage_label_at(&coverage, 3_000),
+        crate::inventory_present::coverage_label_at(&coverage, None, 3_000),
         "counted until the PID target exited (lower bound)"
     );
 }
@@ -516,7 +516,7 @@ fn a_later_loss_after_a_clean_pid_exit_clears_the_exit_claim() {
         "{coverage:?}"
     );
     assert_eq!(
-        crate::inventory_present::coverage_label_at(&coverage, 3_000),
+        crate::inventory_present::coverage_label_at(&coverage, None, 3_000),
         "counted until the PID target exited (lower bound)"
     );
     // A later generic loss: an exec of the PID target the drain
@@ -540,7 +540,7 @@ fn a_later_loss_after_a_clean_pid_exit_clears_the_exit_claim() {
         "a later loss must clear the exit-only claim: {coverage:?}"
     );
     assert_ne!(
-        crate::inventory_present::coverage_label_at(&coverage, 3_000),
+        crate::inventory_present::coverage_label_at(&coverage, None, 3_000),
         "counted until the PID target exited (lower bound)"
     );
 }
@@ -616,7 +616,7 @@ fn a_later_lifecycle_loss_after_a_clean_pid_exit_clears_the_exit_claim() {
         "a later lifecycle loss must clear the exit-only claim: {coverage:?}"
     );
     assert_ne!(
-        crate::inventory_present::coverage_label_at(&coverage, 3_000),
+        crate::inventory_present::coverage_label_at(&coverage, None, 3_000),
         "counted until the PID target exited (lower bound)"
     );
 }
@@ -760,7 +760,7 @@ fn a_superseding_exit_proof_revokes_the_registry_exit_claim() {
         "a superseding exit proof must clear the exit-only claim: {coverage:?}"
     );
     assert_ne!(
-        crate::inventory_present::coverage_label_at(&coverage, 3_000),
+        crate::inventory_present::coverage_label_at(&coverage, None, 3_000),
         "counted until the PID target exited (lower bound)"
     );
     assert!(

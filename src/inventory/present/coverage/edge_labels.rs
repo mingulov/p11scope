@@ -10,14 +10,30 @@ use super::*;
 /// prove: witnessed use is "used", an unknown names its reason.
 /// Instants render relative to `now_ns` with units — raw monotonic
 /// nanoseconds never reach text (JSON keeps `*_ns` with its unit).
-pub(crate) fn coverage_label_at(coverage: &UseCoverage, now_ns: u64) -> String {
+/// `counted_until_ns` is the row's end once the counting has ended: a
+/// count that stopped is not told as running up to the report.
+pub(crate) fn coverage_label_at(
+    coverage: &UseCoverage,
+    counted_until_ns: Option<u64>,
+    now_ns: u64,
+) -> String {
     let ago = |then_ns: u64| crate::render::fmt_ns(Some(now_ns.saturating_sub(then_ns)));
+    let span = |since_ns: u64, until_ns: u64| {
+        crate::render::fmt_ns(Some(until_ns.saturating_sub(since_ns)))
+    };
     match coverage {
         UseCoverage::Counted {
             since_ns,
             lossy: false,
             ..
-        } => format!("counted exactly for the last {}", ago(*since_ns)),
+        } => match counted_until_ns {
+            None => format!("counted exactly for the last {}", ago(*since_ns)),
+            Some(until_ns) => format!(
+                "counted exactly for {} (counting ended {} ago)",
+                span(*since_ns, until_ns),
+                ago(until_ns)
+            ),
+        },
         UseCoverage::Counted {
             lossy: true,
             pid_exit: true,
@@ -27,10 +43,17 @@ pub(crate) fn coverage_label_at(coverage: &UseCoverage, now_ns: u64) -> String {
             since_ns,
             lossy: true,
             ..
-        } => format!(
-            "counted for the last {} (lossy: some records dropped)",
-            ago(*since_ns)
-        ),
+        } => match counted_until_ns {
+            None => format!(
+                "counted for the last {} (lossy: some records dropped)",
+                ago(*since_ns)
+            ),
+            Some(until_ns) => format!(
+                "counted for {} (counting ended {} ago; lossy: some records dropped)",
+                span(*since_ns, until_ns),
+                ago(until_ns)
+            ),
+        },
         UseCoverage::Witnessed { first_ns } => {
             format!("used, count unavailable (first use {} ago)", ago(*first_ns))
         }
@@ -43,7 +66,7 @@ pub(crate) fn coverage_label_at(coverage: &UseCoverage, now_ns: u64) -> String {
             until_ns: Some(until_ns),
         } => format!(
             "no use for {} (watch ended {} ago)",
-            crate::render::fmt_ns(Some(until_ns.saturating_sub(*since_ns))),
+            span(*since_ns, *until_ns),
             ago(*until_ns)
         ),
         UseCoverage::Unknown(reason) => format!("unknown ({})", reason.text()),
@@ -99,7 +122,7 @@ pub(crate) fn departed_early_label(
 /// "counted exactly" may stand alone while calls before the watch were
 /// missed.
 pub(crate) fn coverage_label_for_edge_at(edge: &EdgeView, now_ns: u64) -> String {
-    let base = coverage_label_at(&edge.coverage, now_ns);
+    let base = coverage_label_at(&edge.coverage, edge.counted_until_ns, now_ns);
     match early_window_label(edge) {
         Some(early) => format!("{base}; {early}"),
         None => base,

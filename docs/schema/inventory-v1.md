@@ -687,6 +687,9 @@ and never proves an app identity. See the app identity rows of
     it. That is the start of the last complete reading of the counters;
     a row with later calls that could not be added names the last
     reading that was, and a gap gives their number and the reason.
+    The text view then words the row as "counted exactly for X (counting
+    ended Y ago)", not "for the last": X runs from `since_ns` to
+    `until_ns`, and Y from `until_ns` to `observation.ended_ns`.
     `observation.counted_until_ns` gives this instant for the report as a
     whole: one reading takes the counters of all libraries, and it is the
     start of that reading, the earliest of them. A row whose own

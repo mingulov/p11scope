@@ -405,7 +405,7 @@ fn snapshot_and_json_agree_on_identities_states_totals_and_gaps() {
         assert!(
             line.ends_with(&format!(
                 " coverage {}",
-                coverage_label_at(&edge_view.coverage, presentation.ended_ns)
+                coverage_label_at(&edge_view.coverage, None, presentation.ended_ns)
             )),
             "{line}"
         );

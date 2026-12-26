@@ -563,3 +563,49 @@ fn concise_inventory_names_deferred_at_stop_total() {
         "concise totals the stop-summary deferrals: {out}"
     );
 }
+
+/// Once the counting has ended, a counted row says for how long it counted
+/// and how long ago that ended, not that it has counted until the report.
+#[test]
+fn counted_rows_say_when_the_counting_ended() {
+    const S: u64 = 1_000_000_000;
+    for (count, lossy, expected) in [
+        (9, false, "counted exactly for 4.00s (counting ended 3.00s ago)"),
+        (0, false, "counted exactly for 4.00s (counting ended 3.00s ago)"),
+        (
+            9,
+            true,
+            "counted for 4.00s (counting ended 3.00s ago; lossy: some records dropped)",
+        ),
+    ] {
+        let harness = varied_harness();
+        let mut presentation = capture_for(&harness, &harness.render());
+        presentation.edges.truncate(1);
+        presentation.ended_ns = 10 * S;
+        let edge = &mut presentation.edges[0];
+        edge.entry_count = count;
+        edge.coverage = UseCoverage::Counted {
+            since_ns: 3 * S,
+            lossy,
+            pid_exit: false,
+        };
+        edge.counted_until_ns = Some(7 * S);
+        edge.earlier_calls = None;
+        let text =
+            render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Verbose);
+        let mut told = vec![crate::inventory_dashboard::coverage_item(
+            &presentation,
+            &presentation.edges[0],
+        )];
+        // The application line gives the coverage only beside a zero count.
+        for start in ["edge ", "application "] {
+            if start == "edge " || count == 0 {
+                let line = text.lines().find(|line| line.starts_with(start));
+                told.push(line.unwrap_or_else(|| panic!("no {start:?}:\n{text}")).into());
+            }
+        }
+        for line in told {
+            assert!(line.ends_with(&format!("coverage {expected}")), "{line}");
+        }
+    }
+}

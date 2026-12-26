@@ -53,7 +53,11 @@ pub(in crate::inventory_present) fn render_verbose_edge(
         let _ = write!(
             out,
             "; coverage {}",
-            escape_controls(&coverage_label_at(&edge.coverage, presentation.ended_ns))
+            escape_controls(&coverage_label_at(
+                &edge.coverage,
+                edge.counted_until_ns,
+                presentation.ended_ns
+            ))
         );
     }
     out.push('\n');

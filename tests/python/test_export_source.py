@@ -1337,20 +1337,25 @@ class ExportSourceTests(unittest.TestCase):
         pristine = self.extracted_full(fixture, "fixed-input-pristine")
         cargo_home = self.base / "fixed input cargo home"
         cargo_home.mkdir(mode=0o700)
+        # The recipe binds what comes from outside, so these edits name an
+        # external package; the source rows are updated to match.
+        replaced = b'\n[replace]\n"extra:1.0.0" = { git = "https://example.invalid/extra" }\n'
+        locked = (b'\n[[package]]\nname = "extra"\nversion = "1.0.0"\n'
+                  b'source = "registry+https://example.invalid/index"\n')
         cases = (
-            ("root manifest", "Cargo.toml", "workspace lock or manifest"),
-            ("root lock", "Cargo.lock", "workspace lock or manifest"),
-            ("bpf manifest", "crates/ebpf/Cargo.toml", "workspace lock or manifest"),
-            ("bpf lock", "crates/ebpf/Cargo.lock", "workspace lock or manifest"),
-            ("sources", "third-party/sources.json", "sources manifest"),
-            ("patch", "third-party/patches/demo-1.0.0/value.patch", "package recipe"),
+            ("root manifest", "Cargo.toml", replaced, "workspace lock or manifest"),
+            ("root lock", "Cargo.lock", locked, "workspace lock or manifest"),
+            ("bpf manifest", "crates/ebpf/Cargo.toml", replaced, "workspace lock or manifest"),
+            ("bpf lock", "crates/ebpf/Cargo.lock", locked, "workspace lock or manifest"),
+            ("sources", "third-party/sources.json", b"\n", "sources manifest"),
+            ("patch", "third-party/patches/demo-1.0.0/value.patch", b"\n", "package recipe"),
         )
-        for index, (label, relative, needle) in enumerate(cases):
+        for index, (label, relative, added, needle) in enumerate(cases):
             with self.subTest(label=label):
                 case = self.base / f"fixed input {index}"
                 shutil.copytree(pristine, case, symlinks=True)
                 target = case / relative
-                target.write_bytes(target.read_bytes() + b"\n")
+                target.write_bytes(target.read_bytes() + added)
                 self.update_source_row(case, relative)
                 refused = self.validate_full(case, cargo_home)
                 self.assert_refused(refused, needle)

@@ -227,7 +227,6 @@ pub(crate) struct HistoryRows {
     pub fallbacks: CounterRow,
     pub recorroborated: CounterRow,
     pub conflicted: CounterRow,
-    pub scan_gap_tombstones: CounterRow,
     pub corroboration_tombstones: CounterRow,
     pub fallback_tombstones: CounterRow,
     pub selection_inventory: CounterRow,

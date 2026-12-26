@@ -138,7 +138,7 @@ fn a_counted_capacity_refusal_replaces_the_unpublished_closure_gap() {
         &[],
         &engine.publish.pinned,
         &mut counters,
-        &mut BTreeSet::new(),
+        &KnownModules::new(),
         &BTreeSet::new(),
         0,
         0,

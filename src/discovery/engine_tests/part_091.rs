@@ -237,10 +237,7 @@ fn automatic_exec_named_pid_end_receipt_refuses_foreign_stale_or_stopped_detach(
         record_object_skips(
             &mut engine.publish.plan,
             &engine.publish.counters.object_skips,
-            &mut engine
-                .publish.capture_facts
-                .visible_history_mut()
-                .scan_gap_tombstones,
+            &engine.publish.capture_facts.visible_history().modules,
         );
         assert_physical_gap_public_categories(&engine, &["static probe coverage gap incomplete"]);
     }
@@ -333,10 +330,7 @@ fn automatic_exec_named_pid_end_receipt_refuses_replacement_endpoint_selection()
     record_object_skips(
         &mut engine.publish.plan,
         &engine.publish.counters.object_skips,
-        &mut engine
-            .publish.capture_facts
-            .visible_history_mut()
-            .scan_gap_tombstones,
+        &engine.publish.capture_facts.visible_history().modules,
     );
     assert_physical_gap_public_categories(&engine, &["static probe coverage gap incomplete"]);
 }

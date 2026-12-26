@@ -656,10 +656,7 @@ fn learned_proof_gaps_seal_into_terminal_evidence() {
     record_object_skips(
         &mut engine.publish.plan,
         &engine.publish.counters.object_skips,
-        &mut engine
-            .publish.capture_facts
-            .visible_history_mut()
-            .scan_gap_tombstones,
+        &engine.publish.capture_facts.visible_history().modules,
     );
     let state = semantics::State::new(engine.plan());
     let ev = crate::run::evidence_for(

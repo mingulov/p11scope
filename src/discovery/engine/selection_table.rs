@@ -4,19 +4,17 @@
 
 use super::*;
 
+/// Every provider file the capture ever published, by its lasting number.
+pub(crate) type KnownModules = BTreeMap<plan::ModuleId, render::DiscoveredModule>;
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct CaptureHistory {
-    pub(super) modules: BTreeMap<plan::ModuleId, render::DiscoveredModule>,
+    pub(super) modules: KnownModules,
     pub(super) decoded: BTreeSet<DecodedOccurrence>,
     pub(super) surfaces: BTreeMap<SurfaceOccurrence, plan::SurfaceSummary>,
     pub(super) tables: BTreeMap<TableOccurrence, plan::TableSummary>,
     pub(super) skips: BTreeMap<DecodedOccurrence, Skipped>,
     pub(super) losses: BTreeMap<(String, String), Skipped>,
-    /// Scan gaps contradicted by a later same-path nonempty table; exact keys
-    /// keep persistent counters from resurrecting them after that table retires.
-    /// Written by `record_object_skips` on suppression and by `merge_current`;
-    /// read by both through `scan_gap_key`.
-    pub(super) scan_gap_tombstones: BTreeSet<(String, String)>,
     pub(super) refusals: BTreeMap<plan::ModuleId, (Skipped, plan::RefusalKind)>,
     /// At-capacity semantic lowerings, one high-water entry per module
     /// beside `refusals`: the module attached (partial coverage), so

@@ -70,19 +70,17 @@ fn object_skips_upsert_shape(
 /// Folds the counters' scan-gap rows into the published history
 /// losses under their dedup keys, newest text winning: a shape hit
 /// replaces the kept loss (never a second row, never a stale first
-/// count), and a contradicted gap tombstones instead.
+/// count). Answered gaps leave and stay out.
 pub(crate) fn fold_counter_skips_into_losses(
     losses: &mut std::collections::BTreeMap<(String, String), Skipped>,
-    tombstones: &mut std::collections::BTreeSet<(String, String)>,
+    known: &KnownModules,
     counters_skips: &[Skipped],
     modules: &[plan::ModuleSummary],
 ) {
+    losses.retain(|_, skipped| !scan_gap_answered(known, modules, skipped));
     for skipped in counters_skips {
-        let key = scan_gap_key(skipped);
-        if scan_gap_this_capture_attached(modules, skipped) {
-            tombstones.insert(key);
-        } else if !tombstones.contains(&key) {
-            losses.insert(key, skipped.clone());
+        if !scan_gap_answered(known, modules, skipped) {
+            losses.insert(scan_gap_key(skipped), skipped.clone());
         }
     }
 }

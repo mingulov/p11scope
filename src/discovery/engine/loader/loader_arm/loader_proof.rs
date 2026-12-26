@@ -4,22 +4,36 @@
 
 use super::*;
 
-/// A scan gap is contradicted only when the capture ends up attaching a full
-/// table for the same path. This covers a module that was not mapped and one
-/// that was mapped but empty in file-backed data; both can race a later load.
-/// Judged by capture end, like §4.12 corroboration. Every other scan loss, and
-/// a module that really did stay empty, is untouched.
-pub(in crate::discovery::engine) fn scan_gap_this_capture_attached(
-    modules: &[plan::ModuleSummary],
+/// Whether the capture has since found what this scan gap says is missing.
+/// "Not mapped" is answered by any file with a table at the path. "No table
+/// was found" is about one file, and another container may hold another file
+/// at the same path: only when every file seen there has its table is no
+/// file's gap left. `known` holds every file the capture ever published, so an
+/// answer outlives its program; before the first publication the plan decides.
+pub(in crate::discovery::engine) fn scan_gap_answered(
+    known: &KnownModules,
+    planned: &[plan::ModuleSummary],
     skip: &Skipped,
 ) -> bool {
-    (skip.reason == "not mapped in the target"
-        || skip
-            .reason
-            .contains("no function table was found in its file-backed data"))
-        && modules.iter().any(|module| {
-            module.path == skip.subject && module.tables.iter().any(|table| table.entries > 0)
-        })
+    let one_is_enough = skip.reason == HINT_NOT_MAPPED_REASON;
+    if !one_is_enough && !skip.reason.contains(NO_TABLE_FOUND_MARKER) {
+        return false;
+    }
+    let has_table = |tables: &[plan::TableSummary]| tables.iter().any(|table| table.entries > 0);
+    let mut files: Vec<bool> = known
+        .values()
+        .filter(|module| module.path == skip.subject)
+        .map(|module| has_table(&module.tables))
+        .collect();
+    if one_is_enough || files.is_empty() {
+        files.extend(
+            planned
+                .iter()
+                .filter(|module| module.path == skip.subject)
+                .map(|module| has_table(&module.tables)),
+        );
+    }
+    files.contains(&true) && (one_is_enough || !files.contains(&false))
 }
 /// Whether every retained object `module` names — its own file and
 /// every table-entry target — still matches its pin. An object with

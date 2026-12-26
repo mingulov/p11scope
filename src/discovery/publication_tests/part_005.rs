@@ -78,14 +78,13 @@ fn broad_refuses_whole_when_validated_set_exceeds_budget() {
         forward_verified: vec![vec![false; per_table as usize]; 4],
     };
     let mut selected_counters = DiscoveryCounters::default();
-    let mut tombstones = BTreeSet::new();
     let selected = build_current_plan(
         std::slice::from_ref(&module),
         &[],
         &[],
         &PinnedObjects::empty(),
         &mut selected_counters,
-        &mut tombstones,
+        &KnownModules::new(),
         &BTreeSet::new(),
         0,
         0,
@@ -108,7 +107,7 @@ fn broad_refuses_whole_when_validated_set_exceeds_budget() {
         &[],
         &PinnedObjects::empty(),
         &mut broad_counters,
-        &mut tombstones,
+        &KnownModules::new(),
         &BTreeSet::new(),
         0,
         0,
@@ -180,7 +179,7 @@ fn broad_refuses_whole_when_validated_set_exceeds_budget() {
         &[],
         &PinnedObjects::empty(),
         &mut mixed_counters,
-        &mut tombstones,
+        &KnownModules::new(),
         &BTreeSet::new(),
         0,
         0,

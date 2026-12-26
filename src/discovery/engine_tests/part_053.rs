@@ -6,8 +6,8 @@
 /// must publish), fresh-derivation misses with empty and nonempty deltas
 /// (which publish their rebuilt fields), loader-pin folds, a retirement,
 /// a staged transaction, an unresolvable merge, a scan-gap skip, records
-/// queued mid-batch, a contradicted counter (which publishes via the
-/// revision leg: the fold drops it but the merge tombstones it), and a
+/// queued mid-batch, an answered scan gap in the counters (which publishes
+/// via the revision leg), and a
 /// selection loss between stationary arms (which publishes the same
 /// way). Every step must leave identical published state; merge/project
 /// counts pin whether the step's gate fired, so neither a stuck-open nor
@@ -474,12 +474,11 @@ fn publish_deferral_matches_full_publication_step_for_step() {
         assert!(queued.is_empty(), "the queued records fully dispatch");
     }
     assert_publish_deferral_evidence_equal(&deferred, &full);
-    // Step 11: a contradicted counter publishes on both via the revision
+    // Step 11: an answered counter publishes on both via the revision
     // leg: the scan gap names an attached path, so the finalize fold
     // drops it and plan identity holds — but the push dirtied the
-    // revision (as production pushes do), and the merge would tombstone
-    // it in history. Pin the dirty explicitly: a bare counter push
-    // without it would be an unfaithful fixture.
+    // revision (as production pushes do). Pin the dirty explicitly: a bare
+    // counter push without it would be an unfaithful fixture.
     let fixture = LoaderPlanningFixture::new();
     let (mut deferred, mut full) = clean_deferral_pair(&fixture);
     for engine in [&mut deferred, &mut full] {
@@ -490,7 +489,7 @@ fn publish_deferral_matches_full_publication_step_for_step() {
                 .object_skips
                 .iter()
                 .any(|skip| skip.subject == subject),
-            "the contradicted gap is a new counter"
+            "the answered gap is a new counter"
         );
         engine.publish.counters.object_skips.push(Skipped {
             subject,

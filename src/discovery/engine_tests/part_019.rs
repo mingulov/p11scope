@@ -506,40 +506,35 @@ fn an_empty_scan_pass_is_not_a_loss_once_the_capture_attaches_that_table() {
     let attached = empty_scan("/opt/p11.so");
     let never_attached = empty_scan("/opt/other.so");
 
-    let mut tombstones = BTreeSet::new();
-    record_object_skips(
-        &mut plan,
-        &[attached.clone(), never_attached.clone()],
-        &mut tombstones,
-    );
+    let mut known = KnownModules::new();
+    record_object_skips(&mut plan, &[attached.clone(), never_attached.clone()], &known);
     assert_eq!(
         plan.skipped,
         vec![never_attached.clone()],
         "a module this capture attached a table in has no empty scan to show; \
              one it never attached still does"
     );
-    assert!(
-        tombstones.contains(&scan_gap_key(&attached))
-            && !tombstones.contains(&scan_gap_key(&never_attached)),
-        "only the contradicted gap is tombstoned: {tombstones:?}"
-    );
 
     // …and the plan's skip list is only rebuilt when its sources are, so a
     // record an earlier batch made while the module was still empty has to
     // be re-judged, not just kept out.
-    plan.skipped = vec![attached, never_attached.clone()];
-    record_object_skips(&mut plan, &[], &mut tombstones);
-    assert_eq!(plan.skipped, vec![never_attached]);
+    plan.skipped = vec![attached.clone(), never_attached.clone()];
+    record_object_skips(&mut plan, &[], &known);
+    assert_eq!(plan.skipped, vec![never_attached.clone()]);
 
-    // …and the suppression outlives the retirement that empties the terminal
-    // plan: a terminal record of the gap the counters still carry must not
-    // resurrect it.
+    // …and the published file outlives the retirement that empties the
+    // terminal plan: a terminal record of the gap the counters still carry
+    // must not resurrect it.
+    let mut published = merged_module(vec!["scan"]);
+    published.path = attached.subject.clone();
+    published.tables = plan.modules[0].tables.clone();
+    known.insert(published.id, published);
     plan.modules.clear();
     plan.slots.clear();
-    record_object_skips(&mut plan, &[empty_scan("/opt/p11.so")], &mut tombstones);
+    record_object_skips(&mut plan, &[attached], &known);
     assert_eq!(
         plan.skipped,
-        vec![empty_scan("/opt/other.so")],
+        vec![never_attached],
         "a retired attached table keeps its gap suppressed"
     );
 }

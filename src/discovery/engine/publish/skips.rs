@@ -129,7 +129,7 @@ impl PublishState {
         record_object_skips(
             &mut self.plan,
             &self.counters.object_skips,
-            &mut self.capture_facts.visible_history_mut().scan_gap_tombstones,
+            &self.capture_facts.visible_history().modules,
         );
         report_new_gaps(&mut self.capture_facts.told_gaps, &self.plan.skipped);
         self.plan.skipped != before
@@ -140,31 +140,26 @@ impl PublishState {
         record_object_skips(
             plan,
             &self.counters.object_skips,
-            &mut self.capture_facts.visible_history_mut().scan_gap_tombstones,
+            &self.capture_facts.visible_history().modules,
         );
         // A plan that is never committed has gaps of its own.
         report_new_gaps(&mut self.capture_facts.told_gaps, &plan.skipped);
     }
 
     /// Files the first rebuild's skips into its plan: its counters are not
-    /// committed yet, but the contradicted shapes are kept here.
+    /// committed yet.
     pub(in crate::discovery::engine) fn record_skips_into(
-        &mut self,
+        &self,
         plan: &mut plan::AttachPlan,
         skips: &[Skipped],
     ) {
-        record_object_skips(
-            plan,
-            skips,
-            &mut self.capture_facts.visible_history_mut().scan_gap_tombstones,
-        );
+        record_object_skips(plan, skips, &self.capture_facts.visible_history().modules);
     }
 
-    /// Builds the first rebuild's plan against the contradicted shapes
-    /// kept here: a gap this plan contradicts is remembered as contradicted.
+    /// Builds the first rebuild's plan without the gaps already answered.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::discovery::engine) fn build_current_plan(
-        &mut self,
+        &self,
         modules: &[ReconciledModule],
         manifests: &[Manifest],
         prearm: &[plan::PrearmPlanPiece],
@@ -184,7 +179,7 @@ impl PublishState {
             prearm,
             pinned,
             counters,
-            &mut self.capture_facts.visible_history_mut().scan_gap_tombstones,
+            &self.capture_facts.visible_history().modules,
             corroborated,
             identity_mismatches,
             manifest_fallbacks,

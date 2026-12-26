@@ -15,6 +15,9 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- With different library files at one path, as in two containers, a report
+  could say "complete" although the function table of one of them was never
+  found and its program had ended. That gap now stays in the report.
 - `inventory --cgroup` counted no library in a pass in which one library's
   file had changed, was deleted or could not be read. Only that file is now
   left out and named in the report, as without `--cgroup`.

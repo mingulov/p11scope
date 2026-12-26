@@ -39,6 +39,8 @@ mod quantum_prefault;
 mod resume_arm;
 #[path = "reuse_fence_tests.rs"]
 mod reuse_fence;
+#[path = "engine_tests/same_path_gaps.rs"]
+mod same_path_gaps;
 #[path = "tabled_readiness_tests.rs"]
 mod tabled_readiness;
 include!("engine_tests/part_003.rs");

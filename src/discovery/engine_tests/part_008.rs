@@ -396,15 +396,14 @@ fn shared_scope_capture_starts_when_every_module_is_refused() {
     own_all_raws(&mut pins);
     let (modules, skipped) = bind_scanned_modules(std::slice::from_ref(&raw), &mut pins);
     assert!(skipped.is_empty(), "{skipped:?}");
-    let mut tombstones = BTreeSet::new();
-    let mut build = |scope| {
+    let build = |scope| {
         build_current_plan(
             &modules,
             &[],
             &[],
             &pins,
             &mut DiscoveryCounters::default(),
-            &mut tombstones,
+            &KnownModules::new(),
             &BTreeSet::new(),
             0,
             0,
@@ -461,7 +460,7 @@ fn named_capture_starts_beside_an_unpublished_closure_alone() {
         &[],
         &engine.publish.pinned,
         &mut counters,
-        &mut BTreeSet::new(),
+        &KnownModules::new(),
         &BTreeSet::new(),
         0,
         0,
@@ -557,7 +556,7 @@ fn named_capture_startup_twins_beside_an_unpublished_closure() {
             &[],
             pins,
             &mut DiscoveryCounters::default(),
-            &mut BTreeSet::new(),
+            &KnownModules::new(),
             &BTreeSet::new(),
             0,
             0,
@@ -625,10 +624,7 @@ fn capture_facts_keep_a_manifest_only_capacity_refusal() {
         &[],
         &engine.publish.pinned,
         &mut counters,
-        &mut engine
-            .publish.capture_facts
-            .visible_history_mut()
-            .scan_gap_tombstones,
+        &engine.publish.capture_facts.visible_history().modules,
         &BTreeSet::new(),
         0,
         0,

@@ -377,9 +377,8 @@ fn p2_retained_scan_error_keeps_counters_and_survives_attachment() {
             },
             exports_agreeing: (source != "manifest").then_some(0),
         });
-        let mut tombstones = BTreeSet::new();
-        record_object_skips(&mut plan, std::slice::from_ref(&refusal), &mut tombstones);
-        record_object_skips(&mut plan, &[], &mut tombstones);
+        record_object_skips(&mut plan, std::slice::from_ref(&refusal), &KnownModules::new());
+        record_object_skips(&mut plan, &[], &KnownModules::new());
         assert_eq!(
             plan.skipped.as_slice(),
             std::slice::from_ref(&refusal),
@@ -427,8 +426,7 @@ fn an_object_the_scan_could_not_read_is_published_not_only_printed() {
         "the module published no table, so nothing else records the loss: {:?}",
         plan.skipped
     );
-    let mut tombstones = BTreeSet::new();
-    record_object_skips(&mut plan, &skips, &mut tombstones);
+    record_object_skips(&mut plan, &skips, &KnownModules::new());
     assert_eq!(
         plan.skipped, skips,
         "the actual skip is transferred exactly"
@@ -447,7 +445,7 @@ fn an_object_the_scan_could_not_read_is_published_not_only_printed() {
         .chain([other.clone()])
         .collect();
     let mut plan = plan::build_from_reconciled_modules(&reconciled);
-    record_object_skips(&mut plan, &mixed, &mut tombstones);
+    record_object_skips(&mut plan, &mixed, &KnownModules::new());
     // Canonical (subject, reason) order matches the merge's losses-map
     // order, so a commit reproduces its predecessor instead of
     // flip-flopping against projection; the dedupe still collapses the

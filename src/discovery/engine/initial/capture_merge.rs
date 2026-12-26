@@ -561,19 +561,9 @@ impl CaptureFacts {
             }
         }
 
-        let retired_scan_gaps: Vec<_> = history
-            .losses
-            .iter()
-            .filter(|(_, skipped)| scan_gap_this_capture_attached(&plan.modules, skipped))
-            .map(|(key, _)| key.clone())
-            .collect();
-        for key in retired_scan_gaps {
-            history.losses.remove(&key);
-            history.scan_gap_tombstones.insert(key);
-        }
         skip_dedup::fold_counter_skips_into_losses(
             &mut history.losses,
-            &mut history.scan_gap_tombstones,
+            &history.modules,
             &counters.object_skips,
             &plan.modules,
         );

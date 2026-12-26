@@ -129,9 +129,7 @@ pub(super) fn resolve_prearm_pieces(
 }
 
 /// The dedup identity of a scan gap: subject plus reason shape (the
-/// exact text for non-enrolled reasons). `record_object_skips` and
-/// `merge_current` share this shape so a tombstone one writes the other
-/// reads; a drift between the two would resurrect retired gaps.
+/// exact text for non-enrolled reasons).
 pub(crate) fn scan_gap_key(skip: &Skipped) -> (String, String) {
     skip_dedup::skipped_dedup_key(&skip.subject, &skip.reason)
 }
@@ -143,43 +141,22 @@ pub(crate) fn scan_gap_key(skip: &Skipped) -> (String, String) {
 pub(crate) fn record_object_skips(
     plan: &mut plan::AttachPlan,
     skips: &[Skipped],
-    tombstones: &mut BTreeSet<(String, String)>,
+    known: &KnownModules,
 ) {
-    // Judged by capture end, so what an earlier batch already recorded is
-    // re-judged too: the plan's skip list is only rebuilt when its sources are.
-    // A gap contradicted once — the capture attached a full same-path table —
-    // stays contradicted: the tombstone outlives the retirement that empties
-    // the terminal plan, so a terminal record cannot resurrect the gap the
-    // persistent counters still carry.
+    // What an earlier batch recorded is judged again too: the plan's skip
+    // list is only rebuilt when its sources are.
     let modules = std::mem::take(&mut plan.modules);
-    plan.skipped.retain(|skip| {
-        let key = scan_gap_key(skip);
-        if scan_gap_this_capture_attached(&modules, skip) {
-            tombstones.insert(key);
-            return false;
-        }
-        !tombstones.contains(&key)
-    });
+    plan.skipped
+        .retain(|skip| !scan_gap_answered(known, &modules, skip));
     // Newly visible loss records in canonical (subject, reason) order —
     // the merge folds counters into a keyed losses map and projection
     // emits that map's order, so arrival order here would flip-flop
     // against projection order every arm and no commit could ever
     // reproduce its predecessor. Already-recorded entries keep their
     // positions; a late out-of-order arrival heals with one publish.
-    // Tombstoned and newly contradicted gaps stay out, as above.
     let mut new: Vec<&Skipped> = skips
         .iter()
-        .filter(|skip| {
-            let key = scan_gap_key(skip);
-            if tombstones.contains(&key) {
-                return false;
-            }
-            if scan_gap_this_capture_attached(&modules, skip) {
-                tombstones.insert(key);
-                return false;
-            }
-            !plan.skipped.contains(skip)
-        })
+        .filter(|skip| !scan_gap_answered(known, &modules, skip) && !plan.skipped.contains(skip))
         .collect();
     new.sort_by(|a, b| (&a.subject, &a.reason).cmp(&(&b.subject, &b.reason)));
     new.dedup();

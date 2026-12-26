@@ -120,10 +120,7 @@ fn global_retirement_unknown_without_count_remains_concrete_partial_in_public_ou
         record_object_skips(
             &mut engine.publish.plan,
             &engine.publish.counters.object_skips,
-            &mut engine
-                .publish.capture_facts
-                .visible_history_mut()
-                .scan_gap_tombstones,
+            &engine.publish.capture_facts.visible_history().modules,
         );
         assert_eq!(engine.capture_facts().attach_gap_ms(), None);
         assert_physical_gap_public_categories(&engine, &["static probe coverage gap incomplete"]);

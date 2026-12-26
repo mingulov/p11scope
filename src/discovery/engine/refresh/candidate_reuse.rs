@@ -45,7 +45,7 @@ impl FirstInputs {
 /// The committed state a candidate reads, taken after the first admission.
 pub(super) struct CandidateInputState {
     plan: Option<plan::PlanFence>,
-    facts: (u32, usize, usize, bool),
+    facts: (u32, usize, bool),
     /// The skip rows themselves: an upsert can replace a row's reason
     /// without changing their number.
     counters: (Vec<Skipped>, usize, usize),
@@ -68,14 +68,13 @@ impl CandidateInputState {
             && self.counters == Self::counters(engine)
     }
 
-    /// The stable module numbers, the scan gaps and whether facts are staged.
+    /// The stable module numbers and whether facts are staged.
     /// The facts revision is not an input: every scan advances it.
-    fn facts(engine: &Engine) -> (u32, usize, usize, bool) {
+    fn facts(engine: &Engine) -> (u32, usize, bool) {
         let facts = engine.publish.capture_facts();
         (
             facts.next_module_id,
             facts.module_ids.len(),
-            facts.visible_history().scan_gap_tombstones.len(),
             facts.staged.is_none(),
         )
     }

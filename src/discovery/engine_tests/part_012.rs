@@ -284,7 +284,6 @@ fn history_memory_lens_moves_with_recorded_sets() {
         zero.rows.fallbacks,
         zero.rows.recorroborated,
         zero.rows.conflicted,
-        zero.rows.scan_gap_tombstones,
         zero.rows.corroboration_tombstones,
         zero.rows.fallback_tombstones,
         zero.rows.selection_inventory,
@@ -411,9 +410,6 @@ fn history_memory_lens_moves_with_recorded_sets() {
         .insert(crate::plan::ModuleId(2), Corroboration::Agreed);
     history.conflicted.insert(crate::plan::ModuleId(3));
     history
-        .scan_gap_tombstones
-        .insert(("a".to_string(), "b".to_string()));
-    history
         .corroboration_tombstones
         .insert(crate::plan::ModuleId(4));
     history.fallback_tombstones.insert((3, 4));
@@ -469,7 +465,6 @@ fn history_memory_lens_moves_with_recorded_sets() {
     assert_eq!(lens.rows.fallbacks.len, 1);
     assert_eq!(lens.rows.recorroborated.len, 1);
     assert_eq!(lens.rows.conflicted.len, 1);
-    assert_eq!(lens.rows.scan_gap_tombstones.len, 1);
     assert_eq!(lens.rows.corroboration_tombstones.len, 1);
     assert_eq!(lens.rows.fallback_tombstones.len, 1);
     assert_eq!(lens.rows.selection_inventory.len, 1);

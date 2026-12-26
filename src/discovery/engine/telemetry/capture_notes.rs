@@ -176,11 +176,6 @@ impl Engine {
                     size_of::<plan::ModuleId>(),
                     HEAP_MAP_ENTRY,
                 ),
-                scan_gap_tombstones: counter_row(
-                    history.scan_gap_tombstones.len(),
-                    size_of::<(String, String)>(),
-                    HEAP_MAP_ENTRY,
-                ),
                 corroboration_tombstones: counter_row(
                     history.corroboration_tombstones.len(),
                     size_of::<plan::ModuleId>(),

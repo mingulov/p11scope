@@ -51,14 +51,13 @@ fn corroboration_marks_the_exact_reconciled_object_not_the_raw_key_peer() {
     let first = module(ProcessViewId::for_test(0), PinnedObjectId(100), "/first.so", 0x10);
     let second = module(ProcessViewId::for_test(0), PinnedObjectId(200), "/second.so", 0x20);
     let mut counters = DiscoveryCounters::default();
-    let mut tombstones = BTreeSet::new();
     let plan = build_current_plan(
         &[first, second],
         &[],
         &[],
         &PinnedObjects::empty(),
         &mut counters,
-        &mut tombstones,
+        &KnownModules::new(),
         // The exact final object, not its equal-key peer, owns the outcome.
         &[PinnedObjectId(200)].into_iter().collect(),
         0,

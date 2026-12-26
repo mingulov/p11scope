@@ -946,9 +946,16 @@ fn deferral_upserts_reach_plan_and_losses_with_newest_text() {
     }
     .skipped("process maps sweep");
     let mut plan = plan::AttachPlan::from_slots(vec![]);
-    let mut tombstones = BTreeSet::new();
-    record_object_skips(&mut plan, std::slice::from_ref(&first), &mut tombstones);
-    record_object_skips(&mut plan, std::slice::from_ref(&second), &mut tombstones);
+    record_object_skips(
+        &mut plan,
+        std::slice::from_ref(&first),
+        &KnownModules::new(),
+    );
+    record_object_skips(
+        &mut plan,
+        std::slice::from_ref(&second),
+        &KnownModules::new(),
+    );
     assert_eq!(plan.skipped.len(), 1, "one plan row: {:?}", plan.skipped);
     assert_eq!(
         first.reason,
@@ -961,11 +968,10 @@ fn deferral_upserts_reach_plan_and_losses_with_newest_text() {
         "plan carries newest text"
     );
     let mut losses = BTreeMap::new();
-    let mut loss_tombstones = BTreeSet::new();
-    fold_counter_skips_into_losses(&mut losses, &mut loss_tombstones, &[first], &[]);
+    fold_counter_skips_into_losses(&mut losses, &KnownModules::new(), &[first], &[]);
     fold_counter_skips_into_losses(
         &mut losses,
-        &mut loss_tombstones,
+        &KnownModules::new(),
         std::slice::from_ref(&second),
         &[],
     );

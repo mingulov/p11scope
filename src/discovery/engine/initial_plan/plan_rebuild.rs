@@ -11,7 +11,7 @@ pub(in crate::discovery::engine) fn build_current_plan(
     prearm: &[plan::PrearmPlanPiece],
     pinned: &PinnedObjects,
     counters: &mut DiscoveryCounters,
-    tombstones: &mut BTreeSet<(String, String)>,
+    known: &KnownModules,
     corroborated: &BTreeSet<PinnedObjectId>,
     identity_mismatches: usize,
     manifest_fallbacks: usize,
@@ -32,7 +32,7 @@ pub(in crate::discovery::engine) fn build_current_plan(
         admission_scope,
         counter_hint,
     );
-    record_object_skips(&mut plan, &counters.object_skips, tombstones);
+    record_object_skips(&mut plan, &counters.object_skips, known);
     for object in corroborated {
         if let Some(summary) = plan
             .modules

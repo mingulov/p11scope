@@ -563,7 +563,16 @@ fn raw_scan_facts_decline_past_tables_with_a_cacheable_gap() {
     // Tables past the retention: the anchors cannot prove, so the
     // scan declines with a gate-family refusal the scan caches per
     // file identity — a named gap, never a silent skip or a crash.
-    let error = metered(|m| read_raw_scan_facts_bounded(&file, WANTED, u64::MAX, m)).unwrap_err();
+    let error = metered(|m| {
+        read_raw_scan_facts_bounded(
+            &file,
+            WANTED,
+            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            u64::MAX,
+            m,
+        )
+    })
+    .unwrap_err();
     assert!(
         error.starts_with("ELF tables are past the "),
         "the decline names the retention: {error}"
@@ -611,7 +620,16 @@ fn sparse_two_gig_provider_proves_without_following_stat() {
     let needed = metered(|m| needed_libraries(&file, m)).unwrap();
     assert!(needed.iter().any(|name| name == "libc.so.6"), "{needed:?}");
     // Small tables in a huge file parse complete from the prefix.
-    let facts = metered(|m| read_raw_scan_facts_bounded(&file, WANTED, u64::MAX, m)).unwrap();
+    let facts = metered(|m| {
+        read_raw_scan_facts_bounded(
+            &file,
+            WANTED,
+            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            u64::MAX,
+            m,
+        )
+    })
+    .unwrap();
     assert!(
         facts
             .exports
@@ -903,7 +921,16 @@ fn fifo_facts_refuse_without_reading() {
         .unwrap();
     metered(|m| read_export_facts(&file, WANTED, m)).unwrap_err();
     metered(|m| needed_libraries(&file, m)).unwrap_err();
-    metered(|m| read_raw_scan_facts_bounded(&file, WANTED, u64::MAX, m)).unwrap_err();
+    metered(|m| {
+        read_raw_scan_facts_bounded(
+            &file,
+            WANTED,
+            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            u64::MAX,
+            m,
+        )
+    })
+    .unwrap_err();
 }
 
 /// Savant F3 (fix4 ruling B), ruling (a): the raw-scan fast path runs
@@ -916,8 +943,15 @@ fn rawscan_fast_path_charges_hash_proof_io() {
     let d = tmpdir("rawscan-hash-charge");
     let path = gcc_provider(&d);
     let file = std::fs::File::open(&path).unwrap();
-    let (meta, meta_spend) =
-        ProofMeter::tallied(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m));
+    let (meta, meta_spend) = ProofMeter::tallied(|m| {
+        read_raw_scan_facts_bounded(
+            &file,
+            &[],
+            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            u64::MAX,
+            m,
+        )
+    });
     meta.unwrap();
     assert_eq!(
         meta_spend,
@@ -925,8 +959,15 @@ fn rawscan_fast_path_charges_hash_proof_io() {
         "metadata-only spends nothing"
     );
     let file = std::fs::File::open(&path).unwrap();
-    let (named, spend) =
-        ProofMeter::tallied(|m| read_raw_scan_facts_bounded(&file, WANTED, u64::MAX, m));
+    let (named, spend) = ProofMeter::tallied(|m| {
+        read_raw_scan_facts_bounded(
+            &file,
+            WANTED,
+            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            u64::MAX,
+            m,
+        )
+    });
     assert_eq!(named.unwrap().exports.len(), 1, "the getter resolves");
     assert!(
         spend.bytes > 0 && spend.steps > 0 && !spend.exhausted,
@@ -942,12 +983,21 @@ fn rawscan_metadata_only_charges_no_hash_proof() {
     let d = tmpdir("rawscan-meta-no-proof");
     let path = gcc_provider(&d);
     let file = std::fs::File::open(&path).unwrap();
-    let meta = metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m)).unwrap();
+    let meta = metered(|m| {
+        read_raw_scan_facts_bounded(
+            &file,
+            &[],
+            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            u64::MAX,
+            m,
+        )
+    })
+    .unwrap();
     let file = std::fs::File::open(&path).unwrap();
     let snapshot = metered(|m| {
         scopekit_elf::ElfSnapshot::read(&file)
             .unwrap()
-            .raw_scan_facts(&[], m)
+            .raw_scan_facts(&[], &p11scope_manifest::validate::INTERFACE_GETTER_NAMES, m)
     })
     .unwrap();
     assert_eq!(

@@ -60,6 +60,7 @@ fn needed_libraries_scattered(
         file,
         |file, bytes, offset| file.read_at(bytes, offset),
         &[],
+        &[],
         meter,
     )?;
     if proof.ranged.has_dynamic_segment && meter.exhausted() {

@@ -452,7 +452,14 @@ fn overlapping_load_over_the_dynamic_array_refuses_on_both_arms() {
             // names asked (no proof runs): never facts from an
             // ambiguous mapping.
             assert_eq!(
-                metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m)).unwrap_err(),
+                metered(|m| read_raw_scan_facts_bounded(
+                    &file,
+                    &[],
+                    &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+                    u64::MAX,
+                    m
+                ))
+                .unwrap_err(),
                 scopekit_elf::LOADER_LAYOUT_REFUSAL,
                 "{shape} ranged={ranged}"
             );
@@ -471,13 +478,29 @@ fn overlapping_load_over_the_dynamic_array_refuses_on_both_arms() {
     patch_bytes(&path, &[(64 + 3 * 56, &phdr), (176, &0u32.to_le_bytes())]);
     let file = std::fs::File::open(&path).unwrap();
     assert_eq!(
-        metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m)).unwrap_err(),
+        metered(|m| read_raw_scan_facts_bounded(
+            &file,
+            &[],
+            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            u64::MAX,
+            m
+        ))
+        .unwrap_err(),
         scopekit_elf::LOADER_LAYOUT_REFUSAL,
         "no dynamic segment"
     );
     let plain = write_needed_views(&d, "needed-overlap-control.so", "libsection.so", false);
     let file = std::fs::File::open(&plain).unwrap();
-    assert!(metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m)).is_ok());
+    assert!(
+        metered(|m| read_raw_scan_facts_bounded(
+            &file,
+            &[],
+            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            u64::MAX,
+            m
+        ))
+        .is_ok()
+    );
 }
 
 /// Devin fix10 F2: glibc keeps the LAST `PT_DYNAMIC`, every reader
@@ -513,7 +536,14 @@ fn a_second_dynamic_segment_refuses_on_both_arms() {
             assert!(!authoritative, "the export proof doubts");
         }
         assert_eq!(
-            metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m)).unwrap_err(),
+            metered(|m| read_raw_scan_facts_bounded(
+                &file,
+                &[],
+                &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+                u64::MAX,
+                m
+            ))
+            .unwrap_err(),
             scopekit_elf::LOADER_LAYOUT_REFUSAL,
             "ranged={ranged}"
         );

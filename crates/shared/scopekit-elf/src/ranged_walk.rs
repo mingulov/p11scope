@@ -153,16 +153,20 @@ fn ranged_load_memory_contains(loads: &[RangedLoad], address: u64, end: u64) -> 
 
 /// The exports walk over fetched bytes, mirroring
 /// `exports_matching_in_object`: dynamic symbols in table order,
-/// unreadable names fault, getter names record whatever their type,
+/// unreadable names fault, marker names record whatever their type,
 /// wanted definitions translate (untranslatable ones fault), and the
 /// match cap faults past it while the walk continues. Truncated
 /// spans fault up front: found positives stay sound, misses doubt.
-pub(crate) fn ranged_export_walk(ranged: &RangedElf, wanted: &[&str]) -> crate::ExportWalk {
+pub(crate) fn ranged_export_walk(
+    ranged: &RangedElf,
+    wanted: &[&str],
+    markers: &[&str],
+) -> crate::ExportWalk {
     let loader = ranged.loader_view();
     let mut found = Vec::new();
     let mut definitions = Vec::new();
     let mut uncovered = false;
-    let mut getter_present = false;
+    let mut marker_present = false;
     let mut duplicate_flood = false;
     let mut witness_fault = ranged.dynsym_table == RangedTable::Truncated
         || ranged.dynstr_table == RangedTable::Truncated;
@@ -177,8 +181,8 @@ pub(crate) fn ranged_export_walk(ranged: &RangedElf, wanted: &[&str]) -> crate::
             witness_fault = true;
             continue;
         };
-        if name == "C_GetInterface" || name == "C_GetInterfaceList" {
-            getter_present = true;
+        if markers.contains(&name) {
+            marker_present = true;
         }
         if !wanted.contains(&name) {
             continue;
@@ -215,7 +219,7 @@ pub(crate) fn ranged_export_walk(ranged: &RangedElf, wanted: &[&str]) -> crate::
     crate::ExportWalk {
         exports: found,
         definition_exports: definitions,
-        getter_present,
+        marker_present,
         witness_fault,
         duplicate_flood,
         uncovered,

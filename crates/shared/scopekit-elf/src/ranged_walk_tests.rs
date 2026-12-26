@@ -58,12 +58,12 @@ fn ranged_walks_match_object_on_real_files() {
         let wanted: Vec<&str> = names.iter().map(String::as_str).collect();
         let file = std::fs::File::open(path).unwrap();
         let ranged = fetch_ranged_elf(&file, plain_reader).unwrap();
-        let expected = crate::exports_matching_in_object(&object, &wanted);
-        let seen = ranged_export_walk(&ranged, &wanted);
+        let expected = crate::exports_matching_in_object(&object, &wanted, &wanted);
+        let seen = ranged_export_walk(&ranged, &wanted, &wanted);
         assert_eq!(seen.exports, expected.exports, "{path}: exports");
         assert_eq!(
-            seen.getter_present, expected.getter_present,
-            "{path}: getter"
+            seen.marker_present, expected.marker_present,
+            "{path}: marker"
         );
         assert_eq!(
             seen.witness_fault, expected.witness_fault,
@@ -148,7 +148,7 @@ fn over_cap_spans_truncate_into_doubt() {
     assert_eq!(ranged.dynsym_table, RangedTable::Truncated);
     assert_eq!(ranged.dynsym.len() as u64, RANGED_SYMBOL_SPAN_BYTES);
     assert!(!ranged_defined_complete(&ranged));
-    let walk = ranged_export_walk(&ranged, &["main"]);
+    let walk = ranged_export_walk(&ranged, &["main"], &[]);
     assert!(walk.witness_fault, "a truncated span faults");
     std::fs::remove_file(&path).unwrap();
 
@@ -566,7 +566,7 @@ fn ranged_export_walk_floods_past_the_per_name_bound() {
             phnum: 0,
             file_len: 0,
         };
-        ranged_export_walk(&ranged, &["x"])
+        ranged_export_walk(&ranged, &["x"], &[])
     }
     let kept = walk_with_twins(16);
     assert_eq!(kept.exports.len(), 16);
@@ -625,7 +625,7 @@ fn ranged_export_walk_separates_ifunc_from_definitions() {
         phnum: 0,
         file_len: 0,
     };
-    let walk = ranged_export_walk(&ranged, &["x"]);
+    let walk = ranged_export_walk(&ranged, &["x"], &[]);
     assert_eq!(walk.exports.len(), 2, "FUNC and IFUNC both count");
     assert_eq!(
         walk.definition_exports,

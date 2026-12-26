@@ -3,6 +3,7 @@
 //! split-from: src/discovery/scan.rs
 
 use super::*;
+use p11scope_manifest::validate::INTERFACE_GETTER_NAMES;
 use {scopekit_elf::ProofMeter, scopekit_procfs::metered};
 
 mod expiry;
@@ -132,7 +133,13 @@ pub(super) fn read_raw_scan_facts_budgeted(
         // refusal); `run` charges it below on every outcome, and the
         // proof's own reason wins over a drained window.
         let (result, charged) = ProofMeter::run(budget, |m| {
-            scopekit_elf::read_raw_scan_facts_bounded(file, wanted, u64::MAX, m)
+            scopekit_elf::read_raw_scan_facts_bounded(
+                file,
+                wanted,
+                &INTERFACE_GETTER_NAMES,
+                u64::MAX,
+                m,
+            )
         });
         let facts = result?;
         charged?;
@@ -148,7 +155,7 @@ pub(super) fn read_raw_scan_facts_budgeted(
         abi: facts.abi,
         exports: facts.exports,
         definition_exports: facts.definition_exports,
-        getter_present: facts.getter_present,
+        getter_present: facts.marker_present,
         witness_fault: facts.witness_fault,
         excluded_anchor_ranges: facts.excluded_anchor_ranges,
         plain: Plain::No,

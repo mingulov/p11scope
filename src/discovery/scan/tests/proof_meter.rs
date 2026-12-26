@@ -83,7 +83,13 @@ fn hostile_gnu_chain_provider() -> ElfExportFactsFixture {
 /// allowance: the proof stops at the cap, never past it).
 fn refused_spend(file: &File) -> scopekit_elf::ProofSpend {
     let snapshot = ElfSnapshot::read(file).unwrap();
-    let (result, spend) = ProofMeter::tallied(|m| snapshot.raw_scan_facts(WANTED, m));
+    let (result, spend) = ProofMeter::tallied(|m| {
+        snapshot.raw_scan_facts(
+            WANTED,
+            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            m,
+        )
+    });
     assert!(
         result
             .unwrap_err()

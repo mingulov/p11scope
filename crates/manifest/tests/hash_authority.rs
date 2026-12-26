@@ -708,8 +708,16 @@ fn blind_sysv_hash_positive_refuses_through_raw_scan_facts() {
     let d = tmp("elf-hash-sysv-blind-rawscan");
     let (path, name) = blind_sysv_decoy(&d);
     let file = std::fs::File::open(&path).unwrap();
-    let error =
-        metered(|m| read_raw_scan_facts_bounded(&file, &[name.as_str()], u64::MAX, m)).unwrap_err();
+    let error = metered(|m| {
+        read_raw_scan_facts_bounded(
+            &file,
+            &[name.as_str()],
+            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            u64::MAX,
+            m,
+        )
+    })
+    .unwrap_err();
     assert!(
         error.contains("unproven"),
         "the raw-scan path refuses the blind positive: {error}"

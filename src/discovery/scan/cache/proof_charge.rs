@@ -2,6 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! The pass budget as the owner of each open's proof meter.
 use super::*;
+use p11scope_manifest::validate::INTERFACE_GETTER_NAMES;
 use scopekit_elf::{ProofCharge, ProofSpend, RawScanElfFacts};
 
 /// An open's proof spend lands on the pass budget on every outcome.
@@ -41,7 +42,7 @@ pub(in crate::discovery::scan) fn snapshot_raw_scan_facts(
         budget.spend(pre_entries).map_err(str::to_string)?;
     }
     let (result, charged) = ProofMeter::run(&mut SnapshotSteps(budget), |m| {
-        snapshot.raw_scan_facts(wanted, m)
+        snapshot.raw_scan_facts(wanted, &INTERFACE_GETTER_NAMES, m)
     });
     let facts = result?;
     charged?;

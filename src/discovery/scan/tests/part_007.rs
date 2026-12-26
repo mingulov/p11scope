@@ -728,7 +728,7 @@ fn raw_metadata_preserves_a_real_elf_zero_fill_table_in_the_last_file_page() {
     );
     let file = open_object(&path).unwrap();
     let elf = ElfSnapshot::read(&file).unwrap();
-    let (facts, _) = ProofMeter::tallied(|m| elf.raw_scan_facts(&["C_GetFunctionList"], m));
+    let (facts, _) = ProofMeter::tallied(|m| elf.raw_scan_facts(&["C_GetFunctionList"], &p11scope_manifest::validate::INTERFACE_GETTER_NAMES, m));
     let facts = facts.unwrap();
     let table_va = elf
         .defined_symbol_virtual_address("t240", 69 * 8)
@@ -800,7 +800,7 @@ fn raw_metadata_preserves_a_real_elf_zero_fill_table_in_the_last_file_page() {
     let exports = ObjectExports {
         object,
         symbols: &facts.exports,
-        getter_present: facts.getter_present,
+        getter_present: facts.marker_present,
         witness_fault: facts.witness_fault,
     };
     for (header, walk) in [(0x2802u64, "full"), (0xa5a5_0000_0000_e707, "known_prefix")] {

@@ -693,9 +693,10 @@ pub(crate) fn subtract_raw_zero_fill_projections(
 pub(crate) fn raw_scan_facts_from_bytes(
     data: &[u8],
     wanted: &[&str],
+    markers: &[&str],
     meter: &mut crate::elf_hash::ProofMeter,
 ) -> Result<RawScanElfFacts, String> {
-    raw_scan_facts_from_bytes_with_names(data, wanted, None, meter)
+    raw_scan_facts_from_bytes_with_names(data, wanted, markers, None, meter)
 }
 
 /// One parsed section header: the fields the raw-scan containment
@@ -953,6 +954,7 @@ mod tests {
                 let contiguous = raw_scan_facts_from_bytes(
                     &original[..end],
                     &wanted,
+                    &wanted,
                     &mut crate::elf_hash::ProofMeter::for_test(),
                 );
                 let file = std::fs::File::open(&scratch).unwrap();
@@ -963,11 +965,12 @@ mod tests {
                     &file,
                     |file, bytes, offset| file.read_at(bytes, offset),
                     &wanted,
+                    &wanted,
                     &mut crate::elf_hash::ProofMeter::for_test(),
                 )
                 .ok()
                 .filter(|proof| crate::ranged::ranged_complete_for_raw_scan(&proof.ranged))
-                .map(|proof| raw_scan_facts_from_ranged(&proof, &wanted));
+                .map(|proof| raw_scan_facts_from_ranged(&proof, &wanted, &wanted));
                 match (&contiguous, &mirror) {
                     (Ok(expected), Some(Ok(seen))) => {
                         assert_eq!(seen, expected, "{path} cut at {end}")

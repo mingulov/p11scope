@@ -199,6 +199,7 @@ fn examined_name_bytes_clamp_to_the_name_table() {
         crate::raw_scan_facts_from_bytes_with_names(
             &patched,
             &[],
+            &[],
             None,
             &mut crate::ProofMeter::for_test(),
         )

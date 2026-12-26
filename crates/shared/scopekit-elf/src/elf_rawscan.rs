@@ -125,6 +125,7 @@ pub const LOADER_LAYOUT_REFUSAL: &str =
 pub(crate) fn raw_scan_facts_from_bytes_with_names(
     data: &[u8],
     wanted: &[&str],
+    markers: &[&str],
     names_at: Option<&mut dyn FnMut(u64, usize) -> Option<Vec<u8>>>,
     meter: &mut ProofMeter,
 ) -> Result<RawScanElfFacts, String> {
@@ -305,7 +306,7 @@ pub(crate) fn raw_scan_facts_from_bytes_with_names(
         object::File::Elf64(elf) => collect!(elf),
         _ => unreachable!("classified ELF"),
     };
-    let walk = exports_matching_in_object(&object, wanted);
+    let walk = exports_matching_in_object(&object, wanted, markers);
     if walk.duplicate_flood {
         return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
     }
@@ -350,7 +351,7 @@ pub(crate) fn raw_scan_facts_from_bytes_with_names(
         abi,
         exports: walk.exports,
         definition_exports: walk.definition_exports,
-        getter_present: walk.getter_present,
+        marker_present: walk.marker_present,
         witness_fault: walk.witness_fault,
         excluded_anchor_ranges: ranges,
         // export_table_bytes already includes the ELF/program headers.
@@ -374,6 +375,7 @@ pub(crate) fn raw_scan_facts_from_bytes_with_names(
 pub(crate) fn raw_scan_facts_from_ranged(
     proof: &crate::ranged::RangedProof,
     wanted: &[&str],
+    markers: &[&str],
 ) -> Result<RawScanElfFacts, String> {
     let ranged = &proof.ranged;
     if !ranged.loader_view().is_plain() {
@@ -482,7 +484,7 @@ pub(crate) fn raw_scan_facts_from_ranged(
     merge_raw_metadata_ranges(&mut zero_fill, &mut work_units);
     ranges = subtract_raw_zero_fill_projections(ranges, &zero_fill, &mut work_units);
     let examined_names_bytes = got_checks.saturating_mul(9).min(names.len() as u64);
-    let walk = crate::ranged::ranged_export_walk(ranged, wanted);
+    let walk = crate::ranged::ranged_export_walk(ranged, wanted, markers);
     if walk.duplicate_flood {
         return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
     }
@@ -490,7 +492,7 @@ pub(crate) fn raw_scan_facts_from_ranged(
         abi: ranged.abi,
         exports: walk.exports,
         definition_exports: walk.definition_exports,
-        getter_present: walk.getter_present,
+        marker_present: walk.marker_present,
         witness_fault: walk.witness_fault,
         excluded_anchor_ranges: ranges,
         structural_bytes: ranged_export_table_bytes(ranged)
@@ -571,12 +573,14 @@ fn ranged_export_table_bytes(ranged: &crate::ranged::RangedElf) -> u64 {
 pub fn read_raw_scan_facts_bounded(
     file: &std::fs::File,
     wanted: &[&str],
+    markers: &[&str],
     max_retained_bytes: u64,
     meter: &mut ProofMeter,
 ) -> Result<RawScanElfFacts, String> {
     read_raw_scan_facts_bounded_with_reader(
         file,
         wanted,
+        markers,
         max_retained_bytes,
         |file, bytes, offset| file.read_at(bytes, offset),
         meter,
@@ -593,6 +597,7 @@ pub fn read_raw_scan_facts_bounded(
 pub fn read_raw_scan_facts_bounded_with_reader(
     file: &std::fs::File,
     wanted: &[&str],
+    markers: &[&str],
     max_retained_bytes: u64,
     mut reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
     meter: &mut ProofMeter,
@@ -639,12 +644,13 @@ pub fn read_raw_scan_facts_bounded_with_reader(
                 agree: true,
                 resolved: true,
             };
-            return raw_scan_facts_from_ranged(&proof, wanted);
+            return raw_scan_facts_from_ranged(&proof, wanted, markers);
         }
     } else if let Ok(proof) = crate::ranged::fetch_ranged_elf_with_proof(
         file,
         |file, bytes, offset| reader(file, bytes, offset),
         wanted,
+        &[],
         meter,
     ) {
         let authoritative = crate::ranged::ranged_exports_authoritative(
@@ -654,7 +660,7 @@ pub fn read_raw_scan_facts_bounded_with_reader(
             proof.walk.uncovered,
         ) && proof.resolved;
         if crate::ranged::ranged_complete_for_raw_scan(&proof.ranged) && authoritative {
-            return raw_scan_facts_from_ranged(&proof, wanted);
+            return raw_scan_facts_from_ranged(&proof, wanted, markers);
         }
     }
     match scopekit_heldfile::read_object_bytes_capped(
@@ -663,7 +669,7 @@ pub fn read_raw_scan_facts_bounded_with_reader(
         retention,
     )? {
         scopekit_heldfile::CappedRead::Complete { data, .. } => {
-            raw_scan_facts_from_bytes_with_names(&data, wanted, None, meter)
+            raw_scan_facts_from_bytes_with_names(&data, wanted, markers, None, meter)
         }
         scopekit_heldfile::CappedRead::OverCap { prefix } => {
             // Tables past the retention decline — unless every table
@@ -684,7 +690,13 @@ pub fn read_raw_scan_facts_bounded_with_reader(
                 bytes.truncate(done);
                 Some(bytes)
             };
-            raw_scan_facts_from_bytes_with_names(&prefix, wanted, Some(&mut names_at), meter)
+            raw_scan_facts_from_bytes_with_names(
+                &prefix,
+                wanted,
+                markers,
+                Some(&mut names_at),
+                meter,
+            )
         }
     }
 }

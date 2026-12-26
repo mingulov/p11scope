@@ -226,11 +226,10 @@ pub struct RawScanElfFacts {
     /// that may witness a function table. An `STT_GNU_IFUNC` entry
     /// counts in `exports` but its offset names its resolver.
     pub definition_exports: Vec<(String, u64)>,
-    /// A 3.x interface getter name (`C_GetInterface`/`C_GetInterfaceList`)
-    /// appears among the image's dynamic symbols in any symbol type —
-    /// including shapes the export whitelist excludes from `exports`
-    /// (absolute, TLS, hidden).
-    pub getter_present: bool,
+    /// One of the caller's marker names appears among the image's dynamic
+    /// symbols in any symbol type, including shapes the export whitelist
+    /// excludes from `exports` (absolute, TLS, hidden).
+    pub marker_present: bool,
     /// Sticky: the exports walk skipped a symbol it could not read
     /// (unreadable name) or translate (a wanted definition outside every
     /// segment), so `exports` may be incomplete.

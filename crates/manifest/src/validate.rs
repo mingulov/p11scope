@@ -151,6 +151,10 @@ fn walk_name(walk: &WalkOutcome) -> &'static str {
 /// the three standard factories the observer reads at run time.
 pub const GETTER_NAMES: [&str; 3] = ["C_GetFunctionList", "C_GetInterfaceList", "C_GetInterface"];
 
+/// The PKCS#11 3.x getters. Every ELF export walk reports whether an object
+/// names one of them at all.
+pub const INTERFACE_GETTER_NAMES: [&str; 2] = ["C_GetInterfaceList", "C_GetInterface"];
+
 /// Getter records: each a distinct standard getter, resolved inside the
 /// `module_path` object, at a location no other getter shares. A getter
 /// named beside a walked surface or selection table must agree with that

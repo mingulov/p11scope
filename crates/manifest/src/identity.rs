@@ -27,6 +27,8 @@ use std::os::unix::fs::FileExt as _;
 use std::path::Path;
 
 #[cfg(feature = "identify")]
+use crate::validate::INTERFACE_GETTER_NAMES;
+#[cfg(feature = "identify")]
 use scopekit_elf::ProofMeter;
 #[cfg(feature = "identify")]
 use scopekit_elf::ranged_exports_authoritative;
@@ -227,7 +229,7 @@ pub fn inspect_file_with_reader_exporting(
     let walk = if wanted.is_empty() {
         ExportWalk::default()
     } else {
-        exports_matching_in_object(&object, wanted)
+        exports_matching_in_object(&object, wanted, &INTERFACE_GETTER_NAMES)
     };
     if walk.duplicate_flood {
         return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
@@ -239,7 +241,7 @@ pub fn inspect_file_with_reader_exporting(
         abi,
         exports: walk.exports,
         definition_exports: walk.definition_exports,
-        getter_present: walk.getter_present,
+        getter_present: walk.marker_present,
         witness_fault: walk.witness_fault,
         function_starts,
     })

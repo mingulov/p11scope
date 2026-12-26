@@ -741,7 +741,13 @@ fn metered_rawscan_charges_hash_work_on_refusal() {
     let path = write_gnu_zero_chain(&d);
     let file = std::fs::File::open(&path).unwrap();
     let (result, spend) = ProofMeter::tallied(|m| {
-        read_raw_scan_facts_bounded(&file, &["C_GetFunctionList"], u64::MAX, m)
+        read_raw_scan_facts_bounded(
+            &file,
+            &["C_GetFunctionList"],
+            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            u64::MAX,
+            m,
+        )
     });
     assert!(result.is_err(), "the hostile chain refuses: {result:?}");
     assert_eq!(
@@ -863,7 +869,13 @@ fn exhaustion_named_and_metered_on_every_arm() {
     // The raw-scan arm on the same parseable fixture names
     // exhaustion and shares the one meter across its fallback.
     let (raw, spend) = ProofMeter::tallied(|m| {
-        read_raw_scan_facts_bounded(&file, &["C_GetFunctionList"], u64::MAX, m)
+        read_raw_scan_facts_bounded(
+            &file,
+            &["C_GetFunctionList"],
+            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            u64::MAX,
+            m,
+        )
     });
     let raw_error = raw.unwrap_err();
     assert!(

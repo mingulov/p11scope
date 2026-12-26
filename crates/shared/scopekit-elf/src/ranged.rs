@@ -833,6 +833,7 @@ pub fn fetch_ranged_elf_with_proof(
     file: &std::fs::File,
     reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
     wanted: &[&str],
+    markers: &[&str],
     meter: &mut ProofMeter,
 ) -> Result<RangedProof, String> {
     use std::cell::RefCell;
@@ -846,7 +847,7 @@ pub fn fetch_ranged_elf_with_proof(
     let walk = if wanted.is_empty() {
         crate::ExportWalk::default()
     } else {
-        ranged_export_walk(&ranged, wanted)
+        ranged_export_walk(&ranged, wanted, markers)
     };
     let probe = |offset: u64, len: usize| -> Option<Vec<u8>> {
         agreement_probe_at(file, offset, len, &reader)

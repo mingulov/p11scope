@@ -282,7 +282,7 @@ pub fn inspect_file_with_reader_bounded(
             let walk = if wanted.is_empty() {
                 ExportWalk::default()
             } else {
-                exports_matching_in_object(&object, wanted)
+                exports_matching_in_object(&object, wanted, &INTERFACE_GETTER_NAMES)
             };
             if walk.duplicate_flood {
                 return Err(ProofRefusal::refused(
@@ -338,7 +338,7 @@ pub fn inspect_file_with_reader_bounded(
                     abi,
                     exports: walk.exports,
                     definition_exports: walk.definition_exports,
-                    getter_present: walk.getter_present,
+                    getter_present: walk.marker_present,
                     witness_fault: walk.witness_fault,
                     function_starts: function_starts_in_object(&object)
                         .map_err(refuse(Cause::FunctionStarts))?,
@@ -422,7 +422,13 @@ pub fn inspect_scattered_with_reader(
         walk,
         agree,
         resolved,
-    } = scopekit_elf::fetch_ranged_elf_with_proof(file, reader, wanted, meter)?;
+    } = scopekit_elf::fetch_ranged_elf_with_proof(
+        file,
+        reader,
+        wanted,
+        &INTERFACE_GETTER_NAMES,
+        meter,
+    )?;
     if walk.duplicate_flood {
         return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
     }
@@ -449,7 +455,7 @@ pub fn inspect_scattered_with_reader(
             abi: ranged.abi,
             exports: walk.exports,
             definition_exports: walk.definition_exports,
-            getter_present: walk.getter_present,
+            getter_present: walk.marker_present,
             witness_fault: walk.witness_fault,
             function_starts: Vec::new(),
         },

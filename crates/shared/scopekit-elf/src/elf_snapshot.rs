@@ -463,7 +463,7 @@ impl ElfSnapshot {
         // refusing ranges the constructor admitted.
         let (object, _) = classified_object(&self.data)?;
         let _ = validated_segment_ranges(&object, self.validated_len)?;
-        let walk = exports_matching_in_object(&object, wanted);
+        let walk = exports_matching_in_object(&object, wanted, &[]);
         if walk.duplicate_flood {
             return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
         }
@@ -476,9 +476,10 @@ impl ElfSnapshot {
     pub fn raw_scan_facts(
         &self,
         wanted: &[&str],
+        markers: &[&str],
         meter: &mut ProofMeter,
     ) -> Result<RawScanElfFacts, String> {
-        raw_scan_facts_from_bytes(&self.data, wanted, meter)
+        raw_scan_facts_from_bytes(&self.data, wanted, markers, meter)
     }
 }
 

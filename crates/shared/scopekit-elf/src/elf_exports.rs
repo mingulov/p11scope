@@ -26,7 +26,7 @@ use object::{Architecture, Object as _, ObjectSymbol as _, SymbolKind, elf};
 /// itself cannot fail. At most [`MAX_EXPORT_DUPLICATES_PER_NAME`]
 /// twins per name are retained; further twins flag a duplicate
 /// flood (and the witness fault) while the walk continues for
-/// getter presence, so a flooded walk never reads as a complete
+/// marker presence, so a flooded walk never reads as a complete
 /// witness — every consumer refuses on the flood instead.
 #[derive(Debug, Default)]
 pub struct ExportWalk {
@@ -36,7 +36,9 @@ pub struct ExportWalk {
     /// in `exports` (its name is present) but its offset names the
     /// resolver, never the function, so it never corroborates.
     pub definition_exports: Vec<(String, u64)>,
-    pub getter_present: bool,
+    /// One of the caller's marker names is among the dynamic symbols, in any
+    /// symbol type.
+    pub marker_present: bool,
     pub witness_fault: bool,
     pub duplicate_flood: bool,
     /// A wanted name matches a present-but-uncovered dynamic symbol
@@ -45,7 +47,13 @@ pub struct ExportWalk {
     pub uncovered: bool,
 }
 
-pub fn exports_matching_in_object(object: &object::File<'_>, wanted: &[&str]) -> ExportWalk {
+/// The dynamic symbols named in `wanted`. `markers` are names whose mere
+/// presence the caller wants to know, see [`ExportWalk::marker_present`].
+pub fn exports_matching_in_object(
+    object: &object::File<'_>,
+    wanted: &[&str],
+    markers: &[&str],
+) -> ExportWalk {
     // The raw table zips 1:1 with the generic iterator: both start
     // at index 1 over the same section-backed table with no
     // filtering (verified against object 0.39.1's
@@ -73,7 +81,7 @@ pub fn exports_matching_in_object(object: &object::File<'_>, wanted: &[&str]) ->
     let mut found = Vec::new();
     let mut definitions = Vec::new();
     let mut uncovered = false;
-    let mut getter_present = false;
+    let mut marker_present = false;
     let mut witness_fault = false;
     let mut duplicate_flood = false;
     let mut twins: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
@@ -88,13 +96,11 @@ pub fn exports_matching_in_object(object: &object::File<'_>, wanted: &[&str]) ->
             witness_fault = true;
             continue;
         };
-        // Getter presence is recorded whatever the symbol type —
-        // including uncovered shapes the whitelist below excludes
-        // from `found` — and whatever the caller asked for, so a
-        // narrow `wanted` cannot hide a 3.x route from the
-        // legacy-prefix proof.
-        if name == "C_GetInterface" || name == "C_GetInterfaceList" {
-            getter_present = true;
+        // A marker counts whatever the symbol type, also in shapes the
+        // whitelist below keeps out of `found`, and whether or not it is
+        // wanted, so a narrow `wanted` cannot hide it.
+        if markers.contains(&name) {
+            marker_present = true;
         }
         if !wanted.contains(&name) {
             continue;
@@ -123,7 +129,7 @@ pub fn exports_matching_in_object(object: &object::File<'_>, wanted: &[&str]) ->
                     *twins += 1;
                     if *twins > MAX_EXPORT_DUPLICATES_PER_NAME {
                         // A duplicate flood: the walk flags it and keeps
-                        // scanning so getter presence stays exact; every
+                        // scanning so marker presence stays exact; every
                         // consumer refuses on the flag instead of keeping a
                         // silent prefix.
                         duplicate_flood = true;
@@ -151,7 +157,7 @@ pub fn exports_matching_in_object(object: &object::File<'_>, wanted: &[&str]) ->
     ExportWalk {
         exports: found,
         definition_exports: definitions,
-        getter_present,
+        marker_present,
         witness_fault,
         duplicate_flood,
         uncovered,
@@ -450,7 +456,7 @@ fn export_facts_from_bytes(
     // The same segment-range validation the snapshot applies: without it,
     // `file_offset` translates through corrupt headers to offsets past EOF.
     let (object, abi, _) = classified_validated_object(data)?;
-    let walk = exports_matching_in_object(&object, wanted);
+    let walk = exports_matching_in_object(&object, wanted, &[]);
     if walk.duplicate_flood {
         return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
     }
@@ -571,6 +577,7 @@ fn export_facts_scattered(
             Ok(read)
         },
         wanted,
+        &[],
         meter,
     )?;
     let crate::ranged::RangedProof {

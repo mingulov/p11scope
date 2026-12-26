@@ -30,6 +30,8 @@ pub(crate) const STOP_SIGNALS: [libc::c_int; 3] = [libc::SIGINT, libc::SIGTERM, 
 pub(crate) struct StopToken {
     pub(super) asked: Arc<AtomicBool>,
     pub(super) again: Arc<AtomicBool>,
+    /// [`SignalState::last_stop_ns`].
+    pub(super) asked_at_ns: Arc<AtomicU64>,
 }
 
 impl StopToken {
@@ -46,6 +48,18 @@ impl StopToken {
         self.again.load(Ordering::SeqCst)
     }
 
+    /// How long ago the signal of the last stop request came; the longest
+    /// time when there was none to measure from.
+    pub(crate) fn asked_ago(&self) -> Duration {
+        match (
+            self.asked_at_ns.load(Ordering::SeqCst),
+            crate::attach::monotonic_ns(),
+        ) {
+            (0, _) | (_, None) => Duration::MAX,
+            (at, Some(now)) => Duration::from_nanos(now.saturating_sub(at)),
+        }
+    }
+
     /// Unwraps the shared flag for the discovery engine and the cgroup
     /// walk's control: both thread it through scan helpers as a plain
     /// flag, which a token cannot name. Sinks hold the token and consult [`StopToken::is_stopped`].
@@ -59,6 +73,7 @@ impl StopToken {
         Self {
             asked: Arc::clone(flag),
             again: Arc::default(),
+            asked_at_ns: Arc::default(),
         }
     }
 
@@ -119,7 +134,7 @@ pub(crate) struct SignalState {
     /// Set with the second counted stop request.
     pub(super) again: Arc<AtomicBool>,
     /// CLOCK_MONOTONIC ns of the last counted stop request; 0 = none.
-    pub(super) last_stop_ns: AtomicU64,
+    pub(super) last_stop_ns: Arc<AtomicU64>,
     /// Every output was attempted: only the hooks are still being removed,
     /// which the kernel also does when the process ends.
     pub(super) outputs_attempted: AtomicBool,
@@ -131,7 +146,7 @@ impl SignalState {
             state: AtomicU64::new(0),
             cancel: Arc::new(AtomicBool::new(false)),
             again: Arc::new(AtomicBool::new(false)),
-            last_stop_ns: AtomicU64::new(0),
+            last_stop_ns: Arc::default(),
             outputs_attempted: AtomicBool::new(false),
         }
     }
@@ -149,6 +164,7 @@ impl SignalState {
         StopToken {
             asked: Arc::clone(&self.cancel),
             again: Arc::clone(&self.again),
+            asked_at_ns: Arc::clone(&self.last_stop_ns),
         }
     }
 
@@ -166,8 +182,15 @@ impl SignalState {
     /// once: the outputs were attempted, and this is a further request.
     /// Signal-safe: atomics only; of two handlers racing on two threads the
     /// compare-exchange lets one count.
+    /// The flag everybody watches is set last: whoever sees it also sees
+    /// which signal it was, when it came and whether it was a second one.
     pub(crate) fn observe_delivery(&self, signal: libc::c_int, at_ns: Option<u64>) -> bool {
+        let ends_at_once = self.count_delivery(signal, at_ns);
         self.cancel.store(true, Ordering::SeqCst);
+        ends_at_once
+    }
+
+    fn count_delivery(&self, signal: libc::c_int, at_ns: Option<u64>) -> bool {
         if let Some(now) = at_ns {
             let now = now.max(1);
             let window = DUPLICATE_STOP_WINDOW.as_nanos() as u64;

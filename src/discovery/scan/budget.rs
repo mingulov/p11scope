@@ -126,10 +126,12 @@ impl CollectionWork {
 pub(crate) struct ScanStop {
     stop: crate::run::StopToken,
     may_finish: Duration,
-    seen: Option<Instant>,
+    /// A test's stop: after that many questions.
+    #[cfg(test)]
+    questions_left: Option<u32>,
 }
 
-/// How long the first scan may go on after a stop. A scan of 250 processes
+/// How long after the signal the first scan may still go on. A scan of 250 processes
 /// needs about 0.7 s.
 pub(crate) const FIRST_SCAN_MAY_FINISH: Duration = Duration::from_secs(1);
 
@@ -148,17 +150,31 @@ impl ScanStop {
             } else {
                 Duration::ZERO
             },
-            seen: None,
+            #[cfg(test)]
+            questions_left: None,
+        }
+    }
+
+    /// A stop that comes when `processes` have been looked at.
+    #[cfg(test)]
+    pub(crate) fn after(processes: u32) -> Self {
+        Self {
+            questions_left: Some(processes),
+            ..Self::new(crate::run::mint_test_stop_token(false), true)
         }
     }
 
     fn ends_now(&mut self) -> bool {
-        if !self.stop.is_stopped() {
-            return false;
+        #[cfg(test)]
+        if let Some(left) = &mut self.questions_left {
+            let ends = *left == 0;
+            *left = left.saturating_sub(1);
+            return ends;
         }
-        let now = crate::clock::now();
-        let seen = *self.seen.get_or_insert(now);
-        self.stop.is_second_stop() || now.duration_since(seen) >= self.may_finish
+        // Reading the memory maps before the first process can take longer
+        // than the moment itself, so the signal's own time counts.
+        self.stop.is_stopped()
+            && (self.stop.is_second_stop() || self.stop.asked_ago() >= self.may_finish)
     }
 }
 

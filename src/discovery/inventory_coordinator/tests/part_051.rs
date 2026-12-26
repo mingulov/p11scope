@@ -114,8 +114,10 @@ fn a_stopped_scan_of_the_machine_begins_no_further_process() {
             coordinator.scan_pass.advance();
         }
         let signals = crate::run::SignalState::new();
-        for _ in 0..stops {
-            signals.observe(libc::SIGTERM);
+        let now = crate::attach::monotonic_ns().unwrap();
+        for stop in 0..stops {
+            let apart = crate::run::DUPLICATE_STOP_WINDOW.as_nanos() as u64;
+            signals.observe_delivery(libc::SIGTERM, Some(now + stop * apart));
         }
         coordinator.set_stop_token(signals.stop_token());
         let catalog = coordinator.collector(
@@ -133,17 +135,20 @@ fn a_stopped_scan_of_the_machine_begins_no_further_process() {
     }
 }
 
-/// The moment the first scan may go on has an end.
+/// The moment the first scan may go on is counted from the signal, also when
+/// the scan asks late for the first time.
 #[test]
 fn a_stopped_first_scan_ends_after_its_moment() {
-    let mut budget = crate::discovery::scan::CaptureWorkBudget::default();
-    budget.set_user_stop(Some(crate::discovery::scan::ScanStop::new(
-        crate::run::mint_test_stop_token(true),
-        true,
-    )));
-    assert!(!budget.user_stopped());
-    std::thread::sleep(
-        crate::discovery::scan::FIRST_SCAN_MAY_FINISH + std::time::Duration::from_millis(20),
-    );
-    assert!(budget.user_stopped());
+    let may_finish = crate::discovery::scan::FIRST_SCAN_MAY_FINISH.as_nanos() as u64;
+    for (ago_ns, ends) in [(may_finish / 100, false), (may_finish, true)] {
+        let signals = crate::run::SignalState::new();
+        let now = crate::attach::monotonic_ns().unwrap();
+        signals.observe_delivery(libc::SIGTERM, Some(now - ago_ns));
+        let mut budget = crate::discovery::scan::CaptureWorkBudget::default();
+        budget.set_user_stop(Some(crate::discovery::scan::ScanStop::new(
+            signals.stop_token(),
+            true,
+        )));
+        assert_eq!(budget.user_stopped(), ends, "{ago_ns}");
+    }
 }

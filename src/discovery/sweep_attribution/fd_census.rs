@@ -207,14 +207,7 @@ impl SegmentPolicy {
         record_census_for_test();
         fn allowance() -> Option<usize> {
             let soft = usize::try_from(read_nofile_limits().ok()?.0).ok()?;
-            let mut census = std::fs::read_dir("/proc/self/fd").ok()?;
-            let mut count = 0usize;
-            for entry in census.by_ref() {
-                entry.ok()?;
-                count = count.checked_add(1)?;
-            }
-            drop(census);
-            let open = count.checked_sub(1)?;
+            let open = scopekit_hostenv::fd::count_open().ok()?;
             Some(
                 soft.checked_sub(open)
                     .and_then(|left| left.checked_sub(CONFIRM_CENSUS_FD_RESERVE))

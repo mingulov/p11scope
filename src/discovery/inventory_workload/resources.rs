@@ -14,9 +14,8 @@ pub(super) fn basename(path: &str) -> &str {
 /// Failure-injection tests assert a zero (or exactly accounted) delta
 /// across the injection.
 pub fn count_fds() -> usize {
-    std::fs::read_dir("/proc/self/fd")
+    scopekit_hostenv::fd::open_fd_count_in(std::path::Path::new("/proc/self/fd"))
         .expect("/proc/self/fd is readable")
-        .count()
 }
 
 /// Resident set size in bytes (`/proc/self/statm`).

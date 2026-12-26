@@ -164,17 +164,22 @@ pub fn fd_reserve_breached(open_fds: u64, soft_limit: u64, reserve: u64) -> bool
     soft_limit.saturating_sub(open_fds) < reserve
 }
 
-/// Count the entries of an fd directory (the `/proc/self/fd` reader seam:
-/// production passes `/proc/self/fd`, tests a fixture dir). `None` when the
-/// directory cannot be listed. The count is conservative: the enumeration
-/// fd itself is listed.
-pub fn open_fd_count_in(dir: &Path) -> Option<usize> {
+/// This process's open descriptors, without the one the listing itself
+/// uses.
+pub fn count_open() -> io::Result<usize> {
+    Ok(open_fd_count_in(Path::new("/proc/self/fd"))?.saturating_sub(1))
+}
+
+/// Count the entries of an fd directory (the reader seam: production passes
+/// `/proc/self/fd`, tests a fixture dir). Over `/proc/self/fd` the count is
+/// conservative: the enumeration fd itself is listed.
+pub fn open_fd_count_in(dir: &Path) -> io::Result<usize> {
     let mut count = 0usize;
-    for entry in std::fs::read_dir(dir).ok()? {
-        entry.ok()?;
-        count = count.checked_add(1)?;
+    for entry in std::fs::read_dir(dir)? {
+        entry?;
+        count = count.saturating_add(1);
     }
-    Some(count)
+    Ok(count)
 }
 
 /// One tick's (or one discovery pass's) file-descriptor reserve reading:
@@ -214,7 +219,7 @@ impl FdReserveTick {
     /// [`sample`] with the fd directory injected (tests).
     pub fn sample_in(fd_dir: &Path) -> Option<Self> {
         let (soft, _hard) = read_nofile_limits().ok()?;
-        let open = u64::try_from(open_fd_count_in(fd_dir)?).ok()?;
+        let open = u64::try_from(open_fd_count_in(fd_dir).ok()?).ok()?;
         Some(Self::from_counts(open, soft))
     }
 
@@ -592,13 +597,13 @@ mod tests {
     #[test]
     fn count_lists_directory_entries() {
         let dir = ScratchDir::with_files("count", &["0", "1", "2"]);
-        assert_eq!(open_fd_count_in(&dir.path), Some(3));
+        assert_eq!(open_fd_count_in(&dir.path).unwrap(), 3);
         let empty = ScratchDir::with_files("empty", &[]);
-        assert_eq!(open_fd_count_in(&empty.path), Some(0));
+        assert_eq!(open_fd_count_in(&empty.path).unwrap(), 0);
     }
 
     #[test]
-    fn count_missing_directory_yields_none() {
+    fn count_of_an_unlistable_directory_is_an_error() {
         let missing = std::env::temp_dir().join(format!(
             "scopekit-hostenv-absent-{}-{}",
             std::process::id(),
@@ -607,10 +612,10 @@ mod tests {
                 .expect("clock runs forward")
                 .as_nanos()
         ));
-        assert_eq!(open_fd_count_in(&missing), None);
+        assert!(open_fd_count_in(&missing).is_err());
         // A file is not a directory either.
         let dir = ScratchDir::with_files("notdir", &["0"]);
-        assert_eq!(open_fd_count_in(&dir.path.join("0")), None);
+        assert!(open_fd_count_in(&dir.path.join("0")).is_err());
     }
 
     /// The limits come from the kernel, soft and hard in that order, and a

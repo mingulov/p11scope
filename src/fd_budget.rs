@@ -122,8 +122,7 @@ pub(crate) fn nofile_startup_line(outcome: &RaiseNofileOutcome) -> String {
 pub(crate) use scopekit_hostenv::fd::fd_reserve_breached;
 
 /// Count the entries of an fd directory (the `/proc/self/fd` reader seam:
-/// production passes `/proc/self/fd`, tests a fixture dir). `None` when the
-/// directory cannot be listed.
+/// production passes `/proc/self/fd`, tests a fixture dir).
 #[cfg(test)]
 pub(crate) use scopekit_hostenv::fd::open_fd_count_in;
 
@@ -341,7 +340,7 @@ mod tests {
         for name in ["0", "1", "2"] {
             std::fs::write(dir.join(name), []).unwrap();
         }
-        assert_eq!(open_fd_count_in(&dir), Some(3));
+        assert_eq!(open_fd_count_in(&dir).unwrap(), 3);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -358,7 +357,7 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        assert_eq!(open_fd_count_in(&dir), None);
+        assert!(open_fd_count_in(&dir).is_err());
     }
 
     /// Healthy: a breached snapshot still defers the rest to the next tick

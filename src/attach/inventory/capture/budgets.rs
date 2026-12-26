@@ -168,13 +168,10 @@ pub(super) fn fd_preflight(
     Ok(())
 }
 
-/// Open descriptors of this process (the `/proc/self/fd` listing, minus
-/// the listing's own descriptor).
+/// Open descriptors of this process.
 pub(super) fn fds_in_use() -> Result<u64> {
-    let count = std::fs::read_dir("/proc/self/fd")
-        .context("listing /proc/self/fd")?
-        .count();
-    Ok((count as u64).saturating_sub(1))
+    let count = scopekit_hostenv::fd::count_open().context("listing /proc/self/fd")?;
+    Ok(count as u64)
 }
 
 /// Initial caller-pair limit P (plan §10 ruling D6): 65,536 pairs, 4 MiB

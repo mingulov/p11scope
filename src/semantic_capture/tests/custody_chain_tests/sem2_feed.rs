@@ -15,8 +15,7 @@ use super::*;
 use crate::attach::image_query::ImageQueryRefusal;
 use crate::discovery::instances::UnknownReason;
 use crate::inventory_semantics::{
-    SCAN_REFUSAL_LABELS, admitted_mints_line, count_scan_refusals, image_query_refusal_index,
-    image_query_refusal_label, joint_audit_refusal_line, joint_audit_subjects_line,
+    admitted_mints_line, count_scan_refusals, joint_audit_refusal_line, joint_audit_subjects_line,
     joint_birth_funnel_line, joint_births_line, joint_decoder_line, joint_seal_stages_line,
     joint_seals_line, joint_taints_line, joint_voids_line, scan_refusals_gap_reason,
     semantic_stop_line,
@@ -73,10 +72,7 @@ fn scan_refusal_vocabulary_is_finite_and_stable() {
         ImageQueryRefusal::Fence,
         ImageQueryRefusal::Present,
     ];
-    let labels: Vec<&str> = refusals
-        .iter()
-        .map(|refusal| image_query_refusal_label(*refusal))
-        .collect();
+    let labels: Vec<&str> = refusals.iter().map(|refusal| refusal.label()).collect();
     assert_eq!(
         labels.as_slice(),
         &[
@@ -94,14 +90,10 @@ fn scan_refusal_vocabulary_is_finite_and_stable() {
             "present"
         ]
     );
-    // Index and label agree, and every slot is reached exactly once.
+    // Every counter slot is reached exactly once.
     let mut seen = [false; 12];
     for refusal in refusals {
-        let index = image_query_refusal_index(refusal);
-        assert_eq!(
-            SCAN_REFUSAL_LABELS[index],
-            image_query_refusal_label(refusal)
-        );
+        let index = refusal as usize;
         assert!(!seen[index], "duplicate slot for {refusal:?}");
         seen[index] = true;
     }
@@ -122,8 +114,8 @@ fn scan_refusal_counting_matches_report_entries() {
         ],
     );
     let mut expected = [0u64; 12];
-    expected[image_query_refusal_index(ImageQueryRefusal::Unknown)] = 2;
-    expected[image_query_refusal_index(ImageQueryRefusal::Custody)] = 1;
+    expected[ImageQueryRefusal::Unknown as usize] = 2;
+    expected[ImageQueryRefusal::Custody as usize] = 1;
     assert_eq!(counts, expected);
 }
 

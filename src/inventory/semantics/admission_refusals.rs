@@ -4,49 +4,7 @@
 
 use super::*;
 
-/// Finite scan-refusal vocabulary for disclosure surfaces (gaps, stderr
-/// counts). Index-aligned with the per-reason counters the live lane keeps
-/// beside the existing `refused_endpoints` total.
-pub(crate) const SCAN_REFUSAL_LABELS: [&str; 12] = [
-    "policy",
-    "coverage",
-    "custody",
-    "deadline",
-    "capacity",
-    "exhausted",
-    "stream",
-    "unknown",
-    "unstable",
-    "empty",
-    "fence",
-    "present",
-];
-
-/// Per-reason slot for one scan refusal. Same order as
-/// [`SCAN_REFUSAL_LABELS`].
-pub(crate) fn image_query_refusal_index(refusal: ImageQueryRefusal) -> usize {
-    match refusal {
-        ImageQueryRefusal::Policy => 0,
-        ImageQueryRefusal::Coverage => 1,
-        ImageQueryRefusal::Custody => 2,
-        ImageQueryRefusal::Deadline => 3,
-        ImageQueryRefusal::Capacity => 4,
-        ImageQueryRefusal::Exhausted => 5,
-        ImageQueryRefusal::Stream => 6,
-        ImageQueryRefusal::Unknown => 7,
-        ImageQueryRefusal::Unstable => 8,
-        ImageQueryRefusal::Empty => 9,
-        ImageQueryRefusal::Fence => 10,
-        ImageQueryRefusal::Present => 11,
-    }
-}
-
-/// Finite vocabulary label for one scan refusal. Tests pin the
-/// vocabulary through this; production formats counts by index.
-#[cfg(test)]
-pub(crate) fn image_query_refusal_label(refusal: ImageQueryRefusal) -> &'static str {
-    SCAN_REFUSAL_LABELS[image_query_refusal_index(refusal)]
-}
+pub(crate) use crate::attach::image_query::SCAN_REFUSAL_LABELS;
 
 /// Cap on endpoints with unsettled admission-deferral refusals, the
 /// same 16,448-entry bound as the refused-process memory. Past it,
@@ -232,7 +190,7 @@ pub(super) fn forget_retired_admission_refusals(
 /// it with scripted refusals.
 pub(crate) fn count_scan_refusals(into: &mut [u64; 12], refusals: &[ImageQueryRefusal]) {
     for refusal in refusals {
-        let slot = &mut into[image_query_refusal_index(*refusal)];
+        let slot = &mut into[*refusal as usize];
         *slot = slot.saturating_add(1);
     }
 }

@@ -24,6 +24,30 @@ pub(crate) enum ImageQueryRefusal {
     Present,
 }
 
+/// The finite names of the refusals, in the order they are declared: coverage
+/// causes, gaps and stderr counts print these, and the per-reason counters
+/// are indexed by `refusal as usize`.
+pub(crate) const SCAN_REFUSAL_LABELS: [&str; 12] = [
+    "policy",
+    "coverage",
+    "custody",
+    "deadline",
+    "capacity",
+    "exhausted",
+    "stream",
+    "unknown",
+    "unstable",
+    "empty",
+    "fence",
+    "present",
+];
+
+impl ImageQueryRefusal {
+    pub(crate) fn label(self) -> &'static str {
+        SCAN_REFUSAL_LABELS[self as usize]
+    }
+}
+
 /// Private map results; equality is meaningful only in the owning domain.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ImageQueryBatch {

@@ -137,27 +137,6 @@ pub(super) fn collection_status_label(status: CollectionStatus) -> &'static str 
     }
 }
 
-/// Finite label for one image-query refusal, mirroring
-/// [`crate::inventory_semantics::SCAN_REFUSAL_LABELS`] without
-/// depending on the presentation layer (a lockstep test pins the
-/// shared vocabulary).
-pub(super) fn image_query_refusal_label(refusal: ImageQueryRefusal) -> &'static str {
-    match refusal {
-        ImageQueryRefusal::Policy => "policy",
-        ImageQueryRefusal::Coverage => "coverage",
-        ImageQueryRefusal::Custody => "custody",
-        ImageQueryRefusal::Deadline => "deadline",
-        ImageQueryRefusal::Capacity => "capacity",
-        ImageQueryRefusal::Exhausted => "exhausted",
-        ImageQueryRefusal::Stream => "stream",
-        ImageQueryRefusal::Unknown => "unknown",
-        ImageQueryRefusal::Unstable => "unstable",
-        ImageQueryRefusal::Empty => "empty",
-        ImageQueryRefusal::Fence => "fence",
-        ImageQueryRefusal::Present => "present",
-    }
-}
-
 pub(super) fn fault_read_error_label(error: Option<FaultReadError>) -> &'static str {
     match error {
         None => "none",
@@ -195,7 +174,7 @@ impl fmt::Display for CoverageFailureCause {
                 HealthReadError::Continuity(refusal) => write!(
                     f,
                     "health-read read=continuity kind={} at={}",
-                    image_query_refusal_label(*refusal),
+                    refusal.label(),
                     self.at_ns
                 ),
                 HealthReadError::FaultCell(error) => {

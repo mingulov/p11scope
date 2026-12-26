@@ -763,32 +763,6 @@ fn map_cell_error_without_errno_is_unknown() {
     );
 }
 
-#[test]
-fn coverage_cause_continuity_labels_match_scan_refusal_vocabulary() {
-    // The cause rendering mirrors SCAN_REFUSAL_LABELS without depending
-    // on the presentation layer; the shared vocabulary must not drift.
-    for refusal in [
-        ImageQueryRefusal::Policy,
-        ImageQueryRefusal::Coverage,
-        ImageQueryRefusal::Custody,
-        ImageQueryRefusal::Deadline,
-        ImageQueryRefusal::Capacity,
-        ImageQueryRefusal::Exhausted,
-        ImageQueryRefusal::Stream,
-        ImageQueryRefusal::Unknown,
-        ImageQueryRefusal::Unstable,
-        ImageQueryRefusal::Empty,
-        ImageQueryRefusal::Fence,
-        ImageQueryRefusal::Present,
-    ] {
-        assert_eq!(
-            image_query_refusal_label(refusal),
-            crate::inventory_semantics::image_query_refusal_label(refusal),
-            "{refusal:?}"
-        );
-    }
-}
-
 /// Substituted lane I/O posing a latched (or healthy) capture for the
 /// stop and row twins: the posed cause and the posed receipt refusal.
 struct LatchedCauseOwner {

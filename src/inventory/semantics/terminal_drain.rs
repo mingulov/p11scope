@@ -478,7 +478,8 @@ pub(crate) trait CommittingDrainBackend {
 /// [`CommittingDrainBackend`]: gate immediately, run bounded audited
 /// H0 work while waiting up to `budget` for Q, capture both producer
 /// positions at proven Q and drain the same owned cursors to those
-/// positions in bounded quanta. Every serviced batch commits
+/// positions in bounded quanta: `quanta` of them, and more while `budget`
+/// still has time. Every serviced batch commits
 /// promptly — through the running lane, before the next quantum —
 /// instead of buffering through the wait: a drained receipt
 /// otherwise expires (2s pending window) inside a long quiescence
@@ -540,10 +541,14 @@ pub(crate) fn run_committing_drain(
                 };
                 summary.q = Some(q);
                 let mut reached = current[0].0 >= q.events_q && current[1].0 >= q.discovery_q;
-                for _ in 0..quanta {
-                    if reached {
-                        break;
-                    }
+                // A full ring takes more than `quanta` steps: they go on while
+                // the stop has time and the reader gets further.
+                let (mut steps, mut idle, mut at) = (0, 0, current);
+                while !reached
+                    && (steps < quanta
+                        || (idle < quanta && now().saturating_duration_since(start) < budget))
+                {
+                    steps += 1;
                     match backend.service_and_commit() {
                         Ok(true) => summary.drain_batches += 1,
                         Ok(false) => {}
@@ -551,6 +556,8 @@ pub(crate) fn run_committing_drain(
                     }
                     match backend.positions() {
                         Some(current) => {
+                            idle = if current == at { idle + 1 } else { 0 };
+                            at = current;
                             reached = current[0].0 >= q.events_q && current[1].0 >= q.discovery_q;
                         }
                         None => {

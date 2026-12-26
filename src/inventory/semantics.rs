@@ -330,6 +330,10 @@ mod refresh_stash_tests;
 mod terminal_drain_tests;
 
 #[cfg(test)]
+#[path = "semantics/last_reading_tests.rs"]
+mod last_reading_tests;
+
+#[cfg(test)]
 #[path = "semantics/joint_terminal_tests.rs"]
 mod joint_terminal_tests;
 

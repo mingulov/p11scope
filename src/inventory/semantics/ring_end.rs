@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::events::{BoundedRecordSource, EventDrain};
+use crate::run::{StopGateLike, StopState, quiesce_with};
 use p11scope_ebpf_common::MAX_DESCRIPTORS;
 use p11scope_ebpf_common::object_wire::ObjectDescriptorWire;
 use std::ops::ControlFlow;
@@ -50,6 +51,38 @@ pub(crate) fn read_to_end<S: BoundedRecordSource>(
     reached && drain.malformed() == malformed
 }
 
+/// What the last reading works on.
+pub(super) trait LastRing {
+    fn gate(&self) -> &impl StopGateLike;
+    /// Take what the ring holds now. False when its end was not reached.
+    fn take_rest(&mut self) -> bool;
+}
+
+impl LastRing for Session {
+    fn gate(&self) -> &impl StopGateLike {
+        self.stop_gate()
+    }
+
+    fn take_rest(&mut self) -> bool {
+        let Ok(at) = self.event_drain_positions() else {
+            return false;
+        };
+        let Ok((drain, table)) = self.event_drain_with_object_table() else {
+            return false;
+        };
+        read_to_end(drain, table, at.producer, crate::clock::now() + READ_WAIT)
+    }
+}
+
+/// Stop the hooks and take what the ring holds. Hooks that do not become quiet
+/// in time may still write, so the end is not reached then; what stands in the
+/// ring is taken all the same.
+pub(super) fn stop_and_take_rest(ring: &mut impl LastRing) -> bool {
+    let pause = || crate::clock::sleep(Duration::from_millis(1));
+    let stopped = quiesce_with(ring.gate(), QUIET_WAIT, pause, crate::clock::now);
+    ring.take_rest() && matches!(stopped, StopState::Quiesced { .. })
+}
+
 impl AttestedSemanticLane {
     /// Stop the hooks and take what the ring still holds, unless the finish
     /// already did. Nobody reads the ring after this. False when the end of
@@ -67,20 +100,6 @@ impl AttestedSemanticLane {
         let Some(live) = self.live.as_mut() else {
             return true;
         };
-        let session = &mut live.session;
-        session.stop_gate().request_stop();
-        let quiet_by = crate::clock::now() + QUIET_WAIT;
-        while !session.stop_gate().quiescent() && crate::clock::now() < quiet_by {
-            crate::clock::sleep(Duration::from_millis(1));
-        }
-        let quiet = session.stop_gate().quiescent();
-        let Ok(at) = session.event_drain_positions() else {
-            return false;
-        };
-        let Ok((drain, table)) = session.event_drain_with_object_table() else {
-            return false;
-        };
-        let until = crate::clock::now() + READ_WAIT;
-        read_to_end(drain, table, at.producer, until) && quiet
+        stop_and_take_rest(&mut live.session)
     }
 }

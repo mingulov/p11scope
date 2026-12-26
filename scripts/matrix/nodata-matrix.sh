@@ -83,11 +83,11 @@ else
     done
 fi
 
-for candidate in /usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so \
-        /usr/lib64/pkcs11/libsofthsm2.so; do
-    if [ -f "$candidate" ]; then PROVIDER_SRC=$candidate; break; fi
-done
-[ -n "$PROVIDER_SRC" ] || { echo "SoftHSM provider not found" >&2; exit 1; }
+# MODULE names another SoftHSM; otherwise the one selector every script uses.
+PROVIDER_SRC=${MODULE:-$(python3 -I scripts/release-matrix-contract.py --select-module)} || PROVIDER_SRC=
+[ -f "$PROVIDER_SRC" ] || { echo "SoftHSM provider not found" >&2; exit 1; }
+# The syspath cell loads that file itself, so the oracle knows it by its name.
+SYSPROVIDER=${PROVIDER_SRC##*/}
 
 cleanup() {
     CLEANUP_STATUS=$?
@@ -308,12 +308,12 @@ cell_run() {
     if [ -n "$rc_exact" ]; then
         run_oracle "$rc_cell" --mode run --scope child --json "$rc_dir/out.json" \
             --stdout "$rc_dir/observer.stdout" --stderr "$rc_dir/observer.stderr" \
-            --provider libnodata.so --sysprovider libsofthsm2.so --min-calls 1 \
+            --provider libnodata.so --sysprovider "$SYSPROVIDER" --min-calls 1 \
             --exact "$EXPECTED_EXACT" --caller "$rc_caller" || true
     else
         run_oracle "$rc_cell" --mode run --scope child --json "$rc_dir/out.json" \
             --stdout "$rc_dir/observer.stdout" --stderr "$rc_dir/observer.stderr" \
-            --provider libnodata.so --sysprovider libsofthsm2.so --min-calls 1 \
+            --provider libnodata.so --sysprovider "$SYSPROVIDER" --min-calls 1 \
             --caller "$rc_caller" || true
     fi
     record_result "$rc_cell" run child "$rc_fs"
@@ -400,7 +400,7 @@ cell_live() {
                 run_oracle "$lc_cell" --mode "$lc_mode" --scope "$lc_scope" \
                     --json "$lc_dir/out.json" --stdout "$lc_dir/observer.stdout" \
                     --stderr "$lc_dir/observer.stderr" --provider libnodata.so \
-                    --sysprovider libsofthsm2.so --min-calls 1 --caller "$CALLER_HARNESS" $lc_pidargs || true
+                    --sysprovider "$SYSPROVIDER" --min-calls 1 --caller "$CALLER_HARNESS" $lc_pidargs || true
                 record_result "$lc_cell" "$lc_mode" "$lc_scope" "$lc_fs"
                 return 0
             }
@@ -425,7 +425,7 @@ cell_live() {
                 run_oracle "$lc_cell" --mode "$lc_mode" --scope "$lc_scope" \
                     --json "$lc_dir/out.txt" --stdout "$lc_dir/observer.stdout" \
                     --stderr "$lc_dir/observer.stdout" --provider libnodata.so \
-                    --sysprovider libsofthsm2.so --min-calls 1 --caller "$CALLER_HARNESS" $lc_pidargs || true
+                    --sysprovider "$SYSPROVIDER" --min-calls 1 --caller "$CALLER_HARNESS" $lc_pidargs || true
                 record_result "$lc_cell" "$lc_mode" "$lc_scope" "$lc_fs"
                 return 0
             }
@@ -451,12 +451,12 @@ cell_live() {
     if [ -n "$lc_exact" ]; then
         run_oracle "$lc_cell" --mode "$lc_mode" --scope "$lc_scope" --json "$lc_json" \
             --stdout "$lc_dir/observer.stdout" --stderr "$lc_err" \
-            --provider libnodata.so --sysprovider libsofthsm2.so --min-calls 1 \
+            --provider libnodata.so --sysprovider "$SYSPROVIDER" --min-calls 1 \
             --exact "$EXPECTED_EXACT" --caller "$CALLER_HARNESS" $lc_pidargs || true
     else
         run_oracle "$lc_cell" --mode "$lc_mode" --scope "$lc_scope" --json "$lc_json" \
             --stdout "$lc_dir/observer.stdout" --stderr "$lc_err" \
-            --provider libnodata.so --sysprovider libsofthsm2.so --min-calls 1 \
+            --provider libnodata.so --sysprovider "$SYSPROVIDER" --min-calls 1 \
             --caller "$CALLER_HARNESS" $lc_pidargs || true
     fi
     record_result "$lc_cell" "$lc_mode" "$lc_scope" "$lc_fs"
@@ -578,7 +578,7 @@ cell_inventory() {
     # shellcheck disable=SC2086
     run_oracle "$ic_cell" --mode inventory --scope "$ic_scope" --json "$ic_dir/out.json" \
         --stdout "$ic_dir/observer.stdout" --stderr "$ic_dir/observer.stderr" \
-        --provider libnodata.so --sysprovider libsofthsm2.so --min-calls 0 \
+        --provider libnodata.so --sysprovider "$SYSPROVIDER" --min-calls 0 \
         --caller "$CALLER_HARNESS" $ic_pidargs || true
     record_result "$ic_cell" inventory "$ic_scope" "$ic_fs"
 }

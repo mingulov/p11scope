@@ -331,20 +331,9 @@ fn a_file_named_in_advance_gets_its_table_in_the_first_plan() {
     assert!(engine.learn.run_modules().is_empty());
 }
 
-/// The fixture maps the provider and a copy of it.
-fn search_all_staged(engine: &mut Engine) {
-    let staged = &engine.inputs.prearm_input().unwrap().inputs;
-    let staged: Vec<_> = staged.iter().map(|it| (it.key, it.path.clone())).collect();
-    assert_eq!(staged.len(), 2);
-    for (file, path) in staged {
-        engine.search_file(file, &path);
-    }
-}
-
-/// `run` stopped a program at its first load of the provider. The exported
-/// getter is hooked first; the program goes on only when the functions that
-/// the table in the file names are hooked too, because it can call them
-/// without the getter.
+/// `run` stopped a program at its first load of the provider and of a copy of
+/// it. It goes on only when the functions that the tables in both files name
+/// are hooked, because it can call them without the exported getter.
 #[test]
 fn a_stopped_program_waits_for_the_table_in_the_file() {
     let files = HalfLoadable::new(Symbols::None);
@@ -360,11 +349,10 @@ fn a_stopped_program_waits_for_the_table_in_the_file() {
     let mut session = attaching_session();
     engine.service_member_stops(&mut io, &mut session, Some(10));
     assert!(engine.member_stops_held());
-    search_all_staged(&mut engine);
     engine.owned_run.pause_owned_batch = false;
     engine.service_member_stops(&mut io, &mut session, Some(20));
-    assert_eq!(hooks(&engine, &files).len(), 1, "the getter");
-    assert!(engine.member_stops_held(), "its table is still searched");
+    assert_eq!(hooks(&engine, &files).len(), 68, "read while it waits");
+    assert!(engine.member_stops_held(), "the copy is still searched");
     engine.go_on_with_file_tables_for(std::time::Duration::ZERO);
     for _ in 0..2 {
         engine.go_on_with_file_tables_for(std::time::Duration::from_secs(60));
@@ -414,7 +402,6 @@ fn a_program_is_not_held_past_the_limit_for_a_long_search() {
     engine.owned_run.pause_owned_batch = true;
     let mut session = attaching_session();
     engine.service_member_stops(&mut io, &mut session, Some(10));
-    search_all_staged(&mut engine);
     engine.owned_run.pause_owned_batch = false;
     let limit = crate::discovery::engine::member_stop::MEMBER_STOP_HOLD_NS;
     engine.service_member_stops(&mut io, &mut session, Some(limit));

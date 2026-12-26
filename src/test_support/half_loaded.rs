@@ -340,7 +340,8 @@ impl HalfLoaded {
 
 impl Drop for HalfLoaded {
     fn drop(&mut self) {
-        drop(self.input.take());
+        // A failed test can leave it stopped: it would never end by itself.
+        let _ = self.child.kill();
         let _ = self.child.wait();
     }
 }

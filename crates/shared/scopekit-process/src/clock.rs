@@ -10,11 +10,16 @@ pub(crate) fn thread_cpu() -> Option<Duration> {
     read_ns(libc::CLOCK_THREAD_CPUTIME_ID).map(Duration::from_nanos)
 }
 
-pub(crate) fn monotonic_ns() -> Option<u64> {
+/// `CLOCK_MONOTONIC` in nanoseconds; `None` exactly when the read fails.
+pub fn monotonic_ns() -> Option<u64> {
     read_ns(libc::CLOCK_MONOTONIC)
 }
 
-pub(crate) fn boot_ns() -> Option<u64> {
+/// `CLOCK_BOOTTIME` in nanoseconds: the clock domain of `/proc` starttime
+/// ticks (field 22 counts boot-relative ticks), so thread births date against
+/// hook attach completions without a suspend-sensitive conversion. Returns
+/// `None` exactly when the clock read fails.
+pub fn boot_ns() -> Option<u64> {
     read_ns(libc::CLOCK_BOOTTIME)
 }
 

@@ -19,12 +19,7 @@
 //! not a user namespace link → unknown, which every caller treats as
 //! unproven (the old diagnostics stand, never the userns cause).
 
-use scopekit_hostenv::userns::{UserNsLinkOutcome, classify_outcome};
-use scopekit_procfs::ns::parse_user_ns_link;
-use scopekit_procfs::ns::read_own_user_ns_link;
-use std::sync::OnceLock;
-
-pub use scopekit_hostenv::userns::{INIT_USER_NS_INODE, ObserverUserNs};
+pub use scopekit_hostenv::userns::{INIT_USER_NS_INODE, ObserverUserNs, classify, observer};
 
 /// The stable machine reason for the userns cause, carried by the plain
 /// cause line and hence by every JSON gap reason that embeds it.
@@ -45,34 +40,6 @@ pub const CAUSE_LINE: &str = "capture is unavailable here because BPF and uprobe
 pub const NEXT_STEP: &str =
     "run p11scope on the host or with the five-capability rootful command (see deploy/README.md)";
 
-/// Classifies the target of `/proc/self/ns/user` (or why it was unreadable).
-///
-/// The link text is `user:[<inode>]`. Anything else is not a user
-/// namespace link and reads as unknown: the link text is the evidence,
-/// never a bare inode.
-pub fn classify(link: std::io::Result<String>) -> ObserverUserNs {
-    let link = match link {
-        Ok(link) => link,
-        Err(error) => return classify_outcome(UserNsLinkOutcome::Unreadable(error)),
-    };
-    match parse_user_ns_link(&link) {
-        Some(inode) => classify_outcome(UserNsLinkOutcome::Parsed(inode)),
-        None => {
-            let escaped_link = crate::render::escape_controls(&link);
-            classify_outcome(UserNsLinkOutcome::Malformed {
-                escaped_link: &escaped_link,
-            })
-        }
-    }
-}
-
-/// This observer's user namespace. A task's own user namespace never
-/// changes for the task itself, so one read serves the whole process.
-pub fn observer() -> &'static ObserverUserNs {
-    static OBSERVER: OnceLock<ObserverUserNs> = OnceLock::new();
-    OBSERVER.get_or_init(|| classify(read_own_user_ns_link()))
-}
-
 /// Whether this process runs in the initial user namespace; `None` when
 /// `/proc/self/ns/user` was unreadable or not a user namespace link.
 pub fn in_init_user_ns() -> Option<bool> {
@@ -82,30 +49,6 @@ pub fn in_init_user_ns() -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn classify_reads_initial_nested_and_unknown() {
-        assert_eq!(
-            classify(Ok("user:[4026531837]".to_string())),
-            ObserverUserNs::Initial
-        );
-        assert_eq!(
-            classify(Ok("user:[4026532001]".to_string())),
-            ObserverUserNs::Nested
-        );
-        assert!(matches!(
-            classify(Ok("pid:[4026531837]".to_string())),
-            ObserverUserNs::Unknown(_)
-        ));
-        assert!(matches!(
-            classify(Err(std::io::Error::from_raw_os_error(libc::EACCES))),
-            ObserverUserNs::Unknown(_)
-        ));
-        assert_eq!(
-            parse_user_ns_link("user:[4026531837]"),
-            Some(INIT_USER_NS_INODE)
-        );
-    }
 
     #[test]
     fn cause_line_is_one_plain_line_with_the_stable_code() {

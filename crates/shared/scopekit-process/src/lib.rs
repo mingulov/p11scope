@@ -8,7 +8,7 @@ use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::sync::{Arc, Weak};
 
 mod born;
-mod clock;
+pub mod clock;
 #[cfg(any(test, feature = "test-hook"))]
 pub mod generation_probe_test;
 pub mod leader_exit;

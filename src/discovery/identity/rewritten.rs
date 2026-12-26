@@ -76,6 +76,11 @@ impl PinnedObjects {
         }
     }
 
+    /// Nothing is read again: the keys stay refused.
+    pub(crate) fn leave_rewritten(&mut self) {
+        self.rewritten.clear();
+    }
+
     pub(crate) fn refused_count(&self) -> usize {
         self.rejected_keys.len()
     }

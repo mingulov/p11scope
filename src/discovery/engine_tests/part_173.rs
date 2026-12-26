@@ -472,6 +472,15 @@ fn with_module_only_a_rewritten_file_loses_its_hooks_for_good() {
     assert!(engine.refresh_queue.is_empty());
     assert!(has_row(&engine, crate::render::REWRITTEN_FILE_REASON));
     assert!(has_row(&engine, crate::render::REWRITTEN_FILE_LEFT_REASON));
+    // Also in the passes after it.
+    let plan = engine.publish.pinned.revision();
+    for _ in 0..3 {
+        let outcome = apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
+        assert!(!outcome.changed);
+        assert!(engine.rewritten_files.is_empty_for_test());
+        assert!(engine.publish.pinned.rewritten().is_empty());
+        assert_eq!(engine.publish.pinned.revision(), plan);
+    }
 }
 
 /// Nobody knows its bytes any more: the hooks stay, and the report says what

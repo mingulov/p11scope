@@ -180,6 +180,11 @@ impl RewrittenFiles {
     }
 
     #[cfg(test)]
+    pub(in crate::discovery::engine) fn is_empty_for_test(&self) -> bool {
+        self.files.is_empty()
+    }
+
+    #[cfg(test)]
     pub(in crate::discovery::engine) fn readings(&self, key: ObjectKey) -> u32 {
         self.files
             .get(&key)
@@ -358,6 +363,7 @@ impl Engine {
         let outcome = self.replay_pending_conservative(session, &mut false, &mut views);
         if self.retire.rejected_keys().is_empty() {
             self.rewritten_files.files.clear();
+            self.publish.leave_rewritten();
             self.mark_partial(
                 crate::render::REWRITTEN_FILE_SUBJECT,
                 crate::render::REWRITTEN_FILE_LEFT_REASON,

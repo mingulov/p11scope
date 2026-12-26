@@ -28,6 +28,11 @@ impl PublishState {
         self.note_plan_moved();
     }
 
+    /// The rewritten files stay refused, and nobody waits for them any more.
+    pub(in crate::discovery::engine) fn leave_rewritten(&mut self) {
+        self.pinned.leave_rewritten();
+    }
+
     /// Lets `view` refer to `module`'s objects too, adding at most
     /// `max_new` names; returns how many were refused.
     pub(in crate::discovery::engine) fn alias_module_under(

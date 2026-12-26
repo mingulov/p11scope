@@ -486,9 +486,13 @@ fn pid_fallback_gap_names_the_userns_cause_without_grant_advice() {
     let summary = crate::attach::denied_line(
         "load p11scope's BPF programs",
         " (Operation not permitted)",
-        0,
+        &crate::caps::Rights {
+            effective: Some(0),
+            init_user_ns: Some(false),
+            euid_root: false,
+            container: false,
+        },
         "/usr/bin/p11scope",
-        Some(false),
     );
     let reason = pid_fallback_gap_reason(true, true, Some(false), &summary);
     assert!(
@@ -807,4 +811,23 @@ fn system_auto_run_falls_back_to_scan_on_unavailable_host() {
     assert!(document.get("modules").is_some());
     assert!(document.get("callers").is_some());
     assert!(document.get("edges").is_some());
+}
+
+/// `CAP_SYS_ADMIN` is enough for BPF, perf and map_files, so its holder
+/// is not told to grant those; unknown rights are not missing ones.
+#[test]
+fn pid_fallback_asks_for_a_grant_only_when_one_is_missing() {
+    use crate::caps;
+    let rights = |effective| caps::Rights {
+        effective,
+        init_user_ns: Some(true),
+        euid_root: false,
+        container: false,
+    };
+    let admin = (1u64 << caps::CAP_SYS_ADMIN_BIT)
+        | (1u64 << caps::CAP_DAC_READ_SEARCH_BIT)
+        | (1u64 << caps::CAP_SYS_PTRACE_BIT);
+    assert!(!lacks_live_set(&rights(Some(admin))));
+    assert!(!lacks_live_set(&rights(None)));
+    assert!(lacks_live_set(&rights(Some(0))));
 }

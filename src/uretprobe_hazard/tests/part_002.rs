@@ -77,6 +77,7 @@ fn privilege_facts_parse_cap_sys_admin_and_paranoid() {
             sys_admin: Some(true),
             init_user_ns: Some(true),
             perf_event_paranoid: Some(4),
+            container: false,
         }
     );
     let facts = PrivilegeFacts::from_parts(
@@ -93,6 +94,7 @@ fn privilege_facts_parse_cap_sys_admin_and_paranoid() {
             sys_admin: Some(false),
             init_user_ns: Some(false),
             perf_event_paranoid: None,
+            container: false,
         }
     );
     assert_eq!(
@@ -108,6 +110,7 @@ fn privilege_facts_parse_cap_sys_admin_and_paranoid() {
             sys_admin: None,
             init_user_ns: None,
             perf_event_paranoid: None,
+            container: false,
         }
     );
 }

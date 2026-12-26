@@ -160,16 +160,23 @@ fn errno_name(errno: i32) -> String {
 pub(crate) fn denied_line(
     operation: &str,
     reason: &str,
-    effective: u64,
+    rights: &crate::caps::Rights,
     binary: &str,
-    init_user_ns: Option<bool>,
 ) -> String {
-    if init_user_ns == Some(false) {
+    if rights.child_user_ns() {
         return format!(
             "live capture refused: {}; or use 'p11scope inspect --pid N' for a scan without capture.",
             crate::userns::CAUSE_LINE
         );
     }
+    let Some(effective) = rights.effective else {
+        return format!(
+            "live capture refused: the kernel refused to {operation}{reason}, and our \
+             capabilities could not be read (/proc/self/status CapEff): capturing needs CAP_BPF \
+             and CAP_PERFMON. Run 'p11scope doctor' for host readiness, or use 'p11scope \
+             inspect --pid N' for a scan without capture."
+        );
+    };
     let missing = crate::caps::missing_in(effective, &crate::caps::LOAD_BITS);
     if missing.is_empty() {
         format!(
@@ -186,15 +193,10 @@ pub(crate) fn denied_line(
              inspect --pid N' for a scan without capture."
         )
     } else {
-        let needs: Vec<String> = missing
-            .iter()
-            .map(|cap| crate::caps::needs_line(cap))
-            .collect();
         format!(
-            "live capture {}: the kernel refused to {operation}{reason}. Grant the minimal \
-             set: {}, or use 'p11scope inspect --pid N' for a scan without capture.",
-            needs.join("; "),
-            crate::caps::setcap_command(binary)
+            "live capture refused: the kernel refused to {operation}{reason}: {}, or use \
+             'p11scope inspect --pid N' for a scan without capture.",
+            rights.lacking(&missing, binary)
         )
     }
 }
@@ -212,16 +214,14 @@ impl std::fmt::Display for MultiHostRefusal {
         let reason = self.errno_reason();
         match self.cause {
             MultiHostCause::Denied => {
-                let effective = crate::caps::read_effective().unwrap_or(0);
                 write!(
                     out,
                     "{}",
                     denied_line(
                         operation,
                         &reason,
-                        effective,
-                        &crate::caps::current_binary(),
-                        crate::userns::in_init_user_ns()
+                        &crate::caps::Rights::current(),
+                        &crate::caps::current_binary()
                     )
                 )
             }
@@ -450,6 +450,16 @@ mod tests {
         }
     }
 
+    /// An ordinary user outside a container with `effective`.
+    fn rights(effective: u64, init_user_ns: Option<bool>) -> crate::caps::Rights {
+        crate::caps::Rights {
+            effective: Some(effective),
+            init_user_ns,
+            euid_root: false,
+            container: false,
+        }
+    }
+
     #[test]
     fn denied_refusal_is_one_plain_line_naming_caps_and_the_scan_fallback() {
         // The deprived first-run refusal, byte for byte over explicit
@@ -458,13 +468,12 @@ mod tests {
             super::denied_line(
                 "load p11scope's BPF programs",
                 " (Operation not permitted)",
-                0,
+                &rights(0, Some(true)),
                 "/usr/bin/p11scope",
-                Some(true),
             ),
-            "live capture needs CAP_BPF (load BPF programs and attach probes); needs CAP_PERFMON \
-             (load BPF programs alongside CAP_BPF): the kernel refused to load p11scope's BPF programs \
-             (Operation not permitted). Grant the minimal set: sudo setcap \
+            "live capture refused: the kernel refused to load p11scope's BPF programs \
+             (Operation not permitted): needs CAP_BPF (load BPF programs and attach probes); needs \
+             CAP_PERFMON (load BPF programs alongside CAP_BPF). Grant the minimal set: sudo setcap \
              'cap_bpf,cap_checkpoint_restore,cap_dac_read_search,cap_perfmon,cap_sys_ptrace=ep' \
              /usr/bin/p11scope, or use 'p11scope inspect --pid N' for a scan without capture."
         );
@@ -527,9 +536,8 @@ mod tests {
             let line = super::denied_line(
                 "load p11scope's BPF programs",
                 " (Operation not permitted)",
-                full & !(1u64 << bit),
+                &rights(full & !(1u64 << bit), Some(true)),
                 binary,
-                Some(true),
             );
             assert!(line.contains(needs), "{line}");
             assert!(line.contains(&recipe), "{line}");
@@ -547,9 +555,8 @@ mod tests {
         let line = super::denied_line(
             "attach p11scope's probes",
             " (Operation not permitted)",
-            u64::MAX,
+            &rights(u64::MAX, Some(true)),
             binary,
-            Some(true),
         );
         assert!(
             line.contains("the kernel refused to attach p11scope's probes"),
@@ -579,9 +586,8 @@ mod tests {
             let line = super::denied_line(
                 "load p11scope's BPF programs",
                 " (Operation not permitted)",
-                effective,
+                &rights(effective, Some(true)),
                 binary,
-                Some(true),
             );
             assert!(
                 line.contains("the kernel refused to load p11scope's BPF programs"),
@@ -607,7 +613,7 @@ mod tests {
         let operation = "load p11scope's BPF programs";
         let reason = " (Operation not permitted)";
         let binary = "/usr/bin/p11scope";
-        let line = super::denied_line(operation, reason, 0, binary, Some(false));
+        let line = super::denied_line(operation, reason, &rights(0, Some(false)), binary);
         assert!(line.starts_with("live capture refused: "), "{line}");
         assert!(line.contains(crate::userns::CAUSE_LINE), "{line}");
         assert!(
@@ -629,7 +635,8 @@ mod tests {
         // the old text, whatever the mask.
         for init_user_ns in [Some(true), None] {
             for effective in [0u64, u64::MAX] {
-                let line = super::denied_line(operation, reason, effective, binary, init_user_ns);
+                let line =
+                    super::denied_line(operation, reason, &rights(effective, init_user_ns), binary);
                 assert!(
                     line.contains("the kernel refused to load p11scope's BPF programs"),
                     "{init_user_ns:?} x {effective:#x}: {line}"
@@ -640,6 +647,22 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn denied_line_does_not_call_unreadable_rights_missing() {
+        let unknown = crate::caps::Rights {
+            effective: None,
+            ..rights(0, Some(true))
+        };
+        let line = super::denied_line(
+            "load p11scope's BPF programs",
+            " (Operation not permitted)",
+            &unknown,
+            "/usr/bin/p11scope",
+        );
+        assert!(line.contains("could not be read"), "{line}");
+        assert!(!line.contains("Grant the minimal set"), "{line}");
     }
 
     #[test]

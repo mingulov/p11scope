@@ -47,34 +47,11 @@ pub(super) fn capabilities_check() -> Check {
 /// line's file-learning fragment below.
 pub(super) const EFFECTIVE_CAPS_ROW: &str = "effective capabilities";
 
-/// The live mask with the kernel's `CAP_SYS_ADMIN` equivalences
-/// applied: the kernel accepts `CAP_SYS_ADMIN` for BPF load and attach
-/// (`bpf_capable`), perf (`perfmon_capable`) and
-/// `/proc/<pid>/map_files` reads (`checkpoint_restore_ns_capable`),
-/// so an effective `CAP_SYS_ADMIN` covers `CAP_BPF`, `CAP_PERFMON`
-/// and `CAP_CHECKPOINT_RESTORE`, and doctor must not list them as
-/// missing. (`src/caps.rs` is lane-owned; the cover lives here,
-/// beside its only consumers.)
-///
-/// The cover applies only where held capabilities count for BPF: in
-/// a proven child user namespace (`Some(false)`) the kernel ignores
-/// them (`security/commoncap.c`), so the mask passes through
-/// uncovered and no row may read "sufficient" next to the failed
-/// user-namespace row. Pure over the proven cause, like
-/// [`crate::caps::lacking_note`], so twins stay off the live namespace.
-pub(super) fn live_mask_with_admin_cover(mask: u64, init_user_ns: Option<bool>) -> u64 {
-    use crate::caps::{CAP_BPF_BIT, CAP_CHECKPOINT_RESTORE_BIT, CAP_PERFMON_BIT};
-    if init_user_ns == Some(false) || mask & (1u64 << CAP_SYS_ADMIN_BIT) == 0 {
-        return mask;
-    }
-    mask | (1u64 << CAP_BPF_BIT) | (1u64 << CAP_PERFMON_BIT) | (1u64 << CAP_CHECKPOINT_RESTORE_BIT)
-}
-
 /// Whether `CAP_SYS_ADMIN` covers anything in `mask`: held, with at
 /// least one of the three covered capabilities absent. A set holding
 /// all three explicitly needs no sufficiency note. Never in a proven
 /// child user namespace: nothing held there covers a live capability
-/// (see [`live_mask_with_admin_cover`]).
+/// (see [`crate::caps::with_admin_cover`]).
 pub(super) fn admin_covers_live_caps(mask: u64, init_user_ns: Option<bool>) -> bool {
     use crate::caps::{CAP_BPF_BIT, CAP_CHECKPOINT_RESTORE_BIT, CAP_PERFMON_BIT};
     init_user_ns != Some(false)
@@ -98,7 +75,7 @@ pub(super) const MINIMAL_SETCAP_ROW: &str = "minimal setcap";
 /// command, warning with the missing names while the minimal live set
 /// is incomplete. A read failure reports the failure, like the
 /// capabilities row. The `CAP_SYS_ADMIN` cover follows
-/// [`live_mask_with_admin_cover`]: it applies only in the initial
+/// [`crate::caps::with_admin_cover`]: it applies only in the initial
 /// user namespace.
 pub(super) fn setcap_status(
     read: Result<u64, String>,
@@ -108,8 +85,7 @@ pub(super) fn setcap_status(
     match read {
         Ok(mask) => {
             let recipe = crate::caps::setcap_command(binary);
-            let missing =
-                crate::caps::missing_for_live(live_mask_with_admin_cover(mask, init_user_ns));
+            let missing = crate::caps::missing_for_live(with_admin_cover(mask, init_user_ns));
             if missing.is_empty() {
                 Status::Ok(recipe)
             } else {
@@ -122,45 +98,42 @@ pub(super) fn setcap_status(
 }
 
 pub(super) fn setcap_check() -> Check {
-    let read = read_cap_eff();
-    let init_user_ns = crate::userns::in_init_user_ns();
-    let status = if running_in_container() {
-        container_flags_status(read, init_user_ns)
-    } else {
-        setcap_status(read, &crate::caps::current_binary(), init_user_ns)
-    };
     Check {
         name: MINIMAL_SETCAP_ROW.to_string(),
-        status,
+        status: recipe_status(
+            read_cap_eff(),
+            &crate::caps::Rights::current(),
+            &crate::caps::current_binary(),
+        ),
     }
 }
 
-/// Whether the observer runs inside a container: `P11SCOPE_IMAGE=1`
-/// in the image environment (set by both observer Dockerfiles), with
-/// `/.dockerenv` (Docker) and `/run/.containerenv` (Podman) as the
-/// fallbacks for hand-rolled containers. Pure over the three signals
-/// for tests; the probe reads the live values.
-pub(super) fn in_container(
-    image_env: Option<&str>,
-    dockerenv_present: bool,
-    containerenv_present: bool,
-) -> bool {
-    image_env == Some("1") || dockerenv_present || containerenv_present
+/// The recipe row for the place we run in: the docker flags in a
+/// container, the advice where a `setcap` line cannot help, and the line
+/// itself otherwise.
+pub(super) fn recipe_status(
+    read: Result<u64, String>,
+    rights: &crate::caps::Rights,
+    binary: &str,
+) -> Status {
+    if rights.container {
+        return container_flags_status(read, rights.init_user_ns);
+    }
+    if let Ok(mask) = read
+        && (rights.child_user_ns() || rights.euid_root)
+    {
+        let missing = crate::caps::missing_for_live(with_admin_cover(mask, rights.init_user_ns));
+        if !missing.is_empty() {
+            let names: Vec<&str> = missing.iter().map(|cap| cap.name).collect();
+            return Status::Warn(format!(
+                "missing {}: {}",
+                names.join(", "),
+                rights.advice(binary)
+            ));
+        }
+    }
+    setcap_status(read, binary, rights.init_user_ns)
 }
-
-pub(super) fn running_in_container() -> bool {
-    in_container(
-        crate::env_switches::var("P11SCOPE_IMAGE").ok().as_deref(),
-        std::path::Path::new("/.dockerenv").exists(),
-        std::path::Path::new("/run/.containerenv").exists(),
-    )
-}
-
-/// The container grant recipe: the exact `docker run` flags granting
-/// the minimal live set (see `deploy/README.md`). A container has no
-/// setcap-able host binary, so doctor never suggests `setcap` here —
-/// it names these flags instead.
-pub(super) const CONTAINER_FLAGS: &str = "--cap-drop ALL --cap-add BPF --cap-add PERFMON --cap-add CHECKPOINT_RESTORE --cap-add SYS_PTRACE --cap-add DAC_READ_SEARCH";
 
 /// The file grants `-o` into a host-owned mount needs on top of the
 /// live set: the live flags alone cannot create or hand over files
@@ -187,8 +160,7 @@ pub(super) fn container_flags_status(
                     crate::userns::NEXT_STEP
                 ));
             }
-            let missing =
-                crate::caps::missing_for_live(live_mask_with_admin_cover(mask, init_user_ns));
+            let missing = crate::caps::missing_for_live(with_admin_cover(mask, init_user_ns));
             if missing.is_empty() {
                 Status::Ok(format!(
                     "the container flags grant the minimal set ({CONTAINER_FLAGS}){CONTAINER_FILE_GRANTS_NOTE}"
@@ -255,7 +227,7 @@ pub(super) fn file_learning_status(
 /// capabilities warns with each one and what it enables; only the
 /// complete set reads Ok. An effective `CAP_SYS_ADMIN` covers the BPF,
 /// perf and checkpoint/restore members (see
-/// [`live_mask_with_admin_cover`]), so a covered set reads sufficient
+/// [`crate::caps::with_admin_cover`]), so a covered set reads sufficient
 /// with the narrower-set note instead of warning. In a proven child
 /// user namespace the cover is off: the row lists what is held
 /// without claiming sufficiency.
@@ -263,8 +235,7 @@ pub(super) fn capabilities_status(read: Result<u64, String>, init_user_ns: Optio
     match read {
         Ok(mask) => {
             let names = decode_caps(mask);
-            let missing =
-                crate::caps::missing_for_live(live_mask_with_admin_cover(mask, init_user_ns));
+            let missing = crate::caps::missing_for_live(with_admin_cover(mask, init_user_ns));
             if missing.is_empty() {
                 let mut detail = names.join(" ");
                 if admin_covers_live_caps(mask, init_user_ns) {

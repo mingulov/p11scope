@@ -232,7 +232,9 @@ fn empty_explanation_prefers_the_confinement_fix_to_sudo() {
     );
     assert!(!text.contains("sudo p11scope"), "{text}");
     let plain = super::empty_explanation(&collection(), 0, &[]);
-    assert!(plain.contains("sudo p11scope inspect --system"), "{plain}");
+    let fix = crate::caps::Rights::current()
+        .read_fix(&crate::caps::current_binary(), "inspect --system");
+    assert!(plain.contains(&fix), "{plain}");
 }
 
 fn shared_with(

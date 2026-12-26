@@ -260,11 +260,12 @@ pub(in crate::inspect_system) fn empty_explanation(
             crate::process_access::FIX
         ));
     } else if denied {
-        parts.push(
+        parts.push(format!(
             "some processes could not be read (permission denied); their modules are unknown, \
-             not absent - rerun with `sudo p11scope inspect --system` for full coverage"
-                .to_string(),
-        );
+             not absent - {}",
+            crate::caps::Rights::current()
+                .read_fix(&crate::caps::current_binary(), "inspect --system")
+        ));
     }
     parts.push(
         "where next: load a PKCS#11 provider in a process, then re-run `p11scope inspect \

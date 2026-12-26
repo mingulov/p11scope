@@ -36,6 +36,14 @@ pub(in crate::inventory) fn open_native_lane(
     )
 }
 
+/// Whether a grant is what is missing for live capture: `CAP_SYS_ADMIN`
+/// counts, and unknown rights are no evidence of a missing one.
+pub(in crate::inventory) fn lacks_live_set(rights: &crate::caps::Rights) -> bool {
+    rights
+        .missing(&crate::caps::MINIMAL_LIVE.map(|cap| cap.bit))
+        .is_some_and(|missing| !missing.is_empty())
+}
+
 /// The auto-PID scan-fallback gap reason, pure over typed facts. The
 /// grant advice rides only when a `Denied` refusal meets capabilities
 /// actually missing outside a proven child user namespace: in one, no
@@ -167,15 +175,10 @@ pub(in crate::inventory) fn open_native_lane_with(
                 let denied = error
                     .downcast_ref::<crate::attach::MultiHostRefusal>()
                     .is_some_and(crate::attach::MultiHostRefusal::needs_privilege_hint);
-                let lacking =
-                    !crate::caps::missing_for_live(crate::caps::read_effective().unwrap_or(0))
-                        .is_empty();
-                let reason = pid_fallback_gap_reason(
-                    denied,
-                    lacking,
-                    crate::userns::in_init_user_ns(),
-                    &summary,
-                );
+                let rights = crate::caps::Rights::current();
+                let lacking = lacks_live_set(&rights);
+                let reason =
+                    pid_fallback_gap_reason(denied, lacking, rights.init_user_ns, &summary);
                 return unavailable(coordinator, reason);
             }
             return Err(error);

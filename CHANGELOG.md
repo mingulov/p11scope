@@ -15,6 +15,10 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- A missing right now reads the same in every command, with advice that works
+  where p11scope runs (container, child user namespace, root started with
+  fewer rights), and a refused read of another process names the capability
+  instead of asking for root.
 - With different library files at one path, as in two containers, a report
   could say "complete" although the function table of one of them was never
   found and its program had ended. That gap now stays in the report.

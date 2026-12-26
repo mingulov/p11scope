@@ -304,7 +304,7 @@ fn render_coverage(out: &mut String, outcome: &ScanOutcome) {
             if *reason == "ptrace" {
                 let _ = writeln!(
                     out,
-                    "coverage: partial - cannot read process memory without root (sudo); \
+                    "coverage: partial - cannot read process memory (it needs CAP_SYS_PTRACE); \
                      providers listed from its memory map only"
                 );
             } else {
@@ -879,8 +879,11 @@ fn unreadable_target_error(pid: u32, reason: &str) -> anyhow::Error {
     let denied = reason.contains("Permission denied") || reason.contains("not permitted");
     let fix = if denied {
         format!(
-            "; its modules are unknown, not absent. A process owned by another user needs \
-             root: run `sudo p11scope inspect --pid {pid}`"
+            "; its modules are unknown, not absent. Reading it: {}",
+            crate::caps::Rights::current().read_fix(
+                &crate::caps::current_binary(),
+                &format!("inspect --pid {pid}")
+            )
         )
     } else {
         "; its modules are unknown, not absent".to_string()

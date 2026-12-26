@@ -759,10 +759,15 @@ pub(crate) fn collect_pid_with_count_manifests(
             .reason()
             .unwrap_or("the process could not be read");
         let fix = if detail.contains("Permission denied") || detail.contains("not permitted") {
-            "; its modules are unknown, not absent. Processes owned by other users need \
-             root: run `sudo p11scope inventory --pid {pid}`"
+            format!(
+                "; its modules are unknown, not absent. Reading it: {}",
+                crate::caps::Rights::current().read_fix(
+                    &crate::caps::current_binary(),
+                    &format!("inventory --pid {pid}")
+                )
+            )
         } else {
-            "; its modules are unknown, not absent"
+            "; its modules are unknown, not absent".to_string()
         };
         return Err(anyhow::anyhow!("cannot inventory pid {pid}: {detail}{fix}"));
     }

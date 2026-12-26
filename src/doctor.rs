@@ -27,9 +27,11 @@ mod next_step;
 mod report_text;
 mod summary;
 mod target_checks;
+#[cfg(test)]
+use crate::caps::in_container;
 use crate::caps::{
     CAP_BPF_BIT, CAP_CHECKPOINT_RESTORE_BIT, CAP_DAC_READ_SEARCH_BIT, CAP_PERFMON_BIT,
-    CAP_SYS_ADMIN_BIT, CAP_SYS_PTRACE_BIT,
+    CAP_SYS_ADMIN_BIT, CAP_SYS_PTRACE_BIT, CONTAINER_FLAGS, with_admin_cover,
 };
 use bpf_checks::{
     INVENTORY_PREFLIGHT_ROW, JOURNAL_PAIR_ROW, JOURNAL_UNAVAILABLE_IN_BUILD,
@@ -48,7 +50,7 @@ use capability_checks::{
 };
 #[cfg(test)]
 use capability_checks::{
-    capabilities_status, container_flags_status, file_learning_status, in_container, setcap_status,
+    capabilities_status, container_flags_status, file_learning_status, recipe_status, setcap_status,
 };
 use counter_footer::counter_modes_for_host;
 #[cfg(test)]
@@ -60,6 +62,8 @@ pub use eperm::{EpermEvidence, EpermOrigin, classify_eperm_origin};
 use error_text::{decode_caps, format_preflight_error, read_cap_eff};
 #[cfg(test)]
 use error_text::{format_operation_error, format_operation_error_with};
+#[cfg(test)]
+use host_checks::paranoid_in_child_user_ns;
 #[cfg(test)]
 pub(crate) use host_checks::parse_major_minor;
 #[cfg(test)]
@@ -194,11 +198,12 @@ fn probe_with_host(
     progress: DoctorProgress,
 ) -> Vec<Check> {
     let held = |bit: u32| read_cap_eff().is_ok_and(|mask| mask & (1u64 << bit) != 0);
+    let rights = crate::caps::Rights::current();
     let mut checks = vec![
         kernel_release_check(),
         btf_check(),
         lockdown_check(),
-        paranoid_check(held(CAP_SYS_ADMIN_BIT), host.is_ok()),
+        paranoid_check(held(CAP_SYS_ADMIN_BIT), host.is_ok(), rights.init_user_ns),
         sysctl_check(
             "kernel.yama.ptrace_scope",
             "/proc/sys/kernel/yama/ptrace_scope",

@@ -174,7 +174,7 @@ def dashboards(binary, root):
 
 class Controls(unittest.TestCase):
     # The product's real line for the target-read pair (`src/caps.rs`
-    # `lacking_line` over the two `needs` clauses plus the full recipe).
+    # `Rights::lacking` over the two `needs` clauses plus the full recipe).
     NOTE = (b"p11scope: needs CAP_DAC_READ_SEARCH (open provider files and target paths "
             b"unreadable to the observer); needs CAP_SYS_PTRACE (read a target's memory). "
             b"Grant the minimal set: sudo setcap "

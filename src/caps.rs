@@ -12,6 +12,9 @@
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+mod rights;
+pub(crate) use rights::*;
+
 pub use scopekit_hostenv::caps::read_effective;
 pub(crate) use scopekit_hostenv::caps::{
     CAP_BPF_BIT, CAP_CHECKPOINT_RESTORE_BIT, CAP_CHOWN_BIT, CAP_DAC_OVERRIDE_BIT,
@@ -135,56 +138,32 @@ pub(crate) fn current_binary() -> String {
         .unwrap_or_else(|_| "p11scope".to_string())
 }
 
-/// The plain clause for a refusal gated by `missing`: each capability
-/// with what it enables, then the one-line setcap recipe. Never empty:
-/// callers use it only for a non-empty missing set.
-pub(crate) fn lacking_line(missing: &[&KnownCap], binary: &str) -> String {
-    let needs: Vec<String> = missing.iter().map(|cap| needs_line(cap)).collect();
-    format!(
-        "{}. Grant the minimal set: {}",
-        needs.join("; "),
-        setcap_command(binary)
-    )
-}
-
 /// The stderr note for `missing`, or `None` when no grant can help: in
-/// a proven child user namespace (`Some(false)`) cross-userns reads need
-/// capabilities in the *target's* userns, so a setcap recipe misleads and
-/// the userns refusal already names the remedy. Pure over the proven
-/// cause, so twins stay off the live namespace.
-pub(crate) fn lacking_note(
-    missing: &[&KnownCap],
-    binary: &str,
-    init_user_ns: Option<bool>,
-) -> Option<String> {
-    if init_user_ns == Some(false) {
-        return None;
-    }
-    Some(lacking_line(missing, binary))
+/// a proven child user namespace cross-userns reads need capabilities in
+/// the *target's* userns, and the userns refusal already names the remedy.
+pub(crate) fn lacking_note(rights: &Rights, missing: &[&KnownCap], binary: &str) -> Option<String> {
+    (!rights.child_user_ns() && !missing.is_empty()).then(|| rights.lacking(missing, binary))
 }
 
 /// Name the missing ones of `bits` on stderr, once per process per
 /// capability: a missing capability gets its line exactly where its
 /// operation fails, without repeating for every object in a scan. A
-/// closed stderr drops the line instead of panicking. Silent in a proven
-/// child user namespace: no in-namespace grant can fix the read there.
+/// closed stderr drops the line instead of panicking.
 pub(crate) fn note_lacking(bits: &[u32]) {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NOTED: AtomicU64 = AtomicU64::new(0);
-    let Some(effective) = read_effective() else {
+    let rights = Rights::current();
+    let Some(missing) = rights.missing(bits) else {
         return;
     };
     let mut newly = Vec::new();
-    for cap in missing_in(effective, bits) {
+    for cap in missing {
         let bit = 1u64 << cap.bit;
         if NOTED.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
             newly.push(cap);
         }
     }
-    if !newly.is_empty()
-        && let Some(note) =
-            lacking_note(&newly, &current_binary(), crate::userns::in_init_user_ns())
-    {
+    if let Some(note) = lacking_note(&rights, &newly, &current_binary()) {
         let _ = crate::try_stderr_line(&format!("p11scope: {note}"));
     }
 }

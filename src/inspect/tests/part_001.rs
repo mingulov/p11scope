@@ -246,10 +246,9 @@ fn unreadable_target_mappings_are_a_hard_error_not_zero_modules() {
             assert!(error.contains("/proc/1379/maps"), "{error}");
             assert!(error.contains(reason), "{error}");
             if permission_guidance {
-                assert!(
-                    error.contains("sudo p11scope inspect --pid 1379"),
-                    "{error}"
-                );
+                let fix = crate::caps::Rights::current()
+                    .read_fix(&crate::caps::current_binary(), "inspect --pid 1379");
+                assert!(error.contains(&fix), "{error}");
             } else {
                 assert!(!error.contains("sudo "), "{error}");
             }
@@ -265,7 +264,10 @@ fn unreadable_process_namespace_is_a_hard_error_with_guidance() {
     // A live pid: the seam simulates a namespace failure after the view
     // opened, while a pid with no live process takes the missing line.
     let pid = std::process::id();
-    let sudo = format!("sudo p11scope inspect --pid {pid}");
+    let fix = crate::caps::Rights::current().read_fix(
+        &crate::caps::current_binary(),
+        &format!("inspect --pid {pid}"),
+    );
     for json in [false, true] {
         let mut stdout = Vec::new();
         let error = run_with_view(
@@ -281,7 +283,10 @@ fn unreadable_process_namespace_is_a_hard_error_with_guidance() {
         .to_string();
         assert!(stdout.is_empty(), "json={json}: {stdout:?}");
         assert!(error.contains(reason), "{error}");
-        assert!(error.contains(&sudo), "{error}");
+        assert!(error.contains(&fix), "{error}");
+        // A capability is enough to read it: it is named, root is not demanded.
+        assert!(error.contains("CAP_SYS_PTRACE"), "{error}");
+        assert!(!error.contains("needs root"), "{error}");
         assert!(error.contains("unknown, not absent"), "{error}");
         assert!(
             !error.contains("/maps"),
@@ -729,7 +734,7 @@ fn an_unavailable_scan_still_lists_the_modules_and_says_why() {
         "modules are known without mem: {concise}"
     );
     assert!(
-        concise.contains("cannot read process memory without root (sudo)"),
+        concise.contains("cannot read process memory (it needs CAP_SYS_PTRACE)"),
         "concise names the cause once: {concise}"
     );
     assert!(

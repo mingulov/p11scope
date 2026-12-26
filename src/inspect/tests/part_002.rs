@@ -420,7 +420,7 @@ fn concise_unavailable_states_cause_once_in_coverage() {
     );
     assert!(
         concise.contains(
-            "coverage: partial - cannot read process memory without root (sudo); \
+            "coverage: partial - cannot read process memory (it needs CAP_SYS_PTRACE); \
                  providers listed from its memory map only"
         ),
         "{concise}"

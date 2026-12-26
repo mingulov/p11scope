@@ -698,6 +698,7 @@ fn facts(euid_root: bool, cap_eff: Option<u64>, paranoid: Option<i64>) -> Privil
         sys_admin: cap_eff.map(|mask| mask & (1u64 << CAP_SYS_ADMIN_BIT) != 0),
         init_user_ns: Some(true),
         perf_event_paranoid: paranoid,
+        container: false,
     }
 }
 
@@ -717,8 +718,8 @@ fn capability_facts_are_judged_in_the_initial_user_namespace() {
         "attaching the uretprobe self-probe: `perf_event_open` failed: Permission denied",
     ] {
         let message = not_permitted_message(why, remapped, "/usr/bin/p11scope");
-        assert!(message.contains("child user namespace"), "{message}");
-        assert!(message.contains("initial"), "{message}");
+        // The same sentence every other refusal uses for this cause.
+        assert!(message.contains(crate::userns::CAUSE_LINE), "{message}");
         for blamed in [
             "lockdown",
             "seccomp",

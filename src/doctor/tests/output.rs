@@ -912,3 +912,48 @@ fn doctor_progress_announces_one_line_per_phase_on_a_terminal() {
         );
     }
 }
+
+/// A `setcap` line is offered only where it can help: not to a root
+/// process started with fewer capabilities, not in a child user namespace.
+#[test]
+fn setcap_row_offers_setcap_only_where_it_helps() {
+    use crate::caps::Rights;
+    let user = Rights {
+        effective: Some(0),
+        init_user_ns: Some(true),
+        euid_root: false,
+        container: false,
+    };
+    let row = |rights| format!("{:?}", recipe_status(Ok(0), &rights, "/usr/bin/p11scope"));
+    assert!(row(user).contains("sudo setcap"));
+    for rights in [
+        Rights {
+            euid_root: true,
+            ..user
+        },
+        Rights {
+            init_user_ns: Some(false),
+            ..user
+        },
+        Rights {
+            container: true,
+            ..user
+        },
+    ] {
+        let row = row(rights);
+        assert!(row.contains("missing CAP_BPF"), "{row}");
+        assert!(!row.contains("setcap"), "{row}");
+    }
+}
+
+/// In a child user namespace the sysctl row does not say what would be
+/// allowed: the capture there refuses whatever is held.
+#[test]
+fn paranoid_row_promises_nothing_in_a_child_user_namespace() {
+    for value in ["1", "4"] {
+        let status = paranoid_in_child_user_ns(Ok(value.to_string()));
+        assert!(matches!(status, Status::NotApplicable(_)), "{status:?}");
+        let text = format!("{status:?}");
+        assert!(text.contains(value) && !text.contains("suffice"), "{text}");
+    }
+}

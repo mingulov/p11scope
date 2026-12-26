@@ -121,7 +121,7 @@ fn missing_in_scopes_blame_to_the_gated_operation() {
 #[test]
 fn lacking_line_names_each_cap_then_the_recipe() {
     let binary = "/usr/bin/p11scope";
-    let line = lacking_line(&missing_in(0, &LOAD_BITS), binary);
+    let line = user(0).lacking(&missing_in(0, &LOAD_BITS), binary);
     assert_eq!(
         line,
         "needs CAP_BPF (load BPF programs and attach probes); needs CAP_PERFMON \
@@ -140,21 +140,116 @@ fn lacking_line_names_each_cap_then_the_recipe() {
 fn lacking_note_suppressed_only_in_a_proven_child_userns() {
     let binary = "/usr/bin/p11scope";
     let missing = missing_in(0, &TARGET_READ_BITS);
+    let nested = Rights {
+        init_user_ns: Some(false),
+        ..user(0)
+    };
     assert_eq!(
-        lacking_note(&missing, binary, Some(false)),
+        lacking_note(&nested, &missing, binary),
         None,
         "a proven child userns must not print grant advice"
     );
-    let old = lacking_line(&missing, binary);
+    let old = user(0).lacking(&missing, binary);
     assert!(old.contains("Grant the minimal set"), "{old}");
     assert!(old.contains("sudo"), "{old}");
     for init_user_ns in [Some(true), None] {
+        let rights = Rights {
+            init_user_ns,
+            ..user(0)
+        };
         assert_eq!(
-            lacking_note(&missing, binary, init_user_ns),
+            lacking_note(&rights, &missing, binary),
             Some(old.clone()),
             "{init_user_ns:?} keeps the old clause"
         );
     }
+}
+
+/// An ordinary user in the initial user namespace, outside a container.
+fn user(effective: u64) -> Rights {
+    Rights {
+        effective: Some(effective),
+        init_user_ns: Some(true),
+        euid_root: false,
+        container: false,
+    }
+}
+
+/// `CAP_SYS_ADMIN` alone is enough for BPF, perf and map_files, so none
+/// of the three is ever asked for beside it; it reads no other process's
+/// memory, and it counts for nothing in a child user namespace.
+#[test]
+fn sys_admin_covers_what_the_kernel_accepts_it_for() {
+    let admin = 1u64 << CAP_SYS_ADMIN_BIT;
+    for bits in [&LOAD_BITS[..], &MAP_FILES_BITS[..]] {
+        assert_eq!(user(admin).missing(bits), Some(vec![]));
+        let nested = Rights {
+            init_user_ns: Some(false),
+            ..user(admin)
+        };
+        assert_eq!(nested.missing(bits).unwrap().len(), bits.len());
+    }
+    assert_eq!(user(admin).missing(&TARGET_READ_BITS).unwrap().len(), 2);
+    let unknown = Rights {
+        effective: None,
+        ..user(0)
+    };
+    assert_eq!(unknown.missing(&LOAD_BITS), None, "unknown is not missing");
+}
+
+/// The advice fits the place: a `setcap` line helps neither in a
+/// container, nor a root process started with less, nor in a child user
+/// namespace.
+#[test]
+fn advice_fits_where_we_run() {
+    let binary = "/usr/bin/p11scope";
+    let user = user(0);
+    let container = Rights {
+        container: true,
+        euid_root: true,
+        ..user
+    };
+    let service = Rights {
+        euid_root: true,
+        ..user
+    };
+    let nested = Rights {
+        init_user_ns: Some(false),
+        ..container
+    };
+    assert!(user.advice(binary).contains("sudo setcap"));
+    assert!(container.advice(binary).contains(CONTAINER_FLAGS));
+    assert!(service.advice(binary).contains("service or pod"));
+    assert!(nested.advice(binary).contains("on the host"));
+    for rights in [container, service, nested] {
+        let advice = rights.advice(binary);
+        assert!(!advice.contains("setcap"), "{advice}");
+        assert!(!advice.contains("sudo"), "{advice}");
+    }
+}
+
+/// A refused read of another process names the capabilities that are
+/// enough for it, never root alone.
+#[test]
+fn a_refused_process_read_names_the_capability_not_root() {
+    let binary = "/usr/bin/p11scope";
+    let plain = user(0).read_fix(binary, "inspect --pid 7");
+    assert!(plain.contains("needs CAP_SYS_PTRACE"), "{plain}");
+    assert!(plain.contains("sudo p11scope inspect --pid 7"), "{plain}");
+    for container in [false, true] {
+        let root = Rights {
+            euid_root: true,
+            container,
+            ..user(0)
+        };
+        let text = root.read_fix(binary, "inspect --pid 7");
+        assert!(text.contains("needs CAP_SYS_PTRACE"), "{text}");
+        assert!(!text.contains("sudo"), "{text}");
+    }
+    let held = user((1u64 << CAP_SYS_PTRACE_BIT) | (1u64 << CAP_DAC_READ_SEARCH_BIT));
+    let text = held.read_fix(binary, "inspect --pid 7");
+    assert!(text.contains("something else refuses"), "{text}");
+    assert!(!text.contains("sudo"), "{text}");
 }
 
 /// Post-setup least privilege: multi with linked dynamics sheds the

@@ -31,9 +31,8 @@ fn expected_multi_detail(
         "denied" => crate::attach::denied_line(
             operation,
             &reason,
-            crate::caps::read_effective().unwrap_or(0),
+            &crate::caps::Rights::current(),
             &crate::caps::current_binary(),
-            crate::userns::in_init_user_ns(),
         ),
         "unavailable" => format!(
             "live capture unavailable: {doing} is not supported on this host{reason}; \

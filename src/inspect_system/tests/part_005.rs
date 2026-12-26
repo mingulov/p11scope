@@ -881,13 +881,15 @@
                     && process.status.reason().is_some()),
             "every process keeps its own reason"
         );
+        let fix = crate::caps::Rights::current()
+            .read_fix(&crate::caps::current_binary(), "inspect --system");
         let explanation = catalog
             .explanation
             .as_deref()
             .expect("the empty catalog explains itself");
         assert!(
-            explanation.contains("sudo p11scope inspect --system"),
-            "an unprivileged user is told to rerun with sudo: {explanation}"
+            explanation.contains(&fix),
+            "the reader is told what would open them: {explanation}"
         );
         let document = render_json(&catalog);
         assert_eq!(document["scan"]["status"], "partial");
@@ -895,7 +897,7 @@
         assert!(
             document["explanation"]
                 .as_str()
-                .is_some_and(|text| text.contains("sudo p11scope inspect --system")),
+                .is_some_and(|text| text.contains(&fix)),
             "the JSON carries the same hint: {document}"
         );
     }

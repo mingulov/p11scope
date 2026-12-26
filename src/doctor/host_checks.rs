@@ -240,16 +240,34 @@ pub(super) fn sysctl_status(
 /// unless it is held. The Multi fact comes from the functional
 /// load/self-link, never a release number. A failed fact does not promise
 /// the per-offset fallback is eligible.
-pub(super) fn paranoid_check(held_sysadmin: bool, multi_capable: bool) -> Check {
+pub(super) fn paranoid_check(
+    held_sysadmin: bool,
+    multi_capable: bool,
+    init_user_ns: Option<bool>,
+) -> Check {
+    let read = std::fs::read_to_string("/proc/sys/kernel/perf_event_paranoid");
     Check {
         name: "kernel.perf_event_paranoid".to_string(),
-        status: paranoid_status(
-            std::fs::read_to_string("/proc/sys/kernel/perf_event_paranoid"),
-            "/proc/sys/kernel/perf_event_paranoid",
-            held_sysadmin,
-            multi_capable,
-        ),
+        status: if init_user_ns == Some(false) {
+            paranoid_in_child_user_ns(read)
+        } else {
+            paranoid_status(
+                read,
+                "/proc/sys/kernel/perf_event_paranoid",
+                held_sysadmin,
+                multi_capable,
+            )
+        },
     }
+}
+
+/// In a child user namespace no capability held counts for perf or BPF, so
+/// the value is reported without saying what it would allow.
+pub(super) fn paranoid_in_child_user_ns(read: std::io::Result<String>) -> Status {
+    let value = read.map_or_else(|error| error.to_string(), |text| text.trim().to_string());
+    Status::NotApplicable(format!(
+        "{value} - nothing held in a child user namespace counts for perf events or BPF"
+    ))
 }
 
 /// Pure over the sysctl read and the backend decision, mirroring

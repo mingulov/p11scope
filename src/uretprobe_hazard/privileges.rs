@@ -61,6 +61,8 @@ pub(crate) struct PrivilegeFacts {
     pub(crate) init_user_ns: Option<bool>,
     /// `kernel.perf_event_paranoid`, when readable and numeric.
     pub(crate) perf_event_paranoid: Option<i64>,
+    /// Whether we run in a container, which decides the advice.
+    pub(crate) container: bool,
 }
 
 impl PrivilegeFacts {
@@ -70,13 +72,24 @@ impl PrivilegeFacts {
         let status = std::fs::read_to_string("/proc/self/status").ok();
         let cap_eff =
             scopekit_procfs::status::status_cap_eff(status.as_deref().unwrap_or_default());
-        Self::from_parts(
+        let mut facts = Self::from_parts(
             euid,
             cap_eff,
             std::fs::read_link("/proc/self/ns/user")
                 .map(|link| link.to_string_lossy().into_owned()),
             std::fs::read_to_string("/proc/sys/kernel/perf_event_paranoid"),
-        )
+        );
+        facts.container = crate::caps::running_in_container();
+        facts
+    }
+
+    fn rights(&self) -> crate::caps::Rights {
+        crate::caps::Rights {
+            effective: self.cap_eff,
+            init_user_ns: self.init_user_ns,
+            euid_root: self.euid_root,
+            container: self.container,
+        }
     }
 
     pub(super) fn from_parts(
@@ -93,6 +106,7 @@ impl PrivilegeFacts {
             perf_event_paranoid: paranoid
                 .ok()
                 .and_then(|value| value.trim().parse::<i64>().ok()),
+            container: false,
         }
     }
 
@@ -135,12 +149,8 @@ pub(crate) fn not_permitted_message(why: &str, facts: PrivilegeFacts, binary: &s
     // holds counts, so neither the sysctl nor a lockdown is the story.
     if facts.init_user_ns == Some(false) {
         return format!(
-            "the kernel refused to load p11scope's BPF programs ({why}). This process runs in \
-             a child user namespace (a rootless or userns-remapped container), and \
-             capabilities held there, even as uid 0, do not count for BPF or perf_event_open: \
-             capturing needs CAP_BPF, CAP_CHECKPOINT_RESTORE, CAP_DAC_READ_SEARCH, CAP_PERFMON \
-             and CAP_SYS_PTRACE in the host's initial user namespace (for example a container \
-             without user-namespace remapping). `p11scope doctor` shows what this host allows"
+            "the kernel refused to load p11scope's BPF programs ({why}): {}",
+            crate::userns::CAUSE_LINE
         );
     }
     // Only genuine perf_event_open failures reach this arm: the self-probe
@@ -170,7 +180,7 @@ pub(crate) fn not_permitted_message(why: &str, facts: PrivilegeFacts, binary: &s
                 return format!(
                     "the kernel refused to load p11scope's BPF programs ({why}). Live capture \
                      {}. `p11scope doctor` shows what this host allows",
-                    crate::caps::lacking_line(&missing_load, binary)
+                    facts.rights().lacking(&missing_load, binary)
                 );
             }
             if facts.euid_root {

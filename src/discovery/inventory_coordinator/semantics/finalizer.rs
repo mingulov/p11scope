@@ -64,7 +64,7 @@ impl JointAuditCounts {
 }
 
 pub(in crate::discovery::engine::inventory_coordinator) struct SessionFinalizerState {
-    pub(super) domain: NativeDomainId,
+    pub(in crate::discovery::engine::inventory_coordinator) domain: NativeDomainId,
     #[cfg_attr(not(test), allow(dead_code))] // Staged: tested only; no production seal path.
     producers: Option<SessionDrainProducers>,
     pub(super) pending_semantic: Option<PendingSemanticBatch>,

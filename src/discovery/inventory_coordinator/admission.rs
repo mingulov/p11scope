@@ -34,6 +34,8 @@ mod demand_notes;
 mod evidence;
 #[path = "admission/grace.rs"]
 mod grace;
+#[path = "admission/loss_reach.rs"]
+mod loss_reach;
 #[path = "admission/terminal.rs"]
 mod terminal;
 
@@ -43,6 +45,8 @@ mod demand_tests;
 #[cfg(test)]
 #[path = "admission/owner_tests.rs"]
 mod owner_tests;
+
+pub(super) use loss_reach::LossReach;
 
 #[cfg(test)]
 pub(crate) use demand_notes::{

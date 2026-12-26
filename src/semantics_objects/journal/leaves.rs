@@ -664,6 +664,28 @@ impl<'a> JournalLeaves<'a> {
                 count_unregistered: false,
             });
         }
+        Some(self.fence_at_loss(key, mode, upper))
+    }
+
+    /// Fence one key at a lost call, already paid for: its bootstrap pins
+    /// clear, so that its next history may begin behind the fence.
+    pub(in crate::semantics_objects) fn fence_lost_key(
+        &mut self,
+        key: JournalDomainKey,
+        mode: RecoveryMode,
+        upper: u64,
+        _paid: Paid,
+    ) -> FenceAllVisit {
+        self.visit();
+        self.fence_at_loss(key, mode, upper)
+    }
+
+    fn fence_at_loss(
+        &mut self,
+        key: JournalDomainKey,
+        mode: RecoveryMode,
+        upper: u64,
+    ) -> FenceAllVisit {
         let (era, registered) = self
             .adapter
             .domains
@@ -677,7 +699,7 @@ impl<'a> JournalLeaves<'a> {
         let scope = JournalDomainProof { key, era }.domain();
         let retire = registered
             .then(|| DomainRetirement::void(scope, RefCut::sealed(ConsumptionOrdinal(upper))));
-        Some(FenceAllVisit {
+        FenceAllVisit {
             key,
             scope,
             retire,
@@ -686,6 +708,6 @@ impl<'a> JournalLeaves<'a> {
                     == (RecoveryMode::AuditVoid {
                         count_unregistered: true,
                     }),
-        })
+        }
     }
 }

@@ -233,10 +233,10 @@ fn refused_other_caller_sheds_after_its_own_binding_keep_the_bound_history() {
     assert_eq!(coordinator.registry().foreign_unrouted_calls(), 3);
 }
 
-/// A bound process loses a call. Its loss ends the key histories when the
-/// journal follows one of its own, and nobody else's when there is none.
+/// A bound process loses a call. That ends its own key histories when the
+/// journal follows one, and never those of another process.
 #[test]
-fn a_lost_call_barriers_only_beside_a_history_of_its_own_process() {
+fn a_lost_call_ends_only_the_histories_of_its_own_process() {
     use crate::semantics_objects::journal::H3DispositionEvidence;
     const SIGNER: ImageIdentity = ImageIdentity {
         task_cookie: 41,
@@ -270,23 +270,19 @@ fn a_lost_call_barriers_only_beside_a_history_of_its_own_process() {
                 unrouted_call(domain, TOOL.task_cookie, 2),
             ],
         );
-        if whole {
-            assert!(
-                matches!(
-                    evidence,
-                    H3DispositionEvidence::Clean {
-                        staged_max: 2,
-                        pending_floor: None
-                    }
-                ),
-                "the signer's history has no part in the tool's loss: {evidence:?}"
-            );
-        } else {
-            assert!(
-                matches!(evidence, H3DispositionEvidence::StagedLoss { barrier: 2 }),
-                "the tool's own history has a hole (exec {followed:?}): {evidence:?}"
-            );
-        }
+        assert!(
+            matches!(
+                evidence,
+                H3DispositionEvidence::Clean {
+                    staged_max: 2,
+                    pending_floor: None
+                }
+            ),
+            "the signer's history has no part in the tool's loss: {evidence:?}"
+        );
+        let ending = coordinator.joint_capture.adapter().ending_histories_for_test();
+        let own = [TOOL.task_cookie];
+        assert_eq!(ending, if whole { &[][..] } else { &own }, "{followed:?}");
         // The call is named for its process either way.
         assert_eq!(lane.shed_calls_disclosed(), 1);
         coordinator.registry_mut().stage_settled_aggregates();
@@ -533,7 +529,7 @@ fn shed_taint_lifts_when_image_binds_within_grace() {
     // (41); a new image (77) sheds before it binds. Its sheds
     // dispose AND taint at once (today's timing, so bound seals
     // never wait). It binds within grace, so its shed-taint lifts
-    // and its later shed barriers as its own loss.
+    // and its later shed is a loss of its own history.
     let (mut coordinator, mut lane, domain) = drop_test_lanes();
     bind_image(
         &mut coordinator,
@@ -605,15 +601,23 @@ fn shed_taint_lifts_when_image_binds_within_grace() {
         "a followed process is not refused for its loss"
     );
     assert!(
-        matches!(second, H3DispositionEvidence::StagedLoss { barrier: 5 }),
-        "the bound image's own shed barriers as its loss: {second:?}"
+        matches!(
+            second,
+            H3DispositionEvidence::Clean {
+                staged_max: 5,
+                pending_floor: None
+            }
+        ),
+        "nobody else has a part in it: {second:?}"
     );
+    let ending = coordinator.joint_capture.adapter().ending_histories_for_test();
+    assert_eq!(ending, [77], "the bound image's own shed is its loss");
 }
 
 /// A process that was refused once has a key history by now. A call it loses
 /// leaves a hole in that history, whatever became of the old refusal.
 #[test]
-fn a_lost_call_of_a_followed_process_barriers_also_after_an_old_refusal() {
+fn a_lost_call_of_a_followed_process_ends_its_history_also_after_an_old_refusal() {
     use crate::semantics_objects::journal::H3DispositionEvidence;
     for fence_passed in [true, false] {
         let (mut coordinator, mut lane, domain) = drop_test_lanes();
@@ -649,9 +653,11 @@ fn a_lost_call_of_a_followed_process_barriers_also_after_an_old_refusal() {
             vec![unrouted_call(domain, 77, 3)],
         );
         assert!(
-            matches!(evidence, H3DispositionEvidence::StagedLoss { barrier: 3 }),
+            matches!(evidence, H3DispositionEvidence::Clean { staged_max: 3, .. }),
             "{fence_passed}: {evidence:?}"
         );
+        let ending = coordinator.joint_capture.adapter().ending_histories_for_test();
+        assert_eq!(ending, [77], "{fence_passed}");
         // They are its own calls, not those of an unknown other.
         assert_eq!(coordinator.registry().foreign_unrouted_calls(), 0);
         assert_eq!(

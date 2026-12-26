@@ -255,6 +255,11 @@ impl LiveJointMachine {
             }
             return (Phase::AwaitH0(original), Ok(Step::Yield));
         }
+        // What was put aside is older than the cut at Q, so the audit would
+        // wait for it. The ordinary tick at Q, next, takes it into this batch.
+        if lane.stash_pending_floor().is_some() {
+            return (Phase::AwaitH0(original), Ok(Step::Yield));
+        }
         let Some(batch) = original
             .reports
             .as_mut()

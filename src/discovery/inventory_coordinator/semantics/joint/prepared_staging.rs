@@ -440,6 +440,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             &mut self.registry,
             &mut state.seal_admission,
             |caller, at| self.leader_exit.withholds(&self.adapter, caller, at),
+            |caller| {
+                let journal = self.joint_capture.adapter();
+                LossReach::of_bound(&self.semantic_bindings, journal, caller).spares_the_others()
+            },
         )
     }
 
@@ -543,6 +547,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             &mut self.registry,
             &mut state.seal_admission,
             |caller, at| self.leader_exit.withholds(&self.adapter, caller, at),
+            |caller| {
+                let journal = self.joint_capture.adapter();
+                LossReach::of_bound(&self.semantic_bindings, journal, caller).spares_the_others()
+            },
         ))
     }
 
@@ -579,6 +587,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             &mut self.registry,
             &mut state.seal_admission,
             |caller, at| self.leader_exit.withholds(&self.adapter, caller, at),
+            |caller| {
+                let journal = self.joint_capture.adapter();
+                LossReach::of_bound(&self.semantic_bindings, journal, caller).spares_the_others()
+            },
         ) {}
     }
 }

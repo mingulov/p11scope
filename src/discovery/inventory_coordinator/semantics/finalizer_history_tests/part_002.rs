@@ -134,6 +134,7 @@ fn merged_drop_shadow_voids_known_loss_at_the_seal() {
             awaiting_floor: None,
             shed_floor: None,
             exhausted: false,
+            refused_late: Default::default(),
         },
     );
     coordinator.finish_semantic_preparation(prepared, None);

@@ -65,7 +65,9 @@ pub(crate) struct IngestedJointQuantum {
     // A carried ingest-break void's own original failure (its fenced
     // pre-break ends: uncertain session outcomes, retired objects,
     // voided bootstraps), in a slot of its own so any next frame,
-    // ingested or disposed, takes it whatever the other two slots hold.
+    // ingested or disposed, takes it whatever the other two slots hold. The
+    // ended histories of processes that lost a call stand here too: like a
+    // void, they leave the other consumers their seals.
     void_failure: Option<SealFailure>,
     failure: Option<SealFailure>,
     // Diagnostic-only per-void dedup (scope round): the (fence, gap) of
@@ -110,6 +112,8 @@ pub(crate) struct IngestedJointQuantum {
     // seal or delivery reads it.
     audit_fill: Option<u64>,
     raw_fill: Option<u64>,
+    // The same for the histories that end at a lost call.
+    lost_fill: Option<u64>,
     // Bound while an original was still filling: some consumers carry a
     // provisional all-key classification that the exact scope must
     // reconcile before any seal or delivery reads a consumer.

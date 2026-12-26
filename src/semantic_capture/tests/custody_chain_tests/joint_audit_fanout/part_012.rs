@@ -234,9 +234,9 @@ fn joint_machine_collected_finish_resolves_pending_h0_union_once() {
         assert!(admitted[0].collected_origin() == Some(before.ready[0].1));
         fixture.reach_phase("Audited");
         let audit = fixture.machine.diagnostic_audit_for_test().unwrap();
+        // The process of the lost call is known, so only its histories end.
         assert_eq!(audit.0, Some(JournalGap::H3Loss));
-        assert_eq!(audit.1, "StagedLoss");
-        assert_eq!(audit.2, Some(before.pending[0].0));
+        assert_eq!(audit.1, "Clean");
         assert_eq!(audit.3, None);
         assert_eq!(
             fixture
@@ -261,7 +261,11 @@ fn joint_machine_collected_finish_resolves_pending_h0_union_once() {
             coordinator.reference_h3_audit_state(),
             (before.h3.0 + 1, false)
         );
-        assert!(coordinator.reference_h3_acknowledged_below() > before.pending[0].0);
+        assert_eq!(
+            coordinator.reference_h3_acknowledged_below(),
+            before.acked,
+            "a loss of one known process leaves nothing to acknowledge"
+        );
         assert_eq!(
             coordinator
                 .joint_capture()

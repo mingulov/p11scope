@@ -525,10 +525,15 @@ fn joint_original_loss_fans_out_before_ack() {
     fixture.push_two("C_SignInit", 2);
     // Genuine H0 no-file refusal: ordinary bytes from the native END recipe,
     // with its actual descriptor removed only at the injected H0 I/O leaf.
-    // H3 itself must produce the loss barrier; no scripted disposition/cut.
+    // Nobody can say which process made the call, so every history has the
+    // hole. H3 itself must produce the loss barrier; no scripted
+    // disposition/cut.
     let (_, ordinary) = fixture
         .scene
         .encoded(std::process::id(), 0, "C_SignFinal", 3);
+    let mut ordinary = ordinary[24..392].to_vec();
+    let of_process = std::mem::offset_of!(p11scope_ebpf_common::Event, image.task_cookie);
+    ordinary[of_process..of_process + 8].fill(0);
     let slot = fixture.scene.real.h0.0.borrow().io.slot(0, "C_SignFinal");
     fixture
         .scene
@@ -543,7 +548,7 @@ fn joint_original_loss_fans_out_before_ack() {
         .scene
         .drain
         .source_mut()
-        .push_record(ordinary[24..392].to_vec());
+        .push_record(ordinary);
     let mut frame = fixture.audited(3, 2, &BirthFault);
     let failure = frame
         .failure_for_test()

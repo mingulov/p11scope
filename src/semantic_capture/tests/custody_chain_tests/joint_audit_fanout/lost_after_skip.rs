@@ -3,6 +3,9 @@
 
 use super::*;
 
+#[path = "beside_tools.rs"]
+mod beside_tools;
+
 const TOOL: ImageIdentity = ImageIdentity {
     task_cookie: 73,
     exec_id: 0,
@@ -15,9 +18,9 @@ impl SigningScene {
         if known {
             self.bind(&tool);
         } else {
+            let pin = crate::process::PidPin::open(tool.id()).unwrap();
             let mut h0 = self.machine.scene.real.h0.0.borrow_mut();
-            let pin = h0.io.targets[&std::process::id()].0.clone();
-            h0.io.targets.insert(tool.id(), (pin, TOOL));
+            h0.io.targets.insert(tool.id(), (Arc::new(pin), TOOL));
         }
         tool
     }

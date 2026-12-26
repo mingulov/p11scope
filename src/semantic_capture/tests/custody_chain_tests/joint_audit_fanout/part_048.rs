@@ -82,7 +82,10 @@ fn joint_h3_loss_then_pending_carries_baseline_through_coordinator() {
         // allocates and emits a positioned FaultEra invalidation and
         // the router audit sheds the route-waiting original.
         io.script.last_health.fault = 1;
-        let completed = capture.tick_collected_with(io, &mut raw).unwrap();
+        let mut completed = capture.tick_collected_with(io, &mut raw).unwrap();
+        // The report dropped a call at its limit: nobody can say whose, so
+        // every history has the hole.
+        completed.absorb_shed_floor(Some(c_floor));
         assert_eq!(completed.calls().count(), 1);
         let shed = completed.calls().next().unwrap();
         assert_eq!(shed.position(), Some(c_floor));
@@ -128,9 +131,6 @@ fn joint_h3_loss_then_pending_carries_baseline_through_coordinator() {
         .project()
         .objects;
     let coordinator = &mut fixture.scene.real.scene.coordinator;
-    // C has a key history: only then does its lost call leave a hole.
-    let journal = coordinator.joint_capture_mut().adapter_mut();
-    journal.begin_history_for_test((c_image.task_cookie, c_image.exec_id));
     coordinator.stage_semantic_batch(batch1);
     coordinator
         .prepare_staged_semantic_batch(&mut fixture.scene.real.lane, None)

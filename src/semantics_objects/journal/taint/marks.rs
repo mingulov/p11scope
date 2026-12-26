@@ -214,9 +214,9 @@ impl JournalAdapter {
     /// unrouted while every bound key has a different image): its staged
     /// entries drop, its later records refuse, and a later birth or
     /// attestation for it refuses as tainted, so it never enters Joint
-    /// with a hole. An image the journal already keys is left alone (fail
-    /// closed: its staging keeps holding the seal). Returns whether the
-    /// image is refused.
+    /// with a hole. An image the journal already keys is left alone: its
+    /// histories end instead ([`Self::end_histories_of`]). Returns whether
+    /// the image is refused.
     pub(crate) fn refuse_other_caller_image(&mut self, image: (u64, u64)) -> bool {
         if self.domains.image_keys().contains_key(&image) {
             return false;
@@ -272,12 +272,13 @@ impl JournalAdapter {
         self.history_begins_by(image, self.stream.voided_through())
     }
 
-    /// The same for the successor of a history that ended without a void:
-    /// what came before is behind the fence of that end. Without this, a
-    /// program started under the capture would never get another history.
-    pub(crate) fn successor_reseed_eligible(&self, proof: &JournalDomainProof) -> bool {
-        self.inherited_fallback_fence(proof.key)
-            .is_some_and(|fence| self.history_begins_by((proof.key.cookie, proof.key.exec), fence))
+    /// The same after a history that ended alone, for its key or for the
+    /// successor of its key: what came before is behind the fence of that end.
+    /// Without this, a program started under the capture would never get
+    /// another history.
+    pub(crate) fn reseed_eligible_after_own_end(&self, proof: &JournalDomainProof) -> bool {
+        let fence = self.key_resume_fence(proof.key);
+        self.history_begins_by((proof.key.cookie, proof.key.exec), fence)
     }
 
     fn history_begins_by(&self, image: (u64, u64), fence: u64) -> bool {

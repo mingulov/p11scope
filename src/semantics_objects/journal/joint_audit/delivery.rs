@@ -624,6 +624,23 @@ pub(super) fn take_void(
     }
 }
 
+/// Put the histories that end at a lost call beside the carried void: both
+/// name exactly the consumers they end.
+pub(super) fn with_lost_calls(
+    void: Option<SealFailure>,
+    lost: Option<(SealFailure, Option<u64>)>,
+) -> (Option<SealFailure>, Option<u64>) {
+    let Some((mut ended, filling)) = lost else {
+        return (void, None);
+    };
+    if let Some(void) = void {
+        ended.merge_scope_from(&void);
+        ended.fence = ended.fence.max(void.fence);
+        ended.effects.effects.extend(void.effects.effects);
+    }
+    (Some(ended), filling)
+}
+
 pub(super) fn failure_storage(failure: &SealFailure) -> Option<usize> {
     let domains = match &failure.scope {
         SealFailureScope::AffectedDomains(domains) => domains.capacity(),

@@ -19,6 +19,7 @@ pub(crate) use joint::SealDiagnosis;
 pub(crate) use joint::{BIRTHS_TAIL_UNITS_PER_PASS, BirthsTailPass};
 #[path = "semantics/promotion.rs"]
 mod promotion;
+use super::admission::LossReach;
 #[cfg(test)]
 use crate::discovery::caller_registry::OsProcessSource;
 use crate::discovery::caller_registry::instance_input::{

@@ -3,6 +3,7 @@
 //! split-from: src/semantics_objects/recovery_cursor.rs
 
 use super::*;
+use crate::semantics_objects::journal::RecoveryMode;
 
 pub(super) fn taint_drain_open(
     journal: &mut JournalLeaves<'_>,
@@ -72,8 +73,17 @@ pub(super) fn fence(
         };
         let paid = credit.pay().expect("credit left");
         index += 1;
-        if let Some(retirement) = journal.fence_scoped_key(key, recovery.upper, paid) {
-            recovery.model_retire = Some(retirement);
+        let retirement = if recovery.mode == RecoveryMode::Break {
+            journal.fence_scoped_key(key, recovery.upper, paid)
+        } else {
+            let visit = journal.fence_lost_key(key, recovery.mode, recovery.upper, paid);
+            if visit.count_unregistered {
+                model.count_unregistered_loss();
+            }
+            visit.retire
+        };
+        if retirement.is_some() {
+            recovery.model_retire = retirement;
         }
     }
 }
@@ -192,7 +202,16 @@ pub(super) fn wipe_refused(
     if recovery.stream {
         journal.clear_claims_and_census();
     }
-    recovery.phase = ScopedRecoveryPhase::Done;
+    recovery.phase = if recovery.stream || recovery.mode == RecoveryMode::Break {
+        ScopedRecoveryPhase::Done
+    } else {
+        // A process that lost a call goes on under the same keys: its old
+        // claims would never be used and never go.
+        ScopedRecoveryPhase::RawClaims {
+            after: None,
+            current: None,
+        }
+    };
     true
 }
 
@@ -571,7 +590,8 @@ pub(super) fn raw_claims(
     credit: &mut Credit<'_>,
 ) -> bool {
     loop {
-        match journal.raw_claims_step(after, current, credit) {
+        let ended = &recovery.scope.images;
+        match journal.raw_claims_step(after, current, ended, credit) {
             ClaimsStep::Done => {
                 recovery.phase = ScopedRecoveryPhase::Retire;
                 return true;

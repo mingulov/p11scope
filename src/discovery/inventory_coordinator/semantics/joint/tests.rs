@@ -209,6 +209,7 @@ fn stage_peek_skips_custody_refused_input() {
             awaiting_floor: None,
             shed_floor: None,
             exhausted: false,
+            refused_late: Default::default(),
         },
     );
     batch.dispose_claims_s1();
@@ -222,7 +223,7 @@ fn stage_peek_skips_custody_refused_input() {
     );
     let mut registry = empty_registry();
     let mut seal_admission = None;
-    assert!(batch.stage_next(&mut registry, &mut seal_admission, |_, _| true));
+    assert!(batch.stage_next(&mut registry, &mut seal_admission, |_, _| true, |_| false));
     assert!(seal_admission.is_none(), "a refusal seals no admission");
     registry.publish();
     let gaps: Vec<(String, String)> = registry
@@ -269,6 +270,7 @@ fn stage_next_sheds_only_genuine_refusals() {
                 awaiting_floor: None,
                 shed_floor: None,
                 exhausted: false,
+                refused_late: Default::default(),
             },
         )
     }
@@ -281,9 +283,9 @@ fn stage_next_sheds_only_genuine_refusals() {
         let mut registry = empty_registry();
         let mut seal_admission = None;
         for _ in entries {
-            assert!(batch.stage_next(&mut registry, &mut seal_admission, |_, _| false));
+            assert!(batch.stage_next(&mut registry, &mut seal_admission, |_, _| false, |_| false));
         }
-        assert!(!batch.stage_next(&mut registry, &mut seal_admission, |_, _| false));
+        assert!(!batch.stage_next(&mut registry, &mut seal_admission, |_, _| false, |_| false));
         assert!(seal_admission.is_none(), "refusals seal no admission");
         let gaps = registry
             .staged_gaps_for_test()
@@ -744,6 +746,7 @@ fn batch_deferral_reoffers_upgrade_eligible_s1only_birth() {
             awaiting_floor: None,
             shed_floor: None,
             exhausted: false,
+            refused_late: Default::default(),
         },
     );
     assert_eq!(
@@ -803,6 +806,7 @@ fn batch_entry_binding_index_keeps_every_input() {
                 token: 5,
                 input: None,
                 claim: None,
+                spares_others: false,
             },
         ],
         Vec::new(),
@@ -814,6 +818,7 @@ fn batch_entry_binding_index_keeps_every_input() {
             awaiting_floor: None,
             shed_floor: None,
             exhausted: false,
+            refused_late: Default::default(),
         },
     );
     let index = index_batch_entries(&batch);

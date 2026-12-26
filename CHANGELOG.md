@@ -395,10 +395,14 @@ versioned separately and are opaque, exact dispatch keys.
   follow it. The lost calls of the tool are still reported, and they no longer
   end the key tracking of other processes. When hooks that the kernel skipped
   end all key histories, the rows are still split.
+- With `--key-operations`, a program inside a slow call, such as its first
+  `C_Initialize`, no longer stops the key tracking of all programs for
+  6 seconds, and a busy program no longer loses its keys then. A call that
+  p11scope could not assign now ends only the key rows of the program that made
+  it, no longer those of every program. 0.8.2 has both faults.
 - Lost calls of a short tool no longer stop all key tracking for 6 seconds
   (`joint audit made no progress`) when they came right after all key histories
-  had ended. Other causes of such a stop remain, for example a call of an
-  unknown process that does not end (docs/known-limitations.md).
+  had ended.
 - Two containers of one image share one provider library, each under its own
   path. When both paths were hooked, calls counted twice (4 reported for 2
   made), `inventory` listed each call at both files, and

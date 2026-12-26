@@ -357,19 +357,14 @@ fn pass_refresh_before_finish(linked: bool, resolve_waiter: bool) -> (MachineSce
     (fixture, waiter)
 }
 
-/// The reviewed stop-path wedge candidate, driven through the real machine
-/// Finish: a refresh-minted positioned invalidation sits in the lane stash
-/// above a still-waiting call when Finish starts, and the at-Q resolution
-/// restamps the watermark above it without merging the stash. The waiter
-/// expires at Q into a counted unrouted shed, so the finalizer's H3 is
-/// StagedLoss at the waiter (the stash floor is never read) and the audit
-/// voids it as H3Loss instead of pending on the stash floor. The void
-/// acknowledges past the stashed invalidation, the final at-Q collection
-/// merges the stash, and the finish publishes clean without any bound trip.
+/// A refresh put an invalidation aside, above a call that still waits when
+/// Finish starts. The call expires at Q into a counted shed, which ends only
+/// the histories of its own process. The audit would now wait for what was put
+/// aside, and nothing would bring it in any more: so the batch takes it at Q,
+/// before the audit, and the finish publishes without any bound trip.
 #[test]
 fn joint_machine_finish_after_pass_refresh_invalidation_publishes() {
     use crate::discovery::engine::inventory_coordinator::JointCommitProgress;
-    use crate::semantics_objects::journal::JournalGap;
     for linked in [true, false] {
         let (mut fixture, waiter) = pass_refresh_before_finish(linked, false);
         let stashed = {
@@ -416,8 +411,8 @@ fn joint_machine_finish_after_pass_refresh_invalidation_publishes() {
                         .borrow()
                         .stash
                         .min_outcome_position(),
-                    Some(stashed),
-                    "the at-Q resolution leaves the stash unmerged"
+                    None,
+                    "the batch took what was put aside before its audit"
                 );
             }
             match fixture.poll_finish(1) {
@@ -431,9 +426,9 @@ fn joint_machine_finish_after_pass_refresh_invalidation_publishes() {
         }
         assert!(published, "the finish publishes within its bound");
         assert_eq!(
-            first_audit.map(|(gap, h3, bound, floor, _)| (gap, h3, bound, floor)),
-            Some((Some(JournalGap::H3Loss), "StagedLoss", Some(waiter), None)),
-            "the expired waiter is a loss barrier, never a pending stash floor"
+            first_audit.map(|(_, h3, bound, floor, _)| (h3, bound, floor)),
+            Some(("Clean", Some(stashed), None)),
+            "the lost call is its own process's loss, and nothing is waited for"
         );
         assert_eq!(fixture.native.pending_q_resolutions, 1);
         // Settle: accumulated sheds disclose before the row assertions.
@@ -453,10 +448,6 @@ fn joint_machine_finish_after_pass_refresh_invalidation_publishes() {
             .publish();
         let coordinator = &fixture.scene.real.scene.coordinator;
         assert!(fixture.scene.real.lane.is_finished());
-        assert!(
-            coordinator.reference_h3_acknowledged_below() > stashed,
-            "the H3 loss void acknowledges past the stashed invalidation"
-        );
         match coordinator.reference_h3_last_disposition() {
             Some(H3DispositionEvidence::Clean {
                 staged_max,
@@ -474,7 +465,7 @@ fn joint_machine_finish_after_pass_refresh_invalidation_publishes() {
                 .stash
                 .min_outcome_position()
                 .is_none(),
-            "the final at-Q collection merges the stashed invalidation"
+            "nothing stays put aside"
         );
         assert!(
             coordinator

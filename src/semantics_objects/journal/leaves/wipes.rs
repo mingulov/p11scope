@@ -268,13 +268,15 @@ impl<'a> JournalLeaves<'a> {
         Some(native)
     }
 
-    /// Drop tainted images' claims: with no `current` identity, visit the
-    /// identity after `after` (one unit) and enter it when its image is
-    /// tainted; inside an identity, drop one claimant queue per unit.
+    /// Drop the claims of tainted images and of those whose histories
+    /// `ended`: with no `current` identity, visit the identity after `after`
+    /// (one unit) and enter it when its image is one of them; inside an
+    /// identity, drop one claimant queue per unit.
     pub(in crate::semantics_objects) fn raw_claims_step(
         &mut self,
         after: Option<CallIdentity>,
         current: Option<CallIdentity>,
+        ended: &[(u64, u64)],
         credit: &mut Credit<'_>,
     ) -> ClaimsStep {
         let Some(identity) = current else {
@@ -287,7 +289,8 @@ impl<'a> JournalLeaves<'a> {
                 return ClaimsStep::Yield;
             };
             self.visit();
-            return if self.adapter.is_tainted(identity.image) {
+            let image = identity.image;
+            return if self.adapter.is_tainted(image) || ended.contains(&image) {
                 ClaimsStep::Enter(identity)
             } else {
                 ClaimsStep::Visited(identity)

@@ -84,6 +84,7 @@ impl JournalAdapter {
             upper: self.stream.consumed_through(),
             scope,
             retire,
+            only: None,
             doom: None,
         });
         ticket
@@ -111,6 +112,64 @@ impl JournalAdapter {
             .expect("issued rejection")
             .doom = Some((key, live));
         ticket
+    }
+
+    /// End the histories of the processes that lost a call, at everything read
+    /// so far. The others go on, so this is told for each of its keys and not
+    /// as a stop of all. `audit` is the failure of this frame's own audit: one
+    /// that ends every history leaves nothing to do here.
+    pub(in crate::semantics_objects::journal) fn end_histories_at_lost_calls(
+        &mut self,
+        model: &mut ObjectSemantics,
+        audit: Option<&SealFailure>,
+    ) -> Option<(SealFailure, Option<u64>)> {
+        let lost = self.voids.take_lost_calls();
+        let all_end = audit.is_some_and(|audit| {
+            !matches!(audit.gap, JournalGap::H3Pending | JournalGap::ClosureStale)
+        });
+        if all_end {
+            return None;
+        }
+        let mut only = ScopedWatchdogBreak::default();
+        for cookie in lost {
+            let images = self
+                .domains
+                .image_keys()
+                .range((cookie, 0)..=(cookie, u64::MAX));
+            for (image, keys) in images {
+                only.domains.extend(keys);
+                only.images.push(*image);
+            }
+        }
+        let states = self.domains.key_states();
+        let mut domains: Vec<ObjectDomain> = only
+            .domains
+            .iter()
+            .map(|key| {
+                let era = states[key].era;
+                JournalDomainProof { key: *key, era }.domain()
+            })
+            .collect();
+        if domains.is_empty() {
+            return None;
+        }
+        domains.sort();
+        let by_call = RecoveryMode::AuditVoid {
+            count_unregistered: true,
+        };
+        let ticket = self.issue_rejection(by_call, false, None);
+        let plan = self.rejections.rejection_queue.back_mut();
+        plan.expect("issued rejection").only = Some(only);
+        let mut failure = SealFailure {
+            take_failed: None,
+            scope: SealFailureScope::AffectedDomains(domains),
+            gap: JournalGap::H3Loss,
+            effects: ObjectEffects::default(),
+            h3_voided: None,
+            fence: Some(self.stream.consumed_through()),
+        };
+        let pending = (!self.settle_inline(model, ticket, &mut failure)).then_some(ticket);
+        Some((failure, pending))
     }
 
     /// The rejection ticket counter, to tell whether a call issued one.
@@ -258,8 +317,8 @@ impl JournalAdapter {
         let stream = matches!(
             plan.mode,
             RecoveryMode::AuditVoid { .. } | RecoveryMode::RefuseAll
-        );
-        if stream {
+        ) && plan.only.is_none();
+        if stream || plan.only.is_some() {
             // The synchronous void rebuilt the wipe record at the void.
             self.voids.clear_wiped();
         }
@@ -285,7 +344,7 @@ impl JournalAdapter {
             Vec::new()
         };
         let recovery = ScopedRecovery {
-            scope: ScopedWatchdogBreak::default(),
+            scope: plan.only.unwrap_or_default(),
             stream,
             mode: plan.mode,
             upper: plan.upper,

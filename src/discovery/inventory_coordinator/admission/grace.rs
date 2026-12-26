@@ -112,25 +112,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
     }
 
-    /// Whether a call lost by this process leaves every key history whole: the
-    /// process is known, and the journal never began a history of it. What it
-    /// loses is its own, and its history begins behind the loss.
-    pub(in super::super) fn lost_before_its_history(
-        &self,
-        domain: NativeDomainId,
-        image: ImageIdentity,
-    ) -> bool {
-        image.task_cookie != 0
-            && self
-                .semantic_bindings
-                .find_by_image(domain, image)
-                .is_some()
-            && !self
-                .joint_capture
-                .adapter()
-                .has_history_of(image.task_cookie)
-    }
-
     /// A bound process that lost a call before its history began was refused
     /// for the records of that quantum. They are read by now: from here on
     /// its history may begin.

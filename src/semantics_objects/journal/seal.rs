@@ -24,6 +24,8 @@ pub(super) struct RejectionPlan {
     /// accumulated by the cursor.
     pub(super) scope: bool,
     pub(super) retire: Option<super::state::DomainRetirement>,
+    /// The only histories it ends; without them, it is about every one.
+    pub(super) only: Option<ScopedWatchdogBreak>,
     /// A seal-time doom's key and frozen live set.
     pub(super) doom: Option<(JournalDomainKey, BTreeSet<JournalDomainKey>)>,
 }

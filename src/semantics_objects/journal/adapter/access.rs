@@ -154,6 +154,14 @@ impl JournalAdapter {
         self.voids.pend_break(scoped);
     }
 
+    /// A process lost a call: its key histories end with the frame that reads
+    /// the records of that call, and only those.
+    pub(crate) fn end_histories_of(&mut self, task_cookie: u64) {
+        if self.has_history_of(task_cookie) {
+            self.voids.note_lost_call(task_cookie);
+        }
+    }
+
     /// Take the pending watchdog scoped break for the Idle void, if one
     /// stands.
     pub(crate) fn take_scoped_break(&mut self) -> Option<ScopedWatchdogBreak> {

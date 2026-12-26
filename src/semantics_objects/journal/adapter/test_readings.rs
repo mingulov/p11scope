@@ -210,6 +210,12 @@ impl JournalAdapter {
         }));
     }
 
+    /// Test-only: the processes whose histories the next frame ends.
+    #[cfg(test)]
+    pub(crate) fn ending_histories_for_test(&self) -> Vec<u64> {
+        self.voids.lost_calls_for_test().iter().copied().collect()
+    }
+
     /// Test-only count of rows decided seals' applications visited after
     /// their prepay so far.
     #[cfg(test)]

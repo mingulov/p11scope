@@ -18,6 +18,9 @@ owned_state! {
         /// (the stream void subsumes the partial work); a new scoped
         /// break unions into the pending slot for the next void.
         scoped_recovery: Option<ScopedRecovery>,
+        /// Processes with a key history that lost a call since the last
+        /// frame: the next one ends their histories.
+        lost_calls: BTreeSet<u64>,
         /// Test-only count of journal leaves (entries, refused begins, keys,
         /// claims) recovery and rejection work visited, independent of the
         /// credit it debited.
@@ -67,8 +70,23 @@ impl VoidWork {
         self.scoped_break.is_some()
     }
 
+    /// The whole stream breaks: every history ends with it.
     pub(super) fn drop_break(&mut self) {
         self.scoped_break = None;
+        self.lost_calls.clear();
+    }
+
+    pub(super) fn note_lost_call(&mut self, task_cookie: u64) {
+        self.lost_calls.insert(task_cookie);
+    }
+
+    #[cfg(test)]
+    pub(super) fn lost_calls_for_test(&self) -> &BTreeSet<u64> {
+        &self.lost_calls
+    }
+
+    pub(super) fn take_lost_calls(&mut self) -> BTreeSet<u64> {
+        std::mem::take(&mut self.lost_calls)
     }
 
     /// The recovery in progress, if one stands.
@@ -139,6 +157,7 @@ impl VoidWork {
         Self {
             scoped_break: None,
             scoped_recovery: None,
+            lost_calls: BTreeSet::new(),
             #[cfg(test)]
             test_leaf_visits: std::cell::Cell::new(0),
             #[cfg(test)]

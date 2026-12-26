@@ -43,6 +43,8 @@ pub(in crate::discovery::engine::inventory_coordinator::semantics) struct Prepar
     pub(super) token: u64,
     pub(super) input: Option<Result<AdmittedInstanceCall, ConversionRefusal>>,
     pub(super) claim: Option<Result<JournalDomainProof, AttestationRefusal>>,
+    /// A refused call whose loss reaches no key history of another process.
+    pub(super) spares_others: bool,
 }
 
 impl PreparedAdmission {
@@ -58,6 +60,17 @@ impl PreparedAdmission {
             token,
             input: Some(input),
             claim: None,
+            spares_others: false,
+        }
+    }
+
+    pub(in crate::discovery::engine::inventory_coordinator::semantics) fn sparing_others(
+        self,
+        spares_others: bool,
+    ) -> Self {
+        Self {
+            spares_others,
+            ..self
         }
     }
 
@@ -89,6 +102,9 @@ pub(in crate::discovery::engine::inventory_coordinator::semantics) struct Prepar
     pub(in crate::discovery::engine::inventory_coordinator::semantics) awaiting_floor: Option<u64>,
     pub(in crate::discovery::engine::inventory_coordinator::semantics) shed_floor: Option<u64>,
     pub(in crate::discovery::engine::inventory_coordinator::semantics) exhausted: bool,
+    /// Bound processes with a call refused only while it was staged.
+    pub(in crate::discovery::engine::inventory_coordinator::semantics) refused_late:
+        BTreeSet<CallerId>,
 }
 
 /// Owns the original sorted inputs until each claim decision and staging move
@@ -412,6 +428,7 @@ impl PreparedSemanticBatch {
         registry: &mut CallerRegistry,
         seal_admission: &mut Option<AdmittedInstanceCall>,
         pending_exit: impl Fn(CallerId, u64) -> bool,
+        spares_others: impl Fn(CallerId) -> bool,
     ) -> bool {
         if self.claim_cursor != self.entries.len() || self.stage_cursor >= self.claim_cursor {
             return false;
@@ -428,6 +445,10 @@ impl PreparedSemanticBatch {
                 .caller
                 .is_some_and(|caller| pending_exit(caller, input.s1_facts().ts_ns));
             if withheld {
+                entry.spares_others = entry.caller.is_some_and(&spares_others);
+                self.h3
+                    .refused_late
+                    .extend(entry.caller.filter(|_| entry.spares_others));
                 Err(ConversionRefusal::Custody)
             } else {
                 Ok(input)
@@ -442,17 +463,20 @@ impl PreparedSemanticBatch {
             }
             Err(reason) => {
                 // A proved-irrelevant count-only setup call is disposed:
-                // its position is already among the staged positions.
-                // Every other refusal sheds its position as an H3 loss
-                // barrier.
+                // its position is already among the staged positions, like
+                // that of every call here. Another refusal is a loss: it
+                // sheds its position as an H3 loss barrier, unless it
+                // reaches no other process.
                 if reason.disposes_h3_position() {
                     registry.note_call_refused_by_rule();
                 } else {
-                    self.h3.shed_floor = Some(
-                        self.h3
-                            .shed_floor
-                            .map_or(entry.token, |at| at.min(entry.token)),
-                    );
+                    if !entry.spares_others {
+                        self.h3.shed_floor = Some(
+                            self.h3
+                                .shed_floor
+                                .map_or(entry.token, |at| at.min(entry.token)),
+                        );
+                    }
                     // One with no caller was named by its image before.
                     if let Some(caller) = entry.caller {
                         let why = match reason {

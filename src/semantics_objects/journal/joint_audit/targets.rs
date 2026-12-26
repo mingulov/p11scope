@@ -113,13 +113,13 @@ impl IngestedJointQuantum {
             || adapter.stream.is_stopped()
             || adapter.stream.is_invalidated()
             || self.active.is_some()
-            || self.original_failures().any(|failure| {
+            || self.raw_failure.iter().chain(&self.failure).any(|failure| {
                 failure.h3_voided.is_some()
                     || disposition_of(failure.gap) == SealFailureDisposition::HistoryLoss
             })
             // A frame carrying a void (fenced, Fallback since the
-            // ingest-break replay) enters the pending continuation
-            // only after every consumer the void affects is
+            // ingest-break replay) or ended histories enters the pending
+            // continuation only after every consumer the void affects is
             // LossDelivered: the void is taken once, so retiring
             // early would drop its fence and its invalidations with
             // it, leaving pre-void associations closable across the

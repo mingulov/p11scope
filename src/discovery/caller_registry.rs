@@ -169,6 +169,9 @@ pub(crate) enum NoteKind {
     /// Binding. A delay, nothing missed: the pass binds them through
     /// the ordinary rotation.
     DemandFallback,
+    /// Calls whose mechanism number is withheld because it is not in the
+    /// list and the table only looks standard. `repeats` counts them.
+    MechanismNotShown,
 }
 
 impl NoteKind {
@@ -182,6 +185,7 @@ impl NoteKind {
             Self::CoverageSuperseded => "coverage_superseded",
             Self::RefreshInterestsShed => "refresh_interests_shed",
             Self::DemandFallback => "demand_fallback",
+            Self::MechanismNotShown => "mechanism_not_shown",
         }
     }
 }

@@ -21,6 +21,10 @@ versioned separately and are opaque, exact dispatch keys.
   known hash in PSS parameters. The `inventory` text and dashboard name return
   codes like the JSON does, and say `unknown 0x…` or `vendor-defined 0x…` for
   a mechanism without a name.
+- `inventory` and `trace` now say how many calls had a mechanism number that
+  is not shown (read through a table that only looks standard, and not in the
+  list of known mechanisms); it looked like a call without a mechanism.
+  `inventory --json` has it as a `notes[]` row of kind `mechanism_not_shown`.
 
 ### Fixed
 

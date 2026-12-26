@@ -825,10 +825,10 @@ pub fn live_scoped_with_internal(
             ));
         }
         if ev.unregistered_standard_layout_mechanisms > 0 {
-            s.push_str(&format!(
-                "mechanism value not in the registry (names unconfirmed): {}\n",
+            let line = crate::mechanism_names::hidden_mechanisms_line(
                 ev.unregistered_standard_layout_mechanisms,
-            ));
+            );
+            s.push_str(&format!("{line}\n"));
         }
         if ev.standard_layout_slots > 0 {
             let evidence = if ev.standard_layout_evidence.is_empty() {
@@ -874,10 +874,10 @@ pub fn live_scoped_with_internal(
             s.push_str("Mechanisms: no calls that carry a mechanism were seen.\n");
         }
         if ev.unregistered_standard_layout_mechanisms > 0 {
-            s.push_str(&format!(
-                "mechanism value not in the registry (names unconfirmed): {}\n",
+            let line = crate::mechanism_names::hidden_mechanisms_line(
                 ev.unregistered_standard_layout_mechanisms,
-            ));
+            );
+            s.push_str(&format!("{line}\n"));
         }
     }
     // Capture-wide sessions/logins beside the mechanism section (quiet

@@ -3,7 +3,7 @@
 //! split-from: src/discovery/caller_registry/instance_input/journal_unavailable_tests.rs
 
 use super::*;
-use crate::discovery::caller_registry::CALLS_WITHOUT_ROW_SUBJECT;
+use crate::discovery::caller_registry::{CALLS_WITHOUT_ROW_SUBJECT, GapClass, NoteKind};
 
 pub(super) const PLAN_TEXT: &str =
     "per-key tracking is off; this capture keeps S1 mechanisms and API results";
@@ -555,5 +555,35 @@ pub(super) fn joint_observations_commit_derives_linkage_without_literals() {
     assert!(
         !production.contains("false"),
         "linkage derives from the linked flag, not a literal: {production}"
+    );
+}
+
+/// A call whose mechanism number is withheld still says that there was
+/// one: a note counts such calls, and it is not a loss.
+#[test]
+pub(super) fn a_withheld_mechanism_number_is_counted_in_a_note() {
+    let mut scene = UnlinkedScene::new();
+    let (key, _) = scene.register(1);
+    for ordinal in 1..=2 {
+        let call = AdmittedInstanceCall::scripted(
+            key.clone(),
+            scene.caller,
+            ordinal,
+            s1_call("C_Sign", RV_OK, MECHANISM),
+        )
+        .with_hidden_mechanism_for_test();
+        scene.registry.observe_instance_semantic(call);
+    }
+    scene.registry.publish();
+    let at = scene
+        .registry
+        .gaps()
+        .iter()
+        .position(|gap| gap.subject == "mechanism number not shown")
+        .expect("the withheld number is named");
+    assert_eq!(scene.registry.gap_repeats()[at], 2);
+    assert_eq!(
+        scene.registry.gap_classes()[at],
+        GapClass::Note(NoteKind::MechanismNotShown)
     );
 }

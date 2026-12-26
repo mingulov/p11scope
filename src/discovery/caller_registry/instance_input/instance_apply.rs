@@ -455,6 +455,22 @@ impl CallerRegistry {
             let module = self.records.module_id(&input.key.module);
             self.count_lost_calls(input.caller, module, 1, why);
         }
+        if input.mechanism_hidden {
+            let gap = RegistryGap {
+                caller: Some(input.caller),
+                module: self.records.module_id(&input.key.module),
+                pid: None,
+                subject: "mechanism number not shown".to_string(),
+                reason: "a mechanism number that is not in the list of known mechanisms"
+                    .to_string(),
+                budget: None,
+                units: None,
+            };
+            self.apply_note_now(
+                gap,
+                crate::discovery::caller_registry::NoteKind::MechanismNotShown,
+            );
+        }
     }
 
     /// Every admitted call passes here, however it ended. One without its

@@ -99,11 +99,13 @@ pub(crate) fn admit_call_from_evidence(
     // standard-layout-only slot, a mechanism value outside the
     // registered CKM_* registry enters the edge reducer as no
     // mechanism at all, so its number is never published per-edge.
-    let capture = if plan.is_standard_layout_slot(slot.index)
-        && evidence.event.capture & p11scope_ebpf_common::capture::MECHANISM_MASK
-            == p11scope_ebpf_common::capture::MECHANISM_VALUE
-        && crate::mechanism_names::mechanism_name(evidence.event.mechanism).is_none()
-    {
+    let mechanism_hidden = evidence.event.capture & p11scope_ebpf_common::capture::MECHANISM_MASK
+        == p11scope_ebpf_common::capture::MECHANISM_VALUE
+        && crate::mechanism_names::hidden_by_layout(
+            plan.is_standard_layout_slot(slot.index),
+            evidence.event.mechanism,
+        );
+    let capture = if mechanism_hidden {
         (evidence.event.capture & !p11scope_ebpf_common::capture::MECHANISM_MASK)
             | p11scope_ebpf_common::capture::MECHANISM_NONE
     } else {
@@ -148,6 +150,7 @@ pub(crate) fn admit_call_from_evidence(
         joint_resource,
         plain_s1: None,
         details_lost: None,
+        mechanism_hidden,
     })
 }
 

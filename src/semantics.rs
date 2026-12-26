@@ -556,7 +556,7 @@ enum MechanismCapture {
 /// authority is the reading slot's: direct/Init reads pass their own
 /// slot's basis, operational calls pass the binding Init's.
 fn mechanism_publishable(standard_layout_only: bool, mechanism: u64) -> bool {
-    !standard_layout_only || crate::mechanism_names::mechanism_name(mechanism).is_some()
+    !crate::mechanism_names::hidden_by_layout(standard_layout_only, mechanism)
 }
 
 fn mechanism_capture(ev: &Event) -> MechanismCapture {

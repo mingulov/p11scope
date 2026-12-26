@@ -55,6 +55,7 @@ pub(crate) fn call(
         collected_origin: None,
         plain_s1: None,
         details_lost: None,
+        mechanism_hidden: false,
     }
 }
 pub(crate) enum Scope {

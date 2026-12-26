@@ -97,7 +97,14 @@ impl AdmittedInstanceCall {
             collected_origin: None,
             plain_s1: None,
             details_lost: None,
+            mechanism_hidden: false,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_hidden_mechanism_for_test(mut self) -> Self {
+        self.mechanism_hidden = true;
+        self
     }
 
     /// Tests-only inconsistency: move the admission's H0 ordinal away

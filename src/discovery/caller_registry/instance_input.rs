@@ -301,6 +301,8 @@ pub(crate) struct AdmittedInstanceCall {
     /// Why this call will have no key details, once that is known. The
     /// first cause stays; the call is counted under it when it is applied.
     details_lost: Option<CallLoss>,
+    /// Its mechanism number was withheld; counted when it is applied.
+    mechanism_hidden: bool,
 }
 
 enum InstanceScope {

@@ -1866,6 +1866,9 @@ note has the gap fields (`caller`, `module`, `pid`, `subject`, `reason`,
 - `demand_fallback`: sources that admission on a caller's first call could
   not queue, or handed back to the ordinary pass. A delay, not loss: the
   pass binds them in its own rotation.
+- `mechanism_not_shown`: calls through a table that only looks standard with a
+  mechanism number that is not in the list of known mechanisms. The number is
+  withheld; `repeats` counts the calls (up to the `--max-gaps` bound).
 
 `notes_suppressed` (present with `notes`) counts distinct notes dropped past
 the `--max-gaps` bound, which notes share with gaps; it is not a loss.

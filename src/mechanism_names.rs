@@ -506,6 +506,18 @@ pub(crate) fn mechanism_name(id: u64) -> Option<&'static str> {
     official_mechanism_name(id).or_else(|| crate::vendor_mechanisms::vendor_mechanism_name(id))
 }
 
+/// A number read through a table whose layout only looks standard is
+/// shown only when it is in the list (allowlist row for
+/// `standard_layout` slots). Otherwise it is hidden, and counted.
+pub(crate) fn hidden_by_layout(standard_layout_only: bool, id: u64) -> bool {
+    standard_layout_only && mechanism_name(id).is_none()
+}
+
+/// The one line every text view prints for the calls of [`hidden_by_layout`].
+pub(crate) fn hidden_mechanisms_line(calls: u64) -> String {
+    format!("mechanism value not in the registry (names unconfirmed): {calls}")
+}
+
 /// Table label for any observed mechanism id: the `CKM_*` name when
 /// the id is a known standard or listed vendor mechanism,
 /// `vendor-defined 0x…` for other ids at or above

@@ -585,6 +585,10 @@ pub(crate) fn terminal_summary(
     ));
     if verbosity != crate::cli::TextVerbosity::Quiet {
         lines.extend(render::early_calls_line(ev));
+        let hidden = ev.unregistered_standard_layout_mechanisms;
+        if hidden > 0 {
+            lines.push(crate::mechanism_names::hidden_mechanisms_line(hidden));
+        }
     }
     lines.extend(caller_reason_lines(
         callers,
@@ -915,9 +919,9 @@ impl Tracer {
         // Membership gate (ruling 2026-11-11 clause 2): a mechanism
         // value outside the registered CKM_* registry read through a
         // standard-layout-only slot never prints as a number.
-        if slot.as_ref().is_some_and(|slot| slot.standard_layout)
-            && rendered.capture & capture::MECHANISM_MASK == capture::MECHANISM_VALUE
-            && crate::mechanism_names::mechanism_name(rendered.mechanism).is_none()
+        let standard_layout = slot.as_ref().is_some_and(|slot| slot.standard_layout);
+        if rendered.capture & capture::MECHANISM_MASK == capture::MECHANISM_VALUE
+            && crate::mechanism_names::hidden_by_layout(standard_layout, rendered.mechanism)
         {
             rendered.capture =
                 (rendered.capture & !capture::MECHANISM_MASK) | capture::MECHANISM_NONE;

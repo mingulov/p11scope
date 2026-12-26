@@ -288,6 +288,17 @@ impl CallerRegistry {
         });
     }
 
+    /// One note from inside the application of a staged mutation: it is
+    /// part of that mutation, not a further staged one.
+    pub(in crate::discovery::caller_registry) fn apply_note_now(
+        &mut self,
+        gap: RegistryGap,
+        kind: NoteKind,
+    ) {
+        let terminal = self.gap_log.terminal_phase;
+        self.push_gap_classified(gap, terminal, false, GapClass::Note(kind));
+    }
+
     /// Stage one typed non-loss row: it shares the gap bound and the
     /// run-wide dedupe, but renders as a note and never counts toward
     /// PARTIAL.

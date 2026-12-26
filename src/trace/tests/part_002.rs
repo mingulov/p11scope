@@ -76,6 +76,21 @@ fn terminal_summary_names_a_library_mapped_before_the_watch() {
     assert!(!quiet.iter().any(|told| told == line), "{quiet:?}");
 }
 
+/// A withheld mechanism number must not look like "no mechanism".
+#[test]
+fn terminal_summary_counts_the_withheld_mechanism_numbers() {
+    let mut ev = complete_evidence();
+    ev.unregistered_standard_layout_mechanisms = 3;
+    let tail = terminal_summary(
+        &one(3, 0, 0),
+        &ev,
+        crate::cli::TextVerbosity::Concise,
+        &CallerReasons::default(),
+    );
+    let line = "mechanism value not in the registry (names unconfirmed): 3";
+    assert!(tail.iter().any(|told| told == line), "{tail:?}");
+}
+
 /// CLI text: the trace tail reports totals, one coverage line, and
 /// the `-v` hint in default text; verbose pairs machine names and
 /// drops the hint, quiet drops the hint.

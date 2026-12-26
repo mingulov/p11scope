@@ -593,7 +593,7 @@ fn info_gaps_render_new_reasons_in_fixed_order() {
 #[test]
 fn info_gap_reasons_match_schema_enum() {
     const SCHEMA: &str =
-        include_str!("../../../../docs/schema/inventory-v1-object-observations-v8.schema.json");
+        include_str!("../../../../docs/schema/inventory-v1-provider-observations.schema.json");
     let schema: serde_json::Value = serde_json::from_str(SCHEMA).expect("the v8 schema parses");
     let reasons: Vec<&str> = schema["$defs"]["gap_row"]["properties"]["reason"]["enum"]
         .as_array()

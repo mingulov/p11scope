@@ -149,13 +149,6 @@ fn key_operation_kem_labelled_row_needs_m1a() {
             1,
             "{name}: the terminal counts exactly once"
         );
-        // Unknown metadata is not a proved row by another name: the
-        // frozen pre-PQC vocabulary stays at 12 labels (the eighteen
-        // PQC labels live in the versioned v5 table).
-        assert_eq!(
-            crate::key_operation_projection::contract::METADATA_LABELS.len(),
-            12
-        );
     }
 }
 

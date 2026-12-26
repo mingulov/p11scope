@@ -635,8 +635,8 @@ fn schema_identifiers_versioned_separately_from_product() {
 
     assert_eq!(diff_report_schema(), "p11scope/inventory-diff/v1");
 
-    assert_eq!(inventory["object_observations"]["version"], 1);
-    assert_eq!(OBSERVATIONS_VERSION, 1);
+    assert_eq!(inventory["object_observations"]["version"], 9);
+    assert_eq!(OBSERVATIONS_VERSION, 9);
     assert_eq!(p11scope_manifest::manifest::SCHEMA, "p11scope-manifest/5");
 
     // No schema identifier embeds the product version.

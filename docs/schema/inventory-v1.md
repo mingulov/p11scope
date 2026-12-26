@@ -1170,7 +1170,7 @@ and never proves an app identity. See the app identity rows of
   retained evidence: over-budget members are dropped with a named
   gap while catalog entries and previously observed use stay.
 - `object_observations` (additive within v1): the frozen H9
-  key-operation section (`version` 1), rendered from the
+  key-operation section (`version` 9), rendered from the
   `inventory-v1-object-observations` schema only. `status` is
   `populated`, `partial`, `stale`, or `unavailable`; `reason` is the
   finite machine reason (`none` only when populated). In v0.5.0 no
@@ -1373,69 +1373,22 @@ The additive `object_observations` section carries capture-local object
 activity and limited metadata observed from application calls: session
 rows, object views with requested/established metadata, proved-key
 operation aggregates and unknown-key summaries. The frozen consumer
-contracts are
-[inventory-v1-object-observations.schema.json](inventory-v1-object-observations.schema.json)
-(section version 1),
-[inventory-v1-object-observations-v2.schema.json](inventory-v1-object-observations-v2.schema.json)
-(section version 2) and
-[inventory-v1-object-observations-v3.schema.json](inventory-v1-object-observations-v3.schema.json)
-(section version 3),
-[inventory-v1-object-observations-v4.schema.json](inventory-v1-object-observations-v4.schema.json)
-(section version 4),
-[inventory-v1-object-observations-v5.schema.json](inventory-v1-object-observations-v5.schema.json)
-(section version 5) and
-[inventory-v1-object-observations-v6.schema.json](inventory-v1-object-observations-v6.schema.json)
-(section version 6) and
-[inventory-v1-object-observations-v7.schema.json](inventory-v1-object-observations-v7.schema.json)
-(section version 7) and
-[inventory-v1-object-observations-v9.schema.json](inventory-v1-object-observations-v9.schema.json)
-(section version 9; version 8 is taken by the separate Task 7
-provider section under the shared allocator); consumers must reject
-unknown section versions, never guess. JSON, JSONL and the dashboard render from this one
+contract is
+[inventory-v1-object-observations.schema.json](inventory-v1-object-observations.schema.json);
+consumers must reject other section versions, never guess. JSON, JSONL
+and the dashboard render from this one
 immutable projection. While H9 delivery stays gated, production
 captures carry `status: "unavailable"` with a finite `reason` and
 empty rows; unavailable/partial/stale name object authority only and
 never imply S1 loss.
 
-- `version` follows the content: 9 iff v9 content is present —
-  any unknown row with a non-empty `mechanisms` breakdown or naming
-  `same_thread_nested`, or a v9-only gap (the
-  `unknown_mechanism_rows_refused` gap, or a model gap naming
-  `same_thread_nested`) — else 7 iff inferred key content is
-  present — any key row whose `inferred_family` or `inferred_size`
-  status is not `unknown`, or with any inference completions — else
-  6 iff new-site content is present —
-  a new-site `metadata_at_use` or object label (`x25519`, `x448`,
-  `ed25519`, `ed448`, `hkdf_*`, `generic_*`), the HKDF key-type
-  scalar (66, requested or established), a 12/48 value length, a
-  new curve name, any established field with a non-`query` source,
-  any view created from a truncated template, or an
-  unsupported-value, unusable-curve or partly-read reason — else 5
-  iff PQC
-  content is present — a
-  PQC `metadata_at_use` or object label, a PQC key-type scalar
-  (73, 74 or 75, requested or established), a non-blank
-  `parameter_set` field, or a `parameter_set` query other than
-  `not_queried` — else 4 iff a key row carries the
-  `unknown` metadata label (a proved key with valid attribution and
-  no metadata conflict that has no usable label: a first-observed key
-  — first seen before attach — or a key created in the window whose
-  type/size were never established, such as a keypair template that
-  omitted the key type; its identity and counts are proved, no label
-  is guessed),
-  else 3 iff an `unattributed` counter is present, else 2 iff a KEM
-  creation (`encapsulate`, `decapsulate`) or role
-  (`encapsulation_key`, `decapsulation_key`) label is present,
-  otherwise byte-stable 1. Versions 1, 2, 3, 4, 5, 6 and 7 are
-  frozen; version 1 never carries KEM labels and neither 1 nor 2
-  carries `unattributed`; versions 4, 5, 6, 7 and 9 always carry
-  `unattributed` (possibly empty), and versions 5, 6, 7 and 9 always
-  carry the seven-key metadata blocks. Version 9 proved rows always
-  carry the inferred keys (like v7), even without inferred content. A feed that fell back or lost
+- `version` is always 9 (version 8 is the separate
+  `provider_observations` section). Every key below is present,
+  whatever the section holds. A feed that fell back or lost
   authority publishes its retained rows as `partial` with the reason
   named and its unproved calls counted in `unattributed[]`
-  (`{reason, count}`, finite reasons, frozen order); retained
-  folded-Joint evidence with no live Joint feed publishes as
+  (`{reason, count}`, finite reasons, frozen order, possibly empty);
+  retained folded-Joint evidence with no live Joint feed publishes as
   `partial` with `live_joint_feed_absent`; the section is
   `unavailable` only when no Joint evidence exists at all. `revision` is the
   publication revision. `status` is
@@ -1455,17 +1408,17 @@ never imply S1 loss.
   interval or null, never physical age. Counters count successful
   references, never distinct keys, completed operations or physical
   token inventory.
-- `requested`/`established` each hold the fixed metadata slots —
-  six at section versions 1–4 (`class`, `key_type`, `token`,
-  `value_len`, `modulus_bits`, `ec_params`), seven at versions 5–6
-  (plus `parameter_set`) — every slot `{status, value}` with
+- `requested`/`established` each hold seven fixed metadata slots
+  (`class`, `key_type`, `token`, `value_len`, `modulus_bits`,
+  `ec_params`, `parameter_set`), every slot
+  `{status, value, source, reason}` with
   `status` one of `unknown`, `value`, `conflict` or `invalidated`,
-  plus `source` at version 6 (`query`, `creation_success` or null:
+  `source` (`query`, `creation_success` or null:
   how the field was established — a provider attribute-result read
   or a successful creation return promoting its own finite
   template; an established `value` always carries `query` or
   `creation_success`, while requested blocks and every non-`value`
-  status carry null), plus `reason` at version 6 (one of four
+  status carry null) and `reason` (one of four
   closed reasons or null: `template truncated (first 8 attributes
   captured)` on unknown fields never seen on a truncated template,
   `template value outside approved finite set` on kinds seen with an
@@ -1478,15 +1431,14 @@ never imply S1 loss.
   on a partly-read template; null for every other field, and null
   on every field of a query-only view).
   A `value` carries the accepted numeric code or null: class 0-4,
-  key type 0, 1, 2, 3, 4, 16, 31, 64, 65 (66 for HKDF at version 6;
-  73, 74, 75 for ML-KEM, ML-DSA, SLH-DSA at versions 5–6; OASIS
-  numbers), token 0 or 1, value length 12, 16, 24, 32 or 48 bytes
-  (16/24/32 at versions 1–5), modulus bits 1024, 2048, 3072,
+  key type 0, 1, 2, 3, 4, 16, 31, 64, 65, 66 for HKDF, and
+  73, 74, 75 for ML-KEM, ML-DSA, SLH-DSA (OASIS
+  numbers), token 0 or 1, value length 12, 16, 24, 32 or 48 bytes,
+  modulus bits 1024, 2048, 3072,
   4096 or 8192, the curve name (`secp256r1`, `secp384r1`,
-  `secp521r1`, plus `x25519`, `x448`, `ed25519`, `ed448` at
-  version 6) or null, and the parameter-set code 1..=12 at
-  versions 5–6. Labels are presentation names; JSON carries numeric
-  codes. Since version 6, a successful creation return promotes its
+  `secp521r1`, `x25519`, `x448`, `ed25519`, `ed448`) or null, and
+  the parameter-set code 1..=12. Labels are presentation names; JSON
+  carries numeric codes. A successful creation return promotes its
   own observed finite template cells to established (requested
   `CKA_TOKEN` still never establishes; unknown/conflict shapes still
   never establish; incomplete triples establish per-field facts but
@@ -1501,14 +1453,14 @@ never imply S1 loss.
 - `queries` holds the per-field latest query outcome (`not_queried`,
   `established`, `unavailable`, `size_only`, `unsupported`,
   `malformed`, `excluded`), distinct from current validity, over
-  the six metadata fields (seven at section versions 5–6).
+  the seven metadata fields.
 - `label` is the combined key label from established facts of the same
   view only (`rsa_1024`, `rsa_2048`, `rsa_3072`, `rsa_4096`,
   `rsa_other`, `aes_128`, `aes_192`, `aes_256`, `aes_other`,
-  `ec_p256`, `ec_p384`, `ec_p521`, at section version 5 the
+  `ec_p256`, `ec_p384`, `ec_p521`, the
   eighteen PQC labels `ml_dsa_44`, `ml_dsa_65`, `ml_dsa_87`,
   `ml_kem_512`, `ml_kem_768`, `ml_kem_1024` and the twelve
-  `slh_dsa_*` sets, and at section version 6 the sixteen new-site
+  `slh_dsa_*` sets, and the sixteen curve and symmetric-size
   labels `x25519`, `x448`, `ed25519`, `ed448`, `hkdf_96`,
   `hkdf_128`, `hkdf_192`, `hkdf_256`, `hkdf_384`, `hkdf_other`,
   `generic_96`, `generic_128`, `generic_192`, `generic_256`,
@@ -1552,7 +1504,7 @@ never imply S1 loss.
   wrap/encapsulate convention) counts no operation and opens no row:
   only the real call completes. Role rows
   count associations and cannot be summed across roles into a global
-  operation denominator. At version 7 each row also carries
+  operation denominator. Each row also carries
   `inferred_family` (the mechanism family observed at use: `rsa`,
   `ec`, `eddsa`, `xeddsa`, `dh`, `secret` and the rest of the finite
   family vocabulary) and `inferred_size` (the size class derived from
@@ -1573,16 +1525,15 @@ never imply S1 loss.
   byte counts outside the tables mask the class and keep the bytes).
   Every `unknown` or
   `conflicting` side names its finite reason; conflicts pin the first
-  two disagreeing sides and count the rest. Version 7 adds the
-  `corroboration_mismatch` gap reason: the corroborating length
-  disagreed with the terminal length, which still classifies
-  (versions 1–6 never carry it). Version 7 also adds the
-  `wrapped_park_refused` gap reason: an admitted wrapped-material
+  two disagreeing sides and count the rest. The
+  `corroboration_mismatch` gap reason means the corroborating length
+  disagreed with the terminal length, which still classifies. The
+  `wrapped_park_refused` gap reason means an admitted wrapped-material
   park was refused past the park budget (capacity only;
   above-bound lengths park nothing and never count here;
-  inference-side; rows intact, coverage populated; versions 1–6
-  never carry it). Version 9 adds the `same_thread_nested`
-  unknown-key and gap reasons. Key-operation accounting folds
+  inference-side; rows intact, coverage populated). The
+  `same_thread_nested` unknown-key and gap reasons are explained
+  here: key-operation accounting folds
   same-object nesting before rows are built: a nested entry into
   the same provider object on one thread adds no completion, and
   the operation counts once at the outer entry. A call that started
@@ -1596,8 +1547,7 @@ never imply S1 loss.
   the issuer is never proven. The inner call's key join is withheld
   under the precise reason and
   its terminal routes to the named unknown row; the nested pair
-  alone does not obstruct otherwise provable outer outputs
-  (versions 1–7 never carry the reason). Plain AES-KW
+  alone does not obstruct otherwise provable outer outputs. Plain AES-KW
   (`CKM_AES_KEY_WRAP`) wrap outputs
   and fresh-view unwrap inputs infer wrapped-key material L−8
   through 8191 material octets (L 8..=8199), about the wrapped
@@ -1621,15 +1571,14 @@ never imply S1 loss.
   subsequent row.
 - `unknown_key_operations[]` (sorted by category and reason) holds
   capture-wide unknown-key summaries without `started` (starts are
-  never fabricated into the unknown bucket). At version 9 each row
+  never fabricated into the unknown bucket). Each row
   also carries `mechanisms`: by-number terminal counts per observed
   mechanism id (`{mechanism, terminals}`, sorted by id, no name key
   — names ride `-v` text only). Mechanism-less terminals (orphan
   ends, unreadable ids) keep no entry: the row counters stay exact
   while the breakdown covers mechanism-bearing terminals only.
   Detail past the 8-ids-per-row budget refuses into the
-  `unknown_mechanism_rows_refused` gap (versions 1–7 never carry
-  it); `-v` names each row's breakdown per row
+  `unknown_mechanism_rows_refused` gap; `-v` names each row's breakdown per row
   (`unknown key row <category>/<reason>: <name> terminals=<n>`).
 - `gaps` (`{rows[{subject, reason, repeats}], suppressed}`) and
   `budgets` (`key_rows`/`object_rows`/`unknown_rows` occupancy,
@@ -1657,14 +1606,12 @@ never imply S1 loss.
 
 ## Provider observations (additive within v1)
 
-The additive `provider_observations` section (Task 7 section version
+The additive `provider_observations` section (section version
 8) carries provider, token and mechanism facts observed from
 application `C_GetInfo`, `C_GetTokenInfo` and `C_GetMechanismInfo`
 calls. The frozen consumer contract is
-[inventory-v1-object-observations-v8.schema.json](inventory-v1-object-observations-v8.schema.json)
-(the v8 number comes from the shared section-version allocator;
-object-observations versions 1–7 stay frozen); consumers must reject
-unknown section versions, never guess. The section is emitted exactly
+[inventory-v1-provider-observations.schema.json](inventory-v1-provider-observations.schema.json);
+consumers must reject other section versions, never guess. The section is emitted exactly
 when Task 7 content is present, in default inventory as well as under
 `--key-operations`, and identically with `--key-sizes` on or off.
 

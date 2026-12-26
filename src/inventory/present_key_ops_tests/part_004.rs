@@ -253,20 +253,24 @@ fn key_ops_line_pqc_spotlight_verbose_adds_terminals() {
     );
 }
 
+/// Whether a metadata label names a PQC parameter set.
+fn is_pqc(label: &str) -> bool {
+    label.starts_with("ml_") || label.starts_with("slh_")
+}
+
 /// F16: the display map covers exactly the eighteen PQC labels —
-/// every `is_pqc_metadata_label` member renders, nothing else does.
+/// every PQC vocabulary member renders, nothing else does.
 #[test]
 fn pqc_display_label_covers_all_pqc_labels() {
-    use crate::key_operation_projection::contract::METADATA_LABELS_V5;
-    use crate::key_operation_projection::is_pqc_metadata_label;
-    for label in METADATA_LABELS_V5 {
+    use crate::key_operation_projection::contract::METADATA_LABELS;
+    for label in METADATA_LABELS {
         assert_eq!(
             pqc_display_label(label).is_some(),
-            is_pqc_metadata_label(label),
+            is_pqc(label),
             "{label}"
         );
     }
-    let displays: Vec<&str> = METADATA_LABELS_V5
+    let displays: Vec<&str> = METADATA_LABELS
         .iter()
         .filter_map(|label| pqc_display_label(label))
         .collect();
@@ -274,7 +278,7 @@ fn pqc_display_label_covers_all_pqc_labels() {
 }
 
 /// F16 residual (review item 8): spotlight segments sort by the
-/// label's v5 vocabulary rank, not the display string — `ml_kem_512`
+/// label's vocabulary rank, not the display string — `ml_kem_512`
 /// precedes `ml_kem_1024` even though both the label bytes and the
 /// display bytes sort `1024` before `512` lexicographically.
 #[test]
@@ -360,19 +364,18 @@ fn pqc_display_label_pins_all_eighteen_display_strings() {
 }
 
 /// F16 residual (review item 8): the spotlight's rank table follows
-/// the v5 vocabulary order exactly — the eighteen PQC labels of
-/// `METADATA_LABELS_V5` in table order rank 0..18, and nothing else
+/// the vocabulary order exactly — the eighteen PQC labels of
+/// `METADATA_LABELS` in table order rank 0..18, and nothing else
 /// ranks at all.
 #[test]
-fn pqc_label_rank_matches_v5_order() {
-    use crate::key_operation_projection::contract::METADATA_LABELS_V5;
-    use crate::key_operation_projection::is_pqc_metadata_label;
-    let v5_pqc: Vec<&&str> = METADATA_LABELS_V5
+fn pqc_label_rank_matches_vocabulary_order() {
+    use crate::key_operation_projection::contract::METADATA_LABELS;
+    let pqc: Vec<&&str> = METADATA_LABELS
         .iter()
-        .filter(|label| is_pqc_metadata_label(label))
+        .filter(|label| is_pqc(label))
         .collect();
-    assert_eq!(v5_pqc.len(), 18, "eighteen PQC labels in v5");
-    for (rank, label) in v5_pqc.iter().enumerate() {
+    assert_eq!(pqc.len(), 18, "eighteen PQC labels");
+    for (rank, label) in pqc.iter().enumerate() {
         assert_eq!(pqc_label_rank(label), Some(rank as u8), "{label}");
     }
     for label in ["rsa_2048", "unknown", "metadata_unknown", ""] {

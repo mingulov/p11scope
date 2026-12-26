@@ -544,91 +544,9 @@ fn key_operation_kem_actual_row_and_publication_pressure() {
     assert!(negative.budgets.encoded_bytes < r1.budgets.encoded_bytes);
 }
 
-/// Item 20 (contracts audit): v1 tables and the v1 schema stay
-/// frozen; v2 adds exactly the KEM role/creation labels; metadata
-/// stays at 12; the native and canary action ranges match the wire.
+/// The native and canary action ranges match the wire exactly.
 #[test]
 fn key_operation_kem_contracts_audit() {
-    use crate::key_operation_projection::contract::*;
-    // Roles 6→8, creations 6→8, metadata pinned at 12 under M2.
-    assert_eq!(ROLE_LABELS.len(), 6);
-    assert_eq!(ROLE_LABELS_V2.len(), 8);
-    assert_eq!(
-        ROLE_LABELS_V2,
-        [
-            "key",
-            "wrapping_key",
-            "wrapped_object",
-            "unwrapping_key",
-            "base_key",
-            "encapsulation_key",
-            "decapsulation_key",
-            "other",
-        ]
-    );
-    assert_eq!(CREATION_LABELS.len(), 6);
-    assert_eq!(CREATION_LABELS_V2.len(), 8);
-    assert_eq!(
-        CREATION_LABELS_V2,
-        [
-            "create",
-            "copy",
-            "generate",
-            "generate_pair",
-            "derive",
-            "unwrap",
-            "encapsulate",
-            "decapsulate",
-        ]
-    );
-    assert_eq!(METADATA_LABELS.len(), 12);
-    // v1 schema: frozen, no KEM labels, version 1.
-    let v1: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string("docs/schema/inventory-v1-object-observations.schema.json")
-            .expect("v1 schema reads"),
-    )
-    .expect("v1 schema parses");
-    assert_eq!(v1["properties"]["version"]["const"], 1);
-    let v1_roles = v1["$defs"]["role"]["enum"]
-        .as_array()
-        .expect("v1 role enum");
-    assert_eq!(v1_roles.len(), 6);
-    assert!(
-        !v1_roles.iter().any(|label| label
-            .as_str()
-            .is_some_and(|label| label.contains("capsulat"))),
-        "v1 roles exclude KEM"
-    );
-    let v1_creations = v1["$defs"]["object_row"]["properties"]["creation"]["enum"]
-        .as_array()
-        .expect("v1 creation enum");
-    assert!(
-        !v1_creations.iter().any(|label| label
-            .as_str()
-            .is_some_and(|label| label.contains("capsulat"))),
-        "v1 creations exclude KEM"
-    );
-    // v2 schema: version 2, v1 plus exactly the KEM labels.
-    let v2: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string("docs/schema/inventory-v1-object-observations-v2.schema.json")
-            .expect("v2 schema reads"),
-    )
-    .expect("v2 schema parses");
-    assert_eq!(v2["properties"]["version"]["const"], 2);
-    let v2_roles = v2["$defs"]["role"]["enum"]
-        .as_array()
-        .expect("v2 role enum");
-    assert_eq!(
-        v2_roles
-            .iter()
-            .filter_map(|label| label.as_str())
-            .collect::<Vec<_>>(),
-        ROLE_LABELS_V2,
-    );
-    let v2_creations = v2["$defs"]["object_row"]["properties"]["creation"]["enum"]
-        .as_array()
-        .expect("v2 creation enum");
-    assert_eq!(v2_creations.len(), 9, "8 creations plus null");
     // Native and canary action ranges match the wire exactly.
     let header =
         std::fs::read_to_string("crates/ebpf/native/task_owner.h").expect("native header reads");

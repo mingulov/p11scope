@@ -144,7 +144,7 @@ fn keymeta_type_only_checks_family() {
         .expect("one sign row");
     assert_eq!(row.metadata_at_use, "unknown");
     assert_eq!(row.completed, 1);
-    let inferred = row.inferred.as_ref().expect("the sign row infers");
+    let inferred = &row.inferred;
     assert_eq!(inferred.family.value, Some(KeyFamily::Ec));
     assert_eq!(inferred.family.completions, 1);
     assert_eq!(
@@ -236,7 +236,7 @@ fn keymeta_type_only_splits_from_typeless_in_text_and_json() {
         (row.started, row.completed, row.failed, row.active),
         (1, 1, 0, 0)
     );
-    let inferred = row.inferred.as_ref().expect("the sign row infers");
+    let inferred = &row.inferred;
     assert_eq!(inferred.family.value, Some(KeyFamily::Ec));
     assert_eq!(inferred.family.status, InferredStatus::Conflicting);
     assert_eq!(inferred.size.status, InferredStatus::Conflicting);
@@ -313,7 +313,7 @@ fn keymeta_type_only_splits_from_typeless_in_text_and_json() {
         (row.started, row.completed, row.failed, row.active),
         (1, 1, 0, 0)
     );
-    let inferred = row.inferred.as_ref().expect("the sign row infers");
+    let inferred = &row.inferred;
     assert_eq!(inferred.family.value, Some(KeyFamily::Ec));
     assert_eq!(inferred.family.status, InferredStatus::Inferred);
     assert_eq!(inferred.size.status, InferredStatus::Inferred);
@@ -362,13 +362,12 @@ fn keymeta_type_only_splits_from_typeless_in_text_and_json() {
     );
 }
 
-/// A rowless park refusal still discloses in a versioned section: with
-/// no proved rows the refusal promotes the section to v9 (the refused
-/// park's unwraps also partition unknown with their mechanism ids)
-/// carrying the named gap, never a v1 section with a newer-only gap
-/// and never PARTIAL.
+/// A rowless park refusal still discloses: with no proved rows the
+/// section carries the named gap (the refused park's unwraps also
+/// partition unknown with their mechanism ids) and is never
+/// PARTIAL.
 #[test]
-fn keymeta_rowless_park_refusal_promotes_to_v9() {
+fn keymeta_rowless_park_refusal_names_its_gap_without_partial() {
     use crate::key_operation_projection::producer::commit;
     let ids = KeymetaCtx::object_ids(3);
     let scene = JointScene::new();
@@ -429,18 +428,12 @@ fn keymeta_rowless_park_refusal_promotes_to_v9() {
         .expect("the refusal publishes as a named gap");
     assert_eq!(gap.subject, "key_operation");
     assert_eq!(gap.repeats, 1);
-    assert_eq!(
-        crate::key_operation_projection::observations_version(&committed),
-        9,
-        "a v7-only gap beside unknown detail promotes its section to v9"
-    );
 }
 
-/// A park refusal with proved terminals stays v7: no unknown rows
-/// means no unknown detail, so the v7-only gap alone promotes the
-/// section to v7 — never v1 with a v7-only gap and never PARTIAL.
+/// A park refusal with proved terminals: the named gap alone, with
+/// no unknown rows, and never PARTIAL.
 #[test]
-fn keymeta_proved_park_refusal_promotes_to_v7() {
+fn keymeta_proved_park_refusal_names_its_gap_without_partial() {
     use crate::key_operation_projection::producer::commit;
     let ids = KeymetaCtx::object_ids(3);
     let scene = JointScene::new();
@@ -500,23 +493,18 @@ fn keymeta_proved_park_refusal_promotes_to_v7() {
         .expect("the refusal publishes as a named gap");
     assert_eq!(gap.subject, "key_operation");
     assert_eq!(gap.repeats, 1);
-    assert_eq!(
-        crate::key_operation_projection::observations_version(&committed),
-        7,
-        "a v7-only gap without unknown detail promotes its section to v7"
-    );
 }
 
-/// The v7 size-detail schema is a discriminated set of closed
+/// The size-detail schema is a discriminated set of closed
 /// alternatives: valid RSA and wrapped-material details validate,
 /// while a foreign field, a missing required field and an
 /// inappropriate evidence tag do not.
 #[test]
-fn key_operation_schema_v7_detail_validates_closed_variants() {
+fn key_operation_schema_detail_validates_closed_variants() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let schema_file: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(
-            root.join("docs/schema/inventory-v1-object-observations-v7.schema.json"),
+            root.join("docs/schema/inventory-v1-object-observations.schema.json"),
         )
         .unwrap(),
     )
@@ -588,15 +576,11 @@ fn key_operation_schema_v7_detail_validates_closed_variants() {
     );
 }
 
-/// A proved row with blank inference beside a v7-only gap: the
-/// section still promotes (to v9: the refused park's unwraps also
-/// partition unknown with their mechanism ids), and every proved
-/// row keeps (and renders) its blank inferred blocks — the
-/// snapshot, the stream rows and the row envelope share one version
-/// decision.
+/// A proved row with blank inference beside a gap: every proved row
+/// keeps (and renders) its blank inferred blocks.
 #[test]
-fn keymeta_gap_promotes_blank_row_to_v9_with_shape() {
-    use crate::key_operation_projection::contract::KEY_ROW_KEYS_V7;
+fn keymeta_gap_keeps_blank_inferred_blocks_on_the_row() {
+    use crate::key_operation_projection::contract::KEY_ROW_KEYS;
     use crate::key_operation_projection::producer::commit;
     let ids = KeymetaCtx::object_ids(3);
     let scene = JointScene::new();
@@ -670,10 +654,7 @@ fn keymeta_gap_promotes_blank_row_to_v9_with_shape() {
     assert_eq!(committed.key_operations.len(), 1);
     let row = &committed.key_operations[0];
     assert_eq!((row.started, row.active), (1, 1));
-    let inferred = row
-        .inferred
-        .as_ref()
-        .expect("gap-driven v7 keeps blank inferred blocks");
+    let inferred = &row.inferred;
     assert_eq!(inferred.family.status, InferredStatus::Unknown);
     assert_eq!(inferred.family.completions, 0);
     assert_eq!(inferred.size.status, InferredStatus::Unknown);
@@ -685,11 +666,6 @@ fn keymeta_gap_promotes_blank_row_to_v9_with_shape() {
         .expect("the refusal publishes as a named gap");
     assert_eq!(gap.subject, "key_operation");
     assert_eq!(gap.repeats, 1);
-    assert_eq!(
-        crate::key_operation_projection::observations_version(&committed),
-        9,
-        "a v7-only gap beside unknown detail promotes its section to v9"
-    );
     let section = crate::key_operation_projection::object_observations_json(&committed);
     assert_eq!(section["version"], 9);
     let rendered = &section["key_operations"][0];
@@ -700,20 +676,20 @@ fn keymeta_gap_promotes_blank_row_to_v9_with_shape() {
         .cloned()
         .collect();
     keys.sort();
-    let mut want: Vec<String> = KEY_ROW_KEYS_V7.iter().map(|key| key.to_string()).collect();
+    let mut want: Vec<String> = KEY_ROW_KEYS.iter().map(|key| key.to_string()).collect();
     want.sort();
-    assert_eq!(keys, want, "gap-driven v9 rows carry all 15 keys");
+    assert_eq!(keys, want, "gap-driven rows carry all 15 keys");
     assert_eq!(rendered["inferred_family"]["status"], "unknown");
     assert_eq!(rendered["inferred_size"]["status"], "unknown");
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let schema_file: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(
-            root.join("docs/schema/inventory-v1-object-observations-v9.schema.json"),
+            root.join("docs/schema/inventory-v1-object-observations.schema.json"),
         )
         .unwrap(),
     )
     .unwrap();
-    // The emitted row validates against the selected (v9) schema's
+    // The emitted row validates against the schema's
     // key-row shape through its real references: full-section
     // validation needs the policy budgets limit, which the
     // capacity-1 refusal twin cannot carry, so the checker twins
@@ -722,21 +698,21 @@ fn keymeta_gap_promotes_blank_row_to_v9_with_shape() {
     row_schema["$defs"] = schema_file["$defs"].clone();
     let validator = jsonschema::options()
         .build(&row_schema)
-        .expect("v9 key-row schema builds");
+        .expect("key-row schema builds");
     assert!(
         validator.is_valid(rendered),
-        "the gap-driven v9 row validates against the v9 key-row schema"
+        "the gap-driven row validates against the key-row schema"
     );
 }
 
-/// Unknown-key rows keep by-number mechanism counts (v9): two
+/// Unknown-key rows keep by-number mechanism counts: two
 /// receipt-less NSS vendor-keygen completions plus one standard
 /// decapsulate completion partition with their ids, and the section
-/// promotes to v9 with all 9 unknown-row keys.
+/// carry all 9 unknown-row keys.
 #[test]
 fn unknown_rows_keep_by_number_mechanism_counts() {
     use crate::key_operation_projection::UnknownMechCount;
-    use crate::key_operation_projection::contract::{UNKNOWN_MECH_ROW_KEYS, UNKNOWN_ROW_KEYS_V9};
+    use crate::key_operation_projection::contract::{UNKNOWN_MECH_ROW_KEYS, UNKNOWN_ROW_KEYS};
     use crate::key_operation_projection::producer::commit;
     let mut ctx = KeymetaCtx::new();
     for ts in [100, 200] {
@@ -789,14 +765,9 @@ fn unknown_rows_keep_by_number_mechanism_counts() {
             terminals: 1,
         }]
     );
-    assert_eq!(
-        crate::key_operation_projection::observations_version(&committed),
-        9,
-        "unknown-row mechanism detail promotes its section to v9"
-    );
     let section = crate::key_operation_projection::object_observations_json(&committed);
     assert_eq!(section["version"], 9);
-    let mut want: Vec<String> = UNKNOWN_ROW_KEYS_V9
+    let mut want: Vec<String> = UNKNOWN_ROW_KEYS
         .iter()
         .map(|key| key.to_string())
         .collect();
@@ -814,7 +785,7 @@ fn unknown_rows_keep_by_number_mechanism_counts() {
             .cloned()
             .collect();
         keys.sort();
-        assert_eq!(keys, want, "v9 unknown rows carry all 9 keys");
+        assert_eq!(keys, want, "unknown rows carry all 9 keys");
         for entry in rendered["mechanisms"].as_array().unwrap() {
             let mut entry_keys: Vec<String> = entry
                 .as_object()
@@ -837,7 +808,7 @@ fn unknown_rows_keep_by_number_mechanism_counts() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let schema_file: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(
-            root.join("docs/schema/inventory-v1-object-observations-v9.schema.json"),
+            root.join("docs/schema/inventory-v1-object-observations.schema.json"),
         )
         .unwrap(),
     )
@@ -846,11 +817,11 @@ fn unknown_rows_keep_by_number_mechanism_counts() {
     row_schema["$defs"] = schema_file["$defs"].clone();
     let validator = jsonschema::options()
         .build(&row_schema)
-        .expect("v9 unknown-row schema builds");
+        .expect("unknown-row schema builds");
     for rendered in section["unknown_key_operations"].as_array().unwrap() {
         assert!(
             validator.is_valid(rendered),
-            "unknown rows validate against the v9 unknown-row schema"
+            "unknown rows validate against the unknown-row schema"
         );
     }
 }

@@ -685,7 +685,7 @@ fn key_operation_same_thread_nested_binds() {
 
 /// Controller ruling v080-nss-ec-double R2: H9 routes an internal
 /// call's receipt-less terminal to the named `same_thread_nested`
-/// unknown row (v9 section), while an ordinary receipt-less terminal
+/// unknown row, while an ordinary receipt-less terminal
 /// keeps `unbound`. Driven through the real edge and reducer into a
 /// committed section.
 #[test]
@@ -755,11 +755,6 @@ fn key_operation_same_thread_nested_terminal_routes() {
         }),
         "the control terminal keeps unbound"
     );
-    assert_eq!(
-        crate::key_operation_projection::observations_version(&committed),
-        crate::key_operation_projection::OBSERVATIONS_VERSION_V9,
-        "the internal row promotes its section to v9"
-    );
     let rendered = crate::key_operation_projection::object_observations_json(&committed);
     assert_eq!(rendered["version"], 9);
     assert!(
@@ -776,14 +771,12 @@ fn key_operation_same_thread_nested_terminal_routes() {
 /// `same_thread_nested`. A receipt-less `C_GenerateKey` direct with
 /// `internal=true` drives through the real edge and reducer into a
 /// committed section, asserting the `(generate_key,
-/// same_thread_nested)` row and v9.
+/// same_thread_nested)` row.
 #[test]
 fn key_operation_same_thread_nested_direct_routes() {
     use crate::discovery::caller_registry::instance_input::RegistryInstanceId;
     use crate::key_operation_projection::producer::commit;
-    use crate::key_operation_projection::{
-        OBSERVATIONS_VERSION_V9, object_observations_json, observations_version,
-    };
+    use crate::key_operation_projection::{object_observations_json};
     use crate::keymeta::CompletionEvidence;
     use crate::semantics_edge::EffectOrigin;
     let instance = RegistryInstanceId::from_raw(3);
@@ -807,11 +800,6 @@ fn key_operation_same_thread_nested_direct_routes() {
     let scene = JointScene::new();
     let staging = JointStaging::select_s1_only();
     let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
-    assert_eq!(
-        observations_version(&committed),
-        OBSERVATIONS_VERSION_V9,
-        "the nested direct promotes its section to v9"
-    );
     let row = committed
         .unknown_key_operations
         .iter()
@@ -835,21 +823,15 @@ fn key_operation_same_thread_nested_direct_routes() {
     assert_eq!(rendered["version"], 9);
 }
 
-/// A rowless nested gap still promotes its section to v9: a nested
-/// call with no key-operation terminal (a non-key use inside another
-/// call) names the gap without any unknown row.
+/// A rowless nested gap: a nested call with no key-operation
+/// terminal (a non-key use inside another call) names the gap
 #[test]
-fn key_operation_same_thread_nested_gap_promotes_v9() {
-    use crate::key_operation_projection::{
-        GapRow, OBSERVATIONS_VERSION, OBSERVATIONS_VERSION_V9, ObjectObservations,
-        observations_version,
-    };
+fn key_operation_same_thread_nested_gap_is_published() {
+    use crate::key_operation_projection::{GapRow, ObjectObservations};
     let mut bare = ObjectObservations::unavailable(1, "journal_unavailable");
-    assert_eq!(observations_version(&bare), OBSERVATIONS_VERSION);
     bare.gaps.push(GapRow {
         subject: "model",
         reason: crate::semantics_key_use::SAME_THREAD_NESTED_REASON,
         repeats: 1,
     });
-    assert_eq!(observations_version(&bare), OBSERVATIONS_VERSION_V9);
 }

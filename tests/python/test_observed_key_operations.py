@@ -54,6 +54,19 @@ def observed(name):
         return json.load(stream)
 
 
+def blank_inferred():
+    """The inferred keys of a key row nothing was inferred for."""
+    return {"inferred_family": {"status": "unknown", "value": None,
+                                "completions": 0},
+            "inferred_size": {"status": "unknown", "detail": None,
+                              "completions": 0}}
+
+
+def cell(status, value, source=None):
+    """One metadata field cell."""
+    return {"status": status, "value": value, "source": source, "reason": None}
+
+
 def full_doc(section, edges, semantic_edges=None):
     doc = {"schema": "p11scope/inventory/v1",
            "object_observations": section, "edges": edges}
@@ -394,7 +407,8 @@ class ObservedRsaTests(unittest.TestCase):
             base = {"object": 11, "category": "sign", "role": "key",
                     "metadata_at_use": "rsa_2048", "unit": "operations",
                     "started": 0, "completed": 0, "failed": 0, "cancelled": 0,
-                    "unknown": 0, "active": 0, "key_join_lost": 0}
+                    "unknown": 0, "active": 0, "key_join_lost": 0,
+                    **blank_inferred()}
             for index in range(2, 65537):
                 doc["key_operations"].append(dict(base, instance=f"i{index}"))
             doc["key_operations"].sort(key=lambda item: (item["instance"], item["object"],
@@ -429,7 +443,7 @@ class ObservedRsaTests(unittest.TestCase):
     def test_metadata_block_cells_are_validated(self):
         rows = APP_TESTS.application_rows()
         fields = ("class", "key_type", "token", "value_len", "modulus_bits",
-                  "ec_params")
+                  "ec_params", "parameter_set")
         for block in ("requested", "established"):
             for field in fields:
                 with self.subTest(block=block, field=field):
@@ -440,8 +454,7 @@ class ObservedRsaTests(unittest.TestCase):
                     self.assertNotIn("HOSTILE-PAYLOAD", str(caught.exception))
         with self.subTest("scalar out of range"):
             doc = observed("clean.json")
-            doc["objects"][0]["requested"]["class"] = {"status": "value",
-                                                       "value": 999999}
+            doc["objects"][0]["requested"]["class"] = cell("value", 999999)
             with self.assertRaises(ORACLE.OracleRefusal) as caught:
                 ORACLE.compare(rows, doc)
             self.assertIn("invalid metadata scalar", str(caught.exception))
@@ -449,23 +462,23 @@ class ObservedRsaTests(unittest.TestCase):
                              ("value_len", 8), ("modulus_bits", 1536)):
             with self.subTest("scalar outside its field", field=field):
                 doc = observed("clean.json")
-                doc["objects"][0]["established"][field] = {"status": "value",
-                                                           "value": value}
+                doc["objects"][0]["established"][field] = cell(
+                    "value", value, "query")
                 with self.assertRaises(ORACLE.OracleRefusal) as caught:
                     ORACLE.compare(rows, doc)
                 self.assertIn("invalid metadata scalar", str(caught.exception))
         with self.subTest("bad status"):
             doc = observed("clean.json")
-            doc["objects"][0]["established"]["modulus_bits"] = {"status": "BOGUS",
-                                                                "value": 2048}
+            doc["objects"][0]["established"]["modulus_bits"] = cell(
+                "BOGUS", 2048)
             with self.assertRaises(ORACLE.OracleRefusal) as caught:
                 ORACLE.compare(rows, doc)
             self.assertIn("metadata field status", str(caught.exception))
             self.assertNotIn("BOGUS", str(caught.exception))
         with self.subTest("bad curve"):
             doc = observed("clean.json")
-            doc["objects"][0]["requested"]["ec_params"] = {"status": "value",
-                                                           "value": "not-a-curve"}
+            doc["objects"][0]["requested"]["ec_params"] = cell(
+                "value", "not-a-curve")
             with self.assertRaises(ORACLE.OracleRefusal) as caught:
                 ORACLE.compare(rows, doc)
             self.assertIn("unexpected metadata curve", str(caught.exception))
@@ -478,15 +491,16 @@ class ObservedRsaTests(unittest.TestCase):
             self.assertIn("unexpected fields", str(caught.exception))
         with self.subTest("valid curve accepted"):
             doc = observed("clean.json")
-            doc["objects"][0]["requested"]["ec_params"] = {"status": "value",
-                                                           "value": "secp256r1"}
+            doc["objects"][0]["requested"]["ec_params"] = cell(
+                "value", "secp256r1")
             result = ORACLE.compare(rows, doc)
             self.assertTrue(result.get("match"))
 
     def test_all_zero_non_cell_rows_are_tolerated(self):
         rows = APP_TESTS.application_rows()
         zero = {"started": 0, "completed": 0, "failed": 0, "cancelled": 0,
-                "unknown": 0, "active": 0, "key_join_lost": 0}
+                "unknown": 0, "active": 0, "key_join_lost": 0,
+                **blank_inferred()}
         cases = [
             ("zero digest category", {"instance": "i1", "object": 11,
                                       "category": "digest", "role": "key",
@@ -527,7 +541,7 @@ class ObservedRsaTests(unittest.TestCase):
                    "role": "key", "metadata_at_use": "rsa_2048",
                    "unit": "operations", "started": 1, "completed": 1,
                    "failed": 0, "cancelled": 0, "unknown": 0, "active": 0,
-                   "key_join_lost": 0}
+                   "key_join_lost": 0, **blank_inferred()}
             doc["key_operations"].append(row)
             doc["key_operations"].sort(key=lambda item: (item["instance"],
                                                          item["object"],
@@ -540,7 +554,7 @@ class ObservedRsaTests(unittest.TestCase):
             self.assertIn("unexpected observed category digest",
                           str(caught.exception))
 
-    def test_oracle_tables_match_frozen_schema(self):
+    def test_oracle_tables_match_the_schema(self):
         with open(ROOT / "docs" / "schema"
                   / "inventory-v1-object-observations.schema.json",
                   encoding="utf-8") as stream:
@@ -548,11 +562,8 @@ class ObservedRsaTests(unittest.TestCase):
         defs = schema["$defs"]
         enums = [
             ("STATUSES", ORACLE.STATUSES, schema["properties"]["status"]["enum"]),
-            # The script carries the new S1 unavailable reason ahead of the
-            # schema file; the union stays correct once the schema freeze
-            # adds it, when this line can go back to a plain comparison.
             ("REASONS", ORACLE.REASONS,
-             set(schema["properties"]["reason"]["enum"]) | {"journal_unavailable"}),
+             schema["properties"]["reason"]["enum"]),
             ("SESSION_ORIGINS", ORACLE.SESSION_ORIGINS,
              defs["session_row"]["properties"]["origin"]["enum"]),
             ("SESSION_STATUSES", ORACLE.SESSION_STATUSES,
@@ -572,28 +583,12 @@ class ObservedRsaTests(unittest.TestCase):
             ("CATEGORIES", ORACLE.CATEGORIES, defs["category"]["enum"]),
             ("ROLES", ORACLE.ROLES, defs["role"]["enum"]),
             ("UNITS", ORACLE.UNITS, defs["unit"]["enum"]),
-            # The script carries the v9-only unknown reason ahead of
-            # the frozen base schema (v1-v7 never emit it: the nested
-            # terminal promotes its section to v9). The v9 schema file
-            # pins the reason (see the v9-only test below); the union
-            # keeps this v1 pin correct.
             ("UNKNOWN_REASONS", ORACLE.UNKNOWN_REASONS,
-             set(defs["unknown_reason"]["enum"]) | {"same_thread_nested"}),
+             defs["unknown_reason"]["enum"]),
             ("GAP_SUBJECTS", ORACLE.GAP_SUBJECTS,
              defs["gap_row"]["properties"]["subject"]["enum"]),
-            # The script carries the two v7-only gap reasons plus the
-            # two v9-only gap reasons ahead of the frozen base schema
-            # (v1-v6 never emit the v7 pair: each implies admitted
-            # lengths, hence non-blank rows, hence v7; v1-v7 never
-            # emit the v9 pair: each promotes its section to v9).
-            # The v7 and v9 schema files pin their reasons (see the
-            # version-only tests below); the union keeps this v1 pin
-            # correct.
             ("GAP_REASONS", ORACLE.GAP_REASONS,
-             set(defs["gap_reason"]["enum"])
-             | {"corroboration_mismatch", "wrapped_park_refused",
-                "unknown_mechanism_rows_refused",
-                "same_thread_nested"}),
+             defs["gap_reason"]["enum"]),
             ("CURVE_LABELS", ORACLE.CURVE_LABELS,
              [name for name in
               defs["metadata_field_curve"]["properties"]["value"]["enum"]
@@ -607,7 +602,7 @@ class ObservedRsaTests(unittest.TestCase):
             self.assertEqual(set(creation), set(ORACLE.CREATIONS) | {None})
         with self.subTest("object label plus null"):
             label = defs["object_row"]["properties"]["label"]["enum"]
-            self.assertEqual(set(label), set(ORACLE.METADATA_LABELS) | {None})
+            self.assertEqual(set(label), set(ORACLE.OBJECT_LABELS) | {None})
         with self.subTest("curve status agrees with scalar status"):
             curve = defs["metadata_field_curve"]["properties"]["status"]["enum"]
             self.assertEqual(set(curve), set(ORACLE.FIELD_STATUSES))
@@ -625,6 +620,8 @@ class ObservedRsaTests(unittest.TestCase):
              schema["properties"]["budgets"]["required"]),
             ("ROW_BUDGET_KEYS", ORACLE.ROW_BUDGET_KEYS,
              defs["row_budget"]["required"]),
+            ("UNKNOWN_MECH_ROW_KEYS", ORACLE.UNKNOWN_MECH_ROW_KEYS,
+             defs["unknown_mechanism"]["required"]),
             ("UNKNOWN_BUDGET_KEYS", ORACLE.UNKNOWN_BUDGET_KEYS,
              schema["properties"]["budgets"]["properties"]["unknown_rows"]
              ["required"]),
@@ -633,8 +630,8 @@ class ObservedRsaTests(unittest.TestCase):
             with self.subTest(label):
                 self.assertEqual(set(pinned), set(expected))
         with self.subTest("version const"):
-            self.assertEqual(schema["properties"]["version"]["const"], 1)
-            self.assertEqual(ORACLE.OBSERVATIONS_VERSION, 1)
+            self.assertEqual(schema["properties"]["version"]["const"], 9)
+            self.assertEqual(ORACLE.OBSERVATIONS_VERSION, 9)
         with self.subTest("row budget consts"):
             self.assertEqual(defs["row_budget"]["properties"]["limit"]["const"],
                              ORACLE.ROW_BUDGET_LIMIT)
@@ -654,238 +651,87 @@ class ObservedRsaTests(unittest.TestCase):
                                  set(ORACLE.FIELD_STATUSES))
                 self.assertEqual(set(cell["properties"]["value"]["enum"]),
                                  set(accepted) | {None})
+        with self.subTest("label sets"):
+            self.assertEqual(len(ORACLE.PQC_METADATA_LABELS), 18)
+            self.assertEqual(len(ORACLE.NEWSITE_METADATA_LABELS), 16)
+            self.assertEqual(
+                ORACLE.OBJECT_LABELS,
+                ORACLE.ESTABLISHED_METADATA_LABELS + ORACLE.PQC_METADATA_LABELS
+                + ORACLE.NEWSITE_METADATA_LABELS)
+            self.assertEqual(ORACLE.METADATA_LABELS,
+                             ORACLE.OBJECT_LABELS + ("unknown",))
+        for name in ("metadata_field_class", "metadata_field_key_type",
+                     "metadata_field_token", "metadata_field_value_len",
+                     "metadata_field_modulus_bits", "metadata_field_curve",
+                     "metadata_field_parameter_set"):
+            with self.subTest("field cell", name=name):
+                cell = defs[name]
+                self.assertEqual(set(cell["required"]), set(ORACLE.FIELD_KEYS))
+                self.assertEqual(set(cell["properties"]["source"]["enum"]),
+                                 set(ORACLE.FIELD_SOURCES) | {None})
+                self.assertEqual(set(cell["properties"]["reason"]["enum"]),
+                                 set(ORACLE.FIELD_REASONS) | {None})
+        self.assertEqual(ORACLE.FIELD_SOURCES, ("query", "creation_success"))
+        self.assertEqual(ORACLE.FIELD_REASONS,
+                         ("template truncated (first 8 attributes captured)",
+                          "template value outside approved finite set",
+                          "curve unusable for key type",
+                          "template partly read"))
         with self.subTest("u64 maxima"):
             self.assertEqual(defs["row_budget"]["properties"]["refused"]
                              ["maximum"], ORACLE.MAX_WORD)
             self.assertEqual(schema["properties"]["revision"]["maximum"],
                              ORACLE.MAX_WORD)
 
-    def test_oracle_v2_tables_match_v2_schema(self):
-        with open(ROOT / "docs" / "schema"
-                  / "inventory-v1-object-observations-v2.schema.json",
-                  encoding="utf-8") as stream:
-            schema = json.load(stream)
-        defs = schema["$defs"]
-        with self.subTest("version const"):
-            self.assertEqual(schema["properties"]["version"]["const"], 2)
-            self.assertEqual(ORACLE.OBSERVATIONS_VERSION_V2, 2)
-        with self.subTest("ROLES_V2"):
-            self.assertEqual(set(ORACLE.ROLES_V2), set(defs["role"]["enum"]))
-            self.assertEqual(set(ORACLE.ROLES_V2),
-                             set(ORACLE.ROLES)
-                             | {"encapsulation_key", "decapsulation_key"})
-        with self.subTest("CREATIONS_V2"):
-            self.assertEqual(set(ORACLE.CREATIONS_V2),
-                             set(defs["object_row"]["properties"]["creation"]["enum"])
-                             - {None})
-            self.assertEqual(set(ORACLE.CREATIONS_V2),
-                             set(ORACLE.CREATIONS)
-                             | {"encapsulate", "decapsulate"})
-        with self.subTest("metadata stays 12"):
-            self.assertEqual(set(ORACLE.METADATA_LABELS),
-                             set(defs["metadata_label"]["enum"]))
-
-    def test_h9_v2_section_qualifies_and_v1_refuses_kem(self):
+    def test_h9_kem_section_qualifies(self):
         section = observed("kem-v2.json")
-        with self.subTest("v2 shape qualifies"):
+        with self.subTest("KEM shape qualifies"):
             facts = ORACLE.check_section(copy.deepcopy(section))
             self.assertEqual(len(facts["rows"]), 1)
             self.assertEqual(len(facts["unknown"]), 1)
-        with self.subTest("v1 rejects KEM labels"):
-            downgraded = copy.deepcopy(section)
-            downgraded["version"] = 1
-            with self.assertRaises(ORACLE.OracleRefusal):
-                ORACLE.check_section(downgraded)
         with self.subTest("unknown versions refused"):
-            for version in (0, 99):
+            for version in (0, 1, 2, 7, 8, 10, 99):
                 mutated = copy.deepcopy(section)
                 mutated["version"] = version
-                with self.assertRaises(ORACLE.OracleRefusal):
+                with self.assertRaisesRegex(ORACLE.OracleRefusal,
+                                            "unsupported observations version"):
                     ORACLE.check_section(mutated)
-        with self.subTest("fabricated v2 role refused"):
+        with self.subTest("fabricated role refused"):
             mutated = copy.deepcopy(section)
             mutated["key_operations"][0]["role"] = "C_Fabricated"
             with self.assertRaises(ORACLE.OracleRefusal) as caught:
                 ORACLE.check_section(mutated)
             self.assertNotIn("C_Fabricated", str(caught.exception))
 
-    def test_oracle_v5_tables_match_v5_schema(self):
-        with open(ROOT / "docs" / "schema"
-                  / "inventory-v1-object-observations-v5.schema.json",
-                  encoding="utf-8") as stream:
-            schema = json.load(stream)
-        defs = schema["$defs"]
-        with self.subTest("version const"):
-            self.assertEqual(schema["properties"]["version"]["const"], 5)
-            self.assertEqual(ORACLE.OBSERVATIONS_VERSION_V5, 5)
-        with self.subTest("METADATA_LABELS_V5"):
-            self.assertEqual(set(ORACLE.METADATA_LABELS_V5),
-                             set(defs["metadata_label"]["enum"]))
-            self.assertEqual(tuple(ORACLE.METADATA_LABELS_V5),
-                             tuple(ORACLE.METADATA_LABELS_V4)
-                             + tuple(ORACLE.PQC_METADATA_LABELS))
-            self.assertEqual(len(ORACLE.PQC_METADATA_LABELS), 18)
-        with self.subTest("OBJECT_LABELS_V5"):
-            label = defs["object_row"]["properties"]["label"]["enum"]
-            self.assertEqual(set(ORACLE.OBJECT_LABELS_V5),
-                             set(label) - {None})
-            self.assertEqual(tuple(ORACLE.OBJECT_LABELS_V5),
-                             tuple(ORACLE.METADATA_LABELS)
-                             + tuple(ORACLE.PQC_METADATA_LABELS))
-        with self.subTest("METADATA_KEYS_V5"):
-            self.assertEqual(set(ORACLE.METADATA_KEYS_V5),
-                             set(defs["metadata_block"]["required"]))
-            self.assertEqual(set(defs["query_block"]["required"]),
-                             set(ORACLE.METADATA_KEYS_V5))
-            self.assertEqual(tuple(ORACLE.METADATA_KEYS_V5),
-                             tuple(ORACLE.METADATA_KEYS)
-                             + ("parameter_set",))
-        with self.subTest("v5 scalar values"):
-            block = defs["metadata_block"]["properties"]
-            self.assertEqual(set(ORACLE.METADATA_FIELD_VALUES_V5)
-                             | {"ec_params"},
-                             set(block))
-            key_type = defs["metadata_field_key_type"]["properties"]["value"]["enum"]
-            self.assertEqual(
-                set(ORACLE.METADATA_FIELD_VALUES_V5["key_type"]),
-                set(key_type) - {None})
-            param_set = defs["metadata_field_parameter_set"]["properties"]["value"]["enum"]
-            self.assertEqual(
-                set(ORACLE.METADATA_FIELD_VALUES_V5["parameter_set"]),
-                set(param_set) - {None})
-            for field, accepted in ORACLE.METADATA_FIELD_VALUES.items():
-                if field == "key_type":
-                    continue
-                self.assertEqual(
-                    tuple(ORACLE.METADATA_FIELD_VALUES_V5[field]),
-                    tuple(accepted), field)
-
-    def test_oracle_v6_tables_match_v6_schema(self):
-        with open(ROOT / "docs" / "schema"
-                  / "inventory-v1-object-observations-v6.schema.json",
-                  encoding="utf-8") as stream:
-            schema = json.load(stream)
-        defs = schema["$defs"]
-        with self.subTest("version const"):
-            self.assertEqual(schema["properties"]["version"]["const"], 6)
-            self.assertEqual(ORACLE.OBSERVATIONS_VERSION_V6, 6)
-        with self.subTest("METADATA_LABELS_V6"):
-            self.assertEqual(set(ORACLE.METADATA_LABELS_V6),
-                             set(defs["metadata_label"]["enum"]))
-            self.assertEqual(tuple(ORACLE.METADATA_LABELS_V6),
-                             tuple(ORACLE.METADATA_LABELS_V5)
-                             + tuple(ORACLE.NEWSITE_METADATA_LABELS))
-            self.assertEqual(len(ORACLE.NEWSITE_METADATA_LABELS), 16)
-        with self.subTest("OBJECT_LABELS_V6"):
-            label = defs["object_row"]["properties"]["label"]["enum"]
-            self.assertEqual(set(ORACLE.OBJECT_LABELS_V6),
-                             set(label) - {None})
-            self.assertEqual(tuple(ORACLE.OBJECT_LABELS_V6),
-                             tuple(ORACLE.OBJECT_LABELS_V5)
-                             + tuple(ORACLE.NEWSITE_METADATA_LABELS))
-        with self.subTest("FIELD_KEYS_V6"):
-            self.assertEqual(set(ORACLE.FIELD_KEYS), {"status", "value"})
-            self.assertEqual(set(ORACLE.FIELD_KEYS_V6),
-                             {"status", "value", "source", "reason"})
-            for name in ("metadata_field_class", "metadata_field_key_type",
-                         "metadata_field_token", "metadata_field_value_len",
-                         "metadata_field_modulus_bits", "metadata_field_curve",
-                         "metadata_field_parameter_set"):
-                cell = defs[name]
-                self.assertEqual(set(cell["required"]),
-                                 set(ORACLE.FIELD_KEYS_V6), name)
-                self.assertEqual(set(cell["properties"]["source"]["enum"]),
-                                 set(ORACLE.FIELD_SOURCES) | {None}, name)
-                self.assertEqual(set(cell["properties"]["reason"]["enum"]),
-                                 set(ORACLE.FIELD_REASONS) | {None}, name)
-            self.assertEqual(tuple(ORACLE.FIELD_SOURCES),
-                             ("query", "creation_success"))
-            self.assertEqual(tuple(ORACLE.FIELD_REASONS),
-                             ("template truncated "
-                              "(first 8 attributes captured)",
-                              "template value outside approved finite set",
-                              "curve unusable for key type",
-                              "template partly read"))
-        with self.subTest("v6 scalar values"):
-            block = defs["metadata_block"]["properties"]
-            self.assertEqual(set(ORACLE.METADATA_FIELD_VALUES_V6)
-                             | {"ec_params"},
-                             set(block))
-            key_type = defs["metadata_field_key_type"]["properties"]["value"]["enum"]
-            self.assertEqual(
-                set(ORACLE.METADATA_FIELD_VALUES_V6["key_type"]),
-                set(key_type) - {None})
-            self.assertEqual(
-                tuple(ORACLE.METADATA_FIELD_VALUES_V6["key_type"]),
-                tuple(ORACLE.METADATA_FIELD_VALUES_V5["key_type"]) + (66,))
-            value_len = defs["metadata_field_value_len"]["properties"]["value"]["enum"]
-            self.assertEqual(
-                set(ORACLE.METADATA_FIELD_VALUES_V6["value_len"]),
-                set(value_len) - {None})
-            self.assertEqual(
-                tuple(ORACLE.METADATA_FIELD_VALUES_V6["value_len"]),
-                tuple(ORACLE.METADATA_FIELD_VALUES_V5["value_len"])
-                + (12, 48))
-            for field, accepted in ORACLE.METADATA_FIELD_VALUES_V5.items():
-                if field in ("key_type", "value_len"):
-                    continue
-                self.assertEqual(
-                    tuple(ORACLE.METADATA_FIELD_VALUES_V6[field]),
-                    tuple(accepted), field)
-        with self.subTest("CURVE_LABELS_V6"):
-            curve = defs["metadata_field_curve"]["properties"]["value"]["enum"]
-            self.assertEqual(set(ORACLE.CURVE_LABELS_V6), set(curve) - {None})
-            self.assertEqual(tuple(ORACLE.CURVE_LABELS_V6),
-                             tuple(ORACLE.CURVE_LABELS)
-                             + ("x25519", "x448", "ed25519", "ed448"))
-
-    def test_h9_v5_section_checks_structurally(self):
-        # v5 shape with the cell's RSA key rows: the PQC content rides
+    def test_h9_pqc_section_checks_structurally(self):
+        # The cell's RSA key rows: the PQC content rides
         # the object views (key_type 74, parameter_set 2, ml_dsa_65
         # object label). Key rows carry the cell pin (rsa_2048): a
-        # PQC or unknown key row is accepted by the v5 vocabulary
-        # and then refused by name, never as an unsupported version.
+        # PQC or unknown key row is accepted by the vocabulary and
+        # then refused by name.
         section = observed("clean.json")
-        section["version"] = 5
-        section["unattributed"] = []
-        for row in section["objects"]:
-            for block in (row["requested"], row["established"]):
-                block["parameter_set"] = {"status": "unknown",
-                                          "value": None}
-            row["queries"]["parameter_set"] = "not_queried"
         pqc_object = section["objects"][0]
-        pqc_object["established"]["key_type"] = {"status": "value",
-                                                 "value": 74}
-        pqc_object["established"]["parameter_set"] = {"status": "value",
-                                                      "value": 2}
+        pqc_object["established"]["key_type"] = cell("value", 74, "query")
+        pqc_object["established"]["parameter_set"] = cell("value", 2, "query")
         pqc_object["queries"]["parameter_set"] = "established"
         pqc_object["label"] = "ml_dsa_65"
-        with self.subTest("v5 shape checks"):
+        with self.subTest("PQC shape checks"):
             facts = ORACLE.check_section(copy.deepcopy(section))
             self.assertEqual(len(facts["rows"]), 2)
             self.assertEqual(len(facts["unknown"]), 0)
-        with self.subTest("PQC key rows fail by name, never by version"):
+        with self.subTest("PQC key rows fail by name"):
             mutated = copy.deepcopy(section)
             mutated["key_operations"][0]["metadata_at_use"] = "ml_dsa_65"
             with self.assertRaises(ORACLE.OracleRefusal) as caught:
                 ORACLE.check_section(mutated)
             self.assertIn("unexpected key metadata", str(caught.exception))
-            self.assertNotIn("unsupported observations version",
-                             str(caught.exception))
-        with self.subTest("v4 unknown key rows fail by name at v5"):
+        with self.subTest("unknown-metadata key rows fail by name"):
             mutated = copy.deepcopy(section)
             mutated["key_operations"][1]["metadata_at_use"] = "unknown"
             with self.assertRaises(ORACLE.OracleRefusal) as caught:
                 ORACLE.check_section(mutated)
             self.assertIn("unexpected key metadata", str(caught.exception))
-            self.assertNotIn("unsupported observations version",
-                             str(caught.exception))
-        with self.subTest("v5 content at v4 refused"):
-            mutated = copy.deepcopy(section)
-            mutated["version"] = 4
-            with self.assertRaises(ORACLE.OracleRefusal):
-                ORACLE.check_section(mutated)
-        with self.subTest("v5 with six-key blocks refused"):
+        with self.subTest("blocks without parameter_set refused"):
             mutated = copy.deepcopy(section)
             for row in mutated["objects"]:
                 for block in (row["requested"], row["established"]):
@@ -893,109 +739,12 @@ class ObservedRsaTests(unittest.TestCase):
                 del row["queries"]["parameter_set"]
             with self.assertRaises(ORACLE.OracleRefusal):
                 ORACLE.check_section(mutated)
-        with self.subTest("PQC key type below v5 refused"):
-            mutated = copy.deepcopy(section)
-            mutated["version"] = 4
-            mutated["objects"][0]["label"] = "rsa_2048"
-            for row in mutated["objects"]:
-                for block in (row["requested"], row["established"]):
-                    del block["parameter_set"]
-                del row["queries"]["parameter_set"]
-            with self.assertRaisesRegex(ORACLE.OracleRefusal,
-                                        "invalid metadata scalar"):
-                ORACLE.check_section(mutated)
-        with self.subTest("PQC object label below v5 refused"):
-            mutated = copy.deepcopy(section)
-            mutated["version"] = 4
-            mutated["objects"][0]["established"]["key_type"] = {
-                "status": "value", "value": 0}
-            for row in mutated["objects"]:
-                for block in (row["requested"], row["established"]):
-                    del block["parameter_set"]
-                del row["queries"]["parameter_set"]
-            with self.assertRaisesRegex(ORACLE.OracleRefusal,
-                                        "unexpected object metadata label"):
-                ORACLE.check_section(mutated)
-        with self.subTest("unknown versions refused"):
-            for version in (0, 7, 99):
-                mutated = copy.deepcopy(section)
-                mutated["version"] = version
-                with self.assertRaises(ORACLE.OracleRefusal):
-                    ORACLE.check_section(mutated)
 
-    def test_oracle_v7_gap_reasons_live_only_in_v7_schema(self):
-        # Both v7-only gap reasons are pinned in the v7 schema file
-        # and absent from the frozen base file (v1-v6 never carry
-        # them: each implies admitted lengths, hence v7 rows).
-        with open(ROOT / "docs" / "schema"
-                  / "inventory-v1-object-observations-v7.schema.json",
-                  encoding="utf-8") as stream:
-            v7 = json.load(stream)["$defs"]["gap_reason"]["enum"]
-        with open(ROOT / "docs" / "schema"
-                  / "inventory-v1-object-observations.schema.json",
-                  encoding="utf-8") as stream:
-            base = json.load(stream)["$defs"]["gap_reason"]["enum"]
-        for reason in ("corroboration_mismatch", "wrapped_park_refused"):
-            with self.subTest(reason=reason):
-                self.assertIn(reason, v7)
-                self.assertNotIn(reason, base)
-                self.assertIn(reason, ORACLE.GAP_REASONS)
-
-    def test_oracle_v9_reason_lives_only_in_v9_schema(self):
-        # The v9-only reason is pinned in the v9 schema file (both the
-        # unknown-reason and gap-reason enums) and absent from the
-        # frozen base and v7 files (v1-v7 never carry it: nested
-        # content promotes its section to v9).
-        with open(ROOT / "docs" / "schema"
-                  / "inventory-v1-object-observations-v9.schema.json",
-                  encoding="utf-8") as stream:
-            v9 = json.load(stream)["$defs"]
-        with open(ROOT / "docs" / "schema"
-                  / "inventory-v1-object-observations-v7.schema.json",
-                  encoding="utf-8") as stream:
-            v7 = json.load(stream)["$defs"]
-        with open(ROOT / "docs" / "schema"
-                  / "inventory-v1-object-observations.schema.json",
-                  encoding="utf-8") as stream:
-            base = json.load(stream)["$defs"]
-        with self.subTest("unknown enum"):
-            self.assertIn("same_thread_nested",
-                          v9["unknown_reason"]["enum"])
-            self.assertNotIn("same_thread_nested",
-                             v7["unknown_reason"]["enum"])
-            self.assertNotIn("same_thread_nested",
-                             base["unknown_reason"]["enum"])
-            self.assertIn("same_thread_nested", ORACLE.UNKNOWN_REASONS)
-        with self.subTest("gap enum"):
-            self.assertIn("same_thread_nested", v9["gap_reason"]["enum"])
-            self.assertNotIn("same_thread_nested",
-                             v7["gap_reason"]["enum"])
-            self.assertNotIn("same_thread_nested",
-                             base["gap_reason"]["enum"])
-            self.assertIn("same_thread_nested", ORACLE.GAP_REASONS)
-
-    def test_h9_v7_section_checks_structurally(self):
+    def test_h9_inferred_keys_check_structurally(self):
         # v7 shape: the v6 object blocks plus inferred keys on every
         # key row. The closed size detail refuses malformed shapes;
         # the v7-only gap reasons qualify beside rows.
         section = observed("clean.json")
-        section["version"] = 7
-        section["unattributed"] = []
-        for row in section["objects"]:
-            for name, block in (("requested", row["requested"]),
-                                ("established", row["established"])):
-                block["parameter_set"] = {"status": "unknown",
-                                          "value": None, "source": None,
-                                          "reason": None}
-                for cell_name, cell in block.items():
-                    if cell_name == "parameter_set":
-                        continue
-                    if name == "established" and cell["status"] == "value":
-                        cell["source"] = "query"
-                    else:
-                        cell["source"] = None
-                    cell["reason"] = None
-            row["queries"]["parameter_set"] = "not_queried"
         for row in section["key_operations"]:
             row["inferred_family"] = {"status": "inferred", "value": "rsa",
                                       "completions": 1}
@@ -1031,16 +780,6 @@ class ObservedRsaTests(unittest.TestCase):
             del mutated["key_operations"][0]["inferred_size"]
             with self.assertRaises(ORACLE.OracleRefusal):
                 ORACLE.check_section(mutated)
-        with self.subTest("v7 without inferred content refused"):
-            mutated = copy.deepcopy(section)
-            for row in mutated["key_operations"]:
-                row["inferred_family"] = {"status": "unknown",
-                                          "value": None, "completions": 0}
-                row["inferred_size"] = {"status": "unknown",
-                                        "detail": None, "completions": 0}
-            with self.assertRaisesRegex(ORACLE.OracleRefusal,
-                                        "v7 section without inferred content"):
-                ORACLE.check_section(mutated)
         with self.subTest("v7 gap reasons qualify"):
             mutated = copy.deepcopy(section)
             mutated["gaps"] = {
@@ -1053,7 +792,7 @@ class ObservedRsaTests(unittest.TestCase):
             facts = ORACLE.check_section(mutated)
             self.assertEqual(len(facts["gaps"]["rows"]), 2)
 
-    def test_h9_v9_nested_section_checks_structurally(self):
+    def test_h9_nested_section_checks_structurally(self):
         # v9 shape: the v6 object blocks plus inferred keys on every
         # key row (blank when unknown, valued when inferred), plus
         # same-thread-nested content on an unknown row or a model gap.
@@ -1061,23 +800,6 @@ class ObservedRsaTests(unittest.TestCase):
         # refused on rows and gaps alike. Unknown rows carry the
         # v9-required mechanisms key (empty: no mechanism detail).
         section = observed("clean.json")
-        section["version"] = 9
-        section["unattributed"] = []
-        for row in section["objects"]:
-            for name, block in (("requested", row["requested"]),
-                                ("established", row["established"])):
-                block["parameter_set"] = {"status": "unknown",
-                                          "value": None, "source": None,
-                                          "reason": None}
-                for cell_name, cell in block.items():
-                    if cell_name == "parameter_set":
-                        continue
-                    if name == "established" and cell["status"] == "value":
-                        cell["source"] = "query"
-                    else:
-                        cell["source"] = None
-                    cell["reason"] = None
-            row["queries"]["parameter_set"] = "not_queried"
         for row in section["key_operations"]:
             row["inferred_family"] = {"status": "unknown",
                                       "value": None, "completions": 0}
@@ -1121,26 +843,6 @@ class ObservedRsaTests(unittest.TestCase):
             facts = ORACLE.check_section(mutated)
             self.assertEqual(len(facts["gaps"]["rows"]), 1)
             self.assertEqual(len(facts["unknown"]), 0)
-        with self.subTest("v9 without nested content refused"):
-            with self.assertRaisesRegex(
-                    ORACLE.OracleRefusal,
-                    "v9 section without v9 content"):
-                ORACLE.check_section(copy.deepcopy(section))
-        with self.subTest("v9 with valued inferred but no nested content refused"):
-            mutated = copy.deepcopy(section)
-            for row in mutated["key_operations"]:
-                row["inferred_family"] = {"status": "inferred",
-                                          "value": "rsa", "completions": 1}
-                row["inferred_size"] = {
-                    "status": "inferred",
-                    "detail": {"kind": "rsa", "size_class": 2048,
-                               "modulus_bytes": 256,
-                               "evidence": "sign_output"},
-                    "completions": 1}
-            with self.assertRaisesRegex(
-                    ORACLE.OracleRefusal,
-                    "v9 section without v9 content"):
-                ORACLE.check_section(mutated)
         with self.subTest("v9 with stripped inferred keys refused"):
             mutated = copy.deepcopy(section)
             mutated["unknown_key_operations"] = [dict(nested_row)]
@@ -1148,98 +850,8 @@ class ObservedRsaTests(unittest.TestCase):
             del mutated["key_operations"][0]["inferred_size"]
             with self.assertRaises(ORACLE.OracleRefusal):
                 ORACLE.check_section(mutated)
-        with self.subTest("v7 carrying the nested unknown row refused"):
-            mutated = copy.deepcopy(section)
-            mutated["version"] = 7
-            nested_v7 = dict(nested_row)
-            del nested_v7["mechanisms"]
-            mutated["unknown_key_operations"] = [nested_v7]
-            mutated["budgets"]["unknown_rows"]["occupied"] = 1
-            for row in mutated["key_operations"]:
-                row["inferred_family"] = {"status": "inferred",
-                                          "value": "rsa", "completions": 1}
-                row["inferred_size"] = {
-                    "status": "inferred",
-                    "detail": {"kind": "rsa", "size_class": 2048,
-                               "modulus_bytes": 256,
-                               "evidence": "sign_output"},
-                    "completions": 1}
-            with self.assertRaisesRegex(ORACLE.OracleRefusal,
-                                        "v9-only unknown reason"):
-                ORACLE.check_section(mutated)
-        with self.subTest("v7 carrying the nested model gap refused"):
-            mutated = copy.deepcopy(section)
-            mutated["version"] = 7
-            mutated["gaps"] = {
-                "rows": [{"subject": "model",
-                          "reason": "same_thread_nested", "repeats": 1}],
-                "suppressed": 0}
-            for row in mutated["key_operations"]:
-                row["inferred_family"] = {"status": "inferred",
-                                          "value": "rsa", "completions": 1}
-                row["inferred_size"] = {
-                    "status": "inferred",
-                    "detail": {"kind": "rsa", "size_class": 2048,
-                               "modulus_bytes": 256,
-                               "evidence": "sign_output"},
-                    "completions": 1}
-            with self.assertRaisesRegex(ORACLE.OracleRefusal,
-                                        "v9-only gap reason"):
-                ORACLE.check_section(mutated)
-        with self.subTest("v6 carrying the nested unknown row refused"):
-            v6 = observed("clean.json")
-            v6["version"] = 6
-            v6["unattributed"] = []
-            for row in v6["objects"]:
-                for name, block in (("requested", row["requested"]),
-                                    ("established", row["established"])):
-                    block["parameter_set"] = {"status": "unknown",
-                                              "value": None, "source": None,
-                                              "reason": None}
-                    for cell_name, cell in block.items():
-                        if cell_name == "parameter_set":
-                            continue
-                        if name == "established" and cell["status"] == "value":
-                            cell["source"] = "query"
-                        else:
-                            cell["source"] = None
-                        cell["reason"] = None
-                row["queries"]["parameter_set"] = "not_queried"
-            nested_v6 = dict(nested_row)
-            del nested_v6["mechanisms"]
-            v6["unknown_key_operations"] = [nested_v6]
-            v6["budgets"]["unknown_rows"]["occupied"] = 1
-            with self.assertRaisesRegex(ORACLE.OracleRefusal,
-                                        "v9-only unknown reason"):
-                ORACLE.check_section(v6)
-        with self.subTest("v6 carrying the nested model gap refused"):
-            v6 = observed("clean.json")
-            v6["version"] = 6
-            v6["unattributed"] = []
-            for row in v6["objects"]:
-                for name, block in (("requested", row["requested"]),
-                                    ("established", row["established"])):
-                    block["parameter_set"] = {"status": "unknown",
-                                              "value": None, "source": None,
-                                              "reason": None}
-                    for cell_name, cell in block.items():
-                        if cell_name == "parameter_set":
-                            continue
-                        if name == "established" and cell["status"] == "value":
-                            cell["source"] = "query"
-                        else:
-                            cell["source"] = None
-                        cell["reason"] = None
-                row["queries"]["parameter_set"] = "not_queried"
-            v6["gaps"] = {
-                "rows": [{"subject": "model",
-                          "reason": "same_thread_nested", "repeats": 1}],
-                "suppressed": 0}
-            with self.assertRaisesRegex(ORACLE.OracleRefusal,
-                                        "v9-only gap reason"):
-                ORACLE.check_section(v6)
 
-    def test_h9_v7_size_detail_closed_variants(self):
+    def test_h9_size_detail_closed_variants(self):
         # Closed per-kind variants (§10.2): the shared specimen table
         # runs through both detail slots — valid RSA, wrapped and EC
         # size-class details qualify; a foreign field, a missing required field,
@@ -1248,23 +860,6 @@ class ObservedRsaTests(unittest.TestCase):
         # the outer vocabulary, so it tests the discriminator) do
         # not. The same table drives the schema twin.
         section = observed("clean.json")
-        section["version"] = 7
-        section["unattributed"] = []
-        for row in section["objects"]:
-            for name, block in (("requested", row["requested"]),
-                                ("established", row["established"])):
-                block["parameter_set"] = {"status": "unknown",
-                                          "value": None, "source": None,
-                                          "reason": None}
-                for cell_name, cell in block.items():
-                    if cell_name == "parameter_set":
-                        continue
-                    if name == "established" and cell["status"] == "value":
-                        cell["source"] = "query"
-                    else:
-                        cell["source"] = None
-                    cell["reason"] = None
-            row["queries"]["parameter_set"] = "not_queried"
         for row in section["key_operations"]:
             row["inferred_family"] = {"status": "inferred", "value": "rsa",
                                       "completions": 1}
@@ -1298,7 +893,7 @@ class ObservedRsaTests(unittest.TestCase):
                     with self.assertRaises(ORACLE.OracleRefusal):
                         ORACLE.check_section(mutated)
 
-    def test_h9_v7_size_detail_specimens_pin_all_crossed_curve_widths(self):
+    def test_h9_size_detail_specimens_pin_all_crossed_curve_widths(self):
         # Every crossed EC curve/width pair sits in the shared
         # refused table, so the checker loop above refuses each
         # single-curve widening through both detail slots (the same
@@ -1321,7 +916,7 @@ class ObservedRsaTests(unittest.TestCase):
                             for detail in refused.values()),
                         f"crossed {curve}/{octets} sits in the refused table")
 
-    def test_h9_v7_size_detail_checker_requires_integer_tokens(self):
+    def test_h9_size_detail_checker_requires_integer_tokens(self):
         # Deliberate input-token rule: the checker demands integer
         # JSON tokens for ranged integer fields (rsa_nonstandard
         # modulus_bytes, wrapped octets) while enum-constrained
@@ -1330,23 +925,6 @@ class ObservedRsaTests(unittest.TestCase):
         # schema-side). Producer output uses integer tokens, so the
         # checker's rule never refuses producer output.
         section = observed("clean.json")
-        section["version"] = 7
-        section["unattributed"] = []
-        for row in section["objects"]:
-            for name, block in (("requested", row["requested"]),
-                                ("established", row["established"])):
-                block["parameter_set"] = {"status": "unknown",
-                                          "value": None, "source": None,
-                                          "reason": None}
-                for cell_name, cell in block.items():
-                    if cell_name == "parameter_set":
-                        continue
-                    if name == "established" and cell["status"] == "value":
-                        cell["source"] = "query"
-                    else:
-                        cell["source"] = None
-                    cell["reason"] = None
-            row["queries"]["parameter_set"] = "not_queried"
         for row in section["key_operations"]:
             row["inferred_family"] = {"status": "inferred", "value": "rsa",
                                       "completions": 1}
@@ -1381,82 +959,14 @@ class ObservedRsaTests(unittest.TestCase):
                     "modulus_bytes": 256, "evidence": "sign_output"}
                 ORACLE.check_section(mutated)
 
-    def test_h9_v1_refuses_v7_gaps(self):
-        # Version-aware gap vocabulary: v7-only reasons qualify in v7
-        # (pinned above) and are refused below v7, never silently
-        # dropped.
-        section = observed("clean.json")
-        assert section["version"] == 1
-        for reason in ("corroboration_mismatch", "wrapped_park_refused"):
-            with self.subTest(reason=reason):
-                mutated = copy.deepcopy(section)
-                mutated["gaps"] = {
-                    "rows": [{"subject": "key_operation", "reason": reason,
-                              "repeats": 1}],
-                    "suppressed": 0}
-                with self.assertRaises(ORACLE.OracleRefusal):
-                    ORACLE.check_section(mutated)
-
-    def test_oracle_v9_tables_match_v9_schema(self):
-        # The v9-only gap reason is pinned in the v9 schema file and
-        # absent from the frozen base file (v1-v7 never carry it);
-        # the unknown-row required keys grow by exactly `mechanisms`,
-        # and the mechanism entry shape is closed at two keys.
-        with open(ROOT / "docs" / "schema"
-                  / "inventory-v1-object-observations-v9.schema.json",
-                  encoding="utf-8") as stream:
-            schema = json.load(stream)
-        defs = schema["$defs"]
-        with open(ROOT / "docs" / "schema"
-                  / "inventory-v1-object-observations.schema.json",
-                  encoding="utf-8") as stream:
-            base = json.load(stream)
-        with self.subTest("version const"):
-            self.assertEqual(schema["properties"]["version"]["const"], 9)
-            self.assertEqual(ORACLE.OBSERVATIONS_VERSION_V9, 9)
-        with self.subTest("unknown row keys"):
-            self.assertEqual(set(ORACLE.UNKNOWN_ROW_KEYS_V9),
-                             set(defs["unknown_row"]["required"]))
-            self.assertEqual(set(ORACLE.UNKNOWN_ROW_KEYS_V9),
-                             set(ORACLE.UNKNOWN_ROW_KEYS) | {"mechanisms"})
-        with self.subTest("mechanism entry keys"):
-            self.assertEqual(set(ORACLE.UNKNOWN_MECH_ROW_KEYS),
-                             set(defs["unknown_mechanism"]["required"]))
-        with self.subTest("v9-only gap reason"):
-            self.assertIn("unknown_mechanism_rows_refused",
-                          defs["gap_reason"]["enum"])
-            self.assertNotIn(
-                "unknown_mechanism_rows_refused",
-                base["$defs"]["gap_reason"]["enum"])
-            self.assertIn("unknown_mechanism_rows_refused",
-                          ORACLE.GAP_REASONS)
-
-    def test_h9_v9_section_checks_structurally(self):
+    def test_h9_unknown_mechanisms_check_structurally(self):
         # v9 shape: v7 key rows plus the mechanisms breakdown on every
         # unknown row. The breakdown refuses malformed shapes,
         # duplicates and misordering; a v9 section without unknown
         # mechanism content is refused; the v9-only gap reason
         # qualifies beside rows and rowless.
         section = observed("metadata-conflict.json")
-        assert section["version"] == 1
         assert len(section["unknown_key_operations"]) == 1
-        section["version"] = 9
-        section["unattributed"] = []
-        for row in section["objects"]:
-            for name, block in (("requested", row["requested"]),
-                                ("established", row["established"])):
-                block["parameter_set"] = {"status": "unknown",
-                                          "value": None, "source": None,
-                                          "reason": None}
-                for cell_name, cell in block.items():
-                    if cell_name == "parameter_set":
-                        continue
-                    if name == "established" and cell["status"] == "value":
-                        cell["source"] = "query"
-                    else:
-                        cell["source"] = None
-                    cell["reason"] = None
-            row["queries"]["parameter_set"] = "not_queried"
         for row in section["key_operations"]:
             row["inferred_family"] = {"status": "unknown",
                                       "value": None, "completions": 0}
@@ -1495,13 +1005,6 @@ class ObservedRsaTests(unittest.TestCase):
             entries.reverse()
             with self.assertRaises(ORACLE.OracleRefusal):
                 ORACLE.check_section(mutated)
-        with self.subTest("v9 without unknown mechanism content refused"):
-            mutated = copy.deepcopy(section)
-            mutated["unknown_key_operations"][0]["mechanisms"] = []
-            with self.assertRaisesRegex(
-                    ORACLE.OracleRefusal,
-                    "v9 section without v9 content"):
-                ORACLE.check_section(mutated)
         with self.subTest("v9 gap reason qualifies"):
             mutated = copy.deepcopy(section)
             mutated["gaps"] = {
@@ -1522,50 +1025,12 @@ class ObservedRsaTests(unittest.TestCase):
             facts = ORACLE.check_section(mutated)
             self.assertEqual(len(facts["unknown"]), 1)
 
-    def test_h9_v1_refuses_v9_detail(self):
-        # Version-aware unknown vocabulary: the mechanisms key and
-        # the v9-only gap reason qualify in v9 (pinned above) and are
-        # refused in v1, never silently dropped.
-        section = observed("metadata-conflict.json")
-        assert section["version"] == 1
-        with self.subTest("mechanisms key refused"):
-            mutated = copy.deepcopy(section)
-            mutated["unknown_key_operations"][0]["mechanisms"] = []
-            with self.assertRaises(ORACLE.OracleRefusal):
-                ORACLE.check_section(mutated)
-        with self.subTest("v9 gap refused"):
-            mutated = copy.deepcopy(section)
-            mutated["gaps"] = {
-                "rows": [{"subject": "key_operation",
-                          "reason": "unknown_mechanism_rows_refused",
-                          "repeats": 1}],
-                "suppressed": 0}
-            with self.assertRaises(ORACLE.OracleRefusal):
-                ORACLE.check_section(mutated)
-
-    def test_h9_v7_gap_content_qualifies_without_inferred_rows(self):
+    def test_h9_gap_content_qualifies_without_inferred_rows(self):
         # Gap-driven v7: a valid published v7-only gap counts as v7
         # content, so a capture with only blank inferred rows — or no
         # proved rows at all — still qualifies. A v7 section with
         # neither stays refused (pinned above).
         section = observed("clean.json")
-        section["version"] = 7
-        section["unattributed"] = []
-        for row in section["objects"]:
-            for name, block in (("requested", row["requested"]),
-                                ("established", row["established"])):
-                block["parameter_set"] = {"status": "unknown",
-                                          "value": None, "source": None,
-                                          "reason": None}
-                for cell_name, cell in block.items():
-                    if cell_name == "parameter_set":
-                        continue
-                    if name == "established" and cell["status"] == "value":
-                        cell["source"] = "query"
-                    else:
-                        cell["source"] = None
-                    cell["reason"] = None
-            row["queries"]["parameter_set"] = "not_queried"
         for row in section["key_operations"]:
             row["inferred_family"] = {"status": "unknown",
                                       "value": None, "completions": 0}
@@ -1595,7 +1060,7 @@ class ObservedRsaTests(unittest.TestCase):
             self.assertEqual(facts["rows"], [])
             self.assertEqual(len(facts["gaps"]["rows"]), 1)
 
-    def test_h9_v6_section_checks_structurally(self):
+    def test_h9_newsite_section_checks_structurally(self):
         # v6 shape with the cell's RSA key rows: the new-site content
         # rides the object views (key_type 66, value_len 48, hkdf_384
         # object label, creation_success sources). Requested value
@@ -1604,23 +1069,6 @@ class ObservedRsaTests(unittest.TestCase):
         # is accepted by the v6 vocabulary and then refused by name,
         # never as an unsupported version.
         section = observed("clean.json")
-        section["version"] = 6
-        section["unattributed"] = []
-        for row in section["objects"]:
-            for name, block in (("requested", row["requested"]),
-                                ("established", row["established"])):
-                block["parameter_set"] = {"status": "unknown",
-                                          "value": None, "source": None,
-                                          "reason": None}
-                for cell_name, cell in block.items():
-                    if cell_name == "parameter_set":
-                        continue
-                    if name == "established" and cell["status"] == "value":
-                        cell["source"] = "query"
-                    else:
-                        cell["source"] = None
-                    cell["reason"] = None
-            row["queries"]["parameter_set"] = "not_queried"
         promoted = section["objects"][0]
         promoted["established"]["key_type"] = {"status": "value",
                                                "value": 66,
@@ -1643,13 +1091,6 @@ class ObservedRsaTests(unittest.TestCase):
             with self.assertRaises(ORACLE.OracleRefusal) as caught:
                 ORACLE.check_section(mutated)
             self.assertIn("unexpected key metadata", str(caught.exception))
-            self.assertNotIn("unsupported observations version",
-                             str(caught.exception))
-        with self.subTest("v6 content at v5 refused"):
-            mutated = copy.deepcopy(section)
-            mutated["version"] = 5
-            with self.assertRaises(ORACLE.OracleRefusal):
-                ORACLE.check_section(mutated)
         with self.subTest("v6 with two-key cells refused"):
             mutated = copy.deepcopy(section)
             for row in mutated["objects"]:
@@ -1741,21 +1182,6 @@ class ObservedRsaTests(unittest.TestCase):
                 block["modulus_bits"] = {
                     "status": "unknown", "value": None,
                     "source": None, "reason": None}
-            with self.assertRaisesRegex(ORACLE.OracleRefusal,
-                                        "incomplete truncation reasons"):
-                ORACLE.check_section(mutated)
-        with self.subTest("v6 without visible content or reasons refused"):
-            mutated = copy.deepcopy(section)
-            for row in mutated["objects"]:
-                for block in (row["requested"], row["established"]):
-                    for cell in block.values():
-                        cell["status"] = "unknown"
-                        cell["value"] = None
-                        cell["source"] = None
-                        cell["reason"] = None
-                for name in row["queries"]:
-                    row["queries"][name] = "not_queried"
-                row["label"] = None
             with self.assertRaisesRegex(ORACLE.OracleRefusal,
                                         "incomplete truncation reasons"):
                 ORACLE.check_section(mutated)
@@ -2049,34 +1475,6 @@ class ObservedRsaTests(unittest.TestCase):
             with self.assertRaisesRegex(ORACLE.OracleRefusal,
                                         "mixed template reasons"):
                 ORACLE.check_section(mutated)
-        with self.subTest("HKDF key type below v6 refused"):
-            mutated = copy.deepcopy(section)
-            mutated["version"] = 5
-            for row in mutated["objects"]:
-                for block in (row["requested"], row["established"]):
-                    for cell in block.values():
-                        del cell["source"]
-                        del cell["reason"]
-            with self.assertRaisesRegex(ORACLE.OracleRefusal,
-                                        "invalid metadata scalar"):
-                ORACLE.check_section(mutated)
-        with self.subTest("HKDF object label below v6 refused"):
-            mutated = copy.deepcopy(section)
-            mutated["version"] = 5
-            mutated["objects"][0]["established"]["key_type"] = {
-                "status": "value", "value": 0x1f, "source": None,
-                "reason": None}
-            mutated["objects"][0]["established"]["value_len"] = {
-                "status": "value", "value": 32, "source": None,
-                "reason": None}
-            for row in mutated["objects"]:
-                for block in (row["requested"], row["established"]):
-                    for cell in block.values():
-                        del cell["source"]
-                        del cell["reason"]
-            with self.assertRaisesRegex(ORACLE.OracleRefusal,
-                                        "unexpected object metadata label"):
-                ORACLE.check_section(mutated)
 
 
 # S1 twins: the installed RSA capture as v0.5.0 reports it (no key-operation
@@ -2100,9 +1498,9 @@ S1_EVIDENCE_KEYS = ("state_reconciliations", "session_cancel_ambiguities",
 
 
 def s1_section(status="unavailable", reason="journal_unavailable"):
-    return {"version": 1, "revision": 7, "status": status, "reason": reason,
+    return {"version": 9, "revision": 7, "status": status, "reason": reason,
             "sessions": [], "objects": [], "key_operations": [],
-            "unknown_key_operations": [],
+            "unknown_key_operations": [], "unattributed": [],
             "gaps": {"rows": [], "suppressed": 0},
             "budgets": {
                 "key_rows": {"limit": 65536, "occupied": 0, "refused": 0},
@@ -2230,7 +1628,7 @@ def unsupported_private_size_rows():
 def unknown_row(category, reason, completed=0, failed=0):
     return {"category": category, "reason": reason, "unit": "operations",
             "completed": completed, "failed": failed, "cancelled": 0, "unknown": 0,
-            "active": 0}
+            "active": 0, "mechanisms": []}
 
 
 def unlabeled_private_doc():
@@ -2242,7 +1640,7 @@ def unlabeled_private_doc():
                              if row["category"] != "sign"]
     private = next(row for row in doc["objects"] if row["object"] == 11)
     private["label"] = None
-    private["established"]["modulus_bits"] = {"status": "unknown", "value": None}
+    private["established"]["modulus_bits"] = cell("unknown", None)
     private["queries"]["modulus_bits"] = "unavailable"
     doc["unknown_key_operations"] = [
         unknown_row("generate_key_pair", "not_applicable", completed=1),
@@ -2262,7 +1660,7 @@ def inherited_private_doc():
     private = next(row for row in doc["objects"] if row["object"] == 11)
     public = next(row for row in doc["objects"] if row["object"] == 12)
     private["label"] = "rsa_2048"
-    private["established"]["modulus_bits"] = {"status": "unknown", "value": None}
+    private["established"]["modulus_bits"] = cell("unknown", None)
     private["queries"]["modulus_bits"] = "unavailable"
     private["birth"] = dict(public["birth"])
     doc["unknown_key_operations"] = [
@@ -2359,7 +1757,7 @@ class LedgerDerivedMetadataTests(unittest.TestCase):
         private(doc)["successful_key_references"] = 9
         cases.append(("unproved key references", doc, "key references 9 != expected 10"))
         doc = inherited_private_doc()
-        private(doc)["established"]["modulus_bits"] = {"status": "value", "value": 2048}
+        private(doc)["established"]["modulus_bits"] = cell("value", 2048, "query")
         private(doc)["queries"]["modulus_bits"] = "established"
         cases.append(("fabricated modulus", doc, "does not prove pair inheritance"))
         doc = inherited_private_doc()
@@ -2370,11 +1768,10 @@ class LedgerDerivedMetadataTests(unittest.TestCase):
         private(doc)["attribution_reason"] = "handle_reuse"
         cases.append(("downgraded key object", doc, "downgraded"))
         doc = inherited_private_doc()
-        private(doc)["established"]["class"] = {"status": "value", "value": 2}
+        private(doc)["established"]["class"] = cell("value", 2, "query")
         cases.append(("no private key object", doc, "not unique"))
         doc = inherited_private_doc()
-        public(doc)["established"]["modulus_bits"] = {"status": "unknown",
-                                                      "value": None}
+        public(doc)["established"]["modulus_bits"] = cell("unknown", None)
         cases.append(("mate without size", doc, "no unique public mate"))
         doc = inherited_private_doc()
         public(doc)["attribution"] = "downgraded"
@@ -2801,7 +2198,7 @@ class S1ModeTests(unittest.TestCase):
             section["unknown_key_operations"] = [
                 {"category": "sign", "reason": "unbound",
                  "unit": "operations", "completed": 0, "failed": 0,
-                 "cancelled": 0, "unknown": 0, "active": 0}]
+                 "cancelled": 0, "unknown": 0, "active": 0, "mechanisms": []}]
             section["budgets"]["unknown_rows"]["occupied"] = 1
 
         def smuggled_session_row(doc):

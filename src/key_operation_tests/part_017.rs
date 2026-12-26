@@ -79,21 +79,17 @@ fn key_operation_kem_abandoned_call_clears_without_proof() {
     assert_eq!(facts.function, "C_EncapsulateKey");
 }
 
-/// Item 20 (H9 dispatch): the section version follows its content.
-/// KEM creation/role labels still select the KEM vocabulary, but the
-/// mechanism-bearing scenes trip inference and publish version 7
-/// (the mechanism-free frozen twins pin v2 and v1 below). The JSONL
+/// Item 20 (H9): KEM content carries its creation and role labels, the
+/// JSONL
 /// stream reconstructs the versioned section exactly, and dashboard
 /// tallies carry the KEM categories.
 #[test]
-fn key_operation_h9_v2_dispatches_on_kem_content() {
+fn key_operation_h9_kem_content_renders() {
     use crate::key_operation_projection::{
-        OBSERVATIONS_VERSION, OBSERVATIONS_VERSION_V2, object_observations_json,
+        OBSERVATIONS_VERSION, object_observations_json,
     };
-    assert_eq!(OBSERVATIONS_VERSION, 1);
-    assert_eq!(OBSERVATIONS_VERSION_V2, 2);
-    // KEM-bearing commit renders version 7 (inference trips on the
-    // mechanism-bearing decapsulation) with the new labels.
+    assert_eq!(OBSERVATIONS_VERSION, 9);
+    // A KEM-bearing commit renders the KEM labels.
     let mut scene = JointScene::new();
     let bootstrap = scene.bootstrap();
     let mut staging = JointStaging::select_joint(Some(&bootstrap));
@@ -130,7 +126,7 @@ fn key_operation_h9_v2_dispatches_on_kem_content() {
     );
     let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
     let section = object_observations_json(&committed);
-    assert_eq!(section["version"], 7);
+    assert_eq!(section["version"], 9);
     let rendered = serde_json::to_string(&section).unwrap();
     assert!(rendered.contains("\"decapsulation_key\""), "{rendered}");
     assert!(rendered.contains("\"decapsulate\""), "{rendered}");
@@ -156,8 +152,7 @@ fn key_operation_h9_v2_dispatches_on_kem_content() {
         .find(|tally| tally.category == "decapsulate")
         .expect("decapsulate tally");
     assert_eq!((decap.completed, decap.failed, decap.active), (1, 0, 0));
-    // KEM-free content renders version 7 too (the sign infers):
-    // proved rows and all, with no KEM vocabulary.
+    // KEM-free content renders proved rows with no KEM vocabulary.
     let mut scene = JointScene::new();
     let bootstrap = scene.bootstrap();
     let mut staging = JointStaging::select_joint(Some(&bootstrap));
@@ -203,26 +198,23 @@ fn key_operation_h9_v2_dispatches_on_kem_content() {
     let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
     assert!(!committed.key_operations.is_empty(), "a proved row");
     let section = object_observations_json(&committed);
-    assert_eq!(section["version"], 7);
+    assert_eq!(section["version"], 9);
     let rendered = serde_json::to_string(&section).unwrap();
     assert!(!rendered.contains("encapsulat"), "{rendered}");
     assert!(!rendered.contains("decapsulat"), "{rendered}");
 }
 
-/// Item 20 (JSONL dispatch): the stream binds its own H9 version.
+/// Item 20 (JSONL): the stream binds the section version.
 /// Row events and the pass marker carry the section version;
 /// reconstruction dispatches role/creation vocabularies per event
 /// and refuses unknown versions. Creation-only and role-only KEM
 /// states and rotation all ride real rendering and reconstruction
-/// (v7: every scene trips inference; the conflicted creation-only
-/// scene also carries unknown-row mechanism detail, hence v9).
+/// Unknown versions refuse.
 #[test]
-fn key_operation_kem_jsonl_version_dispatch() {
+fn key_operation_kem_jsonl_version_binds() {
     use crate::discovery::engine::inventory_coordinator::PassReport;
     use crate::inventory_events::{KeyOperationEmitter, pass_payload};
-    use crate::key_operation_projection::{
-        OBSERVATIONS_VERSION_V7, OBSERVATIONS_VERSION_V9, object_observations_json,
-    };
+    use crate::key_operation_projection::{object_observations_json};
     fn row_versions(lines: &[serde_json::Value]) -> Vec<u64> {
         lines
             .iter()
@@ -279,7 +271,7 @@ fn key_operation_kem_jsonl_version_dispatch() {
             .as_u64()
             .unwrap_or(u64::MAX)
     }
-    // Revision 1: KEM-free content renders and streams v1.
+    // Revision 1: KEM-free content.
     let mut scene = JointScene::new();
     let bootstrap = scene.bootstrap();
     let mut staging = JointStaging::select_joint(Some(&bootstrap));
@@ -325,12 +317,12 @@ fn key_operation_kem_jsonl_version_dispatch() {
     let r1 = commit(1, &[&staging], &scene.model.project(), &keyuse);
     assert!(!r1.key_operations.is_empty(), "a proved row");
     let section = object_observations_json(&r1);
-    assert_eq!(section["version"], OBSERVATIONS_VERSION_V7);
-    assert_eq!(marker_version(&r1), 7);
+    assert_eq!(section["version"], 9);
+    assert_eq!(marker_version(&r1), 9);
     let dir = private_tempdir();
     let mut emitter = KeyOperationEmitter::new();
-    let v7path = dir.path().join("v7.jsonl");
-    let mut writer = EventWriter::create(&v7path, 1 << 20, 5).unwrap();
+    let r1path = dir.path().join("r1.jsonl");
+    let mut writer = EventWriter::create(&r1path, 1 << 20, 5).unwrap();
     loop {
         let out = emitter.emit(&mut writer, &r1, 1_000).unwrap();
         if out.emitted == 0 {
@@ -338,13 +330,13 @@ fn key_operation_kem_jsonl_version_dispatch() {
         }
     }
     drop(writer);
-    let v7lines = read_stream(dir.path(), "v7.jsonl");
-    assert!(!v7lines.is_empty());
+    let r1lines = read_stream(dir.path(), "r1.jsonl");
+    assert!(!r1lines.is_empty());
     assert!(
-        row_versions(&v7lines).iter().all(|v| *v == 7),
-        "rows bind v7"
+        row_versions(&r1lines).iter().all(|v| *v == 9),
+        "rows bind the version"
     );
-    assert_reconstructed_eq_json(&reconstruct(&v7lines), &section, true);
+    assert_reconstructed_eq_json(&reconstruct(&r1lines), &section, true);
     // Revision 2: creation-only KEM on a fresh input whose metadata
     // conflicts (the r1 input carries AES, which would prove a row;
     // an unconflicted label-less input would row under `unknown`).
@@ -398,10 +390,10 @@ fn key_operation_kem_jsonl_version_dispatch() {
         "creation-only: no KEM role row"
     );
     let section = object_observations_json(&r2);
-    assert_eq!(section["version"], OBSERVATIONS_VERSION_V9);
+    assert_eq!(section["version"], 9);
     assert_eq!(marker_version(&r2), 9);
-    let v2path = dir.path().join("v9delta.jsonl");
-    let mut writer = EventWriter::create(&v2path, 1 << 20, 5).unwrap();
+    let r2path = dir.path().join("r2delta.jsonl");
+    let mut writer = EventWriter::create(&r2path, 1 << 20, 5).unwrap();
     loop {
         let out = emitter.emit(&mut writer, &r2, 2_000).unwrap();
         if out.emitted == 0 {
@@ -409,18 +401,18 @@ fn key_operation_kem_jsonl_version_dispatch() {
         }
     }
     drop(writer);
-    let r2delta = read_stream(dir.path(), "v9delta.jsonl");
+    let r2delta = read_stream(dir.path(), "r2delta.jsonl");
     assert!(!r2delta.is_empty(), "the transition emits new rows");
     assert!(
         row_versions(&r2delta).iter().all(|v| *v == 9),
-        "new rows bind v9"
+        "new rows bind the version"
     );
     assert!(
-        row_keys(&v7lines).is_disjoint(&row_keys(&r2delta)),
+        row_keys(&r1lines).is_disjoint(&row_keys(&r2delta)),
         "old rows persist below, never re-emitted"
     );
     assert_reconstructed_eq_json(
-        &reconstruct(&[v7lines.clone(), r2delta.clone()].concat()),
+        &reconstruct(&[r1lines.clone(), r2delta.clone()].concat()),
         &section,
         false,
     );
@@ -440,9 +432,9 @@ fn key_operation_kem_jsonl_version_dispatch() {
     );
     let r3 = commit(3, &[&staging], &scene.model.project(), &keyuse);
     let section = object_observations_json(&r3);
-    assert_eq!(section["version"], OBSERVATIONS_VERSION_V9);
-    let v3path = dir.path().join("v3delta.jsonl");
-    let mut writer = EventWriter::create(&v3path, 1 << 20, 5).unwrap();
+    assert_eq!(section["version"], 9);
+    let r3path = dir.path().join("r3delta.jsonl");
+    let mut writer = EventWriter::create(&r3path, 1 << 20, 5).unwrap();
     loop {
         let out = emitter.emit(&mut writer, &r3, 3_000).unwrap();
         if out.emitted == 0 {
@@ -450,34 +442,34 @@ fn key_operation_kem_jsonl_version_dispatch() {
         }
     }
     drop(writer);
-    let r3delta = read_stream(dir.path(), "v3delta.jsonl");
+    let r3delta = read_stream(dir.path(), "r3delta.jsonl");
     assert!(
         row_versions(&r3delta).iter().all(|v| *v == 9),
-        "later rows bind v9"
+        "later rows bind the version"
     );
-    let before = &row_keys(&v7lines) | &row_keys(&r2delta);
+    let before = &row_keys(&r1lines) | &row_keys(&r2delta);
     let r3keys = row_keys(&r3delta);
     let reemitted: std::collections::BTreeSet<_> = before.intersection(&r3keys).cloned().collect();
-    let v1objects: std::collections::BTreeSet<_> = row_keys(&v7lines)
+    let r1objects: std::collections::BTreeSet<_> = row_keys(&r1lines)
         .into_iter()
         .filter(|key| key.starts_with("o:"))
         .collect();
     assert_eq!(
-        reemitted, v1objects,
+        reemitted, r1objects,
         "only the reused input's counter bump re-emits"
     );
     for line in &r3delta {
         if line["kind"] == "object_observed"
             && reemitted.contains(&format!("o:{}", line["event"]["row"]["object"]))
         {
-            assert_eq!(line["event"]["version"], 9, "re-emits bind current v9");
+            assert_eq!(line["event"]["version"], 9, "re-emits bind the version");
             assert_eq!(
                 line["event"]["row"]["creation"], "create",
-                "creation vocabulary stays valid under v9"
+                "creation vocabulary stays valid"
             );
         }
     }
-    let r3lines = [v7lines.clone(), r2delta.clone(), r3delta.clone()].concat();
+    let r3lines = [r1lines.clone(), r2delta.clone(), r3delta.clone()].concat();
     let rebuilt = reconstruct(&r3lines);
     assert_reconstructed_eq_json(&rebuilt, &section, false);
     assert!(
@@ -495,7 +487,7 @@ fn key_operation_kem_jsonl_version_dispatch() {
         .expect("decapsulate tally");
     assert_eq!((decap.completed, decap.failed, decap.active), (1, 0, 0));
     // Role-only KEM: a proved KEM role with no KEM creation
-    // anywhere still renders and streams v7.
+    // anywhere still renders and streams.
     let mut scene = JointScene::new();
     let bootstrap = scene.bootstrap();
     let mut staging = JointStaging::select_joint(Some(&bootstrap));
@@ -547,8 +539,8 @@ fn key_operation_kem_jsonl_version_dispatch() {
         "the proved KEM role"
     );
     let section = object_observations_json(&rr);
-    assert_eq!(section["version"], OBSERVATIONS_VERSION_V7);
-    assert_eq!(marker_version(&rr), 7);
+    assert_eq!(section["version"], 9);
+    assert_eq!(marker_version(&rr), 9);
     let role_path = dir.path().join("role.jsonl");
     let mut writer = EventWriter::create(&role_path, 1 << 20, 5).unwrap();
     let mut emitter = KeyOperationEmitter::new();
@@ -561,13 +553,16 @@ fn key_operation_kem_jsonl_version_dispatch() {
     drop(writer);
     let role_lines = read_stream(dir.path(), "role.jsonl");
     assert!(
-        row_versions(&role_lines).iter().all(|v| *v == 7),
-        "role-only rows bind v7"
+        row_versions(&role_lines).iter().all(|v| *v == 9),
+        "role-only rows bind the version"
     );
     assert_reconstructed_eq_json(&reconstruct(&role_lines), &section, true);
     // Unknown versions refuse without guessing.
     for bad in [
         serde_json::json!(0),
+        serde_json::json!(1),
+        serde_json::json!(7),
+        serde_json::json!(8),
         serde_json::json!(99),
         serde_json::json!("2"),
         serde_json::Value::Null,
@@ -609,10 +604,7 @@ fn key_operation_kem_jsonl_version_dispatch() {
     for line in &spun {
         if line["kind"] == "object_observed" || line["kind"] == "key_operations_observed" {
             let version = line["event"]["version"].as_u64().unwrap_or(u64::MAX);
-            assert!(
-                version == 7 || version == 9,
-                "known version survives (r1 rows bind v7, r2/r3 rows v9)"
-            );
+            assert_eq!(version, 9, "the version survives rotation");
         }
     }
     assert!(
@@ -634,9 +626,7 @@ fn key_operation_kem_jsonl_version_dispatch() {
     assert_reconstructed_eq_json(&reconstruct(&spun), &section, false);
 }
 
-/// The unknown-version refusal names its version. (Versions 3 and
-/// 4 are real section versions since JK-22/DEMO-4; the sentinel is
-/// a version no producer emits.)
+/// The unknown-version refusal names its version.
 #[test]
 #[should_panic(expected = "H9 row version 99 refused")]
 fn key_operation_kem_jsonl_unknown_version_refused() {

@@ -1,7 +1,7 @@
 
 /// The EC size class renders in JSON: a 64-byte ECDSA signature
 /// infers `ec_class` (never a curve name), and the class value
-/// validates in the v7 schema's `inferred_size` slot.
+/// validates in the schema's `inferred_size` slot.
 #[test]
 fn keymeta_ec_size_class_renders_in_json() {
     use crate::key_operation_projection::inferred_size_json;
@@ -29,7 +29,7 @@ fn keymeta_ec_size_class_renders_in_json() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let schema_file: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(
-            root.join("docs/schema/inventory-v1-object-observations-v7.schema.json"),
+            root.join("docs/schema/inventory-v1-object-observations.schema.json"),
         )
         .unwrap(),
     )
@@ -38,26 +38,10 @@ fn keymeta_ec_size_class_renders_in_json() {
     slot_schema["$defs"] = schema_file["$defs"].clone();
     let validator = jsonschema::options()
         .build(&slot_schema)
-        .expect("v7 inferred-size schema builds");
+        .expect("inferred-size schema builds");
     assert!(
         validator.is_valid(&rendered),
         "the size-class detail validates"
-    );
-    let schema_file: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(
-            root.join("docs/schema/inventory-v1-object-observations-v9.schema.json"),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    let mut slot_schema = serde_json::json!({"$ref": "#/$defs/inferred_size"});
-    slot_schema["$defs"] = schema_file["$defs"].clone();
-    let validator = jsonschema::options()
-        .build(&slot_schema)
-        .expect("v9 inferred-size schema builds");
-    assert!(
-        validator.is_valid(&rendered),
-        "the size-class detail validates against v9 too"
     );
 }
 

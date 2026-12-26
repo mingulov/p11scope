@@ -390,16 +390,16 @@ fn key_operation_lost_record_counts_and_siblings_continue() {
     assert_eq!(joint_completed, 2, "both Joint signs attribute");
 }
 
-/// The v3 schema file mirrors the frozen contract tables: section
-/// keys, the unattributed row keys, the reason enum, and the
-/// version constant cannot drift from the renderer.
+/// The schema file mirrors the contract tables: section keys, the
+/// unattributed row keys, the reason enum, and the version constant
+/// cannot drift from the renderer.
 #[test]
-fn key_operation_schema_v3_pins_unattributed_contract() {
-    use crate::key_operation_projection::contract::{SECTION_KEYS_V3, UNATTRIBUTED_ROW_KEYS};
+fn key_operation_schema_pins_unattributed_contract() {
+    use crate::key_operation_projection::contract::{SECTION_KEYS, UNATTRIBUTED_ROW_KEYS};
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let schema: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(
-            root.join("docs/schema/inventory-v1-object-observations-v3.schema.json"),
+            root.join("docs/schema/inventory-v1-object-observations.schema.json"),
         )
         .unwrap(),
     )
@@ -421,10 +421,10 @@ fn key_operation_schema_v3_pins_unattributed_contract() {
                 .collect(),
         )
     };
-    assert_eq!(schema["properties"]["version"]["const"], 3);
+    assert_eq!(schema["properties"]["version"]["const"], 9);
     assert_eq!(
         required("/required"),
-        sorted(SECTION_KEYS_V3.iter().map(|key| key.to_string()).collect())
+        sorted(SECTION_KEYS.iter().map(|key| key.to_string()).collect())
     );
     assert_eq!(
         required("/$defs/unattributed_row/required"),
@@ -444,64 +444,6 @@ fn key_operation_schema_v3_pins_unattributed_contract() {
                 .collect()
         )
     );
-}
-
-/// The v4 schema file mirrors the frozen contract tables: same
-/// section keys as v3 (unattributed required, possibly empty), the
-/// version constant 4, and the metadata enum extended by exactly
-/// the `unknown` label for label-less proved keys.
-#[test]
-fn key_operation_schema_v4_pins_unknown_metadata_contract() {
-    use crate::key_operation_projection::contract::{
-        METADATA_LABELS, METADATA_LABELS_V4, SECTION_KEYS_V3,
-    };
-    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let schema: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(
-            root.join("docs/schema/inventory-v1-object-observations-v4.schema.json"),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    let sorted = |values: Vec<String>| -> Vec<String> {
-        let mut owned = values;
-        owned.sort();
-        owned
-    };
-    let required = |pointer: &str| -> Vec<String> {
-        sorted(
-            schema
-                .pointer(pointer)
-                .expect("pointer present")
-                .as_array()
-                .expect("array")
-                .iter()
-                .map(|key| key.as_str().unwrap().to_string())
-                .collect(),
-        )
-    };
-    assert_eq!(schema["properties"]["version"]["const"], 4);
-    // `unattributed` is always present in v4 and may be empty: a v4
-    // section with exact rows and nothing unattributed is valid.
-    assert_eq!(
-        schema["properties"]["unattributed"]["minItems"], 0,
-        "an empty unattributed list is a valid v4 section"
-    );
-    assert_eq!(
-        required("/required"),
-        sorted(SECTION_KEYS_V3.iter().map(|key| key.to_string()).collect())
-    );
-    assert_eq!(
-        required("/$defs/metadata_label/enum"),
-        sorted(
-            METADATA_LABELS_V4
-                .iter()
-                .map(|label| label.to_string())
-                .collect()
-        )
-    );
-    assert_eq!(METADATA_LABELS_V4.len(), METADATA_LABELS.len() + 1);
-    assert_eq!(METADATA_LABELS_V4[12], "unknown");
 }
 
 // ==================== F16 (7.05 PQC): parameter-set metadata ====================
@@ -683,25 +625,21 @@ fn pqc_parameter_set_partial_error_preserves_neighbors() {
     assert!(committed.unknown_key_operations.is_empty());
 }
 
-/// F16: the v5 schema file mirrors the frozen contract tables: same
-/// section keys as v3/v4, the version constant 5, the metadata enum
-/// extended by exactly the eighteen PQC labels, both metadata-block
-/// shapes extended by exactly `parameter_set`, and the key-type enum
-/// extended by exactly the three PQC codes. Every `PqcCode` renders
-/// its label, and the v5 trigger agrees with the table on all 31
-/// labels.
+/// F16: the schema file mirrors the contract tables: the section keys,
+/// the metadata enum with the eighteen PQC labels, both metadata-block
+/// shapes with `parameter_set`, and the key-type enum with the three PQC
+/// codes. Every `PqcCode` renders its label.
 #[test]
-fn key_operation_schema_v5_pins_pqc_metadata_contract() {
+fn key_operation_schema_pins_pqc_metadata_contract() {
     use crate::key_operation_projection::contract::{
-        METADATA_KEYS, METADATA_KEYS_V5, METADATA_LABELS_V4, METADATA_LABELS_V5, SECTION_KEYS_V3,
+        METADATA_KEYS, METADATA_LABELS, SECTION_KEYS,
     };
-    use crate::key_operation_projection::is_pqc_metadata_label;
     use crate::semantics_key_use::metadata_label;
     use crate::semantics_objects::{KeyLabel, PqcCode};
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let schema: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(
-            root.join("docs/schema/inventory-v1-object-observations-v5.schema.json"),
+            root.join("docs/schema/inventory-v1-object-observations.schema.json"),
         )
         .unwrap(),
     )
@@ -733,15 +671,15 @@ fn key_operation_schema_v5_pins_pqc_metadata_contract() {
             .filter_map(|value| value.as_u64())
             .collect()
     };
-    assert_eq!(schema["properties"]["version"]["const"], 5);
+    assert_eq!(schema["properties"]["version"]["const"], 9);
     assert_eq!(
         required("/required"),
-        sorted(SECTION_KEYS_V3.iter().map(|key| key.to_string()).collect())
+        sorted(SECTION_KEYS.iter().map(|key| key.to_string()).collect())
     );
     assert_eq!(
         required("/$defs/metadata_label/enum"),
         sorted(
-            METADATA_LABELS_V5
+            METADATA_LABELS
                 .iter()
                 .map(|label| label.to_string())
                 .collect()
@@ -749,34 +687,23 @@ fn key_operation_schema_v5_pins_pqc_metadata_contract() {
     );
     assert_eq!(
         required("/$defs/metadata_block/required"),
-        sorted(METADATA_KEYS_V5.iter().map(|key| key.to_string()).collect())
+        sorted(METADATA_KEYS.iter().map(|key| key.to_string()).collect())
     );
     assert_eq!(
         required("/$defs/query_block/required"),
-        sorted(METADATA_KEYS_V5.iter().map(|key| key.to_string()).collect())
+        sorted(METADATA_KEYS.iter().map(|key| key.to_string()).collect())
     );
     assert_eq!(
         numbers("/$defs/metadata_field_key_type/properties/value/enum"),
-        vec![0, 1, 2, 3, 4, 16, 31, 64, 65, 73, 74, 75],
-        "key-type enum gains exactly the three PQC codes"
+        vec![0, 1, 2, 3, 4, 16, 31, 64, 65, 66, 73, 74, 75],
+        "key-type enum carries the three PQC codes"
     );
     assert_eq!(
         numbers("/$defs/metadata_field_parameter_set/properties/value/enum"),
         (1..=12u64).collect::<Vec<_>>(),
         "parameter-set enum is exactly the CKP_* union"
     );
-    // The v5 tables extend their frozen parents by exactly the PQC rows.
-    assert_eq!(METADATA_LABELS_V5.len(), METADATA_LABELS_V4.len() + 18);
-    assert_eq!(
-        METADATA_LABELS_V5[..13].to_vec(),
-        METADATA_LABELS_V4.to_vec()
-    );
-    assert_eq!(METADATA_KEYS_V5.len(), METADATA_KEYS.len() + 1);
-    assert_eq!(METADATA_KEYS_V5[..6].to_vec(), METADATA_KEYS.to_vec());
-    assert_eq!(METADATA_KEYS_V5[6], "parameter_set");
-    // Every code renders its label; every v5 label past index 12 is a
-    // PQC label and trips the v5 trigger; the trigger agrees with the
-    // table on all 31 labels.
+    // Every code renders its label.
     let pairs: [(PqcCode, &str); 18] = [
         (PqcCode::MlDsa44, "ml_dsa_44"),
         (PqcCode::MlDsa65, "ml_dsa_65"),
@@ -799,14 +726,6 @@ fn key_operation_schema_v5_pins_pqc_metadata_contract() {
     ];
     for (code, expected) in pairs {
         assert_eq!(metadata_label(KeyLabel::Pqc(code)), expected);
-        assert!(METADATA_LABELS_V5.contains(&expected));
-        assert!(is_pqc_metadata_label(expected));
-    }
-    for label in METADATA_LABELS_V5 {
-        assert_eq!(
-            is_pqc_metadata_label(label),
-            !METADATA_LABELS_V4.contains(&label),
-            "{label}"
-        );
+        assert!(METADATA_LABELS.contains(&expected));
     }
 }

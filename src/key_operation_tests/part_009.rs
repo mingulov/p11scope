@@ -5,7 +5,7 @@
 /// identical (rotation re-emission); older revisions never replace.
 fn reconstruct(lines: &[serde_json::Value]) -> Reconstructed {
     use crate::key_operation_projection::contract::{
-        CREATION_LABELS, CREATION_LABELS_V2, ROLE_LABELS, ROLE_LABELS_V2,
+        CREATION_LABELS, ROLE_LABELS,
     };
     let mut objects = BTreeMap::new();
     let mut known = BTreeMap::new();
@@ -14,30 +14,24 @@ fn reconstruct(lines: &[serde_json::Value]) -> Reconstructed {
         let kind = line["kind"].as_str().unwrap_or("");
         let event = &line["event"];
         let revision = event["revision"].as_u64().unwrap_or(u64::MAX);
-        // Per-event H9 version authority: absent means v1 (pre-6.07c
-        // producers emit v1 rows only); unknown versions refuse,
-        // never guessed from labels or the final section. v5-v7/v9
-        // add no roles or creations, so the v2 tables still
-        // validate. (Version 8 is the separate Task 7 provider
-        // section, never a row version here.)
-        let version = event
-            .get("version")
-            .map_or(1, |v| v.as_u64().unwrap_or(u64::MAX));
-        assert!(
-            (1..=7).contains(&version) || version == 9,
+        // Every row event binds the section version; any other
+        // number refuses, never guessed from labels.
+        if kind != "object_observed" && kind != "key_operations_observed" {
+            continue;
+        }
+        let version = event["version"].as_u64().unwrap_or(u64::MAX);
+        assert_eq!(
+            version,
+            u64::from(crate::key_operation_projection::OBSERVATIONS_VERSION),
             "H9 row version {version} refused"
         );
-        let (roles, creations): (&[&str], &[&str]) = if version >= 2 {
-            (&ROLE_LABELS_V2[..], &CREATION_LABELS_V2[..])
-        } else {
-            (&ROLE_LABELS[..], &CREATION_LABELS[..])
-        };
+        let (roles, creations): (&[&str], &[&str]) = (&ROLE_LABELS[..], &CREATION_LABELS[..]);
         let (map, key) = match kind {
             "object_observed" => {
                 if let Some(creation) = event["row"]["creation"].as_str() {
                     assert!(
                         creations.contains(&creation),
-                        "object creation {creation} invalid for H9 v{version}"
+                        "object creation {creation} invalid for H9"
                     );
                 }
                 (&mut objects, format!("o:{}", event["row"]["object"]))
@@ -47,7 +41,7 @@ fn reconstruct(lines: &[serde_json::Value]) -> Reconstructed {
                 let role = row["role"].as_str().unwrap_or("?");
                 assert!(
                     roles.contains(&role),
-                    "key role {role} invalid for H9 v{version}"
+                    "key role {role} invalid for H9"
                 );
                 (
                     &mut known,
@@ -432,7 +426,7 @@ fn key_operation_one_projection_three_consumers() {
     presentation.object_observations = r1.clone();
     let document = render_json_from_presentation(&presentation);
     let section = &document["object_observations"];
-    assert_eq!(section["version"], 7);
+    assert_eq!(section["version"], 9);
     assert_eq!(section["revision"], 1);
     assert_eq!(section["status"], "populated");
 
@@ -550,10 +544,8 @@ fn key_operation_one_projection_three_consumers() {
     let delta = emitter.emit(&mut writer, &r2, 2_000).unwrap();
     assert_eq!(delta.deferred, 0);
     assert_eq!(
-        delta.emitted, 6,
-        "the sign row, the new lost summary and the destroyed object row re-emit, \
-         plus the three r1 unknown summaries re-rendered with the v9 key \
-         (their terminals carry no mechanism, so the breakdowns are empty)"
+        delta.emitted, 3,
+        "the sign row, the new lost summary and the destroyed object row re-emit"
     );
     assert_eq!(
         emitter.tracked(),

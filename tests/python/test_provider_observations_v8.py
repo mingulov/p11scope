@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 """Frozen Task 7 v8 provider/token/mechanism contract agrees with its golden.
 
-docs/schema/inventory-v1-object-observations-v8.schema.json is the frozen
+docs/schema/inventory-v1-provider-observations.schema.json is the frozen
 section-version-8 consumer contract (v0.8.0 keymeta Task 7, spec section
 17.5; the v8 number comes from the shared section-version allocator, spec
 section 10.1); tests/fixtures/key-operations/provider-observations-v8.json
@@ -24,7 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_PATH = (
-    ROOT / "docs" / "schema" / "inventory-v1-object-observations-v8.schema.json"
+    ROOT / "docs" / "schema" / "inventory-v1-provider-observations.schema.json"
 )
 GOLDEN_PATH = (
     ROOT / "tests" / "fixtures" / "key-operations" / "provider-observations-v8.json"

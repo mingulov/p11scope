@@ -2,13 +2,11 @@
 /// Fix round 4 (t3 I1): a query-only Edwards key — first observed,
 /// its type established by a query, its curve never queried — stays
 /// unlabeled with null curve reasons: the curve reason needs a
-/// created object whose own template was seen. The section stays v1.
+/// created object whose own template was seen.
 #[test]
 fn key_operation_newsite_query_only_edwards_carries_no_curve_reason() {
     use crate::key_operation_projection::producer::commit;
-    use crate::key_operation_projection::{
-        OBSERVATIONS_VERSION, object_observations_json, observations_version,
-    };
+    use crate::key_operation_projection::{object_observations_json};
     use crate::semantics_key_use::KeyUseReducer;
     const UNQUERIED_KEY: u64 = 0xD1D1_D1D1_D1D1_D1D1;
     let mut scene = JointScene::new();
@@ -29,13 +27,8 @@ fn key_operation_newsite_query_only_edwards_carries_no_curve_reason() {
         &query,
     );
     let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
-    assert_eq!(
-        observations_version(&committed),
-        OBSERVATIONS_VERSION,
-        "a query-only key without a curve stays v1"
-    );
     let section = object_observations_json(&committed);
-    assert_eq!(section["version"], 1, "section v1");
+    assert_eq!(section["version"], 9, "section version");
     let object = &committed.objects[0];
     assert_eq!(object.origin, "first_observed");
     assert_eq!(object.label, None, "no curve, no label");
@@ -113,7 +106,7 @@ fn key_operation_newsite_generate_pair_private_carries_no_curve_reason() {
         "the private half names no curve reason"
     );
     let section = object_observations_json(&committed);
-    assert_eq!(section["version"], 6, "the public label trips v6");
+    assert_eq!(section["version"], 9, "the public label is published");
 }
 
 /// Fix round 5 (I1 residual): a `C_UnwrapKey` creation carries no
@@ -176,8 +169,8 @@ fn key_operation_newsite_unwrap_carries_no_unestablished_curve_reason() {
     );
     let section = object_observations_json(&committed);
     assert_eq!(
-        section["version"], 6,
-        "the promoted creation_success source trips v6"
+        section["version"], 9,
+        "the promoted creation_success source is published"
     );
 }
 
@@ -253,8 +246,8 @@ fn key_operation_newsite_copy_carries_no_unestablished_curve_reason() {
     );
     let section = object_observations_json(&committed);
     assert_eq!(
-        section["version"], 1,
-        "a query-established type without a curve stays v1"
+        section["version"], 9,
+        "a query-established type without a curve"
     );
 }
 
@@ -265,9 +258,7 @@ fn key_operation_newsite_copy_carries_no_unestablished_curve_reason() {
 #[test]
 fn key_operation_newsite_partly_read_template_names_its_reason() {
     use crate::key_operation_projection::producer::commit;
-    use crate::key_operation_projection::{
-        OBSERVATIONS_VERSION_V6, object_observations_json, observations_version,
-    };
+    use crate::key_operation_projection::{object_observations_json};
     use crate::semantics_key_use::KeyUseReducer;
     const PARTLY_READ: &str = "template partly read";
     // A header failure beside observed cells: the observed facts
@@ -291,11 +282,6 @@ fn key_operation_newsite_partly_read_template_names_its_reason() {
         &create,
     );
     let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
-    assert_eq!(
-        observations_version(&committed),
-        OBSERVATIONS_VERSION_V6,
-        "the partly-read reason trips v6"
-    );
     let section = object_observations_json(&committed);
     assert_eq!(
         section["objects"][0]["established"]["key_type"]["value"], 0x41,
@@ -330,11 +316,6 @@ fn key_operation_newsite_partly_read_template_names_its_reason() {
         &create,
     );
     let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
-    assert_eq!(
-        observations_version(&committed),
-        OBSERVATIONS_VERSION_V6,
-        "the invalid span trips v6"
-    );
     let section = object_observations_json(&committed);
     for block in ["requested", "established"] {
         for field in [
@@ -397,15 +378,13 @@ fn key_operation_newsite_partly_read_template_names_its_reason() {
 }
 
 /// Fix round 3: a complete template with only an unclassifiable size
-/// still trips v6 via the unsupported reason alone — no promotion,
-/// no label, no source, no truncation. The reason never silently
-/// drops below v6.
+/// is published through the unsupported reason alone — no promotion,
+/// no label, no source, no truncation. The reason is never silently
+/// dropped.
 #[test]
-fn key_operation_newsite_unsupported_value_alone_triggers_v6() {
+fn key_operation_newsite_unsupported_value_alone_publishes() {
     use crate::key_operation_projection::producer::commit;
-    use crate::key_operation_projection::{
-        OBSERVATIONS_VERSION_V6, object_observations_json, observations_version,
-    };
+    use crate::key_operation_projection::{object_observations_json};
     use crate::semantics_key_use::KeyUseReducer;
     const UNSUPPORTED: &str = "template value outside approved finite set";
     let mut scene = JointScene::new();
@@ -426,13 +405,8 @@ fn key_operation_newsite_unsupported_value_alone_triggers_v6() {
         },
     );
     let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
-    assert_eq!(
-        observations_version(&committed),
-        OBSERVATIONS_VERSION_V6,
-        "the unsupported reason alone trips v6"
-    );
     let section = object_observations_json(&committed);
-    assert_eq!(section["version"], 6);
+    assert_eq!(section["version"], 9);
     assert!(
         section["objects"][0]["label"].is_null(),
         "nothing labels without a promoted fact"

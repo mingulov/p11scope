@@ -298,7 +298,7 @@ fn keymeta_wrap_park_refuses_above_bound_material() {
     let staging = JointStaging::select_joint(Some(&bootstrap));
     let committed = commit(1, &[&staging], &scene.model.project(), &ctx.keyuse);
     let section = crate::key_operation_projection::object_observations_json(&committed);
-    assert_eq!(section["version"], 7);
+    assert_eq!(section["version"], 9);
     let rendered = |object: u64| {
         let row = committed
             .key_operations
@@ -476,7 +476,7 @@ fn keymeta_unwrap_park_refuses_above_bound_material() {
     let staging = JointStaging::select_joint(Some(&bootstrap));
     let committed = commit(1, &[&staging], &scene.model.project(), &ctx.keyuse);
     let section = crate::key_operation_projection::object_observations_json(&committed);
-    assert_eq!(section["version"], 7);
+    assert_eq!(section["version"], 9);
     let rendered = |object: u64| {
         let row = committed
             .key_operations

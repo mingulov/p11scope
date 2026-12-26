@@ -201,7 +201,7 @@ fn key_row_inferred(
     let mut row = key_row(category, role, completed, 0, 0, "operations");
     row.object = object;
     row.metadata_at_use = metadata;
-    row.inferred = Some(inferred);
+    row.inferred = inferred;
     row
 }
 

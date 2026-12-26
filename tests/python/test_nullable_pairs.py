@@ -29,10 +29,9 @@ FIXTURES = ROOT / "tests/fixtures/nullable-pairs"
 
 
 # Every schema file under docs/schema, mapped to coverage. "pairs"
-# files name the fixture documents validated against them ("section"
-# entries validate object-observations sections through the version
-# dispatch); "out" files are explicitly outside this class with a
-# reason. The guard test fails on any unlisted file.
+# files name the fixture documents validated against them; "out" files
+# are explicitly outside this class with a reason. The guard test fails
+# on any unlisted file.
 SCHEMA_COVERAGE = {
     "inventory-v1.schema.json": ("pairs", [
         "inventory-none.json",
@@ -59,9 +58,14 @@ SCHEMA_COVERAGE = {
         "metrics-k0-refused.json",
         "metrics-legacy.json",
     ]),
-    "inventory-v1-object-observations.schema.json": ("sections", [1]),
-    **{f"inventory-v1-object-observations-v{v}.schema.json": ("sections", [v])
-       for v in range(2, 10)},
+    "inventory-v1-object-observations.schema.json": ("pairs", [
+        "oo-none.json",
+        "oo-some.json",
+    ]),
+    "inventory-v1-provider-observations.schema.json": ("pairs", [
+        "oo-v8-provider-none.json",
+        "oo-v8-provider-some.json",
+    ]),
     "bom-1.6.schema.json": (
         "out", "vendored upstream CycloneDX; must never mutate"),
     "jsf-0.82.schema.json": (
@@ -70,32 +74,6 @@ SCHEMA_COVERAGE = {
         "out", "vendored upstream CycloneDX sibling"),
 }
 
-# Object-observations section fixtures per version, derived from the
-# versioned schema files (never a hand list): every
-# inventory-v1-object-observations[-vN].schema.json demands its
-# None/Some pair, content-selected by the production renderer. v8 is
-# the provider section with its own pair names.
-def oo_schema_versions():
-    """(version, schema filename) for every versioned OO schema file."""
-    found = []
-    for path in sorted((ROOT / "docs/schema").glob(
-            "inventory-v1-object-observations*.schema.json")):
-        name = path.name
-        if name == "inventory-v1-object-observations.schema.json":
-            found.append((1, name))
-            continue
-        stem = name.removeprefix(
-            "inventory-v1-object-observations-v").removesuffix(".schema.json")
-        if stem.isdigit():
-            found.append((int(stem), name))
-    return found
-
-
-def oo_pair_names(version):
-    """Required pair fixture names for one section version."""
-    if version == 8:
-        return ["oo-v8-provider-none.json", "oo-v8-provider-some.json"]
-    return [f"oo-v{version}-none.json", f"oo-v{version}-some.json"]
 
 
 # Lane truth (CLI/policy/run): counter and selected-detail captures
@@ -145,7 +123,7 @@ class NullablePairsTests(unittest.TestCase):
         self.assertEqual(set(files), set(SCHEMA_COVERAGE))
         for filename, (status, detail) in SCHEMA_COVERAGE.items():
             with self.subTest(schema=filename):
-                self.assertIn(status, ("pairs", "sections", "out"))
+                self.assertIn(status, ("pairs", "out"))
                 if status == "out":
                     self.assertTrue(detail)
                 else:
@@ -187,12 +165,12 @@ class NullablePairsTests(unittest.TestCase):
                         document, "observed-profile-v3.schema.json"),
                     [])
 
-    def test_v8_provider_info_def_matches_inventory_rows(self):
-        # The v8 file's unreferenced provider_info definition documents
+    def test_provider_info_def_matches_inventory_rows(self):
+        # The provider schema's unreferenced provider_info definition documents
         # modules[].provider_info; every provider_info object the
         # inventory pairs emit must validate against that def node.
         schema_file = self.schema_path(
-            "inventory-v1-object-observations-v8.schema.json")
+            "inventory-v1-provider-observations.schema.json")
         node = json.loads(schema_file.read_text(encoding="utf-8"))["$defs"][
             "provider_info"]
         checked = 0
@@ -271,16 +249,14 @@ class NullablePairsTests(unittest.TestCase):
                 "pre_fold_after",
             })
 
-    def test_object_observation_sections_validate(self):
-        versions = oo_schema_versions()
-        self.assertGreaterEqual(len(versions), 9)
-        for version, filename in versions:
-            for name in oo_pair_names(version):
+    def test_section_pairs_validate(self):
+        for filename, version in (
+                ("inventory-v1-object-observations.schema.json", 9),
+                ("inventory-v1-provider-observations.schema.json", 8)):
+            for name in SCHEMA_COVERAGE[filename][1]:
                 with self.subTest(fixture=name):
                     section = json.loads((FIXTURES / name).read_text())
-                    self.assertEqual(
-                        section.get("version"), version,
-                        f"{name} must content-select version {version}")
+                    self.assertEqual(section.get("version"), version)
                     self.assertEqual(
                         self.validate_strict(section, filename), [])
 

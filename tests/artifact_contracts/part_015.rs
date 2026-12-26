@@ -336,9 +336,9 @@ fn allowlist_v3_pqc_counts_seven_fields() {
         .expect("allowlist-v3 keeps the F16 PQC section")
         .1;
     assert!(
-        section.contains("inventory-v1-object-observations-v5.schema.json")
+        section.contains("inventory-v1-object-observations.schema.json")
             && section.contains("$defs/metadata_label"),
-        "the eighteen labels resolve through the v5 schema"
+        "the eighteen labels resolve through the section schema"
     );
 }
 

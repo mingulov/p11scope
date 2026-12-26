@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-"""Frozen H9 object_observations contract agrees with its golden fixture.
+"""The object_observations schema agrees with its golden fixture.
 
-docs/schema/inventory-v1-object-observations.schema.json is the frozen
-Task 4 consumer contract; tests/fixtures/key-operations/object-observations.json
-is the hand-reviewed populated example. These tests validate the golden
-against the schema (exact keys, enums, integer bounds, row equations and
-sort orders) with a small dependency-free checker for the frozen subset,
-so the schema cannot drift from its example. The Rust suite
+docs/schema/inventory-v1-object-observations.schema.json is the consumer
+contract; tests/fixtures/key-operations/object-observations.json is the
+hand-reviewed populated example. These tests validate the golden against
+the schema (exact keys, enums, integer bounds, row equations and sort
+orders) with a small dependency-free checker for the subset the schema
+uses, so the schema cannot drift from its example. The Rust suite
 (key_operation_schema_contract) separately proves the renderer emits
 exactly these keys and enums.
 
@@ -24,16 +24,83 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = json.loads(
-    (ROOT / "docs" / "schema" / "inventory-v1-object-observations.schema.json").read_text(
-        encoding="utf-8"
-    )
+    (
+        ROOT
+        / "docs"
+        / "schema"
+        / "inventory-v1-object-observations.schema.json"
+    ).read_text(encoding="utf-8")
 )
 GOLDEN = json.loads(
-    (ROOT / "tests" / "fixtures" / "key-operations" / "object-observations.json").read_text(
-        encoding="utf-8"
-    )
+    (
+        ROOT
+        / "tests"
+        / "fixtures"
+        / "key-operations"
+        / "object-observations.json"
+    ).read_text(encoding="utf-8")
 )
 U64_MAX = 18446744073709551615
+
+ESTABLISHED_LABELS = (
+    "rsa_1024",
+    "rsa_2048",
+    "rsa_3072",
+    "rsa_4096",
+    "rsa_other",
+    "aes_128",
+    "aes_192",
+    "aes_256",
+    "aes_other",
+    "ec_p256",
+    "ec_p384",
+    "ec_p521",
+)
+PQC_LABELS = (
+    "ml_dsa_44",
+    "ml_dsa_65",
+    "ml_dsa_87",
+    "ml_kem_512",
+    "ml_kem_768",
+    "ml_kem_1024",
+    "slh_dsa_sha2_128s",
+    "slh_dsa_shake_128s",
+    "slh_dsa_sha2_128f",
+    "slh_dsa_shake_128f",
+    "slh_dsa_sha2_192s",
+    "slh_dsa_shake_192s",
+    "slh_dsa_sha2_192f",
+    "slh_dsa_shake_192f",
+    "slh_dsa_sha2_256s",
+    "slh_dsa_shake_256s",
+    "slh_dsa_sha2_256f",
+    "slh_dsa_shake_256f",
+)
+PQC_KEY_TYPES = (73, 74, 75)
+NEWSITE_LABELS = (
+    "x25519",
+    "x448",
+    "ed25519",
+    "ed448",
+    "hkdf_96",
+    "hkdf_128",
+    "hkdf_192",
+    "hkdf_256",
+    "hkdf_384",
+    "hkdf_other",
+    "generic_96",
+    "generic_128",
+    "generic_192",
+    "generic_256",
+    "generic_384",
+    "generic_other",
+)
+FIELD_REASONS = (
+    "template truncated (first 8 attributes captured)",
+    "template value outside approved finite set",
+    "curve unusable for key type",
+    "template partly read",
+)
 
 
 def resolve(node):
@@ -44,7 +111,7 @@ def resolve(node):
 
 
 def check(node, value, path):
-    """Validate value against the frozen-subset schema node."""
+    """Validate value against the schema-subset schema node."""
     node = resolve(node)
     if "anyOf" in node:
         errors = []
@@ -92,7 +159,7 @@ def check(node, value, path):
 
 
 class ObjectObservationsContract(unittest.TestCase):
-    def test_golden_validates_against_frozen_schema(self):
+    def test_golden_validates_against_schema(self):
         check(SCHEMA, GOLDEN, "object_observations")
 
     def test_key_row_equations_hold(self):
@@ -107,7 +174,7 @@ class ObjectObservationsContract(unittest.TestCase):
             )
             self.assertEqual(row["started"], total, row)
 
-    def test_rows_are_sorted_by_frozen_key_order(self):
+    def test_rows_are_sorted_by_key_order(self):
         self.assertEqual(
             [row["session"] for row in GOLDEN["sessions"]],
             sorted(row["session"] for row in GOLDEN["sessions"]),
@@ -128,10 +195,114 @@ class ObjectObservationsContract(unittest.TestCase):
         for row in GOLDEN["unknown_key_operations"]:
             self.assertNotIn("started", row, row)
 
-    def test_schema_freezes_pool_refusal_at_false(self):
+    def test_schema_pins_pool_refusal_at_false(self):
         budgets = SCHEMA["properties"]["budgets"]["properties"]
         self.assertEqual(budgets["allocation_refused"], {"const": False, "description": budgets["allocation_refused"]["description"]})
         self.assertEqual(budgets["refusal_reason"]["const"], "none")
+
+    def test_schema_object_label_enum_is_twelve_plus_pqc_plus_newsite(self):
+        """Object views label with PQC and new-site sets too; `unknown` stays row-level."""
+        labels = SCHEMA["$defs"]["object_row"]["properties"]["label"]["enum"]
+        self.assertEqual(
+            set(labels) - {None},
+            set(ESTABLISHED_LABELS) | set(PQC_LABELS) | set(NEWSITE_LABELS),
+        )
+        self.assertNotIn("unknown", labels)
+
+    def test_schema_reason_enum_is_the_closed_four(self):
+        for name in ("metadata_field_class", "metadata_field_key_type",
+                     "metadata_field_token", "metadata_field_value_len",
+                     "metadata_field_modulus_bits", "metadata_field_curve",
+                     "metadata_field_parameter_set"):
+            cell = SCHEMA["$defs"][name]
+            self.assertEqual(
+                set(cell["properties"]["reason"]["enum"]),
+                set(FIELD_REASONS) | {None}, name)
+
+    def test_golden_carries_newsite_content(self):
+        """Sources, reasons, labels and codes of the new-site sets."""
+        self.assertEqual(GOLDEN["version"], 9)
+        self.assertEqual(SCHEMA["properties"]["version"]["const"], 9)
+        self.assertIn("unattributed", GOLDEN)
+        seen_label = {
+            row["metadata_at_use"] for row in GOLDEN["key_operations"]
+        } | {row["label"] for row in GOLDEN["objects"] if row["label"] is not None}
+        self.assertTrue(
+            seen_label & set(NEWSITE_LABELS),
+            f"no new-site label in golden: {sorted(seen_label)}",
+        )
+        seen_object_label = {
+            row["label"] for row in GOLDEN["objects"] if row["label"] is not None
+        }
+        self.assertTrue(
+            seen_object_label & set(NEWSITE_LABELS),
+            f"no new-site object label in golden: {sorted(seen_object_label)}",
+        )
+        seen_sources = set()
+        seen_reasons = set()
+        seen_key_type = set()
+        seen_value_len = set()
+        seen_curve = set()
+        for row in GOLDEN["objects"]:
+            for block in (row["requested"], row["established"]):
+                self.assertIn("parameter_set", block, row)
+                for cell in block.values():
+                    if cell["source"] is not None:
+                        seen_sources.add(cell["source"])
+                    if cell["reason"] is not None:
+                        seen_reasons.add(cell["reason"])
+                if block["key_type"]["value"] is not None:
+                    seen_key_type.add(block["key_type"]["value"])
+                if block["value_len"]["value"] is not None:
+                    seen_value_len.add(block["value_len"]["value"])
+                if block["ec_params"]["value"] is not None:
+                    seen_curve.add(block["ec_params"]["value"])
+            self.assertIn("parameter_set", row["queries"], row)
+        self.assertIn("creation_success", seen_sources, "no promoted source in golden")
+        self.assertIn("query", seen_sources, "no queried source in golden")
+        self.assertEqual(
+            seen_reasons, set(FIELD_REASONS),
+            f"golden must exercise all four reasons: {sorted(seen_reasons)}",
+        )
+        self.assertIn(66, seen_key_type, "no HKDF key type in golden")
+        self.assertTrue(
+            seen_value_len & {12, 48},
+            f"no new-site value length in golden: {sorted(seen_value_len)}",
+        )
+        self.assertTrue(
+            seen_curve & {"x25519", "x448", "ed25519", "ed448"},
+            f"no new-site curve in golden: {sorted(seen_curve)}",
+        )
+
+    def test_golden_carries_pqc_content(self):
+        """PQC labels, key types and the parameter_set cells."""
+        self.assertTrue(
+            {row["metadata_at_use"] for row in GOLDEN["key_operations"]}
+            & set(PQC_LABELS),
+            "no PQC label on a key row",
+        )
+        self.assertTrue(
+            {row["label"] for row in GOLDEN["objects"]} & set(PQC_LABELS),
+            "no PQC object label in golden",
+        )
+        seen_key_type = {
+            block["key_type"]["value"]
+            for row in GOLDEN["objects"]
+            for block in (row["requested"], row["established"])
+        }
+        self.assertTrue(
+            seen_key_type & set(PQC_KEY_TYPES),
+            f"no PQC key type in golden: {seen_key_type}",
+        )
+
+    def test_golden_first_observed_rows_carry_no_reasons(self):
+        """Query-only rows stay reason-free (t3 I1 shape)."""
+        first_observed = [row for row in GOLDEN["objects"] if row["origin"] == "first_observed"]
+        self.assertTrue(first_observed, "no first-observed row in golden")
+        for row in first_observed:
+            for block in (row["requested"], row["established"]):
+                for name, cell in block.items():
+                    self.assertIsNone(cell["reason"], (row["object"], name))
 
 
 if __name__ == "__main__":

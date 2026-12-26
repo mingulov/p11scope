@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 9,
   "revision": 9,
   "status": "populated",
   "reason": "none",
@@ -18,29 +18,24 @@
       "attribution": "valid",
       "attribution_reason": null,
       "requested": {
-        "class": {"status": "value", "value": 3},
-        "key_type": {"status": "value", "value": 0},
-        "token": {"status": "value", "value": 0},
-        "value_len": {"status": "unknown", "value": null},
-        "modulus_bits": {"status": "value", "value": 2048},
-        "ec_params": {"status": "unknown", "value": null}
+        "class": {"status": "value", "value": 3, "source": null, "reason": null},
+        "key_type": {"status": "value", "value": 0, "source": null, "reason": null},
+        "token": {"status": "value", "value": 0, "source": null, "reason": null},
+        "value_len": {"status": "unknown", "value": null, "source": null, "reason": null},
+        "modulus_bits": {"status": "value", "value": 2048, "source": null, "reason": null},
+        "ec_params": {"status": "unknown", "value": null, "source": null, "reason": null},
+        "parameter_set": {"status": "unknown", "value": null, "source": null, "reason": null}
       },
       "established": {
-        "class": {"status": "value", "value": 3},
-        "key_type": {"status": "value", "value": 0},
-        "token": {"status": "value", "value": 0},
-        "value_len": {"status": "unknown", "value": null},
-        "modulus_bits": {"status": "value", "value": 2048},
-        "ec_params": {"status": "unknown", "value": null}
+        "class": {"status": "value", "value": 3, "source": "query", "reason": null},
+        "key_type": {"status": "value", "value": 0, "source": "query", "reason": null},
+        "token": {"status": "value", "value": 0, "source": "query", "reason": null},
+        "value_len": {"status": "unknown", "value": null, "source": null, "reason": null},
+        "modulus_bits": {"status": "value", "value": 2048, "source": "query", "reason": null},
+        "ec_params": {"status": "unknown", "value": null, "source": null, "reason": null},
+        "parameter_set": {"status": "unknown", "value": null, "source": null, "reason": null}
       },
-      "queries": {
-        "class": "established",
-        "key_type": "established",
-        "token": "established",
-        "value_len": "not_queried",
-        "modulus_bits": "established",
-        "ec_params": "not_queried"
-      },
+      "queries": {"class": "established", "key_type": "established", "token": "established", "value_len": "not_queried", "modulus_bits": "established", "ec_params": "not_queried", "parameter_set": "not_queried"},
       "label": "rsa_2048",
       "successful_references": 2,
       "successful_key_references": 2,
@@ -57,29 +52,24 @@
       "attribution": "valid",
       "attribution_reason": null,
       "requested": {
-        "class": {"status": "unknown", "value": null},
-        "key_type": {"status": "unknown", "value": null},
-        "token": {"status": "unknown", "value": null},
-        "value_len": {"status": "unknown", "value": null},
-        "modulus_bits": {"status": "unknown", "value": null},
-        "ec_params": {"status": "unknown", "value": null}
+        "class": {"status": "unknown", "value": null, "source": null, "reason": null},
+        "key_type": {"status": "unknown", "value": null, "source": null, "reason": null},
+        "token": {"status": "unknown", "value": null, "source": null, "reason": null},
+        "value_len": {"status": "unknown", "value": null, "source": null, "reason": null},
+        "modulus_bits": {"status": "unknown", "value": null, "source": null, "reason": null},
+        "ec_params": {"status": "unknown", "value": null, "source": null, "reason": null},
+        "parameter_set": {"status": "unknown", "value": null, "source": null, "reason": null}
       },
       "established": {
-        "class": {"status": "unknown", "value": null},
-        "key_type": {"status": "unknown", "value": null},
-        "token": {"status": "unknown", "value": null},
-        "value_len": {"status": "unknown", "value": null},
-        "modulus_bits": {"status": "unknown", "value": null},
-        "ec_params": {"status": "unknown", "value": null}
+        "class": {"status": "unknown", "value": null, "source": null, "reason": null},
+        "key_type": {"status": "unknown", "value": null, "source": null, "reason": null},
+        "token": {"status": "unknown", "value": null, "source": null, "reason": null},
+        "value_len": {"status": "unknown", "value": null, "source": null, "reason": null},
+        "modulus_bits": {"status": "unknown", "value": null, "source": null, "reason": null},
+        "ec_params": {"status": "unknown", "value": null, "source": null, "reason": null},
+        "parameter_set": {"status": "unknown", "value": null, "source": null, "reason": null}
       },
-      "queries": {
-        "class": "not_queried",
-        "key_type": "not_queried",
-        "token": "not_queried",
-        "value_len": "not_queried",
-        "modulus_bits": "not_queried",
-        "ec_params": "not_queried"
-      },
+      "queries": {"class": "not_queried", "key_type": "not_queried", "token": "not_queried", "value_len": "not_queried", "modulus_bits": "not_queried", "ec_params": "not_queried", "parameter_set": "not_queried"},
       "label": null,
       "successful_references": 0,
       "successful_key_references": 0,
@@ -100,7 +90,9 @@
       "cancelled": 0,
       "unknown": 0,
       "active": 0,
-      "key_join_lost": 0
+      "key_join_lost": 0,
+      "inferred_family": {"status": "unknown", "value": null, "completions": 0},
+      "inferred_size": {"status": "unknown", "detail": null, "completions": 0}
     }
   ],
   "unknown_key_operations": [
@@ -112,10 +104,15 @@
       "failed": 0,
       "cancelled": 0,
       "unknown": 0,
-      "active": 0
+      "active": 0,
+      "mechanisms": []
     }
   ],
-  "gaps": {"rows": [], "suppressed": 0},
+  "unattributed": [],
+  "gaps": {
+    "rows": [],
+    "suppressed": 0
+  },
   "budgets": {
     "key_rows": {"limit": 65536, "occupied": 1, "refused": 0},
     "object_rows": {"limit": 65536, "occupied": 2, "refused": 0},

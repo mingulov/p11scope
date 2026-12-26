@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://p11scope/inventory/v1.schema.json",
   "title": "p11scope inventory v1 document",
-  "description": "Complete machine shape for p11scope/inventory/v1 as consumed by the upgrade gates. Lane-maintained from inventory-v1.md plus observed producer output; the gate refuses unknown fields. Object-observation row shapes are additionally enforced by version dispatch to inventory-v1-object-observations[-vN].schema.json. Prose contract authoritative for semantics.",
+  "description": "Complete machine shape for p11scope/inventory/v1 as consumed by the upgrade gates. Lane-maintained from inventory-v1.md plus observed producer output; the gate refuses unknown fields. Object-observation row shapes are additionally enforced by inventory-v1-object-observations.schema.json. Prose contract authoritative for semantics.",
   "type": "object",
   "required": [
     "budgets",
@@ -3305,6 +3305,7 @@
               "category",
               "completed",
               "failed",
+              "mechanisms",
               "reason",
               "unit",
               "unknown"
@@ -3312,8 +3313,7 @@
           }
         },
         "version": {
-          "type": "integer",
-          "minimum": 0
+          "const": 9
         }
       },
       "additionalProperties": false,
@@ -3326,6 +3326,7 @@
         "revision",
         "sessions",
         "status",
+        "unattributed",
         "unknown_key_operations",
         "version"
       ]

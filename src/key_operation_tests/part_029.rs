@@ -760,9 +760,8 @@ fn key_operation_partial_publication_counts_unattributed() {
         "a fully sealed flow attributes everything"
     );
     let healthy_json = object_observations_json(&healthy);
-    // The label-less proved key rows under `unknown` metadata, which
-    // stamps v7; v7 always carries `unattributed`, empty here.
-    assert_eq!(healthy_json["version"], 7, "unknown metadata rows stamp v7");
+    // The section always carries `unattributed`, empty here.
+    assert_eq!(healthy_json["version"], 9);
     assert_eq!(
         healthy_json["unattributed"],
         serde_json::json!([]),
@@ -827,7 +826,7 @@ fn key_operation_partial_publication_counts_unattributed() {
     );
     let fell_json = object_observations_json(&fell);
     // The replayed unknown rows carry their S1 mechanism ids, so the
-    // fallback section rides v9 (unknown detail plus unattributed).
+    // fallback section carries unknown detail plus unattributed.
     assert_eq!(fell_json["version"], 9);
     assert_eq!(
         fell_json["unattributed"],

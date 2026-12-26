@@ -118,7 +118,7 @@ pub(crate) fn pass_payload(
         "pending_aggregates": presentation.pending_aggregate_loss,
         "object_revision": published.revision,
         "object_status": published.status.label(),
-        "object_version": crate::key_operation_projection::observations_version(published),
+        "object_version": crate::key_operation_projection::OBSERVATIONS_VERSION,
     })
 }
 

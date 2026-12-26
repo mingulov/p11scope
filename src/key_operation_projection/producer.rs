@@ -269,13 +269,11 @@ fn aggregate_key_use(
             unknown: counters.unknown,
             active: counters.active,
             key_join_lost: counters.key_join_lost,
-            inferred: Some(
-                keyuse
-                    .inferred_map()
-                    .get(bucket)
-                    .cloned()
-                    .unwrap_or_default(),
-            ),
+            inferred: keyuse
+                .inferred_map()
+                .get(bucket)
+                .cloned()
+                .unwrap_or_default(),
             type_established: keyuse.type_established_at_use(bucket),
         });
     }
@@ -362,34 +360,6 @@ fn aggregate_key_use(
             reason: "unknown_mechanism_rows_refused",
             repeats: mech_refused,
         });
-    }
-    // The row shape follows the same version decision as the
-    // snapshot, marker and stream ([`observations_version`]):
-    // v7 keeps the inferred keys on every proved row, whether a
-    // row carries non-blank content or a v7-only gap does, so a
-    // gap-driven v7 section still renders all 15 keys per row —
-    // and v9 keeps them too: v9 is v7 vocabulary plus unknown
-    // detail and the same-thread-nested reason, so every v9
-    // proved row renders all 15 keys even without v7 content
-    // (GLM R2 F1). Below v7/v9 every row drops its keys
-    // (uniform fill above, frozen 13 below). Model gaps are
-    // collected after this, so the v9 model-gap trigger is read
-    // from the `model` projection parameter; the unknown-row
-    // trigger is already in `observations`. The key-side gaps
-    // sort before model gaps under the 256-cap, so this
-    // decision equals the final one.
-    let v7 = observations.key_operations.iter().any(|row| {
-        row.inferred
-            .as_ref()
-            .is_some_and(|keys| keys.is_v7_content())
-    }) || has_v7_gap_content(observations);
-    let v9 = has_v9_content(observations)
-        || has_v9_unknown_content(observations)
-        || model.gap(ObjectGap::SameThreadNested) > 0;
-    if !(v7 || v9) {
-        for row in &mut observations.key_operations {
-            row.inferred = None;
-        }
     }
 }
 

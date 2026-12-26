@@ -2,7 +2,7 @@
 /// A pending key lost to H3 with nothing staged still degrades to a
 /// named per-key gap instead of voiding the whole view. Twin for the
 /// stub-provider live repro (147/147 joined, void_audit=1 H3Loss,
-/// keys_pending=1, r4 zeros, v1 unavailable 0 rows): staged empty
+/// keys_pending=1, r4 zeros, unavailable 0 rows): staged empty
 /// (refused calls never stage), one per-key model gap, no rows.
 #[test]
 fn key_operation_pending_key_h3_loss_degrades_view_per_key() {

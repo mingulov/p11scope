@@ -195,8 +195,6 @@ RUN = [
     ("test_noninterference_sigkill.py", []),
     ("test_nullable_pairs.py", []),
     ("test_object_observations.py", []),
-    ("test_object_observations_v5.py", []),
-    ("test_object_observations_v6.py", []),
     ("test_observed_key_operations.py", []),
     ("test_openssl_pkcs11_cells.py", []),
     ("test_owner_rule_advice.py", []),

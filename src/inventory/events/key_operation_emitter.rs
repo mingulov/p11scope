@@ -308,25 +308,21 @@ pub(super) fn projection_row_events(
     observations: &crate::key_operation_projection::ObjectObservations,
 ) -> Vec<(String, &'static str, serde_json::Value)> {
     use crate::key_operation_projection::{
-        key_row_json, object_row_json, observations_version, unknown_row_json,
+        OBSERVATIONS_VERSION, key_row_json, object_row_json, unknown_row_json,
     };
-    // The row's H9 section version, bound on-stream: consumers
-    // dispatch role/creation vocabularies per event and refuse
-    // unknown versions (absent means v1 for pre-6.07c streams).
-    let version = observations_version(observations);
     let mut events = Vec::new();
     for row in &observations.objects {
         let payload = serde_json::json!({
             "revision": observations.revision,
-            "version": version,
-            "row": object_row_json(row, version),
+            "version": OBSERVATIONS_VERSION,
+            "row": object_row_json(row),
         });
         events.push((object_event_key(row.object), "object_observed", payload));
     }
     for row in &observations.key_operations {
         let payload = serde_json::json!({
             "revision": observations.revision,
-            "version": version,
+            "version": OBSERVATIONS_VERSION,
             "bucket": "known",
             "row": key_row_json(row),
         });
@@ -335,9 +331,9 @@ pub(super) fn projection_row_events(
     for row in &observations.unknown_key_operations {
         let payload = serde_json::json!({
             "revision": observations.revision,
-            "version": version,
+            "version": OBSERVATIONS_VERSION,
             "bucket": "unknown",
-            "row": unknown_row_json(row, version),
+            "row": unknown_row_json(row),
         });
         events.push((unknown_event_key(row), "key_operations_observed", payload));
     }

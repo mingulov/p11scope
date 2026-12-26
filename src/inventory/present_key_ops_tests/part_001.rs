@@ -55,7 +55,7 @@ fn key_row(
         unknown: 0,
         active,
         key_join_lost: 0,
-        inferred: None,
+        inferred: Default::default(),
         type_established: false,
     }
 }

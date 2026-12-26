@@ -529,8 +529,7 @@ fn key_operation_unknown_key_and_requested_only() {
 /// joint-throughput workload) keeps its per-key row with exact
 /// counts under its established label — R2 new-site: the complete
 /// creation template establishes on success, so the row carries
-/// `generic_256` and the section versions v7 (inference trips on the
-/// mechanism-bearing signs). No type or size is
+/// `generic_256`. No type or size is
 /// guessed: incomplete triples still row `unknown`. The conflicted
 /// twin keeps the strict guard: a key whose metadata conflicts
 /// never rows and counts `metadata_conflicting` instead.
@@ -644,7 +643,7 @@ fn key_operation_generated_generic_secret_key_rows_with_generic_label() {
                 "the signs are not counted twice"
             );
             let json = crate::key_operation_projection::object_observations_json(&committed);
-            assert_eq!(json["version"], 7, "new-site labels stamp v7");
+            assert_eq!(json["version"], 9);
             assert_eq!(json["key_operations"][0]["metadata_at_use"], "generic_256");
         }
     }
@@ -800,10 +799,7 @@ fn key_operation_first_observed_key_rows_with_unknown_metadata() {
     );
     // The JSON section carries the new label under its new version.
     let json = crate::key_operation_projection::object_observations_json(&committed);
-    assert_eq!(
-        json["version"], 7,
-        "unknown metadata rows stamp v7 (inferred families present)"
-    );
+    assert_eq!(json["version"], 9);
     assert!(
         json["key_operations"]
             .as_array()

@@ -1,24 +1,21 @@
 
 /// End to end (keymeta Tasks 2+3): real SoftHSM RSA signature
 /// lengths flow from BPF-shaped 648-byte END wire records through
-/// the seal into size inference and v7 output. The (mechanism,
+/// the seal into size inference and JSON output. The (mechanism,
 /// length) pairs are observed provider outputs (the probe prints
 /// what C_Sign returned); the test never assumes a length. Each
 /// stage is pinned: the seal settles Value(observed), the reducer
-/// infers RSA with the classified size, and the v7 projection
-/// renders the inferred size at version 7. Absent build/run
+/// infers RSA with the classified size, and the projection renders
+/// the inferred size.
 /// prerequisites skip explicitly; anything failing afterwards fails
 /// the lane.
 #[test]
-fn keymeta_softhsm_sign_lengths_flow_from_wire_to_v7() {
-    use crate::key_operation_projection::{
-        KeyAggRow, ObjectObservations, ObsStatus, inferred_size_json, key_row_json,
-        observations_version,
-    };
+fn keymeta_softhsm_sign_lengths_flow_from_wire_to_json() {
+    use crate::key_operation_projection::{KeyAggRow, ObjectObservations, ObsStatus, inferred_size_json, key_row_json};
     let missing = ledger_prerequisites();
     if !missing.is_empty() {
         eprintln!(
-            "SKIP keymeta_softhsm_sign_lengths_flow_from_wire_to_v7: missing {}",
+            "SKIP keymeta_softhsm_sign_lengths_flow_from_wire_to_json: missing {}",
             missing.join(", ")
         );
         return;
@@ -141,7 +138,7 @@ fn keymeta_softhsm_sign_lengths_flow_from_wire_to_v7() {
             },
             "completions": observed.len() as u64,
         }),
-        "v7 renders the inferred size"
+        "the section renders the inferred size"
     );
     let counters = keyuse
         .aggregates()
@@ -161,7 +158,7 @@ fn keymeta_softhsm_sign_lengths_flow_from_wire_to_v7() {
         unknown: counters.unknown,
         active: counters.active,
         key_join_lost: counters.key_join_lost,
-        inferred: Some(keys.clone()),
+        inferred: keys.clone(),
         type_established: false,
     };
     let mut observations = ObjectObservations::unavailable(1, "none");
@@ -169,35 +166,27 @@ fn keymeta_softhsm_sign_lengths_flow_from_wire_to_v7() {
     observations.reason = "none";
     observations.key_operations = vec![row];
     assert_eq!(
-        observations_version(&observations),
-        7,
-        "inferred content emits v7"
-    );
-    assert_eq!(
         key_row_json(&observations.key_operations[0])["inferred_size"],
         rendered,
-        "the v7 row carries the rendered size"
+        "the row carries the rendered size"
     );
 }
 
 // ---------------------------------------------------------------------------
-// Keymeta Task 3 (R2 RED): v7 contract twins (schema pins, closed JSON
-// shapes, version trigger, revision bytes). The GREEN commit renders
-// them; the rendering twins fail until then.
+// Keymeta Task 3: contract twins (schema pins, closed JSON shapes,
+// revision bytes).
 // ---------------------------------------------------------------------------
 
-/// The v7 schema pins the inferred-keys contract: 15 proved-row keys
-/// (frozen 13 plus the pair), the closed inferred shapes with exact
-/// enums, and the section version constant.
+/// The schema pins the inferred-keys contract: 15 proved-row keys, the
+/// closed inferred shapes with exact enums, and the section version
+/// constant.
 #[test]
-fn key_operation_schema_v7_pins_inferred_keys() {
-    use crate::key_operation_projection::contract::{
-        INFERRED_FAMILY_KEYS, INFERRED_SIZE_KEYS, KEY_ROW_KEYS, KEY_ROW_KEYS_V7,
-    };
+fn key_operation_schema_pins_inferred_keys() {
+    use crate::key_operation_projection::contract::{INFERRED_FAMILY_KEYS, INFERRED_SIZE_KEYS, KEY_ROW_KEYS};
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let schema: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(
-            root.join("docs/schema/inventory-v1-object-observations-v7.schema.json"),
+            root.join("docs/schema/inventory-v1-object-observations.schema.json"),
         )
         .unwrap(),
     )
@@ -233,12 +222,11 @@ fn key_operation_schema_v7_pins_inferred_keys() {
                 .collect(),
         )
     };
-    assert_eq!(schema["properties"]["version"]["const"], 7);
-    assert_eq!(KEY_ROW_KEYS.len(), 13, "frozen v1-v6 row keys");
+    assert_eq!(schema["properties"]["version"]["const"], 9);
     assert_eq!(
         required("/$defs/key_row/required"),
-        table(&KEY_ROW_KEYS_V7),
-        "v7 rows require all 15 keys"
+        table(&KEY_ROW_KEYS),
+        "rows require all 15 keys"
     );
     assert_eq!(
         required("/$defs/inferred_family/required"),
@@ -321,150 +309,52 @@ fn key_operation_schema_v7_pins_inferred_keys() {
     );
 }
 
-/// The v9 schema pins the same-thread nested contract: version
-/// constant 9, the seven-member unknown-reason enum (the frozen six
-/// plus `same_thread_nested`), the gap enum plus the precise
-/// internal gap, and otherwise v7-identical shapes. The v1 and v7
-/// files stay frozen and forbid the new reason.
+/// The schema carries the whole unknown-reason vocabulary, with
+/// `same_thread_nested` on rows and gaps.
 #[test]
-fn key_operation_schema_v9_pins_same_thread_nested_reason() {
+fn key_operation_schema_pins_same_thread_nested_reason() {
     use crate::key_operation_projection::contract::UNKNOWN_REASONS;
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let read = |name: &str| -> serde_json::Value {
-        serde_json::from_str(&std::fs::read_to_string(root.join(name)).expect("schema file reads"))
-            .expect("schema parses")
-    };
-    let v1 = read("docs/schema/inventory-v1-object-observations.schema.json");
-    let v7 = read("docs/schema/inventory-v1-object-observations-v7.schema.json");
-    let v9 = read("docs/schema/inventory-v1-object-observations-v9.schema.json");
-    let sorted = |values: Vec<String>| -> Vec<String> {
-        let mut owned = values;
-        owned.sort();
-        owned
-    };
-    let table =
-        |keys: &[&str]| -> Vec<String> { sorted(keys.iter().map(|key| key.to_string()).collect()) };
-    let values = |schema: &serde_json::Value, pointer: &str| -> Vec<String> {
-        sorted(
-            schema
-                .pointer(pointer)
-                .expect("pointer present")
-                .as_array()
-                .expect("array")
-                .iter()
-                .filter_map(|value| value.as_str().map(str::to_string))
-                .collect(),
+    let schema: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            root.join("docs/schema/inventory-v1-object-observations.schema.json"),
         )
+        .expect("schema file reads"),
+    )
+    .expect("schema parses");
+    let values = |pointer: &str| -> Vec<String> {
+        let mut values: Vec<String> = schema
+            .pointer(pointer)
+            .expect("pointer present")
+            .as_array()
+            .expect("array")
+            .iter()
+            .filter_map(|value| value.as_str().map(str::to_string))
+            .collect();
+        values.sort();
+        values
     };
-    assert_eq!(v9["properties"]["version"]["const"], 9);
-    assert_eq!(
-        values(&v9, "/$defs/unknown_reason/enum"),
-        table(&UNKNOWN_REASONS),
-        "v9 carries the full seven-member reason enum"
-    );
-    assert!(values(&v9, "/$defs/unknown_reason/enum").contains(&"same_thread_nested".to_string()));
-    assert!(
-        !values(&v7, "/$defs/unknown_reason/enum").contains(&"same_thread_nested".to_string()),
-        "v7 stays frozen without the new reason"
-    );
-    assert!(
-        !values(&v1, "/$defs/unknown_reason/enum").contains(&"same_thread_nested".to_string()),
-        "v1 stays frozen without the new reason"
-    );
-    assert!(
-        !values(&v1, "/$defs/gap_reason/enum").contains(&"same_thread_nested".to_string()),
-        "v1 stays frozen without the new gap"
-    );
-    assert_eq!(
-        values(&v1, "/$defs/unknown_reason/enum").len(),
-        6,
-        "v1 keeps the six ordinary unknown reasons"
-    );
-    // The gap vocabulary gains the two v9-only gaps (the nested
-    // gap and the refused mechanism-detail gap) and nothing else.
-    let mut v7_gaps = values(&v7, "/$defs/gap_reason/enum");
-    v7_gaps.push("same_thread_nested".to_string());
-    v7_gaps.push("unknown_mechanism_rows_refused".to_string());
-    v7_gaps.sort();
-    assert_eq!(
-        values(&v9, "/$defs/gap_reason/enum"),
-        v7_gaps,
-        "v9 gaps are v7 gaps plus the two v9-only gaps"
-    );
-    // Every other vocabulary and required-key list is v7-identical,
-    // except the unknown-row keys (v9 adds `mechanisms`, pinned by
-    // the unknown-mechanism schema test).
-    for pointer in [
-        "/required",
-        "/$defs/key_row/required",
-        "/$defs/object_row/required",
-        "/$defs/session_row/required",
-        "/$defs/gap_row/required",
-        "/$defs/category/enum",
-        "/$defs/role/enum",
-        "/$defs/unit/enum",
-        "/$defs/metadata_label/enum",
-    ] {
-        assert_eq!(
-            v9.pointer(pointer),
-            v7.pointer(pointer),
-            "v9 keeps the v7 shape at {pointer}"
+    let mut reasons: Vec<String> = UNKNOWN_REASONS.iter().map(|key| key.to_string()).collect();
+    reasons.sort();
+    assert_eq!(values("/$defs/unknown_reason/enum"), reasons);
+    for gap in ["same_thread_nested", "unknown_mechanism_rows_refused"] {
+        assert!(
+            values("/$defs/gap_reason/enum").contains(&gap.to_string()),
+            "{gap} is a named gap"
         );
     }
 }
 
-/// A v1-tagged document carrying the v9-only reason fails v1
-/// validation, while real nested output passes v9: the frozen v1
-/// file forbids `same_thread_nested` in both the unknown-reason and
-/// gap-reason enums, and only the v9 file admits it. The v1 half
-/// injects the reason into the frozen golden (otherwise v1-valid, so
-/// the refusal names the enum); the v9 half renders a real nested
-/// commit through the edge and reducer, never hand-built JSON.
+/// A real nested commit, through the edge and reducer and never
+/// hand-built JSON, validates against the schema and names the reason.
 #[test]
-fn key_operation_schema_v1_refuses_same_thread_nested_while_v9_accepts() {
+fn key_operation_schema_accepts_a_real_nested_commit() {
     use crate::discovery::caller_registry::instance_input::RegistryInstanceId;
     use crate::key_operation_projection::object_observations_json;
     use crate::key_operation_projection::producer::commit;
     use crate::keymeta::CompletionEvidence;
     use crate::semantics_key_use::KeyUseReducer;
-    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let v1_schema: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(
-            root.join("docs/schema/inventory-v1-object-observations.schema.json"),
-        )
-        .expect("v1 schema reads"),
-    )
-    .expect("v1 schema parses");
-    let v1_validator = jsonschema::options()
-        .build(&v1_schema)
-        .expect("v1 schema builds");
-    let golden: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(
-            root.join("tests/fixtures/key-operations/object-observations.json"),
-        )
-        .expect("golden reads"),
-    )
-    .expect("golden parses");
-    assert!(
-        v1_validator.is_valid(&golden),
-        "the untouched golden stays v1-valid"
-    );
-    let mut nested_unknown = golden.clone();
-    nested_unknown["unknown_key_operations"][0]["reason"] =
-        serde_json::Value::String("same_thread_nested".to_string());
-    assert!(
-        !v1_validator.is_valid(&nested_unknown),
-        "v1 refuses the v9-only unknown reason at version 1"
-    );
-    let mut nested_gap = golden.clone();
-    nested_gap["gaps"]["rows"][0]["reason"] =
-        serde_json::Value::String("same_thread_nested".to_string());
-    assert!(
-        !v1_validator.is_valid(&nested_gap),
-        "v1 refuses the v9-only gap reason at version 1"
-    );
-    // The same machine string on real nested output validates under
-    // v9: an internal sign terminal through the real edge and
+    // Real nested output: an internal sign terminal through the edge and
     // reducer into a committed section.
     let instance = RegistryInstanceId::from_raw(3);
     let mut edge = EdgeSemantics::default();
@@ -500,18 +390,18 @@ fn key_operation_schema_v1_refuses_same_thread_nested_while_v9_accepts() {
             .any(|row| row["category"] == "sign" && row["reason"] == "same_thread_nested"),
         "the rendered section names the nested row"
     );
-    assert_valid_v9_section(&rendered);
+    assert_valid_section(&rendered);
 }
 
-/// The v7 size-detail linkage is closed: `detail`/`conflict_detail`
+/// The size-detail linkage is closed: `detail`/`conflict_detail`
 /// reference the one closed `size_detail` shape, so a malformed
 /// detail cannot validate.
 #[test]
-fn key_operation_schema_v7_detail_references_closed_shape() {
+fn key_operation_schema_detail_references_closed_shape() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let schema: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(
-            root.join("docs/schema/inventory-v1-object-observations-v7.schema.json"),
+            root.join("docs/schema/inventory-v1-object-observations.schema.json"),
         )
         .unwrap(),
     )
@@ -538,10 +428,10 @@ fn key_operation_schema_v7_detail_references_closed_shape() {
     );
 }
 
-/// Proved rows render the closed v7 shapes exactly, with conflict
-/// keys omitted unless present.
+/// Proved rows render the closed inferred shapes exactly, with
+/// conflict keys omitted unless present.
 #[test]
-fn key_row_json_v7_renders_inferred_keys() {
+fn key_row_json_renders_inferred_keys() {
     use crate::key_operation_projection::{KeyAggRow, key_row_json};
     use crate::semantics_key_use::{FamilyState, SizeState};
     let row = KeyAggRow {
@@ -558,7 +448,7 @@ fn key_row_json_v7_renders_inferred_keys() {
         unknown: 0,
         active: 0,
         key_join_lost: 0,
-        inferred: Some(RowInference {
+        inferred: RowInference {
             family: FamilyState {
                 status: InferredStatus::Conflicting,
                 value: Some(KeyFamily::Rsa),
@@ -593,7 +483,7 @@ fn key_row_json_v7_renders_inferred_keys() {
                 rsa_further_seen: [0; 32],
                 wrapped_further_seen: None,
             },
-        }),
+        },
         type_established: false,
     };
     let rendered = key_row_json(&row);
@@ -636,7 +526,7 @@ fn key_row_json_v7_renders_inferred_keys() {
     // Unknown renders null details with no reason key and no conflict
     // keys; valued-only rows omit conflict and further keys.
     let row = KeyAggRow {
-        inferred: Some(RowInference {
+        inferred: RowInference {
             family: FamilyState {
                 status: InferredStatus::Unknown,
                 value: None,
@@ -665,7 +555,7 @@ fn key_row_json_v7_renders_inferred_keys() {
                 rsa_further_seen: [0; 32],
                 wrapped_further_seen: None,
             },
-        }),
+        },
         ..row
     };
     let rendered = key_row_json(&row);
@@ -709,7 +599,7 @@ fn key_row_json_revision_changes_bytes() {
         unknown: 0,
         active: 0,
         key_join_lost: 0,
-        inferred: Some(RowInference {
+        inferred: RowInference {
             family: FamilyState {
                 status: InferredStatus::Inferred,
                 value: Some(KeyFamily::Rsa),
@@ -738,85 +628,13 @@ fn key_row_json_revision_changes_bytes() {
                 rsa_further_seen: [0; 32],
                 wrapped_further_seen: None,
             },
-        }),
+        },
         type_established: false,
     };
     let before = serde_json::to_string(&key_row_json(&row(Some(2048)))).unwrap();
     let after = serde_json::to_string(&key_row_json(&row(Some(3072)))).unwrap();
     assert_ne!(before, after, "valued transitions change row bytes");
     assert!(before.contains("2048"), "the class renders:\n{before}");
-}
-
-/// The section version is v7 exactly when a row carries non-blank
-/// inferred content; the off-mode hint alone never triggers it.
-#[test]
-fn observations_version_v7_triggers_on_inferred_content() {
-    use crate::key_operation_projection::{
-        KeyAggRow, ObjectObservations, ObsStatus, observations_version,
-    };
-    use crate::semantics_key_use::{FamilyState, SizeState};
-    let row = |inferred: Option<RowInference>| KeyAggRow {
-        instance: "i3".to_string(),
-        object: 7,
-        category: "sign",
-        role: "key",
-        metadata_at_use: "unknown",
-        unit: "operations",
-        started: 1,
-        completed: 1,
-        failed: 0,
-        cancelled: 0,
-        unknown: 0,
-        active: 0,
-        key_join_lost: 0,
-        inferred,
-        type_established: false,
-    };
-    let version_of = |rows: Vec<KeyAggRow>| {
-        let mut observations = ObjectObservations::unavailable(1, "none");
-        observations.status = ObsStatus::Populated;
-        observations.reason = "none";
-        observations.key_operations = rows;
-        observations_version(&observations)
-    };
-    // Valued family alone emits v7.
-    assert_eq!(
-        version_of(vec![row(Some(RowInference {
-            family: FamilyState {
-                status: InferredStatus::Inferred,
-                value: Some(KeyFamily::Rsa),
-                completions: 1,
-                value_completions: 1,
-                conflict_value: None,
-                conflict_completions: 0,
-                further: 0,
-                reason: None,
-                further_seen: 0,
-            },
-            size: SizeState::default(),
-        }))]),
-        7
-    );
-    // Blank rows and the off-mode hint alone stay below v7 (the
-    // unknown metadata label pins v4, frozen and unrelated).
-    assert_eq!(version_of(vec![row(None)]), 4);
-    assert_eq!(
-        version_of(vec![row(Some(RowInference {
-            family: FamilyState::default(),
-            size: SizeState {
-                status: InferredStatus::Unknown,
-                detail: None,
-                completions: 0,
-                conflict_detail: None,
-                further: 0,
-                reason: Some(crate::keymeta::REASON_SIZE_INFERENCE_OFF),
-                further_seen: Vec::new(),
-                rsa_further_seen: [0; 32],
-                wrapped_further_seen: None,
-            },
-        }))]),
-        4
-    );
 }
 
 // ---------------------------------------------------------------------------

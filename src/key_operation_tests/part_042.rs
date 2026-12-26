@@ -178,7 +178,7 @@ fn keymeta_corroboration_mismatch_counts() {
 
 /// A receipt-less completion partitions unknown; its length
 /// disagreement feeds no mismatch counter (residuals attach to
-/// rows, and the gap must never escape a v7 section).
+/// rows).
 #[test]
 fn keymeta_receiptless_mismatched_completion_counts_no_mismatch() {
     let mut ctx = KeymetaCtx::new();
@@ -662,8 +662,8 @@ fn keymeta_kem_lengths_name_parameter_sets() {
 /// The NSS vendor encapsulate/decapsulate id rows proved end to
 /// end: a receipt-bound `C_DecapsulateKey` with mechanism
 /// `0xCE53_4381` and a 1088-octet length infers ML-KEM-768 on the
-/// proved row (family `ml_kem`, set `ml_kem_768`) and promotes the
-/// section to v7 — the vendor-id twin of the standard-ML-KEM
+/// proved row (family `ml_kem`, set `ml_kem_768`), and the
+/// section publishes it — the vendor-id twin of the standard-ML-KEM
 /// proved path.
 #[test]
 fn nss_vendor_decapsulate_rows_proved_mlkem768() {
@@ -718,7 +718,7 @@ fn nss_vendor_decapsulate_rows_proved_mlkem768() {
     let row = &committed.key_operations[0];
     assert_eq!(row.category, "decapsulate");
     assert_eq!(row.role, "decapsulation_key");
-    let row_inferred = row.inferred.as_ref().expect("the proved row infers");
+    let row_inferred = &row.inferred;
     assert_eq!(row_inferred.family.value, Some(KeyFamily::MlKem));
     assert_eq!(
         row_inferred
@@ -734,13 +734,8 @@ fn nss_vendor_decapsulate_rows_proved_mlkem768() {
             EvidenceTag::DecapsulateInput,
         ))
     );
-    assert_eq!(
-        crate::key_operation_projection::observations_version(&committed),
-        7,
-        "inferred content promotes its section to v7"
-    );
     let section = object_observations_json(&committed);
-    assert_eq!(section["version"], 7);
+    assert_eq!(section["version"], 9);
     assert_eq!(
         section["key_operations"][0]["inferred_family"]["value"],
         "ml_kem"

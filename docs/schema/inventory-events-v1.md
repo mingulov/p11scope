@@ -67,17 +67,16 @@ Every line carries the same envelope plus its `kind`-specific `event`:
 
 - `object_observed` (additive): one object view as the snapshot
   `objects[]` row verbatim, keyed by capture-local `object`:
-  `{revision, row}` plus the additive `version` (the H9 section
-  version governing the row's role/creation vocabularies; absent
-  means 1 — pre-6.07c producers emit v1 rows only). `revision` is
+  `{revision, row}` plus `version` (the section version of the row's
+  shape, always 9). `revision` is
   the publication revision of the row's last change; the pass
   marker's `object_revision` names the current revision, and
-  unchanged rows persist client-side below it. Consumers dispatch
-  vocabularies per row version and refuse unknown versions.
+  unchanged rows persist client-side below it. Consumers refuse
+  other versions.
 - `key_operations_observed` (additive): one proved-key aggregate or
   unknown-key summary as the snapshot row verbatim:
-  `{revision, bucket, row}` plus the additive `version` (as in
-  `object_observed`: the row's H9 section version, absent means 1)
+  `{revision, bucket, row}` plus `version` (as in
+  `object_observed`)
   with `bucket` `known` (keyed by instance,
   object, category, role and metadata label) or `unknown` (keyed by
   category and reason). A revision bump alone re-emits nothing: rows
@@ -194,8 +193,8 @@ Every line carries the same envelope plus its `kind`-specific `event`:
   Every `pass_committed` also carries `object_revision` (the current
   object publication revision; unchanged rows persist client-side
   below it), `object_status` (that publication's status) and the
-  additive `object_version` (that publication's H9 section version;
-  absent means 1). Consumers refuse unknown versions.
+  `object_version` (that publication's section version, always 9).
+  Consumers refuse other versions.
 - `totals` (additive): `{pass, passes, callers, modules, edges,
   instances, semantic_edges, gaps, gaps_suppressed,
   pending_aggregates, refusals,

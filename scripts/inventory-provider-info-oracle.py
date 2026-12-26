@@ -48,7 +48,7 @@ LEDGER_SCHEMA = "p11scope/provider-info-ledger/v1"
 FORBIDDEN_KEY_SUBSTRINGS = ("serial", "label")
 
 # Exact row key sets from the frozen consumer contract
-# (docs/schema/inventory-v1-object-observations-v8.schema.json,
+# (docs/schema/inventory-v1-provider-observations.schema.json,
 # additionalProperties false) and docs/schema/inventory-v1.md. Any
 # key outside base + approved-optionals is refused before value
 # comparisons, so privacy-excluded bytes (serial, label, session

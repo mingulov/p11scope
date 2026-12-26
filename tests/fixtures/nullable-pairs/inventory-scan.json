@@ -940,7 +940,7 @@
   "object_observations": {
     "budgets": {
       "allocation_refused": false,
-      "encoded_bytes": 409,
+      "encoded_bytes": 427,
       "key_rows": {
         "limit": 65536,
         "occupied": 0,
@@ -966,8 +966,9 @@
     "revision": 1,
     "sessions": [],
     "status": "unavailable",
+    "unattributed": [],
     "unknown_key_operations": [],
-    "version": 1
+    "version": 9
   },
   "observation": {
     "ended_ns": 2000000,

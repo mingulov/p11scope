@@ -4,7 +4,7 @@
 //! projection and its three consumers' shared contract.
 //!
 //! [`ObjectObservations`] is the frozen `object_observations`
-//! section (version 1) of `p11scope/inventory/v1`: status, sessions,
+//! section (version 9) of `p11scope/inventory/v1`: status, sessions,
 //! objects, proved-key aggregates, unknown-key summaries, gaps and
 //! budgets. JSON, JSONL and the dashboard render from this type
 //! only — never from live reducers, friendly labels or raw tails.
@@ -29,50 +29,9 @@ pub(crate) use json::*;
 /// reducer enforces.
 pub(crate) const KEY_OP_ROW_CAPACITY: usize = 65_536;
 
-/// Frozen section version. Consumers reject unknown versions.
-pub(crate) const OBSERVATIONS_VERSION: u8 = 1;
-/// H9 section version 2: v1 plus the KEM role/creation labels. The
-/// renderer emits v2 only when KEM content is present; v1 output is
-/// byte-stable.
-pub(crate) const OBSERVATIONS_VERSION_V2: u8 = 2;
-/// Section version 3: v2 vocabulary plus the `unattributed`
-/// counters. The renderer emits v3 only when at least one count is
-/// nonzero; fully attributed output stays byte-stable v1/v2.
-pub(crate) const OBSERVATIONS_VERSION_V3: u8 = 3;
-/// Section version 4: v3 vocabulary plus the `unknown` metadata
-/// label on per-key rows (DEMO-4 late attach: a first-observed key
-/// whose type/size were never established in the observed window).
-/// The renderer emits v4 only when such a row is present; the
-/// `unattributed` key is then always present (possibly empty).
-pub(crate) const OBSERVATIONS_VERSION_V4: u8 = 4;
-/// Section version 5 (F16, 7.05 PQC): v4 vocabulary plus the
-/// eighteen PQC parameter-set labels and the `parameter_set` key in
-/// the requested/established/query metadata blocks. The renderer
-/// emits v5 exactly when PQC content is present; v1–v4 output stays
-/// byte-stable.
-pub(crate) const OBSERVATIONS_VERSION_V5: u8 = 5;
-/// Section version 6 (R2 new-site): v5 vocabulary plus the HKDF and
-/// generic-secret size labels, the Montgomery/Edwards curve labels,
-/// the CKK_HKDF key-type code, the 12/48 value lengths and the new
-/// curve names. The renderer emits v6 exactly when such content is
-/// present; v1–v5 output stays byte-stable.
-pub(crate) const OBSERVATIONS_VERSION_V6: u8 = 6;
-/// Section version 7 (keymeta inferred keys): v6 vocabulary plus the
-/// `inferred_family`/`inferred_size` row keys. The renderer emits v7
-/// exactly when a row carries non-blank inferred content or a
-/// v7-only gap does; v1–v6 output stays byte-stable.
-pub(crate) const OBSERVATIONS_VERSION_V7: u8 = 7;
-/// Section version 9 (unknown-row mechanism detail, same-thread
-/// nested re-entry): v7 vocabulary plus the `mechanisms` key on
-/// unknown-key rows (by-number terminal counts per observed
-/// mechanism id), the `unknown_mechanism_rows_refused` gap, and the
-/// `same_thread_nested` unknown-key and gap reasons. Version 8 is
-/// taken by the separate Task 7 provider section (shared allocator,
-/// spec §10.1). The renderer emits v9 exactly when an unknown row
-/// carries v9-only content or a v9-only gap does; v1–v7 output stays
-/// byte-stable. The nested terminal never binds its inner call to
-/// a key.
-pub(crate) const OBSERVATIONS_VERSION_V9: u8 = 9;
+/// The one version of the section. Consumers refuse any other
+/// (version 8 is the provider section).
+pub(crate) const OBSERVATIONS_VERSION: u8 = 9;
 /// The named reason an unseen metadata field carries at v6 when its
 /// creation template carried more than the eight observed cells
 /// (controller KEYMETA-T1 rulings 2026-11-16, ruling 2). The closed
@@ -177,11 +136,11 @@ impl ObsStatus {
 /// (u16 scalar or finite curve name — never key material). Exactly
 /// one of `scalar` / `curve` applies per field kind. `source` names
 /// the proof behind an established value (`query` or
-/// `creation_success`); it renders only at section version 6+ and is
+/// `creation_success`); it is
 /// `None` for every other state. `reason` names why a field stays
 /// unknown — or, for a mismatched Edwards/Montgomery curve, why its
-/// key type stays unlabeled (the closed three-member vocabulary); it
-/// renders only at v6+ and is `None` for every other field.
+/// key type stays unlabeled (the closed four-member vocabulary); it
+/// is `None` for every other field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct MetadataField {
     pub status: &'static str,
@@ -191,9 +150,7 @@ pub(crate) struct MetadataField {
     pub reason: Option<&'static str>,
 }
 
-/// The seven fixed metadata slots, requested or established. The
-/// `parameter_set` slot renders only at v5+ (see
-/// [`observations_version`]); v1–v4 sections carry the six frozen keys.
+/// The seven fixed metadata slots, requested or established.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct MetadataBlock {
     pub class: MetadataField,
@@ -205,8 +162,7 @@ pub(crate) struct MetadataBlock {
     pub parameter_set: MetadataField,
 }
 
-/// One query outcome per field (latest status, not validity). The
-/// `parameter_set` outcome renders only at v5+.
+/// One query outcome per field (latest status, not validity).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct QueriesBlock {
     pub class: &'static str,
@@ -216,66 +172,6 @@ pub(crate) struct QueriesBlock {
     pub modulus_bits: &'static str,
     pub ec_params: &'static str,
     pub parameter_set: &'static str,
-}
-
-/// Whether a `metadata_at_use`/object label is one of the eighteen
-/// F16 PQC parameter-set labels. The single version trigger behind
-/// v5 sections; the contract test pins agreement with
-/// `contract::METADATA_LABELS_V5`.
-pub(crate) fn is_pqc_metadata_label(label: &str) -> bool {
-    matches!(
-        label,
-        "ml_dsa_44"
-            | "ml_dsa_65"
-            | "ml_dsa_87"
-            | "ml_kem_512"
-            | "ml_kem_768"
-            | "ml_kem_1024"
-            | "slh_dsa_sha2_128s"
-            | "slh_dsa_shake_128s"
-            | "slh_dsa_sha2_128f"
-            | "slh_dsa_shake_128f"
-            | "slh_dsa_sha2_192s"
-            | "slh_dsa_shake_192s"
-            | "slh_dsa_sha2_192f"
-            | "slh_dsa_shake_192f"
-            | "slh_dsa_sha2_256s"
-            | "slh_dsa_shake_256s"
-            | "slh_dsa_sha2_256f"
-            | "slh_dsa_shake_256f"
-    )
-}
-
-/// Whether a `metadata_at_use`/object label is one of the sixteen
-/// R2 new-site labels. Part of the version trigger behind v6
-/// sections; the contract test pins agreement with
-/// `contract::METADATA_LABELS_V6`.
-pub(crate) fn is_newsite_metadata_label(label: &str) -> bool {
-    matches!(
-        label,
-        "x25519"
-            | "x448"
-            | "ed25519"
-            | "ed448"
-            | "hkdf_96"
-            | "hkdf_128"
-            | "hkdf_192"
-            | "hkdf_256"
-            | "hkdf_384"
-            | "hkdf_other"
-            | "generic_96"
-            | "generic_128"
-            | "generic_192"
-            | "generic_256"
-            | "generic_384"
-            | "generic_other"
-    )
-}
-
-/// Whether an `ec_params` block curve name is one of the four R2
-/// new-site names. Part of the version trigger behind v6 sections.
-pub(crate) fn is_newsite_curve_name(name: &str) -> bool {
-    matches!(name, "x25519" | "x448" | "ed25519" | "ed448")
 }
 
 /// One session row: public id, origin, status. No instance: the
@@ -311,7 +207,7 @@ pub(crate) struct ObjectRow {
     pub accessing_sessions: u64,
     /// The creation template carried more than the eight observed
     /// cells. Internal only (JSON carries the per-field reasons):
-    /// feeds the `-v` truncation count and the v6 trigger.
+    /// feeds the `-v` truncation count.
     pub creation_truncated: bool,
 }
 
@@ -342,10 +238,8 @@ pub(crate) struct KeyAggRow {
     pub unknown: u64,
     pub active: u64,
     pub key_join_lost: u64,
-    /// v7 inferred keys (§10.2): `Some` on every proved row of a v7
-    /// section (blank states render unknown), `None` below v7, so
-    /// v1–v6 rows keep the frozen 13 keys byte-stable.
-    pub inferred: Option<crate::semantics_key_use::RowInference>,
+    /// Inferred keys (§10.2); blank states render unknown.
+    pub inferred: crate::semantics_key_use::RowInference,
     /// Frozen key-type evidence at use (keymeta §4.5 left side):
     /// `true` when any contributing receipt's join-time snapshot
     /// established a key type, even without a combined label (an

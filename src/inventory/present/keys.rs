@@ -346,10 +346,7 @@ pub(super) fn partition_inferred(
     if row.completed == 0 {
         return;
     }
-    let Some(inferred) = row.inferred.as_ref() else {
-        partition.unknown = partition.unknown.saturating_add(row.completed);
-        return;
-    };
+    let inferred = &row.inferred;
     if inferred.family.status == InferredStatus::Conflicting
         || inferred.size.status == InferredStatus::Conflicting
     {
@@ -451,7 +448,7 @@ pub(super) fn inferred_row_detail(
 ) -> Option<String> {
     use crate::keymeta::{family_display, reason_display, size_verbose};
     use crate::semantics_key_use::InferredStatus;
-    let inferred = row.inferred.as_ref()?;
+    let inferred = &row.inferred;
     let mut fragments = Vec::new();
     match inferred.family.status {
         InferredStatus::Inferred => {

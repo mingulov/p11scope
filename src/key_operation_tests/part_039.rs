@@ -1,17 +1,13 @@
 
-/// R2 new-site: the section version follows the content. A scene
-/// whose HKDF key is created in-window (complete finite template, no
-/// query) renders v7 (promotion plus inference) with the HKDF label
-/// on its key row — the promotion path end to end. Keymeta §6/K5:
-/// an old-vocabulary creation (AES-256) renders v7 through the
-/// non-`query` source plus inference; the mechanism-free frozen
-/// twins pin v6 and v1 below.
+/// R2 new-site: a scene whose HKDF key is created in-window
+/// (complete finite template, no query) publishes the HKDF label on
+/// its key row — the promotion path end to end. Keymeta §6/K5: an
+/// old-vocabulary creation (AES-256) carries its non-`query` sources
+/// plus inference.
 #[test]
 fn key_operation_newsite_version_follows_content() {
     use crate::key_operation_projection::producer::commit;
-    use crate::key_operation_projection::{
-        OBSERVATIONS_VERSION_V7, object_observations_json, observations_version,
-    };
+    use crate::key_operation_projection::{object_observations_json};
     use crate::semantics_key_use::KeyUseReducer;
     fn commit_scene(
         request_cells: Vec<(u8, u8, u16)>,
@@ -52,9 +48,8 @@ fn key_operation_newsite_version_follows_content() {
         commit(1, &[&staging], &scene.model.project(), &keyuse)
     }
     let hkdf = commit_scene(vec![(1u8, 1u8, 4u16), (2u8, 1u8, 0x42), (4u8, 1u8, 48u16)]);
-    assert_eq!(observations_version(&hkdf), OBSERVATIONS_VERSION_V7);
     let section = object_observations_json(&hkdf);
-    assert_eq!(section["version"], 7);
+    assert_eq!(section["version"], 9);
     assert_eq!(
         section["key_operations"][0]["metadata_at_use"], "hkdf_384",
         "the key row carries the promoted HKDF label"
@@ -71,12 +66,11 @@ fn key_operation_newsite_version_follows_content() {
         established["key_type"]["source"], "creation_success",
         "the promoted HKDF type carries its source"
     );
-    // Old-vocabulary creation renders v7 (non-`query` sources plus
-    // inference): the established block carries non-`query` sources.
+    // Old-vocabulary creation: the established block carries
+    // non-`query` sources.
     let aes = commit_scene(vec![(1u8, 1u8, 4u16), (2u8, 1u8, 0x1f), (4u8, 1u8, 32u16)]);
-    assert_eq!(observations_version(&aes), OBSERVATIONS_VERSION_V7);
     let promoted = object_observations_json(&aes);
-    assert_eq!(promoted["version"], 7);
+    assert_eq!(promoted["version"], 9);
     assert_eq!(
         promoted["key_operations"][0]["metadata_at_use"], "aes_256",
         "the key row carries the promoted AES label"
@@ -85,9 +79,8 @@ fn key_operation_newsite_version_follows_content() {
         promoted["objects"][0]["established"]["value_len"]["source"],
         "creation_success"
     );
-    // Control: a query-established AES scene renders v7 (the sign
-    // infers) with four-key metadata fields; the mechanism-free
-    // frozen twin pins v1 with two-key fields.
+    // Control: a query-established AES scene (the sign infers)
+    // carries four-key metadata fields.
     let mut scene = JointScene::new();
     let bootstrap = scene.bootstrap();
     let mut staging = JointStaging::select_joint(Some(&bootstrap));
@@ -130,9 +123,8 @@ fn key_operation_newsite_version_follows_content() {
         &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
     );
     let control = commit(1, &[&staging], &scene.model.project(), &keyuse);
-    assert_eq!(observations_version(&control), OBSERVATIONS_VERSION_V7);
     let section = object_observations_json(&control);
-    assert_eq!(section["version"], 7);
+    assert_eq!(section["version"], 9);
     assert_eq!(
         section["key_operations"][0]["metadata_at_use"], "aes_256",
         "the control row proves the scene is live"
@@ -160,7 +152,7 @@ fn key_operation_newsite_version_follows_content() {
                     "status".to_string(),
                     "value".to_string()
                 ],
-                "v7 {block}.{field} carries v6 source keys"
+                "{block}.{field} carries the source keys"
             );
         }
     }
@@ -169,14 +161,12 @@ fn key_operation_newsite_version_follows_content() {
 /// Keymeta §6 Edwards/Montgomery join (controller KEYMETA-T1 rulings
 /// 2026-11-16, ruling 1), end to end: a private Montgomery key
 /// created with the X25519 curve label in-window renders `x25519`
-/// on its object view and key row — v7 with a sign, v6 for the
+/// on its object view and key row, with a sign and for the
 /// creation/query-only twin.
 #[test]
 fn key_operation_newsite_montgomery_labels_end_to_end() {
     use crate::key_operation_projection::producer::commit;
-    use crate::key_operation_projection::{
-        OBSERVATIONS_VERSION_V7, object_observations_json, observations_version,
-    };
+    use crate::key_operation_projection::{object_observations_json};
     use crate::semantics_key_use::KeyUseReducer;
     let mut scene = JointScene::new();
     let bootstrap = scene.bootstrap();
@@ -212,9 +202,8 @@ fn key_operation_newsite_montgomery_labels_end_to_end() {
         &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
     );
     let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
-    assert_eq!(observations_version(&committed), OBSERVATIONS_VERSION_V7);
     let section = object_observations_json(&committed);
-    assert_eq!(section["version"], 7);
+    assert_eq!(section["version"], 9);
     assert_eq!(
         section["objects"][0]["label"], "x25519",
         "the created Montgomery view labels without a query"
@@ -234,8 +223,7 @@ fn key_operation_newsite_montgomery_labels_end_to_end() {
 }
 
 /// Keymeta §6/K5 source twin: requested blocks never carry a
-/// source — on every field, at section v6, even beside promoted
-/// established facts.
+/// source — on every field, even beside promoted established facts.
 #[test]
 fn key_operation_newsite_requested_block_sources_stay_null() {
     use crate::key_operation_projection::object_observations_json;
@@ -260,7 +248,7 @@ fn key_operation_newsite_requested_block_sources_stay_null() {
     );
     let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
     let section = object_observations_json(&committed);
-    assert_eq!(section["version"], 6);
+    assert_eq!(section["version"], 9);
     for field in [
         "class",
         "key_type",
@@ -277,15 +265,13 @@ fn key_operation_newsite_requested_block_sources_stay_null() {
     }
 }
 
-/// Keymeta §6 trigger twin: a query-established new-site curve name
-/// trips section v6 by content, with no label and no
-/// `creation_success` source anywhere.
+/// Keymeta §6 twin: a query-established new-site curve name is
+/// published with no label and no `creation_success` source
+/// anywhere.
 #[test]
-fn key_operation_newsite_curve_name_triggers_v6_without_label() {
+fn key_operation_newsite_curve_name_publishes_without_label() {
     use crate::key_operation_projection::producer::commit;
-    use crate::key_operation_projection::{
-        OBSERVATIONS_VERSION_V6, object_observations_json, observations_version,
-    };
+    use crate::key_operation_projection::{object_observations_json};
     use crate::semantics_key_use::KeyUseReducer;
     let mut scene = JointScene::new();
     let bootstrap = scene.bootstrap();
@@ -313,9 +299,8 @@ fn key_operation_newsite_curve_name_triggers_v6_without_label() {
         },
     );
     let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
-    assert_eq!(observations_version(&committed), OBSERVATIONS_VERSION_V6);
     let section = object_observations_json(&committed);
-    assert_eq!(section["version"], 6);
+    assert_eq!(section["version"], 9);
     assert!(
         section["objects"][0]["label"].is_null(),
         "a curve without a key type never labels"
@@ -330,17 +315,16 @@ fn key_operation_newsite_curve_name_triggers_v6_without_label() {
     );
 }
 
-/// Keymeta §6 trigger twin: requested-only new-site content trips
-/// the v6 shapes (seven-key blocks with per-field source/reason).
-/// Duplicating conflicting sizes promote nothing (no established
-/// value, no source anywhere), but the requested 12 still counts as
-/// new-site content. The conflicted sign use also partitions
-/// unknown with its mechanism id, so the section rides v9.
-/// V6 stays frozen: v1–v7 output without unknown detail is byte-stable.
+/// Keymeta §6 twin: requested-only new-site content publishes the
+/// seven-key blocks with per-field source/reason. Duplicating
+/// conflicting sizes promote nothing (no established value, no
+/// source anywhere), but the requested 12 is still published. The
+/// conflicted sign use also partitions unknown with its mechanism
+/// id.
 #[test]
 fn key_operation_newsite_requested_conflict_without_source() {
     use crate::key_operation_projection::producer::commit;
-    use crate::key_operation_projection::{object_observations_json, observations_version};
+    use crate::key_operation_projection::{object_observations_json};
     use crate::semantics_key_use::KeyUseReducer;
     let mut scene = JointScene::new();
     let bootstrap = scene.bootstrap();
@@ -383,10 +367,6 @@ fn key_operation_newsite_requested_conflict_without_source() {
         &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
     );
     let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
-    assert_eq!(
-        observations_version(&committed),
-        crate::key_operation_projection::OBSERVATIONS_VERSION_V9
-    );
     let section = object_observations_json(&committed);
     assert_eq!(section["version"], 9);
     assert_eq!(
@@ -425,9 +405,7 @@ fn key_operation_newsite_requested_conflict_without_source() {
 #[test]
 fn key_operation_newsite_truncated_template_marks_unseen_size() {
     use crate::key_operation_projection::producer::commit;
-    use crate::key_operation_projection::{
-        OBSERVATIONS_VERSION_V6, object_observations_json, observations_version,
-    };
+    use crate::key_operation_projection::{object_observations_json};
     use crate::semantics_key_use::KeyUseReducer;
     const TRUNCATED: &str = "template truncated (first 8 attributes captured)";
     let mut scene = JointScene::new();
@@ -458,9 +436,8 @@ fn key_operation_newsite_truncated_template_marks_unseen_size() {
         },
     );
     let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
-    assert_eq!(observations_version(&committed), OBSERVATIONS_VERSION_V6);
     let section = object_observations_json(&committed);
-    assert_eq!(section["version"], 6);
+    assert_eq!(section["version"], 9);
     let established = &section["objects"][0]["established"];
     let requested = &section["objects"][0]["requested"];
     for field in [
@@ -508,16 +485,14 @@ fn key_operation_newsite_truncated_template_marks_unseen_size() {
 }
 
 /// Keymeta truncated creation templates (controller KEYMETA-T1
-/// rulings 2026-11-16, ruling 2): truncation itself is v6 content.
+/// rulings 2026-11-16, ruling 2): truncation alone is published.
 /// Nothing here promotes (every observed cell conflicts), labels,
-/// or carries a source — the section still renders v6 so the
-/// truncation reasons are never silently dropped.
+/// or carries a source — the truncation reasons are never silently
+/// dropped.
 #[test]
-fn key_operation_newsite_truncation_alone_triggers_v6() {
+fn key_operation_newsite_truncation_alone_publishes() {
     use crate::key_operation_projection::producer::commit;
-    use crate::key_operation_projection::{
-        OBSERVATIONS_VERSION_V6, object_observations_json, observations_version,
-    };
+    use crate::key_operation_projection::{object_observations_json};
     use crate::semantics_key_use::KeyUseReducer;
     const TRUNCATED: &str = "template truncated (first 8 attributes captured)";
     let mut scene = JointScene::new();
@@ -548,9 +523,8 @@ fn key_operation_newsite_truncation_alone_triggers_v6() {
         },
     );
     let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
-    assert_eq!(observations_version(&committed), OBSERVATIONS_VERSION_V6);
     let section = object_observations_json(&committed);
-    assert_eq!(section["version"], 6);
+    assert_eq!(section["version"], 9);
     assert!(
         section["objects"][0]["label"].is_null(),
         "nothing labels without a promoted fact"
@@ -596,9 +570,7 @@ fn key_operation_newsite_truncation_alone_triggers_v6() {
 #[test]
 fn key_operation_newsite_truncated_template_marks_seen_unsupported_value() {
     use crate::key_operation_projection::producer::commit;
-    use crate::key_operation_projection::{
-        OBSERVATIONS_VERSION_V6, object_observations_json, observations_version,
-    };
+    use crate::key_operation_projection::{object_observations_json};
     use crate::semantics_key_use::KeyUseReducer;
     const TRUNCATED: &str = "template truncated (first 8 attributes captured)";
     const UNSUPPORTED: &str = "template value outside approved finite set";
@@ -637,13 +609,8 @@ fn key_operation_newsite_truncated_template_marks_seen_unsupported_value() {
             },
         );
         let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
-        assert_eq!(
-            observations_version(&committed),
-            OBSERVATIONS_VERSION_V6,
-            "{case}: truncation trips v6"
-        );
         let section = object_observations_json(&committed);
-        assert_eq!(section["version"], 6, "{case}: section v6");
+        assert_eq!(section["version"], 9, "{case}: section version");
         for block in ["requested", "established"] {
             assert_eq!(
                 section["objects"][0][block]["value_len"]["status"], "unknown",
@@ -682,9 +649,7 @@ fn key_operation_newsite_truncated_template_marks_seen_unsupported_value() {
 #[test]
 fn key_operation_newsite_edwards_montgomery_mismatch_carries_reason() {
     use crate::key_operation_projection::producer::commit;
-    use crate::key_operation_projection::{
-        OBSERVATIONS_VERSION_V6, object_observations_json, observations_version,
-    };
+    use crate::key_operation_projection::{object_observations_json};
     use crate::semantics_key_use::KeyUseReducer;
     const CURVE_REASON: &str = "curve unusable for key type";
     for (key_type, curve_code, curve_name, case) in [
@@ -714,13 +679,8 @@ fn key_operation_newsite_edwards_montgomery_mismatch_carries_reason() {
             },
         );
         let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
-        assert_eq!(
-            observations_version(&committed),
-            OBSERVATIONS_VERSION_V6,
-            "{case}: newsite content trips v6"
-        );
         let section = object_observations_json(&committed);
-        assert_eq!(section["version"], 6, "{case}: section v6");
+        assert_eq!(section["version"], 9, "{case}: section version");
         assert!(
             section["objects"][0]["label"].is_null(),
             "{case}: the mismatch stays unlabeled"
@@ -776,9 +736,7 @@ fn key_operation_newsite_edwards_montgomery_mismatch_carries_reason() {
 #[test]
 fn key_operation_newsite_edwards_montgomery_unestablished_carries_reason() {
     use crate::key_operation_projection::producer::commit;
-    use crate::key_operation_projection::{
-        OBSERVATIONS_VERSION_V6, object_observations_json, observations_version,
-    };
+    use crate::key_operation_projection::{object_observations_json};
     use crate::semantics_key_use::KeyUseReducer;
     const CURVE_REASON: &str = "curve unusable for key type";
     for (key_type, case) in [
@@ -803,13 +761,8 @@ fn key_operation_newsite_edwards_montgomery_unestablished_carries_reason() {
             },
         );
         let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
-        assert_eq!(
-            observations_version(&committed),
-            OBSERVATIONS_VERSION_V6,
-            "{case}: creation content trips v6"
-        );
         let section = object_observations_json(&committed);
-        assert_eq!(section["version"], 6, "{case}: section v6");
+        assert_eq!(section["version"], 9, "{case}: section version");
         assert!(
             section["objects"][0]["label"].is_null(),
             "{case}: the missing curve stays unlabeled"

@@ -102,26 +102,23 @@ fn key_operation_schema_contract() {
     );
     assert_eq!(enums("/$defs/unit/enum"), table(&UNIT_LABELS));
     assert_eq!(enums("/$defs/metadata_label/enum"), table(&METADATA_LABELS));
-    // The frozen v1 file predates the v9-only same-thread-nested
-    // reason (versions 1-7 never carry it): v1 carries the six
-    // ordinary unknown reasons and the 52 pre-nested gap reasons,
-    // while the contract tables carry the full producer
-    // vocabularies (seven and 53). The v9 schema file pins the full
-    // sets (`key_operation_schema_v9_pins_same_thread_nested_reason`).
-    let mut v1_unknown: Vec<String> = table(&UNKNOWN_REASONS);
-    v1_unknown.retain(|reason| reason != crate::semantics_key_use::SAME_THREAD_NESTED_REASON);
     assert_eq!(
         enums("/$defs/unknown_reason/enum"),
-        v1_unknown,
-        "v1 stays frozen without the v9-only reason"
+        table(&UNKNOWN_REASONS)
     );
-    let mut v1_gaps: Vec<String> = table(&GAP_REASONS);
-    v1_gaps.retain(|reason| reason != crate::semantics_key_use::SAME_THREAD_NESTED_REASON);
-    assert_eq!(
-        enums("/$defs/gap_reason/enum"),
-        v1_gaps,
-        "v1 stays frozen without the v9-only gap"
+    // The key-use producer names three gaps of its own beside the
+    // model table.
+    let mut gaps = table(&GAP_REASONS);
+    gaps.extend(
+        [
+            "corroboration_mismatch",
+            "unknown_mechanism_rows_refused",
+            "wrapped_park_refused",
+        ]
+        .map(str::to_string),
     );
+    gaps.sort();
+    assert_eq!(enums("/$defs/gap_reason/enum"), gaps);
     assert_eq!(enums("/$defs/query_status/enum"), table(&QUERY_STATUSES));
     assert_eq!(
         defs["row_budget"]["properties"]["limit"],
@@ -261,10 +258,10 @@ fn key_operation_schema_contract() {
     let section = object_observations_json(&r1);
     assert_eq!(
         keys_of(&section),
-        table(&SECTION_KEYS_V3),
+        table(&SECTION_KEYS),
         "rendered section keys"
     );
-    assert_eq!(section["version"], 7);
+    assert_eq!(section["version"], 9);
     assert_eq!(section["revision"], 1);
     assert!(STATUS_LABELS.contains(&section["status"].as_str().unwrap()));
     assert_eq!(section["reason"], "none");
@@ -275,8 +272,8 @@ fn key_operation_schema_contract() {
     assert!(!section["sessions"].as_array().unwrap().is_empty());
     for row in section["objects"].as_array().unwrap() {
         assert_eq!(keys_of(row), table(&OBJECT_ROW_KEYS));
-        assert_eq!(keys_of(&row["requested"]), table(&METADATA_KEYS_V5));
-        assert_eq!(keys_of(&row["established"]), table(&METADATA_KEYS_V5));
+        assert_eq!(keys_of(&row["requested"]), table(&METADATA_KEYS));
+        assert_eq!(keys_of(&row["established"]), table(&METADATA_KEYS));
         for field in [
             "class",
             "key_type",
@@ -285,14 +282,14 @@ fn key_operation_schema_contract() {
             "modulus_bits",
             "ec_params",
         ] {
-            assert_eq!(keys_of(&row["requested"][field]), table(&FIELD_KEYS_V6));
-            assert_eq!(keys_of(&row["established"][field]), table(&FIELD_KEYS_V6));
+            assert_eq!(keys_of(&row["requested"][field]), table(&FIELD_KEYS));
+            assert_eq!(keys_of(&row["established"][field]), table(&FIELD_KEYS));
             assert!(
                 FIELD_STATUSES.contains(&row["established"][field]["status"].as_str().unwrap())
             );
             assert!(QUERY_STATUSES.contains(&row["queries"][field].as_str().unwrap()));
         }
-        assert_eq!(keys_of(&row["queries"]), table(&METADATA_KEYS_V5));
+        assert_eq!(keys_of(&row["queries"]), table(&METADATA_KEYS));
         if !row["birth"].is_null() {
             assert_eq!(keys_of(&row["birth"]), table(&BIRTH_KEYS));
         }
@@ -305,7 +302,7 @@ fn key_operation_schema_contract() {
     assert_eq!(section["objects"][0]["lifetime"], "destroyed");
     assert_eq!(section["objects"][0]["label"], "rsa_2048");
     for row in section["key_operations"].as_array().unwrap() {
-        assert_eq!(keys_of(row), table(&KEY_ROW_KEYS_V7));
+        assert_eq!(keys_of(row), table(&KEY_ROW_KEYS));
         assert!(CATEGORY_LABELS.contains(&row["category"].as_str().unwrap()));
         assert!(ROLE_LABELS.contains(&row["role"].as_str().unwrap()));
         assert!(METADATA_LABELS.contains(&row["metadata_at_use"].as_str().unwrap()));

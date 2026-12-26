@@ -64,20 +64,7 @@ from pathlib import Path
 MAX_OBSERVER_BYTES = 8 * 1024 * 1024
 MAX_WORD = (1 << 64) - 1
 INVENTORY_SCHEMA = "p11scope/inventory/v1"
-OBSERVATIONS_VERSION = 1
-OBSERVATIONS_VERSION_V2 = 2
-OBSERVATIONS_VERSION_V3 = 3
-OBSERVATIONS_VERSION_V4 = 4
-OBSERVATIONS_VERSION_V5 = 5
-OBSERVATIONS_VERSION_V6 = 6
-OBSERVATIONS_VERSION_V7 = 7
-# H9 section v9 (unknown-row mechanism detail, same-thread nested
-# re-entry): v7 vocabulary plus the mechanisms key on unknown-key
-# rows, the unknown_mechanism_rows_refused gap, and the
-# same_thread_nested unknown-key and gap reasons. Version 8 is taken
-# by the separate Task 7 provider section under the shared
-# allocator, so H9 skips from 7 to 9.
-OBSERVATIONS_VERSION_V9 = 9
+OBSERVATIONS_VERSION = 9
 ROW_BUDGET_LIMIT = 65536
 GAPS_CAPACITY = 256
 
@@ -92,60 +79,30 @@ REASONS = ("none", "bootstrap_unavailable", "journal_unavailable", "live_joint_f
 SESSION_ORIGINS = ("opened", "first_observed")
 SESSION_STATUSES = ("live", "closed", "lost")
 OBJECT_ORIGINS = ("created", "first_observed")
-CREATIONS = ("create", "copy", "generate", "generate_pair", "derive", "unwrap")
-# H9 section v2 additions (packet 6.07c): v1 tables stay frozen; v2
-# sections dispatch to the extended tables below.
-CREATIONS_V2 = CREATIONS + ("encapsulate", "decapsulate")
+CREATIONS = ("create", "copy", "generate", "generate_pair", "derive", "unwrap",
+             "encapsulate", "decapsulate")
 LIFETIMES = ("live", "destroyed", "access_ended", "retired")
 ATTRIBUTIONS = ("valid", "downgraded")
-METADATA_KEYS = ("class", "key_type", "token", "value_len", "modulus_bits", "ec_params")
-# H9 section v5 (PQC parameter sets): the requested/established/query
-# blocks gain the parameter_set key; v1-v4 tables stay frozen.
-METADATA_KEYS_V5 = METADATA_KEYS + ("parameter_set",)
+METADATA_KEYS = ("class", "key_type", "token", "value_len", "modulus_bits", "ec_params",
+                 "parameter_set")
 FIELD_STATUSES = ("unknown", "value", "conflict", "invalidated")
 METADATA_FIELD_VALUES = {
     "class": (0, 1, 2, 3, 4),
-    "key_type": (0, 1, 2, 3, 4, 16, 31, 64, 65),
+    # 66 is CKK_HKDF; 73/74/75 are ML-KEM/ML-DSA/SLH-DSA.
+    "key_type": (0, 1, 2, 3, 4, 16, 31, 64, 65, 73, 74, 75, 66),
     "token": (0, 1),
-    "value_len": (16, 24, 32),
+    "value_len": (16, 24, 32, 12, 48),
     "modulus_bits": (1024, 2048, 3072, 4096, 8192),
-}
-# H9 section v5 scalar values: the frozen values above, the PQC
-# key-type codes 73/74/75 (ML-KEM/ML-DSA/SLH-DSA) beside key_type,
-# and the CKP_* union 1..=12 beside parameter_set.
-METADATA_FIELD_VALUES_V5 = {
-    **METADATA_FIELD_VALUES,
-    "key_type": METADATA_FIELD_VALUES["key_type"] + (73, 74, 75),
+    # The CKP_* union beside parameter_set.
     "parameter_set": tuple(range(1, 13)),
 }
-# H9 section v6 (R2 new-site): the CKK_HKDF key-type code 66 and the
-# 12/48 value lengths beside the v5 values; v1-v5 tables stay frozen.
-METADATA_FIELD_VALUES_V6 = {
-    **METADATA_FIELD_VALUES_V5,
-    "key_type": METADATA_FIELD_VALUES_V5["key_type"] + (66,),
-    "value_len": METADATA_FIELD_VALUES_V5["value_len"] + (12, 48),
-}
-CURVE_LABELS = ("secp256r1", "secp384r1", "secp521r1")
-# H9 section v6 (R2 new-site): the Montgomery/Edwards curve names.
-CURVE_LABELS_V6 = CURVE_LABELS + ("x25519", "x448", "ed25519", "ed448")
+CURVE_LABELS = ("secp256r1", "secp384r1", "secp521r1", "x25519", "x448", "ed25519", "ed448")
 QUERY_STATUSES = ("not_queried", "established", "unavailable", "size_only", "unsupported",
                   "malformed", "excluded")
-METADATA_LABELS = ("rsa_1024", "rsa_2048", "rsa_3072", "rsa_4096", "rsa_other", "aes_128",
-                   "aes_192", "aes_256", "aes_other", "ec_p256", "ec_p384", "ec_p521")
-# H9 section v4 (DEMO-4 late attach): a first-observed key whose
-# type/size were never established rows under "unknown". The
-# qualification cells still demand the exact CELL_METADATA below;
-# v4 is accepted structurally so such a section fails by name,
-# never as an unsupported version.
-METADATA_LABELS_V4 = METADATA_LABELS + ("unknown",)
-# H9 section v5 (PQC parameter sets): the eighteen combined labels
-# (each parameter-set code joined with its established key type)
-# row at use and on object views. Key rows accept the v4 labels
-# plus all eighteen; object views accept the twelve established
-# labels plus the eighteen (`unknown` stays row-level only). The
-# qualification cells still demand the exact CELL_METADATA below;
-# v5 is accepted structurally so such a section fails by name,
-# never as an unsupported version.
+ESTABLISHED_METADATA_LABELS = (
+    "rsa_1024", "rsa_2048", "rsa_3072", "rsa_4096", "rsa_other", "aes_128",
+    "aes_192", "aes_256", "aes_other", "ec_p256", "ec_p384", "ec_p521")
+# PQC parameter sets, each joined with its established key type.
 PQC_METADATA_LABELS = ("ml_dsa_44", "ml_dsa_65", "ml_dsa_87",
                        "ml_kem_512", "ml_kem_768", "ml_kem_1024",
                        "slh_dsa_sha2_128s", "slh_dsa_shake_128s",
@@ -154,27 +111,25 @@ PQC_METADATA_LABELS = ("ml_dsa_44", "ml_dsa_65", "ml_dsa_87",
                        "slh_dsa_sha2_192f", "slh_dsa_shake_192f",
                        "slh_dsa_sha2_256s", "slh_dsa_shake_256s",
                        "slh_dsa_sha2_256f", "slh_dsa_shake_256f")
-METADATA_LABELS_V5 = METADATA_LABELS_V4 + PQC_METADATA_LABELS
-OBJECT_LABELS_V5 = METADATA_LABELS + PQC_METADATA_LABELS
-# H9 section v6 (R2 new-site): the four Montgomery/Edwards curve
-# labels, the six HKDF size labels and the six generic-secret size
-# labels. Key rows accept the v5 labels plus all sixteen; object
-# views accept the twelve established labels plus PQC plus the
-# sixteen (`unknown` stays row-level only).
+# Montgomery/Edwards curves, HKDF sizes and generic-secret sizes.
 NEWSITE_METADATA_LABELS = ("x25519", "x448", "ed25519", "ed448",
                            "hkdf_96", "hkdf_128", "hkdf_192", "hkdf_256",
                            "hkdf_384", "hkdf_other",
                            "generic_96", "generic_128", "generic_192",
                            "generic_256", "generic_384", "generic_other")
-METADATA_LABELS_V6 = METADATA_LABELS_V5 + NEWSITE_METADATA_LABELS
-OBJECT_LABELS_V6 = OBJECT_LABELS_V5 + NEWSITE_METADATA_LABELS
+# Object views label with the established, PQC and new-site sets. Key rows
+# also carry "unknown" for a first-observed key whose type or size was
+# never established. The qualification cells still demand the exact
+# CELL_METADATA below.
+OBJECT_LABELS = ESTABLISHED_METADATA_LABELS + PQC_METADATA_LABELS + NEWSITE_METADATA_LABELS
+METADATA_LABELS = OBJECT_LABELS + ("unknown",)
 CATEGORIES = ("digest", "sign", "verify", "encrypt", "decrypt", "sign_recover",
               "verify_recover", "message_encrypt", "message_decrypt", "message_sign",
               "message_verify", "generate_key", "generate_key_pair", "wrap", "unwrap",
               "derive", "encapsulate", "decapsulate", "wrap_authenticated",
               "unwrap_authenticated", "operation", "direct", "unknown")
-ROLES = ("key", "wrapping_key", "wrapped_object", "unwrapping_key", "base_key", "other")
-ROLES_V2 = ROLES[:5] + ("encapsulation_key", "decapsulation_key", "other")
+ROLES = ("key", "wrapping_key", "wrapped_object", "unwrapping_key", "base_key",
+         "encapsulation_key", "decapsulation_key", "other")
 UNITS = ("operations", "message_contexts")
 UNKNOWN_REASONS = ("unbound", "key_join_lost", "metadata_unknown", "metadata_conflicting",
                    "role_unavailable", "not_applicable", "same_thread_nested")
@@ -195,20 +150,8 @@ GAP_REASONS = ("bootstrap_unproven", "bootstrap_refused", "prefix_contradiction"
                "outcome_lost", "unknown_domain", "domain_pruned", "pruned_object_referenced",
                "corroboration_mismatch", "wrapped_park_refused",
                "unknown_mechanism_rows_refused")
-# v7-only gap reasons: refused below v7, never silently dropped.
-V7_ONLY_GAPS = ("corroboration_mismatch", "wrapped_park_refused")
-# v9-only reasons: refused below v9, never silently dropped. The nested
-# machine string names both the unknown-key reason and the model gap.
-V9_ONLY_UNKNOWN = ("same_thread_nested",)
-V9_ONLY_GAPS = ("unknown_mechanism_rows_refused", "same_thread_nested")
-# Paired (subject, reason) rows that prove v9 gap content: the refused
-# mechanism detail rides key_operation, the nested gap rides model.
-V9_ONLY_GAP_ROWS = (("key_operation", "unknown_mechanism_rows_refused"),
-                    ("model", "same_thread_nested"))
-
 SECTION_KEYS = {"version", "revision", "status", "reason", "sessions", "objects",
-                "key_operations", "unknown_key_operations", "gaps", "budgets"}
-SECTION_KEYS_V3 = SECTION_KEYS | {"unattributed"}
+                "key_operations", "unknown_key_operations", "unattributed", "gaps", "budgets"}
 UNATTRIBUTED_REASONS = ("started_before_attach", "record_lost",
                         "foreign_or_unproven_caller", "session_state_lost",
                         "watchdog_no_progress", "unmodelled_call_shape",
@@ -221,8 +164,7 @@ OBJECT_ROW_KEYS = {"object", "session", "origin", "creation", "birth", "lifetime
                    "successful_key_references", "accessing_sessions"}
 KEY_ROW_KEYS = {"instance", "object", "category", "role", "metadata_at_use", "unit",
                 "started", "completed", "failed", "cancelled", "unknown", "active",
-                "key_join_lost"}
-KEY_ROW_KEYS_V7 = KEY_ROW_KEYS | {"inferred_family", "inferred_size"}
+                "key_join_lost", "inferred_family", "inferred_size"}
 INFERRED_STATUSES = ("inferred", "unknown", "conflicting", "unsupported")
 INFERRED_FAMILIES = ("rsa", "ec", "eddsa", "xeddsa", "secret", "dsa", "dh", "aes",
                      "generic_secret", "hkdf", "ml_kem", "ml_dsa", "slh_dsa", "chacha20",
@@ -249,25 +191,20 @@ PQC_SETS = ("ml_kem_512", "ml_kem_768", "ml_kem_1024", "ml_dsa_44", "ml_dsa_65",
             "ml_dsa_87", "slh_dsa_128s", "slh_dsa_128f", "slh_dsa_192s",
             "slh_dsa_192f", "slh_dsa_256s", "slh_dsa_256f")
 UNKNOWN_ROW_KEYS = {"category", "reason", "unit", "completed", "failed", "cancelled",
-                    "unknown", "active"}
-UNKNOWN_ROW_KEYS_V9 = UNKNOWN_ROW_KEYS | {"mechanisms"}
+                    "unknown", "active", "mechanisms"}
 UNKNOWN_MECH_ROW_KEYS = {"mechanism", "terminals"}
 GAP_ROW_KEYS = {"subject", "reason", "repeats"}
 BUDGET_KEYS = {"key_rows", "object_rows", "unknown_rows", "encoded_bytes",
                "allocation_refused", "refusal_reason"}
 ROW_BUDGET_KEYS = {"limit", "occupied", "refused"}
 UNKNOWN_BUDGET_KEYS = {"occupied"}
-FIELD_KEYS = {"status", "value"}
-# H9 section v6 (keymeta §6/K5): every metadata field carries the
-# per-field `source` beside status/value; the two provenances are
-# the closed vocabulary, null is the only other spelling. Ruling 2
-# adds the per-field `reason`: the four-member vocabulary (fix
-# round 4) — truncation for never-seen fields, unsupported for
-# seen-but-unclassifiable kinds, unusable-curve for
-# mismatched/unestablished Edwards/Montgomery curves on created
-# views, partly-read for never-seen fields on partly-read
-# templates.
-FIELD_KEYS_V6 = {"status", "value", "source", "reason"}
+# Every metadata field carries `source` and `reason` beside status/value.
+# The two provenances are the closed vocabulary, null is the only other
+# spelling. The reasons: truncation for never-seen fields, unsupported for
+# seen-but-unclassifiable kinds, unusable-curve for mismatched or
+# unestablished Edwards/Montgomery curves on created views, partly-read for
+# never-seen fields on partly-read templates.
+FIELD_KEYS = {"status", "value", "source", "reason"}
 FIELD_SOURCES = ("query", "creation_success")
 TRUNCATED_TEMPLATE_REASON = "template truncated (first 8 attributes captured)"
 UNSUPPORTED_TEMPLATE_VALUE_REASON = "template value outside approved finite set"
@@ -422,48 +359,42 @@ def read_observer_file(path):
     return doc
 
 
-def _metadata_block(block, keys=METADATA_KEYS,
-                    values=METADATA_FIELD_VALUES,
-                    curves=CURVE_LABELS,
-                    fields=FIELD_KEYS,
-                    established=False):
-    _keys(block, keys)
-    for name in keys:
+def _metadata_block(block, established=False):
+    _keys(block, METADATA_KEYS)
+    for name in METADATA_KEYS:
         cell = block[name]
-        _keys(cell, fields)
+        _keys(cell, FIELD_KEYS)
         status = _label(cell["status"], FIELD_STATUSES, "metadata field status")
         value = cell["value"]
         if name == "ec_params":
-            _require(value is None or (type(value) is str and value in curves),
+            _require(value is None or (type(value) is str and value in CURVE_LABELS),
                      "unexpected metadata curve")
         else:
             _require(value is None or (type(value) is int
-                                       and value in values[name]),
+                                       and value in METADATA_FIELD_VALUES[name]),
                      "invalid metadata scalar")
-        if "source" in fields:
-            source = cell["source"]
-            if source is None:
-                _require(not established or status != "value",
-                         "established value carries no source")
-            else:
-                _require(type(source) is str and source in FIELD_SOURCES,
-                         "unexpected metadata source")
-                _require(established, "requested metadata carries a source")
-                _require(status == "value", "unvalued metadata carries a source")
-                _require(not (established and name == "token"
-                              and source == "creation_success"),
-                         "token carries creation success")
-        if "reason" in fields:
-            reason = cell["reason"]
-            if reason is None:
-                continue
-            _require(type(reason) is str and reason in FIELD_REASONS,
-                     "unexpected metadata reason")
-            if (established and name == "ec_params"
-                    and reason == CURVE_UNUSABLE_REASON
-                    and status == "value"):
-                continue  # mismatched curve names its reason on the valued field
-            _require(status == "unknown", "known metadata carries a reason")
+        source = cell["source"]
+        if source is None:
+            _require(not established or status != "value",
+                     "established value carries no source")
+        else:
+            _require(type(source) is str and source in FIELD_SOURCES,
+                     "unexpected metadata source")
+            _require(established, "requested metadata carries a source")
+            _require(status == "value", "unvalued metadata carries a source")
+            _require(not (established and name == "token"
+                          and source == "creation_success"),
+                     "token carries creation success")
+        reason = cell["reason"]
+        if reason is None:
+            continue
+        _require(type(reason) is str and reason in FIELD_REASONS,
+                 "unexpected metadata reason")
+        if (established and name == "ec_params"
+                and reason == CURVE_UNUSABLE_REASON
+                and status == "value"):
+            continue  # mismatched curve names its reason on the valued field
+        _require(status == "unknown", "known metadata carries a reason")
 
 
 def _check_sessions(rows):
@@ -480,13 +411,11 @@ def _check_sessions(rows):
     return ids
 
 
-def _require_curve_reasons(row, keys):
+def _require_curve_reasons(row):
     """Completeness for Edwards/Montgomery curves (fix round 3, with
     fix-round-4 soundness: no spurious curve reason, and demands on
     created rows only; fix round 5: no unestablished-curve demand on
     rows whose creation cannot carry CKA_EC_PARAMS)."""
-    if "ec_params" not in keys or "key_type" not in keys:
-        return
     if row["label"] is not None:
         return
     if row["origin"] != "created":
@@ -533,9 +462,7 @@ def _require_curve_reasons(row, keys):
     _require(False, "unestablished curve carries no reason")
 
 
-def _check_objects(rows, sessions, creations, labels=METADATA_LABELS,
-                   keys=METADATA_KEYS, values=METADATA_FIELD_VALUES,
-                   curves=CURVE_LABELS, fields=FIELD_KEYS):
+def _check_objects(rows, sessions):
     _require(type(rows) is list, "unexpected fields")
     ids = set()
     for row in rows:
@@ -543,7 +470,7 @@ def _check_objects(rows, sessions, creations, labels=METADATA_LABELS,
         _require(_u64(row["object"]) and _u64(row["session"]), "invalid object row")
         _label(row["origin"], OBJECT_ORIGINS, "object origin")
         if row["creation"] is not None:
-            _label(row["creation"], creations, "object creation")
+            _label(row["creation"], CREATIONS, "object creation")
         birth = row["birth"]
         if birth is not None:
             _keys(birth, {"start_ns", "end_ns"})
@@ -554,75 +481,73 @@ def _check_objects(rows, sessions, creations, labels=METADATA_LABELS,
         _label(row["attribution"], ATTRIBUTIONS, "object attribution")
         if row["attribution_reason"] is not None:
             _label(row["attribution_reason"], GAP_REASONS, "attribution reason")
-        _metadata_block(row["requested"], keys, values, curves, fields, False)
-        _metadata_block(row["established"], keys, values, curves, fields, True)
+        _metadata_block(row["requested"], False)
+        _metadata_block(row["established"], True)
         queries = row["queries"]
-        _keys(queries, keys)
-        for name in keys:
+        _keys(queries, METADATA_KEYS)
+        for name in METADATA_KEYS:
             _label(queries[name], QUERY_STATUSES, "query status")
-        if "source" in fields:
-            for name in keys:
-                _require(row["established"][name]["source"] != "query"
-                         or queries[name] != "not_queried",
-                         "query source without a query")
-                _require(row["origin"] == "created"
-                         or row["established"][name]["source"] != "creation_success",
-                         "creation source without a creation")
-        if "reason" in fields:
-            if row["origin"] != "created":
-                for name in keys:
-                    for block in ("requested", "established"):
-                        _require(row[block][name]["reason"] is None,
-                                 "first-observed field carries a reason")
-            for name in keys:
+        for name in METADATA_KEYS:
+            _require(row["established"][name]["source"] != "query"
+                     or queries[name] != "not_queried",
+                     "query source without a query")
+            _require(row["origin"] == "created"
+                     or row["established"][name]["source"] != "creation_success",
+                     "creation source without a creation")
+        if row["origin"] != "created":
+            for name in METADATA_KEYS:
+                for block in ("requested", "established"):
+                    _require(row[block][name]["reason"] is None,
+                             "first-observed field carries a reason")
+        for name in METADATA_KEYS:
+            established_reason = row["established"][name]["reason"]
+            if (established_reason == CURVE_UNUSABLE_REASON
+                    and name == "ec_params"
+                    and row["established"][name]["status"] == "value"):
+                continue  # mismatch lands on the established valued curve
+            _require(established_reason is None
+                     or row["requested"][name]["status"] == "unknown",
+                     "established reason on an observed request")
+        for name in METADATA_KEYS:
+            _require(row["requested"][name]["reason"] is None
+                     or row["established"][name]["status"] == "unknown",
+                     "requested reason on an observed established")
+        for name in METADATA_KEYS:
+            requested_status = row["requested"][name]["status"]
+            established_status = row["established"][name]["status"]
+            if requested_status == "unknown" and established_status == "unknown":
+                requested_reason = row["requested"][name]["reason"]
                 established_reason = row["established"][name]["reason"]
-                if (established_reason == CURVE_UNUSABLE_REASON
-                        and name == "ec_params"
-                        and row["established"][name]["status"] == "value"):
-                    continue  # mismatch lands on the established valued curve
-                _require(established_reason is None
-                         or row["requested"][name]["status"] == "unknown",
-                         "established reason on an observed request")
-            for name in keys:
-                _require(row["requested"][name]["reason"] is None
-                         or row["established"][name]["status"] == "unknown",
-                         "requested reason on an observed established")
-            for name in keys:
-                requested_status = row["requested"][name]["status"]
-                established_status = row["established"][name]["status"]
-                if requested_status == "unknown" and established_status == "unknown":
-                    requested_reason = row["requested"][name]["reason"]
-                    established_reason = row["established"][name]["reason"]
-                    if requested_reason is not None or established_reason is not None:
-                        _require(requested_reason is not None
-                                 and established_reason is not None
-                                 and requested_reason == established_reason,
-                                 "incomplete truncation reasons")
-            has_truncated = any(
-                row[block][name]["reason"] == TRUNCATED_TEMPLATE_REASON
-                for block in ("requested", "established") for name in keys)
-            has_partly_read = any(
-                row[block][name]["reason"] == PARTLY_READ_TEMPLATE_REASON
-                for block in ("requested", "established") for name in keys)
-            _require(not (has_truncated and has_partly_read),
-                     "mixed template reasons")
-            if has_truncated:
-                for name in keys:
-                    if (row["requested"][name]["status"] == "unknown"
-                            and row["established"][name]["status"] == "unknown"):
-                        _require(row["requested"][name]["reason"] is not None
-                                 and row["established"][name]["reason"] is not None,
-                                 "incomplete truncation reasons")
-            if has_partly_read:
-                for name in keys:
-                    if (row["requested"][name]["status"] == "unknown"
-                            and row["established"][name]["status"] == "unknown"):
-                        _require(row["requested"][name]["reason"] is not None
-                                 and row["established"][name]["reason"] is not None,
-                                 "incomplete partly-read reasons")
-            _require_curve_reasons(row, keys)
+                if requested_reason is not None or established_reason is not None:
+                    _require(requested_reason is not None
+                             and established_reason is not None
+                             and requested_reason == established_reason,
+                             "incomplete truncation reasons")
+        has_truncated = any(
+            row[block][name]["reason"] == TRUNCATED_TEMPLATE_REASON
+            for block in ("requested", "established") for name in METADATA_KEYS)
+        has_partly_read = any(
+            row[block][name]["reason"] == PARTLY_READ_TEMPLATE_REASON
+            for block in ("requested", "established") for name in METADATA_KEYS)
+        _require(not (has_truncated and has_partly_read),
+                 "mixed template reasons")
+        if has_truncated:
+            for name in METADATA_KEYS:
+                if (row["requested"][name]["status"] == "unknown"
+                        and row["established"][name]["status"] == "unknown"):
+                    _require(row["requested"][name]["reason"] is not None
+                             and row["established"][name]["reason"] is not None,
+                             "incomplete truncation reasons")
+        if has_partly_read:
+            for name in METADATA_KEYS:
+                if (row["requested"][name]["status"] == "unknown"
+                        and row["established"][name]["status"] == "unknown"):
+                    _require(row["requested"][name]["reason"] is not None
+                             and row["established"][name]["reason"] is not None,
+                             "incomplete partly-read reasons")
+        _require_curve_reasons(row)
         if row["label"] is not None:
-            _label(row["label"], labels, "object metadata")
+            _label(row["label"], OBJECT_LABELS, "object metadata")
         _require(_u64(row["successful_references"])
                  and _u64(row["successful_key_references"])
                  and _u64(row["accessing_sessions"]), "invalid object counters")
@@ -739,15 +664,15 @@ def _check_inferred_size(block):
                  "invalid further conflicts")
 
 
-def _check_key_row(row, objects, roles, labels=METADATA_LABELS, version=1):
-    _keys(row, KEY_ROW_KEYS_V7 if version >= OBSERVATIONS_VERSION_V7 else KEY_ROW_KEYS)
+def _check_key_row(row, objects):
+    _keys(row, KEY_ROW_KEYS)
     _require(type(row["instance"]) is str and INSTANCE_RE.fullmatch(row["instance"]) is not None,
              "unexpected instance label")
     _require(_u64(row["object"]), "invalid key row")
     _require(row["object"] in objects, f"key row references unknown object {row['object']}")
     category = _label(row["category"], CATEGORIES, "operation category")
-    role = _label(row["role"], roles, "operation role")
-    metadata = _label(row["metadata_at_use"], labels, "operation metadata")
+    role = _label(row["role"], ROLES, "operation role")
+    metadata = _label(row["metadata_at_use"], METADATA_LABELS, "operation metadata")
     unit = _label(row["unit"], UNITS, "operation unit")
     counters = {name: row[name] for name in
                 ("started", "completed", "failed", "cancelled", "unknown", "active",
@@ -765,32 +690,28 @@ def _check_key_row(row, objects, roles, labels=METADATA_LABELS, version=1):
     return category, counters
 
 
-def _check_unknown_row(row, version):
-    _keys(row, UNKNOWN_ROW_KEYS_V9 if version >= OBSERVATIONS_VERSION_V9
-          else UNKNOWN_ROW_KEYS)
+def _check_unknown_row(row):
+    _keys(row, UNKNOWN_ROW_KEYS)
     category = _label(row["category"], CATEGORIES, "operation category")
     reason = _label(row["reason"], UNKNOWN_REASONS, "unknown-key reason")
-    if version < OBSERVATIONS_VERSION_V9 and reason in V9_ONLY_UNKNOWN:
-        raise OracleRefusal(f"v9-only unknown reason in v{version} section")
     unit = _label(row["unit"], UNITS, "operation unit")
     counters = {name: row[name] for name in
                 ("completed", "failed", "cancelled", "unknown", "active")}
     _require(all(_u64(value) for value in counters.values()), "invalid unknown row counters")
-    if version >= OBSERVATIONS_VERSION_V9:
-        entries = row["mechanisms"]
-        _require(type(entries) is list, "unexpected fields")
-        seen = []
-        for entry in entries:
-            _keys(entry, UNKNOWN_MECH_ROW_KEYS)
-            _require(_u64(entry["mechanism"]) and _u64(entry["terminals"]),
-                     "invalid unknown mechanism entry")
-            seen.append(entry["mechanism"])
-        _require(len(set(seen)) == len(seen), "duplicate unknown mechanism")
-        _require(sorted(seen) == seen, "unknown mechanisms out of order")
+    entries = row["mechanisms"]
+    _require(type(entries) is list, "unexpected fields")
+    seen = []
+    for entry in entries:
+        _keys(entry, UNKNOWN_MECH_ROW_KEYS)
+        _require(_u64(entry["mechanism"]) and _u64(entry["terminals"]),
+                 "invalid unknown mechanism entry")
+        seen.append(entry["mechanism"])
+    _require(len(set(seen)) == len(seen), "duplicate unknown mechanism")
+    _require(sorted(seen) == seen, "unknown mechanisms out of order")
     return category, reason, unit, counters
 
 
-def _check_gaps(gaps, version):
+def _check_gaps(gaps):
     _keys(gaps, {"rows", "suppressed"})
     _require(type(gaps["rows"]) is list and _u64(gaps["suppressed"]), "invalid gaps")
     _require(len(gaps["rows"]) <= GAPS_CAPACITY, "too many gap rows")
@@ -799,10 +720,6 @@ def _check_gaps(gaps, version):
         _keys(row, GAP_ROW_KEYS)
         subject = _label(row["subject"], GAP_SUBJECTS, "gap subject")
         reason = _label(row["reason"], GAP_REASONS, "gap reason")
-        if version < OBSERVATIONS_VERSION_V7 and reason in V7_ONLY_GAPS:
-            raise OracleRefusal(f"v7-only gap reason in v{version} section")
-        if version < OBSERVATIONS_VERSION_V9 and reason in V9_ONLY_GAPS:
-            raise OracleRefusal(f"v9-only gap reason in v{version} section")
         _require(_u64(row["repeats"]), "invalid gap repeats")
         _require((subject, reason) not in seen, "duplicate gap row")
         seen.add((subject, reason))
@@ -837,11 +754,9 @@ def _check_budgets(budgets, key_len, object_len, unknown_len):
     _require(budgets["refusal_reason"] == "none", "unexpected budget refusal reason")
 
 
-def _check_unattributed(rows, allow_empty=False):
+def _check_unattributed(rows):
     """Validate not-attributed counters: frozen order, counts only."""
-    _require(type(rows) is list
-             and (0 if allow_empty else 1) <= len(rows)
-             <= len(UNATTRIBUTED_REASONS),
+    _require(type(rows) is list and len(rows) <= len(UNATTRIBUTED_REASONS),
              "invalid unattributed rows")
     checked = []
     order = []
@@ -859,67 +774,24 @@ def _check_unattributed(rows, allow_empty=False):
 
 def check_section(section):
     """Validate the section shape and return the checked facts."""
-    version = section.get("version") if type(section) is dict else None
-    _keys(section, SECTION_KEYS_V3
-          if version in (OBSERVATIONS_VERSION_V3, OBSERVATIONS_VERSION_V4,
-                         OBSERVATIONS_VERSION_V5, OBSERVATIONS_VERSION_V6,
-                         OBSERVATIONS_VERSION_V7, OBSERVATIONS_VERSION_V9)
-          else SECTION_KEYS)
-    _require(type(version) is int
-             and version in (OBSERVATIONS_VERSION, OBSERVATIONS_VERSION_V2,
-                             OBSERVATIONS_VERSION_V3, OBSERVATIONS_VERSION_V4,
-                             OBSERVATIONS_VERSION_V5, OBSERVATIONS_VERSION_V6,
-                             OBSERVATIONS_VERSION_V7, OBSERVATIONS_VERSION_V9),
+    _keys(section, SECTION_KEYS)
+    _require(type(section["version"]) is int
+             and section["version"] == OBSERVATIONS_VERSION,
              "unsupported observations version")
-    roles = ROLES_V2 if version >= OBSERVATIONS_VERSION_V2 else ROLES
-    creations = CREATIONS_V2 if version >= OBSERVATIONS_VERSION_V2 else CREATIONS
-    if version >= OBSERVATIONS_VERSION_V6:
-        labels = METADATA_LABELS_V6
-        obj_labels = OBJECT_LABELS_V6
-        keys = METADATA_KEYS_V5
-        values = METADATA_FIELD_VALUES_V6
-        curves = CURVE_LABELS_V6
-        fields = FIELD_KEYS_V6
-    elif version >= OBSERVATIONS_VERSION_V5:
-        labels = METADATA_LABELS_V5
-        obj_labels = OBJECT_LABELS_V5
-        keys = METADATA_KEYS_V5
-        values = METADATA_FIELD_VALUES_V5
-        curves = CURVE_LABELS
-        fields = FIELD_KEYS
-    elif version >= OBSERVATIONS_VERSION_V4:
-        labels = METADATA_LABELS_V4
-        obj_labels = METADATA_LABELS
-        keys = METADATA_KEYS
-        values = METADATA_FIELD_VALUES
-        curves = CURVE_LABELS
-        fields = FIELD_KEYS
-    else:
-        labels = METADATA_LABELS
-        obj_labels = METADATA_LABELS
-        keys = METADATA_KEYS
-        values = METADATA_FIELD_VALUES
-        curves = CURVE_LABELS
-        fields = FIELD_KEYS
-    unattributed = (_check_unattributed(
-                        section["unattributed"],
-                        allow_empty=version >= OBSERVATIONS_VERSION_V4)
-                    if version >= OBSERVATIONS_VERSION_V3 else [])
+    unattributed = _check_unattributed(section["unattributed"])
     _require(_u64(section["revision"]), "invalid observations revision")
     status = _label(section["status"], STATUSES, "status")
     reason = _label(section["reason"], REASONS, "reason")
     _require((reason == "none") == (status == "populated"), "status and reason disagree")
     sessions = _check_sessions(section["sessions"])
-    objects = _check_objects(section["objects"], sessions, creations,
-                             obj_labels, keys, values, curves, fields)
+    objects = _check_objects(section["objects"], sessions)
     tallies = {}
     order = []
     _require(type(section["key_operations"]) is list, "unexpected fields")
     for row in section["key_operations"]:
-        category, counters = _check_key_row(row, objects, roles, labels, version)
-        if version >= OBSERVATIONS_VERSION_V7:
-            _check_inferred_family(row["inferred_family"])
-            _check_inferred_size(row["inferred_size"])
+        category, counters = _check_key_row(row, objects)
+        _check_inferred_family(row["inferred_family"])
+        _check_inferred_size(row["inferred_size"])
         key = (row["instance"], row["object"], category, row["role"], row["metadata_at_use"])
         _require(key not in tallies, "duplicate key row")
         tallies[key] = (category, counters)
@@ -928,78 +800,14 @@ def check_section(section):
     unknown = []
     _require(type(section["unknown_key_operations"]) is list, "unexpected fields")
     for row in section["unknown_key_operations"]:
-        unknown.append(_check_unknown_row(row, version))
+        unknown.append(_check_unknown_row(row))
     pairs = [(category, reason) for category, reason, _, _ in unknown]
     _require(len(set(pairs)) == len(pairs), "duplicate unknown row")
     _require(sorted(pairs) == pairs, "unknown rows out of order")
-    gaps = _check_gaps(section["gaps"], version)
+    gaps = _check_gaps(section["gaps"])
     _check_budgets(section["budgets"], len(order), len(objects), len(unknown))
-    if version == OBSERVATIONS_VERSION_V6:
-        _require_v6_content(section, keys)
-    if version >= OBSERVATIONS_VERSION_V9:
-        _require_v9_content(section)
-    elif version >= OBSERVATIONS_VERSION_V7:
-        _require_v7_content(section)
     return {"status": status, "reason": reason, "rows": list(tallies.values()),
             "unknown": unknown, "gaps": gaps, "unattributed": unattributed}
-
-
-def _require_v9_content(section):
-    """A v9 section carries v9-only content: a non-empty mechanisms
-    breakdown or the same-thread-nested reason on some unknown row,
-    or a valid published v9-only gap (gap-driven v9, rows or
-    rowless). The rows and gaps passed their checks before this
-    runs, so a listed v9-only reason is already well-formed. v9
-    needs no v7 content: proved rows carry the inferred keys (blank
-    when unknown) either way."""
-    for row in section["unknown_key_operations"]:
-        if row["mechanisms"] or row["reason"] in V9_ONLY_UNKNOWN:
-            return
-    for row in section["gaps"]["rows"]:
-        if (row["subject"], row["reason"]) in V9_ONLY_GAP_ROWS:
-            return
-    _require(False, "v9 section without v9 content")
-
-
-def _require_v7_content(section):
-    """A v7 section carries a non-blank inferred key on some row — a
-    valued, conflicting or unsupported state, or an unknown carrying
-    completions — or a valid published v7-only gap (gap-driven v7,
-    rows or rowless). The gaps passed `_check_gaps` before this runs,
-    so a listed v7-only reason is already well-formed."""
-    for row in section["key_operations"]:
-        for name in ("inferred_family", "inferred_size"):
-            block = row[name]
-            if block["status"] != "unknown" or block["completions"] > 0:
-                return
-    for row in section["gaps"]["rows"]:
-        if row["subject"] == "key_operation" and row["reason"] in V7_ONLY_GAPS:
-            return
-    _require(False, "v7 section without inferred content")
-
-
-def _require_v6_content(section, keys):
-    """A v6 section with no visible new-site content and no reasons is a
-    truncated view whose reasons were dropped (fix round 3)."""
-    for row in section["key_operations"]:
-        if row["metadata_at_use"] in NEWSITE_METADATA_LABELS:
-            return
-    for row in section["objects"]:
-        if row["label"] in NEWSITE_METADATA_LABELS:
-            return
-        for block in (row["requested"], row["established"]):
-            if block["key_type"]["value"] == 66:
-                return
-            if block["value_len"]["value"] in (12, 48):
-                return
-            if block["ec_params"]["value"] in ("x25519", "x448", "ed25519", "ed448"):
-                return
-            for name in keys:
-                if block[name].get("source") == "creation_success":
-                    return
-                if block[name].get("reason") is not None:
-                    return
-    _require(False, "incomplete truncation reasons")
 
 
 def _check_mechanism_row(row):
@@ -1178,6 +986,12 @@ def _expected_unknown(application):
     return expected
 
 
+def _established(row, name):
+    """One established field as (status, value)."""
+    cell = row["established"][name]
+    return cell["status"], cell["value"]
+
+
 def _check_unlabeled_key(section, category, application):
     """The unlabeled operations still name one proved key of the ledger's class.
 
@@ -1189,9 +1003,8 @@ def _check_unlabeled_key(section, category, application):
     outcomes = application["operations"][category]
     started = outcomes["completed"] + outcomes["failed"]
     matches = [row for row in section["objects"]
-               if row["established"]["class"] == {"status": "value",
-                                                  "value": CELL_KEY_CLASS[key]}
-               and row["established"]["key_type"] == {"status": "value", "value": 0}]
+               if _established(row, "class") == ("value", CELL_KEY_CLASS[key])
+               and _established(row, "key_type") == ("value", 0)]
     _require(len(matches) == 1, f"observed {category} key object is not unique")
     row = matches[0]
     _require(row["attribution"] == "valid", f"observed {category} key object is downgraded")
@@ -1213,8 +1026,8 @@ def _check_inherited_key(section, application):
     return), and its key references equal the ledger's started signs.
     """
     private = [row for row in section["objects"]
-               if row["established"]["class"] == {"status": "value", "value": 3}
-               and row["established"]["key_type"] == {"status": "value", "value": 0}]
+               if _established(row, "class") == ("value", 3)
+               and _established(row, "key_type") == ("value", 0)]
     _require(len(private) == 1, "observed sign key object is not unique")
     row = private[0]
     _require(row["attribution"] == "valid", "observed sign key object is downgraded")
@@ -1225,10 +1038,9 @@ def _check_inherited_key(section, application):
     _require(row["creation"] == "generate_pair" and row["birth"] is not None,
              "observed sign key object is not a generated pair mate")
     mates = [mate for mate in section["objects"]
-             if mate["established"]["class"] == {"status": "value", "value": 2}
-             and mate["established"]["key_type"] == {"status": "value", "value": 0}
-             and mate["established"]["modulus_bits"] == {"status": "value",
-                                                         "value": 2048}]
+             if _established(mate, "class") == ("value", 2)
+             and _established(mate, "key_type") == ("value", 0)
+             and _established(mate, "modulus_bits") == ("value", 2048)]
     _require(len(mates) == 1, "observed sign key object has no unique public mate")
     mate = mates[0]
     _require(mate["attribution"] == "valid",

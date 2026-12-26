@@ -155,19 +155,6 @@ pub(crate) struct RowInference {
     pub size: SizeState,
 }
 
-impl RowInference {
-    /// Whether either key is non-blank (§10.1 v7 trigger): a valued,
-    /// conflicting or unsupported state, or an unknown carrying
-    /// completions. Zero-completion reasons (the off-mode hint,
-    /// absent evidence) render JSON-identical to blank and never
-    /// trigger on their own; `-v` still shows every named reason.
-    pub(crate) fn is_v7_content(&self) -> bool {
-        let family = self.family.status != InferredStatus::Unknown || self.family.completions > 0;
-        let size = self.size.status != InferredStatus::Unknown || self.size.completions > 0;
-        family || size
-    }
-}
-
 /// One parked wrapped-material fact (keymeta §5.4 U1): evidence
 /// about a key with no sealed row yet, keyed by its view. The
 /// view's first sealed row carries it (forward-fill, never a

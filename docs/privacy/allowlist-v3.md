@@ -1416,7 +1416,7 @@ through the `object-lp64` / `object-ia32` canary cells.
 **Status: APPROVED (owner decision OD11, 2026-10-24).** This section
 scopes the public projection of the attribute values read under H7-E4;
 it grants no read beyond that section.
-The projection is exactly section version 1 of
+The projection is exactly the section of
 [docs/schema/inventory-v1-object-observations.schema.json](../schema/inventory-v1-object-observations.schema.json):
 `objects[].requested|established|queries|label` and
 `key_operations[].metadata_at_use` in `p11scope/inventory/v1`
@@ -1433,8 +1433,8 @@ delivery. While H9 delivery is gated, production captures carry
 ## Not-attributed key-operation counters (owner ruling JK-22, 2026-11-05)
 
 **Status: APPROVED by owner ruling JK-22 (2026-11-05).** This section
-scopes section version 3 of
-[docs/schema/inventory-v1-object-observations-v3.schema.json](../schema/inventory-v1-object-observations-v3.schema.json):
+scopes, in
+[docs/schema/inventory-v1-object-observations.schema.json](../schema/inventory-v1-object-observations.schema.json),
 the `object_observations.unattributed` counters and their aggregate
 rendering on the text `key operations:` line. It grants no read: every
 count derives from counters the observer already retains for its own
@@ -1459,16 +1459,14 @@ calls that carry no per-key row because no key could be proved:
 
 Attributed rows beside these counters stay exact: the certainty bar for
 attributing an operation to a key is unchanged, and no counter is ever
-converted into a guessed key row. The key is present exactly when the
-section version is 3, which is exactly when at least one count is
-nonzero; fully attributed publications stay byte-stable at versions 1
-and 2. Profile, trace and metrics never carry these counters.
+converted into a guessed key row. The key is always present and holds
+a row only for a nonzero count. Profile, trace and metrics never carry these counters.
 
 ## Unknown-metadata key rows (owner ruling DEMO-4, 2026-11-05)
 
 **Status: APPROVED by owner ruling DEMO-4 (2026-11-05).** This section
-scopes section version 4 of
-[docs/schema/inventory-v1-object-observations-v4.schema.json](../schema/inventory-v1-object-observations-v4.schema.json):
+scopes, in
+[docs/schema/inventory-v1-object-observations.schema.json](../schema/inventory-v1-object-observations.schema.json),
 one additional finite `metadata_at_use` label, `unknown`, on a per-key
 row whose object the model first observed in the observed window
 (the key's creation or lookup predates attach) and whose type/size
@@ -1479,8 +1477,7 @@ its empty established metadata, and never guesses a type or size.
 If a later already-observed `C_GetAttributeValue` establishes the
 type, later uses row under their exact label; earlier uses are never
 backfilled. No `CKA_ID`, object handle, label, PIN or payload is read
-or published for these rows. Version 4 is present exactly when such
-a row exists; versions 1, 2 and 3 stay frozen and byte-stable.
+or published for these rows.
 
 **Extended 2026-11-10 (v0.7.0, owner rule "data always").** The same
 `unknown` label also rows a key created in the observed window whose
@@ -1498,9 +1495,8 @@ counting in the fixed unknown summaries and never row.
 (release lane F16), overriding the v0.7.0 "no new captured field"
 non-goal for this one field only; owner privacy review
 follows. The approving capture contract is the owner-approved
-v0.7.0 PQC capture contract.** This section scopes
-section version 5 of
-[docs/schema/inventory-v1-object-observations-v5.schema.json](../schema/inventory-v1-object-observations-v5.schema.json):
+v0.7.0 PQC capture contract.** This section scopes, in
+[docs/schema/inventory-v1-object-observations.schema.json](../schema/inventory-v1-object-observations.schema.json),
 the two read rows below plus the finite eighteen-label publication.
 It supersedes the M2 "no ML-KEM/PQC labels, vocabulary unchanged"
 clause for parameter-set labels only; KEM T0 (no template read on
@@ -1516,15 +1512,14 @@ recognized mechanism never labels.
 
 | Field | Source, authority and validation | Retention and public output | Failure and required evidence |
 | --- | --- | --- | --- |
-| `CKA_PARAMETER_SET` (P1) | Exact selector 0x061d at full target width before any pointer/length read, on the already template-authorized creation calls (requested) and `C_GetAttributeValue` (established) only; KEM calls gain no read. The read is selector-`0x061d`-driven: any authorised slot carrying that selector classifies, not only slots beside PQC key types. One target word (`W` bytes LP64/ia32, `ulValueLen` exact, ia32 zero-extended with high-bit refusal); the word must be `1..=12`. The H7-E4 request/Get protocols (selector-first, capacity, alias/overlap, header recheck, accepted partial RVs, duplicate/conflict rules, Set invalidation, pair separation) apply unchanged; no new read site or descriptor exists. | Raw code `1..=12` in the existing side-row cell and per-view seventh metadata field; scrubbed/deleted on every terminal path like the six existing kinds. Public: the `parameter_set` key (`{status, value}`) in the v5 requested/established/query blocks, and the eighteen `metadata_at_use`/object labels enumerated in `$defs/metadata_label` of [the v5 schema](../schema/inventory-v1-object-observations-v5.schema.json). Concise text spotlights PQC uses (`ML-DSA-65 sign: 12`); `-v` adds failed/active; JSON/JSONL carry every row; dashboard, profile, trace and metrics gain nothing. | Missing key type, valid-code/wrong-family pair (including XMSS/XMSS-MT and vendor objects, whose codes name other parameter sets), incompatible class or conflict: no label (`metadata_unknown`/`metadata_conflicting` as today). The field publishes the classified code `1..=12` whenever the word is in range, whatever the key type; only the combined label needs the same-view PQC key type, a family-valid code and a compatible class. Out-of-range words publish no value (`unsupported`); conflicts publish `conflict`. P0 builds read nothing (`UNINSPECTED`, `not_enabled`). Required evidence: partial-error neighbor preservation, hostile-width (ia32 high-bit, `1<<16`, `1<<32` OR-alias) and secret-alias (`CKA_SEED`/`CKA_VALUE` silence, secret bytes behind the value pointer classify to nothing) twins; `object_producer_compiled_frames_are_bounded` unmodified; a live PQC-provider capture showing one PQC segment with matching v5 JSON. |
+| `CKA_PARAMETER_SET` (P1) | Exact selector 0x061d at full target width before any pointer/length read, on the already template-authorized creation calls (requested) and `C_GetAttributeValue` (established) only; KEM calls gain no read. The read is selector-`0x061d`-driven: any authorised slot carrying that selector classifies, not only slots beside PQC key types. One target word (`W` bytes LP64/ia32, `ulValueLen` exact, ia32 zero-extended with high-bit refusal); the word must be `1..=12`. The H7-E4 request/Get protocols (selector-first, capacity, alias/overlap, header recheck, accepted partial RVs, duplicate/conflict rules, Set invalidation, pair separation) apply unchanged; no new read site or descriptor exists. | Raw code `1..=12` in the existing side-row cell and per-view seventh metadata field; scrubbed/deleted on every terminal path like the six existing kinds. Public: the `parameter_set` key (`{status, value}`) in the requested/established/query blocks, and the eighteen `metadata_at_use`/object labels enumerated in `$defs/metadata_label` of [the section schema](../schema/inventory-v1-object-observations.schema.json). Concise text spotlights PQC uses (`ML-DSA-65 sign: 12`); `-v` adds failed/active; JSON/JSONL carry every row; dashboard, profile, trace and metrics gain nothing. | Missing key type, valid-code/wrong-family pair (including XMSS/XMSS-MT and vendor objects, whose codes name other parameter sets), incompatible class or conflict: no label (`metadata_unknown`/`metadata_conflicting` as today). The field publishes the classified code `1..=12` whenever the word is in range, whatever the key type; only the combined label needs the same-view PQC key type, a family-valid code and a compatible class. Out-of-range words publish no value (`unsupported`); conflicts publish `conflict`. P0 builds read nothing (`UNINSPECTED`, `not_enabled`). Required evidence: partial-error neighbor preservation, hostile-width (ia32 high-bit, `1<<16`, `1<<32` OR-alias) and secret-alias (`CKA_SEED`/`CKA_VALUE` silence, secret bytes behind the value pointer classify to nothing) twins; `object_producer_compiled_frames_are_bounded` unmodified; a live PQC-provider capture showing one PQC segment with matching JSON. |
 | PQC `CKA_KEY_TYPE` qualifier (P2) | Exact selector 0x0100 (already approved); additionally accepted values `0x49` (`CKK_ML_KEM`), `0x4a` (`CKK_ML_DSA`), `0x4b` (`CKK_SLH_DSA`) from PKCS #11 3.2 sections 6.67.1/6.68.1/6.69.1. Same source/ABI/span rules as every key-type value; establishes the key-type field exactly like the nine existing types. | Same retention as the key-type field; public only as the numeric scalar beside `parameter_set` and inside the eighteen combined labels. Never a standalone PQC key-type label, never taken from a mechanism. | Any other key-type value (including XMSS and vendor types) stays refused with no numeric fallback; a PQC type without a valid same-view parameter set labels nothing. The M2 `!is_established(1)` pin for key type 73 is the one superseded assertion (the superseding assertion lives in `key_operation_kem_encapsulate_binds_input_role`). |
 
 `CKA_SEED` (0x637) and `CKA_VALUE` (0x11) — the FIPS 203/204/205 seed
 and private values, Table 13 footnote 7 — stay excluded: no selector
 match, no pointer/length read, no value retained. The parameter set
 itself carries no footnote 7, matching the specification's
-revealable-metadata treatment. Version 5 is emitted exactly when PQC
-content is present; versions 1–4 stay frozen and byte-stable.
+revealable-metadata treatment.
 
 ## DR04 caller metadata (2026-10-18)
 
@@ -2333,9 +2328,9 @@ of silence, whatever traffic already-marked filesystems produce.
 (2026-11-14, re-proposed with the per-field `source` refinement,
 keymeta §6/K5; reviewed and approved, with
 follow-up rulings 2026-11-16; no separate re-review is outstanding).**
-This section scopes section version 6 of
-`inventory-v1-object-observations-v6.schema.json`
-(landed with section version 6): the finite rows below plus the
+This section scopes, in
+`inventory-v1-object-observations.schema.json`,
+the finite rows below plus the
 sixteen-label publication. It partially supersedes the "requested
 metadata never labels" clause: complete finite creation templates
 establish on success (see the promotion rule above), and a
@@ -2360,7 +2355,7 @@ unestablished curve on a `C_CreateObject` or public-half
 `C_GenerateKeyPair` creation with a complete seen template (no
 other creation family carries it). Promoted fields carry per-field
 `source: creation_success`;
-queried fields carry `source: query`. Every v6 metadata field also
+queried fields carry `source: query`. Every metadata field also
 carries a per-field `reason` (null or one of four closed strings):
 `template truncated (first 8 attributes captured)` on unknown
 fields never seen on a truncated template, `template value outside
@@ -2400,8 +2395,6 @@ established key type with an established size/curve from the same
 view; a size alone, a curve alone, or a recognized mechanism never
 labels. Printable-string curve names, secp256k1/brainpool curves
 and ChaCha20 key types were not measured and stay refused.
-Version 6 is emitted exactly when new-site content is present;
-versions 1–5 stay frozen and byte-stable.
 
 ## Key metadata: inferred family and size class (v0.7.2 key metadata)
 
@@ -2426,13 +2419,13 @@ with positive controls on every scanner (hex-encoded for the
 map-cell path) and published RSA-2048 sizes; the committed cell
 is `privileged_inventory_pid_key_sizes_canary_no_payload_leak`).
 The live matrix remains an explicit outstanding item.**
-This section scopes section version 7 of
-`inventory-v1-object-observations-v7.schema.json`: the
+This section scopes, in
+`inventory-v1-object-observations.schema.json`, the
 `inferred_family`/`inferred_size` row keys and the finite
 family/length vocabulary below (per-field `source` on
-established/requested blocks is v6, via the new-site block above). It
+established/requested blocks comes via the new-site block above). It
 partially supersedes "requested metadata never labels" only via
-the new-site promotion (§6, v6); it partially supersedes the F16 rule
+the new-site promotion (§6); it partially supersedes the F16 rule
 "a code alone, a type alone, or a recognized mechanism never
 labels" for inferred facts only: a recognized mechanism infers a
 family (§4.2, display "probably …"), never an established label.

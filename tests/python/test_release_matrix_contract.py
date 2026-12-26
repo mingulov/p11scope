@@ -36,29 +36,6 @@ OVERLAY_CELL = ("discovery::sweep_attribution::tests::d4_overlay_cells::"
                 "privileged_d4_overlay_xino_backend_parity")
 EXT4_CELL = ("discovery::sweep_attribution::tests::d4_ext4_cells::"
              "privileged_d4_ext4_inode_reuse_confirmation_parity")
-RUNNER = ROOT / "scripts/qualify-release-matrix.sh"
-# The one shared fake-sudo decision (tests/python/fake_sudo.py),
-# embedded verbatim into the fixture shims below (fixtures cannot
-# import the real tree, so the content travels with the fixture).
-_FAKE_SUDO_HELPER = (ROOT / "tests/python/fake_sudo.py").read_text(encoding="utf-8")
-
-# Driver for the mixed host/guest dispatch shape test around the
-# shared decision: chown-shaped argv goes to decide() with the
-# single-operand bound this call site always passes (this path never
-# emits the chmod half); every other invocation is recorded for the
-# dispatch-shape assertion and refused.
-_MIXED_DISPATCH_SUDO_DRIVER = r'''
-import json, os, sys
-argv = sys.argv[1:]
-stripped = argv[1:] if argv[:1] == ["-n"] else argv
-if stripped[:1] == ["chown"]:
-    sys.exit(decide(argv, root=os.environ["CONTROL_CHOWN_ROOT"],
-                    uid=os.getuid(), gid=os.getgid(), max_operands=1))
-open(os.environ['CONTROL_HOST_ARGS'],'w').write(json.dumps(argv))
-sys.exit(1)
-'''
-_MIXED_DISPATCH_SUDO = ("#!/usr/bin/python3\n" + _FAKE_SUDO_HELPER
-                        + "\n" + _MIXED_DISPATCH_SUDO_DRIVER)
 LIB_A = "attach::inventory::activation::privileged_tests::privileged_t7_inventory_n576_lp64"
 LIB_B = "attach::inventory::activation::privileged_tests::privileged_t7_inventory_n1024_lp64"
 LIB_C = "attach::inventory::activation::privileged_tests::privileged_t7_inventory_n8192_boundary_lp64"
@@ -215,12 +192,11 @@ class MatrixContract(unittest.TestCase):
                          "--contract", str(self.contract), "--guest-exit", str(guest_exit))
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def judge(self, shell=False):
-        argv = [str(RUNNER), "--judge-stage", str(self.stage)] if shell else [sys.executable, "-I", str(CHECKER), "--judge", str(self.stage)]
-        return command(*argv, "--contract", str(self.contract))
+    def judge(self):
+        return command(sys.executable, "-I", str(CHECKER), "--judge", str(self.stage), "--contract", str(self.contract))
 
-    def reject(self, shell=False):
-        result = self.judge(shell)
+    def reject(self):
+        result = self.judge()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
 
     def selected_log(self, name, diagnostic):
@@ -259,7 +235,7 @@ class MatrixContract(unittest.TestCase):
 
     def test_denial_cell_denied_branch_judges_expected_refusal_on_515(self):
         self.selected_log_515(DENIED_MARKER)
-        result = self.judge(shell=True)
+        result = self.judge()
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         rows = {row["id"]: row for row in json.loads(result.stdout)["rows"]}
         self.assertEqual(rows["lib:" + DENIAL]["qualification"], "expected-refusal")
@@ -338,7 +314,7 @@ class MatrixContract(unittest.TestCase):
                           (LEADER_MULTI, "C3_LEADER_EXIT_PROBE backend=Multi")):
             with self.subTest(name=name):
                 self.selected_log(name, tag + ' refused="kernel pid filter unproven: EPERM"')
-                result = self.judge(shell=True)
+                result = self.judge()
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
                 row = next(r for r in json.loads(result.stdout)["rows"] if r["id"] == "lib:" + name)
                 self.assertEqual(row["qualification"], "expected-refusal")
@@ -525,8 +501,8 @@ class MatrixContract(unittest.TestCase):
         return repo, stage
 
     def test_staged_sources_cover_every_qualify_script_reference(self):
-        # qualify-release-matrix.sh executes qualify-public-cli.sh
-        # from the staged source tree, so every script that file
+        # qualify-public-cli.sh runs from the staged source tree,
+        # so every script that file
         # invokes through $HERE must be staged: compare the
         # references against SOURCE_FILES so neither side drifts.
         # ($HERE/../tests/... is the fixture directory, covered by
@@ -601,10 +577,9 @@ class MatrixContract(unittest.TestCase):
                     elif case == "changed_file": staged.write_bytes(content + b"\n# stale staged helper\n")
                     else: source.write_bytes(content + b"\n# changed runtime helper\n")
                     contract_path.write_text(json.dumps(data))
-                    result = command(str(repo / "scripts/qualify-release-matrix.sh"), "--write-inner-stage", str(stage),
-                                     "--contract", str(contract_path))
+                    result = command(sys.executable, "-I", str(repo / "scripts" / CHECKER.name), "--verify-inputs",
+                                     str(stage), "--contract", str(contract_path))
                     self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                    self.assertFalse((stage / "inner.sh").exists())
                     staged.write_bytes(content); source.write_bytes(content)
         contract_path.write_text(json.dumps(original))
 
@@ -617,7 +592,6 @@ class MatrixContract(unittest.TestCase):
         "scripts/qualify-public-cli.sh": (("HERE", "scripts/"), ("SRC", "tests/fixtures/public-cli/")),
         "scripts/run-privileged-lib-tests.sh": (("REPO_ROOT", ""),),
         "scripts/qualify-inventory-native.sh": (("REPO", ""),),
-        "scripts/qualify-release-matrix.sh": (("REPO", ""), ("R", "")),
         "scripts/ci/build-counter-fixtures.sh": (("REPO_ROOT", ""),),
         "scripts/ci/build-wrap-fixtures.sh": (("REPO_ROOT", ""),),
     }
@@ -626,21 +600,8 @@ class MatrixContract(unittest.TestCase):
     SIBLING_IMPORT = re.compile(r"""^\s*(?:from\s+([A-Za-z0-9_]+)\s+import\b|import\s+([A-Za-z0-9_]+)(?=\s*(?:,|as\b|#|$)))""", re.M)
     SELF_TEST_ONLY = {"tests/python/test_inventory_capacity_oracle.py", "tests/python/test_release_matrix_contract.py",
                       "scripts/strict-selftest.py"}
-    # (runner, file): self-test inputs the text scan cannot see. The strict
-    # self-test runs in a copy of the declared inputs only, so a new one is
-    # absent there and fails the self-test itself.
-    SELF_TEST_OBSERVED = {
-        ("scripts/qualify-release-matrix.sh", "scripts/_loader.py"): "imported by module name",
-        ("scripts/qualify-release-matrix.sh", "scripts/canary_process_custody.py"): "imported by module name",
-        ("scripts/qualify-release-matrix.sh", "tests/python/json_signal_lifetime_probe.py"):
-            "a probe path the suite builds at run time",
-    }
     # (staged owner, file): why that owner never loads the file from a stage
     OUTSIDE_STAGE = {
-        ("scripts/qualify-release-matrix.sh", "scripts/cargo.sh"): "build_bins builds in the checkout before staging",
-        ("scripts/qualify-release-matrix.sh", ".release-rust-version"): "the host's compiler pin; the stage never reads it",
-        ("scripts/qualify-release-matrix.sh", "scripts/fixtures/exec_churn.c"):
-            "build_bins hashes it in the checkout; the stage carries it as artifacts/lib-source",
         ("scripts/check-known-failing.py", "scripts/cargo.sh"):
             "executes the validated checkout's wrapper (--root), never the stage",
         ("scripts/check-known-failing.py", "scripts/typed-python-suite.py"):
@@ -662,7 +623,6 @@ class MatrixContract(unittest.TestCase):
         # row validator through a sys.path insert the text scan cannot
         # see (the declaration itself is read, never walked).
         "scripts/qualify-public-cli.sh": {"scripts/ci/result_row.py"},
-        "scripts/qualify-release-matrix.sh": {"scripts/ci/result_row.py"},
         # The e16 fixtures include their shared protocol header, which
         # the suffix-limited scan cannot see (LITERAL stops at .c).
         "scripts/qualify-e16-surfaces.py": {"tests/fixtures/e16/e16_protocol.h"},
@@ -765,17 +725,6 @@ class MatrixContract(unittest.TestCase):
                 self.assertEqual(present.returncode, 0, present.stderr)
                 self.assertNotIn("_canary_emit", present.stderr)
 
-    def test_qualify_e16_bound_sources_are_declared(self):
-        # The strict copy must carry every input qualify-e16 binds, as
-        # the checker itself declares them: a newly bound fixture must
-        # fail here until the declaration covers it. The protocol
-        # header is pinned explicitly: the suffix scan cannot see it.
-        checker = runpy.run_path(str(ROOT / "scripts/qualify-e16-surfaces.py"))
-        bound = set(checker["BOUND_SOURCES"])
-        self.assertIn("tests/fixtures/e16/e16_protocol.h", bound)
-        declared = set(INPUTS["required"]("scripts/qualify-release-matrix.sh", "self-test"))
-        self.assertLessEqual(bound, declared)
-
     def test_every_staged_checker_list_carries_emit_helper(self):
         # Each staging list that carries a checker must also carry the
         # shared failure gate: stage the list verbatim and the checker
@@ -790,14 +739,8 @@ class MatrixContract(unittest.TestCase):
              ["--hostile-starts", "/nonexistent/manifest.json",
               "/nonexistent/workload.log", "4242", "64"]),
             (INPUTS["CANARY_SOURCE_FILES"], "scripts/check-capture-evidence.py", []),
-            (INPUTS["_MATRIX_STAGE"], "scripts/check-capture-evidence.py", []),
-            (INPUTS["_MATRIX_SELF_TEST"], "scripts/check-canary-evidence.py",
-             ["--hostile-starts", "/nonexistent/manifest.json",
-              "/nonexistent/workload.log", "4242", "64"]),
+            (INPUTS["_PUBLIC"], "scripts/check-capture-evidence.py", []),
             (INPUTS["CANARY_SOURCE_FILES"], "scripts/dump-owned-bpf-maps.py",
-             ["999999", "/nonexistent/out", "case", "0", "1",
-              "/nonexistent/reader", "/nonexistent/object"]),
-            (INPUTS["_MATRIX_SELF_TEST"], "scripts/dump-owned-bpf-maps.py",
              ["999999", "/nonexistent/out", "case", "0", "1",
               "/nonexistent/reader", "/nonexistent/object"]),
         )
@@ -829,13 +772,6 @@ class MatrixContract(unittest.TestCase):
                 self.assertIn("_canary_emit", missing.stderr)
                 self.assertNotIn("privacy canary failed", missing.stderr)
 
-    # Read only by the host driver in a source checkout, never in a stage.
-    HOST_ONLY = {
-        ".release-rust-version": "the host's compiler pin for the candidate build and plan",
-        "scripts/cargo.sh": "build_bins builds in the checkout before staging",
-        "scripts/prepare-dependencies.py": "cargo.sh prepares pinned dependencies for that build",
-        "scripts/fixtures/exec_churn.c": "build_bins hashes it in the checkout; staged as artifacts/lib-source",
-    }
     # Modes that read no repository input.
     INPUT_FREE = {("scripts/ci/prepare-btrfs-tmpdir.sh", "run"): "loop-mounts a btrfs image; reads no repository file"}
     # Modes whose inputs the whole-file closure cannot see precisely:
@@ -850,7 +786,6 @@ class MatrixContract(unittest.TestCase):
         "scripts/ci/build-counter-fixtures.sh": {"run"},
         "scripts/ci/build-wrap-fixtures.sh": {"run"},
         "scripts/ci/prepare-btrfs-tmpdir.sh": {"run"},
-        "scripts/qualify-release-matrix.sh": {"stage", "checkout", "self-test"},
     }
     # Text that names a file without reading it from the stage: an
     # unscheduled cell's reason, a workflow-token match, or a read from
@@ -902,9 +837,6 @@ class MatrixContract(unittest.TestCase):
         for name in ("CANARY_SOURCE_FILES", "CANARY_RUNTIME_SOURCES", "CANARY_PRODUCER_SOURCES"):
             self.assertEqual(CHECKER_MOD[name], INPUTS[name], name)
             self.assertEqual(re.findall(r'^%s = (.*)$' % name, contract, re.M), ['_DECLARED["%s"]' % name])
-        everything = set(INPUTS["CANARY_SOURCE_FILES"] + INPUTS["CANARY_RUNTIME_SOURCES"]
-                         + INPUTS["CANARY_PRODUCER_SOURCES"])
-        canary = lambda runner: everything if runner == "scripts/qualify-release-matrix.sh" else set()
         # The producer receipt binds the crate's build inputs and the wrapper that builds it.
         self.assertLessEqual({"build.rs", "build_support/member_stop.rs", "src/lib.rs",
                               "scripts/cargo.sh", ".release-rust-version"},
@@ -914,9 +846,6 @@ class MatrixContract(unittest.TestCase):
         self.assertEqual({r: set(modes) for r, modes in runners.items()}, self.MODES)
         self.assertEqual({(r, m) for r, modes in runners.items() for m, (_, inputs) in modes.items() if not inputs},
                          set(self.INPUT_FREE))
-        for runner, name in self.SELF_TEST_OBSERVED:  # never stale
-            self.assertTrue((ROOT / name).is_file(), name)
-            self.assertIn("self-test", runners[runner], name)
         self.assertIn(INPUTS["SELF"], staged)
         for runner, modes in runners.items():
             with self.subTest(runner=runner):
@@ -927,18 +856,17 @@ class MatrixContract(unittest.TestCase):
                     # Per mode, never a union: a self-test mode reads the
                     # closure walked through the self-test's own files; another
                     # checkout mode the closure but the self-test files; a stage
-                    # mode also not the host-only files; a named mode nothing.
+                    # mode also none of them; a named mode nothing.
                     if (runner, mode) in self.INPUT_FREE:
                         expected = set()
                     elif (runner, mode) in self.MODE_PRECISE:
                         expected = set(self.MODE_PRECISE[(runner, mode)])
                     elif mode == "self-test":
-                        expected = self.closure(runner, self_test=True) | {
-                            name for (owner, name) in self.SELF_TEST_OBSERVED if owner == runner} | canary(runner)
+                        expected = self.closure(runner, self_test=True)
                     elif where == INPUTS["CHECKOUT"]:
-                        expected = (closure - self.SELF_TEST_ONLY) | canary(runner)
+                        expected = closure - self.SELF_TEST_ONLY
                     else:
-                        expected = closure - self.SELF_TEST_ONLY - set(self.HOST_ONLY)
+                        expected = closure - self.SELF_TEST_ONLY
                     self.assertEqual(set(inputs), expected, (runner, mode))
                     if where != INPUTS["STAGE"]:
                         continue
@@ -979,61 +907,16 @@ class MatrixContract(unittest.TestCase):
             source.chmod(0o644)
         root_user = os.geteuid() == 0
         self.assertEqual(gone, [] if root_user else [str(source)])
-        # codex r11f #3: a directly launched shell that is not a runner key
-        # (the host's cargo.sh) is refused without its execute bit.
-        cargo = root / "scripts/cargo.sh"
-        cargo.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(ROOT / "scripts/cargo.sh", cargo)
-        cargo.chmod(0o644)
-        self.assertIn((str(cargo), "not executable"),
-                      INPUTS["problems"](str(root), "scripts/qualify-release-matrix.sh", "checkout"))
-        cargo.chmod(0o755)
-        self.assertNotIn(str(cargo), INPUTS["missing"](str(root), "scripts/qualify-release-matrix.sh", "checkout"))
-        # The sourced exemptions are exactly the declared shells the checkout
-        # ships without an execute bit.
-        shells = {n for modes in INPUTS["RUNNERS"].values() for _, inputs in modes.values() for n in inputs
-                  if n.endswith(".sh")}
-        self.assertEqual(set(INPUTS["SOURCED"]), {n for n in shells if not os.access(ROOT / n, os.X_OK)})
-        # hungerg r11g #4, independently of both: the exemptions are exactly
-        # the declared shells some declared shell sources (`. path`), and no
-        # declared shell launches one of them.
-        sourced, launched = set(), set()
-        for owner in sorted(shells):
-            for line in (ROOT / owner).read_text().splitlines():
-                code = line.split("#", 1)[0] if line.lstrip().startswith("#") else line
-                for name in shells:
-                    if name not in code:
-                        continue
-                    if re.match(r'\s*(?:\.|source)\s+"?(?:\$\{?\w+\}?/)?%s"?\s*$' % re.escape(name), code):
-                        sourced.add(name)
-                    elif re.search(r'(?:^|[;&|(]|then|do|\s)\s*"?(?:\$\{?\w+\}?/|\./)?%s"?(?:\s|$)'
-                                   % re.escape(name), code) and not re.search(r'\bbash\s+"?\S*%s' % re.escape(name), code):
-                        launched.add(name)
-        self.assertEqual(sourced, set(INPUTS["SOURCED"]))
-        self.assertEqual(sourced & launched, set())
-        self.assertLessEqual({"scripts/ci/build-counter-fixtures.sh", "scripts/ci/build-wrap-fixtures.sh",
-                              "scripts/cargo.sh"}, launched)
-        # A sourced shell input needs no execute bit; a launched one does.
-        library = root / "scripts/lib.sh"
-        library.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(ROOT / "scripts/lib.sh", library)
-        library.chmod(0o644)
-        names = INPUTS["required"]("scripts/qualify-release-matrix.sh", "self-test")
-        self.assertIn("scripts/lib.sh", names)
-        self.assertNotIn(str(library), INPUTS["missing"](str(root), "scripts/qualify-release-matrix.sh", "self-test"))
-        if root_user:  # visible, and never a strict self-test pass
+        if root_user:  # the unreadable twin proves nothing for root
             self.skipTest("the unreadable twin needs a non-root user")
 
     def test_every_runner_with_inputs_runs_the_declared_preflight(self):
         for runner, modes in INPUTS["RUNNERS"].items():
             text = (ROOT / runner).read_text()
-            needs = any(inputs for where, inputs in modes.values()
-                        if not (runner == "scripts/qualify-release-matrix.sh" and where == INPUTS["STAGE"]))
+            needs = any(inputs for _, inputs in modes.values())
             with self.subTest(runner=runner):
                 calls = re.findall(r'runner_inputs\.py" check "[^"]+" (\S+) ', text)
                 self.assertEqual(set(calls), {runner} if needs else set())
-        # The guest stage's preflight binds every staged source before any runner.
-        inner = (ROOT / "scripts/qualify-release-matrix.sh").read_text()
-        verify = inner.index('--verify-inputs "$STAGE"')
-        self.assertLess(verify, inner.index('"$R/scripts/qualify-public-cli.sh"'))
 
     def run_tool(self, argv, env=None, ignore_hup=False):
         merged = dict(os.environ, **(env or {}))
@@ -1052,14 +935,6 @@ class MatrixContract(unittest.TestCase):
         binary = self.base / "not-a-libtest"
         binary.write_text("#!/bin/sh\nexit 0\n"); binary.chmod(0o755)
         bins = self.base / "no-integration-tests"; bins.mkdir()
-        shim = self.base / "python-shim"; shim.mkdir()
-        (shim / "python3").write_text(
-            "#!%s\nimport json, os, sys\n"
-            "if any(a.endswith('/scripts/strict-selftest.py') for a in sys.argv[1:4]):\n"
-            "    print('strict argv: ' + json.dumps(sys.argv[1:])); sys.exit(0)\n"
-            "os.execv(%r, [%r] + sys.argv[1:])\n" % (sys.executable, sys.executable, sys.executable))
-        (shim / "python3").chmod(0o755)
-        contract = stage / "contract.json"
         def cases(root):
             sh = lambda name: ["bash", str(root / name)]
             native = sh("scripts/qualify-inventory-native.sh")
@@ -1090,43 +965,20 @@ class MatrixContract(unittest.TestCase):
                     (lambda out: sh("scripts/ci/build-counter-fixtures.sh") + [str(out)], {}, False, (0, ""))],
                 ("scripts/ci/build-wrap-fixtures.sh", "run"): [
                     (lambda out: sh("scripts/ci/build-wrap-fixtures.sh") + [str(out)], {}, False, (0, ""))],
-                ("scripts/qualify-release-matrix.sh", "checkout"): [
-                    (lambda out: sh("scripts/qualify-release-matrix.sh") + ["--write-inner-stage", str(stage),
-                                                                            "--contract", str(contract)],
-                     {}, False, (0, "")),
-                    (lambda out: sh("scripts/qualify-release-matrix.sh") + ["--dry-run", "--kernels", "host"],
-                     {}, False, (0, "dry-run: no build, no guests started"))],
-                ("scripts/qualify-release-matrix.sh", "self-test"): [
-                    # The real entry with python3 shimmed only for the strict
-                    # runner: it must get the whole suite whatever the
-                    # environment says (codex r11f #1).
-                    (lambda out: sh("scripts/qualify-release-matrix.sh") + ["--self-test"],
-                     {"PATH": "%s:%s" % (shim, os.environ.get("PATH", "")),
-                      "P11SCOPE_MATRIX_SELF_TEST_K": "test_closure_scan_finds_each_reference_form"}, False,
-                     (0, "strict argv: " + json.dumps(
-                         ["-I", "-S", str(root / "scripts/strict-selftest.py"), str(root),
-                          "scripts/qualify-release-matrix.sh", "self-test",
-                          str(root / "tests/python/test_release_matrix_contract.py")])))],
-                ("scripts/qualify-release-matrix.sh", "stage"): [
-                    (lambda out: sh("scripts/qualify-release-matrix.sh") + ["--write-inner-stage", str(stage),
-                                                                            "--contract", str(contract)],
-                     {}, False, (0, ""))],
             }
         declared = {(r, m) for r, modes in INPUTS["RUNNERS"].items() for m in modes}
         self.assertEqual(set(cases(repo)), declared)
         unreadable = os.geteuid() != 0  # root reads any mode bits
-        inner = stage / "inner.sh"
         def check(runner, mode, root, remove_root):
             names = list(INPUTS["required"](runner, mode))
-            if mode != "stage" and (runner, mode) not in self.INPUT_FREE:
+            if (runner, mode) not in self.INPUT_FREE:
                 names.append(INPUTS["SELF"])
             # Each input removed; (hungerg r11e #1) each present but unreadable;
             # (codex r11f #3) each launched shell without its execute bit.
             variants = [(None, None)] + [(n, "unlink") for n in names]
-            if mode != "stage" and unreadable:
+            if unreadable:
                 variants += [(n, "chmod") for n in names]
-            if mode != "stage":
-                variants += [(n, "noexec") for n in names if INPUTS["executable"](n)]
+            variants += [(n, "noexec") for n in names if INPUTS["executable"](n)]
             for number, (argv, env, hup, (rc, marker)) in enumerate(cases(root)[(runner, mode)]):
                 for name, how in variants:
                     with self.subTest(runner=runner, mode=mode, invocation=number, missing=name, how=how):
@@ -1152,10 +1004,6 @@ class MatrixContract(unittest.TestCase):
                             self.assertIn(marker, text)
                             self.assertNotIn("required input missing", text)
                             self.assertNotIn("No such file", text)
-                        elif mode == "stage":
-                            self.assertEqual(result.returncode, 1, text)
-                            self.assertIn(name, text)
-                            self.assertFalse(inner.exists())
                         else:
                             self.assertEqual(result.returncode, 64, text)
                             # The bootstrap check of the declaration says "missing" for both.
@@ -1168,20 +1016,15 @@ class MatrixContract(unittest.TestCase):
                             if marker:  # refused at preflight, never at the later check
                                 self.assertNotIn(marker, text)
                             self.assertNotIn("No such file", text)  # nothing read before preflight
-                        if inner.exists():
-                            inner.unlink()
                         if out.exists():
                             shutil.rmtree(out)
         moved = self.base / "unavailable original checkout"
         repo.rename(moved)
         for runner, mode in sorted(declared):  # input-free modes run checkout-free too
-            if INPUTS["RUNNERS"][runner][mode][0] == INPUTS["STAGE"] and runner != "scripts/qualify-release-matrix.sh":
+            if INPUTS["RUNNERS"][runner][mode][0] == INPUTS["STAGE"]:
                 check(runner, mode, staged, staged)
         moved.rename(repo)
         check("scripts/qualify-inventory-native.sh", "self-test", repo, repo)
-        check("scripts/qualify-release-matrix.sh", "checkout", repo, repo)
-        check("scripts/qualify-release-matrix.sh", "self-test", repo, repo)
-        check("scripts/qualify-release-matrix.sh", "stage", repo, staged)
         if not unreadable:  # visible, and never a strict self-test pass
             self.skipTest("the unreadable twins need a non-root user")
 
@@ -1227,15 +1070,12 @@ class MatrixContract(unittest.TestCase):
         finally:
             helper.write_bytes(content)
 
-    def test_runtime_ledger_drift_is_rejected_before_inner_generation(self):
+    def test_runtime_ledger_drift_is_rejected(self):
         repo, stage = self.clone_source()
         path = repo / "tests/fixtures/public-cli/inventory-ledger.c"
         path.write_text(path.read_text() + "\n/* controlled drift */\n")
         verify = command(sys.executable, "-I", str(repo / "scripts" / CHECKER.name), "--verify-inputs", str(stage), "--contract", str(stage / "contract.json"))
         self.assertEqual(verify.returncode, 1, verify.stdout + verify.stderr)
-        writer = command(str(repo / "scripts" / RUNNER.name), "--write-inner-stage", str(stage), "--contract", str(stage / "contract.json"))
-        self.assertEqual(writer.returncode, 1, writer.stdout + writer.stderr)
-        self.assertFalse((stage / "inner.sh").exists())
 
     def test_missing_required_runtime_source_binding_fails(self):
         data = json.loads(self.contract.read_text())
@@ -1686,40 +1526,6 @@ class MatrixContract(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return stage
 
-    def test_outer_guest_disk_prerequisites_precede_build_and_stage(self):
-        image, uuid, env = self.guest_disk_fixture()
-        stage, out = self.base / "new-stage", self.base / "new-out"
-        args = [str(RUNNER), "--rev", "HEAD", "--kernels", "6.6", "--stage-base", str(stage),
-                "--out-base", str(out), "--guest-disk", str(image), "--guest-disk-uuid", uuid]
-        healthy = subprocess.run([*args, "--dry-run"], cwd=ROOT, env=env, text=True, capture_output=True, timeout=20)
-        self.assertEqual(healthy.returncode, 0, healthy.stdout + healthy.stderr)
-        for case in ("missing", "directory", "symlink", "writable", "uuid", "type", "partition", "probe", "loop", "mounted", "unsafe", "unpaired", "uuid_only", "host"):
-            with self.subTest(case=case):
-                current, selected = env.copy(), args.copy()
-                path = image
-                if case == "missing": path = self.base / "absent.raw"
-                elif case == "directory": path = self.base
-                elif case == "symlink":
-                    path = self.base / "disk-alias.raw"; path.symlink_to(image)
-                elif case == "writable": image.chmod(0o666)
-                elif case == "uuid": current["CONTROL_DISK_UUID"] = "87654321-1234-4234-9234-123456789abc"
-                elif case == "type": current["CONTROL_DISK_TYPE"] = "xfs"
-                elif case == "partition": current["CONTROL_PARTITION"] = "1"
-                elif case == "probe": current["CONTROL_PROBE_EXIT"] = "2"
-                elif case == "loop": current["CONTROL_HOST_LOOP"] = "1"
-                elif case == "mounted": current["CONTROL_HOST_MOUNT"] = "1"
-                elif case == "unsafe": path = self.base / "unsafe$(touch-forbidden).raw"
-                elif case == "unpaired": selected = selected[:-2]
-                elif case == "uuid_only": selected = selected[:-4] + ["--guest-disk-uuid", uuid]
-                elif case == "host": selected[selected.index("--kernels") + 1] = "host"
-                if "--guest-disk" in selected: selected[selected.index("--guest-disk") + 1] = str(path)
-                result = subprocess.run(selected, cwd=ROOT, env=current, text=True, capture_output=True, timeout=20)
-                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn("guest disk", result.stdout + result.stderr)
-                self.assertFalse(stage.exists()); self.assertFalse(out.exists())
-                self.assertFalse(Path(env["CONTROL_FORBIDDEN"]).exists())
-                image.chmod(0o644)
-
     def test_guest_disk_rejects_unsafe_paths_and_untrusted_ancestors(self):
         image, uuid, env = self.guest_disk_fixture()
         for name in ("a b", "a'b", 'a"b', "a$b", "a`b", "a*b", "a?b", "a[b", "a;b", "a&b", "a|b", "a=b", "a,b", "a\\b", "a\nb"):
@@ -1761,86 +1567,6 @@ class MatrixContract(unittest.TestCase):
         result = subprocess.run(args, cwd=ROOT, env=env, text=True, capture_output=True, timeout=20)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertFalse(Path(env["CONTROL_VNG_LOG"]).exists())
-
-    def test_mixed_matrix_disk_options_never_change_host_dispatch(self):
-        image, uuid, env = self.guest_disk_fixture()
-        names = list(CHECKER_MOD["DEFAULT_LIB_TESTS"] + CHECKER_MOD["BREADTH"])
-        self.listing.write_text("".join(name + ": test\n" for name in names))
-        self.curation.write_text(f"default ({len(names)})\n" + "\n".join(names) +
-                                f"\nlong (0)\nskipped (0)\nverify: curation matches the binary ({len(names)} tests)\n")
-        stages, outputs = self.base / "mixed-stages", self.base / "mixed-outputs"
-        stages.mkdir(); outputs.mkdir()
-        for source, name in ((self.listing, "candidate-ignored.txt"), (self.curation, "curation.txt"), (self.bm_list, "bpfmulti-list.txt")):
-            shutil.copyfile(source, stages / name)
-        tools = Path(env["PATH"].split(":", 1)[0])
-        (tools / "flock").write_text("#!/usr/bin/python3\nimport subprocess,sys\nsys.exit(subprocess.run(sys.argv[2:]).returncode)\n")
-        (tools / "flock").chmod(0o755)
-        (tools / "sudo").write_text(_MIXED_DISPATCH_SUDO)
-        env.update(CONTROL_VNG_EXIT="1", CONTROL_HOST_ARGS=str(self.base / "host-argv.json"),
-                   CONTROL_CHOWN_ROOT=str(stages))
-        # Execute the production dispatch function with real contract preparation;
-        # external launchers stop before any guest or privileged inner executes.
-        body = RUNNER.read_text().split("run_one() {", 1)[1].split("\noverall=", 1)[0]
-        import shlex
-        words = {"CHECKER": CHECKER, "REPO": ROOT, "STAGE_REV": stages, "OUT_REV": outputs,
-                 "BIN_OUT": self.bins, "CANDIDATE_RECEIPT": self.candidate, "LOCK": self.base / "unused-lock",
-                 "GUEST_WORK_ROOT": self.base / "unused-work", "SUMMARY": outputs / "summary.md"}
-        script = "set -uo pipefail\n" + "".join(key + "=" + shlex.quote(str(value)) + "\n" for key, value in words.items())
-        script += "TIMEOUT=10\nOBJECT_ARGS=()\nGUEST_DISK_ARGS=(--guest-disk " + shlex.quote(str(image)) + " --guest-disk-uuid " + uuid + ")\n"
-        script += "tag_for_kernel() { basename \"$1\" | sed 's/vmlinuz-//'; }\nwait_quiet() { :; }\n"
-        script += "write_inner() { " + shlex.quote(str(RUNNER)) + " --write-inner-stage \"$1\" --contract \"$1/contract.json\"; }\n"
-        script += "run_one() {" + body + "\nrun_one " + shlex.quote(str(self.kernel)) + " || :\nrun_one host || :\n"
-        result = subprocess.run(["bash", "-c", script], cwd=ROOT, env=env, text=True, capture_output=True, timeout=20)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        guest = json.loads((stages / "6.1.188/contract.json").read_text())
-        host = json.loads((stages / "host/contract.json").read_text())
-        self.assertEqual(guest["guest_disk"]["uuid"], uuid)
-        self.assertIsNone(host["guest_disk"])
-        host_argv = json.loads(Path(env["CONTROL_HOST_ARGS"]).read_text())
-        self.assertEqual(host_argv, ["-n", "env", "bash", str(stages / "host/inner.sh")])
-        argv = json.loads(Path(env["CONTROL_VNG_LOG"]).read_text())
-        self.assertEqual(argv[argv.index("--disk") + 1], str(image))
-        for tag in ("6.1.188", "host"):
-            self.assertTrue((outputs / tag / "verdict.json").is_file(),
-                            f"{tag} dispatch did not complete through the stage handoff")
-
-    def test_mixed_dispatch_sudo_allows_only_the_confined_stage_handoff(self):
-        tools = self.base / "mixed-sudo-probe"; tools.mkdir()
-        sudo = tools / "sudo"
-        sudo.write_text(_MIXED_DISPATCH_SUDO); sudo.chmod(0o755)
-        root = self.base / "mixed-stages-probe"; root.mkdir()
-        identity = f"{os.getuid()}:{os.getgid()}"
-        env = os.environ.copy()
-        env.update(CONTROL_CHOWN_ROOT=str(root),
-                   CONTROL_HOST_ARGS=str(self.base / "mixed-probe-argv.json"))
-        def run(*arguments):
-            return subprocess.run([str(sudo), *arguments], capture_output=True,
-                                  text=True, timeout=5, env=env)
-        for arguments in (("-n", "chown", "-R", identity, str(root / "host")),):
-            with self.subTest(arguments=arguments):
-                result = run(*arguments)
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        for arguments in (("-n", "chown", identity, str(root)),
-                          ("-n", "chown", "--dereference", identity, str(root)),
-                          ("chown", "-R", identity, str(root)),
-                          ("-n", "chown", "-R", "0:0", str(root)),
-                          ("-n", "chown", "-R", identity, str(self.base / "outside")),
-                          ("-n", "chown", "-R", identity, "relative/path"),
-                          ("-n", "chown", "-R", identity, str(root / ".." / "evil")),
-                          ("-n", "chown", "-R", identity),
-                          ("-n", "chown", "-R", identity, str(root), str(root))):
-            with self.subTest(arguments=arguments):
-                result = run(*arguments)
-                self.assertEqual(result.returncode, 94, result.stdout + result.stderr)
-                self.assertIn("unknown external sudo operation", result.stderr)
-        for arguments in (("-n", "chmod", "-R", "u+rwX", str(root)),
-                          ("chmod", "-R", "u+rwX", str(root)),
-                          ("-n", "env", "bash", str(root / "host/inner.sh"))):
-            with self.subTest(arguments=arguments):
-                result = run(*arguments)
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertEqual(json.loads(Path(env["CONTROL_HOST_ARGS"]).read_text()),
-                         ["-n", "env", "bash", str(root / "host/inner.sh")])
 
     def controlled_guest_disk(self, stage, root, case="healthy", mounted=False):
         contract = json.loads((stage / "contract.json").read_text())
@@ -2134,30 +1860,6 @@ class MatrixContract(unittest.TestCase):
                     "--contract", str(stage / "contract.json")).returncode, 1)
                 self.assertEqual(len(missing), 64)
 
-    def test_outer_plan_forwards_exact_object_modes_abis_and_input_paths(self):
-        inputs = []
-        for mode in ("full", "p0"):
-            for bits in (32, 64):
-                directory = self.base / f"selected {mode} {bits}"
-                inputs.extend(("--object-input", mode, str(bits), str(directory)))
-        result = command(str(RUNNER), "--plan", "--rev", "HEAD", "--kernels", "host", *inputs)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        value, _ = json.JSONDecoder().raw_decode(result.stdout[result.stdout.index("{"):])
-        cells = value["execution"]["object_cells"]
-        self.assertEqual([(cell["mode"], cell["target_bits"]) for cell in cells],
-                         [(mode, bits) for mode in ("full", "p0") for bits in (32, 64)])
-        self.assertEqual([ident for cell in cells for ident in cell["required_ids"]],
-                         [f"object:{mode}:{bits}:{role}" for mode in ("full", "p0")
-                          for bits in (32, 64) for role in ("complete", "blocked")])
-        for offset in range(0, len(inputs), 4): self.assertIn(inputs[offset + 3], result.stdout)
-        self.assertFalse(any(self.base.glob("selected *")), "dry-run created input directories")
-        for extra in (("--object-input", "full", "64", "relative"),
-                      ("--object-input", "unknown", "64", str(self.base / "absent")),
-                      ("--object-input", "p0", "16", str(self.base / "absent")), tuple(inputs[:4])):
-            with self.subTest(arguments=extra):
-                failed = command(str(RUNNER), "--plan", "--rev", "HEAD", "--kernels", "host", *inputs, *extra)
-                self.assertNotEqual(failed.returncode, 0, failed.stdout + failed.stderr)
-
     def object_judgment_fixture(self, cells=(("full", 32), ("full", 64), ("p0", 32), ("p0", 64))):
         # Parser controls only. Actual runner/checker execution is covered by
         # the generated-shell controls; these small snapshots never claim BPF.
@@ -2390,55 +2092,6 @@ class MatrixContract(unittest.TestCase):
                 facts_path.write_bytes(facts_before)
                 contract_path.write_text(json.dumps(original))
 
-    def test_generated_inner_binds_object_dispatch_after_strict_preflight(self):
-        _, stage = self.retained_object_inputs()
-        result = command(str(RUNNER), "--write-inner-stage", str(stage), "--contract", str(stage / "contract.json"))
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        inner = (stage / "inner.sh").read_text()
-        dispatcher = stage / "object-inner.sh"
-        self.assertTrue(dispatcher.is_file(), "generated object-only component is missing")
-        text = dispatcher.read_text()
-        self.assertIn('"$STAGE/artifacts/source/scripts/release-matrix-contract.py" --run-objects "$STAGE"', text)
-        self.assertIn('--object-work-root "$1"', text)
-        self.assertNotIn('--verify-inputs', text)
-        self.assertLess(inner.index('--verify-inputs'), inner.index('bash "$STAGE/object-inner.sh" "$WORK/caller"'))
-        self.assertLess(inner.index('bash "$STAGE/object-inner.sh"'), inner.index('--seal'))
-
-    def test_generated_inner_copies_inventory_evidence_before_failure_gates(self):
-        # A failed inventory lane must still leave its evidence in the stage:
-        # the copy precedes the exit gate on both the native and scan lanes.
-        _, stage = self.retained_object_inputs()
-        result = command(str(RUNNER), "--write-inner-stage", str(stage), "--contract", str(stage / "contract.json"))
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        inner = (stage / "inner.sh").read_text()
-        for base, gate in (("c8-native", "native_rc"), ("c8-scan", "scan_rc")):
-            with self.subTest(base=base):
-                copy = inner.index(f'--copy-tree native "$WORK/{base}" "$STAGE/{base}"')
-                self.assertLess(copy, inner.index(f'[ "${gate}" = 0 ]'))
-
-    def test_outer_runner_carries_attested_manifest_helper(self):
-        text = RUNNER.read_text()
-        build = text[text.index("build_bins() {"):
-                     text.index("CANDIDATE_RECEIPT=$STAGE_REV/candidate-build.json")]
-        loop = text[text.index("for b in p11scope"):text.index("LIBBIN=")]
-        self.assertIn("-p p11scope-discover", build)
-        self.assertIn('"$BIN_OUT/p11scope-discover"', build)
-        self.assertIn("p11scope p11scope-lib p11scope-bpfmulti p11scope-discover", loop)
-        self.assertIn('"$BIN_DIR/p11scope-discover"', loop)
-
-    def test_invalid_outer_object_selection_refuses_before_build_or_stage(self):
-        directory = str(self.base / "selected inputs")
-        for arguments in (("unknown", "64", directory), ("full", "16", directory), ("p0", "64", "relative")):
-            with self.subTest(arguments=arguments):
-                result = command(str(RUNNER), "--rev", "HEAD", "--bin-dir", str(self.bins),
-                    "--out-base", str(self.base / "must not create output"),
-                    "--stage-base", str(self.base / "must not create stage"), "--kernels", "host",
-                    "--object-input", *arguments)
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn("invalid object input selection", result.stdout)
-                self.assertFalse((self.base / "must not create output").exists())
-                self.assertFalse((self.base / "must not create stage").exists())
-
     def test_object_refusal_acquisition_is_exact_and_unknown_sudo_is_refused(self):
         source = self.base / "external probe source"
         scripts = source / "scripts"; scripts.mkdir(parents=True)
@@ -2577,83 +2230,6 @@ class MatrixContract(unittest.TestCase):
         finally:
             if child.poll() is None: child.terminate()
             child.wait(timeout=5)
-
-    def test_failed_object_acquisition_preflight_publishes_no_rows_or_workload(self):
-        # No native class setup/build: each failure is before any workload can
-        # execute, using the same actual generated shell and external adapter.
-        fixture = NativeObjectMatrix()
-        fixture.scene, fixture.base = self, self.base
-        _, stage, work, cwd, env, config_path = fixture.object_stage((("full", 64),), native_inputs=None)
-        for failure in ("refusal", "inventory"):
-            with self.subTest(failure=failure):
-                value = json.loads(config_path.read_text()); value["failure"] = failure
-                config_path.write_text(json.dumps(value))
-                result = fixture.dispatch(stage, work, cwd, env)
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn("controlled " + ("refusal acquisition" if failure == "refusal" else "inventory preflight"), result.stderr)
-                self.assertIn("object_runner_exit=42", result.stderr)
-                self.assertFalse(list((stage / "object").rglob("result.json")))
-                self.assertFalse(list(work.glob("*/object-*.ready")))
-                events = [json.loads(line) for line in Path(value["events"]).read_text().splitlines()]
-                self.assertFalse(any(row["kind"] in ("capture", "compiler", "signal") for row in events))
-                shutil.rmtree(stage / "object")
-
-    def test_generated_object_dispatch_requires_private_descendant_of_bound_work_root(self):
-        # No native setup: a valid root reaches a controlled acquisition failure
-        # before any workload, while foreign roots must leave both trees intact.
-        fixture = NativeObjectMatrix()
-        fixture.scene, fixture.base = self, self.base
-        _, stage, _, cwd, env, config_path = fixture.object_stage((("full", 64),), native_inputs=None)
-        bound = self.base / "bound object work"; bound.mkdir(mode=0o700)
-        direct = bound / "private task"; direct.mkdir(mode=0o700)
-        nested_parent = bound / "nested"; nested_parent.mkdir(mode=0o700)
-        nested = nested_parent / "private task"; nested.mkdir(mode=0o700)
-        outside = self.base / "outside object work"; outside.mkdir(mode=0o700)
-        sibling = self.base / "bound object work-sibling"; sibling.mkdir(mode=0o700)
-        alias = bound / "linked outside"; alias.symlink_to(outside, target_is_directory=True)
-        inside_alias = bound / "linked inside"; inside_alias.symlink_to(direct, target_is_directory=True)
-        contract_path = stage / "contract.json"
-        contract = json.loads(contract_path.read_text()); contract["guest_work_root"] = str(bound)
-        contract_path.write_text(json.dumps(contract))
-        config = json.loads(config_path.read_text()); config["failure"] = "refusal"
-
-        def tree(root):
-            return {path.relative_to(root).as_posix():
-                    (stat.S_IMODE(path.lstat().st_mode),
-                     str(path.readlink()) if path.is_symlink() else
-                     hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None)
-                    for path in root.rglob("*")}
-
-        for work in (bound, outside, sibling, bound / ".." / outside.name, alias, inside_alias):
-            with self.subTest(refused_root=work):
-                config["work_root"] = str(work); config_path.write_text(json.dumps(config))
-                before = {root: tree(root) for root in (stage, bound, outside, sibling)}
-                try:
-                    result = fixture.dispatch(stage, work, cwd, env)
-                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                    self.assertFalse((stage / "object").exists(), result.stderr)
-                    self.assertEqual({root: tree(root) for root in before}, before)
-                    events_path = Path(config["events"])
-                    events = [json.loads(line) for line in events_path.read_text().splitlines()] if events_path.exists() else []
-                    self.assertFalse(any(row["kind"] in ("refusal_acquisition", "inventory_preflight", "capture", "compiler", "signal")
-                                         for row in events))
-                finally:
-                    shutil.rmtree(stage / "object", ignore_errors=True)
-                    Path(config["events"]).unlink(missing_ok=True)
-        for work in (direct, nested):
-            with self.subTest(healthy_root=work):
-                config["work_root"] = str(work); config_path.write_text(json.dumps(config))
-                result = fixture.dispatch(stage, work, cwd, env)
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn("controlled refusal acquisition exit=42", result.stderr)
-                self.assertIn("object_runner_exit=42", result.stderr)
-                self.assertFalse(list((stage / "object").rglob("result.json")))
-                self.assertFalse(list(work.glob("*/object-*.ready")))
-                events = [json.loads(line) for line in Path(config["events"]).read_text().splitlines()]
-                self.assertEqual(len([row for row in events if row["kind"] == "refusal_acquisition"]), 1)
-                self.assertFalse(any(row["kind"] in ("capture", "compiler", "signal") for row in events))
-                shutil.rmtree(stage / "object")
-                Path(config["events"]).unlink()
 
     def test_object_wire_fixture_composition_passes_real_semantic_and_final_checkers(self):
         # Serialized acquisition fixtures only: these PIDs are literal wire
@@ -2833,9 +2409,6 @@ class MatrixContract(unittest.TestCase):
         result = command(*verify)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("compiled fixture source changed", result.stdout)
-        result = command(str(RUNNER), "--write-inner-stage", str(stage), "--contract", str(stage / "contract.json"))
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertFalse((stage / "inner.sh").exists())
 
     def test_omitted_compiled_churn_binding_fails_judgment(self):
         contract = json.loads(self.contract.read_text())
@@ -2857,32 +2430,9 @@ class MatrixContract(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         source = builder / "tests/fixtures/public-cli/inventory-ledger.c"
         source.write_text(source.read_text() + "\n/* changed after execution */\n")
-        result = self.judge(shell=True)
+        result = self.judge()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("compiled fixture source changed", result.stdout)
-
-    def test_outer_empty_lane_refuses_before_setup_and_preserves_prior_output(self):
-        for index, lanes in enumerate(([""], ["--kernels", ""], ["--kernels", " , "])):
-            with self.subTest(lanes=lanes):
-                prior = self.base / "empty-out" / "previous"; prior.mkdir(parents=True, exist_ok=True)
-                (prior / "summary.md").write_text("retained prior output\n")
-                stubs = self.base / ("empty-stubs-" + str(index)); stubs.mkdir()
-                marker = self.base / ("workload-called-" + str(index))
-                for name in ("pgrep", "sleep", "vng", "sudo", "flock"):
-                    path = stubs / name; path.write_text("#!/bin/sh\nexit 1\n"); path.chmod(0o755)
-                for path in self.bins.iterdir():
-                    path.write_text("#!/bin/sh\ntouch '" + str(marker) + "'\nexit 87\n"); path.chmod(0o755)
-                env = os.environ.copy(); env["PATH"] = str(stubs) + ":" + env["PATH"]
-                stage_base = self.base / ("empty-stage-" + str(index))
-                result = subprocess.run([str(RUNNER), "--rev", "empty-" + str(index), "--bin-dir", str(self.bins),
-                                         "--out-base", str(prior.parent), "--stage-base", str(stage_base), *lanes],
-                                        cwd=ROOT, text=True, capture_output=True, env=env, timeout=20)
-                retain_command(result.args, result)
-                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn("empty kernel", result.stderr)
-                self.assertFalse(marker.exists())
-                self.assertFalse(stage_base.exists())
-                self.assertEqual((prior / "summary.md").read_text(), "retained prior output\n")
 
     def test_complete_default_smoke_is_nonqualifying(self):
         result = self.judge()
@@ -3020,236 +2570,12 @@ class MatrixContract(unittest.TestCase):
     def test_scan_exit_zero_is_not_a_plumbing_pass(self):
         self.log("inv-scan.log", "", "inv_scan", 0); self.seal(); self.reject()
 
-    def test_production_shell_uses_the_judge_and_propagates_failure(self):
-        self.write("run/results.txt", "SUMMARY pass=1 fail=0 skipped=0\n")
-        self.seal(); self.reject(shell=True)
-
-    def test_shell_valid_nonqualifying_exit_is_preserved(self):
-        result = self.judge(shell=True)
-        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-
     def test_nocapture_output_still_proves_the_exact_test_and_pid_counts(self):
         self.log("pidflt.log", f"running 1 test\ntest {PID_TEST} ... PIDFLT_PROBE own=2 other=0 proves=true\nok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n", "pidflt", 0)
         self.write("run/logs/" + LIB_A.split("::")[-1] + ".log", f"running 1 test\ntest {LIB_A} ... independent fixture diagnostic\nok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n")
         self.seal()
         result = self.judge()
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-
-    def generated_guest(self, lane="host", controls=None):
-        # Only external operations are controlled. The generated guest script,
-        # contract sealing and judge are the production bytes and entrypoints.
-        repo = self.base / "controlled-source"
-        (repo / "scripts").mkdir(parents=True)
-        for path in (RUNNER, CHECKER, ROOT / "scripts/runner_inputs.py", ROOT / "scripts/public-cli-oracle.py",
-                     ROOT / "scripts/system-scope-measure.py", ROOT / "scripts/check-capture-evidence.py"):
-            shutil.copy2(path, repo / "scripts" / path.name)
-        # Staged SOURCE_FILES the contract seals: real bytes, like the
-        # checker itself (the staged checker imports result_row at
-        # startup, and prepare requires every staged input to exist).
-        for name in ("scripts/inventory-mt-oracle.py", "scripts/inventory-provider-info-oracle.py",
-                     "scripts/inventory-mt-gate.py", "scripts/system-cell-census.py",
-                     "scripts/ci/result_row.py"):
-            path = repo / name; path.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(ROOT / name, path)
-        for name in ("qualify-public-cli.sh", "qualify-inventory-native.sh", "run-privileged-lib-tests.sh"):
-            path = repo / "scripts" / name
-            path.write_text("#!/bin/bash\nprintf '%s\\n' \"$THREADS\" \"$@\" > \"$CONTROL_ARGS/" + name + ".args\"\necho 'SUMMARY pass=1 fail=0 skipped=0'\nexit 0\n" if name == "qualify-public-cli.sh" else "#!/bin/bash\nprintf '%s\\n' \"$@\" > \"$CONTROL_ARGS/" + name + ".args\"\necho 'SUMMARY pass=1 fail=0 skipped=0'\nexit 0\n")
-            text = path.read_text()
-            if name == "qualify-public-cli.sh":
-                body = "mkdir -p \"$2\"\nprintf '%s\\n' '{\"cell\":\"fifo-refused\",\"pass\":true}' > \"$2/results.jsonl\"\nmkfifo \"$2/fifo\"\nprintf 'public bytes' > \"$2/regular.txt\"\n"
-            elif name == "qualify-inventory-native.sh":
-                body = "mkdir -p \"$5/c8-wl.owned/gates\"\nmkfifo \"$5/c8-wl.owned/gates/release\"\nprintf 'native bytes' > \"$5/regular.txt\"\n: > \"$5/empty.log\"\n"
-            else:
-                body = "mkdir -p \"$2\"\nprintf 'controlled lib output' > \"$2/results.txt\"\n"
-            path.write_text(text.replace("exit 0\n", body + "exit 0\n"))
-            path.chmod(0o755)
-        # Every other staged source (the full SOURCE_FILES list) is a
-        # controlled stand-in. Already-written files keep their bytes,
-        # including subdirectory inputs like the shared row validator.
-        shutil.copy2(ROOT / ".release-rust-version", repo / ".release-rust-version")
-        staged_now = {
-            "scripts/" + p.relative_to(repo / "scripts").as_posix()
-            for p in (repo / "scripts").rglob("*")
-            if p.is_file()
-        }
-        for name in sorted(DECLARED - staged_now - {".release-rust-version"}):
-            path = repo / name; path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("controlled external fixture\n")
-            if name.endswith(".sh"): path.chmod(0o755)
-        for name in ("p11scope", "p11scope-bpfmulti"):
-            path = self.bins / name
-            path.write_text("#!/bin/bash\nprintf '%s\\n' \"$@\" > \"$CONTROL_ARGS/" + name + ".args\"\necho controlled\nexit 0\n")
-            path.chmod(0o755)
-        stage = self.base / "guest-stage"
-        guest_disk = self.base / "guest disk"; guest_disk.mkdir(mode=0o711)
-        boot = self.base / "fake guest boot"; boot.mkdir()
-        kernel = "host"
-        if lane != "host":
-            kernel = str(boot / ("vmlinuz-" + lane)); Path(kernel).write_text("not booted")
-            (boot / ("config-" + lane)).write_text("CONFIG_OWNED_GUEST=y\n")
-        receipt = candidate_receipt(self.bins, self.base / "guest-build.json", repo)
-        result = command(sys.executable, "-I", str(repo / "scripts" / CHECKER.name), "--prepare", str(stage),
-                         "--lane", lane, "--kernel", kernel, "--guest-work-root", str(guest_disk),
-                         "--bin-dir", str(self.bins), "--binary-list", str(self.listing),
-                         "--curation", str(self.curation), "--bpfmulti-list", str(self.bm_list),
-                         "--candidate-receipt", str(receipt),
-                         "--lib-test", LIB_A, "--lib-test", LIB_B)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        result = command(str(repo / "scripts" / RUNNER.name), "--write-inner-stage", str(stage), "--contract", str(stage / "contract.json"))
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        env = os.environ.copy()
-        env["CONTROL_ARGS"] = str(self.base)
-        stubs = self.base / "guest external commands"; stubs.mkdir()
-        stub_sources = {
-            "id": "#!/bin/sh\n[ \"$1\" != -u ] || { echo 0; exit 0; }; exec /usr/bin/id \"$@\"\n",
-            "runuser": "#!/usr/bin/python3\nimport os,subprocess,sys\na=sys.argv[1:]; assert a[:3]==['-u',os.environ['CONTROL_USER'],'--']; a=a[3:]\nwith open(os.environ['CONTROL_ARGS']+'/account-commands','a') as f: f.write(' '.join(a)+'\\n')\nif a==['sudo','-n','true']: sys.exit(int(os.environ.get('CONTROL_SUDO_EXIT','0')))\nif a==['id','-u'] and os.environ.get('CONTROL_EFFECTIVE_UID'): print(os.environ['CONTROL_EFFECTIVE_UID']);sys.exit(0)\nif a[:1]==['id']: a[0]='/usr/bin/id'\nif a[:1]==['test'] and (os.environ.get('CONTROL_ACCESS_FAIL')=='all' or (os.environ.get('CONTROL_ACCESS_FAIL')=='private' and a[-1].endswith('/caller'))): sys.exit(1)\nsys.exit(subprocess.run(a).returncode)\n",
-            "findmnt": "#!/bin/sh\nprintf '%s\\n' \"${CONTROL_FILESYSTEM:-btrfs}\"\n",
-            "uname": "#!/bin/sh\nprintf '%s\\n' \"$CONTROL_UNAME\"\n",
-            "cp": "#!/usr/bin/python3\nimport os,shutil,sys\na=sys.argv[1:]; assert a[0]=='--'; source,dest=a[1:]; assert dest.startswith('/boot/config-')\nwith open(os.environ['CONTROL_ARGS']+'/boot-installs','a') as f: f.write(dest+'\\n')\nshutil.copyfile(source,os.environ['CONTROL_BOOT']+'/'+dest.rsplit('/',1)[1])\n",
-            "sha256sum": "#!/usr/bin/python3\nimport hashlib,os,pathlib,sys\na=sys.argv[1:]; p=a[-1]; assert p.startswith('/boot/config-')\nprint(hashlib.sha256(pathlib.Path(os.environ['CONTROL_BOOT'],p.rsplit('/',1)[1]).read_bytes()).hexdigest()+'  '+p)\n",
-        }
-        for name in ("gcc", "clang", "cargo", "rustc"):
-            stub_sources[name] = "#!/bin/sh\necho compiler-invoked >&2\nexit 97\n"
-        for name, text in stub_sources.items():
-            path = stubs / name; path.write_text(text); path.chmod(0o755)
-        module = self.base / "controlled-module.so"
-        header = bytearray(64); header[:6] = b"\x7fELF\x02\x01"; struct.pack_into("<H", header, 18, 62)
-        module.write_bytes(header)
-        env.update(PATH=str(stubs) + ":" + env["PATH"], CONTROL_USER=pwd.getpwuid(os.getuid()).pw_name,
-                   CONTROL_UNAME=lane if lane != "host" else "controlled-host", CONTROL_BOOT=str(boot), MODULE=str(module))
-        env.update(controls or {})
-        run = subprocess.run(["bash", str(stage / "inner.sh")], cwd=ROOT,
-                             capture_output=True, text=True, env=env, timeout=20)
-        retain_command(["bash", str(stage / "inner.sh")], run)
-        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-        self.assertNotIn("compiler-invoked", run.stdout + run.stderr)
-        return stage, boot, run, env
-
-    def test_generated_guest_preflight_refuses_each_missing_staged_input(self):
-        # codex r11d #2: the generated guest's own preflight, after a healthy
-        # stage write. The judge and the declaration are a named bootstrap
-        # refusal (64); every other staged input is a --verify-inputs
-        # rejection (1). Neither reaches a runner (no controlled .args).
-        stage, boot, run, env = self.generated_guest()
-        self.assertTrue((self.base / "qualify-public-cli.sh.args").is_file(), run.stdout + run.stderr)
-        source = stage / "artifacts/source"
-        checked = set(INPUTS["required"]("scripts/qualify-release-matrix.sh", "stage"))
-        for name in sorted(CHECKER_MOD["SOURCE_FILES"]):
-            with self.subTest(missing=name):
-                for marker in self.base.glob("*.args"):
-                    marker.unlink()
-                work = stage / "guest-work.json"  # the next guest step's output
-                if work.exists():
-                    work.unlink()
-                path = source / name
-                content, bits = path.read_bytes(), path.stat().st_mode
-                path.unlink()
-                try:
-                    result = subprocess.run(["bash", str(stage / "inner.sh")], cwd=ROOT, capture_output=True,
-                                            text=True, env=env, timeout=30)
-                finally:
-                    path.write_bytes(content); path.chmod(bits)
-                text = result.stdout + result.stderr
-                if name in ("scripts/release-matrix-contract.py", "scripts/runner_inputs.py"):
-                    self.assertEqual(result.returncode, 64, text)
-                    self.assertIn("matrix inner: required input missing: %s" % path, text)
-                elif name in checked:
-                    self.assertEqual(result.returncode, 64, text)
-                    self.assertIn("qualify-release-matrix.sh: required input missing: %s" % path, text)
-                else:
-                    self.assertEqual(result.returncode, 1, text)
-                    self.assertIn(name, text)
-                    self.assertNotIn("required input missing", text)
-                # Refused at the preflight itself, never by a later step's recheck.
-                self.assertFalse(work.exists(), name)
-                self.assertEqual(sorted(p.name for p in self.base.glob("*.args")), [])
-        # hungerg r11e #1, codex r11f #3: every checked staged input present
-        # but unreadable, and every launched staged shell without its execute
-        # bit (bytes unchanged, so --verify-inputs alone would pass), refuses
-        # before any setup.
-        bootstrap = ("scripts/release-matrix-contract.py", "scripts/runner_inputs.py")
-        cases = [(n, "noexec") for n in sorted(checked) if INPUTS["executable"](n)]
-        if os.geteuid() != 0:  # root reads any mode bits; the noexec twins still run
-            cases = [(n, "unreadable") for n in sorted(checked | set(bootstrap))] + cases
-        self.assertTrue(any(how == "noexec" for _, how in cases))
-        for name, how in cases:
-            with self.subTest(name=name, how=how):
-                for marker in self.base.glob("*.args"):
-                    marker.unlink()
-                work = stage / "guest-work.json"
-                if work.exists():
-                    work.unlink()
-                path = source / name
-                bits = path.stat().st_mode
-                path.chmod(0 if how == "unreadable" else 0o644)
-                try:
-                    result = subprocess.run(["bash", str(stage / "inner.sh")], cwd=ROOT, capture_output=True,
-                                            text=True, env=env, timeout=30)
-                finally:
-                    path.chmod(bits)
-                text = result.stdout + result.stderr
-                self.assertEqual(result.returncode, 64, text)
-                if name in bootstrap:
-                    self.assertIn("matrix inner: required input missing: %s" % path, text)
-                else:
-                    self.assertIn("qualify-release-matrix.sh: required input %s: %s" % (
-                        "not executable" if how == "noexec" else "unreadable", path), text)
-                self.assertNotIn("Permission denied", text)
-                self.assertFalse(work.exists(), name)
-                self.assertEqual(sorted(p.name for p in self.base.glob("*.args")), [])
-        if os.geteuid() == 0:  # visible, and never a strict self-test pass
-            self.skipTest("the unreadable twins need a non-root user")
-
-    def test_empty_compiler_pin_refuses_the_dry_run(self):
-        # hungerg r11e #1: the pin read itself is checked; a present, readable
-        # but empty pin never becomes an empty toolchain selector.
-        repo, _ = self.clone_source()
-        (repo / ".release-rust-version").write_text("")
-        result = subprocess.run(["bash", str(repo / "scripts/qualify-release-matrix.sh"), "--dry-run", "--kernels",
-                                 "host"], cwd=self.base, capture_output=True, text=True, timeout=60)
-        text = result.stdout + result.stderr
-        self.assertEqual(result.returncode, 64, text)
-        self.assertIn("compiler pin unreadable or empty: %s" % (repo / ".release-rust-version"), text)
-        self.assertNotIn("dry-run:", text)
-        self.assertNotIn("rust=+", text)
-
-    def test_generated_guest_executes_mt12_exact_selectors_and_fails_bad_evidence(self):
-        self.generated_guest()
-        public_args = (self.base / "qualify-public-cli.sh.args").read_text().splitlines()
-        self.assertEqual(public_args[0], "12")
-        privileged_args = (self.base / "run-privileged-lib-tests.sh.args").read_text().splitlines()
-        self.assertEqual(privileged_args[2:], ["--include-long", LIB_A, LIB_B])
-        self.assertEqual((self.base / "p11scope-bpfmulti.args").read_text().splitlines(),
-                         ["--exact", PID_TEST, "--test-threads=1", "--nocapture"])
-
-    def test_inner_renders_guest_boot_install_for_guest_lane(self):
-        stage, boot, run, env = self.generated_guest("6.1.188")
-        self.assertEqual((self.base / "boot-installs").read_text(), "/boot/config-6.1.188\n")
-        self.assertEqual((boot / "config-6.1.188").read_text(), "CONFIG_OWNED_GUEST=y\n")
-        self.assertTrue((self.base / "qualify-public-cli.sh.args").is_file(), run.stdout + run.stderr)
-        body = (stage / "inner.sh").read_text()
-        self.assertIn(str(stage / "artifacts/source"), body)
-        self.assertNotIn(str(self.base / "controlled-source/scripts/run-privileged-lib-tests.sh"), body)
-
-    def test_inner_leaves_host_boot_untouched(self):
-        self.generated_guest()
-        self.assertFalse((self.base / "boot-installs").exists())
-
-    def test_generated_guest_copies_retired_fifo_trees_without_metadata(self):
-        stage, boot, run, env = self.generated_guest()
-        local = Path(json.loads((stage / "guest-work.json").read_text())["work"])
-        self.assertTrue(local.is_relative_to(self.base / "guest disk"))
-        self.assertFalse(local.is_relative_to(stage))
-        for name in ("c8-native", "c8-scan"):
-            self.assertEqual(stat.S_IMODE((local / name).stat().st_mode), 0o711)
-            self.assertEqual((stage / name / "regular.txt").read_bytes(), b"native bytes")
-            self.assertEqual((stage / name / "empty.log").read_bytes(), b"")
-            self.assertTrue(stat.S_ISFIFO((local / name / "c8-wl.owned/gates/release").stat().st_mode))
-            self.assertFalse((stage / name / "c8-wl.owned/gates/release").exists())
-        self.assertEqual(stat.S_IMODE((local / "caller").stat().st_mode), 0o700)
-        self.assertEqual((local / "caller").stat().st_uid, os.getuid())
-        self.assertEqual((stage / "cells/regular.txt").read_bytes(), b"public bytes")
-        self.assertFalse((stage / "cells/fifo").exists())
 
     def test_vng_guest_gets_boot_overlay_and_kernel_binding(self):
         _, _, env = self.guest_disk_fixture()
@@ -3270,72 +2596,10 @@ class MatrixContract(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertFalse(Path(env["CONTROL_VNG_LOG"]).exists())
 
-    def test_generated_guest_refuses_bad_identity_sudo_storage_and_kernel_before_workloads(self):
-        stage, boot, run, env = self.generated_guest("6.1.188")
-        original = json.loads((stage / "contract.json").read_text())
-        for case in ("account", "root", "effective_uid", "sudo", "access", "private", "9p", "tmpfs", "overlap", "kernel"):
-            with self.subTest(case=case):
-                for path in self.base.glob("*.args"): path.unlink()
-                value = json.loads(json.dumps(original)); current = env.copy()
-                if case == "account": value["run_identity"]["user"] = "p11scope-missing-account"
-                elif case == "root": value["run_identity"]["uid"] = 0
-                elif case == "sudo": current["CONTROL_SUDO_EXIT"] = "1"
-                elif case == "effective_uid": current["CONTROL_EFFECTIVE_UID"] = "0"
-                elif case == "access": current["CONTROL_ACCESS_FAIL"] = "all"
-                elif case == "private": current["CONTROL_ACCESS_FAIL"] = "private"
-                elif case == "overlap": value["guest_work_root"] = str(stage / "artifacts")
-                elif case in ("9p", "tmpfs"): current["CONTROL_FILESYSTEM"] = case
-                else: current["CONTROL_UNAME"] = "foreign-release"
-                (stage / "contract.json").write_text(json.dumps(value))
-                result = subprocess.run(["bash", str(stage / "inner.sh")], text=True, capture_output=True, env=current, timeout=20)
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertEqual(list(self.base.glob("*.args")), [])
-        (stage / "contract.json").write_text(json.dumps(original))
-
-    def test_generated_guest_refuses_tolerance_before_any_workload(self):
-        self.test_generated_guest_executes_mt12_exact_selectors_and_fails_bad_evidence()
-        for variable, value in (("P11SCOPE_PRIV_LIFECYCLE_LOSS", "report"), ("P11SCOPE_TEST_TIME_SCALE", "4")):
-            with self.subTest(variable=variable):
-                for path in self.base.glob("*.args"):
-                    path.unlink()
-                env = os.environ.copy(); env["CONTROL_ARGS"] = str(self.base); env[variable] = value
-                args = ["bash", str(self.base / "guest-stage/inner.sh")]
-                run = subprocess.run(args, cwd=ROOT, text=True, capture_output=True, env=env, timeout=20)
-                retain_command(args, run)
-                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-                self.assertIn("qualification tolerance", run.stdout + run.stderr)
-                self.assertEqual(list(self.base.glob("*.args")), [])
-
     def test_contract_changed_after_receipt_fails(self):
         with self.contract.open("a") as stream:
             stream.write("\n")
         self.reject()
-
-    def test_inner_writer_rejects_invalid_contract_without_writing_commands(self):
-        self.contract.write_text('{"lib_tests":[]}\n')
-        result = command(str(RUNNER), "--write-inner-stage", str(self.stage), "--contract", str(self.contract))
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertFalse((self.stage / "inner.sh").exists())
-
-    def test_existing_campaign_is_preserved_before_candidate_or_guest_setup(self):
-        out = self.base / "campaign-out"
-        previous = out / "HEAD"
-        previous.mkdir(parents=True)
-        (previous / "summary.md").write_text("preserved earlier evidence\n")
-        stubs = self.base / "stubs"
-        stubs.mkdir()
-        for name, rc in (("pgrep", 1), ("sleep", 0)):
-            path = stubs / name; path.write_text(f"#!/bin/sh\nexit {rc}\n"); path.chmod(0o755)
-        env = os.environ.copy(); env["PATH"] = str(stubs) + ":" + env["PATH"]
-        stage_base = self.base / "campaign-stage"
-        result = subprocess.run([str(RUNNER), "--rev", "HEAD",
-                                 "--out-base", str(out), "--stage-base", str(stage_base), "--kernels", "6.1"],
-                                cwd=ROOT, text=True, capture_output=True, env=env, timeout=20)
-        retain_command(result.args, result)
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("refusing existing campaign output/stage", result.stderr)
-        self.assertEqual((previous / "summary.md").read_text(), "preserved earlier evidence\n")
-        self.assertFalse(stage_base.exists())
 
     def test_raw_evidence_from_a_previous_run_fails(self):
         path = self.stage / "priv.log"
@@ -3399,7 +2663,7 @@ class MatrixContract(unittest.TestCase):
         (fresh / "cells/results.jsonl").write_text(json.dumps(self.public_rows[0]) + "\n")
         result = command(sys.executable, "-I", str(CHECKER), "--seal", str(fresh), "--contract", str(fresh / "contract.json"), "--guest-exit", "0")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        result = command(str(RUNNER), "--judge-stage", str(fresh), "--contract", str(fresh / "contract.json"))
+        result = command(sys.executable, "-I", str(CHECKER), "--judge", str(fresh), "--contract", str(fresh / "contract.json"))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         report = json.loads(result.stdout)
         self.assertTrue(report["pass"])
@@ -3663,45 +2927,6 @@ receipt_path.write_text(json.dumps(receipt))
 '''
 
 
-# Fast owned runuser stub for the object-matrix readability/identity probes.
-# OBJECT_EXTERNALS stays the oracle for every other external; this stub
-# handles only the exact runuser shapes run_objects emits, records the same
-# event rows for accepted shapes, and answers the same exit codes. Every
-# fork costs ~13 ms on a loaded host, so a Python stub burns 9-17 s on the
-# per-binding readability probes alone; this hot path is one bash fork with
-# a baked identity and the builtin test, and no other subprocess. Refused
-# shapes (unknown operations, control characters, foreign identity) exit
-# nonzero without a row -- fail-closed, like the sudo stub refuses unknown
-# operations; the old stub recorded every invocation before execing.
-OBJECT_RUNUSER = r'''#!/bin/bash
-set -eu
-EVENTS=@RUNUSER_EVENTS@
-MYUID=@RUNUSER_UID@
-MYUSER=@RUNUSER_USER@
-[ "$MYUID" -ne 0 ] || { echo 'runuser stub refuses root' >&2; exit 1; }
-[ $# -ge 4 ] && [ "$1" = -u ] && [ "$2" = "$MYUSER" ] && [ "$3" = -- ] || { echo 'runuser stub refuses foreign identity' >&2; exit 1; }
-shift 3
-case "$*" in
-  'id -u'|'id -g'|'sudo -n true'|'test -r '*|'env P11SCOPE_CANARY_TARGET_BITS='*verify-canaries.sh' --capture-mode '*' --prebuilt-dir '*' --object-pilot'*) ;;
-  *) echo "unknown runuser operation: $*" >&2; exit 94 ;;
-esac
-if [[ "$*" =~ [[:cntrl:]] ]]; then echo 'runuser stub refuses control characters' >&2; exit 1; fi
-[ -n "$EVENTS" ] || { echo 'runuser stub has no events sink' >&2; exit 1; }
-user_esc=${MYUSER//\\/\\\\}; user_esc=${user_esc//\"/\\\"}
-row="{\"kind\": \"runuser\", \"argv\": [\"-u\", \"$user_esc\", \"--\""
-for arg in "$@"; do
-  esc=${arg//\\/\\\\}; esc=${esc//\"/\\\"}
-  row="$row, \"$esc\""
-done
-printf '%s, "real_uid": %s}\n' "$row]" "$MYUID" >>"$EVENTS"
-cmd=$1; shift
-# The readability probe is the hot shape: answer it with the builtin test
-# (same -r semantics, no fork) instead of execing /usr/bin/test.
-if [ "$cmd" = test ]; then test "$@"; exit "$?"; fi
-exec "$cmd" "$@"
-'''
-
-
 class NativeObjectMatrix(unittest.TestCase):
     """Eight tiny C builds once; actual runner/oracles, controlled acquisition.
 
@@ -3810,39 +3035,6 @@ int main(int argc, char **argv) {
                 capture["validate_canary"](lane, report, bits)
                 (root / (lane + ".output")).write_text(json.dumps(report))
 
-    def object_stage(self, cells, *, native_inputs, tag=""):
-        repo, stage = self.scene.retained_object_inputs(cells, native_inputs, tag=tag)
-        result = command(str(RUNNER), "--write-inner-stage", str(stage), "--contract", str(stage / "contract.json"))
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        controls = self.base / ("external controls" + tag); controls.mkdir()
-        self.acquisition_templates(controls, cells)
-        events = controls / "events.jsonl"
-        config = controls / "control.json"
-        bindings = json.loads((stage / "contract.json").read_text())["bindings"]
-        config.write_text(json.dumps({"events": str(events), "templates": str(controls), "stage": str(stage),
-            "source_root": str(stage / "artifacts/source"), "work_root": str(self.base / ("caller object work" + tag)),
-            "inventory_inputs": [{"mode": mode, "target_bits": bits,
-                "path": str(stage / f"artifacts/canary/{mode}-{bits}/default-ebpf"),
-                "sha256": bindings[f"artifacts/canary/{mode}-{bits}/default-ebpf"]} for mode, bits in cells], "failure": ""}))
-        acquire = controls / "acquire.py"
-        acquire.write_text(OBJECT_ACQUISITION)
-        dispatch = controls / "dispatch.py"
-        dispatch.write_text("#!" + sys.executable + "\n" + OBJECT_EXTERNALS)
-        dispatch.chmod(0o755)
-        runuser = controls / "runuser"
-        runuser.write_text(OBJECT_RUNUSER
-            .replace("@RUNUSER_EVENTS@", shlex.quote(str(events)))
-            .replace("@RUNUSER_UID@", str(os.getuid()))
-            .replace("@RUNUSER_USER@", shlex.quote(pwd.getpwuid(os.getuid()).pw_name)))
-        runuser.chmod(0o755)
-        for name in ("python3", "sudo", "findmnt", "bpftool", "gcc", "clang", "clang-18", "cargo", "rustc", "cc"):
-            (controls / name).symlink_to(dispatch.name)
-        work = self.base / ("caller object work" + tag); work.mkdir(mode=0o700)
-        unrelated = self.base / ("unrelated object cwd" + tag); unrelated.mkdir()
-        env = os.environ.copy()
-        env.update(PATH=str(controls) + ":" + env["PATH"], P11SCOPE_OBJECT_CONTROL=str(config))
-        return repo, stage, work, unrelated, env, config
-
     def dispatch(self, stage, work, cwd, env):
         result = subprocess.run(["bash", str(stage / "object-inner.sh"), str(work)],
                                 cwd=cwd, env=env, text=True, capture_output=True, timeout=30)
@@ -3850,90 +3042,6 @@ int main(int argc, char **argv) {
         if result.returncode:
             result.stderr += "\n" + "\n".join(path.read_text() for path in (stage / "object").glob("*/run.log"))
         return result
-
-    def test_generated_inner_runs_selected_prebuilt_object_pairs(self):
-        # The first dispatch pairs two cells so the multi-cell run_objects
-        # loop (one shared output dir, per-cell work dirs, input re-verify
-        # after each cell) stays exercised; the remaining pairs run one
-        # cell each. With the fast runuser stub the two-cell dispatch fits
-        # the 30 s deadlock guard (15.7 s at load ~16; singles 5-14 s
-        # under the same conditions); every pair stays covered with the
-        # full per-cell assertions.
-        selections = [[("full", 32), ("full", 64)], [("p0", 32)], [("p0", 64)]]
-        for index, cells in enumerate(selections):
-            with self.subTest(cells=cells):
-                _, stage, work, cwd, env, config_path = self.object_stage(
-                    cells, native_inputs=self.native, tag=f" pair {index}")
-                bindings = json.loads((stage / "contract.json").read_text())["bindings"]
-                before = {name: hashlib.sha256((stage / name).read_bytes()).hexdigest() for name in bindings}
-                result = self.dispatch(stage, work, cwd, env)
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                rows = CHECKER_MOD["object_rows"](stage, json.loads((stage / "contract.json").read_text()))
-                self.assertEqual([row["id"] for row in rows],
-                                 [f"object:{mode}:{bits}:{role}" for mode, bits in cells for role in ("complete", "blocked")])
-                events = [json.loads(line) for line in Path(json.loads(config_path.read_text())["events"]).read_text().splitlines()]
-                captures = [row for row in events if row["kind"] == "capture"]
-                pilots = [row["argv"] for row in events if row["kind"] == "runuser" and "--object-pilot" in row["argv"]]
-                self.assertEqual(len(pilots), len(cells))
-                for (mode, bits), argv in zip(cells, pilots):
-                    self.assertEqual(argv[argv.index("--capture-mode") + 1], mode)
-                    self.assertEqual(argv[argv.index("--prebuilt-dir") + 1], str(stage / f"artifacts/canary/{mode}-{bits}"))
-                    self.assertIn(f"P11SCOPE_CANARY_TARGET_BITS={bits}", argv)
-                self.assertEqual([(row["attributes"], row["bits"], row["lane"]) for row in captures],
-                    [("present" if mode == "full" else "absent", bits,
-                      ("object-ia32" if bits == 32 else "object-lp64") + suffix)
-                     for mode, bits in cells for suffix in ("", "-blocked")])
-                terms = [row for row in events if row["kind"] == "signal"]
-                self.assertEqual(len(terms), len(cells))
-                self.assertTrue(all(row["signal"] == "TERM" and row["real_uid"] == os.getuid() for row in terms))
-                self.assertTrue(all(Path(row["helper"]).resolve() == stage / "artifacts/source/scripts/lane-lib-oracle-1.py"
-                                    if Path(row["helper"]).is_absolute() else row["helper"] == "scripts/lane-lib-oracle-1.py" for row in terms))
-                self.assertTrue(all(not Path(f'/proc/{row["pid"]}').exists() for row in terms), "blocked workload was not reaped")
-                self.assertFalse(any(row["kind"] == "compiler" for row in events))
-                self.assertEqual(before, {name: hashlib.sha256((stage / name).read_bytes()).hexdigest() for name in bindings})
-
-    def test_generated_inner_object_pair_uses_only_staged_sources(self):
-        repo, stage, work, cwd, env, config_path = self.object_stage((("full", 64),), native_inputs=self.native)
-        repo.rename(self.base / "unavailable native object source")
-        self.assertFalse(repo.exists())
-        result = self.dispatch(stage, work, cwd, env)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        events = [json.loads(line) for line in Path(json.loads(config_path.read_text())["events"]).read_text().splitlines()]
-        terms = [row for row in events if row["kind"] == "signal"]
-        self.assertEqual(len(terms), 1)
-        self.assertEqual(terms[0]["signal"], "TERM")
-        self.assertEqual(terms[0]["helper"], str(stage / "artifacts/source/scripts/lane-lib-oracle-1.py"))
-        self.assertFalse(Path(f'/proc/{terms[0]["pid"]}').exists(), "blocked child survived its actual143 wait")
-        strict = subprocess.run([sys.executable, "-I", str(stage / "artifacts/source/scripts" / CHECKER.name),
-            "--verify-inputs", str(stage), "--contract", str(stage / "contract.json")], cwd=cwd, env=env,
-            text=True, capture_output=True, timeout=5)
-        self.assertEqual(strict.returncode, 1, strict.stdout + strict.stderr)
-        contract_path = stage / "contract.json"
-        original = json.loads(contract_path.read_text())
-        helper = stage / "artifacts/source/scripts/lane-lib-oracle-1.py"
-        helper_bytes = helper.read_bytes()
-        for case in ("missing_binding", "missing_helper", "changed_helper"):
-            with self.subTest(case=case):
-                if (stage / "object").exists(): shutil.rmtree(stage / "object")
-                value = json.loads(json.dumps(original))
-                if case == "missing_binding": value["bindings"].pop(helper.relative_to(stage).as_posix())
-                elif case == "missing_helper": helper.unlink()
-                else: helper.write_bytes(helper_bytes + b"\n# changed staged helper\n")
-                contract_path.write_text(json.dumps(value))
-                failed = self.dispatch(stage, work, cwd, env)
-                self.assertEqual(failed.returncode, 1, failed.stdout + failed.stderr)
-                self.assertFalse((stage / "object").exists(), "refusal reached object execution")
-                helper.write_bytes(helper_bytes)
-                contract_path.write_text(json.dumps(original))
-        for failure in ("refusal", "inventory", "acquisition", "semantic", "final"):
-            with self.subTest(failure=failure):
-                value = json.loads(config_path.read_text()); value["failure"] = failure
-                config_path.write_text(json.dumps(value))
-                failed = self.dispatch(stage, work, cwd, env)
-                self.assertEqual(failed.returncode, 1, failed.stdout + failed.stderr)
-                self.assertFalse((stage / "object/full-64/result.json").exists())
-                shutil.rmtree(stage / "object")
-
 
 class Registration(unittest.TestCase):
     def test_older_label_never_implies_a_denial_or_eligibility_tier(self):
@@ -3950,13 +3058,6 @@ class Registration(unittest.TestCase):
                          "--lib-test", DENIAL)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["execution"]["lib_tests"], [DENIAL])
-
-    def test_dry_run_has_all_eight_lanes_mt12_and_exact_breadth_names(self):
-        result = command(str(RUNNER), "--dry-run")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        for literal in ("6.6.157", "6.8.0-142", "6.12.111", "7.2.6", "host", "THREADS=12", LIB_A, LIB_B, LIB_D, LIB_C, "unready"):
-            with self.subTest(literal=literal):
-                self.assertIn(literal, result.stdout)
 
     def test_empty_selection_is_rejected(self):
         result = command(sys.executable, "-I", str(CHECKER), "--plan", "--lib-test", "")
@@ -4017,51 +3118,6 @@ class MatrixLaneRegistration(unittest.TestCase):
                 execution = plan["execution"]
                 self.assertEqual(execution["lane"], lane)
                 self.assertIn(LIB_A, execution["lib_tests"])
-
-    def test_dry_run_defaults_gain_731_without_fedora(self):
-        result = command(str(RUNNER), "--dry-run")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("kernels (7):", result.stdout)
-        self.assertIn("v6.18.58 tag=v6.18.58", result.stdout)
-        self.assertIn("v7.3.1 tag=v7.3.1", result.stdout)
-        self.assertNotIn("tag=fedora", result.stdout)
-
-    def test_resolve_kernel_maps_new_names(self):
-        for spec, resolved in (("fedora", "fedora-7.2.9"),
-                               ("fedora-7.2.9", "fedora-7.2.9"),
-                               ("6.18", "v6.18.58"),
-                               ("6.18.58", "v6.18.58"),
-                               ("v6.18.58", "v6.18.58"),
-                               ("7.3", "v7.3.1"),
-                               ("7.3.1", "v7.3.1"),
-                               ("v7.3.1", "v7.3.1")):
-            with self.subTest(spec=spec):
-                result = command(str(RUNNER), "--dry-run", "--kernels", spec)
-                self.assertEqual(result.returncode, 0,
-                                 result.stdout + result.stderr)
-                self.assertIn(f"{resolved} tag={resolved}", result.stdout)
-
-    def test_run_one_refuses_fedora_lane(self):
-        import shlex
-        stages, outputs = self.base / "stages", self.base / "outputs"
-        stages.mkdir()
-        outputs.mkdir()
-        body = RUNNER.read_text().split("run_one() {", 1)[1].split("\noverall=", 1)[0]
-        words = {"CHECKER": CHECKER, "REPO": ROOT, "STAGE_REV": stages,
-                 "OUT_REV": outputs}
-        script = "set -uo pipefail\n" + "".join(
-            key + "=" + shlex.quote(str(value)) + "\n"
-            for key, value in words.items())
-        script += "run_one() {" + body + "\nrun_one fedora-7.2.9\n"
-        result = subprocess.run(["bash", "-c", script], cwd=ROOT,
-                                env=os.environ.copy(), text=True,
-                                capture_output=True, timeout=20)
-        retain_command(["bash", "-c", "run_one fedora-7.2.9"], result)
-        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-        self.assertIn("live-cell procedure", result.stderr)
-        self.assertFalse((stages / "fedora-7.2.9").exists())
-        self.assertFalse((outputs / "fedora-7.2.9").exists())
-
 
 def check_d4_ready_pair(pair, cells, lanes, lanes_all, runnable):
     """A READY (obligation, lane) pair needs a registered obligation, a
@@ -4478,13 +3534,6 @@ class StrictSelfTest(unittest.TestCase):
         self.assertIn("test_b", text)
 
     def test_runners_call_it_with_a_fixed_selection(self):
-        matrix = (ROOT / "scripts/qualify-release-matrix.sh").read_text()
-        body = matrix.split("self_test() {", 1)[1].split("\n}\n", 1)[0]
-        self.assertEqual([l.strip() for l in body.splitlines() if l.strip() and not l.strip().startswith("#")], [
-            '[ "$(id -u)" != 0 ] || {',
-            'echo "qualify-release-matrix.sh: --self-test must run as a non-root user" >&2; return 64; }',
-            'python3 -I -S "$REPO/scripts/strict-selftest.py" "$REPO" scripts/qualify-release-matrix.sh self-test \\',
-            '"$REPO/tests/python/test_release_matrix_contract.py"'])
         native = (ROOT / "scripts/qualify-inventory-native.sh").read_text()
         self.assertIn('timeout 300 python3 -I -S "$REPO/scripts/strict-selftest.py" "$REPO" '
                       'scripts/qualify-inventory-native.sh self-test \\\n'
@@ -4515,17 +3564,13 @@ class StrictSelfTest(unittest.TestCase):
 
     def test_self_test_takes_no_other_option(self):
         # hungerg r11g #6: an earlier dispatch can never divert --self-test.
-        for runner, argv in (("qualify-release-matrix.sh", ["--self-test", "--dry-run"]),
-                             ("qualify-release-matrix.sh", ["--dry-run", "--self-test"]),
-                             ("qualify-release-matrix.sh", ["--self-test", "--kernels", "host"]),
-                             ("qualify-inventory-native.sh", ["--self-test", "--capacity", "boundary"]),
+        for runner, argv in (("qualify-inventory-native.sh", ["--self-test", "--capacity", "boundary"]),
                              ("qualify-inventory-native.sh", ["--self-test", "/bin/true"])):
             with self.subTest(runner=runner, argv=argv):
                 result = subprocess.run(["bash", str(ROOT / "scripts" / runner), *argv],
                                         capture_output=True, text=True, timeout=60)
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertIn("%s: --self-test takes no other option" % runner, result.stderr)
-                self.assertNotIn("dry-run:", result.stdout)
                 self.assertNotIn("self-test passed", result.stdout + result.stderr)
 
 

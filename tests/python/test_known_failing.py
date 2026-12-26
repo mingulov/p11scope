@@ -364,7 +364,7 @@ class StaticValidationTests(unittest.TestCase):
 
     def test_host_matrix_path_is_refused(self):
         f = self.host_matrix_fixture([self.host_matrix_row(
-            path="docs/qualification/release-matrix.md")])
+            path="docs/qualification/system-test-manifest.md")])
         result = f.run_checker()
         self.assertNotEqual(result.returncode, 0, result.stderr)
         self.assertIn("host-matrix rows must not carry path", result.stderr)
@@ -6813,7 +6813,7 @@ def checker_mutant_case(name, case):
     if name == "identity-message-guards-triple":
         f.registry()
         f.python_suite()
-        host_bad = mutant_host_row(path="docs/qualification/release-matrix.md")
+        host_bad = mutant_host_row(path="docs/qualification/system-test-manifest.md")
         repo_bad = row(driver=dict(MUTANT_CELL2_DRIVER))
         f.rows([host_bad, repo_bad])
         return f, None
@@ -6836,7 +6836,7 @@ def checker_mutant_case(name, case):
         return f, mutant_host_doc(driver=driver)
     if name in ("equiv-host-path-message", "equiv-unknown-fields"):
         f.registry()
-        f.rows([mutant_host_row(path="docs/qualification/release-matrix.md")])
+        f.rows([mutant_host_row(path="docs/qualification/system-test-manifest.md")])
         return f, None
     if name == "equiv-repo-driver-message":
         f.registry()

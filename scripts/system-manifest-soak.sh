@@ -41,7 +41,7 @@
 # as non-root additionally requires an ancestor holding the privileged
 # lock (the bench-count recipe) and passwordless sudo; as root (a
 # dedicated guest or host) the machine itself is the quiet lane and no
-# lock proof is required. It never nests qualify-release-matrix.sh.
+# lock proof is required. It never nests another lane.
 set -eu
 cd "$(dirname "$0")/.."
 . scripts/lib.sh

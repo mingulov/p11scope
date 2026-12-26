@@ -30,7 +30,7 @@
 # off the host until the window closes (a concurrent build corrupts the
 # resource accounting and risks the attach). Live mode additionally
 # requires an ancestor holding the privileged lock (the bench-count
-# recipe); it never nests qualify-release-matrix.sh or any other lane.
+# recipe); it never nests another lane.
 # No --self-test: the privileged body never runs hosted (see the UNRUN
 # line); the oracle's --self-test plus dry-run trials prove the gates.
 #

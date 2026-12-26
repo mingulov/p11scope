@@ -159,11 +159,6 @@ class SoakVehicleTests(unittest.TestCase):
             "cargo lane", "").replace("CARGO_LANE", "")
         self.assertNotIn("cargo", scrubbed)
         self.assertIn("Pre-free rule", source)
-        # The release-matrix lane is never nested; it is named only to
-        # forbid nesting.
-        for line in code:
-            self.assertNotIn("qualify-release-matrix", line)
-        self.assertIn("qualify-release-matrix", source)
         # Mode separation is enforced, not conventional.
         self.assertIn("--dry-run refuses --installed", text)
         self.assertIn("live mode refuses --observer-stub", text)

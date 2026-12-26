@@ -26,14 +26,13 @@ need_absent() {
 
 say "== referenced scripts =="
 for p in scripts/verify-canaries.sh scripts/check-canary-evidence.py \
-    scripts/release-matrix-contract.py scripts/qualify-release-matrix.sh \
+    scripts/release-matrix-contract.py \
     scripts/build-release.sh scripts/package-release.py \
     scripts/release-artifacts.py scripts/release-notices.py \
     scripts/export-source.py scripts/build-offline.py scripts/run-python-suites.py \
     scripts/verify-system-test-manifest.py scripts/verify-provider-matrix.sh \
     scripts/kind-e2e.sh scripts/attach-pod.sh .github/workflows/ci.yml \
     .release-rust-version RELEASING.md CHANGELOG.md docs/build-offline.md \
-    docs/qualification/release-matrix.md \
     docs/qualification/system-test-manifest.md docs/privacy/allowlist-v1.md; do
     need_path "$p"
 done

@@ -61,7 +61,7 @@ recorded in the verdict detail as accounted loss, never silent loss.
 
 Build and install the candidate first, free the cargo lane, then run
 under the privileged lock (never nested inside
-`qualify-release-matrix.sh` or any other lane):
+another lane):
 
 ```sh
 flock /var/tmp/p11scope-ws-tmp/privileged.lock \

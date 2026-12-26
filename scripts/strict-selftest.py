@@ -46,9 +46,8 @@ The result is strict: a skip, an expected failure, an unexpected success,
 an empty selection, a failure or an error fails. The selection is fixed by
 argv, never by the environment. Exit: 0 pass; 1 fail; 2 usage. Stdlib only.
 
-Strict runners: qualify-release-matrix.sh --self-test (the contract suite)
-and qualify-inventory-native.sh --self-test (its fixture classes). Other
-self-tests stay exit-code based.
+Strict runner: qualify-inventory-native.sh --self-test (its fixture classes).
+Other self-tests stay exit-code based.
 """
 import importlib.util
 import os

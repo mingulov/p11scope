@@ -276,24 +276,17 @@ normally Linux 6.6+ or a working backport. Kernel version alone does not admit
 a host. Safe scoped Singles remains available on eligible hosts; PID Multi
 also requires its independent kernel PID-filter proof.
 
-Run the planned source-level qualification against the frozen commit: the
-selected release-matrix assertions (`scripts/qualify-release-matrix.sh`;
-see [docs/qualification/release-matrix.md](docs/qualification/release-matrix.md)),
-privacy canaries, container lanes and overhead re-bench. The matrix's six
-default positive lanes are 6.6.157, Ubuntu 6.8.0-142-generic, 6.12.111,
-6.18.58, 7.2.6 and the host. Keep the separate unsupported-host refusal/offline
-control; do not restart stock 5.15/6.1 positive or verifier-headroom campaigns.
-Older registered labels serve explicitly selected backport or historical
-inputs, not a claim of current stock old-kernel live support. Start with a plan.
-For prebuilt execution, set `candidate_sha`, `bin_dir` and `candidate_receipt`
-to the selected commit, binary directory and its actual build-produced receipt;
-guest storage/account prerequisites are described in the matrix guide:
+Run the planned source-level qualification against the frozen commit. The
+`privileged-tests` workflow does the hosted part:
 
-```sh
-scripts/qualify-release-matrix.sh --dry-run
-scripts/qualify-release-matrix.sh --rev "$candidate_sha" --bin-dir "$bin_dir" \
-  --candidate-receipt "$candidate_receipt"
-```
+- `privileged-kernels.yml` runs the public command cells as root on the runner
+  kernel and in virtme-ng guests with 6.6.157, 6.12.111, 6.18.58, 7.3.1, 7.4
+  and Rocky 9.9 (5.14);
+- `privileged-installed.yml` runs the privacy canaries
+  (`scripts/verify-canaries.sh`) on the commit's own builds, and the installed,
+  browser, root integration and container image jobs.
+
+Container lanes and the overhead re-bench are run as planned for the release.
 
 Record exact commands, source SHA, kernels, lanes, pass and skip counts,
 and the binaries actually used. A lane that builds its own binary validates

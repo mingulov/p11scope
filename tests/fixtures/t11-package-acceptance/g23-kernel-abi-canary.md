@@ -18,9 +18,7 @@ Final affected-object acceptance, not H7-relative parity. Base
   `scripts/matrix/ia32-compat-harness.c`,
   `scripts/matrix/ia32-compat-trace-exec.c`,
   `test_ia32_lifecycle.py`.
-- Release matrix: `scripts/qualify-release-matrix.sh` (+ `--self-test`,
-  `--preflight`, `--dry-run`), `scripts/release-matrix-contract.py`,
-  `docs/qualification/release-matrix.md`, 62-test
+- Release matrix contract: `scripts/release-matrix-contract.py`, 62-test
   `tests/python/test_release_matrix_contract.py`.
 - Registered lanes: 5.15.221, 6.1.188, 6.6.157, Ubuntu 6.8.0-142-generic,
   6.12.111, 7.2.6, host. Dev-host vng caches hold all of these plus
@@ -30,18 +28,8 @@ Final affected-object acceptance, not H7-relative parity. Base
 
 ```sh
 # Hermetic checker behavior only (no guest, no privilege):
-scripts/qualify-release-matrix.sh --self-test
-scripts/qualify-release-matrix.sh --dry-run
 python3 -I scripts/release-matrix-contract.py --plan --lane 6.1.188
 scripts/verify-canaries.sh --self-test
-
-# Host readiness before any guest lane:
-scripts/qualify-release-matrix.sh --preflight
-
-# Per-kernel campaign (privileged lane, one guest at a time, internal flock;
-# DO NOT wrap in an outer flock of /var/tmp/p11scope-ws-tmp/privileged.lock):
-TMPDIR=/var/tmp/p11scope-ws-tmp scripts/qualify-release-matrix.sh --rev <CANDIDATE_SHA>
-TMPDIR=/var/tmp/p11scope-ws-tmp scripts/qualify-release-matrix.sh --bin-dir <DIR> --rev <CANDIDATE_SHA> --kernels "v5.15.221 v6.1.188"
 
 # ia32 compat cell and uretprobe/seccomp probe selection:
 scripts/matrix/verify-ia32-compat.sh --help 2>&1 | head -30   # confirm CLI first

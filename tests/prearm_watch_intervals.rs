@@ -43,18 +43,15 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// RED-0 (R2-D1-9, new): bare `--prearm-module`, no manifest. Export-proved
-/// offsets are planned pre-mapping, table-only offsets are not, and the
-/// module record's sources read `prearm`.
+/// Bare `--prearm-module`, no manifest: before any program loads the library,
+/// the plan holds what its file proves, the exports and the functions of its
+/// table, and nothing else. The module record's sources read `prearm`.
 ///
-/// Non-vacuity: the lifecycle provider's 68-entry table points 67 entries
-/// at a static (unexported) function, so the manifest claims strictly more
-/// distinct offsets than the proved set — a GREEN that decoded held-file
-/// tables (forbidden) or planned table entries would fail the exact
-/// equality. The proved set is computed in-test from held bytes, never
-/// from the engine under test.
+/// The provider's table of 68 entries points 67 of them at a function that is
+/// not exported, so a plan without the table has fewer offsets. The manifest's
+/// offsets come from the running provider, not from the engine under test.
 #[test]
-fn prearm_bare_module_plans_export_proved_offsets_only() {
+fn prearm_bare_module_plans_the_exports_and_the_table_of_its_file() {
     let lifecycle = build_lifecycle("red0");
     let child = sleep_child();
     let pid = child.child.id();
@@ -67,7 +64,7 @@ fn prearm_bare_module_plans_export_proved_offsets_only() {
     let claimed = claimed_module_offsets(&lifecycle.manifest);
     assert!(
         claimed.len() > proved.len() && proved.is_subset(&claimed),
-        "table-only negative missing: claimed {claimed:?} must strictly contain proved {proved:?}"
+        "the table must name a function that is not exported: claimed {claimed:?} must strictly contain proved {proved:?}"
     );
 
     let engine = discover_pid(
@@ -83,8 +80,6 @@ fn prearm_bare_module_plans_export_proved_offsets_only() {
     assert!(!engine.discovery().modules[0].corroborated);
     assert_eq!(engine.discovery().uncorroborated, 1);
 
-    // Exact R2-D1-2(b) provenance: every planned slot is export-proved, and
-    // every proved offset is planned — no table-only offset leaks in.
     let planned: BTreeSet<u64> = engine
         .plan()
         .slots
@@ -92,8 +87,8 @@ fn prearm_bare_module_plans_export_proved_offsets_only() {
         .map(|slot| slot.file_offset)
         .collect();
     assert_eq!(
-        planned, proved,
-        "bare pre-arm must plan exactly the export-proved offsets"
+        planned, claimed,
+        "bare pre-arm must plan exactly what the file proves"
     );
 
     // Discovery emits only the watch: pinned but unmapped is custody, never

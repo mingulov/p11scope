@@ -41,6 +41,7 @@ fn an_excluded_learned_file_is_left_out() {
         load.file_learned(&library, 1_000_000_000);
         assert_left_out(&mut load, case);
         // The exclusion was used, so it did not "match nothing".
+        load.engine.project_capture_facts();
         let unmatched = &load.engine.publish.discovery().unmatched_excludes;
         assert!(unmatched.is_empty(), "{case}: {unmatched:?}");
     }

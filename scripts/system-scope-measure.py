@@ -356,12 +356,18 @@ TRACE_CONTEXT_LINES = frozenset((
 TRACE_TOTALS_RE = re.compile(
     r"^\d+ completed calls?; \d+ returned errors?; \d+ entr(?:y|ies) without an observed return\.$")
 TRACE_TAIL_HINT = "run with -v for details"
+# src/render/verdict/library_gaps.rs early_calls_line, src/provider_sum.rs PASSED_ON_CALLS
+TRACE_EARLY_CALLS_RE = re.compile(
+    r"^Mapped before the watch started, earlier calls are not counted: /.+\.$")
+TRACE_PASSED_ON = (
+    "A call that is passed on from one provider to another counts at each of them, so this can be more than the calls the programs made.")
 
 
 def _is_trace_tail_line(line):
     """Whether a line past EVIDENCE is the validated human summary tail."""
     return (
-        line == TRACE_TAIL_HINT
+        line in (TRACE_TAIL_HINT, TRACE_PASSED_ON)
+        or TRACE_EARLY_CALLS_RE.match(line) is not None
         or line.startswith("coverage: ")
         or TRACE_TOTALS_RE.match(line) is not None
     )

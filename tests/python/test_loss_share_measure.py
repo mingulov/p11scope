@@ -57,6 +57,20 @@ class TraceIdentityConsumerTests(unittest.TestCase):
         result = MEASURE["parse_trace_stream"](text.splitlines())
         self.assertEqual(result["per_function"], {"C_Sign": 1})
 
+    def test_a_library_mapped_early_and_passed_on_calls_are_accepted(self):
+        text = trace_fixture(functions=["C_Sign"])
+        text += ("1 completed call; 0 returned errors; 0 entries without an observed return.\n"
+                 + MEASURE["TRACE_PASSED_ON"] + "\n"
+                 "coverage: complete since the probes attached\n"
+                 "Mapped before the watch started, earlier calls are not counted: "
+                 "/usr/lib/a.so, /usr/lib/b.so, /usr/lib/c.so, and 2 more.\n"
+                 "run with -v for details\n")
+        result = MEASURE["parse_trace_stream"](text.splitlines())
+        self.assertEqual(result["per_function"], {"C_Sign": 1})
+        text = text.replace("not counted: /usr", "not counted: usr")
+        with self.assertRaisesRegex(ValueError, "unrecognized trace tail line"):
+            MEASURE["parse_trace_stream"](text.splitlines())
+
     def test_malformed_tail_after_evidence_is_rejected(self):
         text = trace_fixture(functions=["C_Sign"])
         text += "one completed call; none returned errors; nothing else\n"

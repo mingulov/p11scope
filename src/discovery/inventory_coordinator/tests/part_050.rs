@@ -6,6 +6,8 @@
 /// exhaustion verdict exactly once.
 #[test]
 fn walk_bound_terminal_history_has_no_stale_progress_and_single_verdicts() {
+    // The first pass must stop with work to resume and the two after it must
+    // stall. Here the third pass needs about 7900 units to publish.
     const WALK_UNITS: usize = 7800;
     let (_dir, _child, mut coordinator) = cgroup_provider_scene();
     let mut state = CgroupWalkState::default();

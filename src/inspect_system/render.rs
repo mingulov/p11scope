@@ -615,7 +615,7 @@ pub(super) fn render_admission_summary(out: &mut String, catalog: &Catalog, verb
 
 /// Whether a skip reason is an unexamined-maps gap (`unexamined_maps_gap`):
 /// per-pid shared-object counts that would split concise groups by number.
-pub(super) fn is_unexamined_maps_reason(reason: &str) -> bool {
+pub(crate) fn is_unexamined_maps_reason(reason: &str) -> bool {
     reason.starts_with("maps ")
         && reason.contains("shared object")
         && reason.contains("no deep scan examined")

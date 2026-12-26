@@ -26,9 +26,6 @@ owned_state! {
         /// counted since the last complete walk. A complete walk resets
         /// it; while it is nonzero the terminal view names it.
         walk_incomplete_passes: u64,
-        /// The processes some pass has taken for a deep scan. The pass cursor
-        /// forgets them when a new round starts; this does not.
-        looked: BTreeSet<crate::discovery::scan_pass::MemberTask>,
         /// The members the pass being published took, until its members are
         /// recorded. Set for the cgroup scope only.
         taken: Option<BTreeSet<u32>>,
@@ -54,7 +51,6 @@ impl CgroupPass {
             cgroup_file_facts: crate::discovery::scan::RetainedFileFacts::default(),
             history_refusals: 0,
             walk_incomplete_passes: 0,
-            looked: BTreeSet::new(),
             taken: None,
             share: None,
             last_scan_progress: None,
@@ -100,22 +96,6 @@ impl CgroupPass {
 
     pub(crate) fn take_taken(&mut self) -> Option<BTreeSet<u32>> {
         self.taken.take()
-    }
-
-    /// Records who was looked at, and forgets who has exited.
-    pub(crate) fn note_looked(
-        &mut self,
-        tasks: impl IntoIterator<Item = crate::discovery::scan_pass::MemberTask>,
-    ) {
-        self.looked.extend(tasks);
-        self.looked.retain(|(pid, start)| {
-            crate::process::process_start_time(*pid)
-                .is_ok_and(|live| start.is_none_or(|start| start == live))
-        });
-    }
-
-    pub(crate) fn looked_pids(&self) -> BTreeSet<u32> {
-        self.looked.iter().map(|task| task.0).collect()
     }
 
     pub(crate) fn take_pending(&mut self) -> Option<(CgroupCollection, u64)> {
@@ -539,7 +519,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let carried = std::mem::take(&mut self.cgroup_pass.cgroup_file_facts);
         let round = crate::inspect_system::inventory_cgroup::CgroupRound {
             tiers: self.tiers_for_selection(),
-            looked: self.cgroup_pass.looked_pids(),
+            looked: self.scan_pass.looked(),
         };
         let request = CgroupCollectRequest {
             round,

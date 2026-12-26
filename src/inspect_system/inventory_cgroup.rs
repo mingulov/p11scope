@@ -38,6 +38,8 @@ pub(crate) enum ScopedCollectionGap {
     ProcessUnavailable,
     GenerationChanged,
     ScanIncomplete,
+    /// Nothing failed; the pass could not scan every process it met.
+    NotAllLookedAt,
     /// A `--max-scan-pids` request above the per-transaction pin limit met
     /// a cgroup with more members than one transaction pins.
     DeepScanLimit,
@@ -66,6 +68,9 @@ impl ScopedCollectionOutcome {
             }
             Self::Incomplete(ScopedCollectionGap::ScanIncomplete) => {
                 "cgroup member scan was incomplete"
+            }
+            Self::Incomplete(ScopedCollectionGap::NotAllLookedAt) => {
+                "not every process of the cgroup has been looked at yet"
             }
             Self::Incomplete(ScopedCollectionGap::DeepScanLimit) => {
                 "cgroup deep-scan request is above the 128-member transaction limit; \
@@ -304,7 +309,7 @@ fn original_matches(member: &MemberTransaction) -> bool {
 #[derive(Default)]
 pub(crate) struct CgroupRound {
     pub(crate) tiers: crate::discovery::scan_pass::MemberTiers,
-    pub(crate) looked: BTreeSet<u32>,
+    pub(crate) looked: BTreeMap<u32, Option<u64>>,
 }
 
 /// The job owns its continuation and immutable scan policy. Cg4 moves this
@@ -363,7 +368,7 @@ pub(crate) struct CgroupCollection {
     ready: BTreeSet<u32>,
     invalidated: BTreeSet<u32>,
     eligible: BTreeSet<u32>,
-    looked_earlier: BTreeSet<u32>,
+    looked_earlier: BTreeMap<u32, Option<u64>>,
     /// The walk returned every member in this one pass.
     whole_scope: bool,
     timings: StageTimings,
@@ -457,8 +462,12 @@ impl CgroupCollection {
         stopped.map_or(self.outcome, ScopedCollectionOutcome::from)
     }
     fn note(&mut self, outcome: ScopedCollectionOutcome) {
-        if matches!(self.outcome, ScopedCollectionOutcome::Complete)
-            || matches!(outcome, ScopedCollectionOutcome::Cancelled(_))
+        // Anything that failed says more than processes still waiting.
+        if matches!(
+            self.outcome,
+            ScopedCollectionOutcome::Complete
+                | ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::NotAllLookedAt)
+        ) || matches!(outcome, ScopedCollectionOutcome::Cancelled(_))
         {
             self.outcome = outcome;
         }

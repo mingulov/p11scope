@@ -211,10 +211,12 @@ pub(in crate::inspect_system) fn unexamined_maps_gap(pid: u32, count: usize) -> 
 /// coordinator drops these for members whose unchanged maps make the
 /// claim vacuous, and keeps every other maps gap.
 pub(crate) fn is_unexamined_maps_gap(gap: &PidGap) -> bool {
-    gap.pid.is_some()
-        && gap.subject == "maps attribution"
-        && gap.reason.starts_with("maps ")
-        && gap.reason.contains("no deep scan examined this pass")
+    gap.pid.is_some() && is_unexamined_maps_row(&gap.subject, &gap.reason)
+}
+
+/// The words of such a record, for one already filed.
+pub(crate) fn is_unexamined_maps_row(subject: &str, reason: &str) -> bool {
+    subject == "maps attribution" && crate::inspect_system::is_unexamined_maps_reason(reason)
 }
 
 /// The sweep-refusal gap reason for an object sweep matching cannot use:

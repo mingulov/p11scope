@@ -46,7 +46,14 @@ impl CgroupCollection {
             .iter()
             .flat_map(|attributed| attributed.attribution.unexamined.keys())
             .chain(collection.sweep_unavailable.iter())
-            .filter(|pid| !self.looked_earlier.contains(pid) && !collection.selected.contains(pid))
+            // Who was looked at, and maps what it mapped then, is done.
+            .filter(|pid| {
+                let done = self.looked_earlier.get(pid).is_some_and(|then| {
+                    let now = collection.digests.get(pid);
+                    then.is_none_or(|then| now.is_none_or(|now| *now == then))
+                });
+                !done && !collection.selected.contains(pid)
+            })
             .copied()
             .collect();
         if let Some(attributed) = &mut attributed {
@@ -57,12 +64,22 @@ impl CgroupCollection {
             attributed
                 .attribution
                 .unexamined
-                .retain(|pid, _| allowed.contains(pid) || not_looked.contains(pid));
+                .retain(|pid, _| not_looked.contains(pid));
         }
         if allowed.len() != self.originals.len() {
-            self.note(ScopedCollectionOutcome::Incomplete(
-                ScopedCollectionGap::ScanIncomplete,
-            ));
+            // Members this pass neither scanned nor lost only wait for a
+            // later one.
+            let only_wait = allowed.iter().all(|pid| self.originals.contains_key(pid))
+                && (self.originals.keys())
+                    .filter(|pid| !allowed.contains(pid))
+                    .all(|pid| {
+                        !collection.selected.contains(pid) && !self.invalidated.contains(pid)
+                    });
+            self.note(ScopedCollectionOutcome::Incomplete(if only_wait {
+                ScopedCollectionGap::NotAllLookedAt
+            } else {
+                ScopedCollectionGap::ScanIncomplete
+            }));
         }
         // A pass that ran out of work, or scanned nobody, can claim nothing
         // about what the others map.

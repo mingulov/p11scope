@@ -35,6 +35,12 @@ owned_state! {
         /// Processes the next pass owes no scan while their maps stay as
         /// they are, each with whether it holds a provider.
         settled_prior: BTreeMap<u32, bool>,
+        /// The processes some pass has looked at, with the digest of their
+        /// maps then (none: unreadable). While the digest holds, "no deep
+        /// scan examined what it maps" is not true of them.
+        looked: BTreeMap<crate::discovery::scan_pass::MemberTask, Option<u64>>,
+        /// Whether the last applied pass left nobody to look at.
+        all_looked: bool,
         passes: u64,
     }
 }
@@ -48,8 +54,38 @@ impl ScanPass {
             maps_prior: BTreeMap::new(),
             mapper_groups_prior: BTreeMap::new(),
             settled_prior: BTreeMap::new(),
+            looked: BTreeMap::new(),
+            all_looked: false,
             passes: 0,
         }
+    }
+
+    /// Records who was looked at, and forgets who has exited.
+    pub(crate) fn note_looked(
+        &mut self,
+        tasks: impl IntoIterator<Item = (crate::discovery::scan_pass::MemberTask, Option<u64>)>,
+    ) {
+        self.looked.extend(tasks);
+        self.looked.retain(|(pid, start), _| {
+            crate::process::process_start_time(*pid)
+                .is_ok_and(|live| start.is_none_or(|start| start == live))
+        });
+    }
+
+    /// The looked-at processes, by pid.
+    pub(crate) fn looked(&self) -> BTreeMap<u32, Option<u64>> {
+        self.looked
+            .iter()
+            .map(|((pid, _), digest)| (*pid, *digest))
+            .collect()
+    }
+
+    pub(crate) fn set_all_looked(&mut self, all_looked: bool) {
+        self.all_looked = all_looked;
+    }
+
+    pub(crate) fn all_looked(&self) -> bool {
+        self.all_looked
     }
 
     /// How many passes were applied so far.

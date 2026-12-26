@@ -83,6 +83,9 @@ versioned separately and are opaque, exact dispatch keys.
   the counters failed too, wrote a report with no function rows that did not
   say the counts are unknown. The report now has `snapshot_failure`
   and names it as a cause, in the JSON and in the coverage line.
+- The final `inventory` report kept rows saying that processes or libraries
+  were not looked at yet after a later pass had looked at them. Such a row now
+  goes; it stays for processes no pass looked at.
 - With more processes than one pass scans, `inventory` could leave a program
   that shares its libraries unscanned for as long as programs with rarer
   libraries kept starting. A program that has waited a full round now goes

@@ -226,6 +226,16 @@ pub(crate) fn collect_with(
         members.push(member);
     }
     noise.report();
+    // The maps digests tell a later pass who still maps what was examined.
+    let digests = sweep
+        .iter()
+        .filter(|(_, maps)| work.charge(maps.len()))
+        .map(|(pid, maps)| (*pid, crate::inspect_system::digest_maps_snapshot(maps)))
+        .collect();
+    let generations = pinned
+        .iter()
+        .filter_map(|(pid, member)| Some((*pid, member.generation.start_time?)))
+        .collect();
     let mut collection = Collection {
         enumerated: pids.clone(),
         selected,
@@ -237,8 +247,8 @@ pub(crate) fn collect_with(
         sweep,
         sweep_unavailable,
         budget,
-        digests: std::collections::BTreeMap::new(),
-        generations: std::collections::BTreeMap::new(),
+        digests,
+        generations,
         unchanged: Default::default(),
     };
     let mut bound = if work.charge(
@@ -322,7 +332,6 @@ pub(crate) fn collect_with(
     if let Some(attributed) = &attributed {
         if outcome == ScopedCollectionOutcome::Complete
             && (attributed.attribution.unavailable > 0
-                || !attributed.attribution.unexamined.is_empty()
                 || !attributed.attribution.losses.is_empty()
                 || !attributed.changed.is_empty()
                 || !attributed.refused.is_empty())
@@ -340,6 +349,14 @@ pub(crate) fn collect_with(
                 eligible.insert(member.pid);
             }
         }
+    }
+    // Last, so that whatever failed above is what the pass is named by.
+    if outcome == ScopedCollectionOutcome::Complete
+        && attributed
+            .as_ref()
+            .is_some_and(|attributed| !attributed.attribution.unexamined.is_empty())
+    {
+        outcome = ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::NotAllLookedAt);
     }
     progress!("p11scope: collector {}", handles.diagnostic_line());
     CgroupCollection {

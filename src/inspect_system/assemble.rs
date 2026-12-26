@@ -19,13 +19,13 @@ pub(in crate::inspect_system) use observations::{
     build_relationships, empty_explanation, kernel_thread_absence_note, matched_observation,
     observation_of, split_gaps,
 };
-pub(crate) use sweep::is_unexamined_maps_gap;
 #[cfg(test)]
 pub(in crate::inspect_system) use sweep::retain_refused_to_unselected;
 pub(in crate::inspect_system) use sweep::{
     Attributed, attribute_sweep, attribute_sweep_with, collector_admission_scope, coverage_prefix,
     refused_sweep_gap_reason, sweep_has_proof_plan, sweep_proof_prefix, unexamined_maps_gap,
 };
+pub(crate) use sweep::{is_unexamined_maps_gap, is_unexamined_maps_row};
 
 /// Per-object admission: the plan's verdict for a pinned object, or the
 /// bind loss for a scanned module that earned no comparable identity.

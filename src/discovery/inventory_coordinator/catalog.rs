@@ -728,16 +728,19 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let other_maps_loss = catalog.skipped.iter().any(|gap| {
             gap.subject == "maps attribution" && !crate::inspect_system::is_unexamined_maps_gap(gap)
         });
-        let capped_vacuous = !retained.is_empty()
-            && !unexamined_pids.is_empty()
-            && unexamined_pids.iter().all(|pid| retained.contains(pid))
+        // So is a claim about a member an earlier pass looked at.
+        let looked = self.scan_pass.looked();
+        let vacuous =
+            |pid: u32| retained.contains(&pid) || Self::looked_unchanged(&looked, catalog, pid);
+        let capped_vacuous = !unexamined_pids.is_empty()
+            && unexamined_pids.iter().all(|pid| vacuous(*pid))
             && !other_maps_loss;
         let mut staged_capped_loss = false;
         for gap in catalog.skipped.iter().chain(notes.iter()) {
             if gap.subject == "maps attribution"
                 && let Some(pid) = gap.pid
                 && crate::inspect_system::is_unexamined_maps_gap(gap)
-                && retained.contains(&pid)
+                && vacuous(pid)
             {
                 continue;
             }

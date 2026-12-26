@@ -209,3 +209,23 @@ fn a_cgroup_pass_short_of_work_does_not_claim_completeness() {
         }
     }
 }
+
+#[test]
+fn rows_about_programs_not_looked_at_go_when_a_later_pass_looks() {
+    let mut scene = OwnCopies::new(3);
+    for _ in 0..4 {
+        scene.pass();
+    }
+    assert_eq!(scene.hooked(), [0, 1, 2]);
+    let registry = &scene.coordinator.registry;
+    let left: Vec<&str> = (registry.gaps().iter().zip(registry.gap_classes()))
+        .filter(|(_, class)| **class == crate::discovery::caller_registry::GapClass::Loss)
+        .map(|(gap, _)| gap.reason.as_str())
+        .filter(|reason| {
+            reason.contains("no deep scan examined") && !reason.starts_with("attribution complete")
+                || reason.contains("member scan was incomplete")
+                || reason.contains("looked at yet")
+        })
+        .collect();
+    assert!(left.is_empty(), "{left:#?}");
+}

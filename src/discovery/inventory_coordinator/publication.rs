@@ -703,10 +703,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     .file_facts()
                     .scan_progress_totals()
                     .is_some();
+                let nobody_waits = self.scan_pass.all_looked()
+                    && outcome
+                        == ScopedCollectionOutcome::Incomplete(
+                            crate::inspect_system::inventory_cgroup::ScopedCollectionGap::NotAllLookedAt,
+                        );
                 if translated {
                     // Not silent: counted until a complete walk follows.
                     self.cgroup_pass.count_resumable_walk();
-                } else {
+                } else if !nobody_waits {
                     self.registry.record_gap(RegistryGap {
                         caller: None,
                         module: None,

@@ -38,11 +38,12 @@
     #[test]
     fn capture_stop_precedes_the_local_filesystem_cutoff() {
         use crate::discovery::scan::{CollectionWork, SCAN_DEADLINE_REASON};
+        let _posed = crate::clock::posed::pose();
 
         let mut expired = CaptureWorkBudget::default();
         expired.set_deadline(Some(0));
         assert_eq!(
-            spend(&mut expired, Instant::now(), 1).unwrap_err(),
+            spend(&mut expired, crate::clock::now(), 1).unwrap_err(),
             SCAN_DEADLINE_REASON
         );
         assert_eq!(expired.stopped_reason(), Some(SCAN_DEADLINE_REASON));
@@ -51,7 +52,7 @@
 
         let mut cancelled = CaptureWorkBudget::default();
         cancelled.set_collection_work(CollectionWork::new(|_| false));
-        let error = spend(&mut cancelled, Instant::now(), 1).unwrap_err();
+        let error = spend(&mut cancelled, crate::clock::now(), 1).unwrap_err();
         assert_eq!(Some(error.as_str()), cancelled.stopped_reason());
         assert_eq!(cancelled.attempted_io_bytes(), 0);
         assert_eq!(cancelled.work_units_count(), 0);
@@ -59,21 +60,23 @@
 
     #[test]
     fn a_local_filesystem_cutoff_does_not_stop_a_healthy_capture() {
+        let _posed = crate::clock::posed::pose();
         let mut work = CaptureWorkBudget::default();
         work.set_deadline(Some(u64::MAX));
         assert_eq!(
-            spend(&mut work, Instant::now(), 1).unwrap_err(),
+            spend(&mut work, crate::clock::now(), 1).unwrap_err(),
             "cold process filesystem proof deadline exhausted"
         );
         assert_eq!(work.stopped_reason(), None);
         assert_eq!(work.work_units_count(), 0);
-        spend(&mut work, Instant::now() + PROOF_GRACE, 1).unwrap();
+        spend(&mut work, crate::clock::now() + PROOF_GRACE, 1).unwrap();
         assert_eq!(work.work_units_count(), 1);
         assert_eq!(work.attempted_io_bytes(), 0);
     }
 
     #[test]
     fn an_absent_leader_namespace_still_proves_the_survivor_filesystem() {
+        let _posed = crate::clock::posed::pose();
         let mut group = ColdLeaderSubject::spawn(1);
         let pin = PidPin::open(group.pid()).unwrap();
         let expected = mount_namespace_id_io(group.pid()).unwrap();
@@ -93,6 +96,7 @@
 
     #[test]
     fn a_denied_warm_namespace_is_not_cold_absence() {
+        let _posed = crate::clock::posed::pose();
         // Keep real original pidfd custody and run the actual acquisition
         // body, replacing only this one typed namespace syscall result.
         // Unlike a PID-1 fixture, this denial is also meaningful as root.
@@ -114,7 +118,7 @@
                 &pin,
                 false,
                 &mut work,
-                Instant::now() + PROOF_GRACE,
+                crate::clock::now() + PROOF_GRACE,
                 || observed_z.set(true),
                 |pid| {
                     assert_eq!(pid, group.pid());
@@ -147,6 +151,7 @@
     }
 
     fn assert_real_census_boundary(workers: u32) {
+        let _posed = crate::clock::posed::pose();
         let mut group = ColdLeaderSubject::spawn(workers);
         group.leave_leader();
         let pin = PidPin::open(group.pid()).unwrap();
@@ -168,7 +173,7 @@
             _ => panic!("this fixture checks exactly the 128/129 boundary"),
         }
         assert!(
-            Instant::now() < deadline,
+            crate::clock::now() < deadline,
             "census must finish in its real cutoff"
         );
         assert!(
@@ -211,6 +216,7 @@
         let parent: u32 = parent.parse().expect("the parent pid key");
         // SAFETY: getppid reads the current process's parent; no ownership changes.
         assert_eq!(unsafe { libc::getppid() } as u32, parent);
+        let _posed = crate::clock::posed::pose();
 
         fn identity(fd: i32) -> (u64, u64, u32) {
             let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
@@ -296,7 +302,7 @@
         let filler_fds: BTreeSet<_> = fillers.iter().map(AsRawFd::as_raw_fd).collect();
         assert!(filler_fds.len() >= 2);
         assert!(
-            Instant::now() < proof.cold.as_ref().unwrap().deadline,
+            crate::clock::now() < proof.cold.as_ref().unwrap().deadline,
             "FD acquisition is tested inside the unchanged proof cutoff"
         );
         assert_eq!(
@@ -454,6 +460,7 @@
 
     #[test]
     fn a_live_foreign_tgid_cannot_replace_a_retained_member_directory() {
+        let _posed = crate::clock::posed::pose();
         let mut group = ColdLeaderSubject::spawn(2);
         group.leave_leader();
         let pin = PidPin::open(group.pid()).unwrap();
@@ -483,6 +490,7 @@
 
     #[test]
     fn rooted_fifo_is_rejected_without_readable_open_side_effects() {
+        let _posed = crate::clock::posed::pose();
         for cold in [false, true] {
             let mut group = ColdLeaderSubject::spawn(1);
             if cold {
@@ -528,6 +536,7 @@
 
     #[test]
     fn rooted_regular_symlink_and_replacement_keep_the_pinned_inode() {
+        let _posed = crate::clock::posed::pose();
         for cold in [false, true] {
             let mut group = ColdLeaderSubject::spawn(1);
             if cold {
@@ -580,6 +589,7 @@
     /// object entry, exactly like a small one.
     #[test]
     fn rooted_object_opens_past_the_old_size_cap() {
+        let _posed = crate::clock::posed::pose();
         let mut group = ColdLeaderSubject::spawn(1);
         group.leave_leader();
         let pin = PidPin::open(group.pid()).unwrap();
@@ -601,11 +611,12 @@
 
     #[test]
     fn an_expired_shared_snapshot_cutoff_is_not_renewed_for_a_pid() {
+        let _posed = crate::clock::posed::pose();
         let mut group = ColdLeaderSubject::spawn(1);
         group.leave_leader();
         let mut work = CaptureWorkBudget::default();
         let called = std::cell::Cell::new(false);
-        let expired = Instant::now() - Duration::from_millis(1);
+        let expired = crate::clock::now() - Duration::from_millis(1);
         assert!(
             with_cold_snapshot_filesystem(group.pid(), &mut work, expired, |_, _| {
                 called.set(true);
@@ -632,6 +643,7 @@
     #[cfg(target_pointer_width = "64")]
     fn cold_filesystem_reads_actual_sparse_table_and_target_root_object() {
         use std::os::unix::fs::FileExt;
+        let _posed = crate::clock::posed::pose();
         for workers in [1, 2] {
             let mut group = ColdLeaderSubject::spawn(workers);
             group.leave_leader();
@@ -693,6 +705,7 @@
 
     #[test]
     fn second_worker_namespace_root_and_unreadable_facts_cannot_be_skipped() {
+        let _posed = crate::clock::posed::pose();
         let mut group = ColdLeaderSubject::spawn(2);
         group.leave_leader();
         let pin = PidPin::open(group.pid()).unwrap();
@@ -731,6 +744,7 @@
 
     #[test]
     fn changed_member_birth_cannot_reuse_original_group_authority() {
+        let _posed = crate::clock::posed::pose();
         let mut group = ColdLeaderSubject::spawn(2);
         group.leave_leader();
         let pin = PidPin::open(group.pid()).unwrap();
@@ -758,6 +772,7 @@
 
     #[test]
     fn actual_member_exit_refuses_old_proof_while_another_worker_keeps_group_alive() {
+        let _posed = crate::clock::posed::pose();
         let mut group = ColdLeaderSubject::spawn(2);
         group.leave_leader();
         let pin = PidPin::open(group.pid()).unwrap();

@@ -236,6 +236,7 @@ impl Drop for ColdLeaderSubject {
 
 #[test]
 fn warm_group_view_still_opens_before_leader_exit() {
+    let _posed = crate::clock::posed::pose();
     let mut group = ColdLeaderSubject::spawn(1);
     let view = ProcessView::open(ProcessViewId::for_test(31), group.pid()).unwrap();
     assert_eq!(view.mount_namespace(), group.member_namespace());
@@ -248,6 +249,7 @@ fn warm_group_view_still_opens_before_leader_exit() {
 
 #[test]
 fn cold_group_view_opens_from_proven_lone_survivor() {
+    let _posed = crate::clock::posed::pose();
     let mut group = ColdLeaderSubject::spawn(1);
     group.leave_leader();
     let view = ProcessView::open(ProcessViewId::for_test(32), group.pid())
@@ -262,6 +264,7 @@ fn cold_group_view_opens_from_proven_lone_survivor() {
 
 #[test]
 fn cold_group_view_refuses_whole_group_exit() {
+    let _posed = crate::clock::posed::pose();
     let mut group = ColdLeaderSubject::spawn(0);
     group.leave_leader();
     assert!(ProcessView::open(ProcessViewId::for_test(33), group.pid()).is_err());
@@ -269,6 +272,7 @@ fn cold_group_view_refuses_whole_group_exit() {
 
 #[test]
 fn cold_group_view_opens_shared_filesystem_multiworker_group() {
+    let _posed = crate::clock::posed::pose();
     let mut group = ColdLeaderSubject::spawn(2);
     group.leave_leader();
     let view = ProcessView::open(ProcessViewId::for_test(34), group.pid())
@@ -280,6 +284,7 @@ fn cold_group_view_opens_shared_filesystem_multiworker_group() {
 
 #[test]
 fn cold_view_does_not_reuse_a_readable_leader_after_worker_exec() {
+    let _posed = crate::clock::posed::pose();
     let mut group = ColdLeaderSubject::spawn(2);
     group.leave_leader();
     let view = ProcessView::open(ProcessViewId::for_test(35), group.pid()).unwrap();
@@ -297,6 +302,7 @@ fn cold_view_does_not_reuse_a_readable_leader_after_worker_exec() {
 
 #[test]
 fn cold_target_object_and_cached_mountinfo_use_the_same_retained_filesystem() {
+    let _posed = crate::clock::posed::pose();
     for workers in [1, 2] {
         let mut group = ColdLeaderSubject::spawn(workers);
         group.leave_leader();
@@ -330,6 +336,7 @@ fn cold_target_object_and_cached_mountinfo_use_the_same_retained_filesystem() {
 #[test]
 fn cold_constructor_obeys_stopped_and_empty_actual_capture_allowances() {
     use crate::discovery::scan::{CollectionWork, ScanLimits};
+    let _posed = crate::clock::posed::pose();
 
     let mut group = ColdLeaderSubject::spawn(1);
     group.leave_leader();
@@ -364,6 +371,7 @@ fn cold_constructor_obeys_stopped_and_empty_actual_capture_allowances() {
 #[test]
 fn warm_constructor_does_not_bypass_a_stopped_capture() {
     use crate::discovery::scan::CollectionWork;
+    let _posed = crate::clock::posed::pose();
 
     let mut group = ColdLeaderSubject::spawn(1);
     let mut expired = CaptureWorkBudget::default();
@@ -389,6 +397,7 @@ fn warm_constructor_does_not_bypass_a_stopped_capture() {
 
 #[test]
 fn warm_only_custody_does_not_allocate_a_cold_discovery_allowance() {
+    let _posed = crate::clock::posed::pose();
     let mut group = ColdLeaderSubject::spawn(1);
     let warm = ProcessView::open_warm_only(ProcessViewId::for_test(48), group.pid()).unwrap();
     assert_eq!(warm.pid(), group.pid());
@@ -412,6 +421,7 @@ fn warm_only_custody_does_not_allocate_a_cold_discovery_allowance() {
 fn repeated_cold_constructors_share_one_remaining_collection_allowance() {
     use crate::discovery::scan::CollectionWork;
     use std::sync::atomic::{AtomicU64, Ordering};
+    let _posed = crate::clock::posed::pose();
 
     let mut first = ColdLeaderSubject::spawn(1);
     let mut second = ColdLeaderSubject::spawn(1);

@@ -1,6 +1,7 @@
 
     #[test]
     fn scoped_target_paths_reject_parent_traversal_before_open() {
+        let _posed = crate::clock::posed::pose();
         let mut group = ColdLeaderSubject::spawn(1);
         group.leave_leader();
         let pin = PidPin::open(group.pid()).unwrap();
@@ -23,6 +24,7 @@
     /// all in v0.8.0 and opens directly.
     #[test]
     fn target_precondition_failure_carries_no_resolution_errno() {
+        let _posed = crate::clock::posed::pose();
         let mut group = ColdLeaderSubject::spawn(1);
         group.leave_leader();
         let pin = PidPin::open(group.pid()).unwrap();
@@ -78,6 +80,7 @@
     /// gate leaked, so a preserved error proves no retry was attempted.
     #[test]
     fn gated_view_skips_the_host_fallback_for_non_resolution_failures() {
+        let _posed = crate::clock::posed::pose();
         let mut group = ColdLeaderSubject::spawn(1);
         group.leave_leader();
         let pin = PidPin::open(group.pid()).unwrap();
@@ -106,6 +109,7 @@
     #[test]
     fn gated_view_retries_resolution_failures_through_the_host_opener() {
         use std::os::unix::io::AsRawFd as _;
+        let _posed = crate::clock::posed::pose();
         let mut group = ColdLeaderSubject::spawn(1);
         group.leave_leader();
         let pin = PidPin::open(group.pid()).unwrap();

@@ -513,12 +513,29 @@ impl PromoPty {
             stderr_fd: 2,
             stderr: StderrRoute::Leave,
         };
-        let display = Display::open(&io, "pid:1").unwrap();
+        let mut display = Display::open(&io, "pid:1").unwrap();
+        display.writer.frame_budget = Self::READ_TERMINAL_BUDGET;
         Self {
             display,
             pty,
             _input: input,
         }
+    }
+
+    /// What a frame may wait on a terminal that the test reads. The product's
+    /// 10 ms can run out on a busy machine before the first byte.
+    const READ_TERMINAL_BUDGET: Duration = Duration::from_secs(10);
+
+    /// Fills the terminal, which now costs a frame the product's budget.
+    fn stall(&mut self) {
+        self.display.writer.frame_budget = FRAME_WRITE_BUDGET;
+        fill(&self.pty);
+    }
+
+    /// Reads what the stalled terminal holds; frames wait for it again.
+    fn resume(&mut self) {
+        drain(&mut self.pty, Duration::from_millis(100));
+        self.display.writer.frame_budget = Self::READ_TERMINAL_BUDGET;
     }
 
     /// Deliver key bytes, then run one service tick (keys redraw at once).

@@ -18,13 +18,13 @@ fn pty_promotion_baseline_failure_survives_shed_recovery_on_same_frame() {
         terminal.display.baseline_demand().is_none(),
         "the failed caller stays quiet"
     );
-    fill(&terminal.pty);
+    terminal.stall();
     terminal.repaint_now();
     assert!(
         terminal.display.viewed_presentation.is_none(),
         "the shed clears viewed authority"
     );
-    drain(&mut terminal.pty, Duration::from_millis(100));
+    terminal.resume();
     terminal.repaint_now();
     terminal.shown(b"promotion: idle; selected");
     assert_eq!(
@@ -64,7 +64,7 @@ fn pty_promotion_committed_baseline_survives_shed_recovery() {
         terminal.display.baseline_demand().is_none(),
         "the committed batch satisfies demand"
     );
-    fill(&terminal.pty);
+    terminal.stall();
     terminal.repaint_now();
     assert!(
         terminal.display.viewed_presentation.is_none(),
@@ -74,7 +74,7 @@ fn pty_promotion_committed_baseline_survives_shed_recovery() {
         terminal.display.baseline_demand().is_none(),
         "before recovery the retained batch still suppresses acquisition"
     );
-    drain(&mut terminal.pty, Duration::from_millis(100));
+    terminal.resume();
     terminal.repaint_now();
     terminal.shown(b"promotion: idle; selected");
     assert_eq!(
@@ -487,7 +487,7 @@ fn pty_promotion_shed_frame_refuses_until_full_repaint() {
     // refuses; the full repaint afterwards commits and requests.
     let mut terminal = PromoPty::open();
     assert!(terminal.display.promotion_enable(CaptureId::new(5)));
-    fill(&terminal.pty);
+    terminal.stall();
     terminal.display.offer(varied_presentation());
     terminal.display.tick();
     let account = terminal.display.account().terminal;
@@ -502,7 +502,7 @@ fn pty_promotion_shed_frame_refuses_until_full_repaint() {
     assert_eq!(terminal.display.promotion_state(), PromotionState::Idle);
     // The repaint reaches the terminal whole and commits the viewed
     // triple; the retained cursor (never cleared by the shed) requests.
-    drain(&mut terminal.pty, Duration::from_millis(100));
+    terminal.resume();
     terminal.repaint_now();
     terminal.shown(b"promotion: idle; selected");
     assert!(terminal.display.viewed_presentation.is_some());
@@ -532,7 +532,7 @@ fn pty_promotion_shed_new_frame_never_binds_candidate() {
     terminal.display.tick();
     terminal.shown(b"promotion: idle; selected");
     assert_eq!(terminal.display.viewed_revision.get(), 1);
-    fill(&terminal.pty);
+    terminal.stall();
     terminal.display.offer(varied_presentation());
     terminal.repaint_now();
     assert!(
@@ -542,7 +542,7 @@ fn pty_promotion_shed_new_frame_never_binds_candidate() {
     terminal.key(b"d");
     assert!(terminal.display.take_promotion_request().is_none());
     assert_eq!(terminal.display.promotion_state(), PromotionState::Idle);
-    drain(&mut terminal.pty, Duration::from_millis(100));
+    terminal.resume();
     terminal.repaint_now();
     terminal.shown(b"promotion: idle; selected");
     assert_eq!(terminal.display.viewed_revision.get(), 2);
@@ -567,44 +567,31 @@ fn pty_promotion_cut_frame_clears_until_repair() {
     terminal.display.offer(varied_presentation());
     terminal.display.tick();
     terminal.shown(b"promotion: idle; selected");
-    fill(&terminal.pty);
-    // Free a little room, less than the large frame: the next write
-    // lands partially (cut), not whole and not fully shed.
-    let mut freed = 0;
-    let mut chunk = [0u8; 512];
-    let deadline = std::time::Instant::now() + Duration::from_secs(2);
-    while freed < 1024 {
+    terminal.stall();
+    // A little room, less than the large frame, lets the next one out in
+    // part. When and how much room a read gives back is the kernel's affair:
+    // read a little and draw, until a frame is cut. One that went out whole
+    // had too much room, so the terminal is filled again.
+    let mut chunk = [0u8; 256];
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    loop {
         use std::io::Read as _;
-        assert!(std::time::Instant::now() < deadline, "pty drain stalled");
         match terminal.pty.master.read(&mut chunk) {
-            Ok(n) => {
-                assert_ne!(n, 0, "pty closed before the partial-frame control");
-                freed += n;
-            }
+            Ok(n) => assert_ne!(n, 0, "pty closed before the partial-frame control"),
             Err(_) => std::thread::sleep(Duration::from_millis(5)),
         }
+        let written = terminal.display.account().terminal.frames_written;
+        terminal.display.offer(varied_presentation());
+        terminal.repaint_now();
+        let account = terminal.display.account().terminal;
+        if account.frames_cut > 0 {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "no cut: {account:?}");
+        if account.frames_written > written {
+            terminal.stall();
+        }
     }
-    // The room that the reads made reaches the writing side only when a
-    // worker of the kernel moved the bytes along, on a busy machine later
-    // than a frame waits. Until then the frame would be shed whole.
-    // A short look each time: a waiting poll is not woken by the reads.
-    let slave = terminal.pty.slave.as_raw_fd();
-    let takes_bytes = || {
-        let mut room = libc::pollfd {
-            fd: slave,
-            events: libc::POLLOUT,
-            revents: 0,
-        };
-        // SAFETY: one live pollfd.
-        unsafe { libc::poll(&mut room, 1, 0) == 1 }
-    };
-    let deadline = std::time::Instant::now() + Duration::from_secs(60);
-    while !takes_bytes() {
-        assert!(std::time::Instant::now() < deadline, "the pty takes bytes again");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    terminal.display.offer(varied_presentation());
-    terminal.repaint_now();
     let account = terminal.display.account().terminal;
     assert_eq!(account.frames_cut, 1, "{account:?}");
     assert!(!terminal.display.writer.last_frame_written());
@@ -613,7 +600,7 @@ fn pty_promotion_cut_frame_clears_until_repair() {
     assert!(terminal.display.take_promotion_request().is_none());
     assert_eq!(terminal.display.promotion_state(), PromotionState::Idle);
     // The repair (CAN prefix) plus full repaint recommits.
-    drain(&mut terminal.pty, Duration::from_millis(100));
+    terminal.resume();
     terminal.repaint_now();
     terminal.shown(b"promotion: idle; selected");
     assert!(terminal.display.viewed_presentation.is_some());

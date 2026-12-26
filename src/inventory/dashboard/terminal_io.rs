@@ -64,6 +64,8 @@ pub(crate) struct TerminalWriter {
     /// The restore was shed: one retry is left.
     pub(super) restore_shed: bool,
     pub(super) account: TerminalAccount,
+    /// [`FRAME_WRITE_BUDGET`]; a test whose terminal is read sets more.
+    pub(super) frame_budget: Duration,
 }
 
 impl TerminalWriter {
@@ -91,6 +93,7 @@ impl TerminalWriter {
             last_written: false,
             restore_shed: false,
             account: TerminalAccount::default(),
+            frame_budget: FRAME_WRITE_BUDGET,
         })
     }
 
@@ -114,7 +117,7 @@ impl TerminalWriter {
         let mut bytes = Vec::with_capacity(repair.len() + frame.len());
         bytes.extend_from_slice(repair);
         bytes.extend_from_slice(frame);
-        let shed = self.write_bounded(&bytes, FRAME_WRITE_BUDGET)?;
+        let shed = self.write_bounded(&bytes, self.frame_budget)?;
         self.last_written = shed == 0;
         if shed == 0 {
             self.account.frames_written += 1;

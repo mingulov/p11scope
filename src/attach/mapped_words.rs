@@ -24,12 +24,23 @@ impl MappedWords {
     /// Maps the first `words` entries of the array `name` and requires each
     /// to be 0: another value means another session's state leaked in.
     pub(crate) fn from_map_fd(fd: BorrowedFd<'_>, words: usize, name: &str) -> Result<Self> {
-        let mapped = Self::map(words, libc::MAP_SHARED, fd.as_raw_fd())
-            .with_context(|| format!("mapping {name}"))?;
+        let mapped = Self::of_used_map(fd, words, name)?;
         if (0..words).any(|index| mapped.word(index).load(Ordering::SeqCst) != 0) {
             bail!("{name} is nonzero before first use");
         }
         Ok(mapped)
+    }
+
+    /// The first `words` entries of the array `name`, whatever they hold.
+    pub(crate) fn of_used_map(fd: BorrowedFd<'_>, words: usize, name: &str) -> Result<Self> {
+        Self::map(words, libc::MAP_SHARED, fd.as_raw_fd())
+            .with_context(|| format!("mapping {name}"))
+    }
+
+    /// Where the words are, for tests.
+    #[cfg(test)]
+    pub(crate) fn address(&self) -> usize {
+        self.base.as_ptr() as usize
     }
 
     /// The same words without a map, for tests.
@@ -41,6 +52,8 @@ impl MappedWords {
     fn map(words: usize, flags: i32, fd: i32) -> Result<Self> {
         let len =
             (words * size_of::<u64>()).next_multiple_of(scopekit_hostenv::kernel::page_size());
+        // SAFETY: a new mapping at an address of the kernel's choice; `Drop`
+        // is its only unmap.
         let base = unsafe {
             libc::mmap(
                 std::ptr::null_mut(),

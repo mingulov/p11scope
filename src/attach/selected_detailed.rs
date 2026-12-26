@@ -13,6 +13,7 @@ pub(crate) mod baseline;
 mod failure;
 mod lifecycle;
 pub(super) mod multi;
+use crate::attach::MappedWords;
 use crate::bpf_maps::map_key;
 pub(crate) use failure::{SelectedCleanupStatus, SelectedPreparationFailure};
 mod wire;
@@ -52,7 +53,7 @@ use anyhow::{Context as _, Result, bail, ensure};
 use aya::maps::Array;
 use p11scope_ebpf_common::ImageIdentity;
 use std::collections::BTreeSet;
-use std::os::fd::{AsFd as _, AsRawFd as _, BorrowedFd, OwnedFd};
+use std::os::fd::{AsFd as _, BorrowedFd, OwnedFd};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const CLOSED: u64 = 1;
@@ -69,33 +70,8 @@ impl StateControl {
         Ok(Self(fd.try_clone_to_owned()?))
     }
     fn with_cell<R>(&self, run: impl FnOnce(&AtomicU64) -> R) -> Result<R> {
-        let len = scopekit_hostenv::kernel::page_size();
-        let base = unsafe {
-            libc::mmap(
-                std::ptr::null_mut(),
-                len,
-                libc::PROT_READ | libc::PROT_WRITE,
-                libc::MAP_SHARED,
-                self.0.as_raw_fd(),
-                0,
-            )
-        };
-        ensure!(
-            base != libc::MAP_FAILED,
-            "mapping selected state: {}",
-            std::io::Error::last_os_error()
-        );
-        struct Mapping(*mut libc::c_void, usize);
-        impl Drop for Mapping {
-            fn drop(&mut self) {
-                unsafe {
-                    libc::munmap(self.0, self.1);
-                }
-            }
-        }
-        let _mapping = Mapping(base, len);
-        // SAFETY: mmap succeeded, is page aligned, and remains owned above.
-        Ok(run(unsafe { &*base.cast::<AtomicU64>() }))
+        let cells = MappedWords::of_used_map(self.0.as_fd(), 1, "selected state")?;
+        Ok(run(cells.word(0)))
     }
     fn closed(&self) -> Result<()> {
         ensure!(

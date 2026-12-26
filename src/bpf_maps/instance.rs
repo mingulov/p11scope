@@ -6,14 +6,16 @@
 pub(crate) mod coverage;
 
 pub(crate) mod generation {
-    use std::os::fd::{AsFd, AsRawFd};
+    use std::os::fd::AsFd;
 
     use crate::bpf_maps::Ebpf;
     use crate::bpf_maps::keys::{Key, map_key};
-    use anyhow::{Context as _, Result, bail, ensure};
+    use anyhow::{Context as _, Result, bail};
     use aya::maps::{Array, Map, MapData};
 
-    use crate::attach::{fetch_add_mmapped_attach, policy_map_data, raise_mmapped_fault};
+    use crate::attach::{
+        MappedWords, fetch_add_mmapped_attach, policy_map_data, raise_mmapped_fault,
+    };
 
     const NAME: Key = map_key!("INSTANCE_GEN");
 
@@ -41,30 +43,10 @@ pub(crate) mod generation {
         fetch_add_mmapped_attach(array_data(ebpf)?.fd().as_fd())
     }
 
-    /// Maps the page of cells writable, for the coverage owner, which
-    /// unmaps it.
-    pub(super) fn map_cells(
-        ebpf: &Ebpf,
-    ) -> Result<std::ptr::NonNull<std::sync::atomic::AtomicU64>> {
+    /// The four cells mapped writable, for the coverage owner.
+    pub(super) fn map_cells(ebpf: &Ebpf) -> Result<MappedWords> {
         let map = policy_map_data(NAME.name(), ebpf.map(NAME).context("INSTANCE_GEN")?)?;
-        // SAFETY: exact mmapable array checked before construction; one page
-        // contains all four aligned u64 cells and lives until its owner drops.
-        let address = unsafe {
-            libc::mmap(
-                std::ptr::null_mut(),
-                scopekit_hostenv::kernel::page_size(),
-                libc::PROT_READ | libc::PROT_WRITE,
-                libc::MAP_SHARED,
-                map.fd().as_fd().as_raw_fd(),
-                0,
-            )
-        };
-        ensure!(
-            address != libc::MAP_FAILED,
-            "mapping image coverage: {}",
-            std::io::Error::last_os_error()
-        );
-        std::ptr::NonNull::new(address.cast()).context("null image coverage mapping")
+        MappedWords::of_used_map(map.fd().as_fd(), 4, "image coverage")
     }
 }
 

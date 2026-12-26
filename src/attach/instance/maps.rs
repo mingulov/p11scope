@@ -3,6 +3,7 @@
 //! split-from: src/attach/instance.rs
 
 use super::*;
+use crate::attach::MappedWords;
 use crate::bpf_maps::map_key;
 
 /// Readers over the session's instance maps.
@@ -122,30 +123,8 @@ impl InstanceMaps<'_> {
 /// Bounded checked CAS on the mmapable fault cell, the only userspace writer
 /// path that cannot lose a concurrent native compare-exchange raise.
 pub(crate) fn raise_mmapped_fault(fd: BorrowedFd<'_>) -> Result<(u64, bool)> {
-    let page = scopekit_hostenv::kernel::page_size();
-    // SAFETY: a shared mapping of the BPF_F_MMAPABLE array's first page.
-    let address = unsafe {
-        libc::mmap(
-            std::ptr::null_mut(),
-            page,
-            libc::PROT_READ | libc::PROT_WRITE,
-            libc::MAP_SHARED,
-            fd.as_raw_fd(),
-            0,
-        )
-    };
-    ensure!(
-        address != libc::MAP_FAILED,
-        "mapping INSTANCE_GEN: {}",
-        std::io::Error::last_os_error()
-    );
-    // SAFETY: cell 0 is an aligned u64 inside the mapped page; the kernel
-    // side uses compare-exchange on the same cell.
-    let cell = unsafe { &*(address as *const std::sync::atomic::AtomicU64) };
-    let raised = raise_fault_cell_won(cell);
-    // SAFETY: exactly the mapping created above.
-    unsafe { libc::munmap(address, page) };
-    raised
+    // The kernel side uses compare-exchange on the same cell.
+    raise_fault_cell_won(MappedWords::of_used_map(fd, 1, "INSTANCE_GEN")?.word(0))
 }
 
 pub(in crate::attach) fn raise_fault_cell(cell: &std::sync::atomic::AtomicU64) -> Result<u64> {
@@ -229,32 +208,8 @@ pub(in crate::attach) fn mint_attach_cell(cell: &std::sync::atomic::AtomicU64) -
 /// exec), so the bounded CAS cannot lose to a native writer.
 pub(crate) fn fetch_add_mmapped_attach(fd: BorrowedFd<'_>) -> Result<u64> {
     use p11scope_ebpf_common::instance::GEN_ATTACH;
-    let page = scopekit_hostenv::kernel::page_size();
-    // SAFETY: a shared mapping of the BPF_F_MMAPABLE array's first page.
-    let address = unsafe {
-        libc::mmap(
-            std::ptr::null_mut(),
-            page,
-            libc::PROT_READ | libc::PROT_WRITE,
-            libc::MAP_SHARED,
-            fd.as_raw_fd(),
-            0,
-        )
-    };
-    ensure!(
-        address != libc::MAP_FAILED,
-        "mapping INSTANCE_GEN: {}",
-        std::io::Error::last_os_error()
-    );
-    // SAFETY: the attach cell is an aligned u64 inside the mapped page.
-    let cell = unsafe {
-        &*((address as *const u8).add(usize::try_from(GEN_ATTACH).expect("attach cell index") * 8)
-            as *const std::sync::atomic::AtomicU64)
-    };
-    let minted = mint_attach_cell(cell);
-    // SAFETY: exactly the mapping created above.
-    unsafe { libc::munmap(address, page) };
-    minted
+    let index = usize::try_from(GEN_ATTACH).expect("attach cell index");
+    mint_attach_cell(MappedWords::of_used_map(fd, index + 1, "INSTANCE_GEN")?.word(index))
 }
 
 fn proc_epoch(ebpf: &Ebpf) -> Result<&MapData> {

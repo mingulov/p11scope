@@ -51,8 +51,9 @@ fn shared_mapping() -> (CoverageControl, Observer, std::fs::File) {
         assert_eq!((page as usize) % std::mem::align_of::<AtomicU64>(), 0);
         std::ptr::NonNull::new(page.cast::<AtomicU64>()).unwrap()
     };
+    let cells = crate::attach::MappedWords::of_used_map(file.as_fd(), 4, "coverage").unwrap();
     (
-        CoverageControl::over_page_for_test(map()),
+        CoverageControl::over_words_for_test(cells),
         Observer(map()),
         file,
     )

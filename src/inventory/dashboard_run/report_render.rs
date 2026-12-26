@@ -141,13 +141,10 @@ pub(crate) fn render_json_from_presentation(presentation: &Presentation) -> serd
         &mut document,
         presentation,
     );
-    // Additive (v1): entry totals. `logical_entries` is every entry at
-    // every provider. Who made a call is not recorded, so nothing is set
-    // aside and `forwarding_entries` stays zero.
+    // Entry totals: every entry at every provider. Who made a call is not
+    // recorded, so nothing is set aside.
     document["layer_totals"] = serde_json::json!({
         "logical_entries": crate::inventory_present::entry_sum(presentation).calls,
-        "forwarding_entries": 0,
-        "made_by_recorded": false,
     });
     debug_check_entry_total(&document);
     document

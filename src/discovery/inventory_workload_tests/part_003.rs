@@ -168,7 +168,6 @@ fn system_sweep_releases_its_pins() {
         manifests: vec![],
         prearm_modules: vec![],
         module_only: vec![],
-        forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: crate::cli::ScopeArg::System,
         metrics: false,

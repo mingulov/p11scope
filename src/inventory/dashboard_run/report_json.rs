@@ -286,7 +286,6 @@ pub(in crate::inventory) fn departed_use_json(
             "last_max_ns": departed.entries_last_max_ns,
             "in_flight": departed.entries_in_flight,
             "logical": departed.entries,
-            "forwarding": 0,
             "observation": departed.entry_observation.iter().map(|(label, count)| (label.to_string(), serde_json::Value::from(*count))).collect::<serde_json::Map<_, _>>(),
             "coverage": {
                 "counted": departed.coverage_counted,

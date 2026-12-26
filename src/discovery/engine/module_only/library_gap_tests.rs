@@ -39,7 +39,6 @@ fn module_only_capture(files: &[PathBuf]) -> Engine {
         manifests: Vec::new(),
         prearm_modules: Vec::new(),
         module_only: files.to_vec(),
-        forwarding_modules: Vec::new(),
         hooks: crate::discovery::hooks::HookRegistry::builtin(),
         scope: crate::cli::ScopeArg::System,
         metrics: false,

@@ -710,8 +710,6 @@ fn assert_entry_total(presentation: &Presentation, total: u64, several: bool) {
         document["layer_totals"],
         serde_json::json!({
             "logical_entries": total,
-            "forwarding_entries": 0,
-            "made_by_recorded": false,
         })
     );
     let dir = tempfile::tempdir().expect("event log folder");
@@ -728,8 +726,6 @@ fn assert_entry_total(presentation: &Presentation, total: u64, several: bool) {
         event["entries"],
         serde_json::json!({
             "logical": total,
-            "forwarding": 0,
-            "made_by_recorded": false,
         })
     );
 }

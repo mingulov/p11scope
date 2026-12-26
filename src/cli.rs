@@ -23,8 +23,8 @@ pub use self::verbosity::*;
 #[cfg(test)]
 pub(crate) use crate::cli_validation::manifest_attested_paths;
 pub use crate::cli_validation::{
-    FORWARDING_MODULE_NOTE, validate_excludes, validate_manifest_excludes,
-    validate_module_only_capture, validate_module_only_excludes, validate_prearm_excludes,
+    validate_excludes, validate_manifest_excludes, validate_module_only_capture,
+    validate_module_only_excludes, validate_prearm_excludes,
 };
 
 mod help_text;

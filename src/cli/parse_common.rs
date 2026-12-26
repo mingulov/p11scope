@@ -16,7 +16,6 @@ pub(super) struct Common {
     pub(super) manifests: Vec<PathBuf>,
     pub(super) prearm_modules: Vec<PathBuf>,
     pub(super) module_only: Vec<PathBuf>,
-    pub(super) forwarding_modules: Vec<PathBuf>,
     pub(super) hooks: HookRegistry,
     pub(super) metrics: Option<bool>,
     pub(super) counter_mode: Option<CounterMode>,
@@ -92,9 +91,6 @@ pub(super) fn capture_option(
         "--module-only" => common
             .module_only
             .push(require_path(args, "--module-only")?),
-        "--forwarding-module" => common
-            .forwarding_modules
-            .push(require_path(args, "--forwarding-module")?),
         "--hook-symbol" => add_hook(&mut common.hooks, args)?,
         "--mode" => {
             if common.metrics.is_some() {
@@ -282,7 +278,7 @@ pub fn parse(argv: impl IntoIterator<Item = impl Into<OsString>>) -> Result<Comm
         }
         Some("--help" | "-h") => Err(CliError::Help(HelpTopic::Global)),
         Some("discover") => Err(usage_err(
-            "`p11scope discover` was removed: run `p11scope-discover --module <provider.so> \
+            "`p11scope discover` is not a subcommand: run `p11scope-discover --module <provider.so> \
              -o <manifest.json>` (offline helper; executes provider code)",
         )),
         Some("help") => Err(parse_help_topic(argv)),

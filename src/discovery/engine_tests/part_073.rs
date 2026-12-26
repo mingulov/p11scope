@@ -547,7 +547,6 @@ fn e06_cgroup_args(
         manifests: vec![],
         prearm_modules: vec![],
         module_only: vec![],
-        forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: crate::cli::ScopeArg::Cgroup(scope_dir.to_path_buf()),
         metrics: false,

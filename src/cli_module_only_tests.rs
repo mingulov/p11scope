@@ -68,8 +68,6 @@ fn module_only_allows_scope_and_evidence_flags() {
         "/opt/p.so",
         "--exclude-module",
         "other.so",
-        "--forwarding-module",
-        "bare-layer.so",
     ]))
     .unwrap() else {
         panic!("profile must parse");

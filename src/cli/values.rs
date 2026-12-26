@@ -130,13 +130,10 @@ pub(super) fn add_hook(
     hooks.add_spec(&spec).map_err(usage_err)
 }
 
-/// One place decides what an unrecognised argument means, so a removed flag
-/// gets its hint whichever subcommand it was typed after.
+/// One place decides what an unrecognised argument means, so a misplaced
+/// option gets its hint whichever subcommand it was typed after.
 pub(super) fn unknown_arg(arg: &str) -> CliError {
     match arg {
-        "--provenance-module" | "--trusted-workload" => {
-            usage_err(format!("{arg}: {REMOVED_FLAG_HINT}"))
-        }
         // Pause policy is only meaningful for a child this observer owns, so it
         // is refused by name everywhere else rather than silently ignored.
         "--pause" => usage_err(

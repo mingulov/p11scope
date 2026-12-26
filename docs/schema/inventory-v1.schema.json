@@ -1778,19 +1778,12 @@
     "layer_totals": {
       "type": "object",
       "properties": {
-        "forwarding_entries": {
-          "type": "integer"
-        },
         "logical_entries": {
           "type": "integer"
-        },
-        "made_by_recorded": {
-          "const": false
         }
       },
       "additionalProperties": false,
       "required": [
-        "forwarding_entries",
         "logical_entries"
       ]
     },
@@ -2003,9 +1996,6 @@
                         ],
                         "minimum": 0
                       },
-                      "forwarding": {
-                        "type": "integer"
-                      },
                       "in_flight": {
                         "type": "integer"
                       },
@@ -2037,7 +2027,6 @@
                       "count",
                       "coverage",
                       "first_min_ns",
-                      "forwarding",
                       "in_flight",
                       "last_max_ns",
                       "logical",
@@ -4353,12 +4342,6 @@
       }
     },
     "unmatched_excludes": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      }
-    },
-    "unmatched_forwarding": {
       "type": "array",
       "items": {
         "type": "string"

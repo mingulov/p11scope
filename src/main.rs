@@ -140,9 +140,6 @@ fn run() -> Result<i32> {
         p11scope::preserve_stdio_private_descriptions();
         p11scope::caps::drop_unneeded_for_command(command)
             .context("cannot drop unneeded capabilities")?;
-        if let Some(note) = command.option_note() {
-            let _ = p11scope::try_stderr_line(note);
-        }
     }
     match parsed {
         Ok(Command::Version) => print_stdout(format_args!(

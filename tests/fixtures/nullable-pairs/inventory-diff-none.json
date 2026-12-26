@@ -330,7 +330,6 @@
             "entries": {
               "count": 51,
               "counted": 1,
-              "forwarding": 0,
               "in_flight": 0,
               "logical": 51,
               "lossy": 0,
@@ -473,7 +472,6 @@
             "entries": {
               "count": 51,
               "counted": 1,
-              "forwarding": 0,
               "in_flight": 0,
               "logical": 51,
               "lossy": 0,
@@ -966,7 +964,6 @@
             "entries": {
               "count": 51,
               "counted": 1,
-              "forwarding": 0,
               "in_flight": 0,
               "logical": 51,
               "lossy": 0,
@@ -1109,7 +1106,6 @@
             "entries": {
               "count": 51,
               "counted": 1,
-              "forwarding": 0,
               "in_flight": 0,
               "logical": 51,
               "lossy": 0,

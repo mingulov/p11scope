@@ -226,8 +226,6 @@ pub(crate) fn totals_payload(
         "refusals": presentation.budgets.refusals(),
         "entries": {
             "logical": logical,
-            "forwarding": 0,
-            "made_by_recorded": false,
         },
         "key_operations": {
             "revision": observations.revision,

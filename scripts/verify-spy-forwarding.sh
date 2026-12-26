@@ -8,8 +8,7 @@
 # forwards every call. Oracle: exit 0 everywhere; the direct run against
 # SoftHSM sets the baseline; the spy run with --prearm-module (full
 # attach) counts every provider's calls, so the total is twice the
-# baseline and no row is marked; --forwarding-module changes nothing and
-# prints its note; a spy whose backend fails to load names the failed
+# baseline and no row is marked; a spy whose backend fails to load names the failed
 # call and never crashes the observer. Provider paths are probed (Debian
 # and Fedora layouts).
 #
@@ -131,11 +130,6 @@ BASELINE=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["l
 MOD=$SPY
 cell spy --prearm-module "$SPY" -- PKCS11SPY="$SOFTHSM" PKCS11SPY_OUTPUT="$WORK/logs/spy.log" -- -L
 python3 -I -c "$ORACLE" "$WORK/spy.json" chain "$BASELINE"
-
-cell spy_declared --prearm-module "$SPY" --forwarding-module "$SPY" -- PKCS11SPY="$SOFTHSM" PKCS11SPY_OUTPUT="$WORK/logs/spy2.log" -- -L
-python3 -I -c "$ORACLE" "$WORK/spy_declared.json" chain "$BASELINE"
-grep -q -- '--forwarding-module has no effect' "$WORK/spy_declared.stderr" || {
-    echo "the accepted option printed no note" >&2; exit 1; }
 
 cell spy_bad_backend -- -- PKCS11SPY=/nonexistent/libfoo.so PKCS11SPY_OUTPUT="$WORK/logs/spy-bad.log" -- -L || true
 python3 -I - "$WORK/spy_bad_backend.json" <<'PY'

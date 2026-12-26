@@ -137,7 +137,6 @@ pub(in crate::run) fn run_owned_inner_with_host(
         manifests: args.manifests.clone(),
         prearm_modules: args.prearm_modules.clone(),
         module_only: args.module_only.clone(),
-        forwarding_modules: args.forwarding_modules.clone(),
         hooks: args.hooks.clone(),
         scope: ScopeArg::Pid(pid),
         metrics: args.metrics,

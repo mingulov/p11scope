@@ -479,17 +479,13 @@
     }
 
     #[test]
-    fn scope_is_still_exactly_one_of_pid_or_cgroup_and_removed_flags_still_hint() {
+    fn scope_is_still_exactly_one_of_pid_or_cgroup() {
         assert!(
             matches!(parse(args(&["profile"])), Err(CliError::Usage { message: m, .. }) if m.contains("exactly one"))
         );
         assert!(matches!(
             parse(args(&["profile", "--pid", "1", "--cgroup", "/sys/fs/cgroup/x"])),
             Err(CliError::Usage { message: m, .. }) if m.contains("mutually exclusive")
-        ));
-        assert!(matches!(
-            parse(args(&["profile", "--pid", "1", "--provenance-module", "/opt/x.so"])),
-            Err(CliError::Usage { message: m, .. }) if m.contains("removed in productization slice 1a")
         ));
     }
 
@@ -661,18 +657,7 @@
     }
 
     #[test]
-    fn removed_flags_get_a_named_hint() {
-        for flag in ["--provenance-module", "--trusted-workload"] {
-            let err = parse_capture(
-                Kind::Profile,
-                args(&["--manifest", "m", "--pid", "1", flag, "x"]),
-            )
-            .unwrap_err();
-            assert!(
-                matches!(err, CliError::Usage { message: m, .. } if m.contains("removed in productization slice 1a")),
-                "{flag}"
-            );
-        }
+    fn a_mode_of_trace_names_the_subcommand() {
         assert!(
             matches!(parse_capture(Kind::Profile, args(&["--manifest", "m", "--pid", "1", "--mode", "trace"])), Err(CliError::Usage { message: m, .. }) if m.contains("trace is a subcommand"))
         );

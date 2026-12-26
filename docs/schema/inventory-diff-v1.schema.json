@@ -1158,9 +1158,6 @@
                               "counted": {
                                 "type": "integer"
                               },
-                              "forwarding": {
-                                "type": "integer"
-                              },
                               "in_flight": {
                                 "type": "integer"
                               },
@@ -1222,7 +1219,6 @@
                             "required": [
                               "count",
                               "counted",
-                              "forwarding",
                               "in_flight",
                               "logical",
                               "lossy",
@@ -3101,9 +3097,6 @@
                               "counted": {
                                 "type": "integer"
                               },
-                              "forwarding": {
-                                "type": "integer"
-                              },
                               "in_flight": {
                                 "type": "integer"
                               },
@@ -3165,7 +3158,6 @@
                             "required": [
                               "count",
                               "counted",
-                              "forwarding",
                               "in_flight",
                               "logical",
                               "lossy",

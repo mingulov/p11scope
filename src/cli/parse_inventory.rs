@@ -243,7 +243,6 @@ pub(super) fn parse_inventory(
     let mut exclude_modules = Vec::new();
     let mut manifests = Vec::new();
     let mut prearm_modules = Vec::new();
-    let mut forwarding_modules = Vec::new();
     let mut key_operations = false;
     let mut key_sizes = false;
     let mut provider_info = false;
@@ -346,9 +345,6 @@ pub(super) fn parse_inventory(
                 ));
             }
             "--prearm-module" => prearm_modules.push(require_path(&mut args, "--prearm-module")?),
-            "--forwarding-module" => {
-                forwarding_modules.push(require_path(&mut args, "--forwarding-module")?)
-            }
             "--key-operations" => key_operations = true,
             "--count-internal-calls" => {
                 return Err(usage_err(
@@ -609,7 +605,6 @@ pub(super) fn parse_inventory(
         exclude_modules,
         manifests,
         prearm_modules,
-        forwarding_modules,
         key_operations,
         key_sizes,
         provider_info,

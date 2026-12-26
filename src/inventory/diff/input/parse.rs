@@ -264,7 +264,6 @@ pub(super) fn parse_departed_use(o: &Object<'_>) -> Result<Option<DepartedUse>> 
             saturated: entries.uint("saturated")?,
             in_flight: entries.uint("in_flight")?,
             logical: entries.uint("logical")?,
-            forwarding: entries.uint("forwarding")?,
             observation: entries.u64_map("observation")?,
             counted: coverage.uint("counted")?,
             witnessed: coverage.uint("witnessed")?,

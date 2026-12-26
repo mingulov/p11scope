@@ -479,7 +479,6 @@
             manifests: Vec::new(),
             prearm_modules,
             module_only: vec![],
-            forwarding_modules: Vec::new(),
             hooks: crate::discovery::hooks::HookRegistry::builtin(),
             metrics: false,
             counter_mode: None,

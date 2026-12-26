@@ -221,7 +221,6 @@ pub(in crate::inventory_diff) struct DepartedEntries {
     pub saturated: u64,
     pub in_flight: u64,
     pub logical: u64,
-    pub forwarding: u64,
     pub observation: BTreeMap<String, u64>,
     pub counted: u64,
     pub witnessed: u64,

@@ -139,7 +139,6 @@ fn discover_prearm_never_mapped(
         manifests: Vec::new(),
         prearm_modules: paths.to_vec(),
         module_only: vec![],
-        forwarding_modules: Vec::new(),
         hooks: crate::discovery::hooks::HookRegistry::builtin(),
         scope: crate::cli::ScopeArg::Pid(pid),
         metrics,

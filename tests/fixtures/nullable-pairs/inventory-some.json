@@ -674,9 +674,7 @@
     "refusals_before_first_rearm": 0
   },
   "layer_totals": {
-    "forwarding_entries": 0,
-    "logical_entries": 51,
-    "made_by_recorded": false
+    "logical_entries": 51
   },
   "modules": [
     {
@@ -781,7 +779,6 @@
             "witnessed": 0
           },
           "first_min_ns": 21,
-          "forwarding": 0,
           "in_flight": 0,
           "last_max_ns": 22,
           "logical": 51,

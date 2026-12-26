@@ -998,9 +998,7 @@
     "unknown": 0
   },
   "layer_totals": {
-    "forwarding_entries": 0,
-    "logical_entries": 50,
-    "made_by_recorded": false
+    "logical_entries": 50
   },
   "prearm": []
 }

@@ -61,10 +61,9 @@ def parser_flags():
     """`--flag` literals the parser accepts.
 
     String literals in match arms and `require_value` sites. The
-    `unknown_arg` refusal table is skipped per item: removed flags
-    (`--provenance-module`, `--trusted-workload`) and misplaced-option
+    `unknown_arg` refusal table is skipped per item: misplaced-option
     hints live in that one function body and are refused with a named
-    error, never accepted (pinned by `removed_flags_get_a_named_hint`).
+    error, never accepted.
     """
     flags = set()
     for item in splitsources.production_items("src/cli.rs"):

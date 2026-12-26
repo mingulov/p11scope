@@ -794,7 +794,6 @@ fn capture_start_releases_view_ids_for_members_that_ended_before_scan() {
         manifests: vec![],
         prearm_modules: vec![],
         module_only: vec![],
-        forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: crate::cli::ScopeArg::Cgroup(dir.path().to_path_buf()),
         metrics: false,

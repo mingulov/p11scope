@@ -618,8 +618,6 @@ fn event_totals_carry_the_current_report_counts() {
     assert_eq!(totals["refusals"], presentation.budgets.refusals());
     let logical = crate::inventory_present::entry_sum(&presentation).calls;
     assert_eq!(totals["entries"]["logical"], logical);
-    assert_eq!(totals["entries"]["forwarding"], 0);
-    assert_eq!(totals["entries"]["made_by_recorded"], false);
     let observations = &presentation.object_observations;
     assert_eq!(totals["key_operations"]["revision"], observations.revision);
     assert_eq!(

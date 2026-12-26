@@ -252,10 +252,6 @@ fn demotion_retirement_round5_lifetime_callers_with_calls_fold_past_the_budget()
         expected_entries + live_entries,
         "folded entries stay in the logical total"
     );
-    assert_eq!(
-        document["layer_totals"]["forwarding_entries"], 0,
-        "no forwarding layer observed these calls"
-    );
     // Past the 4096-per-module identity bound the aggregate saturates
     // honestly: first rows named, the rest counted as dropped.
     for leaf in ["a.so", "b.so"] {
@@ -557,7 +553,6 @@ fn demotion_retirement_round5_folded_edge_semantics_stay_exact() {
     );
     assert_eq!(departed["entries"]["in_flight"], 0);
     assert_eq!(departed["entries"]["logical"], pre_entries);
-    assert_eq!(departed["entries"]["forwarding"], 0);
     let observation = edge["entries"]["observation"]
         .as_str()
         .expect("observation");

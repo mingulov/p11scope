@@ -91,9 +91,9 @@ jobs:
             --binary "$RUNNER_TEMP/release-inputs/p11scope" \
             --work "$TMPDIR/p11kit-pid-startup"
       # pkcs11-spy in front of SoftHSM: every provider keeps its calls, so
-      # the total is twice the direct baseline, with or without the accepted
-      # --forwarding-module, and a spy with a dead backend must name the
-      # failure (error rows) or the miss (PARTIAL coverage), never crash.
+      # the total is twice the direct baseline, and a spy with a dead backend
+      # must name the failure (error rows) or the miss (PARTIAL coverage),
+      # never crash.
       - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         name: Run pkcs11-spy forwarding cell
         shell: bash

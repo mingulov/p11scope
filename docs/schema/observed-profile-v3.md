@@ -184,10 +184,6 @@ feed shares, verdicts, `gap_classes` or `completeness`: excluded
 modules are a declared choice, not a loss, and the rest of the capture
 can still be `exact`.
 
-`unmatched_forwarding` is no longer written: `--forwarding-module` has no
-effect. Documents from earlier versions may carry it (the inputs of that
-option that matched no mapped file).
-
 When a merge omits a planned row while pinless and capture end proves
 nothing was lost — a canonical committed-state observation recorded the
 same object re-pinned with exactly the same full opened identity as

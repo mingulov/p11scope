@@ -327,17 +327,13 @@ p11scope does not record who made a call. A later version will show it. In
 JSON, `layer_totals.logical` is every call at every provider (the sum of
 `functions[].calls`), `layer_totals.forwarding` is zero, every
 `functions[].forwarding_layer` is false and `layer_totals.made_by_recorded` is
-false. `inventory` writes all entries as `logical_entries`, with
-`forwarding_entries` 0 and `made_by_recorded` false.
+false. `inventory` writes all entries as `logical_entries`.
 
 A wrapper such as `pkcs11-spy` often builds its function table at run time.
 `run` counts its calls when the started program itself loads it, apart from the
 cases in [KI-01](known-limitations.md#ki-01). In the other modes, without a
 manifest or pre-arm, it can be attached late or never, and its calls then
 appear only at the provider behind it ([KI-02](known-limitations.md#ki-02)).
-
-`--forwarding-module <path-or-name>` is still accepted, has no effect and
-prints a note. It will be removed in a later release.
 
 The commands above begin with **passive diagnostics**. A scanned table
 whose standard layout the scan itself proves — an exact `"PKCS 11"`

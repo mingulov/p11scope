@@ -39,9 +39,6 @@ pub struct CaptureArgs {
     /// `--prearm-module`, `--manifest`, `--max-scan-pids` and
     /// `--track-short-lived`.
     pub module_only: Vec<PathBuf>,
-    /// `--forwarding-module` inputs. Accepted with their values and without
-    /// effect; see [`Command::option_note`].
-    pub forwarding_modules: Vec<PathBuf>,
     pub hooks: HookRegistry,
     pub scope: ScopeArg,
     /// `--mode metrics` (profile only).
@@ -118,8 +115,6 @@ pub struct RunArgs {
     /// `--module-only` inputs; see `CaptureArgs`. The listed files pin
     /// before the child is released; no mapping scan runs.
     pub module_only: Vec<PathBuf>,
-    /// `--forwarding-module` inputs; see `CaptureArgs`.
-    pub forwarding_modules: Vec<PathBuf>,
     pub hooks: HookRegistry,
     /// `--mode metrics` (rejected beside `--trace`).
     pub metrics: bool,
@@ -243,8 +238,6 @@ pub struct InventoryArgs {
     /// `--prearm-module` inputs (packet 6.13); see `CaptureArgs`. Refused
     /// under `--capture scan`, like `--manifest`.
     pub prearm_modules: Vec<PathBuf>,
-    /// `--forwarding-module` inputs; see `CaptureArgs`.
-    pub forwarding_modules: Vec<PathBuf>,
     /// `--key-operations`: opt-in per-key tracking (linked journal lane).
     /// Default off; refused under `--capture scan`, like `--manifest`.
     pub key_operations: bool,
@@ -456,20 +449,6 @@ pub enum Command {
     InventoryCbom(InventoryCbomArgs),
 }
 
-impl Command {
-    /// The line a command prints at startup about an option that is still
-    /// accepted but does nothing.
-    pub fn option_note(&self) -> Option<&'static str> {
-        let forwarding = match self {
-            Command::Profile(a) | Command::Trace(a) => &a.forwarding_modules,
-            Command::Run(a) => &a.forwarding_modules,
-            Command::Inventory(a) => &a.forwarding_modules,
-            _ => return None,
-        };
-        (!forwarding.is_empty()).then_some(super::FORWARDING_MODULE_NOTE)
-    }
-}
-
 /// Which help text `--help` asked for: global usage or task-oriented scoped guidance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HelpTopic {
@@ -582,6 +561,3 @@ examples:
 
 exit codes: 0 ok; 1 the command failed; 2 wrong arguments. run exits with its command's status (130 when a second Ctrl-C abandoned observer cleanup).
 ";
-
-pub(super) const REMOVED_FLAG_HINT: &str = "removed in productization slice 1a: the observer pins provider \
-identity by SHA-256 and fstat; see docs/usage.md";

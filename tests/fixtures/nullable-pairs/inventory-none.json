@@ -565,9 +565,7 @@
     }
   ],
   "layer_totals": {
-    "forwarding_entries": 0,
-    "logical_entries": 102,
-    "made_by_recorded": false
+    "logical_entries": 102
   },
   "modules": [
     {
@@ -601,7 +599,6 @@
             "witnessed": 0
           },
           "first_min_ns": null,
-          "forwarding": 0,
           "in_flight": 0,
           "last_max_ns": null,
           "logical": 51,
@@ -811,7 +808,6 @@
             "witnessed": 0
           },
           "first_min_ns": null,
-          "forwarding": 0,
           "in_flight": 0,
           "last_max_ns": null,
           "logical": 51,

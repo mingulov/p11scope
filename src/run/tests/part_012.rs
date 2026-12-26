@@ -779,7 +779,6 @@ fn prearm_terminal_freezes_watches_at_stop_not_publication() {
             manifests: Vec::new(),
             prearm_modules: vec![provider.clone()],
             module_only: vec![],
-            forwarding_modules: Vec::new(),
             hooks: HookRegistry::builtin(),
             scope: ScopeArg::Pid(pid),
             metrics: false,

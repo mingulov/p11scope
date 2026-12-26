@@ -69,10 +69,6 @@
         ] {
             assert!(all.contains(flag), "no help documents {flag}");
         }
-        // Removed flags stay refused by name, never documented as usable.
-        for dead in ["--provenance-module", "--trusted-workload"] {
-            assert!(!all.contains(dead), "help documents removed {dead}");
-        }
     }
 
     /// What the help-completeness probe asks the real parser per flag:
@@ -88,9 +84,9 @@
     /// Every flag the observer parser knows, with a sample value for
     /// value-taking flags (`None` for bare switches). This extends the
     /// `every_flag_is_documented_in_some_help` list with `--user`,
-    /// `--forwarding-module` and `--event-interval`, which that older
+    /// `--event-interval`, which that older
     /// list predates.
-    const HELP_PROBE_FLAGS: [(&str, Option<&str>); 50] = [
+    const HELP_PROBE_FLAGS: [(&str, Option<&str>); 49] = [
         ("--help", None),
         ("-h", None),
         ("--version", None),
@@ -102,7 +98,6 @@
         ("--exclude-module", Some("provider.so")),
         ("--manifest", Some("provider.so")),
         ("--prearm-module", Some("provider.so")),
-        ("--forwarding-module", Some("provider.so")),
         ("--hook-symbol", Some("C_GetFunctionList")),
         ("--mode", Some("profile")),
         ("--counter-mode", Some("counts")),

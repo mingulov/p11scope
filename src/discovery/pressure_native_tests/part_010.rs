@@ -833,7 +833,6 @@ fn cgroup_args(hints: Vec<PathBuf>, path: PathBuf) -> CaptureArgs {
         manifests: vec![],
         prearm_modules: vec![],
         module_only: vec![],
-        forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: ScopeArg::Cgroup(path),
         metrics: false,

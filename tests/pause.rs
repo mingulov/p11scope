@@ -38,7 +38,6 @@ fn paused_run(pause: PausePolicy, marker: &Path) -> RunArgs {
         manifests: Vec::new(),
         prearm_modules: Vec::new(),
         module_only: vec![],
-        forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         metrics: false,
         counter_mode: None,

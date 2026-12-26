@@ -478,8 +478,7 @@ and never proves an app identity. See the app identity rows of
   twice; `budgets.callers` counts each caller once. `first_ns` is the
   earliest fold instant, `callers`/`edges` the folded rows,
   `entries` the sums (`count`, `saturated` and `in_flight`
-  rows, `first_min_ns`/`last_max_ns` bounds, `logical`/`forwarding`
-  split as classified at the fold, per-observation counts and the
+  rows, `first_min_ns`/`last_max_ns` bounds, `logical` entries, per-observation counts and the
   coverage distribution with its instant bounds: `since_min_ns`, and
   `until_min_ns` (additive within v1) and `until_max_ns`, the earliest
   and the latest reading that ended the count of one of these callers;
@@ -1188,8 +1187,6 @@ and never proves an app identity. See the app identity rows of
   lists one row per distinct excluded file (`path`, `dev`, `ino`,
   `processes`); `unmatched_excludes` lists the inputs that matched no
   mapped file. A declared operator choice, never a gap or a loss.
-- `unmatched_forwarding`: no longer written, since `--forwarding-module`
-  has no effect. Documents from earlier versions may carry it.
 - `unmatched_modules` (additive within v1): present only when
   `--module` is passed and at least one input matched no mapped file.
   Lists those inputs in operator order. A declared operator choice,
@@ -1801,9 +1798,8 @@ Top-level `layer_totals` (always present) holds the entry totals.
 `modules[].unbound_use.entries`. An entry that one provider passes on to
 another is an entry at each, and a call a provider makes inside itself is an
 entry too, so this can be more than the calls the programs made.
-`forwarding_entries` is always 0, kept for readers of earlier documents, and
-`made_by_recorded` is `false`: who made a call is not recorded.
-`departed_use.entries.logical` equals its `count`, and `.forwarding` is 0.
+Who made a call is not recorded.
+`departed_use.entries.logical` equals its `count`.
 
 ## Event-log outcome (additive within v1)
 

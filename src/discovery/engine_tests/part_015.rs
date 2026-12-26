@@ -393,7 +393,6 @@ fn exit_mappings_live_cgroup_split_and_default_twin() {
             manifests: vec![fixtures.manifest.clone()],
             prearm_modules: vec![],
             module_only: vec![],
-            forwarding_modules: Vec::new(),
             hooks: crate::discovery::hooks::HookRegistry::builtin(),
             scope: crate::cli::ScopeArg::Cgroup(cgroup.path.clone()),
             metrics: false,

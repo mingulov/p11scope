@@ -29,7 +29,6 @@ notes: discovery scans the target's mapped memory - no manifest and no helper ar
 --manifest is explicit operator attestation of exact accepted function-name/offset claims; matching a digest is not attestation. Claims are checked against the scan when possible.
 --prearm-module <provider.so> is repeatable: it pins the named provider file before any mapping and watches the file from before it loads, using offsets already proven from the file or a manifest. It is not a scan filter (that is --module) and carries no function claims (that is --manifest).
 --module-only <provider.so> is repeatable and exclusive: it pins exactly the listed provider files and runs no process scan; new processes that load a listed file are covered, unlisted providers are not observed. Profile/trace/run.
---forwarding-module <path-or-name> is still accepted and has no effect: every provider keeps all its calls in the totals. It will be removed in a later release.
 scan-only discovery names functions from the standard table without confirming them; aggregate counts/RVs/latency remain available. Scanning continues for the life of the capture, not just at attach.
 Provider identity is pinned by SHA-256 at attach and checked for in-place change during capture.
 Aggregate across the selected scope; counts are not per application.
@@ -80,7 +79,6 @@ notes: discovery scans the target's mapped memory - no manifest and no helper ar
 --manifest is explicit operator attestation of exact accepted function-name/offset claims; matching a digest is not attestation. Claims are checked against the scan when possible.
 --prearm-module <provider.so> is repeatable: it pins the named provider file before any mapping and watches the file from before it loads, using offsets already proven from the file or a manifest. It is not a scan filter (that is --module) and carries no function claims (that is --manifest).
 --module-only <provider.so> is repeatable and exclusive: it pins exactly the listed provider files and runs no process scan; new processes that load a listed file are covered, unlisted providers are not observed. Profile/trace/run.
---forwarding-module <path-or-name> is still accepted and has no effect: every provider keeps all its calls in the totals. It will be removed in a later release.
 scan-only discovery names functions from the standard table without confirming them; aggregate counts/RVs/latency remain available. Scanning continues for the life of the capture, not just at attach.
 Provider identity is pinned by SHA-256 at attach and checked for in-place change during capture.
 Trace reports completed call events; PID/TID are diagnostic identifiers.
@@ -135,7 +133,6 @@ notes: discovery scans the target's mapped memory - no manifest and no helper ar
 --manifest is explicit operator attestation of exact accepted function-name/offset claims; matching a digest is not attestation. Claims are checked against the scan when possible.
 --prearm-module <provider.so> is repeatable: it pins the named provider file before any mapping and watches the file from before it loads, using offsets already proven from the file or a manifest. It is not a scan filter (that is --module) and carries no function claims (that is --manifest).
 --module-only <provider.so> is repeatable and exclusive: it pins exactly the listed provider files before the command runs and runs no mapping scan; the command is released only after those files attach. Unlisted providers are not observed.
---forwarding-module <path-or-name> is still accepted and has no effect: every provider keeps all its calls in the totals. It will be removed in a later release.
 scan-only discovery names functions from the standard table without confirming them; aggregate counts/RVs/latency remain available. Scanning continues for the life of the capture, not just at attach.
 Provider identity is pinned by SHA-256 at attach and checked for in-place change during capture.
 Each call to a provider counts once, at the outermost entry it called there, and a call that one provider passes on to another counts at each. Nested same-provider calls (an NSS FIPS wrapper calling its implementation, a tail-jump target) are internal and excluded from totals. --count-internal-calls additionally shows them as a separate per-function count, in text and JSON, never added into totals.
@@ -242,7 +239,6 @@ Cgroup discovery is bounded and cooperative; --max-scan-pids limits deep scans, 
 --exclude-module <path-or-name> is repeatable and does the opposite: discovery stays automatic, except excluded files get no probes and use no slots.
 --manifest is repeatable explicit operator attestation for the optional Detailed subset; requires auto or native.
 --prearm-module <provider.so> is repeatable: it pins the named provider file before any mapping and watches the file from before it loads through the inventory lane, with one interval row per input; requires auto or native.
---forwarding-module <path-or-name> is still accepted and has no effect: every provider keeps all its calls in the totals. It will be removed in a later release.
 --key-operations also tracks which key each operation used (needs --capture auto or native; start the observer before the application for best coverage). Without it you still get per-provider function and mechanism counts.
 --key-sizes also infers key sizes from operation lengths (needs --key-operations; off by default - token-reported and creation-template sizes and inferred families are still shown without it).
 --provider-info also captures provider, token and mechanism info (needs --capture auto or native; off by default - without it provider_observations stays absent).

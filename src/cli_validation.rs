@@ -125,11 +125,6 @@ pub fn validate_prearm_excludes(prearm: &[PathBuf], excludes: &[PathBuf]) -> Res
     Ok(())
 }
 
-/// What `--forwarding-module` prints now. The option is still accepted,
-/// with its value, and does nothing: no file leaves the totals any more.
-pub const FORWARDING_MODULE_NOTE: &str = "--forwarding-module has no effect any more: \
-     every provider keeps all its calls in the totals";
-
 /// Validate `--manifest` inputs against `--exclude-module` at startup (same
 /// exit-2 usage-error shape as [`validate_excludes`]): a manifest attesting
 /// a provider that matches an exclusion is refused. Attested paths are the
@@ -257,7 +252,7 @@ pub fn validate_module_only_excludes(
 /// The `--module-only` beside-refusals for profile/trace/run: the exclusive
 /// selectors and the scan-bound flags it makes meaningless are refused
 /// by name. Scope (`--system`/`--pid`/`--cgroup`), `--exclude-module`
-/// and `--forwarding-module` stay allowed; their own checks run beside
+/// stay allowed; their own checks run beside
 /// this one. Returns the exact usage message, if any.
 pub fn validate_module_only_capture(
     module_only: &[PathBuf],

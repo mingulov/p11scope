@@ -740,7 +740,6 @@ fn newcomer_dead_and_live_arrive_together_dead_silent_live_admitted() {
         manifests: vec![],
         prearm_modules: vec![],
         module_only: vec![],
-        forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: crate::cli::ScopeArg::Cgroup(dir.path().to_path_buf()),
         metrics: false,

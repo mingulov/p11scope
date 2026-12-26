@@ -198,7 +198,7 @@ Every line carries the same envelope plus its `kind`-specific `event`:
 - `totals` (additive): `{pass, passes, callers, modules, edges,
   instances, semantic_edges, gaps, gaps_suppressed,
   pending_aggregates, refusals,
-  entries: {logical, forwarding, made_by_recorded}, key_operations: {revision, status,
+  entries: {logical}, key_operations: {revision, status,
   objects, known_rows, unknown_rows}, deferred: {edge_events,
   instance_events, semantic_edge_events, key_operation_events},
   stream: {rotations, evicted_events, evicted_bytes}, stdout_lost:

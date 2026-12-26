@@ -107,6 +107,23 @@ impl Observations {
         self.observed.keys()
     }
 
+    /// The keys of one task that a scan ever proved. A key whose proof a
+    /// skipped hook put in question is one of them: its load waits in the
+    /// carry for the next scan.
+    pub(super) fn proven_keys(&self, cookie: u64) -> BTreeSet<(ImageKey, u32)> {
+        let first = (ImageKey { cookie, exec: 0 }, u32::MIN);
+        let last = (
+            ImageKey {
+                cookie,
+                exec: u64::MAX,
+            },
+            u32::MAX,
+        );
+        let observed = self.observed.range(first..=last).map(|(key, _)| *key);
+        let carried = self.era_carry.range(first..=last).map(|(key, _)| *key);
+        observed.chain(carried).collect()
+    }
+
     /// One image's observed files from `first` to `last`, ascending.
     pub(super) fn files_between(
         &self,

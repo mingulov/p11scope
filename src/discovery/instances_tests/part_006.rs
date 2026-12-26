@@ -185,6 +185,38 @@ fn hook_miss_era_carry_survives_unproven_eras_but_not_retirement() {
     );
 }
 
+/// A process that ends after a skipped mapping hook leaves no call waiting,
+/// however its end shows: neither one made before the hook was skipped nor one
+/// made since then, which waits for the next scan.
+#[test]
+fn a_process_that_ends_after_a_skipped_hook_leaves_no_call_waiting() {
+    type End = fn(&mut InstanceRouter) -> Vec<(u64, Route)>;
+    let ends: [End; 3] = [
+        |r| r.retire_image(image(COOKIE, 0)),
+        |r| r.end_task_scans(COOKIE),
+        |r| r.retire_process(COOKIE),
+    ];
+    for (at, end) in ends.into_iter().enumerate() {
+        let mut r = router();
+        r.observe_legacy(observation(2, 0, 0, load(BASE_A)));
+        joined(r.route(call(1, stamp(2, 0, 0), ip_in(BASE_A))));
+        r.note_hook_miss_era();
+        r.audit(1, 0, 0);
+        let before = r.route(call(2, stamp(2, 0, 0), ip_in(BASE_A)));
+        assert_eq!(before, Route::Unknown(UnknownReason::FaultEra));
+        assert_eq!(
+            r.route(call(3, stamp(2, 0, 1), ip_in(BASE_A))),
+            Route::Pending
+        );
+        assert_eq!(
+            end(&mut r),
+            vec![(3, Route::Unknown(UnknownReason::Retired))],
+            "end {at}"
+        );
+        assert_eq!(r.pending_len(), 0, "end {at}");
+    }
+}
+
 /// A scan of `cookie` in fault era `fault` (local 2, global `global`).
 fn miss_era_observation(
     r: &InstanceRouter,

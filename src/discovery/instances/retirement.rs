@@ -135,15 +135,12 @@ impl InstanceRouter {
                 .files_between(key, u32::MIN, u32::MAX)
                 .count(),
         );
-        let admitted: BTreeSet<u32> = self
-            .observations
-            .files_between(key, u32::MIN, u32::MAX)
-            .collect();
+        let admitted = self.observations.proven_keys(image.task_cookie);
         self.retire_image_state(key);
         self.fail_pending(
             |call| {
                 call.facts.image == image
-                    && stamp_file(&call.facts).is_some_and(|file| admitted.contains(&file))
+                    && stamp_file(&call.facts).is_some_and(|file| admitted.contains(&(key, file)))
             },
             UnknownReason::Retired,
         )
@@ -190,12 +187,7 @@ impl InstanceRouter {
     pub(crate) fn end_task_scans(&mut self, cookie: u64) -> Vec<(u64, Route)> {
         #[cfg(test)]
         self.meter_router_visits(self.observations.key_count());
-        let admitted: BTreeSet<(ImageKey, u32)> = self
-            .observations
-            .keys()
-            .filter(|(owner, _)| owner.cookie == cookie)
-            .copied()
-            .collect();
+        let admitted = self.observations.proven_keys(cookie);
         self.fail_pending(
             |call| {
                 stamp_file(&call.facts)
@@ -225,12 +217,7 @@ impl InstanceRouter {
         // tell an admitted key from a never-observed one.
         #[cfg(test)]
         self.meter_router_visits(self.observations.key_count());
-        let admitted: BTreeSet<(ImageKey, u32)> = self
-            .observations
-            .keys()
-            .filter(|(owner, _)| owner.cookie == cookie)
-            .copied()
-            .collect();
+        let admitted = self.observations.proven_keys(cookie);
         let admitted_key = |image: &ImageIdentity, file: Option<u32>| {
             file.is_some_and(|file| admitted.contains(&(ImageKey::from(*image), file)))
         };

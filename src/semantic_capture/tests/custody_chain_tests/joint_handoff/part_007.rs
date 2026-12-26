@@ -520,9 +520,9 @@ fn run_feedless_quantum(
 }
 
 /// Differential over randomized feed-less sequences: the legacy arm
-/// files fingerprint claims (the old path, forced per batch) while
+/// does the fingerprint work (the old path, forced per batch) while
 /// the skip arm binds keys only. Joins, gaps, counts and staged
-/// edges must match every quantum; only the claim store diverges.
+/// edges must match every quantum; only that work diverges.
 /// `fixed_count` pins the quantum size for the past-cap leg.
 fn feedless_differential_sequences(seed: u64, quanta: usize, fixed_count: Option<usize>) {
     let mut legacy = unlinked_feedless_scene();
@@ -566,22 +566,10 @@ fn feedless_differential_sequences(seed: u64, quanta: usize, fixed_count: Option
             // Proofs bind their own session's domain, so only the
             // result shapes compare across arms; within-arm proof
             // genuineness is pinned at claim time above.
-            if total + index < 5_120 {
-                assert!(
-                    res_old.is_ok() && res_new.is_ok(),
-                    "seed {seed} quantum {quantum}: below-cap claims succeed on both arms"
-                );
-            } else {
-                assert_eq!(
-                    *res_old,
-                    Err(AttestationRefusal::ClaimsExhausted),
-                    "seed {seed} quantum {quantum}: the legacy arm bills past the cap"
-                );
-                assert!(
-                    res_new.is_ok(),
-                    "seed {seed} quantum {quantum}: the skip arm never bills"
-                );
-            }
+            assert!(
+                res_old.is_ok() && res_new.is_ok(),
+                "seed {seed} quantum {quantum}: call {index} succeeds on both arms, past the cap too"
+            );
         }
         total += count;
         assert_eq!(
@@ -643,12 +631,10 @@ fn feedless_differential_sequences(seed: u64, quanta: usize, fixed_count: Option
     if fixed_count.is_some() {
         assert!(total > 5_120, "the past-cap leg must cross the claim cap");
     }
-    // Both arms staged no journal BEGINs (genuinely feed-less) while
-    // only the legacy arm filled the claim store: this pins the
-    // switch live on both sides.
-    for (label, arm, expect_stored) in
-        [("legacy", &legacy, total.min(5_120)), ("skip", &skipped, 0)]
-    {
+    // Both arms staged no journal BEGINs (genuinely feed-less), so no
+    // claim is kept on either; the work counts below pin the switch
+    // live on both sides.
+    for (label, arm) in [("legacy", &legacy), ("skip", &skipped)] {
         let adapter = arm.real.scene.coordinator.joint_capture().adapter();
         assert!(
             adapter.retained_starts_for_test().is_empty(),
@@ -656,7 +642,7 @@ fn feedless_differential_sequences(seed: u64, quanta: usize, fixed_count: Option
         );
         assert_eq!(
             adapter.invocation_claims_for_test().0,
-            expect_stored,
+            0,
             "{label} arm: claim-store census"
         );
     }
@@ -686,7 +672,7 @@ fn feedless_differential_sequences(seed: u64, quanta: usize, fixed_count: Option
 
 /// Feed-less skip differential: randomized bare-row sequences give
 /// identical public outputs on the legacy and skip arms, including
-/// one leg past the 2048-entry claim cap. Claim-store internals are
+/// one leg past the 2048-entry claim cap. The claim work is
 /// the only allowed divergence.
 #[test]
 fn joint_keepup_feedless_skip_matches_legacy_public_outputs() {

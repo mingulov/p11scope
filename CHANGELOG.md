@@ -3561,6 +3561,9 @@ They are superseded by this entry and remain in the Git history of this file.
   `C_Finalize`, `C_Logout`), the number of that handle given to another key,
   and a pause of the key tracking before the next check. The key of the uses
   after such a call is now unknown until the tracking has begun anew.
+- A call whose start was not seen could hold up the key tracking for 6 seconds
+  while a call of another process was not settled yet, and the calls beside it
+  lost their keys; 0.8.2 can do so too.
 - When a capture stopped with many calls still unread, only the first part of
   them was reported in detail and the rest as one number, although the stop had
   time left. They are now read in detail until that time is over; the stop does

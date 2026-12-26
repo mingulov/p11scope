@@ -171,12 +171,13 @@ impl IngestedJointQuantum {
                     _ => return false,
                 }
                 // Visit the existing FIFO once; no target-vector lookup for
-                // each H8 claim and no copied admission/native index.
+                // each H8 claim and no copied admission/native index. A call
+                // the journal does not have has nothing here to verify.
                 for index in 0..count {
                     let Some((admission, native)) =
                         registry.joint_staged_original_at(&consumer.target, index)
                     else {
-                        return false;
+                        continue;
                     };
                     let Some(entry) = adapter.staged.open().get(&native) else {
                         return false;

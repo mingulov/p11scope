@@ -465,6 +465,7 @@ fn object_journal_uses_quorum_bindings_do_not_cross() {
         .adapter
         .claim_fingerprint(
             key_b,
+            false,
             AdmittedJournalClaim {
                 admission: admitted.h0_ordinal(),
                 return_ns: admitted

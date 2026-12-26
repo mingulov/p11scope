@@ -321,8 +321,12 @@ impl JournalAdapter {
         if let Some(fingerprint) = admitted.journal_call_fingerprint()
             && endpoint_class(fingerprint.function) == Some(EndpointClass::ModeledAffecting)
         {
+            // A collected return without its beginning in the journal.
+            let lost_beginning =
+                admitted.collected_origin().is_some() && admitted.joint_resource_origin().is_none();
             self.claim_fingerprint(
                 key,
+                lost_beginning,
                 AdmittedJournalClaim {
                     admission: admitted.h0_ordinal(),
                     return_ns: admitted

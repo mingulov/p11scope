@@ -81,6 +81,72 @@ impl HandleScene {
             .sum()
     }
 
+    /// Reads what was pushed, `own` calls of this process, together with a
+    /// call of another process that stays unsettled in this batch. The batch
+    /// must end, so that the next one can settle that call.
+    #[track_caller]
+    fn batch_with_an_unsettled_process(&mut self, own: usize) {
+        let other = OwnedStoppedChild::new();
+        let image = ImageIdentity {
+            task_cookie: 73,
+            exec_id: 0,
+        };
+        let fixture = &mut self.machine;
+        fixture.scene.real.bind(other.id(), image, 0);
+        fixture.scene.push(other.id(), 0, "C_SignInit", 1);
+        let mut raw = fixture.scene.collect_with_fault(&BirthFault);
+        let first = {
+            let mut h0 = fixture.scene.real.h0.0.borrow_mut();
+            let HeldH0 {
+                capture, io, stash, ..
+            } = &mut *h0;
+            io.script.fail_cookie = Some(image.task_cookie);
+            let first = capture.tick_collected_with(io, &mut raw).unwrap();
+            assert_eq!(first.calls().count(), own);
+            assert!(first.awaiting_floor().is_some());
+            io.script.fail_cookie = None;
+            let mut rest = capture.tick_collected_with(io, &mut raw).unwrap();
+            assert_eq!(rest.calls().count(), 1);
+            assert_eq!(stash_refresh_report(stash, &mut rest).1, 0);
+            first
+        };
+        let real = &mut fixture.scene.real;
+        let domain = real.lane.domain();
+        let first = SemanticBatch::from_tick_report(domain, first, Vec::new(), now_ns()).unwrap();
+        let coordinator = &mut real.scene.coordinator;
+        coordinator.stage_semantic_batch(first);
+        coordinator
+            .prepare_staged_semantic_batch(&mut real.lane, None)
+            .unwrap();
+        let grant = fixture.machine.retained_drain_grant_for_test().unwrap();
+        let adapter = coordinator.joint_capture_mut().adapter_mut();
+        let ingested = raw
+            .ingest(adapter, &fixture.scene.producers, grant)
+            .unwrap_or_else(|(_, reason)| panic!("{reason:?}"));
+        claim_and_finish(&mut fixture.scene, &ingested);
+        let real = &mut fixture.scene.real;
+        let coordinator = &mut real.scene.coordinator;
+        coordinator
+            .commit_batch_with_semantics(false, Some(&mut real.lane))
+            .unwrap();
+        let attached = fixture.scene.attached.as_ref().unwrap();
+        let mut frame = coordinator
+            .audit_ingested_quantum(ingested, &fixture.scene.producers, attached, &BirthFault)
+            .unwrap_or_else(|(_, reason)| panic!("{reason:?}"));
+        let mut ports = coordinator
+            .joint_frame_ports(&fixture.scene.producers)
+            .unwrap();
+        frame.bind_targets(&ports).unwrap();
+        assert_eq!(
+            frame.defer_pending_h3(&mut ports, &real.lane),
+            Ok(QuantumSealProgress::AwaitFutureInput),
+            "the next batch may come"
+        );
+        frame
+            .finish_pending_h3(&mut ports, &real.lane)
+            .unwrap_or_else(|(_, reason)| panic!("{reason:?}"));
+    }
+
     fn mode(&self) -> FeedMode {
         watchdog_feed_states(&self.machine, 0)[0].1.0
     }
@@ -164,6 +230,33 @@ fn an_unknown_call_that_waited_closes_the_old_key() {
         scene.unknown(name);
         scene.unknown("C_WrapKeyAuthenticated");
     });
+}
+
+/// Another process has a call whose state is not settled yet, so the batch
+/// ends without a seal. An unknown call has nothing to check there; it must
+/// not hold the batch, or the calls beside it lose their keys.
+#[test]
+fn an_unknown_call_does_not_hold_a_batch_that_waits_for_another_process() {
+    let mut scene = HandleScene::new();
+    scene.unknown("C_SignInit");
+    scene.known("C_SignInit");
+    scene.batch_with_an_unsettled_process(2);
+    assert_eq!((scene.mode(), scene.waiting()), (FeedMode::Joint, 2));
+}
+
+/// Nor does one that was given up in an earlier batch.
+#[test]
+fn an_unknown_call_leaves_nothing_behind_that_holds_a_later_batch() {
+    let mut scene = HandleScene::new();
+    scene.unknown("C_SignInit");
+    scene.commit();
+    assert_eq!((scene.mode(), scene.waiting()), (FeedMode::Joint, 0));
+    let owner = scene.machine.scene.real.scene.coordinator.joint_capture();
+    let held = owner.adapter().seal_stage_diagnosis().claims_held;
+    assert_eq!(held, 0, "no claim on a beginning that never comes");
+    scene.known("C_SignInit");
+    scene.batch_with_an_unsettled_process(1);
+    assert_eq!((scene.mode(), scene.waiting()), (FeedMode::Joint, 1));
 }
 
 /// The same way out of the queue without a doubt: tracking goes on.

@@ -83,10 +83,13 @@ impl JournalAdapter {
     /// Claim one admitted fingerprint for its key, queueing its H0
     /// admission ordinal (C2 identity). Counts stay within the
     /// staged-call bound; a full store first drops dead keys'
-    /// claims, then refuses the attestation.
+    /// claims, then refuses the attestation. A call that lost its
+    /// beginning files nothing if no staged beginning is its own: none
+    /// comes later, and its claim would stay in the store for good.
     pub(in crate::semantics_objects::journal) fn claim_fingerprint(
         &mut self,
         key: JournalDomainKey,
+        lost_beginning: bool,
         mut claim: AdmittedJournalClaim,
     ) -> Result<(), AttestationRefusal> {
         // Stamp the filing pass first (fix2): every production claim
@@ -123,6 +126,11 @@ impl JournalAdapter {
             return Err(AttestationRefusal::ClaimsExhausted);
         }
         self.thread_order.reserve_return(fingerprint.pid_tgid);
+        if lost_beginning && retained == 0 {
+            #[cfg(test)]
+            self.record_claim_trace_for_test(claim_trace_start);
+            return Ok(());
+        }
         if self.claim_store.claim_count() >= self.limits.open_calls + self.limits.refused_begins {
             #[cfg(test)]
             {

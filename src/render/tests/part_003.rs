@@ -365,6 +365,7 @@ fn discovered_fixture() -> DiscoveredModule {
     let sha = "11".repeat(32);
     DiscoveredModule {
         mapped_at_start: false,
+        replaced: false,
         id: ModuleId(0),
         admission_class: None,
         dev: (8, 1),

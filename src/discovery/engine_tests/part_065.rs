@@ -763,6 +763,7 @@ fn merged_object(sources: Vec<&'static str>) -> render::ObjectSummary {
 fn merged_module(sources: Vec<&'static str>) -> render::DiscoveredModule {
     render::DiscoveredModule {
         mapped_at_start: false,
+        replaced: false,
         id: plan::ModuleId(0),
         admission_class: None,
         dev: (0, 30),

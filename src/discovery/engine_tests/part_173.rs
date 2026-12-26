@@ -500,3 +500,41 @@ fn a_file_that_nobody_can_read_again_keeps_its_hooks_and_gets_a_row() {
     assert_eq!(active_slots(&engine), old);
     assert!(!has_row(&engine, crate::render::REWRITTEN_FILE_REASON));
 }
+
+/// The library was first read half-written, without a function table. When its
+/// later bytes have one, nothing is missing any more, but a second file at the
+/// same path, in another container, still has none.
+#[test]
+fn a_file_that_was_first_read_half_written_leaves_no_gap_when_it_is_complete() {
+    for second_file in [false, true] {
+        let (_fixture, mut engine, mut session, _scope, old) = two_processes_with_one_hooked_file();
+        let library = engine.inputs.module_hints[0].clone();
+        let known = &mut engine.publish.capture_facts.history.modules;
+        assert_eq!(known.len(), 1);
+        let half = known.values_mut().next().unwrap();
+        half.tables.clear();
+        let gap = Skipped {
+            reason: crate::discovery::scan::no_table_found_reason(&half.path, false),
+            subject: half.path.clone(),
+        };
+        if second_file {
+            let mut other = half.clone();
+            other.id = plan::ModuleId(77);
+            other.ino += 1;
+            known.insert(other.id, other);
+        }
+        engine.publish.counters.object_skips.push(gap.clone());
+        engine.publish.fold_skips();
+        assert!(engine.publish.plan.skipped.contains(&gap));
+
+        append_to(&library);
+        let pid = engine.view_table.views[0].pid();
+        assert!(engine.request_refresh(pid, crate::attach::monotonic_ns()));
+        wait_until(&mut engine, &mut session, |engine| {
+            let now = active_slots(engine);
+            !now.is_empty() && now.is_disjoint(&old)
+        });
+        engine.publish.fold_skips();
+        assert_eq!(engine.publish.plan.skipped.contains(&gap), second_file);
+    }
+}

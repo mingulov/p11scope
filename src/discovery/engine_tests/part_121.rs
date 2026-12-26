@@ -428,6 +428,7 @@ fn split_live_row(maps_key: scopekit_procfs::maps::ObjectKey) -> render::Discove
     use crate::discovery::identity::test_fixture::PATH;
     render::DiscoveredModule {
         mapped_at_start: false,
+        replaced: false,
         id: plan::ModuleId(0),
         admission_class: None,
         dev: (maps_key.device.major, maps_key.device.minor),

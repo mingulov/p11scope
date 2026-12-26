@@ -114,6 +114,31 @@ versioned separately and are opaque, exact dispatch keys.
 - `inventory` no longer shows a second line for a library that two containers
   share: with `--cgroup`, or when a program's first call came before the next
   scan.
+- With `--counter-mode`, a library whose file changed no longer stops the
+  counting of libraries that are loaded later, and a program that starts
+  itself again and loads the same library is counted on. The report still says
+  that the file changed.
+- A library whose file changes while the program runs is hooked again soon
+  after, also when no other library is loaded, also in `trace`, and also when
+  only functions of its table were hooked. The old hooks go as soon as other
+  bytes are seen. Calls before and after the change stay apart in the report.
+  With `--module-only`, which reads nothing a second time, the old hooks go and
+  the report says that the file gets no new ones.
+- In a container, a new mode, owner or time of a library file no longer ends
+  its counting: the bytes are read again, and the hooks stay when they are the
+  same. The program that has the library loaded is counted on. A program that
+  loads the changed copy later is counted when another container has the library
+  too. Else its calls can be missing until the capture ends, and the report says so.
+- Two containers of one image no longer count their calls twice when one of
+  them changed the times or the mode of its library before the other one loaded
+  the library.
+- A library that was first read half-written, without a function table, no
+  longer leaves the report partial when it is complete later.
+- Two library files that show the same numbers, such as files of two btrfs
+  snapshots below a container, are no longer taken for one file. p11scope asks
+  the kernel, and the report says so when there is no answer.
+- A function that would be hooked twice, under two entries for one file, leaves
+  out only the second hook. Before, nothing that was loaded with it was counted.
 - With `--module-only`, a function whose probe was refused is no longer also
   reported as one the file does not export.
 - A library line of `inventory` with a total now says for how many of its

@@ -794,6 +794,10 @@ pub struct DiscoveredModule {
     /// called before their probes were set.
     #[serde(skip)]
     pub mapped_at_start: bool,
+    /// The file has other bytes since and is known under a later ID with them.
+    /// Renderer metadata like `id`.
+    #[serde(skip)]
+    pub replaced: bool,
     pub dev: (u64, u64),
     pub ino: u64,
     /// `None` when nothing pinned the module object itself.

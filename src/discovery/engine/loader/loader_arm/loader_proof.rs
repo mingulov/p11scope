@@ -8,7 +8,8 @@ use super::*;
 /// "Not mapped" is answered by any file with a table at the path. "No table
 /// was found" is about one file, and another container may hold another file
 /// at the same path: only when every file seen there has its table is no
-/// file's gap left. `known` holds every file the capture ever published, so an
+/// file's gap left. A file that was read half-written is judged by its later
+/// bytes. `known` holds every file the capture ever published, so an
 /// answer outlives its program; before the first publication the plan decides.
 pub(in crate::discovery::engine) fn scan_gap_answered(
     known: &KnownModules,
@@ -22,7 +23,7 @@ pub(in crate::discovery::engine) fn scan_gap_answered(
     let has_table = |tables: &[plan::TableSummary]| tables.iter().any(|table| table.entries > 0);
     let mut files: Vec<bool> = known
         .values()
-        .filter(|module| module.path == skip.subject)
+        .filter(|module| module.path == skip.subject && !module.replaced)
         .map(|module| has_table(&module.tables))
         .collect();
     if one_is_enough || files.is_empty() {

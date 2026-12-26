@@ -205,6 +205,7 @@ pub(super) fn discovery_evidence(
             let pre_copy_up = pinned.summary(m.object).is_some_and(|pin| pin.pre_copy_up);
             Some(render::DiscoveredModule {
                 mapped_at_start: false,
+                replaced: false,
                 id: m.id,
                 admission_class: m.admission_class,
                 dev: identity.dev,

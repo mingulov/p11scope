@@ -28,6 +28,31 @@ impl PublishState {
         self.note_plan_moved();
     }
 
+    /// The modules that these objects are published as.
+    pub(in crate::discovery::engine) fn known_as_modules(
+        &self,
+        objects: &BTreeSet<PinnedObjectId>,
+    ) -> Vec<plan::ModuleId> {
+        let keys = objects
+            .iter()
+            .filter_map(|id| self.pinned.owned_timing_key(*id));
+        keys.filter_map(|key| self.capture_facts.module_ids.get(&key).copied())
+            .collect()
+    }
+
+    /// The files of these modules have other bytes now, and are read again.
+    pub(in crate::discovery::engine) fn note_replaced(
+        &mut self,
+        modules: BTreeSet<plan::ModuleId>,
+    ) {
+        let known = &mut self.capture_facts.visible_history_mut().modules;
+        for module in modules {
+            if let Some(module) = known.get_mut(&module) {
+                module.replaced = true;
+            }
+        }
+    }
+
     /// The rewritten files stay refused, and nobody waits for them any more.
     pub(in crate::discovery::engine) fn leave_rewritten(&mut self) {
         self.pinned.leave_rewritten();

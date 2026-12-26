@@ -51,6 +51,8 @@ pub(in crate::discovery::engine) struct RewrittenFile {
     slots: BTreeSet<u32>,
     objects: BTreeSet<PinnedObjectId>,
     modules: BTreeSet<plan::ModuleId>,
+    /// All modules of the old bytes, also those that got no hook.
+    known: BTreeSet<plan::ModuleId>,
 }
 
 impl RewrittenFile {
@@ -291,7 +293,9 @@ impl Engine {
         let mut old = self.committed_objects(key);
         let rows = self.publish.modules().iter();
         let users = rows.filter(|row| has_file(&row.scanned, key));
+        let known = self.publish.known_as_modules(&old);
         let file = self.rewritten_files.files.entry(key).or_default();
+        file.known.extend(known);
         file.views.extend(views);
         file.views.extend(users.map(|row| row.scanned.view));
         for slot in &self.publish.plan().slots {
@@ -544,6 +548,9 @@ impl Engine {
                 self.learn.forget_run_modules_of(key);
                 self.inputs.forget_functions_of(key);
                 self.publish.admit_rewritten(key);
+                if let Some(file) = self.rewritten_files.files.get_mut(&key) {
+                    self.publish.note_replaced(std::mem::take(&mut file.known));
+                }
             }
             for (_, pid) in pids {
                 self.request_refresh(pid, Some(now));

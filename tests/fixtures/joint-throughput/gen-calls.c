@@ -51,8 +51,7 @@
  * and keyed modes write <LEDGER minus a trailing .jsonl>-teardown.jsonl
  * (2 calls), churn modes <PREFIX>-teardown.jsonl (8 closes + finalize).
  * Every ledgered row carries CLOCK_MONOTONIC t0/t1 stamps in the T0
- * per-call shape (ready, call, ack), one ready row per file, so every
- * emitted file validates with scripts/joint-ledger-oracle.py unchanged.
+ * per-call shape (ready, call, ack), one ready row per file.
  *
  * Gated comparisons need DURATION_S >= 2: workers pace 5% above nominal
  * on absolute deadlines, so a 1 s run ends near 0.95 s with no full 1 s
@@ -129,9 +128,8 @@ typedef struct {
 #define KEY_BYTES 32
 #define SIGNATURE_BYTES 64
 
-/* T0 ledger ceiling (scripts/joint-ledger-oracle.py MAX_CALLS): no emitted
- * file may hold more calls, so every file validates unchanged. Test-tool
- * limit only (10k/60s needs 600k); not a product limit. */
+/* No emitted file holds more calls than this. Test-tool limit only
+ * (10k/60s needs 600k); not a product limit. */
 #define MAX_CALLS_PER_LEDGER 700000ul
 #define MAX_DURATION_S 3600ul
 /* Paced 5% above nominal: scheduling jitter and churn wave boundaries

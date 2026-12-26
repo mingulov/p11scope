@@ -99,6 +99,7 @@ impl IngestedJointQuantum {
         }) {
             return Err((self, RawQuantumRefusal::DispositionMismatch));
         }
+        self.fence_histories_ended_outside_a_seal(ports);
         let fault_after = self.audit.fault_after;
         let disposed = DisposedJointQuantum {
             identity: self.identity(),
@@ -131,6 +132,7 @@ impl IngestedJointQuantum {
         }) {
             return Err((self, RawQuantumRefusal::DispositionMismatch));
         }
+        self.fence_histories_ended_outside_a_seal(ports);
         // Check the complete union first. No first original may acknowledge
         // H3 while a later original still has an undisposed consumer.
         for failure in self.original_failures() {
@@ -146,6 +148,20 @@ impl IngestedJointQuantum {
             identity: self.identity(),
             frontier: self.frontier,
         })
+    }
+
+    /// A history can end between two seals: its calls were replayed without
+    /// a proof, or one came that the journal does not have. No seal closes its
+    /// key then, and without a fence no new history could begin.
+    fn fence_histories_ended_outside_a_seal(&self, ports: &mut JointPublicationPorts<'_>) {
+        let (registry, owner, _, _, _) = ports.split();
+        let (adapter, _) = owner.parts();
+        for consumer in &self.consumers {
+            if let Some(calls) = registry.take_unfenced_end(&consumer.target) {
+                let target = &consumer.target;
+                super::deliver::fence_ended_key(registry, adapter, target, self.frontier, calls);
+            }
+        }
     }
 
     /// Abandon disposal for the exit hold: mint the frame's completion

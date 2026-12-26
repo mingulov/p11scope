@@ -58,7 +58,7 @@ impl JointStaging {
             if !barrier.is_none_or(|at| front.position <= at) {
                 break;
             }
-            let head = self.staged.pop_front().expect("front verified above");
+            let head = self.staged.take_unproved().expect("front verified above");
             let bytes = head.charged_bytes();
             let (position, native) = (head.position, head.resource_native);
             drop(head);
@@ -107,7 +107,7 @@ impl JointStaging {
                 if !barrier.is_none_or(|at| front.position <= at) {
                     break;
                 }
-                let head = self.staged.pop_front().expect("front verified above");
+                let head = self.staged.take_unproved().expect("front verified above");
                 // Conservative unbound, like the budgeted disposal arm:
                 // no seal evidence, so `internal=false` always and inner
                 // calls disposed here read `unbound`.
@@ -276,7 +276,7 @@ impl JointStaging {
     ) -> (usize, u64) {
         let mut replayed = 0;
         let mut refused = 0u64;
-        while let Some(head) = self.staged.pop_front() {
+        while let Some(head) = self.staged.take_unproved() {
             let bytes = head.charged_bytes();
             let position = head.position;
             let native = head.resource_native;

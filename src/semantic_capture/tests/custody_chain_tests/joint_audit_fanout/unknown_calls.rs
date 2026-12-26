@@ -109,6 +109,7 @@ impl HandleScene {
             uses_of_old_key: self.uses_of_old_key(),
             mode: self.mode(),
             fences: self.fences(),
+            every_call_counted: self.machine.api_returns_total() == self.sequence,
             asks_for_a_new_one: !lane.reseed_rearm_calls_for_test().is_empty(),
         }
     }
@@ -120,6 +121,7 @@ struct End {
     uses_of_old_key: u64,
     mode: FeedMode,
     fences: usize,
+    every_call_counted: bool,
     asks_for_a_new_one: bool,
 }
 
@@ -128,6 +130,7 @@ const OVER: End = End {
     uses_of_old_key: 1,
     mode: FeedMode::S1Only,
     fences: 1,
+    every_call_counted: true,
     asks_for_a_new_one: true,
 };
 

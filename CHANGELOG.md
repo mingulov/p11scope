@@ -3555,3 +3555,9 @@ schema-v1.2 MVP, a corrective lease/provenance lane that was later removed,
 and the productization slices that led to schema v3). None of them was
 released, and several of their statements no longer describe the product.
 They are superseded by this entry and remain in the Git history of this file.
+- In rare cases `--key-operations` could count a use under the wrong key; 0.8.2
+  can do so too. It took a skipped hook at the start of a call that may free a
+  handle (`C_DestroyObject`, `C_CloseSession`, `C_CloseAllSessions`,
+  `C_Finalize`, `C_Logout`), the number of that handle given to another key,
+  and a pause of the key tracking before the next check. The key of the uses
+  after such a call is now unknown until the tracking has begun anew.

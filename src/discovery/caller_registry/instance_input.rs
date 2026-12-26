@@ -293,6 +293,9 @@ pub(crate) struct AdmittedInstanceCall {
     /// Opaque bookkeeping carried from the same original END. It is never
     /// consulted to decide admission, coverage or semantic attribution.
     joint_resource: Option<JointResourceOrigin>,
+    /// The journal has no beginning for this call, so nothing will ever tell
+    /// what it did to the handles.
+    lost_beginning: bool,
     collected_origin: Option<crate::semantics_objects::journal::joint_driver::CollectedCallOrigin>,
     /// Why this admission could not be certified against its retained
     /// journal original and reduces as plain S1 (its observed return is

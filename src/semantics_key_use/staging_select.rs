@@ -13,14 +13,14 @@ impl JointStaging {
         Self {
             mode: FeedMode::S1Only,
             selected_receipt: None,
-            staged: VecDeque::new(),
+            staged: WaitingCalls::default(),
             frontier: 0,
             redeemed: 0,
             reduced: 0,
             history_disposed: 0,
             history_disposed_baseline: 0,
             unproved: 0,
-            handles_unproved: None,
+            unfenced_end: false,
             fallback_replayed: 0,
             unsealable_direct: 0,
             pre_attach_direct: 0,
@@ -293,7 +293,7 @@ impl JointStaging {
     /// reseeds immediately after. Returns the disposed count.
     pub(crate) fn dispose_doomed_staged_for_reseed(&mut self) -> u64 {
         let mut disposed = 0u64;
-        while let Some(head) = self.staged.pop_front() {
+        while let Some(head) = self.staged.take_unproved() {
             let bytes = head.charged_bytes();
             let (position, native) = (head.position, head.resource_native);
             let function = head.facts.function.clone();
@@ -382,7 +382,7 @@ impl JointStaging {
         if self.backlog_head_stuck_passes <= BACKLOG_HEAD_STUCK_TTL_PASSES {
             return None;
         }
-        let head = self.staged.pop_front()?;
+        let head = self.staged.take_unproved()?;
         let (position, bytes, native) = (head.position, head.charged_bytes(), head.resource_native);
         drop(head);
         self.release_or_pend(None, position, bytes, native);
@@ -495,8 +495,7 @@ impl JointStaging {
         if !self.reseed_eligible() && !self.reseed_doomed_awaiting() {
             return false;
         }
-        if !matches!(self.degraded_window, Some(DegradedWindow::Fallback)) || self.segment_resumable
-        {
+        if !self.history_over() {
             return false;
         }
         let same_domain = new_proof.object_domain() == old.domain();
@@ -536,10 +535,7 @@ impl JointStaging {
         if !same_domain && !superseding {
             return false;
         }
-        if !superseding
-            && matches!(self.degraded_window, Some(DegradedWindow::Fallback))
-            && !self.segment_resumable
-        {
+        if !superseding && self.history_over() {
             return false;
         }
         superseding && self.fresh_reseed_barred
@@ -600,6 +596,7 @@ impl JointStaging {
             position,
             resource_native: None,
             resource_origin: None,
+            lost_beginning: false,
             original_invocation: None,
         });
     }
@@ -632,10 +629,7 @@ impl JointStaging {
         if !same_domain && !superseding {
             return Some(ReselectRefusal::ForeignReceipt);
         }
-        if !superseding
-            && matches!(self.degraded_window, Some(DegradedWindow::Fallback))
-            && !self.segment_resumable
-        {
+        if !superseding && self.history_over() {
             return Some(ReselectRefusal::SegmentUnresumable);
         }
         if receipt.birth_cut() <= old.birth_cut() {
@@ -664,6 +658,8 @@ impl JointStaging {
         if self.reseed_doomed_awaiting() {
             self.dispose_doomed_staged_for_reseed();
         }
+        self.staged.begin_history();
+        self.unfenced_end = false;
         self.mode = FeedMode::Joint;
         self.selected_receipt = Some(*receipt);
         self.segment_resumable = false;

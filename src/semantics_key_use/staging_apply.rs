@@ -97,7 +97,7 @@ impl JointStaging {
             return (SealApplyOutcome::Held, 0);
         }
         self.redeemed = self.redeemed.saturating_add(1);
-        let head = self.staged.pop_front().expect("head verified above");
+        let head = self.staged.take_proved().expect("head verified above");
         self.frontier = self.frontier.max(head.position);
         let receipts = keyuse.receipts_for_call(seal, &settled[0], model, head.position);
         // Legacy heads on a reserver-less ledger carry no resource
@@ -171,7 +171,7 @@ impl JointStaging {
         let (mut replayed, mut disposed, mut refused) = (0, 0, 0u64);
         loop {
             if self.staged.is_empty() && batch.effects_complete() {
-                if let Some(calls) = self.handles_unproved {
+                if let Some(calls) = self.staged.doubt() {
                     self.close_segment(false, false, None);
                     let ended = SealBatchProgress::Ended {
                         replayed,
@@ -188,7 +188,7 @@ impl JointStaging {
             let terminal = self
                 .staged
                 .front()
-                .filter(|_| self.handles_unproved.is_none())
+                .filter(|_| self.staged.doubt().is_none())
                 .and_then(|head| batch.ready_terminal(head.position));
             if let Some(step) = terminal {
                 let seal = batch.seal();
@@ -235,7 +235,7 @@ impl JointStaging {
                     return (SealBatchProgress::Held, refused);
                 };
                 *remaining -= 1;
-                let head = self.staged.pop_front().expect("exact original checked");
+                let head = self.staged.take_proved().expect("exact original checked");
                 self.frontier = head.position;
                 if loss {
                     // An earlier-emitted B loss can wait behind A's actual
@@ -290,27 +290,19 @@ impl JointStaging {
             // An unrelated loss subject cannot hide a later End needed by
             // the admission head. Work through the SAME original spans once.
             let Some(effect) = batch.advance_effect() else {
-                let passed = self.handles_unproved.is_some() && batch.effects_complete();
-                let Some(head) = self
-                    .staged
-                    .pop_front_if(|head| passed || batch.never_names(head.position))
-                else {
+                let in_doubt = self.staged.doubt().is_some();
+                let head = match self.staged.front() {
+                    Some(head) if batch.never_names(head.position) => self.staged.take_unnamed(),
+                    Some(_) if in_doubt && batch.effects_complete() => self.staged.take_unproved(),
+                    _ => None,
+                };
+                let Some(head) = head else {
                     return (SealBatchProgress::Held, refused);
                 };
                 // The beginning of this call went with a lost stretch of the
                 // journal. The calls behind it keep their proof only if it
                 // left every handle as it was.
                 *remaining -= 1;
-                let harmless =
-                    crate::kinds::function_id(&head.facts.function).is_some_and(|function| {
-                        crate::semantics_objects::journal::call_leaves_key_history_whole(
-                            function,
-                            head.facts.rv,
-                        )
-                    });
-                if !harmless || self.handles_unproved.is_some() {
-                    *self.handles_unproved.get_or_insert(0) += 1;
-                }
                 self.frontier = head.position;
                 self.unproved = self.unproved.saturating_add(1);
                 let (outcome, count) = self.replay_without_proof(
@@ -462,7 +454,7 @@ impl JointStaging {
             return (FailureBatchProgress::Yielded, 0);
         }
         *remaining -= 1;
-        let head = self.staged.pop_front().expect("retained original head");
+        let head = self.staged.take_unproved().expect("retained original head");
         self.frontier = head.position;
         let mut refused = 0;
         // D1: a capture-ended take disposes its stop-loss head

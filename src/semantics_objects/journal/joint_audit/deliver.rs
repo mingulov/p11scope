@@ -106,7 +106,9 @@ impl IngestedJointQuantum {
                 SealBatchProgress::Ended { calls, .. } => {
                     // The old handles stay with the old key: what is seen
                     // next belongs to its successor.
-                    fence_ended_key(registry, adapter, &target, self.frontier, calls);
+                    if registry.take_unfenced_end(&target).is_some() {
+                        fence_ended_key(registry, adapter, &target, self.frontier, calls);
+                    }
                     self.active = None;
                     self.advance_consumer(ConsumerState::Delivered);
                     Ok(self.progress())
@@ -300,25 +302,22 @@ impl IngestedJointQuantum {
                 Ok(self.progress())
             }
             FailureBatchProgress::Complete(
-                applied @ (FailureApplyOutcome::Degraded { .. }
-                | FailureApplyOutcome::FellBack { .. }),
+                FailureApplyOutcome::Degraded { .. } | FailureApplyOutcome::FellBack { .. },
             ) => {
                 if batch.negative_delivered().is_none() {
                     return Err(RawQuantumRefusal::DispositionMismatch);
                 }
-                // A fallback close that destroyed this segment's proof
-                // fences its key at the close's frontier and creates the
-                // successor there (ruling R10), instead of dooming every
+                // A close that ended this history for good fences its key at
+                // the close's frontier and creates the successor there
+                // (ruling R10), instead of dooming every
                 // later same-domain birth until some later void fences
                 // the dead key. The adapter decides; the close names the
                 // decision and the calls it disposed in one gap. A
                 // capture-ended close names its calls in its own gap
                 // below instead: no successor can follow an ended
                 // capture, and one loss is never named twice.
-                if ended_take.is_none()
-                    && !batch.ended_without_loss()
-                    && fallback_close_destroys_proof(&applied, stuck_gap)
-                {
+                let unfenced = registry.take_unfenced_end(&target).is_some();
+                if unfenced && ended_take.is_none() && !batch.ended_without_loss() {
                     let calls = batch.delivered_units() as u64;
                     fence_ended_key(registry, adapter, &target, self.frontier, calls);
                 }
@@ -505,7 +504,7 @@ impl IngestedJointQuantum {
 
 /// Fence the key of a segment that ended for good, and name the decision with
 /// the calls passed without their keys. Once per key.
-fn fence_ended_key(
+pub(super) fn fence_ended_key(
     registry: &mut crate::discovery::caller_registry::CallerRegistry,
     adapter: &mut JournalAdapter,
     target: &crate::discovery::caller_registry::instance_input::JointFeedTarget,

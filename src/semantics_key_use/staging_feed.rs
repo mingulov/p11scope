@@ -68,7 +68,7 @@ impl JointStaging {
             return false;
         }
         self.watchdog_tripped = true;
-        while let Some(head) = self.staged.pop_front() {
+        while let Some(head) = self.staged.take_unproved() {
             let bytes = head.charged_bytes();
             let (position, native) = (head.position, head.resource_native);
             drop(head);
@@ -122,13 +122,11 @@ impl JointStaging {
     }
 
     /// Every end of a segment passes here, so what belongs to one segment
-    /// never reaches the next. Returns whether its calls left every handle
-    /// proved.
-    fn leave_joint(&mut self) -> bool {
+    /// never reaches the next.
+    fn leave_joint(&mut self) {
         self.mode = FeedMode::S1Only;
         self.reseeded_segment = false;
         self.reseeded_stuck_streak = 0;
-        self.handles_unproved.take().is_none()
     }
 
     /// End the current Joint segment: degrade to S1Only and open
@@ -138,8 +136,11 @@ impl JointStaging {
     /// a below-fence receipt never resumes onto it. Nor does any receipt of
     /// this birth once a call may have changed what its handles name.
     pub(super) fn close_segment(&mut self, loss: bool, resumable: bool, fence: Option<u64>) {
-        let handles_proved = self.leave_joint();
+        self.leave_joint();
+        let handles_proved = self.staged.doubt().is_none();
         self.segment_resumable = resumable && handles_proved;
+        // The void behind a loss fences the key itself.
+        self.unfenced_end |= !self.segment_resumable && (!loss || !handles_proved);
         self.record_fence(fence);
         if loss {
             self.degraded_loss = true;
@@ -148,6 +149,35 @@ impl JointStaging {
             self.fell_back = true;
             self.degraded_window = Some(DegradedWindow::Fallback);
         }
+    }
+
+    /// A call without its beginning was read. If it does not wait here, it was
+    /// reduced at once or refused, and ends the history like one that waited.
+    pub(crate) fn note_lost_beginning(&mut self, facts: &SemanticCall, position: u64) {
+        let waits = self
+            .staged
+            .back()
+            .is_some_and(|call| call.position == position);
+        if waits || self.selected_receipt.is_none() {
+            return;
+        }
+        self.staged.note_lost_beginning(&facts.function, facts.rv);
+        if self.staged.doubt().is_some() && std::mem::take(&mut self.segment_resumable) {
+            self.unfenced_end = true;
+        }
+    }
+
+    /// Whether no receipt of the same birth can open this history again.
+    pub(super) fn history_over(&self) -> bool {
+        self.staged.doubt().is_some()
+            || (matches!(self.degraded_window, Some(DegradedWindow::Fallback))
+                && !self.segment_resumable)
+    }
+
+    /// The calls passed without a proof, once for a history that ended for
+    /// good: its key must be fenced, so that the next history gets a new one.
+    pub(crate) fn take_unfenced_end(&mut self) -> Option<u64> {
+        std::mem::take(&mut self.unfenced_end).then(|| self.staged.doubt().unwrap_or(0))
     }
 
     /// Count one S1-direct reduction on this feed, under the one
@@ -259,7 +289,7 @@ impl JointStaging {
         }
         #[cfg(test)]
         self.bump_feed_read_for_test();
-        let head = self.staged.pop_front().expect("pending head retained");
+        let head = self.staged.take_unproved().expect("pending head retained");
         assert_eq!(
             head.position, expected,
             "the disposal holds its head across credits"
@@ -281,7 +311,7 @@ impl JointStaging {
         let mut upper = self.staged.len();
         while lower < upper {
             let middle = lower + (upper - lower) / 2;
-            let head = &self.staged[middle];
+            let head = self.staged.get(middle)?;
             match head.position.cmp(&position) {
                 std::cmp::Ordering::Less => lower = middle + 1,
                 std::cmp::Ordering::Greater => upper = middle,
@@ -357,7 +387,7 @@ impl JointStaging {
         position: u64,
         ledger: &mut crate::semantics_objects::journal::StagingLedger,
     ) -> Result<(), StagingRefusal> {
-        self.stage_inner(facts, origin, position, None, None, ledger)
+        self.stage_inner(facts, origin, position, None, None, false, ledger)
     }
 
     #[allow(clippy::too_many_arguments)] // Opaque resource provenance accompanies the existing admitted payload.
@@ -368,9 +398,18 @@ impl JointStaging {
         position: u64,
         native: crate::attach::capture::NativeDomainId,
         resource: Option<crate::semantics_objects::journal::joint_driver::JointResourceOrigin>,
+        lost_beginning: bool,
         ledger: &mut crate::semantics_objects::journal::StagingLedger,
     ) -> Result<(), StagingRefusal> {
-        self.stage_inner(facts, origin, position, Some(native), resource, ledger)
+        self.stage_inner(
+            facts,
+            origin,
+            position,
+            Some(native),
+            resource,
+            lost_beginning,
+            ledger,
+        )
     }
 
     #[allow(clippy::too_many_arguments)] // Marked legacy fixtures and the collected path share all replay checks.
@@ -381,6 +420,7 @@ impl JointStaging {
         position: u64,
         native: Option<crate::attach::capture::NativeDomainId>,
         resource: Option<crate::semantics_objects::journal::joint_driver::JointResourceOrigin>,
+        lost_beginning: bool,
         ledger: &mut crate::semantics_objects::journal::StagingLedger,
     ) -> Result<(), StagingRefusal> {
         // Ledger contact flushes pended releases first (C4).
@@ -418,6 +458,7 @@ impl JointStaging {
             position,
             resource_native: native,
             resource_origin: None,
+            lost_beginning,
             original_invocation: resource.as_ref().map(|origin| origin.invocation()),
         };
         let charged = match native {

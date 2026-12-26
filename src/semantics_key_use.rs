@@ -49,11 +49,13 @@ mod staging_dispose;
 mod staging_feed;
 mod staging_select;
 mod tees;
+mod waiting_calls;
 pub(crate) use counters::*;
 pub(crate) use disposal_cursor::*;
 pub(crate) use labels::*;
 pub(crate) use sizes::*;
 pub(crate) use tees::*;
+use waiting_calls::WaitingCalls;
 
 /// At most 1,024 unsettled staged payloads per feed: one bound, two
 /// enforcers — this per-feed ceiling mirrors the shared H8 ticket
@@ -271,6 +273,8 @@ struct StagedCall {
     position: u64,
     resource_native: Option<crate::attach::capture::NativeDomainId>,
     resource_origin: Option<crate::semantics_objects::journal::StagedResourceOrigin>,
+    /// The journal never learns what this call did to the handles.
+    lost_beginning: bool,
     /// Retained from the actual collected END, never reconstructed from S1
     /// shape. It lets the owner dispose the exact completed H8 row in O(log N).
     original_invocation: Option<(u64, u64)>,
@@ -303,7 +307,7 @@ pub(crate) struct JointStaging {
     mode: FeedMode,
     /// Immutable selection for this per-era feed; delivery never rebinds it.
     selected_receipt: Option<BootstrapReceipt>,
-    staged: VecDeque<StagedCall>,
+    staged: WaitingCalls,
     /// Highest consumed H0 position (replayed or disposed): staging
     /// at or below it is a forbidden replay.
     frontier: u64,
@@ -328,10 +332,8 @@ pub(crate) struct JointStaging {
     /// Calls a decided seal had no proof for, passed without a key and not
     /// told to the registry yet.
     unproved: u64,
-    /// One of them may have changed what a handle names. The calls behind it
-    /// are passed the same way, and then the segment ends for good. The number
-    /// is that of all these calls.
-    handles_unproved: Option<u64>,
+    /// The history ended for good and its key is not fenced yet.
+    unfenced_end: bool,
     /// Affecting calls the frozen endpoint table cannot seal
     /// (negative-only or unclassified), reduced S1-direct: counted
     /// as not attributed (`unmodelled_call_shape`).

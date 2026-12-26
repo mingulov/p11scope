@@ -4,7 +4,6 @@
 
 use super::super::{JournalGap, ObjectEffects, SealFailure, SealFailureScope};
 use super::failure_rank;
-use super::{FailureApplyOutcome, fallback_close_destroys_proof};
 
 /// Failure selection ranks a transient unknown take below real
 /// endings: a transient take failure never masks a fallback or
@@ -245,82 +244,4 @@ fn stop_loss_lookup_is_keyed_by_admission() {
     assert!(cursor.stop_loss_take(3).is_none());
     assert!(cursor.stop_loss.is_empty());
     assert_eq!(cursor.stop_loss_lookups, 4, "one counted lookup per take");
-}
-
-#[test]
-fn fallback_close_destroys_proof_only_on_nonresumable_fallback() {
-    use JournalGap::*;
-    let gaps = [
-        FaultChanged,
-        FaultUnreadable,
-        FaultSaturated,
-        Malformed,
-        CounterUnprovable,
-        ResourceUnavailable,
-        H3Pending,
-        H3Loss,
-        AdapterInvalidated,
-        DomainTainted,
-        ImageTainted,
-        FrontierRegression,
-        BootstrapMismatch,
-        BoundNotReady,
-        ModelRefused,
-        DomainEnded,
-        ClosureStale,
-        Stopped,
-        DrainMismatch,
-        H3Exhausted,
-        Discarded,
-        CutExhausted,
-        ClaimUnmatched,
-        IngestBreakLoss,
-        PregrantNonAdmission,
-        PregrantRawLoss,
-    ];
-    // Exhaustive: a new gap variant must join the table.
-    for gap in gaps {
-        match gap {
-            FaultChanged | FaultUnreadable | FaultSaturated | Malformed | CounterUnprovable
-            | ResourceUnavailable | H3Pending | H3Loss | AdapterInvalidated | DomainTainted
-            | ImageTainted | FrontierRegression | BootstrapMismatch | BoundNotReady
-            | ModelRefused | DomainEnded | ClosureStale | Stopped | DrainMismatch | H3Exhausted
-            | Discarded | CutExhausted | ClaimUnmatched | IngestBreakLoss
-            | PregrantNonAdmission | PregrantRawLoss => {}
-        }
-    }
-    let fires = |applied: FailureApplyOutcome| {
-        gaps.iter()
-            .copied()
-            .filter(|gap| fallback_close_destroys_proof(&applied, *gap))
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        fires(FailureApplyOutcome::FellBack { replayed: 3 }),
-        vec![
-            FaultChanged,
-            FaultUnreadable,
-            FaultSaturated,
-            AdapterInvalidated,
-            DomainTainted,
-            ImageTainted,
-            BootstrapMismatch,
-            DomainEnded,
-            Stopped,
-        ],
-        "a fallback fences exactly on the non-resumable gaps"
-    );
-    assert_eq!(
-        fires(FailureApplyOutcome::Degraded { disposed: 3 }),
-        Vec::<JournalGap>::new(),
-        "a loss close never fences through the fallback hook"
-    );
-    assert_eq!(
-        fires(FailureApplyOutcome::Retried),
-        Vec::<JournalGap>::new()
-    );
-    assert_eq!(
-        fires(FailureApplyOutcome::HeldForCompleteness),
-        Vec::<JournalGap>::new()
-    );
 }

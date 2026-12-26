@@ -189,6 +189,7 @@ fn flowing_backlog_heads_never_expire() {
             position,
             resource_native: None,
             resource_origin: None,
+            lost_beginning: false,
             original_invocation: None,
         }
     }
@@ -203,7 +204,7 @@ fn flowing_backlog_heads_never_expire() {
         "the first tick arms the streak at zero"
     );
     // The head seals and the next head stages: progress.
-    feed.staged.pop_front();
+    feed.staged.take_proved();
     feed.staged.push_back(head(42));
     for _ in 0..BACKLOG_HEAD_STUCK_TTL_PASSES {
         feed.tick_backlog_stuck();
@@ -219,7 +220,113 @@ fn flowing_backlog_heads_never_expire() {
     );
     assert_eq!(feed.staged.len(), 1, "nothing disposed");
     // Drained staging resets as well.
-    feed.staged.pop_front();
+    feed.staged.take_proved();
     feed.tick_backlog_stuck();
     assert_eq!(feed.backlog_head_stuck(), 0, "drained staging resets");
+}
+
+#[test]
+fn a_history_that_ended_for_good_asks_for_one_fence() {
+    use crate::semantics_objects::journal::JournalGap::*;
+    let gaps = [
+        FaultChanged,
+        FaultUnreadable,
+        FaultSaturated,
+        Malformed,
+        CounterUnprovable,
+        ResourceUnavailable,
+        H3Pending,
+        H3Loss,
+        AdapterInvalidated,
+        DomainTainted,
+        ImageTainted,
+        FrontierRegression,
+        BootstrapMismatch,
+        BoundNotReady,
+        ModelRefused,
+        DomainEnded,
+        ClosureStale,
+        Stopped,
+        DrainMismatch,
+        H3Exhausted,
+        Discarded,
+        CutExhausted,
+        ClaimUnmatched,
+        IngestBreakLoss,
+        PregrantNonAdmission,
+        PregrantRawLoss,
+    ];
+    // Exhaustive: a new gap variant must join the table.
+    for gap in gaps {
+        match gap {
+            FaultChanged | FaultUnreadable | FaultSaturated | Malformed | CounterUnprovable
+            | ResourceUnavailable | H3Pending | H3Loss | AdapterInvalidated | DomainTainted
+            | ImageTainted | FrontierRegression | BootstrapMismatch | BoundNotReady
+            | ModelRefused | DomainEnded | ClosureStale | Stopped | DrainMismatch | H3Exhausted
+            | Discarded | CutExhausted | ClaimUnmatched | IngestBreakLoss
+            | PregrantNonAdmission | PregrantRawLoss => {}
+        }
+    }
+    let asks = |loss| {
+        gaps.iter()
+            .copied()
+            .filter(|gap| {
+                let mut feed = JointStaging::select_s1_only();
+                feed.close_segment(loss, segment_resumable_after(*gap), None);
+                let asks = feed.take_unfenced_end().is_some();
+                assert_eq!(feed.take_unfenced_end(), None, "one end, one fence");
+                asks
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        asks(false),
+        vec![
+            FaultChanged,
+            FaultUnreadable,
+            FaultSaturated,
+            AdapterInvalidated,
+            DomainTainted,
+            ImageTainted,
+            BootstrapMismatch,
+            DomainEnded,
+            Stopped,
+        ],
+        "a fallback asks exactly on the gaps no history goes on after"
+    );
+    assert_eq!(
+        asks(true),
+        vec![],
+        "the void of a loss fences the key itself"
+    );
+}
+
+/// A call that did not wait ends the history as well, for every receipt of the
+/// same birth, until another birth begins a new one.
+#[test]
+fn a_doubt_about_the_handles_ends_with_a_new_history() {
+    let returned = |function: &str| SemanticCall {
+        function: function.into(),
+        ..SemanticCall::default()
+    };
+    let old = receipt(proof(1, 1, 1));
+    let mut feed = JointStaging::select_joint(Some(&old));
+    feed.close_segment(false, true, None);
+    feed.note_lost_beginning(&returned("C_SignInit"), 5);
+    assert_eq!(feed.take_unfenced_end(), None);
+    assert!(feed.segment_resumable);
+    feed.note_lost_beginning(&returned("C_DestroyObject"), 6);
+    assert_eq!(feed.take_unfenced_end(), Some(0));
+    assert!(!feed.resume_joint(), "the old key stays closed");
+    let same = BootstrapReceipt::scripted(proof(1, 1, 1), BirthKind::AttachObserved, 9, 0);
+    assert_eq!(
+        feed.try_reselect_joint(&same),
+        Err(ReselectRefusal::SegmentUnresumable)
+    );
+    let next = BootstrapReceipt::scripted(proof(1, 2, 1), BirthKind::AttachObserved, 9, 0);
+    assert_eq!(feed.try_reselect_joint(&next), Ok(()));
+    assert_eq!(feed.mode(), FeedMode::Joint);
+    // The next pause of the new history is not the end of it.
+    feed.close_segment(false, true, None);
+    assert!(feed.resume_joint());
 }

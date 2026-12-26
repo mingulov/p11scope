@@ -5,6 +5,12 @@
 use super::*;
 
 impl CallerRegistry {
+    /// See [`crate::semantics_key_use::JointStaging::take_unfenced_end`].
+    pub(crate) fn take_unfenced_end(&mut self, target: &JointFeedTarget) -> Option<u64> {
+        let record = self.instance_state.semantics.get_mut(&target.id)?;
+        record.feed.take_unfenced_end()
+    }
+
     /// Borrow both original failures before the feed can change mode. The
     /// bounded dispatcher consumes at most one head, allowing the journal to
     /// commit only that exact completed H8 original after successful fallback.

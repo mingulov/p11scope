@@ -109,6 +109,9 @@ pub(crate) fn admit_call_from_evidence(
     } else {
         evidence.event.capture
     };
+    let joint_resource = evidence
+        .joint_resource
+        .filter(|origin| origin.matches_native(evidence.domain));
     Ok(AdmittedInstanceCall {
         key: InstanceKey {
             domain: evidence.domain,
@@ -142,9 +145,8 @@ pub(crate) fn admit_call_from_evidence(
         journal_invocation: JournalInvocationIdentity::from_event(&evidence.event),
         collected_origin: evidence.collected_origin,
         object,
-        joint_resource: evidence
-            .joint_resource
-            .filter(|origin| origin.matches_native(evidence.domain)),
+        lost_beginning: joint_resource.is_none(),
+        joint_resource,
         plain_s1: None,
         details_lost: None,
     })

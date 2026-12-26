@@ -94,6 +94,7 @@ impl AdmittedInstanceCall {
             journal_invocation: None,
             object: None,
             joint_resource: None,
+            lost_beginning: false,
             collected_origin: None,
             plain_s1: None,
             details_lost: None,

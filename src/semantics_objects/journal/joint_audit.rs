@@ -361,16 +361,6 @@ enum ConsumerState {
 /// key and created the successor at the close's frontier.
 pub(crate) const FALLBACK_FENCED_SUBJECT: &str = "joint fallback fence";
 
-/// Whether one completed failure delivery is a proof-destroying
-/// fallback close (ruling R10): a fallback (never a loss close, whose
-/// void already fences its key and records no backoff) that ended a
-/// segment which can never resume. A resumable fallback keeps the key
-/// unfenced, so its rebirth at the fence resumes past the loss.
-fn fallback_close_destroys_proof(applied: &FailureApplyOutcome, gap: JournalGap) -> bool {
-    matches!(applied, FailureApplyOutcome::FellBack { .. })
-        && !crate::semantics_key_use::segment_resumable_after(gap)
-}
-
 /// Gap subject for a seal whose birth-evidence take was refused
 /// because the capture ended for good (stopped at Finish, spent
 /// authority, failed coverage): the consumer fell back at once with

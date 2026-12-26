@@ -450,10 +450,29 @@ impl CallerRegistry {
         ledger: Option<&mut crate::semantics_objects::journal::StagingLedger>,
     ) {
         self.reduce_instance_call(&mut input, ledger);
+        self.note_lost_beginning(&input);
         if let Some(why) = input.details_lost {
             let module = self.records.module_id(&input.key.module);
             self.count_lost_calls(input.caller, module, 1, why);
         }
+    }
+
+    /// Every admitted call passes here, however it ended. One without its
+    /// beginning that does not wait for the journal is a doubt about the
+    /// handles at once; one that waits carries the doubt with it.
+    fn note_lost_beginning(&mut self, input: &AdmittedInstanceCall) {
+        if !input.lost_beginning {
+            return;
+        }
+        let Some(id) = self.instance_state.by_key.get(&input.key) else {
+            return;
+        };
+        let Some(record) = self.instance_state.semantics.get_mut(id) else {
+            return;
+        };
+        record
+            .feed
+            .note_lost_beginning(&input.facts, input.position.ordinal);
     }
 
     fn reduce_instance_call(

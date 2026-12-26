@@ -311,6 +311,8 @@ versioned separately and are opaque, exact dispatch keys.
   `profile --system`), with one ordinary library file too. The hooks now stay
   while a program that p11scope has already seen uses the file. A new program
   that was not looked at yet can still lose its first calls then.
+- `inspect --system` now says `partial` when a library table was only partly
+  walked, as `inspect --pid` already did.
 
 ## [0.8.2] - 2026-12-25
 

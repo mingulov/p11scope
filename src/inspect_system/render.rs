@@ -414,20 +414,22 @@ pub(super) fn render_text_with_verbosity(
     out
 }
 
-/// One coverage status line: complete only when collection finished
-/// and nothing was skipped.
+/// One coverage status line: complete only when collection finished,
+/// nothing was skipped, and every table was fully walked. A
+/// `known_prefix` walk covered the known legacy functions and says
+/// nothing about newer ones, so it downgrades to partial like pid
+/// inspect does.
 pub(super) fn render_coverage(out: &mut String, catalog: &Catalog) {
-    let mut parts: Vec<String> = Vec::new();
-    if !catalog.skipped.is_empty() {
-        parts.push(format!(
-            "{} item{} skipped",
-            catalog.skipped.len(),
-            if catalog.skipped.len() == 1 { "" } else { "s" }
-        ));
-    }
-    if catalog.scan_status != "complete" {
-        parts.push("scan incomplete".to_string());
-    }
+    let partial_tables = catalog
+        .objects
+        .iter()
+        .flat_map(|object| &object.observations)
+        .flat_map(|observation| &observation.tables)
+        .filter(|table| table.walk != "full")
+        .count();
+    let scan_incomplete = catalog.scan_status != "complete";
+    let parts =
+        crate::inspect::coverage_parts(catalog.skipped.len(), partial_tables, scan_incomplete);
     if parts.is_empty() {
         let _ = writeln!(out, "coverage: complete");
     } else {

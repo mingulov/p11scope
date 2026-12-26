@@ -291,6 +291,36 @@ fn render_folded_skips(out: &mut String, skipped: &[Skipped]) {
     }
 }
 
+/// The coverage parts shared by pid and system inspect: a library
+/// walked only in part reads "partial" in both, even with no skips.
+/// A `known_prefix` walk covered the known legacy functions and says
+/// nothing about newer ones, so its tables count here.
+pub(crate) fn coverage_parts(
+    skipped: usize,
+    partial_tables: usize,
+    scan_incomplete: bool,
+) -> Vec<String> {
+    let mut parts = Vec::new();
+    if skipped > 0 {
+        parts.push(format!(
+            "{} item{} skipped",
+            skipped,
+            if skipped == 1 { "" } else { "s" },
+        ));
+    }
+    if partial_tables > 0 {
+        parts.push(format!(
+            "{} table{} only partly walked",
+            partial_tables,
+            if partial_tables == 1 { "" } else { "s" },
+        ));
+    }
+    if scan_incomplete {
+        parts.push("scan incomplete".to_string());
+    }
+    parts
+}
+
 /// One coverage status line: complete only when the scan finished,
 /// nothing was skipped, and every table was fully walked. A
 /// `known_prefix` walk covered the known legacy functions and says
@@ -324,24 +354,10 @@ fn render_coverage(out: &mut String, outcome: &ScanOutcome) {
                 .flat_map(|module| &module.tables)
                 .filter(|table| table.walk != "full")
                 .count();
-            if skipped.is_empty() && partial_tables == 0 {
+            let parts = coverage_parts(skipped.len(), partial_tables, false);
+            if parts.is_empty() {
                 let _ = writeln!(out, "coverage: complete");
                 return;
-            }
-            let mut parts = Vec::new();
-            if !skipped.is_empty() {
-                parts.push(format!(
-                    "{} item{} skipped",
-                    skipped.len(),
-                    if skipped.len() == 1 { "" } else { "s" },
-                ));
-            }
-            if partial_tables > 0 {
-                parts.push(format!(
-                    "{} table{} only partly walked",
-                    partial_tables,
-                    if partial_tables == 1 { "" } else { "s" },
-                ));
             }
             let _ = writeln!(
                 out,

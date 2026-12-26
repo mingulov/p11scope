@@ -560,3 +560,36 @@ fn deep_scan_progress_summary_starts_past_full_detail() {
     assert!(!super::deep_scan_progress_visible(1, 129));
     assert!(super::deep_scan_progress_visible(0, 129));
 }
+
+/// 1.12: a library walked only in part reads "partial" in system
+/// inspect too, like pid inspect does, even with no skips.
+#[test]
+fn system_inspect_partial_walk_downgrades_coverage_to_partial() {
+    let mut catalog = catalog_with(vec![object(
+        "/opt/provider.so",
+        11,
+        Some("aa"),
+        100,
+        AdmissionRecord::Admitted {
+            class: "corroborated",
+            endpoints: 68,
+        },
+    )]);
+    catalog.objects[0].observations[0].tables[0].walk = "known_prefix";
+    for verbosity in [
+        crate::cli::TextVerbosity::Concise,
+        crate::cli::TextVerbosity::Verbose,
+        crate::cli::TextVerbosity::Quiet,
+    ] {
+        let out = render_text_with_verbosity(&catalog, verbosity);
+        assert!(
+            out.contains("coverage: partial"),
+            "{verbosity:?} hides a partial walk: {out}"
+        );
+        assert!(
+            out.contains("only partly walked"),
+            "{verbosity:?} names no walk reason: {out}"
+        );
+        assert!(!out.contains("coverage: complete"), "{verbosity:?}: {out}");
+    }
+}
